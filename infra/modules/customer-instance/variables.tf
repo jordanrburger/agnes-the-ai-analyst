@@ -185,7 +185,7 @@ variable "prod_instance" {
     # AGNES_SHAREPOINT_ENABLED=1 into the VM's app .env (env
     # overrides instance.yaml for every one of these — app/coordination/
     # factory.py's posture, mirrored by app/instance_config.py::feature_enabled
-    # and app/worker/kinds.py::_extraction_producer_argv — so the
+    # — so the
     # applier-owned /data/state/instance.yaml is never touched) and engages a
     # module-owned docker-compose.extraction.yml overlay carrying the `redis`
     # service and the worker re-pin. This is what makes the flag alone
