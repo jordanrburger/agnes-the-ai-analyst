@@ -69,16 +69,37 @@ class TestSandboxRender:
         assert "server/parquet/*.parquet" not in md
         assert "(if missing locally, run `agnes pull` first)" not in md
 
-    def test_admin_variant_names_the_read_only_boundary(self):
-        md = _render(is_sandbox=True, is_admin=True)
-        assert "read-only admin commands work" in md
-        assert "admin_mutations_require_interactive_auth" in md
-        assert "https://example.com/admin" in md
+    def test_admin_section_is_unbranched_and_true_for_both_roles(self):
+        """The section must render IDENTICALLY for an admin and a non-admin.
 
-    def test_non_admin_variant_says_so(self):
+        It used to branch on ``user.is_admin`` and state, as fact, which group
+        the reader was in. That flag was always falsy (see
+        ``TestAdminAuthorityIsResolvedNotGuessed``), so the branch printed a
+        confident lie to every admin. Prose that makes no claim about the
+        reader's identity cannot be wrong about it, whatever a future bug does
+        to the flag — which is why this asserts sameness, not wording.
+        """
+        assert _render(is_sandbox=True, is_admin=True) == _render(is_sandbox=True, is_admin=False)
+
+    def test_admin_section_points_at_the_tool_not_at_a_claim(self):
         md = _render(is_sandbox=True, is_admin=False)
-        assert "not in the Admin group" in md
+        assert "server_info" in md
+        assert "https://example.com/admin" in md
+        assert "not in the Admin group" not in md
+
+    def test_admin_section_says_the_cli_is_absent_not_forbidden(self):
+        """P3 — `agnes admin …` exits **127** here, not 403.
+
+        Naming the binary is correct and useful; the defect was explaining its
+        failure as a permissions answer, which sent the agent looking for a way
+        around a problem that was "not installed". So this pins the framing,
+        not the absence of the string.
+        """
+        md = _render(is_sandbox=True, is_admin=False)
+        assert "no `agnes` binary" in md
+        assert "127" in md
         assert "read-only admin commands work" not in md
+        assert "`agnes admin …` commands will\n   return 403" not in md
 
 
 class TestLaptopRender:
@@ -110,3 +131,75 @@ class TestBundledFallback:
         md = BUNDLED_FALLBACK.read_text(encoding="utf-8")
         assert "runs against your local synced copy" not in md
         assert "`agnes pull` — download the newly-subscribed tables" not in md
+
+
+class TestAdminAuthorityIsResolvedNotGuessed:
+    """P1/P2 — the sandbox prompt must never tell a real admin they are not one.
+
+    The bug these pin: ``src/claude_md.py`` builds the template's
+    ``user.is_admin`` as ``bool(user.get("is_admin"))`` off the row
+    ``app/chat/workspace_prompt.py`` hands it, which is a
+    ``users_repo().get_by_email()`` row — and ``users`` has **no ``is_admin``
+    column**. Admin is membership of the ``Admin`` system group. So the flag was
+    always falsy, the template's admin branch was unreachable in production, and
+    every admin was told "This account is not in the Admin group" while
+    ``admin_*`` tools worked in the same session.
+
+    ``_render`` above could not catch it: it hand-builds a user dict carrying
+    the key. These drive the REAL entry point instead, which is the whole point.
+    """
+
+    def test_seeded_admin_resolves_as_admin(self, seeded_app):
+        from app.chat.workspace_prompt import resolve_prompt_user
+
+        u = resolve_prompt_user("admin@test.com")
+        assert u is not None
+        assert u["is_admin"] is True, "Admin-group member must resolve as admin"
+        assert "Admin" in u["groups"]
+
+    def test_seeded_non_admin_resolves_as_non_admin(self, seeded_app):
+        from app.chat.workspace_prompt import resolve_prompt_user
+
+        u = resolve_prompt_user("analyst@test.com")
+        assert u is not None
+        assert u["is_admin"] is False
+        assert "Admin" not in u["groups"]
+
+    def test_unknown_user_resolves_to_none(self, seeded_app):
+        from app.chat.workspace_prompt import resolve_prompt_user
+
+        assert resolve_prompt_user("nobody@test.com") is None
+
+    def test_sandbox_prose_never_claims_the_reader_is_not_an_admin(self, seeded_app):
+        """P2 — the section is unbranched, so no upstream bug can print a lie.
+
+        A claim about *who the reader is* cannot be made safely from a template
+        whose input a bug can flip. Prose true for every caller can.
+        """
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+
+        for email in ("admin@test.com", "analyst@test.com"):
+            md = render_sandbox_workspace_prompt(email, server_url="https://example.com")
+            assert md is not None
+            assert "not in the Admin group" not in md, f"{email}: prose asserts the reader's identity"
+
+    def test_sandbox_prose_calls_the_cli_absent_not_forbidden(self, seeded_app):
+        """P3, through the real entry point — the sandbox has no `agnes`
+        binary, so `agnes admin …` exits 127. Explaining that as 403 is what
+        made the agent hunt for a way around a missing install."""
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+
+        md = render_sandbox_workspace_prompt("admin@test.com", server_url="https://example.com")
+        assert md is not None
+        assert "no `agnes` binary" in md
+        assert "read-only admin commands work" not in md
+
+    def test_sandbox_prose_tells_the_agent_to_look_its_authority_up(self, seeded_app):
+        """P4/P5 — instead of asserting authority, point at the tool that knows,
+        and separate "no such tool here" from "you lack permission"."""
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+
+        md = render_sandbox_workspace_prompt("admin@test.com", server_url="https://example.com")
+        assert md is not None
+        assert "server_info" in md
+        assert "not available here" in md

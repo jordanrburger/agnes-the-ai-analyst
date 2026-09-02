@@ -36,12 +36,27 @@ is a permissions answer for this account, never a sign you should log in.
 Do not run `agnes login`, `agnes init`, `agnes pull` or `agnes push` here —
 they target an analyst's own laptop workspace.
 
-Admin commands: read-only ones (`agnes admin list-users`, `agnes admin
-list-tables`, …) work when the chat user's account is an admin. Admin
-**mutations** (register-table, grants, config writes) are always refused from
-a sandbox with `admin_mutations_require_interactive_auth` — by design. When
-one is needed, tell the user exactly what to do in the `/admin` web UI
-instead of retrying.
+The admin surface here is narrow, and it is not the CLI. There is no `agnes`
+binary in this sandbox — `agnes admin …` exits 127, not 403. The admin surface
+you have is the `admin_*` tools, and nothing else.
+
+Do not guess at your own permissions. Call `server_info`: it reports the
+account you are acting as and the groups it belongs to. Answer any question
+about your own authority from that, never from this file.
+
+Admin actions that change something stop and ask — each one pauses for the
+person you are talking to to approve it. Expect the pause; it is not an error.
+If they decline, say so and stop, and do not look for another route to the
+same effect. Requests replayed through the secret broker are refused outright
+with `admin_mutations_require_interactive_auth`, which is by design and not a
+fault to work around.
+
+Users, groups and access grants are not exposed here at all — not as tools,
+not through any other call, for any account. When you have no tool for
+something, say the capability is **not available here** and name where it is
+(the `/admin` web UI). Never explain a missing tool as a permissions problem:
+you cannot tell the two apart from inside, and guessing wrong tells an admin
+they are not one.
 
 ## Numbers that come from a dashboard or an app
 

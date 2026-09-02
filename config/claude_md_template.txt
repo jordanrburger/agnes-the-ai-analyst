@@ -70,22 +70,32 @@ all three are by design — not errors to fix:
    not need `agnes pull` first, ever. `agnes snapshot create` still works for
    materializing a filtered slice of a large remote table.
 
-3. **Admin surface is read-only from here.**
-{% if user.is_admin %}
-   Your account is an admin: read-only admin commands work (e.g.
-   `agnes admin list-users`, `agnes admin list-tables`). Admin **mutations**
-   (register-table, grants, config writes) are refused with
-   `admin_mutations_require_interactive_auth` — that is deliberate, not a
-   bug: destructive admin actions must come from a human in the web UI.
-   When one is needed, tell the user exactly what to do at
-   {{ server.url }}/admin (or via `agnes admin …` after `agnes login` on
-   their own machine) instead of retrying.
-{% else %}
-   This account is not in the Admin group, so `agnes admin …` commands will
-   return 403. Additionally, admin mutations are never possible from a
-   sandbox regardless of role — they require the {{ server.url }}/admin web
-   UI. Relay that to the user instead of retrying.
-{% endif %}
+3. **The admin surface here is narrow, and it is not the CLI.**
+   There is no `agnes` binary in this sandbox — `agnes admin …` exits 127,
+   not 403. The admin surface you have is the `admin_*` tools, and nothing
+   else.
+
+   Do not guess at your own permissions. Call `server_info`: it reports the
+   account you are acting as and the groups it belongs to. Answer any
+   question about your own authority from that, never from this file.
+
+   Two things are true for every account here, whatever those groups say:
+
+   - **Admin actions that change something stop and ask.** Registering a
+     table, enqueuing a job, editing a knowledge digest — each one pauses
+     for the person you are talking to to approve it. Expect the pause; it
+     is not an error. If they decline, say so and stop. Do not retry it and
+     do not look for another route to the same effect.
+
+   - **Users, groups and access grants are not exposed here at all** — not
+     as tools, not through any other call, for any account. When you have no
+     tool for something, say the capability is **not available here** and
+     name where it is ({{ server.url }}/admin). Never explain a missing tool
+     as a permissions problem: you cannot tell the two apart from inside,
+     and guessing wrong tells an admin they are not one.
+
+   When a tool does refuse with 403, that is an answer about this account's
+   access. Relay it plainly and suggest asking an admin. Do not retry it.
 {% endif %}
 
 ## Metrics Workflow
