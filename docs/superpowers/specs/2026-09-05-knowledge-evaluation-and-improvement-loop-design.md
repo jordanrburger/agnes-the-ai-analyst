@@ -79,9 +79,51 @@ not new services.
 
 ## Part 1 — The golden set
 
-A **check** is one question plus what a correct answer must demonstrably have
-done. Checks are per-instance data, authored by admins or promoted from
-resolved feedback.
+A **check** states something that must stay true about this instance's
+knowledge. Checks are per-instance data, authored by admins or promoted from
+resolved feedback, and they come in two kinds.
+
+### Two kinds: `question` and `fixture`
+
+A `question` check is one question plus what a correct answer must demonstrably
+have done: an agent turn, scored on its tool calls, repeated `n` times because
+a model is not deterministic. Everything in the rest of Part 1 describes this
+kind.
+
+A `fixture` check has **no agent turn and no LLM at all**. It is a frozen input
+plus the behaviour the knowledge layer must produce from it, evaluated by
+executing that layer directly. Three subjects qualify today:
+
+| Subject | Input | Expected |
+|---|---|---|
+| `access_policy` | a registered table's policy + a caller identity | the rows visible and the columns masked |
+| `semantic_projection` | a semantic document | the `metric_definitions` / `glossary_terms` rows it must project to |
+| `memory_delivery` | an approved memory item | the rules file `agnes pull` writes for a given group |
+
+The distinction earns its place three times over. A fixture check has **no
+variance**, so `n = 1` by definition and the whole k-of-n apparatus below does
+not apply to it. It costs approximately nothing, so it runs **on every change**
+rather than on a nightly cadence, and the gate (Part 2) uses the fixture set as
+a fast pre-check before spending anything on `question` checks. And for the
+access-policy subject it is strictly *better* than asking an agent: that is a
+security property, and executing the policy answers it exactly, where an LLM
+turn answers it expensively and probabilistically.
+
+**The boundary that keeps this from duplicating CI.** A fixture check's subject
+must be *knowledge authored in this instance* — a policy, a document, a memory
+item. It must never be product behaviour: an `extract.duckdb` contract fixture,
+an orchestrator rebuild, a repository method are all code, they are already
+covered by the suite CI runs on every push, and re-testing them here would
+build a second, worse test suite in a database. The rule is: if the fixture
+would still make sense on an instance with no knowledge in it, it belongs in
+`tests/`, not here.
+
+This is also the honest answer to a comparison worth making explicitly. The
+prior art's evaluation gap is largely the absence of *any* deterministic test
+suite — pre-commit linting, replayed fixtures, nightly regression. We have all
+three already, as CI on every push. What we do not have, and what this spec is
+about, is the layer above the code: the knowledge an operator edits *after*
+deployment, which no amount of CI can see.
 
 ### Scoring at tool-call level, not text level
 
@@ -169,10 +211,15 @@ and useful pair — that is how group isolation gets a regression test.
 
 ### Variance is a result
 
+Everything in this section is about `question` checks. A `fixture` check has
+no model in it, so it has no variance, is never flaky, and can never be
+quarantined — it either holds or the knowledge layer changed behaviour, and
+the second one is always a finding.
+
 LLM runs are not deterministic. `scripts/eval/run_eval.py` already takes the
 honest position — *variance is a result, never deduped/cached* — and this
-suite inherits it. A check runs `runs_per_check` times and its batch verdict
-is `k of n`:
+suite inherits it. A `question` check runs `runs_per_check` times and its batch
+verdict is `k of n`:
 
 - `k == n` → **pass**
 - `k == 0` → **fail**
@@ -225,25 +272,30 @@ typed `501`, and the routes go in `_PG_ONLY_ROUTE_EXEMPTIONS` with
 | column | notes |
 |---|---|
 | `id` | `chk_<hex>` |
-| `title`, `question` | the prompt, verbatim |
-| `agent_slug` | identity the run assumes |
+| `kind` | `question` / `fixture` |
+| `title` | |
+| `question` | the prompt, verbatim — `question` kind only, NULL for a fixture |
+| `agent_slug` | identity the run assumes — `question` kind only |
+| `subject` | `access_policy` / `semantic_projection` / `memory_delivery` — `fixture` kind only |
+| `input_ref` | what the fixture is evaluated against (policy + identity, document id, item id) — `fixture` kind only |
 | `expectations` | JSONB, the vocabulary above |
 | `origin` | `authored` / `from_feedback` / `from_correction` / `from_incident` |
 | `source_ref` | e.g. the `semantic_feedback.id` this was promoted from |
 | `status` | `active` / `quarantined` / `retired` |
-| `runs_per_check` | default 3 |
+| `runs_per_check` | `question`: 3 authored / >=10 gate-critical. `fixture`: always 1 — a deterministic check repeated is the same answer twice |
 | `created_by`, `created_at`, `updated_at` | |
 
 `knowledge_check_runs`
 | column | notes |
 |---|---|
 | `id`, `check_id`, `batch_id` | |
-| `verdict` | `pass` / `fail` / `flaky` / `error` |
-| `passes`, `attempts` | the k-of-n |
+| `verdict` | `pass` / `fail` / `flaky` / `error` — `flaky` is unreachable for a fixture |
+| `passes`, `attempts` | the k-of-n; always `1/1` for a fixture |
 | `detail` | JSONB — which expectations matched, which did not |
-| `retrieval_set` | JSONB — every knowledge id the run actually touched (see Part 3) |
-| `knowledge_fingerprint`, `model`, `job_id` | |
-| `tokens_in`, `tokens_out`, `cost_usd` | priced through `src/llm_pricing.py` |
+| `retrieval_set` | JSONB — every knowledge id the run actually touched (see Part 3). A fixture records the knowledge it was evaluated against, so fixtures feed the impact graph too |
+| `knowledge_fingerprint` | |
+| `model`, `job_id` | NULL for a fixture — it runs inline, not as a job, and touches no model |
+| `tokens_in`, `tokens_out`, `cost_usd` | priced through `src/llm_pricing.py`; all zero for a fixture |
 | `created_at` | |
 
 `knowledge_check_batches` — one row per run of a set: trigger
@@ -266,9 +318,11 @@ All `require_admin`. CLI mirror per the command-UX standard
 term, `--limit`, `--json`, "not found" hints the next step.
 
 ```
-agnes admin checks list [--status active]
+agnes admin checks list [--kind question|fixture] [--status active]
 agnes admin checks add --question "..." --agent <slug> --expect-metric revenue/mrr
-agnes admin checks run [<id>...] [--all]
+agnes admin checks add --fixture access_policy --table orders --as-group sales \
+    --expect-rows-where "region = 'EU'" --expect-masked email
+agnes admin checks run [<id>...] [--all] [--kind fixture]
 agnes admin checks batches
 ```
 
@@ -277,10 +331,14 @@ MCP parity per `app/api/mcp/foundation_tools.py` is a read-only
 run or edit it (an agent that can run the suite that grades it is an obvious
 incentive problem).
 
-Execution is one new `agent_response`-adjacent job kind, `knowledge_check_run`,
-on `LIGHT_LANE`: it fans out `runs_per_check` sequential agent turns and writes
-one `knowledge_check_runs` row per attempt before the next starts, so a crash
-mid-batch loses at most the in-flight attempt.
+Execution splits by kind, which is the point of the split. A `question` batch
+is one new `agent_response`-adjacent job kind, `knowledge_check_run`, on
+`LIGHT_LANE`: it fans out `runs_per_check` sequential agent turns and writes one
+`knowledge_check_runs` row per attempt before the next starts, so a crash
+mid-batch loses at most the in-flight attempt. A `fixture` batch runs **inline
+in the request**, no job and no lane — it is a handful of direct calls into the
+policy compiler, the projection, or the packaging path, and queueing it would
+cost more than running it.
 
 ---
 
@@ -289,6 +347,16 @@ mid-batch loses at most the in-flight attempt.
 Two landing postures, split by who is making the change. The split is
 deliberate: the governance layer exists to give admins authority, so the gate
 must not take it back.
+
+**Every change, either path → the fixture set first.** Fixtures are
+deterministic and effectively free, so the affected fixture subset runs
+synchronously on the change itself, before anything is enqueued. A fixture
+failure is knowable in milliseconds and needs no LLM budget, so it is the one
+part of this design that *can* block: an agent-proposed change with a failing
+fixture never reaches the queue, and a human admin's change lands with the
+failure already attached rather than discovered hours later. This is what makes
+the access-policy subject worth having — a change that widens what a group can
+see should not wait for a nightly batch to say so.
 
 **Human admin change → land, then replay.** The admin approves; the change
 lands immediately; a targeted batch (the affected subset, Part 3) is enqueued
@@ -574,6 +642,13 @@ Flagged as a byproduct, not a goal. No packaging changes ship in this spec.
 fingerprints, admin page, CLI. No agents, no automation. This alone delivers
 the headline claim: a knowledge change can be shown not to have regressed.
 
+Build the `fixture` kind **first** within W1. It has no LLM dependency, no
+variance handling and no budget question, so it is a fraction of the work and
+it is independently shippable — an instance that only ever gets fixture checks
+has already gained a synchronous gate on the highest-consequence knowledge it
+holds (access policies). It also de-risks the `question` kind by settling the
+storage, CRUD, batch and reporting surfaces against the simple case first.
+
 **W2 — the gate.** `retrieval_set` capture, the affected-subset selection,
 post-approve targeted replay enqueued by the approve handler, durable
 unresolved regressions, and promotion of a resolved `semantic_feedback` into a
@@ -597,7 +672,12 @@ without W2 or W3 ever being built.
   the one job that costs money.
 - Each expectation kind: satisfied, unsatisfied, and the prose-only trap
   (metric named in the answer, never looked up → fail).
-- **A result-only fixture**, non-negotiable: a canned turn whose `parts` carry
+- `fixture` checks: each subject satisfied and unsatisfied; asserted to run
+  with no LLM call at all (a test that fails if the model client is touched);
+  asserted `n = 1` and never quarantinable; and the boundary rule — a proposed
+  fixture whose subject is product behaviour rather than instance knowledge is
+  rejected at write with a message naming `tests/` as the right home.
+- **A result-only fixture** for the `question` scorer, non-negotiable: a canned turn whose `parts` carry
   results with no matching argument, asserting `memory_items` / `facts` /
   `collections` pass. A scorer that regressed to reading `tool_calls` would
   pass every other test in this list and fail only this one — which is exactly
