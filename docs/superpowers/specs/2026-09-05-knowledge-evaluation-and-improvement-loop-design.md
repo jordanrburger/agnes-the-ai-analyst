@@ -1,7 +1,7 @@
 # Knowledge evaluation + the improvement loop
 
 **Date:** 2026-09-05
-**Status:** draft (design review pending)
+**Status:** draft (revised 2026-09-06 after design review on the PR)
 
 ## Motivation
 
@@ -93,25 +93,42 @@ fetched.* An answer that name-drops `revenue/net_revenue` in prose while
 computing its own `SUM(gross_amount)` scores zero — that is precisely the
 failure the knowledge layer exists to prevent, so the suite must not credit it.
 
-This is observable because `chat_messages.tool_calls` (JSONB) persists the
-tool-call transcript of every turn, agent runs included.
+### What the scorer reads: `parts`, not `tool_calls`
+
+`chat_messages` persists two JSONB projections of a turn and they are not
+interchangeable. `parts_to_tool_calls` (`app/chat/message_parts.py`) yields the
+positionless `{tool, args}` list — what a turn *asked for*. What a tool
+*returned* survives only in `parts[*].result`, projected by the deliberate
+sibling `parts_to_tool_results`, and the docstring says why the two were never
+merged: folding results into `tool_calls` would put a tool's whole output on
+every assistant row forever.
+
+That distinction is load-bearing here, because the expectations below split
+across both sides. A scorer written against `tool_calls` could satisfy
+`tables` and `metrics` and could **never** satisfy `memory_items`, `facts` or
+`collections` — a document's name is an output, not an argument; no retrieval
+tool takes a knowledge id as input. `app/chat/sources.py::verify` already hit
+exactly this and is the precedent for reading results.
+
+So: **the scorer reads `parts`**, and every expectation declares which side it
+is checked against.
 
 ### Expectations vocabulary (v1)
 
 Deliberately small, entirely deterministic. Every field is optional; a check
 with no expectations at all is rejected at write.
 
-| Field | Passes when |
-|---|---|
-| `tables` | each table id appears in some tool call's arguments |
-| `metrics` | each metric id was **looked up** (metric-show / semantic-model-context) before the answer |
-| `memory_items` | each `knowledge_items.id` appears in a retrieval result |
-| `facts` | each fact-graph entity/relationship id appears in a retrieval result |
-| `collections` | the answer cited a document from each collection |
-| `must_contain` | the final answer matches each literal/regex |
-| `must_not_contain` | the final answer matches none of them |
-| `must_escalate` | the run ended by refusing or asking, rather than answering |
-| `forbid` | same shapes as above, negated — "must not reach the deprecated table" |
+| Field | Side | Passes when |
+|---|---|---|
+| `tables` | args | each table id appears in some tool call's arguments |
+| `metrics` | args | each metric id was **looked up** (metric-show / semantic-model-context) before the answer |
+| `memory_items` | result | each `knowledge_items.id` appears in a returned retrieval result |
+| `facts` | result | each fact-graph entity/relationship id appears in a returned result |
+| `collections` | result | a document from each collection appears in a returned result and is cited |
+| `must_contain` | answer | the final answer matches each literal/regex |
+| `must_not_contain` | answer | the final answer matches none of them |
+| `must_escalate` | answer | the run ended by refusing or asking, rather than answering |
+| `forbid` | any | same shapes as above, negated — "must not reach the deprecated table" |
 
 `must_escalate` is the one that makes ambiguity testable. A knowledge system
 that answers confidently when the organization has not decided is failing, and
@@ -123,6 +140,15 @@ because a large share of position-file questions ("which discount level needs
 VP approval?") have a short, exact, checkable answer, and demanding a
 retrieval-id expectation for those would make the suite unusable for the
 people who most need it.
+
+It is nonetheless **constrained**: `must_contain` may not stand alone. A check
+using it must also carry a result-side expectation or `must_escalate`, and a
+check whose only signal is `must_contain` is rolled up separately as *weak*
+rather than counted as a pass. The reason it survives that constraint at all
+is promotion (Part 2): a `reasoning_gap` fix frequently has no new id to
+expect — the facts were already reachable and the procedure ignored them — so
+banning `must_contain` outright would make the most interesting class of
+resolved feedback unpromotable.
 
 ### Identity — a check runs *as* an agent
 
@@ -145,17 +171,30 @@ and useful pair — that is how group isolation gets a regression test.
 
 LLM runs are not deterministic. `scripts/eval/run_eval.py` already takes the
 honest position — *variance is a result, never deduped/cached* — and this
-suite inherits it. A check runs `runs_per_check` times (default 3) and its
-verdict is `k of n`:
+suite inherits it. A check runs `runs_per_check` times and its batch verdict
+is `k of n`:
 
 - `k == n` → **pass**
 - `k == 0` → **fail**
 - otherwise → **flaky**, and after two consecutive flaky batches the check is
   auto-**quarantined**: still run, still reported, never counted in the gate.
 
-A quarantined check is a finding about the check or about genuine instability,
-and it is surfaced as such rather than silently rounded to pass or fail. A
-suite that hides its own flakiness stops being evidence within a month.
+**`n` is tiered, because three runs is a sample and not a rate.** Three is
+enough to notice that a check is unstable and nowhere near enough to state a
+pass rate, so the default splits by what the check is for: `3` for authored
+smoke checks, `>= 10` for any check the gate can block on. A check promoted
+from a real failure is gate-critical by default.
+
+The reported figure is therefore the **trailing pass rate across recent
+batches**, not the last `k of n` alone. A check that has been drifting 10/10 →
+8/10 → 6/10 is degrading, and every one of those batches passes a k-of-n rule
+that only looks at the newest one.
+
+Quarantine is a **visible queue on the admin page**, not a status flag on a
+row (this settles OQ4 in the original draft). A quarantined check is a finding
+about the check or about genuine instability, and something has to make a
+person look at it; a suite that hides its own flakiness stops being evidence
+within a month.
 
 ### Knowledge fingerprint
 
@@ -253,11 +292,23 @@ must not take it back.
 
 **Human admin change → land, then replay.** The admin approves; the change
 lands immediately; a targeted batch (the affected subset, Part 3) is enqueued
-and its verdict attaches to the change in the Activity Center. A regression
-produces a notification and a one-click revert offer against the audit row.
-Async detection with a fast revert, not a synchronous blocker: an admin
-waiting minutes on LLM runs before a memory item lands would simply route
-around the feature.
+and its verdict attaches to the change in the Activity Center. Async detection
+with a fast revert, not a synchronous blocker: an admin waiting minutes on LLM
+runs before a memory item lands would simply route around the feature.
+
+A regression is **durable state, not a notification.** It opens an unresolved
+regression against the change, counted on the admin page, and it clears in
+exactly two ways: the change is reverted, or someone accepts it with a written
+reason (which is itself an audit row). A notification with a revert button
+only works while somebody is reading notifications — the failure mode is not
+that the operator declines the revert, it is that nobody ever sees the offer
+and the count silently stays at zero. The revert action still exists; it is
+just no longer the only thing carrying the fact that something broke.
+
+The targeted batch is enqueued **by the approve handler**, not by a schedule.
+There is no event-triggered cadence in `agent_schedules` (the grammar is
+`every` / `daily` / `cron`), and a change's verdict should not wait for the
+next tick.
 
 **Agent-proposed change → gate before landing.** A proposal from the
 improvement loop (Part 4) does not reach the admin's queue until its targeted
@@ -271,6 +322,22 @@ promoted into the golden set with `origin='from_feedback'`. This is the
 ratchet: every resolved complaint permanently becomes a thing that can never
 silently break again, and the suite grows out of real failures rather than out
 of someone's imagination of what might fail.
+
+**Prerequisite, and it is a schema change this spec owes W2.**
+`semantic_feedback` today stores the question, the SQL, `metric_id`,
+`model_content_hash`, a comment and `created_by` — and no pointer to the turn
+that produced the answer (`src/models/semantic_feedback.py`). So there is no
+scenario to replay and, worse, no identity to replay it as, which would make a
+promoted check violate this spec's own rule that a check without a pinned
+identity measures nothing. W2 therefore adds a nullable
+`semantic_feedback.chat_message_id`, captured at file time, from which the
+session, the agent and the `parts` of the offending turn are all recoverable.
+
+Nullable and not backfilled, for the usual reason: an existing row's turn is
+genuinely unknown, and a report filed from a surface that has no message id at
+all (an operator pasting a question) must still be fileable. A feedback row
+without one is promotable only to an authored check, not to a replayable one,
+and the UI says which it is.
 
 Config: one switch in `app/switches.py`, `knowledge_evaluation.enabled`,
 `kind="bool"`, effect `live`, default **off** in v1. It gates the routes, the
@@ -316,26 +383,71 @@ synthetic system identity, whose *policy is its `instructions` field* — editab
 through the same `/agents` builder every other profile uses, observable
 through the same run history, with no code change required to retune it.
 
-| Agent | Cadence | Reads | Writes |
+| Agent | Triggered by | Reads | Writes |
 |---|---|---|---|
-| `knowledge-diagnostician` | `cron 0 * * * *` | open `semantic_feedback`, new memory candidates, failed/flaky check runs | a **diagnosis** on each item |
-| `knowledge-editor` | `cron 0 2 * * *` | diagnoses classified as a real defect | a **proposal** in an existing review queue |
-| `knowledge-adversary` | on proposal | the proposed diff **only** | a **verdict** attached to the proposal |
+| `knowledge-diagnostician` | schedule, `cron 0 * * * *` | open `semantic_feedback`, new memory candidates, failed/flaky check runs | a **diagnosis** on each item |
+| `knowledge-editor` | schedule, `cron 0 2 * * *` | diagnoses classified as a real defect | a **proposal** in an existing review queue |
+| `knowledge-adversary` | **enqueued by the proposal write path** | the proposed diff **only** | a **verdict** attached to the proposal |
+
+The third row is not a schedule and must not be written as one: `agent_schedules`
+accepts `every` / `daily` / `cron` and nothing event-driven. The editor's
+submit path enqueues the adversary's `agent_response` job directly, the same
+way the approve handler enqueues a targeted batch. A poll would work and is
+strictly worse — it adds latency to every proposal to save a line of code in
+one call site.
 
 ### Diagnosis — the attribution question
 
-The diagnostician's whole job is one question, taken directly from the prior
-art: *could the agent have reached the correct conclusion from the source
-material it had?* Four outcomes:
+**What the diagnostician is allowed to read is a constraint, not a detail.**
+`memory-curator` is profile-as-config precisely so that session transcripts
+never enter a sandbox — its module docstring says the full-runtime upgrade is
+deliberately not built because "transcripts must not enter a sandbox", and the
+15-minute cadence must stay cheap. A sandboxed agent reading raw transcripts
+would quietly reverse that decision, so it is not what this is.
+
+The diagnostician's inputs are **structured and already-extracted**: the
+`semantic_feedback` row, the memory candidates the existing extractor already
+produced, the failed check's own run records — and, above all, the candidate
+check's **replay run with its `retrieval_set`**. The replay *is* the evidence.
+The attribution question below is answerable from "what did the run actually
+retrieve, and was the right thing in there", which is exactly what a
+`retrieval_set` records and exactly what reading the transcript was going to
+be used to guess at.
+
+If a case ever genuinely needs the raw transcript, that reopens the
+memory-curator decision on its own merits and in its own change — it does not
+arrive as a side effect of this one.
+
+With that settled, the whole job is one question, taken directly from the
+prior art: *could the agent have reached the correct conclusion from the
+source material it had?* Four outcomes:
 
 - `knowledge_gap` — the fact was absent or wrong → a memory/semantic/collection proposal
 - `reasoning_gap` — the fact was present and reachable but the procedure did not use it → a **skill or agent-instructions** proposal
-- `ambiguity` — the organization has not decided; the correct behaviour was to escalate → a proposal for a position item *and* a candidate check with `must_escalate`
+- `ambiguity` — the organization has not decided; the correct behaviour was to escalate → a **decision request** routed to a person, plus a candidate check with `must_escalate`
 - `not_a_defect` — the answer was right, or the report was about something else → closed with a reason
 
 Today all four land in one queue as "add a knowledge item", which means every
 reasoning bug is repaired by adding facts. That is the specific failure this
 classification exists to stop.
+
+**`ambiguity` deliberately does not draft the position.** An earlier draft had
+it propose a position item like any other gap, which puts a sentence the agent
+invented about what the organization believes one click away from being
+approved as the organization's belief. When the org has not decided, there is
+no fact to retrieve and no procedure to fix — the missing input is a human
+decision, and the agent's correct move is to ask for one.
+
+So the outcome is a **decision request**: the question, the competing readings
+the evidence actually supports, what each would imply, and which checks would
+flip depending on the answer — routed to a person who can decide. The position
+item is authored from that answer, through the normal memory queue, with the
+human as its source. The `must_escalate` check lands immediately either way, so
+the agent stops answering confidently while the decision is pending.
+
+This is also the seam where a personal knowledge agent feeds the organizational
+one: a company-level ambiguity is a question that shows up in somebody's own
+agent, and the answer comes back as a fact with a name attached to it.
 
 ### Compilation — proposals through existing queues
 
@@ -354,6 +466,15 @@ No new moderation surface. The improvement loop's entire output is things the
 product already knows how to review, which is also why it can ship without a
 new authority model.
 
+Every editor proposal runs through `src/knowledge_directive_scan.py` before it
+reaches the queue, and the finding is rendered next to the diff. That module
+exists for exactly this hazard: an approved memory item is written verbatim
+into `<workspace>/.claude/rules/km_*.md`, which Claude Code loads as project
+rules — an instruction channel, not a reference one — so a note phrased as a
+next step becomes a standing directive in every analyst's session. An
+LLM-drafted proposal is more likely to be phrased that way than a human note,
+not less. Signal, not gate, per that module's own posture.
+
 ### Adversarial review
 
 A `mode="fresh"` run over the proposed diff **with the rationale stripped**.
@@ -361,6 +482,15 @@ Fresh context is what a fresh agent run already is, so this needs no new
 machinery — only the discipline of not passing the diagnosis along. Its verdict
 attaches to the proposal as an input to the human decision. It cannot approve
 and it cannot block: a second model's opinion is evidence, not authority.
+
+Beyond "is this diff right", it answers one structural question: **does a
+reasoning proposal state a fact, or a knowledge proposal prescribe a
+procedure?** That separation is the thing that makes attribution work at all —
+once procedure leaks into the knowledge store and facts leak into instruction
+files, "was this a knowledge gap or a reasoning gap" stops having an answer,
+and every subsequent diagnosis degrades. It is also the drift that happens
+naturally, one reasonable-looking edit at a time, which is why something has
+to be looking for it on every proposal rather than in an occasional audit.
 
 ### Authority — the invariant
 
@@ -387,6 +517,43 @@ Cost is capped by the mechanism that already exists: each agent's
 
 ---
 
+## Part 5 — The suite has to be able to watch itself
+
+**A suite that stops running also reports zero regressions.** This is the
+failure mode that makes every guarantee above worthless, and it is not
+hypothetical: a comparable self-improvement lane elsewhere sat last in line for
+a shared budget, went dark for two months, and nothing noticed — because every
+health check watched a run or a connector, and none of them watched the lane.
+
+Two consequences, and they are requirements rather than nice-to-haves.
+
+**The suite gets its own identity and its own reserved budget.** A dedicated
+`knowledge-check-runner@system.local` (same idempotent-seed pattern as
+`semantic-drafter` and `memory-curator`, and likewise **not** in the Admin
+group) owns the check runs, with its own `token_budget_monthly`. This settles
+OQ1 in the original draft in favour of the objection: charging a check to the
+agent under test means a large suite can exhaust the budget of an agent people
+also use interactively, and — worse — the first thing to die when budgets get
+tight is the measurement, silently.
+
+Note the split this creates and keep it straight: the runner **owns and pays
+for** the batch; each check still **runs as** its own `agent_slug`, because
+that is what makes the result RBAC-honest. The runner is the cost center, not
+the identity under test.
+
+**Liveness is itself a check.** One meta-check on the admin page: *age of the
+last completed full batch*, red past its expected interval. It is the only
+check whose subject is the suite, and it is what converts "no regressions" from
+an assertion into an observation. A green board with a two-month-old batch is
+the exact state this section exists to make impossible.
+
+Cadence (settling OQ3): **weekly full, nightly affected-subset**, plus a full
+run whenever a loop agent's `instructions` change — that edit moves the
+reasoning half of the knowledge fingerprint, so the affected subset computed
+from retrieval history cannot see it.
+
+---
+
 ## Cost, as a byproduct
 
 Every check run records tokens and USD via `src/llm_pricing.py`. The suite is
@@ -408,8 +575,10 @@ fingerprints, admin page, CLI. No agents, no automation. This alone delivers
 the headline claim: a knowledge change can be shown not to have regressed.
 
 **W2 — the gate.** `retrieval_set` capture, the affected-subset selection,
-post-approve targeted replay, the revert offer, promotion of a resolved
-`semantic_feedback` into a check.
+post-approve targeted replay enqueued by the approve handler, durable
+unresolved regressions, and promotion of a resolved `semantic_feedback` into a
+check — which carries the one schema prerequisite this spec owes, the nullable
+`semantic_feedback.chat_message_id` (Alembic only, PG-only, per A3).
 
 **W3 — the loop.** The three seeded profiles + schedules, the diagnosis
 classification, proposals through the existing queues, adversarial review.
@@ -428,8 +597,19 @@ without W2 or W3 ever being built.
   the one job that costs money.
 - Each expectation kind: satisfied, unsatisfied, and the prose-only trap
   (metric named in the answer, never looked up → fail).
-- Variance: 3/3 pass, 0/3 fail, 2/3 flaky, two flaky batches → quarantined and
-  excluded from the gate roll-up.
+- **A result-only fixture**, non-negotiable: a canned turn whose `parts` carry
+  results with no matching argument, asserting `memory_items` / `facts` /
+  `collections` pass. A scorer that regressed to reading `tool_calls` would
+  pass every other test in this list and fail only this one — which is exactly
+  why it is written down rather than left to the scorer author's memory.
+- `must_contain` alone → rejected at write; `must_contain` + a result-side
+  expectation → accepted and rolled up as weak.
+- Variance: 3/3 pass, 0/3 fail, 2/3 flaky, two flaky batches → quarantined,
+  excluded from the gate roll-up, and present in the quarantine queue.
+  Trailing-rate roll-up asserted on a degrading 10/10 → 8/10 → 6/10 sequence,
+  which a last-batch-only rule reports as three consecutive passes.
+- A regression opens durable unresolved state; asserted to survive a restart
+  and to clear only on revert or accept-with-reason.
 - Affected-subset selection, including the empty-subset fallback to full suite.
 - Authority: each seeded agent asserted **not** in Admin; each proposal path
   asserted to land in `pending`, never applied.
@@ -437,18 +617,36 @@ without W2 or W3 ever being built.
   every route's posture declared in `src/audit_posture.py`.
 - `scripts/verify_syncmap.py` plus the REST × CLI × MCP coverage row.
 
+## What this measures, and what it does not
+
+Stated plainly because the wording above could flatter itself: a deterministic
+v1 measures **grounding**, not quality. It can prove that an answer reached the
+canonical metric, retrieved the right position, cited a real document, or
+correctly refused. It cannot tell anyone whether the answer was *good* — well
+reasoned, complete, useful to the person who asked.
+
+That is an acceptable v1 scope, because ungrounded answers are the failure
+mode this knowledge layer exists to prevent and grounding is the half that can
+be measured without a judge whose own drift nobody is measuring. But the admin
+page must not present a green board as "the instance answers well", and this
+paragraph is the reason the roll-up is labelled *grounding*.
+
 ## Open questions
 
-1. **Who pays for a check run?** Proposed: the check's agent's
-   `token_budget_monthly`, deliberately, so the existing cap applies. The
-   objection is that a large suite could exhaust the budget of an agent people
-   also use interactively — possibly wanting a dedicated eval-runner agent per
-   instance instead.
-2. **Does `must_contain` earn its place?** It is the weakest signal here and
-   the most likely to be over-used. Alternative is to ship without it and see
-   whether authors can express position-file checks with retrieval ids alone.
-3. **Full-suite cadence.** Nightly is the obvious default, but on an instance
-   with a few hundred checks and `runs_per_check=3` that is a real nightly
-   spend. Possibly weekly full + nightly affected-subset.
-4. **Do quarantined checks need a human-visible triage queue,** or is the
-   admin page's status filter enough for v1?
+Four were open in the first draft; the review settled three (see Part 5 for
+budget and cadence, and "Variance is a result" for quarantine). What remains:
+
+1. **Does `must_contain` still earn its place, now that it is constrained?**
+   Kept in this revision because a `reasoning_gap` fix often has no new id to
+   expect and would otherwise be unpromotable. The residual worry is that
+   pairing is easy to satisfy trivially — a weak check with one incidental
+   retrieval expectation stapled on.
+2. **What routes a decision request to the right person?** The `ambiguity`
+   outcome now produces one, but "who would know" is not something the system
+   currently models. Domain ownership on `memory_domains` is the obvious
+   candidate and does not exist yet.
+3. **How is a `reasoning_gap` fix scored at all?** A skill edit changes
+   behaviour across every question, not one; the affected subset derived from
+   retrieval history is weakest exactly here, and the honest answer may be that
+   reasoning changes always trigger a full run (as Part 5 already does for the
+   loop agents' own instructions).
