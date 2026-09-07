@@ -1363,6 +1363,15 @@ async def home_page(
     status_frame_enabled = get_home_status_frame_visibility()
     home_stats = compute_home_stats(user, "24h") if (status_frame_enabled and onboarded) else None
 
+    # Universal setup prompt ("which agent are you using?") — the agent
+    # tile registry plus RBAC-filtered "try it out" example prompts, built
+    # from the same helpers GET /api/welcome renders its tables/metrics
+    # context from (src/claude_md.py), so an example never names something
+    # this caller can't actually query.
+    from app.web.agent_registry import AGENTS, build_example_prompts
+
+    agent_example_prompts = build_example_prompts(conn, user, get_instance_brand_short())
+
     # Single template renders both states. The post-onboarding view keeps
     # the install-steps + connector prompts + auto-mode card visible —
     # they stay relevant for adding a second machine, a missing connector,
@@ -1377,6 +1386,8 @@ async def home_page(
         news_intro=news_intro,
         home_stats=home_stats,
         status_frame_enabled=status_frame_enabled,
+        agent_setup_agents=list(AGENTS),
+        agent_example_prompts=agent_example_prompts,
     )
     return templates.TemplateResponse(request, "home_not_onboarded.html", ctx)
 

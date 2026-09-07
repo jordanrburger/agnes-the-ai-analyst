@@ -3024,9 +3024,14 @@ KNOWN_UNTESTED = {
     "POST /cli/auth/exchange",
     "POST /cli/auth/start",
     "GET /cli/auth/start",
+    # Setup-code mint for the universal setup prompt — covered behaviorally by
+    # tests/test_setup_code.py (mint → exchange roundtrip, single-use, expiry).
+    "POST /api/me/setup-code",
     "GET /cli/download",
     "GET /cli/install.sh",
     "GET /cli/latest",
+    # Agent-agnostic setup document — covered by tests/test_llms_txt.py.
+    "GET /llms.txt",
     "GET /cli/wheel/{wheel_name}",
     "POST /api/auth/exchange-setup-token",
     "POST /me/profile/refetch-groups",

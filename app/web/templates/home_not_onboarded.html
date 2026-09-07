@@ -48,7 +48,7 @@
         {"title": "Memory",        "desc": "Shared analyst knowledge and prior solutions, fed back into Claude&apos;s context on demand."}
     ] %}
     {% set hero_show_setup_cta   = not onboarded %}
-    {% set hero_setup_cta_href   = "#install-hero" %}
+    {% set hero_setup_cta_href   = "#agent-setup" %}
     {% set hero_setup_cta_label  = "Set up in ~15&nbsp;min &rarr;" %}
     {% set hero_show_browse_cta  = true %}
     {% set hero_browse_cta_href  = "#look-around" %}
@@ -69,12 +69,17 @@
     {% endif %}
 
 
-    {# Install-hero renders only for not-onboarded users. Once `agnes init`
-       POSTs /api/me/onboarded (or the user clicks the in-hero X) the hero
-       disappears entirely — the rest of /home (connector tiles, news,
-       etc.) stays. Offboarding escape hatch moved to a discrete strip
-       below; see `.offboard-strip`. #}
+    {# Universal setup prompt — the PRIMARY not-onboarded flow: pick your
+       agent, get the exact paste-in prompt (or connector URL), try it out.
+       See app/web/agent_registry.py + _agent_setup.jinja. The old 5-step
+       manual guide (install-hero) stays available right below, collapsed
+       under a "Manual setup" disclosure — it's still the most reliable
+       path and some analysts will prefer to read every step. #}
     {% if not onboarded %}
+    {% include "_agent_setup.jinja" %}
+
+    <details class="manual-setup-disclosure">
+        <summary>Manual setup (step-by-step)</summary>
     <div class="setup-section-header" id="install-hero">
         <div class="eyebrow">First time here</div>
         <h2 class="setup-heading">Set up {{ instance_brand_short }} on your machine</h2>
@@ -448,6 +453,7 @@ What can I help you with?
             <span id="self-mark-status" class="status" role="status" aria-live="polite"></span>
         </div>
     </div>
+    </details>
     {% endif %}
 
     {% if onboarded %}
@@ -463,6 +469,15 @@ What can I help you with?
                      attrs='data-target-source="self_unmark"') }}
         <span id="offboard-status" class="status" role="status" aria-live="polite"></span>
     </div>
+
+    {# Same universal setup prompt as the not-onboarded primary flow,
+       collapsed by default — still useful once onboarded (a second
+       machine, a different agent, a missing connector), just no longer
+       the first thing on the page. #}
+    <details class="agent-setup-disclosure" id="agent-setup-disclosure">
+        <summary>Set up another machine or agent</summary>
+        {% include "_agent_setup.jinja" %}
+    </details>
     {% endif %}
 
     {# Auto-mode card used to live here as a `<details>` reference block;

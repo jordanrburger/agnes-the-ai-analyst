@@ -12,7 +12,37 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Added
 
+- **Universal setup prompt for any coding agent** (prototype). A new
+  analyst no longer follows a five-step Claude-Code-only guide: `/home`
+  asks which agent they use (Claude Code, Codex, Cursor, Gemini CLI,
+  opencode, VS Code Copilot, …), then shows one two-line prompt —
+  `set up <brand> — <server>/llms.txt` / `with setup code: …` — that
+  works in every agent able to run shell commands. Chat-only agents
+  (Claude Desktop, claude.ai, ChatGPT) get the MCP connector card instead.
+  Pieces: `GET /llms.txt` (public, secret-free, agent-agnostic setup
+  document generated from the admin-managed install prompt — the
+  `/admin/prompts` editor keeps control of it); `POST /api/me/setup-code`
+  (single-use, 15-minute code minted for the signed-in user through the
+  existing CLI auth-code store, exchanged by the CLI via
+  `POST /cli/auth/exchange` — a long-lived token never appears in the
+  chat); `agnes onboard --setup-code` / `agnes init --setup-code` (also
+  `AGNES_SETUP_CODE`), with `agnes onboard` falling back to the browser
+  pairing flow when no credential is present at all; and a "Try it out"
+  panel that turns the existing first-`agnes pull` detection into example
+  prompts over the caller's own catalog. The old manual guide stays under
+  a collapsed "Manual setup" disclosure.
+
 ### Changed
+
+- **Root and post-login redirects are onboarding-aware.** A user who has
+  not completed onboarding (`users.onboarded` false) now lands on `/home`
+  (the install guide) from `/` and after Google, Microsoft, password and
+  first-password-setup logins, instead of the configured home route
+  (`/dashboard` → chat). Onboarded users keep landing exactly where
+  `AGNES_HOME_ROUTE` / `instance.home_route` sends them today. One helper
+  (`app.auth._common.resolve_post_login_redirect`) drives every entry
+  point, so the six redirect sites cannot drift.
+
 
 ### Fixed
 
