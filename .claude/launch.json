@@ -23,6 +23,7 @@
       "runtimeArgs": [
         "LOCAL_DEV_MODE=1",
         "TESTING=1",
+        "DEBUG=0",
         "AGNES_CHAT_ENABLED=true",
         ".venv/bin/uvicorn",
         "app.main:app",
