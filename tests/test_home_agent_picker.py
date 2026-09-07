@@ -172,9 +172,10 @@ def test_home_not_onboarded_renders_the_llms_txt_prompt_line(seeded_app):
     body = resp.text
 
     # Default AGNES_INSTANCE_BRAND is "Agnes" — see app.instance_config.get_instance_brand.
-    assert "Set up Agnes on this machine by following the install guide at" in body
+    assert "Set up Agnes from" in body
     assert "/llms.txt" in body
-    assert "My one-time setup code:" in body
+    assert "My single-use setup code is" in body
+    assert 'id="agentFolder"' in body  # editable workspace folder feeds the prompt
     # The masked placeholder — the real code is fetched lazily, never
     # server-rendered.
     assert "•" * 12 in body

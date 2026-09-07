@@ -2460,6 +2460,20 @@
     word-break: break-word;
 }
 .home-mock .agent-panel-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.home-mock .agent-folder { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 13px; color: var(--ds-text-secondary); }
+.home-mock .agent-folder-label { white-space: nowrap; }
+.home-mock .agent-folder-input {
+    flex: 1;
+    min-width: 200px;
+    max-width: 360px;
+    padding: 6px 10px;
+    border: 1px solid var(--ds-border);
+    border-radius: 6px;
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    font-family: var(--ds-font-mono);
+    font-size: 13px;
+}
 .home-mock .agent-panel-meta { font-size: 12.5px; color: var(--ds-text-muted); margin: 10px 0 0; }
 .home-mock .agent-panel-hint { font-size: 13.5px; color: var(--ds-text-secondary); margin: 4px 0 0; }
 .home-mock .agent-connector-row { display: flex; align-items: center; gap: 10px; }

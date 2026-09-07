@@ -91,7 +91,7 @@ def _cli_auth_repo(conn):
         owned.close()
 
 
-def _create_cli_auth_code(conn, code_hash: str, user_id: str, email: str, ttl: timedelta = _CODE_TTL) -> None:
+def _create_cli_auth_code(conn, code_hash: str, user_id: str, email: str, ttl: timedelta | None = None) -> None:
     """Persist a freshly minted CLI-auth code.
 
     Storage strategy for this site: ``coordination.backend=redis`` writes the
@@ -112,6 +112,8 @@ def _create_cli_auth_code(conn, code_hash: str, user_id: str, email: str, ttl: t
     between mint and exchange) just fails that one exchange attempt — the
     caller re-runs the mint step. Acceptable for a short-TTL, single-use code.
     """
+    if ttl is None:
+        ttl = _CODE_TTL  # resolved at call time so a patched _CODE_TTL is honoured
     if resolve_backend_name() == "redis":
         coordination().kv_set(
             f"{_CLI_AUTH_KV_PREFIX}{code_hash}",

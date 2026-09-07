@@ -30,7 +30,13 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
   pairing flow when no credential is present at all; and a "Try it out"
   panel that turns the existing first-`agnes pull` detection into example
   prompts over the caller's own catalog. The old manual guide stays under
-  a collapsed "Manual setup" disclosure.
+  a collapsed "Manual setup" disclosure. The prompt names the workspace
+  folder (default `~/<workspace_dir>`, editable on the page) so the agent
+  can be started anywhere; `agnes onboard` ends with the exact command to
+  open the finished workspace in a fresh session — or "Setup is
+  incomplete: …" with recovery when a required step failed — and a re-run
+  that pastes the same, already-used code continues on the stored
+  credential for that server instead of demanding a new one.
 
 ### Changed
 

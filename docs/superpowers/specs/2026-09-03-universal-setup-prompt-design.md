@@ -252,7 +252,73 @@ Re-score D1, D2, D5, D6 from the results before widening.
 - Nothing in this change widens RBAC: `/api/me/setup-code` requires the
   signed-in session; the exchanged token carries the same identity.
 
-## 12. Open questions for review
+## 12. Revision 2 — external review of the Claude Code path (2026-09-07)
+
+The "person already has Claude Code" path was reviewed in two rounds with an
+external model (OpenAI GPT-6-Astra via the Codex CLI, high reasoning). What
+changed as a result, and what was deliberately not changed:
+
+**Adopted**
+
+- **Default workspace folder `~/<workspace_dir>` (i.e. `~/Agnes`), named in
+  the prompt.** The person no longer has to start the agent in the right
+  folder; `agnes onboard --workspace <path>` creates it (still asking before
+  adopting a non-empty one). Desktop was rejected as a default because it is
+  commonly cloud-synced and the workspace holds company data. The folder is an
+  editable field on `/home`. The collapsed legacy guide still says
+  `~/Desktop/…` — aligning or retiring it is a follow-up (see P10).
+- **Prompt wording** (reviewer-tightened): names the server, the folder, the
+  guide URL, the authorized effects, the one boundary ("ask before adopting a
+  non-empty folder") and the handoff ("show the exact command to open the
+  workspace in a fresh <agent> session"); the second line carries the
+  single-use code with its lifetime and scope.
+- **Honest sync disclosure** above the copy button: what is downloaded, that
+  non-private transcripts and `CLAUDE.local.md` are uploaded to the
+  organisation's server, and that private sessions are skipped.
+- **Guide restructured** into: Requirements · What setup changes on this
+  computer · Workspace location · Step 1 install CLI · Step 2 authenticate and
+  prepare · Step 3 open in a fresh session · Verify + first question · Resume
+  an interrupted setup · Troubleshooting. TLS moved out of the happy path.
+  Nothing in it addresses the model about the person; ordinary imperative
+  install documentation is fine (tone is not a security control).
+- **Handoff printed by `agnes onboard`**: on success, the exact shell-quoted
+  `cd "<path>" && claude` (PowerShell: `cd "<path>"; claude`), the trust/approve
+  note and a first question; when a required step failed, "Setup is
+  incomplete: <steps>" with recovery — never the success text.
+- **Safe retry**: pasting the same (consumed) code again continues on the
+  stored credential *if it belongs to this server* ("The setup code was not
+  accepted. Continuing with your existing sign-in to <server> as <account>.");
+  a connection failure stays fatal; no credential → fatal with the hint.
+- **No permission-changing launch line.** The old
+  `--permission-mode auto --allowedTools …` line is not offered; the page sets
+  the expectation that the agent may ask for approvals.
+- "Try it out" label reads **"Workspace installed. Open it in your agent to
+  finish setup"** rather than implying activation.
+
+**Not adopted, recorded**
+
+- *Remove marketplace registration from the first run.* Kept, because it is
+  what delivers skills/plugins/MCP servers and the person asked for exactly
+  that; it stays non-fatal and is excluded from the success criteria.
+- *Remove the blanket `Bash` allow that `agnes init` seeds into
+  `.claude/settings.json`* (`["Read", "Bash", "Bash(agnes *)", "Grep", "Glob"]`).
+  The reviewer called this a release blocker. It is pre-existing behaviour
+  with a real UX cost (every non-`agnes` shell command would prompt) and is
+  therefore left as an explicit decision for the maintainers, not changed
+  silently here. **Recommendation: narrow it before shipping to end users.**
+
+**Also fixed in this revision:** `_create_cli_auth_code`'s new `ttl`
+parameter is resolved at call time (a default bound at definition time
+ignored a patched `_CODE_TTL`); the two new routes are registered in the
+OpenAPI snapshot, the API reference inventory and the triple-surface
+classification (`/api/me/setup-code` is REST-only by design).
+
+| # | Follow-up | Effort |
+|---|---|---|
+| P10 | Align or retire the legacy Desktop-based guide so one default folder exists | S |
+| P11 | Narrow the `agnes init` permission seed (drop bare `Bash`) — maintainers' decision | S |
+
+## 13. Open questions for review
 
 1. Should `agnes onboard` keep flipping `onboarded` itself (this PR), or should
    the flag stay purely user-driven as `cli/commands/onboarded.py` originally

@@ -238,7 +238,11 @@ def test_summary_ends_with_a_next_block(tmp_path, stubbed):
     out = _clean(result.output)
     assert "NEXT:" in out
     assert "Claude Code" in out
-    assert "restart" in out.lower()
+    # The success handoff names the exact command that opens the workspace in
+    # a fresh session (shell-quoted path), plus a first question to try.
+    assert "fresh claude code session" in out.lower()
+    assert "&& claude" in out or "; claude" in out
+    assert "First question to try" in out
 
 
 def test_connectors_section_lists_available_connectors(tmp_path, monkeypatch, stubbed):
@@ -784,6 +788,7 @@ def test_resolve_credential_rejected_setup_code_exits_1_with_hint(monkeypatch):
         raise ExchangeCodeError("code invalid or expired", status_code=400)
 
     monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+    monkeypatch.setattr(onb, "get_token", lambda: None)  # no saved credential -> fatal
     with pytest.raises(typer.Exit) as exc_info:
         onb._resolve_onboard_credential(setup_code="stale-code", server_url="https://agnes.example.com", quiet=True)
     assert exc_info.value.exit_code == 1
@@ -804,6 +809,7 @@ def test_setup_code_rejection_surfaces_home_hint_via_cli(tmp_path, monkeypatch):
         raise ExchangeCodeError("code invalid or expired", status_code=400)
 
     monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
+    monkeypatch.setattr(onb, "get_token", lambda: None)  # no saved credential -> fatal
     result = runner.invoke(
         onboard_app,
         ["--workspace", str(tmp_path), "--setup-code", "stale-code", "--server-url", "https://agnes.example.com"],
@@ -1145,3 +1151,76 @@ def test_mark_onboarded_posts_agnes_init_and_never_raises(monkeypatch):
 
     monkeypatch.setattr("cli.client.api_post", boom)
     onb._mark_onboarded(quiet=True)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# Safe retry: a re-run that pastes the already-consumed setup code
+# ---------------------------------------------------------------------------
+
+
+def test_consumed_setup_code_falls_back_to_saved_credential(monkeypatch):
+    """The normal way a person retries after a later step failed is to paste
+    the SAME prompt again — whose code the first run already exchanged. That
+    must continue on the stored token, not send them back for a new code."""
+    from unittest.mock import patch
+
+    import typer
+
+    from cli.commands import onboard as onb
+    from cli.commands.auth import ExchangeCodeError
+
+    monkeypatch.setattr(onb, "_saved_credential_email_for", lambda server_url: "alice@example.com")
+    with patch("cli.commands.auth.exchange_cli_auth_code", side_effect=ExchangeCodeError("code invalid or expired", status_code=400)):
+        src = onb._resolve_onboard_credential(setup_code="used-code", server_url="https://agnes.example.com", quiet=True)
+    assert src == onb.AUTH_SAVED
+
+    # Without a stored credential FOR THIS SERVER the rejection stays fatal, with the hint.
+    monkeypatch.setattr(onb, "_saved_credential_email_for", lambda server_url: None)
+    with patch("cli.commands.auth.exchange_cli_auth_code", side_effect=ExchangeCodeError("code invalid or expired", status_code=400)):
+        try:
+            onb._resolve_onboard_credential(setup_code="used-code", server_url="https://agnes.example.com", quiet=True)
+        except typer.Exit as exc:
+            assert exc.exit_code == 1
+        else:
+            raise AssertionError("expected typer.Exit(1) when no saved credential exists")
+
+
+def test_connection_failure_during_exchange_stays_fatal_even_with_saved_token(monkeypatch):
+    from unittest.mock import patch
+
+    import typer
+
+    from cli.commands import onboard as onb
+    from cli.commands.auth import ExchangeCodeError
+
+    monkeypatch.setattr(onb, "get_token", lambda: "tok")
+    with patch("cli.commands.auth.exchange_cli_auth_code", side_effect=ExchangeCodeError("connection refused", status_code=None)):
+        try:
+            onb._resolve_onboard_credential(setup_code="c", server_url="https://agnes.example.com", quiet=True)
+        except typer.Exit as exc:
+            assert exc.exit_code == 1
+        else:
+            raise AssertionError("expected typer.Exit(1) on a connection failure")
+
+
+def test_saved_credential_email_for_requires_matching_server(tmp_path, monkeypatch):
+    """A token saved for another instance is not a credential for this one."""
+    import json as _json
+
+    from cli.commands import onboard as onb
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "token.json").write_text(_json.dumps({"access_token": "tok", "email": "alice@example.com"}))
+    monkeypatch.setattr(onb, "get_token", lambda: "tok")
+
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://agnes.example.com"})
+    assert onb._saved_credential_email_for("https://agnes.example.com/") == "alice@example.com"
+
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://other.example.com"})
+    assert onb._saved_credential_email_for("https://agnes.example.com") is None
+
+    monkeypatch.setattr("cli.config.load_config", lambda: {})  # no server recorded yet -> usable
+    assert onb._saved_credential_email_for("https://agnes.example.com") == "alice@example.com"
+
+    monkeypatch.setattr(onb, "get_token", lambda: None)
+    assert onb._saved_credential_email_for("https://agnes.example.com") is None

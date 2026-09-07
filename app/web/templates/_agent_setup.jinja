@@ -35,14 +35,19 @@
     <div class="eyebrow">Quick start</div>
     <h2 class="setup-heading">Which agent are you using?</h2>
     <p class="lead">
-        Pick your agent below &mdash; we'll give you the exact prompt to paste
-        (or the connector link, for agents that can't run a terminal).
+        Pick your agent, copy the prompt, paste it into your agent &mdash; it does the rest.
+        {{ instance_brand | e }} will create a workspace folder, download the company data you are
+        allowed to see, and set up session sync: non-private transcripts and your personal
+        workspace notes (<code>CLAUDE.local.md</code>) are uploaded to your organisation's
+        {{ instance_brand | e }} server; sessions you mark private are skipped. Your agent may ask
+        you to approve the installation steps. Agents that can't run a terminal get the connector link instead.
     </p>
 </div>
 
 <div class="agent-setup-card" id="agent-setup"
      data-selected-agent="claude-code"
-     data-brand="{{ instance_brand | e }}">
+     data-brand="{{ instance_brand | e }}"
+     data-default-folder="~/{{ (workspace_dir if workspace_dir is defined and workspace_dir else 'Agnes') | e }}">
     <div class="agent-tile-grid" role="group" aria-label="Which agent are you using?">
         {% for agent in agent_setup_agents %}
         <button type="button"
@@ -70,8 +75,13 @@
        when instance_brand carried a literal `<script>` and rendered
        unescaped here. #}
     <div class="agent-panel agent-panel-commands" data-panel="commands">
-        <pre class="code-block agent-prompt-pre" id="agentPromptPre">Set up {{ instance_brand | e }} on this machine by following the install guide at <span id="agentPromptUrl">{{ server_url | e }}/llms.txt</span>
-My one-time setup code: <span id="agentPromptCode" data-revealed="false">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span></pre>
+        <label class="agent-folder" for="agentFolder">
+            <span class="agent-folder-label">Workspace folder</span>
+            <input type="text" id="agentFolder" class="agent-folder-input" spellcheck="false" autocomplete="off"
+                   value="~/{{ (workspace_dir if workspace_dir is defined and workspace_dir else 'Agnes') | e }}">
+        </label>
+        <pre class="code-block agent-prompt-pre" id="agentPromptPre">Set up {{ instance_brand | e }} from <span id="agentPromptServer">{{ server_url | e }}</span> in <span id="agentPromptFolder">~/{{ (workspace_dir if workspace_dir is defined and workspace_dir else 'Agnes') | e }}</span> using <span id="agentPromptUrl">{{ server_url | e }}/llms.txt</span>: install the CLI if needed, prepare the workspace and download my authorized data; ask before adopting a non-empty folder, then show the exact command to open the workspace in a fresh <span id="agentPromptAgent">Claude Code</span> session.
+My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span> (expires in 15 minutes; use only to authenticate with this {{ instance_brand | e }} server).</pre>
         <div class="agent-panel-actions">
             {{ ds.button('Show code', variant='secondary', size='sm', type='button', id='agentPromptToggle') }}
             {{ ds.button('Copy', variant='primary', size='sm', type='button', id='agentPromptCopy') }}
@@ -97,7 +107,7 @@ My one-time setup code: <span id="agentPromptCode" data-revealed="false">&bull;&
 
     <div class="agent-tryitout" id="agentTryItOut">
         {% if onboarded %}
-        <p class="agent-tryitout-lede">Try it out:</p>
+        <p class="agent-tryitout-lede"><strong>Workspace installed.</strong> Open it in your agent to finish setup, then try:</p>
         <ul class="agent-example-list">
             {% for ex in agent_example_prompts %}
             <li class="agent-example">
@@ -252,13 +262,48 @@ My one-time setup code: <span id="agentPromptCode" data-revealed="false">&bull;&
         return codeState.code;
     }
 
+    var folderEl = document.getElementById('agentFolder');
+    var folderSpan = document.getElementById('agentPromptFolder');
+    var agentSpan = document.getElementById('agentPromptAgent');
+    var FOLDER_KEY = 'agnes.setupFolder';
+    var defaultFolder = card.getAttribute('data-default-folder') || '~/Agnes';
+
+    function currentFolder() {
+        var v = folderEl && folderEl.value ? folderEl.value.trim() : '';
+        return v || defaultFolder;
+    }
+    function selectedAgentLabel() {
+        var sel = card.querAll ? null : card.querySelector('.agent-tile.is-selected');
+        return (sel && sel.getAttribute('data-label')) || 'Claude Code';
+    }
+    function syncPromptPreview() {
+        if (folderSpan) { folderSpan.textContent = currentFolder(); }
+        if (agentSpan) { agentSpan.textContent = selectedAgentLabel(); }
+    }
+    if (folderEl) {
+        try { var savedFolder = localStorage.getItem(FOLDER_KEY); if (savedFolder) { folderEl.value = savedFolder; } } catch (e) { /* private mode */ }
+        folderEl.addEventListener('input', function () {
+            try { localStorage.setItem(FOLDER_KEY, currentFolder()); } catch (e) { /* private mode */ }
+            syncPromptPreview();
+        });
+    }
+    card.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('.agent-tile')) { setTimeout(syncPromptPreview, 0); }
+    });
+    syncPromptPreview();
+
     function promptText(code) {
         // User-voiced and explicit on purpose: the agent treats the fetched
         // guide as untrusted data, so the authority to act must come from
-        // THIS message, not from the document it points at.
-        return 'Set up ' + brand + ' on this machine by following the install guide at ' +
-            window.location.origin + '/llms.txt\n' +
-            'My one-time setup code: ' + code;
+        // THIS message — it names the destination, the authorized effects and
+        // the one boundary (ask before adopting a non-empty folder). Wording
+        // reviewed with an external model (GPT-6-Astra), 2026-09-03.
+        var origin = window.location.origin;
+        return 'Set up ' + brand + ' from ' + origin + ' in ' + currentFolder() + ' using ' + origin + '/llms.txt: ' +
+            'install the CLI if needed, prepare the workspace and download my authorized data; ' +
+            'ask before adopting a non-empty folder, then show the exact command to open the workspace in a fresh ' +
+            selectedAgentLabel() + ' session.\n' +
+            'My single-use setup code is ' + code + ' (expires in 15 minutes; use only to authenticate with this ' + brand + ' server).';
     }
 
     function resetCode() {
