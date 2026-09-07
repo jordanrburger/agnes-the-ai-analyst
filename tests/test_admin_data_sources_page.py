@@ -300,8 +300,29 @@ class TestWizardRegisterPayloadContract:
         assert '<option value="remote">' in picker_row
         # …and the payload reads it, keeping the old behavior as fallback.
         assert 'query_mode: modeSel ? modeSel.value : "materialized"' in tpl
-        # The regression: the mode hardcoded in the register payload.
-        assert 'query_mode: "materialized",' not in tpl
+        # The regression: the mode hardcoded in the KEBOOLA register payload
+        # specifically — scoped to that one `fetch` body (not the whole
+        # template) since TCRD-277 gave Databricks' OWN manual-rows payload
+        # a legitimately hardcoded `query_mode: "materialized"` (that source
+        # type has no live/materialized picker at all yet, unlike Keboola's
+        # per-row select asserted above).
+        kb_start = tpl.index("source_table: cb.dataset.tableBare || cb.dataset.tableName")
+        keboola_payload = tpl[kb_start : kb_start + 400]
+        assert 'query_mode: "materialized",' not in keboola_payload
+
+    def test_keboola_picker_reads_registered_unverified_off_the_response(self):
+        """TCRD-277 item 2: this bucket picker is the surface an admin
+        actually hits the ticket's own Keboola-shaped defect on (a fresh
+        instance registering a keboola table with no keboola connection
+        configured) — it must read the response body's `status` and render
+        a distinct badge, not silently fall through to the verified
+        "✓ registered" style for every 2xx."""
+        tpl = self._template_text()
+        success = tpl[tpl.index("if (r.ok || r.status === 201) {") :]
+        success = success[: success.index("} else if (r.status === 409)")]
+        assert "r.json()" in success
+        assert 'rb.status === "registered_unverified"' in success
+        assert "ds-table-status warn" in success or '"warn"' in success
 
     def test_scoped_token_note_wired(self):
         """Bucket-scoped tokens get a partial listing — the picker must say so."""
@@ -1397,8 +1418,14 @@ class TestDatabricksWizardCredentialAndRestartNotice:
     row, not the `data_source.databricks` server-config yaml overlay, and
     stores the token in the row's own vault slot by connection id — a row is
     read live by every process, so the old `restart_required` notice (and
-    the two-click "hold the wizard open" flow it justified) is gone: the
-    wizard is a straight line to /admin/tables again.
+    the two-click "hold the wizard open" flow it justified) is gone.
+
+    TCRD-277 item 3: the save used to close the wizard and navigate to
+    /admin/tables the moment host/warehouse_id/token were saved, WITHOUT
+    ever confirming the workspace was reachable, and without ever letting a
+    Databricks admin reach steps 2-4 (table browse, bundle, share) every
+    other source gets. A passing `POST .../test` probe now gates the
+    advance to step 2 instead.
 
     Source-level assertions: this is inline template JS with no module
     boundary to import."""
@@ -1435,14 +1462,45 @@ class TestDatabricksWizardCredentialAndRestartNotice:
         assert 'kind: "storage"' in save or "kind: 'storage'" in save
         assert "datasource-secrets" not in save
 
-    def test_no_restart_notice_and_the_wizard_is_a_straight_line(self):
-        """D2.3's headline: a row is read live by every process, so the save
-        navigates straight to /admin/tables — no held-open second click."""
+    def test_no_restart_notice(self):
+        """D2.3's headline: a row is read live by every process, so no
+        `restart_required` notice is needed — held-open two-click flows are
+        gone for good, independent of item 3's navigation fix below."""
         src = self._template()
         assert "_dbxSaveDone" not in src
         assert "restart_required" not in src
-        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function openWizard")]
-        assert save.count('window.location.href = "/admin/tables"') == 1
+
+    def test_a_passing_probe_advances_to_step_two_instead_of_navigating_away(self):
+        """TCRD-277 item 3: the save function itself, on a passing `/test`,
+        must render the table-entry step rather than close the wizard and
+        navigate to /admin/tables — sabotage this (restore the old
+        `closeWizard(); window.location.href = "/admin/tables";` tail) and
+        this is the test that catches it."""
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        assert 'window.location.href = "/admin/tables"' not in save
+        assert "closeWizard()" not in save
+        assert "_setWizStep(2)" in save
+        assert "_renderDbxRowsEditor(probe)" in save
+
+    def test_a_passing_probe_is_the_gate_not_the_client_side_url_check_alone(self):
+        """Item 1's whole point: the client-side host-string validation was
+        never a substitute for actually contacting the workspace. The save
+        function must call the connection's own `/test` endpoint and act on
+        its `ok` field before advancing."""
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        assert "/test`" in save
+        assert "probe.ok" in save
+
+    def test_a_failing_probe_keeps_the_wizard_on_step_one_with_the_reason(self):
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        gate = save[save.index("if (!probe.ok)") :]
+        gate = gate[: gate.index("\n    }")]
+        assert "err.textContent" in gate
+        assert "return;" in gate
+        assert "_setWizStep" not in gate
 
     def test_the_databricks_branch_of_the_connect_button_just_saves(self):
         src = self._template()

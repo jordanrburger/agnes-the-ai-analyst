@@ -533,6 +533,10 @@
   .ds-table-status { font-size: 11px; flex-shrink: 0; min-width: 90px; text-align: right; }
   .ds-table-status.ok { color: var(--ds-accent-success-ink); }
   .ds-table-status.fail { color: var(--ds-accent-danger-ink); }
+  /* TCRD-277 item 2: "registered (unverified)" — a table pinned to a
+     connection with no recorded passing test — gets its own tone, not a
+     silent fallthrough to the "ok" (verified) green. */
+  .ds-table-status.warn { color: var(--ds-accent-warn-ink); }
   .ds-browse-actions {
     display: flex; align-items: center; gap: 8px; margin-top: 10px;
     padding-top: 10px; border-top: 1px solid var(--border, var(--ds-border));
@@ -732,15 +736,15 @@
 
   .ds-bqcred, .ds-sfcred, .ds-dbxcred { display: flex; align-items: center; gap: 8px; min-height: 26px; }
 
-  /* ── Step 2 (BigQuery): manual rows editor ── */
-  .ds-bqrow, .ds-sfrow { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-  .ds-bqrow input, .ds-sfrow input, .ds-sfrow select {
+  /* ── Step 2 (BigQuery / Databricks): manual rows editor ── */
+  .ds-bqrow, .ds-sfrow, .ds-dbxrow { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .ds-bqrow input, .ds-sfrow input, .ds-sfrow select, .ds-dbxrow input {
     flex: 1; font: inherit; font-size: 13px; padding: 7px 10px;
     border: 1px solid var(--border, var(--ds-border)); border-radius: 8px;
     background: var(--surface, var(--ds-surface)); color: var(--ds-text-primary);
   }
-  .ds-bqrow .ds-table-status, .ds-sfrow .ds-table-status { flex: 0 0 auto; }
-  .ds-bqrow button, .ds-sfrow button { flex: 0 0 auto; }
+  .ds-bqrow .ds-table-status, .ds-sfrow .ds-table-status, .ds-dbxrow .ds-table-status { flex: 0 0 auto; }
+  .ds-bqrow button, .ds-sfrow button, .ds-dbxrow button { flex: 0 0 auto; }
 
   /* ── Pipeline strip — connected → synced → semantic → feeding whom, on
         every source card. Four (or three) cells reading across the whole

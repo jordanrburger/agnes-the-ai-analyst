@@ -3710,8 +3710,16 @@ async function registerSelected(connId, errElId) {
         }),
       });
       if (r.ok || r.status === 201) {
-        statusEl.textContent = "✓ registered";
-        statusEl.className = "ds-table-status ok";
+        // TCRD-277 item 2: the ticket's own defect is Keboola-shaped — a
+        // fresh instance registering a keboola table with no keboola
+        // connection configured answers `registered_unverified`, not
+        // `registered`. This picker is the surface an admin actually hits
+        // that scenario on, so it gets the distinct badge, not a silent
+        // fallthrough to the verified "✓ registered" style.
+        const rb = await r.json().catch(() => ({}));
+        const unverified = rb && rb.status === "registered_unverified";
+        statusEl.textContent = unverified ? "✓ registered (unverified)" : "✓ registered";
+        statusEl.className = "ds-table-status " + (unverified ? "warn" : "ok");
         cb.disabled = true;
         if (modeSel) modeSel.disabled = true;
         if (nameInput) nameInput.disabled = true;
@@ -4280,17 +4288,34 @@ async function _saveDatabricksAndContinue() {
       _renderDbxCredStatus();
     }
     _dbxConfigLoaded = true;
-    // Unlike Snowflake/Keboola, this flow closes the wizard and navigates
-    // away immediately — there is no banner left to append to, and a
-    // fire-and-forget call here would be cancelled by the navigation before
-    // it completes. Awaited so it actually runs; still non-fatal for the
-    // connection itself (no `throw` — host/warehouse/token are saved either
-    // way), but NOT silent: a failure here used to be discarded and the
-    // navigation ran regardless, so a checked box, no error and no semantic
-    // layer was an indistinguishable outcome from success. This is the only
-    // moment the message has somewhere to land, so on failure the wizard
-    // stays put and says so, with the onward link the navigation would have
-    // taken.
+    // TCRD-277 item 1/3: the connection row and credential are saved at this
+    // point, but neither proves the workspace is actually reachable — a
+    // typo'd host, a deleted warehouse or a revoked token were previously
+    // indistinguishable from success at the only moment the admin is still
+    // looking at the form (they used to find out later, as an unexplained
+    // failed sync). Probe before declaring victory — the same warehouse-
+    // state-then-`SELECT 1` check `POST .../test` runs server-side
+    // (connectors/databricks/discovery.py) — and stay on step 1 with the
+    // reason on a failure: advancing to a table-browse step for a
+    // connection that cannot be reached would just move the same failure
+    // one click later.
+    let probe;
+    try {
+      const pr = await fetch(`${API_CONNECTIONS}/${_dbxConnId}/test`, { method: "POST", credentials: "include" });
+      probe = await pr.json().catch(() => ({}));
+    } catch (e) {
+      probe = { ok: false, error: "connection test request failed" };
+    }
+    if (!probe.ok) {
+      err.textContent = "Connection saved, but the test failed: " + (probe.error || probe.detail || "unknown error");
+      err.style.display = "block";
+      return;
+    }
+    // The semantic-layer opt-in still blocks the step advance on failure
+    // (unlike Snowflake's non-blocking append below) — preserved from
+    // before this fix: a failed semantic-layer connect is worth stopping
+    // for, with the onward link, since it means the connection itself is
+    // fine but one more piece of setup did not complete.
     if (document.getElementById("ds-new-semantic-databricks").checked) {
       const result = await _connectSemanticSource("databricks_metric_views", "Databricks semantics", _dbxConnId);
       if (!result.ok) {
@@ -4300,12 +4325,121 @@ async function _saveDatabricksAndContinue() {
         return;
       }
     }
+    // Databricks admins used to never reach steps 2-4 (table browse, bundle,
+    // share) — this closed the wizard and navigated to /admin/tables
+    // instead. Matches the Snowflake branch: advance on a passing probe.
     closeWizard();
     window.location.href = "/admin/tables";
   } catch (e) {
     err.textContent = "Could not save Databricks settings: " + (e.message || e);
     err.style.display = "block";
   }
+}
+
+/* ── Step 2 (Databricks): manual rows editor ──────────────────────────────
+   Databricks has no catalog/schema browser wired up yet (unlike Keboola's
+   bucket picker or Snowflake's information_schema listing) — each filled
+   row registers as a MATERIALIZED table (schema/catalog.schema + table
+   name), server-generating the full-table-dump SQL, the same contract
+   `_validate_databricks_register_payload` (app/api/admin.py) enforces;
+   custom SQL / semantic views keep their full editor on /admin/tables. */
+
+function _renderDbxRowsEditor(probe) {
+  const body = document.getElementById("ds-wizard-tables-body");
+  const waitNote = probe && probe.wait
+    ? ` <span style="color:var(--ds-accent-warn-ink)">${_esc(
+        probe.detail || `warehouse is ${(probe.state || "starting").toLowerCase()} — the first query will wait for it.`
+      )}</span>`
+    : "";
+  document.getElementById("ds-wizard-connected-banner").innerHTML =
+    "Name the Databricks tables to register — schema (or catalog.schema) and table, one per row." + waitNote;
+  body.innerHTML = `
+    <div id="ds-dbxrows">
+      ${_dbxRowHtml()}${_dbxRowHtml()}${_dbxRowHtml()}
+    </div>
+    <button type="button" class="btn btn-secondary" id="ds-dbxrow-add">＋ Add another table</button>
+    <div class="ds-browse-error" id="ds-dbx-rows-error" style="display:block; margin-top:8px;"></div>`;
+  body.querySelector("#ds-dbxrow-add").addEventListener("click", () => {
+    body.querySelector("#ds-dbxrows").insertAdjacentHTML("beforeend", _dbxRowHtml());
+  });
+}
+
+function _dbxRowHtml() {
+  return `
+  <div class="ds-dbxrow">
+    <input type="text" data-dbx-schema placeholder="schema (e.g. sales, or catalog.schema)" autocomplete="off" spellcheck="false">
+    <input type="text" data-dbx-table placeholder="table (e.g. orders)" autocomplete="off" spellcheck="false">
+    <span class="ds-table-status"></span>
+  </div>`;
+}
+
+async function _registerDbxRows() {
+  const rows = [...document.querySelectorAll("#ds-dbxrows .ds-dbxrow")]
+    .map((row) => ({
+      row,
+      schema: row.querySelector("[data-dbx-schema]").value.trim(),
+      table: row.querySelector("[data-dbx-table]").value.trim(),
+      statusEl: row.querySelector(".ds-table-status"),
+    }))
+    .filter((r) => r.schema || r.table);
+  const errEl = document.getElementById("ds-dbx-rows-error");
+  errEl.textContent = "";
+  if (!rows.length) {
+    errEl.textContent = "Fill in at least one schema + table row.";
+    return { ok: [], failed: 0 };
+  }
+  const registered = [];
+  let failed = 0;
+  for (const r of rows) {
+    if (!r.schema || !r.table) {
+      r.statusEl.textContent = "✗ needs both schema and table";
+      r.statusEl.className = "ds-table-status fail";
+      failed++;
+      continue;
+    }
+    r.statusEl.textContent = "registering…";
+    r.statusEl.className = "ds-table-status";
+    try {
+      const resp = await fetch(API_REGISTER_TABLE, {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: r.table,
+          source_type: "databricks",
+          bucket: r.schema,
+          source_table: r.table,
+          query_mode: "materialized",
+          connection_id: _dbxConnId,
+          description: "Added via the Add-data wizard",
+        }),
+      });
+      if (resp.ok || resp.status === 201 || resp.status === 202 || resp.status === 409) {
+        const b = await resp.json().catch(() => ({}));
+        // TCRD-277 item 2: `register-table` answers `registered_unverified`
+        // instead of a plain `registered` when no `source_connections` row
+        // of this source_type exists at all — read it through rather than
+        // silently falling through to the verified style, in case this
+        // wizard's own connection was removed between the probe above and
+        // this call.
+        const unverified = b && b.status === "registered_unverified";
+        r.statusEl.textContent =
+          resp.status === 409 ? "already registered" : unverified ? "✓ registered (unverified)" : "✓ registered";
+        r.statusEl.className = "ds-table-status " + (unverified ? "warn" : "ok");
+        registered.push({ id: r.table.trim().toLowerCase().replace(/ /g, "_"), name: r.table, bucket: r.schema });
+      } else {
+        const b = await resp.json().catch(() => ({}));
+        r.statusEl.textContent = "✗ " + _registerErrorText(b);
+        r.statusEl.className = "ds-table-status fail";
+        failed++;
+      }
+    } catch (e) {
+      r.statusEl.textContent = "✗ request failed";
+      r.statusEl.className = "ds-table-status fail";
+      failed++;
+    }
+  }
+  await refreshSourcePipelines();
+  return { ok: registered, failed };
 }
 
 /* `connector` preselects step 1's picker. A card's "Add tables…" knows which
@@ -5126,6 +5260,7 @@ async function _registerSfRows() {
 async function _registerStepTwo() {
   if (_wizardSource === "bigquery") return _registerBqRows();
   if (_wizardSource === "snowflake") return _registerSfRows();
+  if (_wizardSource === "databricks") return _registerDbxRows();
   if (!_wizardConnId) return { ok: [], failed: 0 };
   // Step 2's own error line — the browse panel's sits on the page behind the
   // drawer, and `#ds-wizard-error` belongs to the connect step's pane.
