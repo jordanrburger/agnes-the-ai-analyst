@@ -40,6 +40,15 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Changed
 
+- **`agnes init` seeds a narrower permission allow-list into the workspace's
+  `.claude/settings.json`**: `["Read", "Grep", "Glob", "Bash(agnes *)"]`
+  instead of `["Read", "Bash", "Bash(agnes *)", "Grep", "Glob"]`. Every
+  `agnes` command still runs without a prompt in any permission mode; other
+  shell commands no longer bypass the person's own mode (the auto-mode
+  classifier on Pro/Max/Team, a prompt in Manual). The seed was always
+  project-scoped; only the bare `Bash` entry is gone. Existing workspaces are
+  untouched (the seed is written only when the file is absent).
+
 - **Root and post-login redirects are onboarding-aware.** A user who has
   not completed onboarding (`users.onboarded` false) now lands on `/home`
   (the install guide) from `/` and after Google, Microsoft, password and

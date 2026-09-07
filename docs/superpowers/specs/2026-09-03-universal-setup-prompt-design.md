@@ -300,12 +300,37 @@ changed as a result, and what was deliberately not changed:
 - *Remove marketplace registration from the first run.* Kept, because it is
   what delivers skills/plugins/MCP servers and the person asked for exactly
   that; it stays non-fatal and is excluded from the success criteria.
-- *Remove the blanket `Bash` allow that `agnes init` seeds into
-  `.claude/settings.json`* (`["Read", "Bash", "Bash(agnes *)", "Grep", "Glob"]`).
-  The reviewer called this a release blocker. It is pre-existing behaviour
-  with a real UX cost (every non-`agnes` shell command would prompt) and is
-  therefore left as an explicit decision for the maintainers, not changed
-  silently here. **Recommendation: narrow it before shipping to end users.**
+**Revision 3 — the permission seed (round 3, decided from verified Claude
+Code documentation)**
+
+Facts checked in the current docs: the seed goes into the *project* file
+`.claude/settings.json`, so it was never global; `permissions.defaultMode:
+"auto"` has no effect from project or local settings (a repository cannot
+switch anyone into auto mode); on Pro, Max and Team plans auto mode is the
+built-in starting mode, while Enterprise plans and API-key sessions start in
+Manual; allow rules resolve immediately in every mode (they skip the
+classifier) and project allow rules apply once the person trusts the folder.
+The first-session install commands run before the seed exists, so the seed
+cannot influence them either way.
+
+Decision: the seed is narrowed to `["Read", "Grep", "Glob", "Bash(agnes *)"]`
+— every `agnes` command runs without a prompt in any mode; other shell
+commands keep the person's own mode (classifier on Pro/Max/Team, a prompt in
+Manual). No blanket `python`/`duckdb`/package-installer allowances: they grant
+far more than routine analysis needs, and project scope controls *where* a
+rule applies, not what an approved process can touch. Sandbox auto-allow
+(`sandbox.enabled` + `sandbox.autoAllowBashIfSandboxed`) was considered as a
+Manual-mode convenience and left out of this change (platform limits, native
+Windows unsupported).
+
+The sentence the docs and the page should use, without over-promising:
+
+> Agnes preserves your existing Claude Code permission mode. Installation may
+> require approvals; auto mode reduces them where it is enabled. After you
+> trust the prepared workspace, its permission rules allow `agnes` commands
+> without further approval, unless other applicable restrictions require it.
+> Other commands follow Claude Code's configured permissions and your
+> organisation's policy.
 
 **Also fixed in this revision:** `_create_cli_auth_code`'s new `ttl`
 parameter is resolved at call time (a default bound at definition time
@@ -316,7 +341,7 @@ classification (`/api/me/setup-code` is REST-only by design).
 | # | Follow-up | Effort |
 |---|---|---|
 | P10 | Align or retire the legacy Desktop-based guide so one default folder exists | S |
-| P11 | Narrow the `agnes init` permission seed (drop bare `Bash`) — maintainers' decision | S |
+| P11 | ~~Narrow the `agnes init` permission seed~~ — done in revision 3 (see above) | — |
 
 ## 13. Open questions for review
 
