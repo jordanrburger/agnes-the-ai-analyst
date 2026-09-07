@@ -4328,8 +4328,8 @@ async function _saveDatabricksAndContinue() {
     // Databricks admins used to never reach steps 2-4 (table browse, bundle,
     // share) — this closed the wizard and navigated to /admin/tables
     // instead. Matches the Snowflake branch: advance on a passing probe.
-    closeWizard();
-    window.location.href = "/admin/tables";
+    _setWizStep(2);
+    _renderDbxRowsEditor(probe);
   } catch (e) {
     err.textContent = "Could not save Databricks settings: " + (e.message || e);
     err.style.display = "block";
