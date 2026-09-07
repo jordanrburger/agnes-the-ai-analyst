@@ -177,12 +177,14 @@ the shortest path is *admin-first*: publish once, users click Connect.
 
 ## 7. Scoring (expert estimates, to be replaced by pilot data)
 
-Eight dimensions, 1–5, weights in parentheses (sum 100).
+Eight dimensions scored as qualities, 1–5 where **higher is better** (so
+"Ease" rising from 2 to 4 means fewer user actions, 7 → 3), weights in
+parentheses (sum 100).
 
 | Dimension | Today | Prototype | Planned | What moves it |
 |---|---|---|---|---|
-| D1 Friction (15) | 2 | 4 | 5 | P2, P6, P7 |
-| D2 Time to first answer (15) | 2 | 4 | 4 | bounded by installing the agent itself; P8 bypasses it |
+| D1 Ease / low friction (15) | 2 | 4 | 5 | P2, P6, P7 |
+| D2 Speed to first answer (15) | 2 | 4 | 4 | bounded by installing the agent itself; P8 bypasses it |
 | D3 Secret handling (20) | 2 | 4 | 5 | P7 (org OAuth), rotation note for E1 |
 | D4 Agent coverage (10) | 1 | 4 | 5 | P5, P6 |
 | D5 Robustness (15) | 2 | 3 | 4 | P4, P9 |
