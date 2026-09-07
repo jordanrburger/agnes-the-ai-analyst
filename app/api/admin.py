@@ -5082,6 +5082,54 @@ _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE: frozenset[str] = frozenset(
 )
 
 
+def _source_type_has_real_configuration(source_type: Optional[str]) -> bool:
+    """True when ``source_type`` is backed by something real on this
+    instance — a named ``source_connections`` row of that type, a match
+    with the instance's primary ``data_source.type``, a non-empty legacy
+    ``data_source.<source_type>`` yaml block, or membership in
+    ``_SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE`` (Jira/local — no
+    connection concept to check at all).
+
+    False only for the one case ``_validate_source_type_configured`` still
+    lets THROUGH (its bootstrap-permissive branch): a fresh/local-only
+    instance registering some other source_type with nothing behind it —
+    no connection, no credential, nothing. Shared by that validator (which
+    raises when this is False AND the primary isn't local/csv) and
+    ``register_table``'s ``registered``/``registered_unverified`` status
+    (TCRD-277 item 2) — a row that only got through because of the
+    bootstrap-permissive branch is exactly the "claiming work it did not
+    do" defect the Databricks warehouse probe (item 1) closes one layer up.
+
+    A bare/None ``source_type`` reads as configured (True) — legacy CLI
+    scripts that omit it are a pre-existing tolerance, not this predicate's
+    concern.
+    """
+    if not source_type:
+        return True
+    if source_type in _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE:
+        return True
+
+    from app.instance_config import get_data_source_type, get_value
+
+    if source_type == get_data_source_type():
+        return True
+
+    # Registry is the source of truth (spec 2026-06-12): a configured
+    # `source_connections` row of this type means the row can sync, regardless
+    # of the legacy `data_source.type`. Checked before the instance.yaml
+    # fallback below — a keboola connection added via /admin/data-sources must
+    # count as configured even on a bigquery-primary instance.
+    from src.repositories import source_connections_repo
+
+    if source_connections_repo().list(source_type=source_type):
+        return True
+
+    # Legacy fallback (instance.yaml is a first-boot seed, not the authority):
+    # a non-empty `data_source.<source_type>` block counts too. Empty
+    # dict / None / "" all count as "not configured".
+    return bool(get_value("data_source", source_type, default=None))
+
+
 def _validate_source_type_configured(source_type: Optional[str]) -> None:
     """Refuse register-table requests whose ``source_type`` isn't actually
     configured on this instance.
@@ -5092,18 +5140,8 @@ def _validate_source_type_configured(source_type: Optional[str]) -> None:
     No upfront error, no operator-visible signal until they noticed the
     table was missing from `agnes catalog`.
 
-    A source_type is considered configured when:
-
-    - a named ``source_connections`` row of that type exists — the registry
-      is the source of truth (spec 2026-06-12); a connection added via
-      /admin/data-sources lets that type register regardless of the legacy
-      ``data_source.type``, OR
-    - it matches the instance's primary ``data_source.type``, OR
-    - a non-empty ``data_source.<source_type>`` block exists in the
-      effective `instance.yaml` (legacy first-boot seed), OR
-    - it's in the small allowlist of types that don't sit under
-      `data_source.*` at all (Jira, local — see
-      ``_SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE``).
+    See :func:`_source_type_has_real_configuration` for what counts as
+    configured.
 
     Special case: when the configured primary is ``'local'`` (or its
     documented alias ``'csv'`` — the default when an instance is freshly
@@ -5113,40 +5151,17 @@ def _validate_source_type_configured(source_type: Optional[str]) -> None:
     against a not-yet-fully-configured instance. The misconfiguration that
     this validator targets is the *explicit mismatch*: `type=bigquery`
     instance + `source_type=keboola` payload with no keboola connection and
-    no `data_source.keboola.*` block. That case still 422s.
-
-    A bare/None source_type is tolerated for backward compat with legacy
-    CLI scripts; the route resolves it later against
-    ``get_data_source_type()``.
+    no `data_source.keboola.*` block. That case still 422s. (This
+    permissive branch is also the one gap ``register_table`` reports back
+    as ``registered_unverified`` rather than a bare ``registered`` — see
+    the shared predicate's docstring.)
     """
-    if not source_type:
-        return
-    if source_type in _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE:
+    if _source_type_has_real_configuration(source_type):
         return
 
-    from app.instance_config import get_data_source_type, get_value
+    from app.instance_config import get_data_source_type
 
     configured_primary = get_data_source_type()
-    if source_type == configured_primary:
-        return
-
-    # Registry is the source of truth (spec 2026-06-12): a configured
-    # `source_connections` row of this type means the row can sync, regardless
-    # of the legacy `data_source.type`. Checked before the instance.yaml
-    # fallbacks below — a keboola connection added via /admin/data-sources must
-    # let keboola tables register even on a bigquery-primary instance.
-    from src.repositories import source_connections_repo
-
-    if source_connections_repo().list(source_type=source_type):
-        return
-
-    # Legacy fallback (instance.yaml is a first-boot seed, not the authority):
-    # accept if a non-empty `data_source.<source_type>` block exists. Empty
-    # dict / None / "" all count as "not configured".
-    secondary_block = get_value("data_source", source_type, default=None)
-    if secondary_block:
-        # Truthy non-empty dict / mapping / scalar — treat as configured.
-        return
 
     # Bootstrap-friendliness: a primary of 'local' (or its documented alias
     # 'csv') means the instance hasn't been pointed at a real source yet (or
@@ -6061,6 +6076,24 @@ def register_table(
 
     if not is_bigquery:
         message = None
+        # TCRD-277 item 2: on a fresh instance (an unset `data_source.type`
+        # defaults to 'local'/'csv'), `_validate_source_type_configured`
+        # above lets a registration through via its bootstrap-permissive
+        # branch even when NOTHING backs the source_type — no
+        # `source_connections` row, no credential, nothing. The row still
+        # answered a bare `{"status": "registered"}`, indistinguishable from
+        # one pointed at a real, working connection — the same "claiming
+        # work it did not do" defect the Databricks warehouse probe (item 1)
+        # exists to close, one layer up. `_source_type_has_real_
+        # configuration` is the SAME predicate the validator above uses to
+        # decide whether to raise — reused rather than re-derived, so this
+        # can't drift from what "configured" means there (in particular: a
+        # legacy `data_source.<type>` yaml block, or a match with the
+        # instance's primary type, both count as configured and must NOT
+        # read as unverified — only the bootstrap-permissive gap does).
+        status_label = (
+            "registered" if _source_type_has_real_configuration(request.source_type) else "registered_unverified"
+        )
         if request.source_type == "databricks" and request.query_mode == "remote":
             # A remote Databricks row is queryable the moment it is registered
             # — `agnes query --remote` reads the registry directly and ships
@@ -6122,7 +6155,7 @@ def register_table(
         # Keboola / Jira / local rows are insert-only here. 201 Created — the
         # decorator no longer carries a default status, so each branch is
         # explicit about its code (BQ branch overrides via JSONResponse).
-        content = {"id": table_id, "name": request.name, "status": "registered"}
+        content = {"id": table_id, "name": request.name, "status": status_label}
         if message:
             content["message"] = message
         return JSONResponse(status_code=201, content=content)
@@ -8947,7 +8980,11 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
 
     for call in statement.find_all(exp.ArrayContains):
         a, b = call.this, call.expression
-        lit = _string_literal(b) if _is_user_groups_placeholder(a) else (_string_literal(a) if _is_user_groups_placeholder(b) else None)
+        lit = (
+            _string_literal(b)
+            if _is_user_groups_placeholder(a)
+            else (_string_literal(a) if _is_user_groups_placeholder(b) else None)
+        )
         if lit:
             names.add(lit)
 
@@ -9225,7 +9262,9 @@ def preview_table_policy_matrix(
                     persona_groups=persona["groups"],
                 )
             except Exception as exc:
-                raise HTTPException(status_code=422, detail=_policy_preview_failed_detail(exc, table_id=table_id)) from exc
+                raise HTTPException(
+                    status_code=422, detail=_policy_preview_failed_detail(exc, table_id=table_id)
+                ) from exc
             visible_keys = {_row_key(r) for r in result["sample_rows"]} & universe_keys
             persona_visible_keys.append(visible_keys)
             entries.append(

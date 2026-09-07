@@ -152,6 +152,64 @@ def test_register_table_with_valid_connection_id(seeded_app, _conn_id):
     assert r.json()["id"] == "with_conn_table"
 
 
+def test_register_table_with_no_connection_of_that_type_reports_unverified(seeded_app):
+    """TCRD-277 item 2: the actual defect. A fresh instance (its `data_
+    source.type` unset, defaulting to 'local'/'csv') lets a
+    `source_type=keboola` registration through `_validate_source_type_
+    configured`'s bootstrap-permissive branch even though NOTHING backs
+    keboola on it — no `source_connections` row, no credential. Pre-fix this
+    answered a bare `{"status": "registered"}`, indistinguishable from a
+    table pointed at a real, working connection. `seeded_app` creates no
+    keboola `source_connections` row, so this is exactly that instance."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+
+    r = c.post(
+        "/api/admin/register-table",
+        json=_base_payload("no_kbc_conn_table"),
+        headers=_auth(token),
+    )
+    assert r.status_code == 201
+    assert r.json()["status"] == "registered_unverified"
+
+
+def test_register_table_with_a_configured_connection_of_that_type_reports_registered(seeded_app, _conn_id):
+    """The predicate is "does a `source_connections` row of this source_type
+    exist", not "is a specific `connection_id` pinned/verified" — a keboola
+    connection existing anywhere is enough to answer `registered`, whether
+    or not this particular row names it via `connection_id`."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+
+    r = c.post(
+        "/api/admin/register-table",
+        json=_base_payload("has_kbc_conn_table"),
+        headers=_auth(token),
+    )
+    assert r.status_code == 201
+    assert r.json()["status"] == "registered"
+
+
+def test_register_table_local_source_type_is_never_flagged_unverified(seeded_app):
+    """`local`/`jira` never populate `source_connections` at all (webhook /
+    direct-upload ingestion — no connection concept), so the predicate must
+    exempt them; otherwise every local/jira table would read
+    `registered_unverified` forever, which is not the defect this closes."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+
+    payload = _base_payload("local_status_table")
+    payload["source_type"] = "local"
+
+    r = c.post(
+        "/api/admin/register-table",
+        json=payload,
+        headers=_auth(token),
+    )
+    assert r.status_code == 201
+    assert r.json()["status"] == "registered"
+
+
 def test_register_table_with_unknown_connection_id(seeded_app):
     """Providing a connection_id that does not exist → 400."""
     c = seeded_app["client"]

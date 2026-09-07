@@ -483,6 +483,22 @@ def register_table(
         else:
             typer.echo(f"Registered: {name}")
 
+        # TCRD-277 item 2: a row registered with no `source_connections` row
+        # of its source_type at all (a fresh instance's bootstrap-permissive
+        # validator lets this through) answers `status: "registered_
+        # unverified"` instead of `"registered"` — surface it here or the
+        # operator has no way to tell the two apart from this command's
+        # output.
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
+        if body.get("status") == "registered_unverified":
+            typer.echo(
+                f"  Note: no {source_type} connection is configured on this instance — "
+                "this table may never sync. Add one via /admin/data-sources."
+            )
+
         # Post-success hints. Two operator gotchas this catches:
         #
         # 1. `agnes pull` does not auto-materialize newly-registered
@@ -989,8 +1005,7 @@ def table_policy_show(
             state = entry.get("state")
             flag = "  <-- broken, see docs/table-access-policies.md" if state in ("empty", "never_synced") else ""
             typer.echo(
-                f"    {entry.get('mapping_table')}: {state} "
-                f"(last_sync: {entry.get('last_sync') or 'never'}){flag}"
+                f"    {entry.get('mapping_table')}: {state} (last_sync: {entry.get('last_sync') or 'never'}){flag}"
             )
     typer.echo("  sql:")
     for line in sql.splitlines():
@@ -1180,9 +1195,7 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
     if union_coverage is not None:
         typer.echo(f"  union coverage: {union_coverage:.0%}")
     if body.get("no_op"):
-        typer.echo(
-            "  WARNING: every persona sees the whole table and the union is 100% — this policy is a NO-OP."
-        )
+        typer.echo("  WARNING: every persona sees the whole table and the union is 100% — this policy is a NO-OP.")
 
     overlap = body.get("pairwise_overlap") or []
     if overlap:
