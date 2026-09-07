@@ -967,9 +967,9 @@ def _build_context(
 @router.get("/", response_class=HTMLResponse)
 async def index(request: Request, user: dict | None = Depends(get_optional_user)):
     if user:
-        from app.instance_config import get_home_route
+        from app.auth._common import resolve_post_login_redirect
 
-        return RedirectResponse(url=get_home_route(), status_code=302)
+        return RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
     return RedirectResponse(url="/login", status_code=302)
 
 
@@ -1031,8 +1031,11 @@ async def login_page(request: Request):
         # pass None so the system DuckDB is never opened (forbidden invariant).
         conn = None if use_pg() else get_system_db()
         try:
-            if _get_local_dev_user(conn):
-                return RedirectResponse(url=get_home_route(), status_code=302)
+            dev_user = _get_local_dev_user(conn)
+            if dev_user:
+                from app.auth._common import resolve_post_login_redirect
+
+                return RedirectResponse(url=resolve_post_login_redirect(dev_user["id"]), status_code=302)
         finally:
             if conn is not None:
                 conn.close()

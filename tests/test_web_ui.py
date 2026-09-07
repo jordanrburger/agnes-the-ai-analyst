@@ -612,15 +612,20 @@ class TestUnauthenticatedHtmlRedirects:
             follow_redirects=False,
         )
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/dashboard"
+        # Freshly created user has never onboarded, so the safe fallback is the
+        # install splash (/home), not the operator-configured home route.
+        assert resp.headers["location"] == "/home"
 
     @pytest.mark.parametrize(
         "hostile_next,expected_location",
         [
-            ("javascript:alert(1)", "/dashboard"),
-            ("http://evil.example/", "/dashboard"),
-            ("//evil.example/", "/dashboard"),
-            ("dashboard", "/dashboard"),  # missing leading slash
+            # Freshly created user has never onboarded, so the safe fallback for
+            # a rejected `next` is the install splash (/home), not the
+            # operator-configured home route.
+            ("javascript:alert(1)", "/home"),
+            ("http://evil.example/", "/home"),
+            ("//evil.example/", "/home"),
+            ("dashboard", "/home"),  # missing leading slash
             ("/foo?bar=baz", "/foo?bar=baz"),  # valid same-origin with query
         ],
     )

@@ -440,10 +440,11 @@ async def password_login_web(
     # The shared rule, not a fourth copy of it: `safe_next_path` carries the
     # same open-redirect guard PLUS the `_is_own_data_app_origin` exception,
     # without which signing in with a password lands on the home route while
-    # OAuth and magic-link return you to the app you came from.
+    # OAuth and magic-link return you to the app you came from. `user_id`
+    # lets it send a not-yet-onboarded person to /home instead of the home route.
     from app.auth._common import safe_next_path
 
-    target = safe_next_path(next)
+    target = safe_next_path(next, user_id=user["id"])
     response = RedirectResponse(url=target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     audit_login_success(user["id"], provider="password", request=request)
@@ -948,9 +949,9 @@ async def setup_confirm(
         updates["name"] = name.strip()
     repo.update(id=user["id"], **updates)
 
-    from app.instance_config import get_home_route
+    from app.auth._common import resolve_post_login_redirect
 
-    response = RedirectResponse(url=get_home_route(), status_code=302)
+    response = RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     # Two events, not one: the invite was consumed, and the person is now
     # signed in. Collapsing them would lose the fact that this particular
