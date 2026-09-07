@@ -119,20 +119,30 @@ adds a discovery module beside the extractor and changes no extraction path.
 `app/api/admin.py` answers `{"status": "registered"}` at three sites: 6125,
 6139, 6159. `registered_unverified` exists nowhere in the tree.
 
-A row registered against a connection Agnes has never reached should say so.
-Rule: when the table's source connection has no successful probe on record, the
-status is `registered_unverified`; otherwise `registered`. This needs a
-persisted "last verified" fact on the connection — set it in the `/test` handler
-on a pass, read it in `register_table`.
+**Corrected after reading the ticket** (an earlier draft of this plan proposed a
+`last_verified_at` column; that was over-engineering, and the ticket rules it
+out). The predicate is **"no connection of this source_type exists"**, not "no
+successful probe on record". So: **no schema change, no migration, no Alembic
+revision, no parity sibling.** `source_connections` (`src/db.py:555`) is left
+alone.
 
-Confirmed: `source_connections` (`src/db.py:555`) has **no** such column today
-(`id, name, source_type, config, token_env, is_default, created_by,
-created_at`), so this is a real schema change — `last_verified_at TIMESTAMP`,
-NULL meaning never reached. NULL is the honest default for every pre-existing
-row: an instance that upgrades has genuinely never probed any of them, so they
-correctly read as unverified until someone presses Test. This is the largest and
-highest-risk slice of the work; it is also the one that can land independently of
-the probe.
+The defect is Keboola-shaped, not Databricks-shaped. `register-table` answers
+`201 {"status": "registered"}` for a `source_type=keboola` row on an instance
+with **zero** connections configured, because the validator goes permissive
+whenever primary `data_source.type` is `local`/`csv` — the fresh-instance
+default. The validator's own docstring names this exact failure as the one it
+exists to prevent. The honest answer is `registered_unverified` **naming the
+missing connection**, rather than a bare success word.
+
+Do **not** add a register-time coordinate guard. The ticket records that one was
+tried on the admin-flows branch and withdrawn: it broke
+`test_admin_bq_register.py::TestRegistryAuditLog` three ways, because the
+extractor reads `tc.get("source_table", tc["name"])` and
+`table_id = f"{bucket}.{source_table}" if bucket else tc.get("id", tc["name"])`
+— a bucket-less row is legitimate when its id is a fully-qualified Storage id,
+and a register-time check cannot tell that from a broken row without guessing at
+the id format. Check connection existence only. Run
+`test_admin_bq_register.py` explicitly; it is the known blast radius.
 
 Surfaces, all three:
 
@@ -144,12 +154,10 @@ Surfaces, all three:
   value too. Verify against
   `tests/test_documentation_api_triple_surface.py`'s expectations.
 
-DuckDB↔PG parity: a new column on the connections table means a `_pg.py`
-sibling, a factory entry if a repo is added, a `tests/db_pg/` contract-test
-extension, **and** both migration ladders — an Alembic revision (plus its line
-in `migrations/shipped_revision_ids.txt`) and the matching `_vN_to_v(N+1)` step
-in `src/db.py`. Check `get_heads()` before merging; a sibling migration landing
-first branches the ladder.
+No parity or migration work: the predicate reads existing `source_connections`
+rows through the existing repo, so there is no new column, no ladder step, and
+no contract-test extension. (This is the slice the earlier draft mis-sized as
+the largest and riskiest; it is in fact the smallest.)
 
 ## Item 3 — the wizard exits after step 1
 
@@ -221,6 +229,47 @@ dispatch `ci.yml` manually.
 1. `connectors/databricks/discovery.py` + `client.py` warehouse-GET, with tests.
 2. `_test_databricks_connection` branch in the existing `/test` handler.
 3. Wizard: call `/test`, gate step 1, advance to step 2 (item 3 falls out).
-4. `registered_unverified` — persistence, migrations both ladders, three
-   surfaces.
+4. `registered_unverified` — connection-existence predicate, three surfaces. No
+   migration. Run `test_admin_bq_register.py`.
 5. Sabotage-verify all three, then both lanes.
+
+## Ticket scope map, audited on 67a7d58a5
+
+TCRD-277's body lists eight defects, not five (the five are its *Done when*
+bullets). Audited against this commit — the ticket's own line numbers are stale
+because the wizard JS was extracted out of `admin_data_sources.html` into
+`app/web/static/js/admin/data_sources_page.js` since it was filed:
+
+**Already shipped** (do not re-report as open):
+
+- *"Test connection" always fails for Snowflake/Databricks* — fixed.
+  `test_connection` now dispatches on `source_type`, Snowflake has a real probe
+  (`_test_snowflake_connection`), and every other type gets an honest
+  `{ok: false, status: "unsupported"}`.
+- *Raw upstream JSON rendered in the wizard* — fixed. `_preflight_error`
+  (`app/api/admin_source_connections.py:883`) confines wire text to an
+  `upstream` field.
+- *Half-connection stuck with a machine name* — fixed. The provisional-name
+  path at `data_sources_page.js:4637` carries a past-tense comment about the
+  old behavior, and the card menu has Rename.
+
+**In scope for this plan** (all three confirmed open):
+
+- No warehouse probe / ungated step 1.
+- `register-table` answers a bare `registered` — `registered_unverified` absent
+  tree-wide.
+- Databricks wizard exits after step 1.
+
+**Open, NOT in scope for this plan** — flagged, deliberately untouched:
+
+- *Every "connect a source" affordance should land on the form.* `?add=1` is
+  passed by `admin_hub.html:433` and `chat.html:439` only. `admin_tables.html`
+  (two CTAs, incl. the in-flow recovery banner) and `library.html` still link
+  bare, so the admin lands on the list and presses **+ Add source** again.
+- *Finishing the Snowflake wizard reopens the empty wizard.* `finishWizard()`
+  (`data_sources_page.js:4807`) still calls `window.location.reload()`, which
+  preserves the query string, so an entry via `?add=1` re-triggers the
+  deep-link handler at step 1.
+
+Both are small and independent of the probe. They are left out because they were
+not in this task's assignment, not because they are fixed.
