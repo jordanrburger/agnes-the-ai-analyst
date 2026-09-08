@@ -610,35 +610,347 @@ class TestAdminOverride:
 
 
 class TestAdminDelete:
-    def test_delete_clears_submission_and_entity(self, web_client):
+    """TCRD-276 — the queue's delete must not remove what people rely on.
+
+    The defect: a button reading ``Delete`` under a confirm reading "Delete
+    submission and its bundle?" that dropped the entity, ``rmtree``d its
+    directory and removed every user's install. Two things were wrong — the
+    copy understated it, and the reach did not belong on a triage screen at
+    all. The reach is now bounded by what people depend on
+    (``src.store_versions.safe_to_remove_whole_item``): never published,
+    nothing installed, no versions beyond this submission.
+
+    Note the bound is NOT "is this the only version". A published skill that
+    only ever had one version is still somebody's skill; keying on version
+    count alone waved through the majority of published items, which is the
+    original bug with a smaller blast radius.
+    """
+
+    @staticmethod
+    def _seed(conn, *, eid, visibility="hidden", installs=0, versions=1, version_no=1,
+              status="blocked_llm", name=None, owner="author"):
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories.user_store_installs import UserStoreInstallsRepository
+
+        name = name or eid
+        StoreEntitiesRepository(conn).create(
+            id=eid, owner_user_id=owner, owner_username=owner,
+            type="skill", name=name, description="x" * 30, category=None,
+            version="1.0.0", file_size=10, visibility_status=visibility,
+        )
+        if version_no != 1:
+            conn.execute(
+                "UPDATE store_entities SET version_no = ? WHERE id = ?", [version_no, eid]
+            )
+        subs = StoreSubmissionsRepository(conn)
+        sids = [
+            subs.create(
+                submitter_id=owner, submitter_email=f"{owner}@x.com", type="skill",
+                name=name, version=f"{n + 1}.0.0",
+                status=status if n == versions - 1 else "approved", entity_id=eid,
+            )
+            for n in range(versions)
+        ]
+        inst = UserStoreInstallsRepository(conn)
+        for n in range(installs):
+            inst.install(f"{eid}-holder{n}", eid)
+        return sids
+
+    # -- the case the button exists for ------------------------------------
+
+    def test_deletes_a_rejected_upload_nobody_depends_on(self, web_client):
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
-        user_id, _ = _create_user(web_client, "u@x.com")
+        _create_user(web_client, "author@x.com")
         conn = get_system_db()
-        StoreEntitiesRepository(conn).create(
-            id="e2", owner_user_id=user_id, owner_username="u",
-            type="skill", name="y", description="x" * 30, category=None,
-            version="1.0.0", file_size=10, visibility_status="approved",
+        (sid,) = self._seed(conn, eid="spam")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.delete(f"/api/admin/store/submissions/{sid}", cookies=admin_cookies)
+        assert r.status_code == 204, r.text
+
+        conn = get_system_db()
+        assert StoreEntitiesRepository(conn).get("spam") is None
+        # TCRD-276: the row is TOMBSTONED, not dropped. It used to be deleted
+        # outright, destroying the sha256 / size / verdict an admin needs
+        # after the fact and hiding the delete from the queue's "Deleted"
+        # filter. Same contract as the entity hard-delete.
+        row = StoreSubmissionsRepository(conn).get(sid)
+        assert row is not None
+        assert row["status"] == "deleted"
+        assert row["entity_id"] == "spam", "tombstone keeps the pointer for the audit timeline"
+        conn.close()
+
+    def test_delete_purges_votes_and_lint_findings(self, web_client):
+        """The route must run the SAME cleanup as the entity hard-delete.
+
+        It used to open-code a partial copy: entity row + directory +
+        installs, but no submission tombstone, no votes, no lint findings —
+        leaving votes and findings unreachable behind a row that no longer
+        existed.
+        """
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_entity_votes import StoreEntityVotesRepository
+        from src.repositories.store_lint import StoreLintRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        _create_user(web_client, "author@x.com")
+        voter_id, _ = _create_user(web_client, "voter@x.com")
+        conn = get_system_db()
+        (sid,) = self._seed(conn, eid="ent-orphan")
+        votes = StoreEntityVotesRepository(conn)
+        votes.vote("ent-orphan", voter_id, 1)
+        lint = StoreLintRepository(conn)
+        lint.replace_findings(
+            "ent-orphan", lint.start_run("test"),
+            [{"rule_id": "r1", "severity": "warn", "message": "m"}], "hash-abc",
         )
+        assert votes.get_aggregate("ent-orphan")["up"] == 1
+        assert lint.latest_findings("ent-orphan")
+        conn.close()
+
+        entity_dir = get_store_dir() / "ent-orphan"
+        (entity_dir / "plugin").mkdir(parents=True)
+        (entity_dir / "plugin" / "SKILL.md").write_text("body")
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.delete(f"/api/admin/store/submissions/{sid}", cookies=admin_cookies)
+        assert r.status_code == 204, r.text
+
+        conn = get_system_db()
+        assert StoreEntitiesRepository(conn).get("ent-orphan") is None
+        assert StoreSubmissionsRepository(conn).get(sid)["status"] == "deleted"
+        assert StoreEntityVotesRepository(conn).get_aggregate("ent-orphan")["up"] == 0, (
+            "votes orphaned — delete_all_for_entity did not run"
+        )
+        assert StoreLintRepository(conn).latest_findings("ent-orphan") == [], (
+            "lint findings orphaned — delete_for_entity did not run"
+        )
+        conn.close()
+        assert not entity_dir.exists()
+
+    def test_delete_audit_records_the_blast_radius(self, web_client):
+        """The audit row has to say how much went, not just that something did."""
+        from src.repositories.audit import AuditRepository
+
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        (sid,) = self._seed(conn, eid="ent-radius")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.delete(f"/api/admin/store/submissions/{sid}", cookies=admin_cookies)
+        assert r.status_code == 204, r.text
+
+        conn = get_system_db()
+        rows = AuditRepository(conn).query_for_resources([f"store_submission:{sid}"], limit=20)
+        conn.close()
+        deleted = [x for x in rows if x["action"] == "store.submission.deleted"]
+        assert len(deleted) == 1, rows
+        params = deleted[0]["params"]
+        if isinstance(params, str):
+            params = json.loads(params)
+        assert params["submissions_tombstoned"] == 1
+        assert params["installs_removed"] == 0, "this branch only runs with no installs"
+        assert params["entity_id"] == "ent-radius"
+
+    def test_delete_without_entity_drops_only_the_queue_row(self, web_client):
+        """A purged / legacy row has no entity, no bundle and no installs.
+
+        There is nothing to purge, so the queue row itself is what goes — and
+        the route must not blow up looking for an entity that isn't there.
+        """
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        user_id, _ = _create_user(web_client, "purged@x.com")
+        conn = get_system_db()
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id, submitter_email="u@x.com",
-            type="skill", name="y", version="1.0.0",
-            status="approved", entity_id="e2",
+            submitter_id=user_id, submitter_email="purged@x.com",
+            type="skill", name="legacy", version="1.0.0",
+            status="blocked_inline", entity_id=None,
         )
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.delete(
-            f"/api/admin/store/submissions/{sid}",
-            cookies=admin_cookies,
-        )
+        r = web_client.delete(f"/api/admin/store/submissions/{sid}", cookies=admin_cookies)
         assert r.status_code == 204, r.text
 
         conn = get_system_db()
-        assert StoreEntitiesRepository(conn).get("e2") is None
         assert StoreSubmissionsRepository(conn).get(sid) is None
         conn.close()
+
+    # -- everything the queue must refuse ---------------------------------
+
+    @pytest.mark.parametrize(
+        "label,seed_kwargs",
+        [
+            # THE case a version-count-only bound waved through: most skills
+            # only ever have one version, and publishing one does not make it
+            # disposable from a triage screen.
+            ("published, one version, many installs", dict(visibility="approved", installs=12)),
+            ("published, one version, no installs yet", dict(visibility="approved")),
+            # Archived deliberately keeps serving existing installs.
+            ("archived with installs", dict(visibility="archived", installs=3)),
+            # visibility_status does not tell the whole story: a hidden item
+            # reaches a group through a resource_grant.
+            ("hidden but installed", dict(visibility="hidden", installs=4)),
+            ("multiple submissions", dict(versions=2)),
+            # A version can exist with no submission row (guardrails off at
+            # upload), so the row count alone reads this as a sole upload.
+            ("promoted past v1", dict(version_no=3)),
+        ],
+    )
+    def test_delete_refused_when_anyone_depends_on_the_item(self, web_client, label, seed_kwargs):
+        """Refused at the API, not merely hidden in the template.
+
+        A hidden button is the same class of mistake as the misleading label:
+        it looks fixed while a stale page or a curl still walks through.
+        """
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories.user_store_installs import UserStoreInstallsRepository
+
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        sids = self._seed(conn, eid="ent-dep", **seed_kwargs)
+        installs_before = UserStoreInstallsRepository(conn).installer_count("ent-dep")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.delete(f"/api/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        assert r.status_code == 409, f"{label}: {r.text}"
+        detail = r.json()["detail"]
+        assert detail["code"] == "item_has_dependents"
+        assert "/marketplace/flea/ent-dep" in detail["hint"]
+
+        # Nothing moved.
+        conn = get_system_db()
+        assert StoreEntitiesRepository(conn).get("ent-dep") is not None, f"{label}: item removed"
+        assert UserStoreInstallsRepository(conn).installer_count("ent-dep") == installs_before
+        subs = StoreSubmissionsRepository(conn)
+        for sid in sids:
+            assert subs.get(sid)["status"] != "deleted", f"{label}: row tombstoned anyway"
+        conn.close()
+
+    def test_entity_hard_delete_still_removes_everything(self, web_client):
+        """The item-level delete is where a removal with dependents happens.
+
+        Same _purge_entity path, so this is what proves the cleanup is
+        complete — installs included, and no sibling row left pointing at an
+        entity that no longer exists.
+        """
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_entity_votes import StoreEntityVotesRepository
+        from src.repositories.store_lint import StoreLintRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories.user_store_installs import UserStoreInstallsRepository
+
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        sids = self._seed(
+            conn, eid="ent-sib", visibility="approved", installs=5,
+            versions=2, status="approved",
+        )
+        StoreEntityVotesRepository(conn).vote("ent-sib", "ent-sib-holder0", 1)
+        lint = StoreLintRepository(conn)
+        lint.replace_findings(
+            "ent-sib", lint.start_run("test"),
+            [{"rule_id": "r1", "severity": "warn", "message": "m"}], "h",
+        )
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.delete("/api/store/entities/ent-sib?hard=true", cookies=admin_cookies)
+        assert r.status_code == 204, r.text
+
+        conn = get_system_db()
+        subs = StoreSubmissionsRepository(conn)
+        assert StoreEntitiesRepository(conn).get("ent-sib") is None
+        for sid in sids:
+            row = subs.get(sid)
+            assert row is not None and row["status"] == "deleted", (
+                f"{sid} left pointing at a deleted entity"
+            )
+        assert UserStoreInstallsRepository(conn).installer_count("ent-sib") == 0
+        assert StoreEntityVotesRepository(conn).get_aggregate("ent-sib")["up"] == 0
+        assert StoreLintRepository(conn).latest_findings("ent-sib") == []
+        conn.close()
+
+    # -- what the page says ------------------------------------------------
+
+    def test_delete_ui_names_the_item_wide_reach(self, web_client):
+        """The label and confirm must not go back to saying "submission"."""
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        (sid,) = self._seed(conn, eid="ent-copy", name="copy-probe")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        assert "Delete item + all installs" in html
+        assert "Delete submission and its bundle?" not in html, (
+            "the old copy understated a destructive action"
+        )
+        assert "removes the skill itself" in html, "confirm must state the real reach"
+        assert "for everyone?" in html
+
+    @pytest.mark.parametrize(
+        "seed_kwargs,expected_reason",
+        [
+            (dict(visibility="approved", installs=12), "it is published"),
+            (dict(visibility="archived", installs=2), "it is archived"),
+            (dict(visibility="hidden", installs=1), "1 person has it installed"),
+            (dict(visibility="hidden", installs=4), "4 people have it installed"),
+            (dict(versions=2), "versions beyond this submission"),
+        ],
+    )
+    def test_delete_ui_links_out_and_says_why(self, web_client, seed_kwargs, expected_reason):
+        """No destructive button, a way through to the item page, and a reason.
+
+        The admin should not be left guessing why Delete is on one row and
+        absent from another.
+        """
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        sids = self._seed(conn, eid="ent-dep-ui", **seed_kwargs)
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        assert "Delete item + all installs" not in html, (
+            "the queue must not offer a one-click removal of something people rely on"
+        )
+        assert "Delete submission record" not in html
+        assert "/marketplace/flea/ent-dep-ui" in html, "no way through to the item page"
+        assert expected_reason in html, "the page must say why delete is not here"
+
+    def test_delete_ui_scopes_the_label_when_there_is_no_entity(self, web_client):
+        """No entity → the reach really is one row, and the copy says so."""
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        user_id, _ = _create_user(web_client, "copy-purged@x.com")
+        conn = get_system_db()
+        sid = StoreSubmissionsRepository(conn).create(
+            submitter_id=user_id, submitter_email="copy-purged@x.com",
+            type="skill", name="legacy-copy", version="1.0.0",
+            status="blocked_inline", entity_id=None,
+        )
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        assert "Delete submission record" in r.text
+        assert "Delete item + all installs" not in r.text
 
 
 # ---------------------------------------------------------------------------
@@ -716,7 +1028,11 @@ class TestSubmitterNotifications:
             category=None,
             version="1.0.0",
             file_size=10,
-            visibility_status="approved",
+            # A rejected upload nobody depends on — the only shape the queue's
+            # delete still accepts (TCRD-276). It used to seed an `approved`
+            # entity, which is now a 409: deleting a published item is an
+            # item-level decision, not a queue action.
+            visibility_status="hidden",
         )
         sid = StoreSubmissionsRepository(conn).create(
             submitter_id=user_id,
@@ -724,7 +1040,7 @@ class TestSubmitterNotifications:
             type="skill",
             name="deleted-thing",
             version="1.0.0",
-            status="approved",
+            status="blocked_llm",
             entity_id="ent-notify-2",
         )
         conn.close()

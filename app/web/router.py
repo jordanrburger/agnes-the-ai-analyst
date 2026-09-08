@@ -12127,8 +12127,15 @@ async def admin_store_submission_detail_page(
     entity_visibility_status = None
     entity_version_no = None
     submission_version_no = None
+    entity_installer_count = 0
     sibling_submissions: list = []
     if sub.get("entity_id"):
+        # How many people currently have this installed. The Delete button
+        # on this page removes the whole entity, so the confirm has to say
+        # out loud how many installs go with it (TCRD-276) — an admin
+        # triaging one queue row should never learn the blast radius after
+        # the fact.
+        entity_installer_count = user_store_installs_repo().installer_count(sub["entity_id"])
         ent = store_entities_repo().get(sub["entity_id"])
         if ent:
             entity_visibility_status = ent.get("visibility_status")
@@ -12170,6 +12177,46 @@ async def admin_store_submission_detail_page(
                         "is_current": row["id"] == submission_id,
                     }
                 )
+
+    # Which delete, if any, the queue may offer for this row (TCRD-276).
+    # Bounded to an upload nobody depends on — the spam case the button
+    # exists for. Anything published, installed or multi-version is an
+    # item-level decision, so the queue links out to the item's own page
+    # instead and triage is never one click from removing something people
+    # rely on. The 409 in app.api.admin.admin_delete_store_submission is the
+    # real guard; this only decides what to render, off the same predicate
+    # so the two cannot disagree.
+    from src.store_versions import LIVE_VISIBILITY_STATUSES, safe_to_remove_whole_item
+
+    entity_manage_url = ""
+    delete_blocked_reason = ""
+    if not sub.get("entity_id"):
+        submission_delete_scope = "record"
+    elif safe_to_remove_whole_item(
+        sub["entity_id"],
+        subs_repo=store_submissions_repo(),
+        ents_repo=store_entities_repo(),
+        installs_repo=user_store_installs_repo(),
+    ):
+        submission_delete_scope = "item"
+    else:
+        submission_delete_scope = "elsewhere"
+        entity_manage_url = f"/marketplace/flea/{sub['entity_id']}"
+        # Say which of the three it is, so the admin is not left guessing why
+        # Delete is absent from this row and present on another.
+        if entity_visibility_status in LIVE_VISIBILITY_STATUSES:
+            delete_blocked_reason = (
+                "it is published, so anyone can install it"
+                if entity_visibility_status == "approved"
+                else "it is archived, and people who installed it are still served it"
+            )
+        elif entity_installer_count:
+            delete_blocked_reason = (
+                f"{entity_installer_count} "
+                f"{'person has' if entity_installer_count == 1 else 'people have'} it installed"
+            )
+        else:
+            delete_blocked_reason = "it has versions beyond this submission"
 
     other_count = store_submissions_repo().count_for_submitter(
         sub["submitter_id"],
@@ -12261,6 +12308,10 @@ async def admin_store_submission_detail_page(
         entity_visibility_status=entity_visibility_status,
         entity_version_no=entity_version_no,
         submission_version_no=submission_version_no,
+        entity_installer_count=entity_installer_count,
+        submission_delete_scope=submission_delete_scope,
+        entity_manage_url=entity_manage_url,
+        delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=sibling_submissions,
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
     )

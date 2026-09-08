@@ -2,9 +2,26 @@
 
 Run daily by the scheduler. Walks every submission whose status is in
 the terminal-blocked set AND whose `bundle_purged_at` is still NULL AND
-whose `created_at` is older than the configured TTL, removes the bundle
-directory from disk, drops the linked entity row, and stamps
-`bundle_purged_at` on the submission row.
+whose `created_at` is older than the configured TTL, reclaims its bundle
+bytes, and stamps `bundle_purged_at` on the submission row.
+
+How much it reclaims depends on whether the rejected upload IS the item
+(``src.store_versions.submission_is_whole_item`` — the same rule the admin
+queue's delete uses):
+
+* **The upload is the item** — a first upload nothing has superseded. The
+  entity directory and the entity row both go, so quarantined spam does
+  not accumulate on disk forever.
+* **The upload is one version of an item** — only that version's
+  ``versions/v<N>/`` bytes go. The item, its live bundle and every install
+  are left alone, and the submission keeps its ``entity_id``.
+
+That split is TCRD-276. This sweep used to take the entity directory and
+the entity row for EVERY candidate, so a rejected v3 on a published skill
+deleted the skill and uninstalled it from everyone once the TTL elapsed,
+with no admin action at all. The `approved` exclusion below reads the
+SUBMISSION's status, not whether the item is live, so it never covered
+this.
 
 The submission row + SHA256 + size are intentionally preserved so
 forensic correlation across the purge horizon still works.
@@ -25,6 +42,11 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from src.store_versions import (
+    safe_to_remove_whole_item,
+    version_no_for_submission,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +86,7 @@ def purge_blocked_bundles(
     now: Optional[datetime] = None,
     subs_repo: Any = None,
     ents_repo: Any = None,
+    installs_repo: Any = None,
 ) -> Dict[str, Any]:
     """Remove bundle bytes for terminal-blocked submissions older than TTL.
 
@@ -79,8 +102,12 @@ def purge_blocked_bundles(
             to ``store_submissions_repo()``.
         ents_repo: injectable ``store_entities`` repo (tests); defaults to
             ``store_entities_repo()``.
+        installs_repo: injectable ``user_store_installs`` repo (tests);
+            defaults to ``user_store_installs_repo()``. Needed to tell an
+            upload nobody has from one people are depending on.
 
-    Returns dict with ``purged`` (int) and ``ids`` (list[str]) so the
+    Returns dict with ``purged`` (int), ``ids`` (list[str]) and
+    ``items_spared`` (int — candidates whose item was left standing) so the
     admin endpoint can emit a sensible audit row.
     """
     if ttl_days <= 0:
@@ -99,6 +126,10 @@ def purge_blocked_bundles(
         from src.repositories import store_entities_repo
 
         ents_repo = store_entities_repo()
+    if installs_repo is None:
+        from src.repositories import user_store_installs_repo
+
+        installs_repo = user_store_installs_repo()
 
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(days=int(ttl_days))
@@ -114,32 +145,79 @@ def purge_blocked_bundles(
     store_root: Path = store_dir_resolver()
 
     purged_ids: List[str] = []
+    spared_items = 0
     for sub_id, entity_id in candidates:
+        item_survived = False
         if entity_id:
-            entity_dir = store_root / entity_id
-            try:
-                if entity_dir.exists():
-                    shutil.rmtree(entity_dir, ignore_errors=True)
-            except OSError as e:
-                logger.warning(
-                    "purge: failed to rmtree %s for sub=%s: %s",
-                    entity_dir,
-                    sub_id,
-                    e,
-                )
-            try:
-                ents_repo.delete(entity_id)
-            except Exception as e:
-                logger.warning(
-                    "purge: failed to delete entity %s for sub=%s: %s",
-                    entity_id,
-                    sub_id,
-                    e,
-                )
-        # mark_bundle_purged also nulls entity_id on the submission row
-        # so the admin UI shows the bundle is gone without orphaning a
-        # foreign-key-shaped reference to a deleted entity.
-        subs_repo.mark_bundle_purged(sub_id)
+            # TCRD-276. This sweep used to rmtree the entity directory and
+            # drop the entity row for EVERY candidate, so a rejected v3 on a
+            # published skill took the skill, its live bundle and every
+            # install with it once the TTL elapsed — automatically, with no
+            # admin action. Reclaiming a rejected version's bytes must not
+            # unpublish the item that version was an edit to; only an upload
+            # that IS the item may take the item down.
+            if safe_to_remove_whole_item(
+                entity_id,
+                subs_repo=subs_repo,
+                ents_repo=ents_repo,
+                installs_repo=installs_repo,
+            ):
+                _rmtree(store_root / entity_id, sub_id)
+                try:
+                    ents_repo.delete(entity_id)
+                except Exception as e:
+                    logger.warning(
+                        "purge: failed to delete entity %s for sub=%s: %s",
+                        entity_id,
+                        sub_id,
+                        e,
+                    )
+            else:
+                # Live or multi-version item: reclaim only the staged bytes
+                # this submission brought. Live `plugin/` holds the last
+                # approved version and is left exactly as it is.
+                entity = ents_repo.get(entity_id) or {}
+                version_no = version_no_for_submission(entity, sub_id)
+                if version_no is not None:
+                    _rmtree(
+                        store_root / entity_id / "versions" / f"v{int(version_no)}",
+                        sub_id,
+                    )
+                else:
+                    # No version entry to aim at (pre-v37 row). Reclaiming
+                    # nothing is the safe miss: the alternative is guessing at
+                    # a directory, and guessing here is what this fix is about.
+                    logger.info(
+                        "purge: sub=%s has no version entry on entity %s; leaving bytes in place rather than guessing",
+                        sub_id,
+                        entity_id,
+                    )
+                spared_items += 1
+                item_survived = True
+        # mark_bundle_purged nulls entity_id so the admin UI shows the bundle
+        # is gone without orphaning a foreign-key-shaped reference to a
+        # deleted entity. When the item SURVIVED there is no such reference to
+        # avoid, and dropping the pointer would lose the version switcher, the
+        # entity audit timeline, and — on a hidden item — the rejected row
+        # that keeps it quarantined.
+        subs_repo.mark_bundle_purged(sub_id, keep_entity_link=item_survived)
         purged_ids.append(sub_id)
 
-    return {"purged": len(purged_ids), "ids": purged_ids}
+    return {
+        "purged": len(purged_ids),
+        "ids": purged_ids,
+        "items_spared": spared_items,
+    }
+
+
+def _rmtree(path: Path, sub_id: str) -> None:
+    """Best-effort recursive delete; a failure is logged, never raised.
+
+    One sweep must not abort on one unreadable directory, or a single bad
+    path leaves every later candidate un-reclaimed.
+    """
+    try:
+        if path.exists():
+            shutil.rmtree(path, ignore_errors=True)
+    except OSError as e:
+        logger.warning("purge: failed to rmtree %s for sub=%s: %s", path, sub_id, e)

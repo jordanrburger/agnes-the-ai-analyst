@@ -97,19 +97,23 @@ class StoreSubmissionsPgRepository:
             ).all()
         return len(rows)
 
-    def mark_bundle_purged(self, id: str) -> None:
+    def mark_bundle_purged(self, id: str, *, keep_entity_link: bool = False) -> None:
+        """See the DuckDB sibling for why ``keep_entity_link`` exists."""
         now = datetime.now(timezone.utc)
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """UPDATE store_submissions
+        sql = (
+            """UPDATE store_submissions
+                  SET bundle_purged_at = :now,
+                      updated_at = :now
+                WHERE id = :id"""
+            if keep_entity_link
+            else """UPDATE store_submissions
                           SET bundle_purged_at = :now,
                               entity_id = NULL,
                               updated_at = :now
                         WHERE id = :id"""
-                ),
-                {"now": now, "id": id},
-            )
+        )
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(sql), {"now": now, "id": id})
 
     def count_blocked_for_submitter_since(
         self, submitter_id: str, since,

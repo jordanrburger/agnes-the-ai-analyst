@@ -55,6 +55,7 @@ from src.repositories import (
     users_repo,
 )
 from src.scheduler import is_valid_schedule
+from src.store_versions import safe_to_remove_whole_item
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 
 logger = logging.getLogger(__name__)
@@ -11249,8 +11250,6 @@ def run_jira_consistency_check(
 # runs surfaces.
 # ---------------------------------------------------------------------------
 
-import shutil as _shutil  # noqa: E402
-
 
 @router.get("/store/submissions")
 async def admin_list_store_submissions(
@@ -11688,13 +11687,45 @@ async def admin_delete_store_submission(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Hard-delete a submission record + its linked bundle (if any).
+    """Delete a spam / accidental upload, bundle and all.
 
-    Use this for spam / accidental uploads after override-publish is the
-    wrong call. The audit_log row preserves what was deleted in case
-    triage needs the evidence trail later.
+    Only for an upload nobody depends on — never published, nothing
+    installed, no versions beyond this submission. Anything else returns
+    409 ``item_has_dependents``: removing an item people rely on is done
+    from the item itself (``DELETE /api/store/entities/{id}?hard=true``),
+    not from the review queue.
+
+    Removes the item, its bundle and its votes / lint findings. Submission
+    rows are kept as ``status='deleted'`` tombstones, so the verdict, size
+    and sha256 stay readable. 204 on success.
     """
-    from app.api.store import _entity_dir, _notify_submitter
+    # TCRD-276. The button used to read "Delete" under a confirm reading
+    # "Delete submission and its bundle?" while the handler dropped the whole
+    # entity, its directory and every user's install — so an admin triaging
+    # one queue row could remove a published skill from everyone who had it.
+    #
+    # Truthful copy alone would not have fixed that: a review queue should
+    # never be one click from removing something people depend on. Hence the
+    # bound, which is deliberately about DEPENDENTS and not about version
+    # count — a published skill that only ever had one version is still
+    # somebody's skill, and "sole version" waved through the majority of
+    # published items. See src/store_versions.py for the rule and why each of
+    # its four conditions is load-bearing.
+    #
+    # Within the bound the reach IS the item: a rejected first upload has no
+    # other home to be removed from, and leaving it would strand the bundle on
+    # disk with no queue row pointing at it.
+    #
+    # Removing a single version is deliberately not offered, and is not a gap
+    # this route should close: `_entity_review_blocked` treats ANY rejected
+    # submission row as a standing flag on the whole item, so an action that
+    # made one disappear would let a failed review be un-flagged.
+    #
+    # The cleanup is not open-coded here — it goes through
+    # `app.api.store._purge_entity`, the same path the entity hard-delete
+    # uses, so this route cannot leave the orphan votes, lint findings and
+    # dangling sibling `entity_id` pointers it used to.
+    from app.api.store import _notify_submitter, _purge_entity
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -11703,10 +11734,32 @@ async def admin_delete_store_submission(
 
     entity_id = sub.get("entity_id")
     if entity_id:
-        user_store_installs_repo().delete_all_for_entity(entity_id)
-        store_entities_repo().delete(entity_id)
-        _shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
-    subs.delete(submission_id)
+        # One rule, shared with the nightly purge — see src/store_versions.py.
+        if not safe_to_remove_whole_item(
+            entity_id,
+            subs_repo=subs,
+            ents_repo=store_entities_repo(),
+            installs_repo=user_store_installs_repo(),
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "item_has_dependents",
+                    "hint": "Somebody depends on this item — it is published, "
+                    "installed, or has versions beyond this submission — so "
+                    "removing it is an item-level decision, not a queue action. "
+                    f"Do it from the item's own page (/marketplace/flea/{entity_id}), "
+                    "where the confirm covers every version and install.",
+                },
+            )
+        removed = _purge_entity(entity_id)
+    else:
+        subs.delete(submission_id)
+        removed = {
+            "installs_removed": 0,
+            "submissions_tombstoned": 0,
+            "votes_removed": 0,
+        }
 
     audit_repo().log(
         user_id=user["id"],
@@ -11717,6 +11770,7 @@ async def admin_delete_store_submission(
             "submitter_id": sub.get("submitter_id"),
             "name": sub.get("name"),
             "status": sub.get("status"),
+            **removed,
         },
     )
 

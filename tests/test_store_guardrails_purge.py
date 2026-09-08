@@ -7,6 +7,9 @@ Covers:
 * Approved / overridden / pending submissions are not touched.
 * Idempotent — running twice doesn't re-purge.
 * ttl_days=0 short-circuits to a no-op.
+* TCRD-276 — a rejected version on a LIVE item reclaims only that
+  version's staged bytes. The item, its live bundle and every install
+  survive the sweep.
 """
 
 from __future__ import annotations
@@ -243,6 +246,224 @@ class TestPurgeBlockedBundles:
         )
         assert result == {"purged": 0, "ids": [], "skipped": True}
         assert (tmp_path / "store" / eid / "plugin").exists()
+
+
+class TestPurgeSparesLiveItems:
+    """TCRD-276 — the sweep must not unpublish an item on a timer.
+
+    It used to rmtree the entity directory and drop the entity row for
+    every candidate, so a rejected v3 on a published skill took the skill,
+    its live bundle and all of its installs once the TTL elapsed — with
+    nobody clicking anything. The existing tests all seed a sole hidden
+    upload, which is why this went unnoticed.
+    """
+
+    @staticmethod
+    def _seed_live_item_with_rejected_v3(conn, store_root: Path):
+        import json
+        import uuid
+
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories.user_store_installs import UserStoreInstallsRepository
+        from src.repositories.users import UserRepository
+
+        users = UserRepository(conn)
+        users.create(id="author", email="author@x.com", name="author")
+        eid = uuid.uuid4().hex
+
+        # Live v2 bytes people installed, plus v3's staged bytes.
+        (store_root / eid / "plugin").mkdir(parents=True)
+        (store_root / eid / "plugin" / "SKILL.md").write_text("live v2", encoding="utf-8")
+        (store_root / eid / "versions" / "v3" / "plugin").mkdir(parents=True)
+        (store_root / eid / "versions" / "v3" / "plugin" / "SKILL.md").write_text(
+            "rejected v3", encoding="utf-8"
+        )
+
+        StoreEntitiesRepository(conn).create(
+            id=eid, owner_user_id="author", owner_username="author", type="skill",
+            name="csv-cleaner", description="x", category=None,
+            version="2.0.0", file_size=10, visibility_status="approved",
+        )
+        subs = StoreSubmissionsRepository(conn)
+        v1 = subs.create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name="csv-cleaner", version="1.0.0", status="approved", entity_id=eid,
+        )
+        v3 = subs.create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name="csv-cleaner", version="3.0.0", status="blocked_llm", entity_id=eid,
+            file_size=42, bundle_sha256="deadbeef" * 8,
+        )
+        conn.execute(
+            "UPDATE store_entities SET version_no = 2, version_history = ? WHERE id = ?",
+            [json.dumps([{"n": 1, "submission_id": v1}, {"n": 3, "submission_id": v3}]), eid],
+        )
+        conn.execute(
+            "UPDATE store_submissions SET created_at = ? WHERE id = ?",
+            [datetime.now(timezone.utc) - timedelta(days=90), v3],
+        )
+        installs = UserStoreInstallsRepository(conn)
+        for n in range(12):
+            users.create(id=f"holder{n}", email=f"holder{n}@x.com", name=f"holder{n}")
+            installs.install(f"holder{n}", eid)
+        return eid, v1, v3
+
+    def test_live_item_survives_its_rejected_version_being_reclaimed(self, conn, tmp_path):
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories.user_store_installs import UserStoreInstallsRepository
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        store_root = tmp_path / "store"
+        eid, v1, v3 = self._seed_live_item_with_rejected_v3(conn, store_root)
+
+        result = purge_blocked_bundles(
+            ttl_days=30,
+            store_dir_resolver=lambda: store_root,
+        )
+        assert result["purged"] == 1
+        assert result["items_spared"] == 1
+
+        # The rejected version's staged bytes are what gets reclaimed.
+        assert not (store_root / eid / "versions" / "v3").exists()
+
+        # Everything the item's users depend on is untouched.
+        ent = StoreEntitiesRepository(conn).get(eid)
+        assert ent is not None, "the nightly sweep unpublished a live item"
+        assert ent["version_no"] == 2, "live version must not move"
+        assert (store_root / eid / "plugin" / "SKILL.md").read_text() == "live v2"
+        installs = UserStoreInstallsRepository(conn)
+        assert installs.installer_count(eid) == 12
+        assert len(installs.list_for_user("holder0")) == 1, (
+            "an installer stopped being served the bundle they had"
+        )
+
+        # The verdict row is still stamped and still forensically intact.
+        subs = StoreSubmissionsRepository(conn)
+        row = subs.get(v3)
+        assert row["bundle_purged_at"] is not None
+        assert row["bundle_sha256"] == "deadbeef" * 8
+        assert row["file_size"] == 42
+        # The item survived, so the row keeps pointing at it. Nulling the
+        # link would cost the detail page its version switcher and entity
+        # timeline, and would hide the verdict from _entity_review_blocked,
+        # which finds rejected rows by entity_id.
+        assert row["entity_id"] == eid, "spared item lost its submission link"
+        # And the approved sibling is left completely alone.
+        assert subs.get(v1)["status"] == "approved"
+
+    def test_upload_nobody_depends_on_is_still_purged_whole(self, conn, tmp_path):
+        """The narrowing must not stop the sweep doing its actual job.
+
+        A rejected upload nobody depends on — never published, nothing
+        installed, no later versions — still takes the item with it, or
+        quarantined spam accumulates on disk forever.
+        """
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        store_root = tmp_path / "store"
+        sub_id, eid = _seed_with_bundle(
+            conn, store_root, "spammer", "free-airdrop",
+            status="blocked_llm", days_old=45,
+        )
+
+        result = purge_blocked_bundles(
+            ttl_days=30,
+            store_dir_resolver=lambda: store_root,
+        )
+        assert result["purged"] == 1
+        assert result["items_spared"] == 0
+        assert not (store_root / eid).exists()
+        assert StoreEntitiesRepository(conn).get(eid) is None
+
+    def test_published_single_version_item_is_spared(self, conn, tmp_path):
+        """An admin rescan can put a blocked row on a PUBLISHED item.
+
+        That item has one version and one blocking submission, so a
+        version-count bound reads it as a sole upload and the sweep deletes
+        a live skill on a timer. The bound is what people depend on, so a
+        published item is spared however its history is shaped.
+        """
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.user_store_installs import UserStoreInstallsRepository
+        from src.repositories.users import UserRepository
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        store_root = tmp_path / "store"
+        sub_id, eid = _seed_with_bundle(
+            conn, store_root, "pubowner", "popular-thing",
+            status="blocked_llm", days_old=45,
+        )
+        conn.execute(
+            "UPDATE store_entities SET visibility_status = 'approved' WHERE id = ?", [eid]
+        )
+        users = UserRepository(conn)
+        installs = UserStoreInstallsRepository(conn)
+        for n in range(7):
+            users.create(id=f"fan{n}", email=f"fan{n}@x.com", name=f"fan{n}")
+            installs.install(f"fan{n}", eid)
+
+        result = purge_blocked_bundles(
+            ttl_days=30,
+            store_dir_resolver=lambda: store_root,
+        )
+        assert result["items_spared"] == 1
+        assert StoreEntitiesRepository(conn).get(eid) is not None, (
+            "the nightly sweep deleted a published skill"
+        )
+        assert installs.installer_count(eid) == 7
+        assert (store_root / eid / "plugin").exists()
+
+    def test_multi_submission_hidden_item_is_spared_too(self, conn, tmp_path):
+        """Not published is not the same as not depended on.
+
+        A Private item with an approved v1 and a rejected v2 is still
+        somebody's working skill, so the sweep spares it even though it never
+        went public.
+        """
+        import json
+
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        store_root = tmp_path / "store"
+        sub_id, eid = _seed_with_bundle(
+            conn, store_root, "owner2", "private-thing",
+            status="approved", days_old=200,
+        )
+        subs = StoreSubmissionsRepository(conn)
+        v2 = subs.create(
+            submitter_id="owner2", submitter_email="owner2@x.com", type="skill",
+            name="private-thing", version="2.0.0", status="blocked_llm", entity_id=eid,
+        )
+        conn.execute(
+            "UPDATE store_entities SET version_no = 1, version_history = ? WHERE id = ?",
+            [json.dumps([{"n": 2, "submission_id": v2}]), eid],
+        )
+        conn.execute(
+            "UPDATE store_submissions SET created_at = ? WHERE id = ?",
+            [datetime.now(timezone.utc) - timedelta(days=90), v2],
+        )
+
+        result = purge_blocked_bundles(
+            ttl_days=30,
+            store_dir_resolver=lambda: store_root,
+        )
+        assert result["items_spared"] == 1
+        assert StoreEntitiesRepository(conn).get(eid) is not None, (
+            "a private item with a good v1 was deleted over its rejected v2"
+        )
+        assert (store_root / eid / "plugin").exists()
+        # The quarantine must not lift just because the TTL elapsed. The
+        # blocking row is found BY entity_id, so nulling the link on a spared
+        # item would silently make a rejected upload's item servable again.
+        from app.api.store import _entity_review_blocked
+
+        assert StoreSubmissionsRepository(conn).get(v2)["entity_id"] == eid
+        assert _entity_review_blocked(eid), "TTL expiry lifted a quarantine"
 
 
 class TestRetentionDocMatchesCode:

@@ -828,6 +828,52 @@ def test_find_purge_candidates_contract(store_repos):
         )
         == []
     )
+    # Default drops the entity pointer — the sweep's original contract, where
+    # the entity went with the bundle.
+    assert subs.get(old_id)["entity_id"] is None
+
+
+def test_mark_bundle_purged_can_keep_the_entity_link(store_repos):
+    """``keep_entity_link=True`` stamps the purge WITHOUT nulling entity_id.
+
+    Both backends, one assertion set. The sweep passes it when it reclaimed
+    only a rejected version's bytes off an item that survived (TCRD-276):
+    there is no dangling reference to avoid, and dropping the pointer would
+    hide the verdict from ``_entity_review_blocked``, which finds rejected
+    rows by entity_id, and cost the admin detail page its version switcher.
+    """
+    repos, conn, backend = store_repos
+    repos["users"].create(id="user-keep", email="keep@x.com", name="Keep")
+    _make_entity(repos["entities"], id="entity-keep", owner_user_id="user-keep")
+    subs = repos["submissions"]
+    sub_id = subs.create(
+        submitter_id="user-keep",
+        submitter_email="keep@x.com",
+        type="skill",
+        name="keeper",
+        version="2.0.0",
+        status="blocked_llm",
+        entity_id="entity-keep",
+        file_size=42,
+        bundle_sha256="ab" * 32,
+    )
+
+    subs.mark_bundle_purged(sub_id, keep_entity_link=True)
+
+    row = subs.get(sub_id)
+    assert row["bundle_purged_at"] is not None, "purge was not stamped"
+    assert row["entity_id"] == "entity-keep", "entity link was dropped anyway"
+    # Forensics untouched either way.
+    assert row["bundle_sha256"] == "ab" * 32
+    assert row["file_size"] == 42
+    # Still excluded from a later sweep, same as the nulling path.
+    assert (
+        subs.find_purge_candidates(
+            statuses=["blocked_llm"],
+            older_than=datetime.now(timezone.utc) + timedelta(days=1),
+        )
+        == []
+    )
 
 
 def test_submission_delete_removes_row(store_repos):
