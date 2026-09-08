@@ -352,7 +352,15 @@ def test_facets_group_buckets(audit_repo):
     # NULL user + non-scheduler action → 'system'
     repo.log(user_id=None, action="job.enqueue")
     out = repo.facets(since=since, limit=50)
-    assert set(out.keys()) == {"users", "actions", "results", "result_classes", "resources", "sources"}
+    assert set(out.keys()) == {
+        "users",
+        "actions",
+        "results",
+        "result_classes",
+        "resources",
+        "resource_prefixes",
+        "sources",
+    }
     user_counts = {u["id"]: u["count"] for u in out["users"]}
     assert user_counts["u1"] == 2
     assert user_counts["u2"] == 1
@@ -363,6 +371,45 @@ def test_facets_group_buckets(audit_repo):
     assert sources.get("cli") == 1
     assert sources.get("scheduler") == 2
     assert sources.get("system") == 1
+
+
+def test_facets_group_resource_prefixes_not_whole_resources(audit_repo):
+    """The Resource dropdown's own bucket (TCRD-268).
+
+    A prefix filter cannot be built from the `resources` bucket: that one
+    carries whole resource strings, so every RBAC write — whose id is unique
+    per row — contributes its own value, and a cap of `limit` largest-first
+    drops the prefix entirely. Grouped in SQL instead, and rows with no `:`
+    at all carry no prefix and must not appear under a bare colon.
+    """
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    repo.log(user_id="u1", action="resource_grant.created", resource="grant:11111111")
+    repo.log(user_id="u1", action="resource_grant.deleted", resource="grant:22222222")
+    repo.log(user_id="u1", action="user_group.created", resource="group:g_abc")
+    repo.log(user_id="u1", action="manifest.read", resource="manifest")
+
+    out = repo.facets(since=since, limit=2)
+    prefixes = {p["value"]: p["count"] for p in out["resource_prefixes"]}
+    assert prefixes.get("grant:") == 2, prefixes
+    assert prefixes.get("group:") == 1, prefixes
+    assert "manifest" not in prefixes
+    assert "manifest:" not in prefixes
+    # The same cap that hides a prefix in the `resources` bucket leaves it
+    # intact here: two distinct grant ids fold into one `grant:` value.
+    assert len(out["resource_prefixes"]) <= 2
+
+
+def test_facets_resource_prefixes_honor_the_timeline_filters(audit_repo):
+    """Same rule as every other bucket: the dropdown counts describe rows
+    the table can actually show."""
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    repo.log(user_id="u1", action="resource_grant.created", resource="grant:aaa")
+    repo.log(user_id="u2", action="resource_grant.created", resource="grant:bbb")
+    out = repo.facets(since=since, user_id="u1")
+    prefixes = {p["value"]: p["count"] for p in out["resource_prefixes"]}
+    assert prefixes == {"grant:": 1}, prefixes
 
 
 def test_query_rows_carry_computed_source(audit_repo):

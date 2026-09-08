@@ -63,6 +63,8 @@
 <link rel="stylesheet" href="{{ static_url('css/section_card.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
+{# The per-table read-out under Effective access (js/components/table_policy.js). #}
+<link rel="stylesheet" href="{{ static_url('css/table_policy.css') }}">
 <style>
   /* Page-local styles only, and every colour is a `--ds-*` token — the head
      band, the state pill, the group chip, and the table cell decorations.
@@ -648,6 +650,9 @@
 </div>
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+{# NOT deferred: the effective-access fetch below can resolve before a
+   deferred script has run, and the band would then be dropped silently. #}
+<script src="{{ static_url('js/components/table_policy.js') }}"></script>
 <script>
 const USER_ID = document.querySelector("[data-user-id]").dataset.userId;
 const USER_API = `/api/users/${encodeURIComponent(USER_ID)}`;
@@ -1000,11 +1005,20 @@ async function loadEffectiveAccess() {
   // Authorization at runtime still grants admin god-mode regardless of this
   // list (see `app.auth.access`).
   const items = data.items || [];
+  // What Agnes shows them in each registered table — the read-out the
+  // endpoint has always computed (a live COUNT(*) per policied table) and
+  // this page threw away. It is not part of `items`: a table reaches a
+  // person through a data package, so the grant list cannot answer "why do
+  // I see no rows in orders?" and this can. Rendered even when `items` is
+  // empty — an empty grant list is exactly when the question gets asked.
+  const tablesBand = (window.AgnesTablePolicy
+    ? window.AgnesTablePolicy.render(data, { audience: "other" })
+    : "");
   sum.textContent = count(items.length, "resource");
   if (items.length === 0) {
     content.innerHTML = `<div class="dsec-empty"><strong>No resource access yet</strong>
       Resources are granted to groups — add this person to one that carries the
-      access they need.</div>`;
+      access they need.</div>` + tablesBand;
     return;
   }
 
@@ -1048,7 +1062,7 @@ async function loadEffectiveAccess() {
       </tr>`;
   }
   html += `</tbody></table></div>`;
-  content.innerHTML = html;
+  content.innerHTML = html + tablesBand;
 }
 
 // ── Account actions ───────────────────────────────────────────────────────

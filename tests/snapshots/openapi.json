@@ -12001,6 +12001,11 @@
           "policy": {
             "$ref": "#/components/schemas/TablePolicyDiagnosis"
           },
+          "readable": {
+            "default": true,
+            "title": "Readable",
+            "type": "boolean"
+          },
           "table_id": {
             "title": "Table Id",
             "type": "string"
@@ -26978,7 +26983,7 @@
     },
     "/api/admin/observability/facets": {
       "get": {
-        "description": "Return the distinct facet values present across the unified timeline\n(audit_log + sync_history + llm_usage + agent_scope_snapshots) for the\nselected window, each with a count \u2014 under the SAME filters the\ntimeline uses, so dropdown counts always describe rows the table can\nactually show. `include_self_reads` defaults to False: the Activity\nCenter's own `activity.read` audit rows are hidden unless asked for.\n\nCounts are capped at 50 per facet (largest first). 50 is comfortable in\na dropdown; tighter windows usually have <20 anyway.",
+        "description": "Return the distinct facet values present across the unified timeline\n(audit_log + sync_history + llm_usage + agent_scope_snapshots) for the\nselected window, each with a count \u2014 under the SAME filters the\ntimeline uses, so dropdown counts always describe rows the table can\nactually show. `include_self_reads` defaults to False: the Activity\nCenter's own `activity.read` audit rows are hidden unless asked for.\n\nCounts are capped at 50 per facet (largest first). 50 is comfortable in\na dropdown; tighter windows usually have <20 anyway.\n\n``resource_prefixes`` is the bucket the Resource dropdown reads \u2014\neverything before the first ``:`` in a row's ``resource``, which is\nwhat the timeline's ``resource_prefix`` filter matches against.",
         "operationId": "facets_api_admin_observability_facets_get",
         "parameters": [
           {

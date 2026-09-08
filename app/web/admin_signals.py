@@ -402,6 +402,48 @@ def _resolve_marketplace_sync() -> Optional[Signal]:
 # opening. Add this the day the queue has a surface.
 
 
+def _resolve_dangling_grants() -> Optional[Signal]:
+    """Grants whose data package no longer exists.
+
+    Deleting a data package is a SOFT delete (``app/api/data_packages.py``):
+    the row keeps a ``deleted_at`` and its ``resource_grants`` rows are left
+    in place on purpose, so the undo restores the package AND its audience in
+    one act. The cost of that choice is a grant nobody can see. Both lenses
+    on /admin/access build their rows by walking the LIVE projection and
+    looking the grant up, so a grant whose target is gone is never drawn and
+    the group's access list reads as a complete account of what it holds.
+    Until this row, the only surface that noticed was the by-person lens —
+    one person at a time, and only for a person who happened to be looked at.
+
+    Instance-wide is the right grain for it: nobody opens a person's page to
+    discover that a package was deleted last month, and restoring that package
+    re-arms every one of these grants without anyone having reviewed them.
+
+    Only ``data_package`` grants are counted, for the same reason the group
+    lens's own band restricts itself to them: every other kind's absence from
+    a projection has an innocent reading (a bounded ``corpus_file`` preview,
+    an item private to its owner), while a package is admin-curated and fully
+    projected, so absence there means deleted.
+    """
+    from src.repositories import data_packages_repo, resource_grants_repo
+
+    # The same bound `app/resource_types.py` uses for its own projection of
+    # this table -- "all live rows" spelled as a number, since the repo's
+    # `list` requires a limit.
+    live = {p["id"] for p in data_packages_repo().list(limit=100_000)}
+    orphans = [g for g in resource_grants_repo().list_all(resource_type="data_package") if g["resource_id"] not in live]
+    if not orphans:
+        return None
+    groups = len({g["group_id"] for g in orphans})
+    return Signal(
+        count=len(orphans),
+        href="/admin/access",
+        blurb=f"{_plural(len(orphans), 'grant points', 'grants point')} at a deleted data package, "
+        f"across {groups} {_plural(groups, 'group', 'groups')} — restoring the package re-arms "
+        f"{_plural(len(orphans), 'it', 'them')}.",
+    )
+
+
 def _resolve_error_rate() -> Optional[Signal]:
     from src.repositories import usage_repo
 
@@ -515,6 +557,17 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_FIXING,
         severity="warn",
         resolve=_resolve_error_rate,
+    ),
+    # Rule 3 holds for this one only because /admin/access now DRAWS a
+    # dangling grant: the group lens grew a "Points at nothing" section in
+    # the same change. A row counting grants and landing on a page that
+    # cannot show them would be the strand this file exists to prevent.
+    SignalSpec(
+        key="dangling_grants",
+        title="Grants pointing at nothing",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_dangling_grants,
     ),
 ]
 

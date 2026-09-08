@@ -457,6 +457,29 @@
     return null;
   };
 
+  /* This group's own grants whose target the projection no longer lists.
+
+     Deleting a data package is a SOFT delete (`app/api/data_packages.py`):
+     the row keeps a `deleted_at` and the grant is left in place on purpose,
+     so the undo restores the package AND its audience in one act. Nothing
+     could DRAW one: both lenses build rows by walking the live projection
+     and looking the grant up, so a grant whose package is gone is never
+     reached, and the group's list then reads as a complete account of what
+     it holds when it is not. Restoring the package re-arms a grant nobody
+     has reviewed since.
+
+     Only `data_package`. Every other kind's absence from the projection has
+     an innocent reading — `corpus_file` lists a bounded preview, and an
+     owner-shared item can be private to its owner — which is why the person
+     lens words its own chip "Deleted or unlisted". A package is
+     admin-curated and fully projected, so absence there means gone.
+
+     Unfiltered on purpose: `renderResources` applies its own kind/search
+     narrowing to the ROWS, while the early "nothing is registered to grant
+     yet" return needs to know whether any exist at all. */
+  const danglingGrantsFor = (groupId) => (!groupId ? [] : grantsFor(groupId, { directOnly: true })
+    .filter((g) => g.resource_type === "data_package" && !itemOf("data_package", g.resource_id)));
+
   //: Does an everyone-wide grant on this resource already exist? Asked of the
   //: carrier, since that is where such a row is stored on both backends.
   const everyoneHeld = (type, rid) => {
@@ -1174,9 +1197,16 @@
 
     // Nothing grantable on the instance at all — a different problem from
     // "this group has nothing", and it has a different next step.
+    //
+    // `danglingGrantsFor` is in the condition because an instance CAN be in
+    // both states at once: delete the only package and its grant stays
+    // behind, so the projection is empty while a finding is outstanding. The
+    // /admin signal counts that grant and links here; taking this early
+    // return would land the reader on "nothing is registered to grant yet",
+    // which is the strand rule 3 exists to forbid (`app/web/admin_signals.py`).
     const anyItems = (overview.resources || []).some(
       (t) => (t.blocks || []).some((b) => (b.items || []).length));
-    if (!anyItems) {
+    if (!anyItems && !danglingGrantsFor(selectedGroup).length) {
       findWrap.hidden = true;
       host.innerHTML = `<div class="ax-empty">Nothing is registered to grant yet — add a
         <a href="/admin/data-packages">data package</a> or a
@@ -1496,12 +1526,40 @@
        page that writes a grant, and says what this section is by being
        there. "Set elsewhere" stays: it marks rows a revoke here cannot
        remove, which nothing else on screen says. */
+    /* ── Grants pointing at nothing ──────────────────────────────────────
+       Why these cannot appear in the rows above, and why only packages
+       qualify: see `danglingGrantsFor`. The kind and search filters apply
+       here the same way they do to every other row, so the section never
+       claims rows a filter hid. */
+    const danglingGrants = danglingGrantsFor(selectedGroup)
+      .filter((g) => (!facetOn("kind") || facetHas("kind", "data_package"))
+        && (!fq || String(g.resource_id).toLowerCase().includes(fq)));
+    const danglingType = { type_key: "data_package", type_display: "Data packages" };
+    const danglingRows = danglingGrants.map((g) => `
+      <div class="ax-r" data-type="data_package" data-rid="${esc(g.resource_id)}">
+        ${kindTag(danglingType)}
+        <span class="ax-r__nm"><code>${esc(g.resource_id)}</code>
+          <span class="ax-r__d">Nothing on this instance answers to this id — the package was
+            deleted. The grant is kept so the delete can be undone, and restoring the package
+            brings this back with it.</span>
+        </span>
+        <span class="ax-r__ctl"><span class="ax-chip warn">Points at nothing</span></span>
+        <span class="ax-r__rd ax-r__manage">${manageCell({
+          typeKey: "data_package", resourceId: g.resource_id, managedBy: g.managed_by,
+        })}</span>
+      </div>`).join("");
+
     const sections = changeHere
       + (setElsewhere
         ? sectionLabel("Set elsewhere",
             "A revoke here cannot remove these — Manage points at the surface that owns them.")
         : "")
-      + setElsewhere;
+      + setElsewhere
+      + (danglingRows
+        ? sectionLabel("Points at nothing",
+            "The package these were granted on is deleted. Revoke, or leave them for the undo.")
+        : "")
+      + danglingRows;
 
     /* Above the list, not after it. At the foot it cost a scroll through
        everything the group already has to reach the thing that adds one
@@ -1529,7 +1587,7 @@
        surface that owns this grant when it is not this page (a Required
        plugin, or an inherited Everyone grant). Those were previously crowded
        into the same cell as the tier pair. */
-    const colhd = holdingHeadsRows(changeHere, setElsewhereRows) ? `
+    const colhd = holdingHeadsRows(changeHere, setElsewhereRows + danglingRows) ? `
       <div class="ax-colhd">
         <span>Kind</span><span>${scopeSelected ? "What every account gets" : "What the group gets"}</span>
         <span>Access tier <span class="ax-tip ax-colhd__key"><span class="ax-tip__btn" tabindex="0" role="img" aria-label="What Automatic and Optional mean" aria-describedby="ax-tierkey-body">i</span></span></span><span class="ax-colhd__u">Manage</span>
@@ -3154,6 +3212,75 @@
       : shutKinds.has(kindKey) ? true
         : size > RUN_OPEN_MAX);
 
+  /* What this lens does NOT list, said on the page.
+
+     The comment on `BUNDLE_LEAD` has promised since it was written that
+     `bundleFootnote()` "says so on the page rather than leaving the omission
+     to be discovered". It was never written, so the omission WAS left to be
+     discovered — by the worst possible route: the miss message claimed every
+     resource on the instance had been searched, from a lens that had
+     searched some of them.
+
+     TABLES are the omission a reader actually hits. They are not merely
+     outside `BUNDLE_LEAD`: `app/resource_types.py` marks the kind
+     `offered_on_access=False`, so the projection this page renders does not
+     carry them at all, and neither lens can find one. Somebody who searches
+     a table name gets "nothing is called that" from a page that cannot see
+     tables — which is why the sentence is unconditional and points at the
+     surface that CAN answer for one.
+
+     Everything else is read off the projection rather than a second
+     hardcoded list, so a kind added to `ResourceType` and left out of
+     `BUNDLE_LEAD` starts being named here without anyone remembering to.
+     Given the reader's query it names the matches it skipped, because that
+     is the exit: the thing they are looking for, and where it can be seen. */
+  function bundleFootnote(q) {
+    const query = String(q || "").trim().toLowerCase();
+    const skipped = [];
+    for (const t of (overview.resources || [])) {
+      if (BUNDLE_LEAD.has(t.type_key)) continue;
+      let n = 0;
+      let hits = 0;
+      for (const b of (t.blocks || [])) {
+        for (const i of (b.items || [])) {
+          n += 1;
+          const hay = `${i.name || ""} ${i.slug || ""} ${i.resource_id || ""}`.toLowerCase();
+          if (query && hay.includes(query)) hits += 1;
+        }
+      }
+      if (n) skipped.push({ t, n, hits });
+    }
+    //: `type_display` is already plural ("Memory domains"), so a count of one
+    //: reads "1 memory items" unless it is singularised — the same fix the
+    //: granted-to-nobody tally carries.
+    const word = (t, n) => {
+      const w = String(t.type_display || t.type_key).toLowerCase();
+      return n === 1 ? w.replace(/s$/, "") : w;
+    };
+    const list = (parts) => (parts.length > 1
+      ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
+      : parts[0]);
+    const byGroup = `<a href="?by=group">By group</a>`;
+    //: The one that is always true, and the one a reader hits: no lens on
+    //: this page lists tables, so a table name searched here can only ever
+    //: come back as "nothing is called that".
+    const tables = `Tables are not listed on this page at all — a table reaches people inside a
+      data package, so the package is the row here. <a href="/admin/tables">Data → Tables</a>
+      says who can see one.`;
+    const named = skipped.filter((sk) => sk.hits);
+    if (named.length) {
+      const parts = named.map((sk) => `${sk.hits.toLocaleString()} ${word(sk.t, sk.hits)}`);
+      const them = named.reduce((acc, sk) => acc + sk.hits, 0) === 1 ? "it" : "them";
+      return `<div class="ax-empty">“${esc(String(q || ""))}” also matches ${list(parts)}, which this
+        lens does not list — it leads with what an admin hands out as a unit. Open ${byGroup} to
+        see which groups hold ${them}. ${tables}</div>`;
+    }
+    if (!skipped.length) return `<div class="ax-empty">${tables}</div>`;
+    const parts = skipped.map((sk) => `${sk.n.toLocaleString()} ${word(sk.t, sk.n)}`);
+    return `<div class="ax-empty">Not listed here: ${list(parts)} — this lens leads with what an
+      admin hands out as a unit. Open ${byGroup} to see everything one group holds. ${tables}</div>`;
+  }
+
   function renderBundles() {
     const host = el("ax-groups");
     parkWork();
@@ -3207,11 +3334,17 @@
          searched, and the thing the reader is looking for may be sitting one
          click away behind the filter. So the claim narrows to match the
          scope, and offers the way out. */
+      /* The claim used to be about every RESOURCE on the instance, which
+         this lens does not search — it searches the lead kinds. Narrowed to
+         what is true, with `bundleFootnote` naming the rest and, when the
+         query matches one of them, naming the match. The retired sentence is
+         deliberately not quoted here: the guard over it matches comments
+         too, which is the property that makes it worth having. */
       host.innerHTML = truncatedNote + `<div class="ax-empty">Nothing here is called “${esc(groupFilter)}”.
         ${anyFacetOn()
           ? `Filters are narrowing this —
              <button type="button" class="ax-linkbtn" data-chip-clear>search everything</button>.`
-          : "Every resource on the instance was searched."}</div>`;
+          : "Every bundle on the instance was searched."}</div>` + bundleFootnote(groupFilter);
       paintCount(0, bundleTotal());
       return;
     }
@@ -3513,7 +3646,8 @@
        the first thing read on a page whose subject is what people CAN
        reach. A footnote is where a footnote goes. */
     host.innerHTML = truncatedNote + (painted
-      || `<div class="ax-empty">${noneGrantedMsg}</div>`) + nobodyLine;
+      || `<div class="ax-empty">${noneGrantedMsg}</div>`) + nobodyLine
+      + bundleFootnote(groupFilter);
   }
 
   //: Delegated: the row lives inside `#ax-groups`, which every repaint
@@ -5492,9 +5626,20 @@
          <ul class="ax-chain">${rows.join("")}</ul></div>`
       : "";
 
+    /* The per-table read-out, LAST — it is the finest-grained answer on the
+       pane, and the two above it are about bundles. `eff.tables` has been on
+       this payload (at the cost of a live COUNT(*) per policied table) since
+       the access-policy work landed and no surface drew it, so "she says
+       Agnes shows her nothing" could not be answered here at all. The admin
+       read reports the tables she CANNOT reach too, which is the half a
+       grant list structurally cannot show. */
+    const tablesBand = (window.AgnesTablePolicy
+      ? window.AgnesTablePolicy.render(eff, { audience: "other" })
+      : "");
+
     el("ax-sim-out").innerHTML =
       `${renderLibraryPreview(preview, uid, !!eff.is_admin, { viaNames, missing, dangling })}
-       <ul class="ax-chain">${chain.join("")}</ul>`;
+       <ul class="ax-chain">${chain.join("")}</ul>${tablesBand}`;
   }
 
   // The "Grant something →" interceptor lived here. It reached for the

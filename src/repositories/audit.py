@@ -497,7 +497,11 @@ class AuditRepository:
         since ``since``.
 
         Buckets: users, actions, results, result_classes, resources,
-        sources — largest-first, capped at ``limit``. Accepts the same
+        resource_prefixes, sources — largest-first, capped at ``limit``.
+        ``resource_prefixes`` groups on everything before the first ``:``
+        (``grant:``, ``group:``, ``table:``) because that is what the
+        timeline's ``resource_prefix`` filter matches on; ``resources``
+        carries whole resource strings, which a prefix filter cannot use. Accepts the same
         filter kwargs as :meth:`query_unified` (via ``_filters_where``), plus
         ``trail`` to narrow to one physical trail, so the dropdown counts
         always describe the same row set the (now-unified) timeline shows —
@@ -527,6 +531,21 @@ class AuditRepository:
         results = _bucket("COALESCE(result, '—') AS label", group="result")
         result_classes = _bucket(f"{RESULT_CLASS_CASE_SQL} AS label")
         resources = _bucket("resource AS label", "resource IS NOT NULL")
+        # `resource_prefixes` is the RESOURCE FILTER's own bucket, and it is
+        # not the same thing as `resources` above: a filter narrows by
+        # `resource_prefix` (`grant:`, `table:`), while `resources` carries
+        # whole resource strings — `grant:<uuid>`, one distinct value per
+        # row. The Activity Center's Resource dropdown therefore could not
+        # be built from `resources` at all: with a 50-value cap, largest
+        # first, a prefix whose ids are unique per row (every RBAC write is
+        # one) never survives into the top of that list. So the prefix is
+        # grouped in SQL. Rows with no `:` at all (`manifest`, `auth`)
+        # carry no prefix and are excluded rather than reported under a
+        # trailing-colon label they cannot be filtered by.
+        resource_prefixes = _bucket(
+            "split_part(resource, ':', 1) || ':' AS label",
+            "resource IS NOT NULL AND strpos(resource, ':') > 0",
+        )
         source_rows = _bucket(f"{AUDIT_SOURCE_CASE_SQL} AS src")
         return {
             "users": [{"id": r[0], "count": r[1]} for r in users],
@@ -534,6 +553,7 @@ class AuditRepository:
             "results": [{"value": r[0], "count": r[1]} for r in results],
             "result_classes": [{"value": r[0], "count": r[1]} for r in result_classes],
             "resources": [{"value": r[0], "count": r[1]} for r in resources],
+            "resource_prefixes": [{"value": r[0], "count": r[1]} for r in resource_prefixes],
             "sources": [{"value": r[0], "count": r[1]} for r in source_rows],
         }
 

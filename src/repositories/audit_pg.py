@@ -489,7 +489,8 @@ class AuditPgRepository:
         **filters: Any,
     ) -> "dict[str, list[dict]]":
         """Mirror of the DuckDB sibling: filter-aware facet buckets
-        (users/actions/results/result_classes/resources/sources) over the
+        (users/actions/results/result_classes/resources/resource_prefixes/
+        sources) over the
         unified timeline (audit_log + sync_history + llm_usage +
         agent_scope_snapshots). ``trail`` narrows to one physical trail."""
         if trail is not None and trail not in UNIFIED_TRAILS:
@@ -518,6 +519,21 @@ class AuditPgRepository:
             results = _bucket("COALESCE(result, '—') AS label", group="result")
             result_classes = _bucket(f"{RESULT_CLASS_CASE_SQL} AS label")
             resources = _bucket("resource AS label", "resource IS NOT NULL")
+            # `resource_prefixes` is the RESOURCE FILTER's own bucket, and it is
+            # not the same thing as `resources` above: a filter narrows by
+            # `resource_prefix` (`grant:`, `table:`), while `resources` carries
+            # whole resource strings — `grant:<uuid>`, one distinct value per
+            # row. The Activity Center's Resource dropdown therefore could not
+            # be built from `resources` at all: with a 50-value cap, largest
+            # first, a prefix whose ids are unique per row (every RBAC write is
+            # one) never survives into the top of that list. So the prefix is
+            # grouped in SQL. Rows with no `:` at all (`manifest`, `auth`)
+            # carry no prefix and are excluded rather than reported under a
+            # trailing-colon label they cannot be filtered by.
+            resource_prefixes = _bucket(
+                "split_part(resource, ':', 1) || ':' AS label",
+                "resource IS NOT NULL AND strpos(resource, ':') > 0",
+            )
             source_rows = _bucket(f"{AUDIT_SOURCE_CASE_SQL} AS src")
         out = {
             "users": [{"id": r[0], "count": r[1]} for r in users],
@@ -525,6 +541,7 @@ class AuditPgRepository:
             "results": [{"value": r[0], "count": r[1]} for r in results],
             "result_classes": [{"value": r[0], "count": r[1]} for r in result_classes],
             "resources": [{"value": r[0], "count": r[1]} for r in resources],
+            "resource_prefixes": [{"value": r[0], "count": r[1]} for r in resource_prefixes],
             "sources": [{"value": r[0], "count": r[1]} for r in source_rows],
         }
         return out
