@@ -117,39 +117,15 @@
                      attrs='aria-label="Editor configuration snippets"') %}
 
       <div class="mcp-client-tabs" role="tablist" aria-label="Editor">
-        <button class="mcp-tab-btn is-active" role="tab"
-                aria-selected="true" aria-controls="tab-cursor" id="tbtn-cursor"
-                data-tab="cursor">Cursor</button>
-        <button class="mcp-tab-btn" role="tab"
-                aria-selected="false" aria-controls="tab-vscode" id="tbtn-vscode"
-                data-tab="vscode">VS Code / Copilot</button>
-        <button class="mcp-tab-btn" role="tab"
-                aria-selected="false" aria-controls="tab-claude-code" id="tbtn-claude-code"
-                data-tab="claude-code">Claude Code</button>
-      </div>
-
-      {# Cursor — ~/.cursor/mcp.json #}
-      <div class="mcp-tab-panel is-active" id="tab-cursor" role="tabpanel" aria-labelledby="tbtn-cursor">
-        <div class="mcp-snippet-wrap">
-          <pre class="mcp-snippet" id="snippet-cursor"><span class="mcp-placeholder">Token will appear here…</span></pre>
-          <button class="btn btn-secondary btn-sm mcp-copy-btn" type="button"
-                  data-copy-target="snippet-cursor">Copy</button>
-        </div>
-        <div class="mcp-path-hint">File: <code>~/.cursor/mcp.json</code></div>
-      </div>
-
-      {# VS Code / Copilot — .vscode/mcp.json #}
-      <div class="mcp-tab-panel" id="tab-vscode" role="tabpanel" aria-labelledby="tbtn-vscode">
-        <div class="mcp-snippet-wrap">
-          <pre class="mcp-snippet" id="snippet-vscode"><span class="mcp-placeholder">Token will appear here…</span></pre>
-          <button class="btn btn-secondary btn-sm mcp-copy-btn" type="button"
-                  data-copy-target="snippet-vscode">Copy</button>
-        </div>
-        <div class="mcp-path-hint">File: <code>.vscode/mcp.json</code> (workspace root)</div>
+        {% for agent in token_snippet_agents %}
+        <button class="mcp-tab-btn{% if loop.first %} is-active{% endif %}" role="tab"
+                aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="tab-{{ agent.id }}" id="tbtn-{{ agent.id }}"
+                data-tab="{{ agent.id }}">{{ agent.label }}</button>
+        {% endfor %}
       </div>
 
       {# Claude Code — one-shot CLI registration with the PAT as a header #}
-      <div class="mcp-tab-panel" id="tab-claude-code" role="tabpanel" aria-labelledby="tbtn-claude-code">
+      <div class="mcp-tab-panel is-active" id="tab-claude-code" role="tabpanel" aria-labelledby="tbtn-claude-code">
         <div class="mcp-snippet-wrap">
           <pre class="mcp-snippet" id="snippet-claude-code"><span class="mcp-placeholder">Token will appear here…</span></pre>
           <button class="btn btn-secondary btn-sm mcp-copy-btn" type="button"
@@ -160,6 +136,26 @@
           appears after a restart. Verify with <code>/mcp</code>; the token travels in the
           Authorization header, so no browser sign-in is needed.
         </div>
+      </div>
+
+      {# Cursor — ~/.cursor/mcp.json #}
+      <div class="mcp-tab-panel" id="tab-cursor" role="tabpanel" aria-labelledby="tbtn-cursor">
+        <div class="mcp-snippet-wrap">
+          <pre class="mcp-snippet" id="snippet-cursor"><span class="mcp-placeholder">Token will appear here…</span></pre>
+          <button class="btn btn-secondary btn-sm mcp-copy-btn" type="button"
+                  data-copy-target="snippet-cursor">Copy</button>
+        </div>
+        <div class="mcp-path-hint">File: <code>~/.cursor/mcp.json</code></div>
+      </div>
+
+      {# VS Code / Copilot — .vscode/mcp.json #}
+      <div class="mcp-tab-panel" id="tab-vscode-copilot" role="tabpanel" aria-labelledby="tbtn-vscode-copilot">
+        <div class="mcp-snippet-wrap">
+          <pre class="mcp-snippet" id="snippet-vscode-copilot"><span class="mcp-placeholder">Token will appear here…</span></pre>
+          <button class="btn btn-secondary btn-sm mcp-copy-btn" type="button"
+                  data-copy-target="snippet-vscode-copilot">Copy</button>
+        </div>
+        <div class="mcp-path-hint">File: <code>.vscode/mcp.json</code> (workspace root)</div>
       </div>
 
       {# Security audit F13: the query-string token snippet (?token=<PAT>) was
@@ -209,7 +205,7 @@
       '  --header "Authorization: Bearer ' + token + '"';
 
     document.getElementById('snippet-cursor').textContent = cursor;
-    document.getElementById('snippet-vscode').textContent = vscode;
+    document.getElementById('snippet-vscode-copilot').textContent = vscode;
     document.getElementById('snippet-claude-code').textContent = claudeCode;
   }
 

@@ -967,9 +967,9 @@ def _build_context(
 @router.get("/", response_class=HTMLResponse)
 async def index(request: Request, user: dict | None = Depends(get_optional_user)):
     if user:
-        from app.instance_config import get_home_route
+        from app.auth._common import resolve_post_login_redirect
 
-        return RedirectResponse(url=get_home_route(), status_code=302)
+        return RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
     return RedirectResponse(url="/login", status_code=302)
 
 
@@ -1031,8 +1031,11 @@ async def login_page(request: Request):
         # pass None so the system DuckDB is never opened (forbidden invariant).
         conn = None if use_pg() else get_system_db()
         try:
-            if _get_local_dev_user(conn):
-                return RedirectResponse(url=get_home_route(), status_code=302)
+            dev_user = _get_local_dev_user(conn)
+            if dev_user:
+                from app.auth._common import resolve_post_login_redirect
+
+                return RedirectResponse(url=resolve_post_login_redirect(dev_user["id"]), status_code=302)
         finally:
             if conn is not None:
                 conn.close()
@@ -1360,6 +1363,15 @@ async def home_page(
     status_frame_enabled = get_home_status_frame_visibility()
     home_stats = compute_home_stats(user, "24h") if (status_frame_enabled and onboarded) else None
 
+    # Universal setup prompt ("which agent are you using?") — the agent
+    # tile registry plus RBAC-filtered "try it out" example prompts, built
+    # from the same helpers GET /api/welcome renders its tables/metrics
+    # context from (src/claude_md.py), so an example never names something
+    # this caller can't actually query.
+    from app.web.agent_registry import AGENTS, build_example_prompts
+
+    agent_example_prompts = build_example_prompts(conn, user, get_instance_brand_short())
+
     # Single template renders both states. The post-onboarding view keeps
     # the install-steps + connector prompts + auto-mode card visible —
     # they stay relevant for adding a second machine, a missing connector,
@@ -1374,6 +1386,8 @@ async def home_page(
         news_intro=news_intro,
         home_stats=home_stats,
         status_frame_enabled=status_frame_enabled,
+        agent_setup_agents=list(AGENTS),
+        agent_example_prompts=agent_example_prompts,
     )
     return templates.TemplateResponse(request, "home_not_onboarded.html", ctx)
 
@@ -1443,6 +1457,8 @@ async def how_it_works_page(
         {"name": "skills", "description": "List marketplace skills you can access — includes full SKILL.md body."},
     ]
 
+    from app.web.agent_registry import connect_agents
+
     server_url = str(request.base_url).rstrip("/")
     ctx = _build_context(
         request,
@@ -1453,6 +1469,7 @@ async def how_it_works_page(
         passthrough_tools=passthrough_tools,
         skills=skills,
         server_url=server_url,
+        connect_agents=connect_agents(),
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -1517,11 +1534,14 @@ async def mcp_connect_page(
 
         return RedirectResponse("/", status_code=302)
 
+    from app.web.agent_registry import token_snippet_agents
+
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_user_admin(user["id"], conn),
+        token_snippet_agents=token_snippet_agents(),
     )
     return templates.TemplateResponse(request, "mcp_connect.html", ctx)
 
