@@ -99,3 +99,9 @@
   submission gets a fresh budget rather than inheriting an exhausted one. When
   it stops it says so and offers **Check again** — going quiet would leave a
   settled queue and one that gave up watching looking identical.
+### Internal
+- Tests for the two paths this change made more complex but nothing asserted:
+  a non-admin is refused the submission delete (the existing 403 tests in that
+  file cover the listing and rescan routes, not this one), and an author's
+  Library still renders — with no dangling row — after an admin purges their
+  item, since the tombstone keeps its `entity_id` while the entity row goes.

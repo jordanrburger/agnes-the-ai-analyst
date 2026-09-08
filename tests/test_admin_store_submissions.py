@@ -3356,6 +3356,80 @@ class TestTheArchiveButtonAgreesWithTheEndpoint:
 # ---------------------------------------------------------------------------
 
 
+class TestDeleteIsAdminOnly:
+    """The DELETE route's own permission path.
+
+    The existing non-admin 403 tests in this file cover the LISTING and
+    RESCAN routes; this route had none, and TCRD-276 made its body
+    materially more complex (the `safe_to_remove_whole_item` bound and the
+    409 branch). A refusal that only happens to hold because of a decorator
+    nobody asserts is one refactor away from not holding.
+    """
+
+    def test_a_non_admin_cannot_delete_even_a_deletable_upload(self, web_client):
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        _, user_cookies = _create_user(web_client, "notadmin@x.com")
+        conn = get_system_db()
+        StoreEntitiesRepository(conn).create(
+            id="perm-spam", owner_user_id="author", owner_username="author",
+            type="skill", name="perm-spam", description="x" * 30, category=None,
+            version="1.0.0", file_size=10, visibility_status="hidden",
+        )
+        sid = StoreSubmissionsRepository(conn).create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name="perm-spam", version="1.0.0", status="blocked_llm", entity_id="perm-spam",
+        )
+        conn.close()
+
+        r = web_client.delete(f"/api/admin/store/submissions/{sid}", cookies=user_cookies)
+        assert r.status_code == 403, r.text
+
+        # And the refusal is real, not cosmetic: the row survives.
+        conn = get_system_db()
+        assert StoreEntitiesRepository(conn).get("perm-spam") is not None
+        assert StoreSubmissionsRepository(conn).get(sid)["status"] == "blocked_llm"
+        conn.close()
+
+
+class TestTheAuthorSurfaceSurvivesADelete:
+    """The tombstone keeps its `entity_id` while the entity row goes, so any
+    surface that joins the two has to tolerate a dangling pointer. The admin
+    queue's Item state column did not at first (it rendered "Unknown"); this
+    checks the author's own side does not regress either.
+    """
+
+    def test_the_authors_library_still_renders_after_their_item_is_purged(self, web_client):
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        author_id, author_cookies = _create_user(web_client, "theauthor@x.com")
+        conn = get_system_db()
+        StoreEntitiesRepository(conn).create(
+            id="auth-gone", owner_user_id=author_id, owner_username="theauthor",
+            type="skill", name="Doomed Skill", description="x" * 30, category=None,
+            version="1.0.0", file_size=10, visibility_status="hidden",
+        )
+        sid = StoreSubmissionsRepository(conn).create(
+            submitter_id=author_id, submitter_email="theauthor@x.com", type="skill",
+            name="Doomed Skill", version="1.0.0", status="blocked_llm", entity_id="auth-gone",
+        )
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.delete(f"/api/admin/store/submissions/{sid}", cookies=admin_cookies)
+        assert r.status_code == 204, r.text
+
+        # The author opens their Library. It must render, and must not show a
+        # row for something that no longer exists.
+        lib = web_client.get("/library", cookies=author_cookies)
+        assert lib.status_code == 200, lib.text
+        assert "Doomed Skill" not in lib.text, (
+            "a purged item must not leave a row in its author's Library"
+        )
+
+
 class TestTheQueueSaysWhatARowIs:
     """A row the author made Private sat in the Pending chip pulsing
     "awaiting review" and would never be published, because the queue
