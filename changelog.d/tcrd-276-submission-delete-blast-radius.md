@@ -105,3 +105,34 @@
   file cover the listing and rescan routes, not this one), and an author's
   Library still renders — with no dangling row — after an admin purges their
   item, since the tombstone keeps its `entity_id` while the entity row goes.
+- **A submission whose item is already deleted offers nothing, and says why.**
+  The hard delete tombstones the submission and keeps its `entity_id` for the
+  audit timeline, and `safe_to_remove_whole_item` answers "safe" for a missing
+  entity — right for the purge reclaiming debris, wrong as a UI scope signal.
+  So the detail page rendered *"entity gone"* beside a full item-wide delete
+  button whose confirm itemised versions, bundles and votes that no longer
+  existed, and its sibling tombstone hit a fallback claiming *"its history
+  could not be read"* with a link to a page that 404s. Both now resolve to a
+  scope that offers no delete and states that the item is already gone.
+- **The destructive label no longer names installs it cannot have.** That
+  branch is only reachable when nobody has the item installed — the confirm
+  says as much — so "Delete item + all installs" overstated the reach. It
+  reads **Delete this upload and its item**. A destructive label that
+  overstates earns the same distrust the original "Delete" earned by
+  understating.
+- **A rejected first upload is no longer called "In review".**
+  `pending_llm → blocked_llm` leaves the entity at `visibility_status
+  ='pending'`, so a landed rejection read as still in flight — on the column
+  added to stop this page misreporting state, and inconsistently with
+  `blocked_inline`, which writes `hidden` and read "Quarantined". `pending`
+  now splits on `entity_has_adverse_verdict` the same way `hidden` does:
+  **Rejected, not published** vs **In review**.
+- **The relative age actually renders.** It was overwritten on every load by
+  the global `<time>` hydrator (`datetime.js`, bound on `DOMContentLoaded`),
+  which runs after this template's inline script — so the column was absolute
+  until an interval tick that, while the poll reloads at 5s, never came. The
+  cell opts out with `data-hydrated="1"` (the documented convention, as in
+  `chats.html`) and renders through `AgnesTime.formatRelative`, the file that
+  calls itself the single source of truth for timestamps — which also brings
+  the 7-day ceiling the hand-rolled copy lacked, so a year-old row stops
+  reading "400d ago".

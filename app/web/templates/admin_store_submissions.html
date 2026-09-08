@@ -307,7 +307,15 @@
              submission's age themselves. Relative leads, exact stays in the
              tooltip. `data-rel-since` is the same hook the detail page's
              renderRelative() reads. #}
+          {# `data-hydrated="1"` keeps the GLOBAL <time> hydrator (datetime.js,
+             bound on DOMContentLoaded) off this cell. Without it that hydrator
+             ran AFTER this template's parse-time render and replaced the
+             relative text with an absolute local datetime — so the column was
+             absolute until the 10s interval first ticked, and the poll reloads
+             at 5s, which meant it was absolute for the whole first half-minute
+             of watching the queue. Same opt-out, same reason, as chats.html. #}
           <td class="ts">{% if s.created_at %}<time datetime="{{ s.created_at.isoformat() }}"
+              data-hydrated="1"
               title="{{ s.created_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC"
               data-rel-since="{{ s.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}">{{ s.created_at.strftime("%Y-%m-%d %H:%M:%S") }} UTC</time>{% endif %}</td>
           <td class="submitter">
@@ -404,26 +412,38 @@
     });
   });
 
-  // Relative timestamps in the When column. Same `data-rel-since` hook and
-  // wording as the detail page, so the two surfaces age a row identically.
+  /* Relative timestamps in the When column, through `AgnesTime.formatRelative`
+     — datetime.js calls itself the single source of truth for rendering
+     timestamps, and it is. A hand-rolled copy lived here and had no ceiling,
+     so a row from last year read "400d ago" on the Deleted filter; the
+     canonical one falls back to an absolute date past 7 days. It also stops
+     this page and chats.html drifting apart on thresholds. */
   function renderRelative() {
-    const now = Date.now();
+    const fmt = window.AgnesTime && window.AgnesTime.formatRelative;
     document.querySelectorAll('[data-rel-since]').forEach((el) => {
       const iso = el.dataset.relSince;
       if (!iso) return;
-      const t = new Date(iso).getTime();
-      if (isNaN(t)) return;
-      const sec = Math.max(0, Math.floor((now - t) / 1000));
-      let txt;
-      if (sec < 5) txt = 'just now';
-      else if (sec < 60) txt = `${sec}s ago`;
-      else if (sec < 3600) txt = `${Math.floor(sec / 60)}m ago`;
-      else if (sec < 86400) txt = `${Math.floor(sec / 3600)}h ago`;
-      else txt = `${Math.floor(sec / 86400)}d ago`;
-      el.textContent = txt;
+      // No helper (script blocked / load order changed) → leave the
+      // server-rendered absolute text, which is correct, just less friendly.
+      const txt = fmt ? fmt(iso) : '';
+      if (txt) el.textContent = txt;
     });
   }
+  /* Run it once now (a no-op if datetime.js has not executed yet) and again
+     on DOMContentLoaded, which is when `defer` scripts like datetime.js have
+     run and `window.AgnesTime` exists. Relying on the interval alone was a
+     bug I introduced fixing the previous one: this script is inline in the
+     body, so it parses BEFORE any deferred script, `formatRelative` was
+     undefined at that moment, and the first relative paint waited for the
+     10s tick — which never arrived, because the poll below reloads the page
+     at 5s while anything is pending. The column was absolute forever on
+     exactly the queue an admin is watching. */
   renderRelative();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderRelative);
+  } else {
+    renderRelative();
+  }
   setInterval(renderRelative, 10000);
 
   // Auto-refresh while a verdict is outstanding — BOUNDED (TCRD-276).

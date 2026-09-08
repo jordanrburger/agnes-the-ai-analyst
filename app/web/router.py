@@ -2198,10 +2198,12 @@ def _artefact_format(first_file: dict | None) -> str:
 #: — "did we block this, or did the author just not publish it?" — and
 #: "Everyone" is not an answer to it. `hidden` is absent on purpose: it needs
 #: the submission history to disambiguate, so the route resolves it.
+#: `pending` and `hidden` are deliberately absent: both are written by more
+#: than one path and need the submission history to disambiguate, so the route
+#: resolves them off `entity_has_adverse_verdict`.
 _QUEUE_ITEM_STATE: dict[str, str] = {
     "approved": "Published",
     "archived": "Archived",
-    "pending": "In review",
 }
 
 _SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
@@ -12121,7 +12123,20 @@ async def admin_store_submissions_page(
             _item["entity_visibility_label"] = ""
             continue
         _vis = _item.get("entity_visibility_status") or ""
-        if not _vis:
+        if _vis == "pending":
+            # `pending` is NOT only "awaiting a verdict". `pending_llm →
+            # blocked_llm` leaves the entity at `pending` (see the transition
+            # table in src/db.py), so a first upload that review REJECTED sat
+            # here reading "In review" — the verdict had landed and nothing
+            # was in flight. On the column added to stop this page misreporting
+            # state, and inconsistent with `blocked_inline`, which writes
+            # `hidden` and so correctly read "Quarantined".
+            if _eid not in _adverse:
+                _adverse[_eid] = entity_has_adverse_verdict(_eid)
+            _item["entity_visibility_label"] = (
+                "Rejected, not published" if _adverse[_eid] else "In review"
+            )
+        elif not _vis:
             # The row points at an item that is GONE. A hard delete tombstones
             # the submission (`status='deleted'`) and deliberately keeps its
             # `entity_id` so the audit timeline and the sha256/size/verdict
@@ -12194,6 +12209,9 @@ async def admin_store_submission_detail_page(
     # loop always picked v1, mislabeling every reupload as v1). Same
     # fix as PR #330 for the runner / override paths; we missed this
     # display site at the time.
+    # Initialised up front: the delete-scope resolver below reads `ent` on a
+    # path where it is bound, but only because of branch order.
+    ent = None
     entity_visibility_status = None
     entity_version_no = None
     submission_version_no = None
@@ -12262,6 +12280,17 @@ async def admin_store_submission_detail_page(
     delete_blocked_reason = ""
     if not sub.get("entity_id"):
         submission_delete_scope = "record"
+    elif ent is None:
+        # The pointer is set but the item is GONE — a hard delete tombstones
+        # the submission and keeps `entity_id` for the audit timeline. Without
+        # this branch `safe_to_remove_whole_item` answered True (a missing
+        # entity row "counts as safe", which is right for the purge reclaiming
+        # debris and wrong as a UI scope signal), so the page rendered
+        # "entity gone" beside a "Delete item + all installs" button whose
+        # confirm itemised versions, bundles and votes that no longer exist.
+        # That is this ticket's own defect inverted: an action labelled for a
+        # whole item, describing the destruction of things that are not there.
+        submission_delete_scope = "gone"
     elif safe_to_remove_whole_item(
         sub["entity_id"],
         subs_repo=store_submissions_repo(),

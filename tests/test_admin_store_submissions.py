@@ -893,7 +893,16 @@ class TestAdminDelete:
         assert r.status_code == 200, r.text
         html = r.text
 
-        assert "Delete item + all installs" in html
+        # "Delete item + all installs" was the first attempt at this label. It
+        # overstated: this branch is only reachable when nobody has it
+        # installed, and the confirm below says so — so it named a consequence
+        # that cannot happen. A destructive label that overstates trains
+        # admins to discount labels, which is the same distrust the original
+        # "Delete" earned by understating.
+        assert "Delete this upload and its item" in html
+        assert "Delete item + all installs" not in html, (
+            "the label must not name installs this branch cannot have"
+        )
         assert "Delete submission and its bundle?" not in html, (
             "the old copy understated a destructive action"
         )
@@ -3354,6 +3363,139 @@ class TestTheArchiveButtonAgreesWithTheEndpoint:
 # ---------------------------------------------------------------------------
 # TCRD-276 — the queue can be triaged without opening each row
 # ---------------------------------------------------------------------------
+
+
+class TestAnAlreadyDeletedItemOffersNothing:
+    """Found by a UX review of the running page, not by a test.
+
+    A hard delete tombstones the submission and keeps its `entity_id` for the
+    audit timeline, so the row still resolves — and
+    `safe_to_remove_whole_item` answers True for a missing entity ("counts as
+    safe", right for the purge reclaiming debris, wrong as a UI scope signal).
+    The page therefore rendered "entity gone" beside a "Delete item + all
+    installs" button whose confirm itemised versions, bundles and votes that
+    no longer existed: this ticket's own defect inverted.
+    """
+
+    @staticmethod
+    def _tombstone(conn, eid="tomb-detail", name="already-deleted"):
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        StoreEntitiesRepository(conn).create(
+            id=eid, owner_user_id="author", owner_username="author",
+            type="skill", name=name, description="x" * 30, category=None,
+            version="1.0.0", file_size=10, visibility_status="hidden",
+        )
+        subs = StoreSubmissionsRepository(conn)
+        sid = subs.create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name=name, version="1.0.0", status="blocked_llm", entity_id=eid,
+        )
+        subs.mark_deleted_for_entity(eid)
+        conn.execute("DELETE FROM store_entities WHERE id = ?", [eid])
+        return sid
+
+    def test_no_destructive_button_and_no_invented_reason(self, web_client):
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        sid = self._tombstone(conn)
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        assert "Delete this upload and its item" not in html
+        assert "Delete item + all installs" not in html
+        assert "Delete submission record" not in html
+        assert "already deleted" in html, "the page must say why there is nothing to do"
+        # The fallback reason is for an unreadable history. A deleted item is
+        # not that, and claiming it pointed the admin at a page that 404s.
+        assert "its history could not be read" not in html
+        assert "people depend on this" not in html
+
+
+class TestARejectedFirstUploadIsNotCalledInReview:
+    """`pending_llm -> blocked_llm` leaves the entity at `visibility_status
+    = 'pending'` (src/db.py's transition table), so a REJECTED first upload
+    rendered "In review" — on the column added to stop this page misreporting
+    state, and inconsistently with `blocked_inline`, which writes `hidden`
+    and so read "Quarantined".
+    """
+
+    @staticmethod
+    def _pending_entity(conn, eid, name, sub_status):
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        StoreEntitiesRepository(conn).create(
+            id=eid, owner_user_id="author", owner_username="author",
+            type="skill", name=name, description="x" * 30, category=None,
+            version="1.0.0", file_size=10, visibility_status="pending",
+        )
+        return StoreSubmissionsRepository(conn).create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name=name, version="1.0.0", status=sub_status, entity_id=eid,
+        )
+
+    def test_rejected_reads_rejected_and_in_flight_reads_in_review(self, web_client):
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        self._pending_entity(conn, "pend-rej", "rejected-first-upload", "blocked_llm")
+        self._pending_entity(conn, "pend-live", "still-in-review", "pending_llm")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        assert "Rejected, not published" in html, (
+            "a landed rejection must not read as still in flight"
+        )
+        assert "In review" in html, "and a genuinely pending one must still say so"
+
+
+class TestTheWhenColumnSurvivesTheGlobalHydrator:
+    """datetime.js's hydrator binds on DOMContentLoaded and rewrites every
+    `time[datetime]` it has not already stamped — it ran after this page's
+    parse-time render and replaced the relative text with an absolute local
+    datetime. `data-hydrated="1"` is the documented opt-out (chats.html).
+    """
+
+    def test_the_cell_opts_out_and_uses_the_canonical_formatter(self, web_client):
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        user_id, _ = _create_user(web_client, "when@x.com")
+        conn = get_system_db()
+        StoreSubmissionsRepository(conn).create(
+            submitter_id=user_id, submitter_email="when@x.com", type="skill",
+            name="when-row", version="1.0.0", status="blocked_inline", entity_id=None,
+        )
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        assert 'data-hydrated="1"' in html, (
+            "without the opt-out the global hydrator overwrites the relative text"
+        )
+        assert "AgnesTime.formatRelative" in html or "formatRelative" in html, (
+            "use the canonical formatter, which has a 7-day ceiling the "
+            "hand-rolled copy lacked"
+        )
+        # datetime.js is `defer`-loaded, so `AgnesTime` does not exist when
+        # this inline script parses. Relying on the 10s interval to catch up
+        # meant the column never went relative at all, because the poll
+        # reloads the page at 5s while anything is pending. Render on
+        # DOMContentLoaded, when deferred scripts have run.
+        assert "DOMContentLoaded" in html, (
+            "the first relative paint must not wait on the interval"
+        )
 
 
 class TestDeleteIsAdminOnly:
