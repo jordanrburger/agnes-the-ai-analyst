@@ -221,12 +221,26 @@ def adoption_top_users(
     limit: int = Query(10, ge=1, le=100),
     _user: dict = Depends(require_admin),
 ):
-    """Most active users in the window, ranked by active time."""
+    """Most active users in the window, ranked by active time.
+
+    ``cost_usd`` prices each row's tokens through the SAME read model the KPI
+    cards use (`usage_stats.cost_usd_for_user`), rather than a second pricing
+    path that could disagree with the card above the table. It is `None` when
+    the cost cannot be computed — which the UI must render as "unknown", never
+    as zero.
+
+    One call per row: `usage_stats` has no bulk variant, and this endpoint
+    returns 10 rows by default (100 at most). Worth revisiting if the limit
+    ever grows or the table gains an auto-refresh."""
     window = _norm_window(window)
     rows = usage_repo().adoption_top_users(_cutoff(window), limit=limit, q=q)
     rows = _enrich_with_users(rows)
+    days = _since_days(window)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
+        # Keyed on `users.id`, like the drill-down. A row matched only by an
+        # email local-part has no user_id and therefore no attributable cost.
+        r["cost_usd"] = usage_stats.cost_usd_for_user(r["user_id"], days) if r.get("user_id") else None
     return {"window": window, "rows": rows}
 
 
