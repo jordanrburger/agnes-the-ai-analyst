@@ -759,18 +759,19 @@ resource "google_compute_instance" "vm" {
   }
 
   metadata_startup_script = templatefile("${path.module}/startup-script.sh.tpl", {
-    customer_name       = var.customer_name
-    image_repo          = var.image_repo
-    image_tag           = each.value.image_tag
-    app_mem_limit       = each.value.app_mem_limit
-    scheduler_mem_limit = each.value.scheduler_mem_limit
-    app_cpus            = each.value.app_cpus
-    scheduler_cpus      = each.value.scheduler_cpus
-    upgrade_mode        = each.value.upgrade_mode
-    upgrade_schedule    = each.value.upgrade_schedule
-    tls_mode            = each.value.tls_mode
-    domain              = each.value.domain
-    domain_alias        = each.value.domain_alias
+    customer_name             = var.customer_name
+    image_repo                = var.image_repo
+    image_tag                 = each.value.image_tag
+    app_mem_limit             = each.value.app_mem_limit
+    scheduler_mem_limit       = each.value.scheduler_mem_limit
+    app_cpus                  = each.value.app_cpus
+    scheduler_cpus            = each.value.scheduler_cpus
+    upgrade_mode              = each.value.upgrade_mode
+    upgrade_schedule          = each.value.upgrade_schedule
+    upgrade_max_defer_seconds = each.value.upgrade_max_defer_seconds
+    tls_mode                  = each.value.tls_mode
+    domain                    = each.value.domain
+    domain_alias              = each.value.domain_alias
     # ui_layout is deliberately NOT forwarded: the rail chrome is
     # unconditional in the app (Wave 0, 2026-08), so there is no env line to
     # write. The variable stays declared + validated in variables.tf so a root

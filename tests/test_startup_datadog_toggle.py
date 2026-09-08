@@ -61,6 +61,7 @@ BASE_VARS: dict = {
     "scheduler_cpus": "0.5",
     "upgrade_mode": "auto",
     "upgrade_schedule": "*/5 * * * *",
+    "upgrade_max_defer_seconds": "",
     "tls_mode": "caddy",
     "domain": "agnes.example.com",
     "domain_alias": "alias.example.com",
