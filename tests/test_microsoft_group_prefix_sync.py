@@ -95,9 +95,9 @@ class TestDisabledByDefault:
 
         resp = env["client"].get("/auth/microsoft/callback?code=x&state=y")
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /home (the install guide),
+        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
         # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/home"
+        assert resp.headers["location"] == "/how-it-works#connect"
 
         conn = _system_db()
         try:
@@ -123,9 +123,9 @@ class TestGroupCreationAndSource:
 
         resp = env["client"].get("/auth/microsoft/callback?code=x&state=y")
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /home (the install guide),
+        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
         # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/home"
+        assert resp.headers["location"] == "/how-it-works#connect"
 
         conn = _system_db()
         try:
@@ -166,9 +166,9 @@ class TestPrefixFilter:
 
         resp = env["client"].get("/auth/microsoft/callback?code=x&state=y")
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /home (the install guide),
+        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
         # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/home"
+        assert resp.headers["location"] == "/how-it-works#connect"
 
         conn = _system_db()
         try:
@@ -249,9 +249,9 @@ class TestGraphFailureNeverFailsLogin:
 
         resp = env["client"].get("/auth/microsoft/callback?code=x&state=y")
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /home (the install guide),
+        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
         # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/home"
+        assert resp.headers["location"] == "/how-it-works#connect"
         assert "access_token" in resp.cookies
 
 
