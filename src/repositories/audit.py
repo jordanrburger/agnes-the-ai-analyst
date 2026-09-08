@@ -501,9 +501,11 @@ class AuditRepository:
         ``resource_prefixes`` groups on everything before the first ``:``
         (``grant:``, ``group:``, ``table:``) because that is what the
         timeline's ``resource_prefix`` filter matches on; ``resources``
-        carries whole resource strings, which a prefix filter cannot use. Accepts the same
-        filter kwargs as :meth:`query_unified` (via ``_filters_where``), plus
-        ``trail`` to narrow to one physical trail, so the dropdown counts
+        carries whole resource strings, which a prefix filter cannot use.
+
+        Accepts the same filter kwargs as :meth:`query_unified` (via
+        ``_filters_where``), plus ``trail`` to narrow to one physical
+        trail, so the dropdown counts
         always describe the same row set the (now-unified) timeline shows —
         the whole page tells one story. Source classification uses the
         shared ``AUDIT_SOURCE_CASE_SQL`` rule — no caller-supplied action
