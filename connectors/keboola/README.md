@@ -56,13 +56,16 @@ Created by `_create_meta_table()` (whole-pass rebuild) / `_ensure_meta_table()`
   `_persist_materialized_inner_view()` registers the `_meta` row + inner view
   so the orchestrator builds the master view.
 - **`remote`** — supported by the extension path: `run()` creates a view over
-  `kbc.<bucket>.<source_table>` and writes a `_remote_attach` row
-  (`_create_remote_attach_table`, alias `kbc`, `token_env=KEBOOLA_STORAGE_TOKEN`)
-  so the orchestrator re-ATTACHes the extension at query time. No parquet is
-  downloaded. Most Keboola deployments use `local`/`materialized`; `remote` is
-  the exception.
+  `kbc.<bucket>.<source_table>` (writing the `_meta` row with `query_mode='remote'`
+  and zero `rows`/`size_bytes`, since nothing is downloaded) and writes a
+  `_remote_attach` row so the orchestrator re-ATTACHes the extension at query
+  time. That row is created by `_create_remote_attach_table` (or its merge-mode
+  variant `_ensure_remote_attach_row`) and carries all four contract columns —
+  `alias='kbc'`, `extension='keboola'`, `url=<stack_url>`,
+  `token_env='KEBOOLA_STORAGE_TOKEN'`. Most Keboola deployments use
+  `local`/`materialized`; `remote` is the exception.
 
-## Extension path vs. legacy `client.py` fallback
+## Extension path vs. legacy Storage-API fallback
 
 `_try_attach_extension()` first tries `INSTALL keboola FROM community; LOAD
 keboola;` and `ATTACH '<stack_url>' AS kbc`. On success, `full_refresh` tables
@@ -83,9 +86,9 @@ slices; `KeboolaStorageClient.download_file_slices()` rewrites and signs each
 per-cloud scheme (`_gs_to_https`, `_s3_to_https` with botocore SigV4,
 `_prepare_slice_request`), downloads them into a per-call temp dir, and DuckDB
 consolidates them into one parquet. Single-file exports go through
-`download_file()`. The now-unused `kbcstorage` SDK lives in
-[`client.py`](client.py), kept only for provider-cascade schema metadata
-(`get_pyarrow_schema`, used to retype parquet from all-VARCHAR to real types).
+`download_file()`. The `kbcstorage` SDK in [`client.py`](client.py) is no
+longer used for extraction, still used for schema metadata: provider-cascade
+`get_pyarrow_schema`, which retypes parquet from all-VARCHAR to real types.
 
 ## How `bucket` / `source_table` map to Storage API objects
 
@@ -111,7 +114,7 @@ Names only — set values in `.env` / `config/instance.yaml`, never in this repo
 | `KEBOOLA_STORAGE_TOKEN` | Storage API token (also the `_remote_attach` `token_env`). |
 | `DATA_DIR` | Root under which `extracts/keboola/` is written. |
 | `AGNES_TEMP_DIR` | Steers per-call export/slice temp dirs off the boot disk (`get_temp_root`). |
-| `AGNES_KEBOOLA_PARALLELISM` | Worker processes for the legacy fallback pool (default 8). |
+| `AGNES_KEBOOLA_PARALLELISM` | Worker processes for the legacy fallback pool. |
 | `AGNES_KEBOOLA_EXPORT_TIMEOUT_SEC` / `AGNES_KEBOOLA_POLL_INTERVAL_SEC` / `AGNES_KEBOOLA_SLICE_TIMEOUT_SEC` | Export-job and slice-download timing bounds. |
 
 **`instance.yaml` keys** (`config/instance.yaml.example`):
