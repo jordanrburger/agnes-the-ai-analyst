@@ -42,7 +42,8 @@ backward compatibility with existing callers, but are IGNORED:
 
 The analyst's access token is deliberately NOT a placeholder in this
 template. It is written to `~/.agnes/token` out-of-band, before this
-prompt is generated (see `{server_url}/home` step 4) — so the raw token
+prompt is generated (see `{server_url}/how-it-works#connect`, the CLI tab's
+"Set up a new Claude Code" button) — so the raw token
 value never has to appear in the prompt text or a pasted chat transcript.
 (Scope of that guarantee: THIS payload. Step 4's own copied shell command
 does carry the token through the browser clipboard transiently — that is
@@ -271,8 +272,9 @@ def _preamble_lines(*, custom_preamble: str = "", instance_brand: str = "Agnes")
     login token already lives, and the idempotence promise.
 
     The token is written to `~/.agnes/token` out-of-band, before this prompt
-    is generated (step 4 on `{server_url}/home` — the delivery mechanism
-    itself is out of this module's scope), so the steps only need the path.
+    is generated (`{server_url}/how-it-works#connect`'s CLI tab — the delivery
+    mechanism itself is out of this module's scope), so the steps only need
+    the path.
     That is stated as a plain fact: earlier wording told the agent to
     "never print the token, echo it, or paste it into this chat", which
     reads as instructions to conceal a credential rather than as a note
@@ -387,7 +389,7 @@ def _token_precheck_lines() -> list[str]:
         "   no server, and the installer writes server: before anyone has signed in:",
         "      test -f ~/.config/agnes/token.json && grep -m1 '^server:' ~/.config/agnes/config.yaml",
         "   Prints {server_url} → continue. Anything else, including no output →",
-        "   not signed in to {server_url}: stop, send the user to {server_url}/home step 4.",
+        "   not signed in to {server_url}: stop, send the user to {server_url}/how-it-works#connect.",
         "",
     ]
 

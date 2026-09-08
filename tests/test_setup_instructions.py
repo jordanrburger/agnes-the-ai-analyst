@@ -282,8 +282,7 @@ def test_token_precheck_block():
 
     joined = "\n".join(resolve_lines("agnes.whl"))
     assert "test -s ~/.agnes/token" in joined
-    assert "{server_url}/home" in joined
-    assert "step 4" in joined
+    assert "{server_url}/how-it-works#connect" in joined
     assert "~/.config/agnes/token.json" in joined
     # The pre-check is prose, not a numbered step — step 0 belongs to the
     # TLS trust block, which must be free to claim that number.
@@ -329,7 +328,7 @@ def test_token_precheck_requires_both_a_credential_and_a_matching_server():
     # all (the `test -f` short-circuit), stops.
     assert "Prints {server_url} → continue" in joined
     assert "including no output" in joined
-    assert "stop, send the user to {server_url}/home step 4" in joined
+    assert "stop, send the user to {server_url}/how-it-works#connect" in joined
 
     # Both reasons are stated, so neither shortcut is reintroduced.
     assert "token.json records" in joined

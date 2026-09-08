@@ -24,7 +24,7 @@ Before you start, confirm the login token file is in place:
    no server, and the installer writes server: before anyone has signed in:
       test -f ~/.config/agnes/token.json && grep -m1 '^server:' ~/.config/agnes/config.yaml
    Prints {server_url} → continue. Anything else, including no output →
-   not signed in to {server_url}: stop, send the user to {server_url}/home step 4.
+   not signed in to {server_url}: stop, send the user to {server_url}/how-it-works#connect.
 
 1) Install the CLI:
    TMPDIR_WHEEL=$(mktemp -d -t agnes_cli.XXXXXX)
