@@ -2,9 +2,8 @@
 
 Extracts registered Keboola Storage tables into the standard
 [`extract.duckdb` contract](../../docs/architecture.md) that the
-`SyncOrchestrator` ATTACHes. Entry point: `run()` in
-[`extractor.py`](extractor.py), invoked per sync pass and standalone via
-`python -m connectors.keboola.extractor` (the `__main__` block).
+`SyncOrchestrator` ATTACHes. Entry point: `run()` in [`extractor.py`](extractor.py),
+invoked per sync pass and standalone via `python -m connectors.keboola.extractor`.
 
 ## What the extractor writes
 
@@ -20,10 +19,9 @@ For a source named `keboola` the tree is:
 
 `run()` writes `extract.duckdb.tmp` and `shutil.move`s it into place so the
 orchestrator never reads a half-built file. Each extracted table gets a view
-(`CREATE OR REPLACE VIEW <table> AS SELECT * FROM read_parquet(...)`) and a
-`_meta` row; `SyncOrchestrator.rebuild()` in
-[`src/orchestrator.py`](../../src/orchestrator.py) promotes those into master
-views named after the table (no `keboola_` prefix).
+(`CREATE OR REPLACE VIEW <table> AS ...`) and a `_meta` row;
+`SyncOrchestrator.rebuild()` in [`src/orchestrator.py`](../../src/orchestrator.py)
+promotes those into master views named after the table (no `keboola_` prefix).
 
 ### `_meta` columns
 
@@ -41,30 +39,26 @@ Created by `_create_meta_table()` (whole-pass rebuild) / `_ensure_meta_table()`
 
 ## Query modes the connector produces
 
-- **`local`** — the default and most common. The parquet lives under `data/`
-  and is distributed to analysts via `agnes pull`. Written by three
-  `sync_strategy` branches in `run()`: `full_refresh`
-  (`_extract_via_extension` / `_extract_via_legacy`), `incremental`
-  (`incremental.extract_incremental`), and `partitioned`
-  (`partitioned.extract_partitioned`). Placeholders like `{{last_6_months}}`
-  in `where_filters` are resolved via `where_filters.resolve_placeholders`.
-- **`materialized`** — a registered filter spec is exported to a single
-  parquet server-side by `materialize_query()`, run in the sync trigger's
-  materialized pass (not in `run()`, which skips these rows). Use it when the
-  admin registers a table with a JSON Storage-API filter spec (or none, for a
-  full-table export) rather than a DuckDB-SQL `local` pull.
-  `_persist_materialized_inner_view()` in [`extractor.py`](extractor.py)
-  registers the `_meta` row + inner view so the orchestrator builds the master
-  view.
-- **`remote`** — the exception; supported on the extension path. `run()`
+- **`local`** — the default and most common. The parquet lives under `data/`,
+  distributed to analysts via `agnes pull`. Written by three `sync_strategy`
+  branches in `run()`: `full_refresh` (`_extract_via_extension` /
+  `_extract_via_legacy`), `incremental` (`incremental.extract_incremental`), and
+  `partitioned` (`partitioned.extract_partitioned`). Placeholders like
+  `{{last_6_months}}` in `where_filters` resolve via `where_filters.resolve_placeholders`.
+- **`materialized`** — a registered filter spec is exported to a single parquet
+  server-side by `materialize_query()`, run in the sync trigger's materialized
+  pass (not in `run()`, which skips these rows). Use it when the admin registers
+  a table with a JSON Storage-API filter spec (or none, for a full-table export)
+  rather than a DuckDB-SQL `local` pull. `_persist_materialized_inner_view()` in
+  [`extractor.py`](extractor.py) registers the `_meta` row + inner view.
+- **`remote`** — the exception; supported only on the extension path. `run()`
   creates a view over `kbc.<bucket>.<source_table>` and writes the `_meta` row
-  with `query_mode='remote'` and zero `rows`/`size_bytes` (nothing is
-  downloaded), plus a `_remote_attach` row so the orchestrator re-ATTACHes the
-  extension at query time. That row is created by `_create_remote_attach_table`
-  (merge-mode variant `_ensure_remote_attach_row`), both in
-  [`extractor.py`](extractor.py), and carries all four contract columns:
-  `alias='kbc'`, `extension='keboola'`, `url=<stack_url>`,
-  `token_env='KEBOOLA_STORAGE_TOKEN'`.
+  with `query_mode='remote'` and zero `rows`/`size_bytes` (nothing downloaded),
+  plus a `_remote_attach` row so the orchestrator re-ATTACHes the extension at
+  query time. That row is written by `_create_remote_attach_table` (merge-mode
+  variant `_ensure_remote_attach_row`), both in [`extractor.py`](extractor.py),
+  carrying the four contract columns `alias='kbc'`, `extension='keboola'`,
+  `url=<stack_url>`, `token_env='KEBOOLA_STORAGE_TOKEN'`.
 
 ## Extension path vs. legacy Storage-API fallback
 
@@ -76,37 +70,32 @@ kbc."<bucket>"."<source_table>"`).
 When the extension is unavailable, or its per-table QueryService scan fails
 (common on linked buckets / `block-shared-snowflake-access` projects —
 keboola/duckdb-extension#17), the table is queued for `_extract_via_legacy()`,
-which talks to the Storage API directly through
-[`storage_api.py`](storage_api.py) (`export-async` → poll job → signed-URL
-download → CSV/parquet → typed parquet). `where_filters` also force the legacy
-path, since the extension does not expose them.
+which talks to the Storage API directly through [`storage_api.py`](storage_api.py)
+(`export-async` → poll job → signed-URL download → typed parquet). `where_filters`
+also force the legacy path, since the extension does not expose them.
 
 **Sliced (`s3://` / `gs://` / `azure://`) exports** are handled only on the
-Storage-API side. A large Snowflake UNLOAD arrives as a manifest of parquet/CSV
-slices; `KeboolaStorageClient.download_file_slices()` in
+Storage-API side. `KeboolaStorageClient.download_file_slices()` in
 [`storage_api.py`](storage_api.py) signs each per-cloud scheme (`_gs_to_https`,
-`_s3_to_https`), downloads them to a temp dir, and DuckDB consolidates them into
-one parquet; single-file exports go through `download_file()`. The `kbcstorage`
-SDK in [`client.py`](client.py) is no longer used for extraction — only for
-schema metadata (`get_pyarrow_schema`, which retypes all-VARCHAR to real types).
+`_s3_to_https`), downloads the manifest's slices, and DuckDB consolidates them
+into one parquet (single-file exports use `download_file()`). The `kbcstorage`
+SDK in [`client.py`](client.py) is used only for schema metadata
+(`get_pyarrow_schema`, which retypes all-VARCHAR to real types), not extraction.
 
 ## How `bucket` / `source_table` map to Storage API objects
 
 A registered table carries `bucket` (e.g. `in.c-crm`) and `source_table` (e.g.
-`orders`). These compose the Storage API table id `f"{bucket}.{source_table}"`
+`orders`); these compose the Storage API table id `f"{bucket}.{source_table}"`
 (e.g. `in.c-crm.orders`) used by the export-async call and, on the extension
 path, the view `kbc."in.c-crm"."orders"`. `normalize_source_table()` in
 [`storage_api.py`](storage_api.py) strips a duplicated bucket prefix from
-`source_table` (older registration wizard) before either is used, and
-identifiers are validated (`validate_quoted_identifier`, which accepts Keboola's
-`in.c-foo` dotted form).
+`source_table` before use, and validates identifiers (`validate_quoted_identifier`).
 
 ## Configuration
 
 Names only — set values in `.env` / `config/instance.yaml`, never in this repo.
 
-**Environment variables** (read by the `__main__` entry point and
-`storage_api.py`):
+**Environment variables** (read by the `__main__` entry point and `storage_api.py`):
 
 | Variable | Purpose |
 |---|---|
@@ -125,7 +114,7 @@ OAuth sign-in, not this extractor.)
 
 ## Reference
 
-Table definitions live in the DuckDB/Postgres `table_registry` (register via
-`POST /api/admin/register-table` or `/admin/tables`). Deeper contract notes:
-[`docs/architecture.md`](../../docs/architecture.md); orchestrator/query-mode
-semantics: the `agnes-orchestrator` and `agnes-connectors` skills.
+Register tables in the DuckDB/Postgres `table_registry` via
+`POST /api/admin/register-table` or `/admin/tables`. Deeper contract notes:
+[`docs/architecture.md`](../../docs/architecture.md); the `agnes-orchestrator`
+and `agnes-connectors` skills cover orchestrator/query-mode semantics.
