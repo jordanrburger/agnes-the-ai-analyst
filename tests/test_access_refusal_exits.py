@@ -347,6 +347,65 @@ class TestTheReadOutRenders:
         assert "+8 more" in html
         assert "every one of them shows rows" in html
 
+    def test_the_readable_half_survives_a_mostly_unreachable_person(self):
+        """Blind-first plus a flat cap inverts on a real instance.
+
+        The sort exists so a cap never hides a table that shows nothing —
+        right while a handful are blind, and wrong once almost all of them
+        are. On a 464-table instance where 450 are ungranted, every slot
+        went to a "Not shared" row in alphabetical order and all 14 tables
+        the person could actually read fell into the overflow, so a band
+        titled "what Agnes shows in each table" listed only tables it shows
+        nothing in.
+        """
+        tables = [
+            {"table_id": f"blind_{i:03d}", "readable": False, "policy": {"applies": False, "reason": "not_granted"}}
+            for i in range(450)
+        ]
+        tables += [
+            {"table_id": f"reads_{i:02d}", "readable": True, "policy": {"applies": False, "reason": "ok"}}
+            for i in range(14)
+        ]
+        html = self._render({"tables": tables})
+        shown = [t["table_id"] for t in tables if f'>{t["table_id"]}<' in html]
+        assert any(i.startswith("reads_") for i in shown), (
+            "every visible row was a table the person cannot read: " + repr(shown)
+        )
+        assert any(i.startswith("blind_") for i in shown), "the blind half lost its rows entirely"
+        assert "450 of 464 tables show them nothing." in html
+
+    def test_the_blind_half_still_wins_the_cap_when_it_is_small(self):
+        """The reserve must not cost the original guarantee: while the blind
+        rows fit, every one of them is drawn."""
+        tables = [
+            {"table_id": f"reads_{i:02d}", "readable": True, "policy": {"applies": False, "reason": "ok"}}
+            for i in range(60)
+        ]
+        tables += [
+            {"table_id": f"blind_{i}", "readable": False, "policy": {"applies": False, "reason": "not_granted"}}
+            for i in range(3)
+        ]
+        html = self._render({"tables": tables})
+        for i in range(3):
+            assert f">blind_{i}<" in html, f"blind_{i} was cut while it still fit"
+
+    def test_the_overflow_count_survives_the_reserve(self):
+        """Whatever the split, the line under the rows still accounts for
+        every row withheld and how many of those show nothing."""
+        tables = [
+            {"table_id": f"blind_{i:03d}", "readable": False, "policy": {"applies": False, "reason": "not_granted"}}
+            for i in range(450)
+        ]
+        tables += [
+            {"table_id": f"reads_{i:02d}", "readable": True, "policy": {"applies": False, "reason": "ok"}}
+            for i in range(14)
+        ]
+        html = self._render({"tables": tables})
+        drawn = sum(1 for t in tables if f'>{t["table_id"]}<' in html)
+        hidden_blind = 450 - sum(1 for t in tables if t["readable"] is False and f'>{t["table_id"]}<' in html)
+        assert f"+{464 - drawn} more" in html
+        assert f"{hidden_blind} of which show nothing" in html
+
     def test_a_payload_without_tables_renders_nothing(self):
         """Degrades to "" so a caller can concatenate unconditionally — an
         older server, or a failed fetch that fell back to `{items: []}`."""

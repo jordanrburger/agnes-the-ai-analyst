@@ -30,13 +30,25 @@
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
-  /* How many rows are drawn before the list stops. The entries are sorted
-     blind-first, so the cap can only ever hide a table that shows something
-     — and the overflow line says how many it hid and what they were, rather
-     than stopping silently. A silent cut on THIS list would be the same bug
-     the list is here to fix: an answer the product computed and did not
-     show. */
+  /* How many rows are drawn before the list stops. The overflow line says
+     how many it hid and what they were, rather than stopping silently. A
+     silent cut on THIS list would be the same bug the list is here to fix:
+     an answer the product computed and did not show. */
   var CAP = 12;
+
+  /* Slots held back for tables that DO show something, so the blind half
+     cannot take the whole list.
+
+     Blind-first alone is right while a handful of tables show nothing and
+     inverts once almost all of them do: on a 464-table instance where 450
+     are ungranted, all twelve rows were "Not shared" in alphabetical order
+     and every table the person could actually read fell into the overflow
+     — a band titled "what Agnes shows in each table" listing only tables it
+     shows nothing in. The reserve costs the blind half nothing while it
+     fits inside `CAP - RESERVE`, and the summary already carries the
+     aggregate ("450 of 464 tables show them nothing") that the row list
+     cannot. */
+  var RESERVE = 4;
 
   /* Three ranks, and the sort is the whole point: a reader opens this to
      find the tables that show nothing, so those are the rows that cannot be
@@ -160,8 +172,18 @@
     var sorted = entries.slice().sort(function (a, b) {
       return rank(a) - rank(b) || String(a.table_id).localeCompare(String(b.table_id));
     });
-    var shown = sorted.slice(0, CAP);
-    var hidden = sorted.slice(CAP);
+    /* Fill blind-first, but never past `CAP - RESERVE` while there are
+       readable tables waiting for those slots; whichever half runs out
+       first hands its remainder to the other, so a list that is entirely
+       blind (or entirely readable) still draws a full `CAP`. */
+    var blind = sorted.filter(function (e) { return rank(e) === 0; });
+    var seeing = sorted.filter(function (e) { return rank(e) !== 0; });
+    var reserved = Math.min(seeing.length, RESERVE);
+    var blindShown = blind.slice(0, CAP - reserved);
+    var seeingShown = seeing.slice(0, CAP - blindShown.length);
+    var shown = blindShown.concat(seeingShown);
+    var drawn = new Set(shown);
+    var hidden = sorted.filter(function (e) { return !drawn.has(e); });
     var rows = shown.map(function (e) {
       var v = verdict(e, audience);
       var why = (v.inline && v.detail)
@@ -196,5 +218,5 @@
       '<ul class="tpol__rows">' + rows + "</ul>" + gloss + more + "</div>";
   }
 
-  window.AgnesTablePolicy = { render: render, verdict: verdict, summary: summary, rank: rank, CAP: CAP };
+  window.AgnesTablePolicy = { render: render, verdict: verdict, summary: summary, rank: rank, CAP: CAP, RESERVE: RESERVE };
 })();
