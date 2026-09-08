@@ -933,6 +933,57 @@ class TestAdminDelete:
         assert "/marketplace/flea/ent-dep-ui" in html, "no way through to the item page"
         assert expected_reason in html, "the page must say why delete is not here"
 
+    def test_the_reason_names_every_condition_that_applies(self, web_client):
+        """Published AND installed must name both, not just the first one.
+
+        The sentence's whole job is naming who is affected, and picking the
+        first true reason dropped the people from it — on a page that had the
+        install count in hand already. An admin reading "it is published"
+        alone cannot tell a skill nobody has from one twelve colleagues use.
+        """
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        sids = self._seed(conn, eid="ent-both", visibility="approved", installs=12, versions=2)
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        # Short, parallel clauses in a list: the long forms explain
+        # themselves and their trailing "so anyone can install it" turns a
+        # joined sentence into a run-on.
+        assert "12 people have it installed, it is published and it has other versions" in html
+        assert "so anyone can install it" not in html, (
+            "the self-explaining long form belongs to a lone reason, not a list"
+        )
+
+    def test_a_lone_reason_keeps_its_explanation(self, web_client):
+        """Alone, a reason has room to say why it matters."""
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        sids = self._seed(conn, eid="ent-lone-pub", visibility="approved", installs=0, versions=1)
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        assert "it is published, so anyone can install it" in r.text
+
+    def test_a_lone_condition_is_not_joined(self, web_client):
+        """One reason reads as one clause — no stray "and"."""
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        sids = self._seed(conn, eid="ent-one", visibility="hidden", installs=3, versions=1)
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        assert "3 people have it installed" in r.text
+        assert "3 people have it installed and" not in r.text
+
     def test_delete_ui_scopes_the_label_when_there_is_no_entity(self, web_client):
         """No entity → the reach really is one row, and the copy says so."""
         from src.repositories.store_submissions import StoreSubmissionsRepository

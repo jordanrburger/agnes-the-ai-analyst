@@ -11889,7 +11889,21 @@ async def run_blocked_purge(
         client_kind=client_kind_from_user(user),
         action="run_blocked_purge",
         resource="job:store-blocked-purge",
-        params={"ttl_days": ttl, "purged": result.get("purged", 0), "skipped": result.get("skipped", False)},
+        # `items_spared` is the whole point of the TCRD-276 change to this
+        # job: the sweep used to drop a live item along with a rejected
+        # version's bytes, and it now leaves such items standing. The count
+        # was already returned — `purge_blocked_bundles`' own docstring says
+        # it exists "so the admin endpoint can emit a sensible audit row" —
+        # and this row dropped it, so the one job that runs unattended at
+        # 04:00 reported nothing about the case it was fixed for. An admin
+        # can now read on /admin/activity that it spared something rather
+        # than having to read the logs to find out.
+        params={
+            "ttl_days": ttl,
+            "purged": result.get("purged", 0),
+            "items_spared": result.get("items_spared", 0),
+            "skipped": result.get("skipped", False),
+        },
     )
     return {"ok": True, "details": result}
 

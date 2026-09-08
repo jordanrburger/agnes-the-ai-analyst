@@ -12202,21 +12202,54 @@ async def admin_store_submission_detail_page(
     else:
         submission_delete_scope = "elsewhere"
         entity_manage_url = f"/marketplace/flea/{sub['entity_id']}"
-        # Say which of the three it is, so the admin is not left guessing why
+        # Say WHICH of the reasons apply, so the admin is not left guessing why
         # Delete is absent from this row and present on another.
-        if entity_visibility_status in LIVE_VISIBILITY_STATUSES:
-            delete_blocked_reason = (
-                "it is published, so anyone can install it"
-                if entity_visibility_status == "approved"
-                else "it is archived, and people who installed it are still served it"
-            )
-        elif entity_installer_count:
-            delete_blocked_reason = (
+        #
+        # Every reason that is true, not the first one found: an item can be
+        # published AND installed, and naming only "it is published" left the
+        # people out of a sentence whose whole job is naming who is affected —
+        # while `entity_installer_count` sat on the page already. Ordered by
+        # what an admin acts on: people first, then the public commitment,
+        # then history.
+        # Each reason carries a long form and a short one. Alone, a reason
+        # gets to explain itself ("it is published, so anyone can install
+        # it"); in a list that trailing clause turns the sentence into a
+        # run-on, because the joining commas collide with its own — "12
+        # people have it installed, it is published, so anyone can install it
+        # and it has versions...". In a list the clauses stay short and
+        # parallel, and the count already carries the weight.
+        reasons: list[tuple[str, str]] = []
+        if entity_installer_count:
+            people = (
                 f"{entity_installer_count} "
                 f"{'person has' if entity_installer_count == 1 else 'people have'} it installed"
             )
+            reasons.append((people, people))
+        if entity_visibility_status in LIVE_VISIBILITY_STATUSES:
+            if entity_visibility_status == "approved":
+                reasons.append(("it is published, so anyone can install it", "it is published"))
+            else:
+                reasons.append(
+                    (
+                        "it is archived, and people who installed it are still served it",
+                        "it is archived",
+                    )
+                )
+        # The remaining halves of `safe_to_remove_whole_item`'s bound. Only
+        # claimed when actually known — a version can exist with no submission
+        # row, so neither test implies the other.
+        if (entity_version_no or 1) > 1 or len(sibling_submissions) > 1:
+            reasons.append(("it has versions beyond this submission", "it has other versions"))
+        if len(reasons) > 1:
+            short = [r[1] for r in reasons]
+            delete_blocked_reason = ", ".join(short[:-1]) + f" and {short[-1]}"
+        elif reasons:
+            delete_blocked_reason = reasons[0][0]
         else:
-            delete_blocked_reason = "it has versions beyond this submission"
+            # The predicate refused for a reason this page cannot see (an
+            # unreadable history reads as unsafe, by design). Say that rather
+            # than inventing one.
+            delete_blocked_reason = "its history could not be read, so it is treated as depended on"
 
     other_count = store_submissions_repo().count_for_submitter(
         sub["submitter_id"],

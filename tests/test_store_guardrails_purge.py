@@ -492,3 +492,61 @@ class TestRetentionDocMatchesCode:
             f"TERMINAL_BLOCKED_STATUSES: doc says {doc_statuses!r}, code says "
             f"{set(TERMINAL_BLOCKED_STATUSES)!r}"
         )
+
+
+# ---------------------------------------------------------------------------
+# TCRD-276 — the unattended job reports what it spared
+# ---------------------------------------------------------------------------
+
+
+class TestTheAuditRowNamesWhatWasSpared:
+    """`store-blocked-purge` runs at 04:00 with nobody watching.
+
+    Sparing a live item is the whole point of the TCRD-276 change to this
+    sweep, and the count was already returned — `purge_blocked_bundles`'
+    docstring says `items_spared` exists "so the admin endpoint can emit a
+    sensible audit row". The row dropped it, so the one destructive job that
+    fires unattended reported nothing about the case it was fixed for, and
+    an admin had to read server logs to confirm the fix was working.
+
+    Mirrors TestRunAuditPruneEndpoint::test_writes_its_own_audit_row for the
+    sibling scheduler job.
+    """
+
+    def _row_params(self):
+        import json
+
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        row = conn.execute(
+            "SELECT params FROM audit_log WHERE action = 'run_blocked_purge' "
+            "ORDER BY timestamp DESC LIMIT 1"
+        ).fetchone()
+        conn.close()
+        assert row is not None, "the job must write its own audit row"
+        return json.loads(row[0]) if isinstance(row[0], str) else row[0]
+
+    def test_the_row_carries_items_spared(self, seeded_app, admin_user):
+        c = seeded_app["client"]
+        resp = c.post("/api/admin/run-blocked-purge", headers=admin_user)
+        assert resp.status_code == 200, resp.text
+
+        params = self._row_params()
+        assert "items_spared" in params, (
+            "an admin reading /admin/activity must be able to see that the "
+            "sweep left a live item standing"
+        )
+        assert params["items_spared"] == resp.json()["details"].get("items_spared", 0), (
+            "the audit row must agree with what the sweep actually did"
+        )
+
+    def test_the_row_still_carries_what_it_always_did(self, seeded_app, admin_user):
+        """Additive: the existing keys are what /admin/activity already reads."""
+        c = seeded_app["client"]
+        resp = c.post("/api/admin/run-blocked-purge", headers=admin_user)
+        assert resp.status_code == 200, resp.text
+
+        params = self._row_params()
+        for key in ("ttl_days", "purged", "skipped"):
+            assert key in params, f"{key} went missing from the audit row"

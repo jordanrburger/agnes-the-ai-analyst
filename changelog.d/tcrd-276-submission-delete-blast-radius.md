@@ -48,3 +48,23 @@
   verdict survive under the queue's **Deleted** filter, matching the entity
   hard-delete — and the `audit_log` params record how many installs, versions
   and votes went with it.
+- **The nightly sweep now reports what it spared.** `store-blocked-purge` runs
+  unattended at 04:00, and sparing a live item is the whole point of the change
+  above — but its audit row carried only `ttl_days` / `purged` / `skipped`, so
+  the one destructive job nobody watches said nothing about the case it was
+  fixed for and an admin had to read server logs to confirm the fix was
+  working. `items_spared` was already returned (`purge_blocked_bundles`' own
+  docstring says it exists "so the admin endpoint can emit a sensible audit
+  row"); the row now carries it, and it is readable on `/admin/activity` under
+  `job:store-blocked-purge`.
+- **The reason Delete is absent now names every condition that applies, not
+  just the first.** A submission whose item is published *and* installed read
+  as only "it is published", leaving the people out of a sentence whose whole
+  job is naming who is affected — while the install count sat on the page
+  already. It reads "12 people have it installed, it is published and it has
+  other versions", ordered by what an admin acts on: people, then the public
+  commitment, then history. A lone reason keeps its self-explaining long form
+  ("it is published, so anyone can install it"); in a list the clauses stay
+  short, because that trailing explanation's own comma turns a joined
+  sentence into a run-on. A condition is claimed only when it is actually
+  known, so the version clause is not asserted off an install count.
