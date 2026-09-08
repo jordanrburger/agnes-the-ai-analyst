@@ -6,7 +6,7 @@ whose `created_at` is older than the configured TTL, reclaims its bundle
 bytes, and stamps `bundle_purged_at` on the submission row.
 
 How much it reclaims depends on whether the rejected upload IS the item
-(``src.store_versions.submission_is_whole_item`` — the same rule the admin
+(``src.store_versions.safe_to_remove_whole_item`` — the same rule the admin
 queue's delete uses):
 
 * **The upload is the item** — a first upload nothing has superseded. The
