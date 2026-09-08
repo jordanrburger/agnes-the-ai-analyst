@@ -1934,6 +1934,11 @@ AGNES_PG_MAX_CONNECTIONS=$AGNES_PG_MAX_CONNECTIONS
 # extraction-worker=N` the boot sequence below uses, instead of silently
 # collapsing to one replica on the next tick.
 AGNES_EXTRACTION_WORKER_REPLICAS=$RESOLVED_EXTRACTION_WORKER_REPLICAS
+%{ if upgrade_max_defer_seconds != "" ~}
+# Cap on how long agnes-auto-upgrade.sh defers a pending recreate while a
+# sync / data-refresh runs. Absent = unbounded (the historical behavior).
+AGNES_UPGRADE_MAX_DEFER_SECONDS=${upgrade_max_defer_seconds}
+%{ endif ~}
 %{ if dispatcher_enabled ~}
 DISPATCHER_IMAGE=${dispatcher_image}
 DISPATCHER_PG_PASSWORD=$DISPATCHER_PG_PASSWORD

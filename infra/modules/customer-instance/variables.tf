@@ -61,8 +61,18 @@ variable "prod_instance" {
     # instance (e.g. a nightly window) while dev/staging instances stay on fast
     # iteration.
     upgrade_schedule = optional(string, "*/5 * * * *")
-    tls_mode         = optional(string, "caddy")
-    domain           = optional(string, "")
+    # Upper bound (seconds) on how long agnes-auto-upgrade may defer a
+    # pending recreate because a sync / data-refresh is in flight. Null (the
+    # default) keeps the unbounded wait every instance has had until now:
+    # the upgrade lands only once the box is idle, which is what a
+    # production instance wants. `"0"` disables the defer outright — the
+    # right setting for a dev VM, where an interrupted refresh is re-run by
+    # the scheduler and a deploy that waits hours on it is the real cost.
+    # A string (not a number) so "" can mean "write no env line at all",
+    # the same shape chat_provider uses.
+    upgrade_max_defer_seconds = optional(string, "")
+    tls_mode                  = optional(string, "caddy")
+    domain                    = optional(string, "")
     # Hostname being migrated AWAY from. When set, Caddy serves it alongside
     # `domain` and 308s every request onto `domain` (see the Caddyfile's
     # second site block), so old bookmarks / `agnes` CLI configs / MCP
@@ -570,6 +580,9 @@ variable "dev_instances" {
     chat_provider = optional(string, "")
     # See prod_instance for the rationale; same default.
     upgrade_schedule = optional(string, "*/5 * * * *")
+    # See prod_instance for the rationale; same default ("" = unbounded,
+    # today's behavior). Must be on the type or Terraform drops it silently.
+    upgrade_max_defer_seconds = optional(string, "")
 
     # Vendor-neutral per-instance branding — see prod_instance for the full
     # contract (seeded into /data/state/instance.yaml on FIRST boot; unset =
