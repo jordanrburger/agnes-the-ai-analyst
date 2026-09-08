@@ -321,8 +321,9 @@ def test_cli_subcommands_registered():
     (``admin semantic coverage tables``). Hidden registrations count — a
     deprecated alias is still a reachable surface.
     """
-    from cli.main import app
     from typer.models import DefaultPlaceholder
+
+    from cli.main import app
 
     def invoke_without_command(group_info) -> bool:
         """Is this GROUP runnable on its own, per Typer's own resolution order?
@@ -990,6 +991,12 @@ _EXEMPT: dict[str, str] = {
         "person's page asks for a single-use code that the CLI then consumes via "
         "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
         "already, so minting a code from there is meaningless"
+    ),
+    "/api/me/onboarding-status": (
+        "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
+        "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
+        "agent runs inside an installed workspace, so it is past onboarding by "
+        "construction — a tool for it would answer a question it cannot ask"
     ),
     "/api/admin/users/{user_id}/library-preview": (
         "feeds the Simulate lens's Library-shaped preview on /admin/access — "

@@ -7961,6 +7961,30 @@
         "title": "OnboardedRequest",
         "type": "object"
       },
+      "OnboardingStatusResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "onboarded"
+        ],
+        "title": "OnboardingStatusResponse",
+        "type": "object"
+      },
       "OntologyDraftCreate": {
         "properties": {
           "name": {
@@ -51027,6 +51051,62 @@
           }
         },
         "summary": "Post Onboarded",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/onboarding-status": {
+      "get": {
+        "description": "Self-scoped onboarding state \u2014 the read half of ``POST /api/me/onboarded``.\n\nTwo clients: the not-yet-onboarded ``/home`` page polls it so the page can\nswitch to the installed view the moment ``agnes onboard`` flips the flag\n(no reload by the person), and ``agnes onboarded status`` prints it. A\npure read: no audit row, no side effect. Any authenticated principal \u2014\nthe CLI calls it with a PAT.",
+        "operationId": "get_onboarding_status_api_me_onboarding_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Onboarding Status",
         "tags": [
           "me"
         ]

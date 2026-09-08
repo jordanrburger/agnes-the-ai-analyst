@@ -1,5 +1,7 @@
 """Self-scoped user endpoints for the /home onboarding flow.
 
+``GET /api/me/onboarding-status`` is the matching read.
+
 POST /api/me/onboarded toggles ``users.onboarded`` for the calling user
 and writes an audit_log row distinguishing the trigger source:
 
@@ -56,6 +58,29 @@ async def post_onboarded(
         result="success",
     )
     return {"status": "ok", "onboarded": target}
+
+
+class OnboardingStatusResponse(BaseModel):
+    onboarded: bool
+    last_pull_at: str | None = None
+
+
+@router.get("/onboarding-status", response_model=OnboardingStatusResponse)
+async def get_onboarding_status(user: dict = Depends(get_current_user)):
+    """Self-scoped onboarding state — the read half of ``POST /api/me/onboarded``.
+
+    Two clients: the not-yet-onboarded ``/home`` page polls it so the page can
+    switch to the installed view the moment ``agnes onboard`` flips the flag
+    (no reload by the person), and ``agnes onboarded status`` prints it. A
+    pure read: no audit row, no side effect. Any authenticated principal —
+    the CLI calls it with a PAT.
+    """
+    urow = users_repo().get_by_id(user["id"])
+    last_pull_at = urow.get("last_pull_at") if urow else None
+    return {
+        "onboarded": bool(urow.get("onboarded")) if urow else False,
+        "last_pull_at": last_pull_at.isoformat() if last_pull_at else None,
+    }
 
 
 # ---------------------------------------------------------------------------
