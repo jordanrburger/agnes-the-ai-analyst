@@ -127,7 +127,7 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
 
     <div class="agent-tryitout" id="agentTryItOut">
         {% if onboarded %}
-        <p class="agent-tryitout-lede"><strong>Workspace installed.</strong> Open it in your agent to finish setup, then try:</p>
+        <p class="agent-tryitout-lede"><strong>Workspace installed.</strong> Next: open it in a <em>fresh</em> session of your agent &mdash; type <code>/exit</code> in the current one, then run the <code>cd &hellip; &amp;&amp; claude</code> line your agent printed at the end. Then try:</p>
         <ul class="agent-example-list">
             {% for ex in agent_example_prompts %}
             <li class="agent-example">
