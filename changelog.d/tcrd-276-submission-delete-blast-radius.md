@@ -68,3 +68,34 @@
   short, because that trailing explanation's own comma turns a joined
   sentence into a run-on. A condition is claimed only when it is actually
   known, so the version clause is not asserted off an install count.
+- **The review queue can be triaged without opening every row.** Three gaps,
+  all on `/admin/store/submissions`. An **Item** column now says what the item
+  itself is doing — a row the author deliberately made Private sat in the
+  Pending chip pulsing "awaiting review" and would never be published, while
+  `list_for_admin`'s LEFT JOIN had been selecting the item's live
+  `visibility_status` all along and no column drew it. It reads **Published**
+  / **Quarantined** / **Private draft** / **Archived** / **In review**, with
+  the raw enum kept in the cell's `title`. `hidden` is deliberately NOT
+  labelled off `visibility_status` alone: it is written both by the author
+  choosing Private and by guardrail quarantine, so on the review queue — of
+  all pages — a visibility-only read would have rendered a quarantined item
+  as "Private", misreporting the state the page exists to act on. It splits on
+  `entity_has_adverse_verdict`, the same exported predicate the detail page
+  uses, one call per distinct item. A row whose item is gone reads **Deleted**:
+  a hard delete tombstones the submission and deliberately keeps its
+  `entity_id`, so the join yields a null visibility that is not the same as
+  "this row never had an item" — every row on the queue's own Deleted filter
+  would otherwise have read "Unknown". (`_SKILL_VISIBILITY` is not reused here:
+  it answers a member's "who can see this?", where "Everyone" is the audience
+  and the right word; a reviewer is asking "did we block this, or did the
+  author just not publish it?") The **When** column leads with a
+  relative age ("29m ago") instead of absolute UTC only, so nobody computes a
+  stuck submission's age by hand — same `data-rel-since` hook and wording the
+  detail page already used. And the **auto-refresh is bounded**: it reloaded
+  the whole list every five seconds for as long as any row was pending, all
+  night; it now steps 5s → 15s → 30s across a ~5-minute budget carried in
+  `sessionStorage` (a full reload resets the script, so a local could not hold
+  the count) and keyed on *which* rows are pending, so a newly-arrived
+  submission gets a fresh budget rather than inheriting an exhausted one. When
+  it stops it says so and offers **Check again** — going quiet would leave a
+  settled queue and one that gave up watching looking identical.

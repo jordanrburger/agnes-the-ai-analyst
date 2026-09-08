@@ -2191,6 +2191,19 @@ def _artefact_format(first_file: dict | None) -> str:
 #: this slot ever says, and they are only true of a store entity. They are also
 #: why the slot must never be overwritten with an editability phrase like
 #: "Shared with you" — see ``_library_row_base`` callers below.
+#: What the ITEM is doing, for the review queue's "Item state" column
+#: (TCRD-276). Deliberately NOT `_SKILL_VISIBILITY`: that map answers a
+#: member's "who can see this?" on their own Library row, where "Everyone" is
+#: the audience and the right word. A reviewer is asking a different question
+#: — "did we block this, or did the author just not publish it?" — and
+#: "Everyone" is not an answer to it. `hidden` is absent on purpose: it needs
+#: the submission history to disambiguate, so the route resolves it.
+_QUEUE_ITEM_STATE: dict[str, str] = {
+    "approved": "Published",
+    "archived": "Archived",
+    "pending": "In review",
+}
+
 _SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
     "approved": ("workspace", "Everyone"),
     "pending": ("private", "In review"),
@@ -12068,6 +12081,63 @@ async def admin_store_submissions_page(
         limit=limit,
         skip=skip,
     )
+
+    # TCRD-276: the queue could not tell a private draft from a publication
+    # candidate. `list_for_admin` has always carried the item's live
+    # `visibility_status` (its LEFT JOIN selects it as
+    # `entity_visibility_status`) and no column rendered it, so a row the
+    # author deliberately made Private sat in the Pending chip pulsing
+    # "awaiting review" and would never be published.
+    #
+    # `hidden` CANNOT be labelled off `visibility_status` alone. It is written
+    # by two opposite paths — the author choosing Private, and guardrail
+    # quarantine — and the submission history is the only thing that separates
+    # them (see `is_own_unflagged_private`, and #1177 / #1178 for the two bugs
+    # a visibility-only read already caused). On THIS page, of all pages,
+    # rendering a quarantined item as "Private" would misreport the state the
+    # queue exists to act on. So `hidden` splits on
+    # `entity_has_adverse_verdict` — the exported predicate the detail page
+    # uses, not a second copy of the rule.
+    #
+    # The split is exhaustive because `hidden` is never the default: an
+    # entity is created at `pending` (store_entities.create's default), and a
+    # normally-submitted item sits there until a verdict promotes it. `hidden`
+    # is written only by the author choosing Private at save time, or by
+    # quarantine. So a `hidden` row with a review still in flight is a private
+    # item whose review cannot publish it (`set_visibility_if_pending` only
+    # promotes from `pending`) — "Private draft" is right for it, not a gap.
+    #
+    # One call per DISTINCT item, not per row: a page of 50 submissions is
+    # usually far fewer items, and each call scans that item's whole
+    # submission chain.
+    from app.api.store import entity_has_adverse_verdict
+
+    _adverse: dict[str, bool] = {}
+    for _item in items:
+        _eid = _item.get("entity_id")
+        if not _eid:
+            # No item at all: the bundle was TTL-purged or predates entities.
+            # Any state word here would be a claim about something absent.
+            _item["entity_visibility_label"] = ""
+            continue
+        _vis = _item.get("entity_visibility_status") or ""
+        if not _vis:
+            # The row points at an item that is GONE. A hard delete tombstones
+            # the submission (`status='deleted'`) and deliberately keeps its
+            # `entity_id` so the audit timeline and the sha256/size/verdict
+            # stay readable — so the LEFT JOIN finds no entity and yields
+            # NULL here, which is not the same as the row never having had an
+            # item. Falling through to the lookup rendered these "Unknown",
+            # on the queue's own Deleted filter where every row is one.
+            _item["entity_visibility_label"] = "Deleted"
+        elif _vis == "hidden":
+            if _eid not in _adverse:
+                _adverse[_eid] = entity_has_adverse_verdict(_eid)
+            _item["entity_visibility_label"] = (
+                "Quarantined" if _adverse[_eid] else "Private draft"
+            )
+        else:
+            _item["entity_visibility_label"] = _QUEUE_ITEM_STATE.get(_vis, "Unknown")
 
     # Resolve submitter_id → email for the active-filter chip when set.
     # (The submitter id is opaque to admins; show the human label instead.)

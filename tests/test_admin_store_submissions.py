@@ -3349,3 +3349,172 @@ class TestTheArchiveButtonAgreesWithTheEndpoint:
         page = web_client.get(f"/marketplace/flea/{entity_id}", cookies=cookies)
         assert page.status_code == 200
         assert 'id="owner-archive-btn"' not in page.text, "review objected; the button must stay locked"
+
+
+# ---------------------------------------------------------------------------
+# TCRD-276 — the queue can be triaged without opening each row
+# ---------------------------------------------------------------------------
+
+
+class TestTheQueueSaysWhatARowIs:
+    """A row the author made Private sat in the Pending chip pulsing
+    "awaiting review" and would never be published, because the queue
+    rendered the review verdict and nothing about the item.
+
+    `list_for_admin` has always selected the item's live `visibility_status`
+    through its LEFT JOIN; no column drew it.
+    """
+
+    @staticmethod
+    def _seed(conn, *, eid, visibility, name):
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        StoreEntitiesRepository(conn).create(
+            id=eid, owner_user_id="author", owner_username="author",
+            type="skill", name=name, description="x" * 30, category=None,
+            version="1.0.0", file_size=10, visibility_status=visibility,
+        )
+        return StoreSubmissionsRepository(conn).create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name=name, version="1.0.0", status="pending_llm", entity_id=eid,
+        )
+
+    def test_a_private_draft_is_distinguishable_from_a_candidate(self, web_client):
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        self._seed(conn, eid="q-priv", visibility="hidden", name="private-draft")
+        self._seed(conn, eid="q-live", visibility="approved", name="published-thing")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        assert "Private draft" in html, "a deliberately-private row must say so"
+        assert "Published" in html, "and a published one must not look the same"
+        assert "visibility_status: hidden" in html
+        assert "visibility_status: approved" in html
+        # "Everyone" answers a member's "who can see this?", not a reviewer's
+        # "did we block this?" — it must not leak onto this column.
+        assert ">Everyone<" not in html
+
+    def test_a_quarantined_item_is_not_called_private(self, web_client):
+        """`hidden` is written by the author choosing Private AND by guardrail
+        quarantine, so `visibility_status` alone cannot label it — and on the
+        review queue, of all pages, calling a quarantined item "Private"
+        misreports the state the page exists to act on. Split on
+        `entity_has_adverse_verdict`, the predicate the detail page uses.
+
+        See #1177 / #1178 for the two bugs a visibility-only read caused.
+        """
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        # Both items are `hidden`. One was rejected by review; one never was.
+        self._seed(conn, eid="q-quar", visibility="hidden", name="quarantined-thing")
+        StoreSubmissionsRepository(conn).create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name="quarantined-thing", version="0.9.0",
+            status="blocked_llm", entity_id="q-quar",
+        )
+        self._seed(conn, eid="q-draft", visibility="hidden", name="just-a-draft")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        assert "Quarantined" in html, "a rejected item must not read as Private"
+        assert "Private draft" in html, "and an unrejected one must not read as blocked"
+
+    def test_a_row_with_no_item_says_so_rather_than_claiming_private(self, web_client):
+        """A TTL-purged or pre-entity row has no item to describe."""
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        user_id, _ = _create_user(web_client, "orphan@x.com")
+        conn = get_system_db()
+        StoreSubmissionsRepository(conn).create(
+            submitter_id=user_id, submitter_email="orphan@x.com", type="skill",
+            name="orphan-row", version="1.0.0", status="blocked_inline", entity_id=None,
+        )
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        assert "no item" in r.text
+
+    def test_a_tombstoned_row_says_the_item_is_gone(self, web_client):
+        """A hard delete keeps the tombstone's `entity_id` on purpose, so the
+        LEFT JOIN yields a NULL visibility — which is NOT "this row never had
+        an item". Falling through to the label lookup rendered every row on
+        the queue's own Deleted filter as "Unknown".
+
+        Found by deleting one through the UI, not by a test — which is why
+        this one exists.
+        """
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        self._seed(conn, eid="q-tomb", visibility="hidden", name="deleted-thing")
+        # Exactly what the delete leaves behind: entity gone, pointer kept.
+        StoreSubmissionsRepository(conn).mark_deleted_for_entity("q-tomb")
+        conn.execute("DELETE FROM store_entities WHERE id = 'q-tomb'")
+        assert StoreEntitiesRepository(conn).get("q-tomb") is None
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/admin/store/submissions?status=deleted", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        assert "Deleted" in r.text
+        assert "Unknown" not in r.text, (
+            "a row whose item was removed must say so, not shrug"
+        )
+
+    def test_the_when_column_carries_a_relative_age(self, web_client):
+        """Absolute UTC alone made the admin compute a stuck row's age."""
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        self._seed(conn, eid="q-age", visibility="hidden", name="age-row")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        assert "data-rel-since=" in r.text, "no hook for the relative renderer"
+        assert "renderRelative" in r.text
+
+    def test_the_auto_refresh_is_bounded_and_says_when_it_stops(self, web_client):
+        """It used to reload every 5s forever while anything was pending."""
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        self._seed(conn, eid="q-poll", visibility="hidden", name="poll-row")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        html = r.text
+
+        assert "GIVE_UP_AFTER" in html, "the refresh must have a ceiling"
+        assert "sessionStorage" in html, (
+            "a full reload resets the script, so the attempt count has to persist"
+        )
+        assert "Stopped auto-refreshing" in html, (
+            "going quiet is its own defect — a settled queue and one that gave "
+            "up watching must not look identical"
+        )
+        # The unbounded original, which must not come back.
+        assert "setTimeout(() => window.location.reload(), 5000)" not in html
+        # And it must not SELECT with `:has()` — an unsupported selector
+        # throws out of querySelectorAll and would take the row click
+        # handlers down with it. Asserted on the call, not the substring:
+        # the code comment explaining this decision names `tr:has(...)` too.
+        assert "querySelectorAll('tr:has" not in html
+        assert 'querySelectorAll("tr:has' not in html
