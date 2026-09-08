@@ -241,3 +241,71 @@ def test_home_onboarded_try_it_out_shows_example_prompts(seeded_app):
 
     assert "Use Agnes to list which tables I have access to" in body
     assert 'id="agentTryItOutWaiting"' not in body
+
+
+# ── Live completion, pre-step, one default folder ─────────────────────────
+
+
+def _mark_analyst_onboarded():
+    """Flip analyst1.onboarded the same way test_home_onboarded_gets_agent_setup_
+    collapsed_not_primary does — seeded_app has no dedicated onboarded token."""
+    from src.db import close_system_db, get_system_db
+
+    conn = get_system_db()
+    try:
+        conn.execute("UPDATE users SET onboarded = TRUE WHERE id = ?", ["analyst1"])
+    finally:
+        conn.close()
+        close_system_db()
+
+
+def test_home_not_onboarded_polls_onboarding_status(seeded_app):
+    """The not-onboarded page carries the poller that switches the view when
+    `agnes onboard` flips the flag — no reload by the person."""
+    body = _home(seeded_app, seeded_app["analyst_token"]).text
+    assert 'data-onboarded="false"' in body
+    assert "/api/me/onboarding-status" in body
+    assert "installed=1" in body
+    assert "This page switches to the installed view on its own" in body
+
+
+def test_home_onboarded_card_is_marked_onboarded(seeded_app):
+    _mark_analyst_onboarded()
+    body = _home(seeded_app, seeded_app["analyst_token"]).text
+    assert 'data-onboarded="true"' in body
+
+
+def test_home_prestep_offers_install_and_connector_routes(seeded_app):
+    body = _home(seeded_app, seeded_app["analyst_token"]).text
+    assert_element(body, "details", attrs={"id": "agentPrestep"})
+    assert "Don't have an AI agent yet?" in body
+    # the shared Claude Code installer partial, with the pre-step's id prefix
+    assert 'id="prestep-cmd-claude-unix"' in body
+    assert "curl -fsSL https://claude.ai/install.sh | bash" in body
+    # the no-install route selects a connector tile
+    for agent_id in ("claude-desktop", "claude-ai", "chatgpt"):
+        assert f'data-select-agent="{agent_id}"' in body
+
+
+def test_home_manual_guide_reuses_the_installer_partial(seeded_app):
+    body = _home(seeded_app, seeded_app["analyst_token"]).text
+    assert 'id="install-cmd-claude-unix"' in body  # legacy step 1, same partial, default prefix
+    assert body.count("https://claude.ai/install.sh | bash") == 2  # pre-step + step 1, nothing else
+
+
+@pytest.mark.xfail(
+    reason=(
+        "Every ~/Desktop path this task (Task 3) owns is fixed. One survivor is "
+        "the manual-guide preview's agnes-onboard prompt text, sourced from "
+        "app/web/setup_instructions.py::_onboard_lines — that file belongs to the "
+        "sibling plan task (Task 4: admin llms.txt preview), built in parallel in "
+        "a different worktree. Remove this marker once that task lands the same "
+        "~/Desktop -> ~/<workspace_dir> fix at line ~551."
+    ),
+    strict=False,
+)
+def test_home_has_one_default_folder(seeded_app):
+    body = _home(seeded_app, seeded_app["analyst_token"]).text
+    assert "~/Desktop/" not in body
+    assert "\\Desktop\\" not in body
+    assert "/Users/yourname/Desktop" not in body

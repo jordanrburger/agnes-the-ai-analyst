@@ -2547,3 +2547,33 @@
 .home-mock details.agent-setup-disclosure[open] > summary::before {
     content: "\25BE ";
 }
+
+/* "Don't have an AI agent yet?" pre-step above the picker */
+.home-mock .agent-prestep {
+    margin: 0 0 14px;
+    border: 1px solid var(--ds-border);
+    border-radius: 10px;
+    background: var(--ds-surface);
+}
+.home-mock .agent-prestep-summary {
+    cursor: pointer;
+    padding: 10px 14px;
+    font-weight: 600;
+    color: var(--ds-text-primary);
+}
+.home-mock .agent-prestep-body {
+    padding: 0 14px 12px;
+    display: grid;
+    gap: 12px;
+}
+.home-mock .agent-prestep-option { display: grid; gap: 8px; }
+.home-mock .agent-prestep-lede { margin: 0; color: var(--ds-text-secondary); }
+.home-mock .agent-link-button {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: var(--ds-primary);
+    text-decoration: underline;
+    cursor: pointer;
+}

@@ -48,7 +48,26 @@
 <div class="agent-setup-card" id="agent-setup"
      data-selected-agent="claude-code"
      data-brand="{{ instance_brand | e }}"
+     data-onboarded="{{ 'true' if onboarded else 'false' }}"
      data-default-folder="~/{{ (workspace_dir if workspace_dir is defined and workspace_dir else 'Agnes') | e }}">
+    <details class="agent-prestep" id="agentPrestep">
+        <summary class="agent-prestep-summary">Don't have an AI agent yet?</summary>
+        <div class="agent-prestep-body">
+            <div class="agent-prestep-option">
+                <p class="agent-prestep-lede"><strong>Install Claude Code</strong> &mdash; a terminal tool, about three minutes.
+                    Run the command below, then come back here, keep <em>Claude Code</em> selected and paste the prompt.</p>
+                {% set cc_id_prefix = 'prestep' %}
+                {% include "_install_claude_code.html" %}
+            </div>
+            <div class="agent-prestep-option">
+                <p class="agent-prestep-lede"><strong>Nothing to install</strong> &mdash; use
+                    <button type="button" class="agent-link-button" data-select-agent="claude-desktop">Claude Desktop</button>,
+                    <button type="button" class="agent-link-button" data-select-agent="claude-ai">Claude.ai</button> or
+                    <button type="button" class="agent-link-button" data-select-agent="chatgpt">ChatGPT</button>
+                    with the connector URL. Picking one selects it below.</p>
+            </div>
+        </div>
+    </details>
     <div class="agent-tile-grid" role="group" aria-label="Which agent are you using?">
         {% for agent in agent_setup_agents %}
         <button type="button"
@@ -120,6 +139,7 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
         {% else %}
         <p class="agent-tryitout-waiting" id="agentTryItOutWaiting">
             Waiting for your agent &mdash; paste the prompt above and send it.
+            This page switches to the installed view on its own when <code>agnes onboard</code> finishes.
         </p>
         {% endif %}
     </div>
@@ -140,6 +160,7 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
     var panelConnector = card.querySelector('.agent-panel-connector');
     var hintEl = document.getElementById('agentSelectedHint');
     var connectorLabelEl = document.getElementById('agentConnectorLabel');
+    var connectorLinkEl = document.getElementById('agentConnectorLink');
 
     var origin = window.location.origin;
     var promptUrlEl = document.getElementById('agentPromptUrl');
@@ -188,6 +209,9 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
         if (panelConnector) { panelConnector.hidden = capability !== 'connector'; }
         if (hintEl) { hintEl.textContent = tile.getAttribute('data-hint') || ''; }
         if (connectorLabelEl) { connectorLabelEl.textContent = tile.getAttribute('data-label') || 'your agent'; }
+        if (connectorLinkEl) {
+            connectorLinkEl.setAttribute('href', '/how-it-works?tool=' + encodeURIComponent(id) + '#connect');
+        }
         if (!opts || opts.persist !== false) {
             try { localStorage.setItem(STORAGE_KEY, id); } catch (e) { /* private mode: no-op */ }
         }
@@ -196,6 +220,15 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
     tiles.forEach(function (tile) {
         tile.addEventListener('click', function () {
             selectAgent(tile.getAttribute('data-agent-id'));
+        });
+    });
+
+    // Pre-step "Nothing to install": the inline tool names select the tile.
+    Array.prototype.slice.call(card.querySelectorAll('[data-select-agent]')).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            selectAgent(btn.getAttribute('data-select-agent'));
+            var grid = card.querySelector('.agent-tile-grid');
+            if (grid && grid.scrollIntoView) { grid.scrollIntoView({ block: 'nearest' }); }
         });
     });
 
@@ -376,5 +409,43 @@ My single-use setup code is <span id="agentPromptCode" data-revealed="false">&bu
     Array.prototype.slice.call(card.querySelectorAll('[data-copy-text]')).forEach(function (btn) {
         wireTransientCopyButton(btn, function () { return btn.getAttribute('data-copy-text') || ''; });
     });
+
+    // ── Live completion ─────────────────────────────────────────────────
+    // While the guide is showing, ask the server every few seconds whether
+    // `agnes onboard` has flipped users.onboarded (it POSTs /api/me/onboarded
+    // on a clean run); switch to the installed view without a reload by the
+    // person. Paused while the tab is hidden; gives up after two hours (a
+    // reload restarts it). GET /api/me/onboarding-status is a pure read.
+    if (card.getAttribute('data-onboarded') !== 'true') {
+        var POLL_MS = 5000;
+        var POLL_MAX_MS = 2 * 60 * 60 * 1000;
+        var pollStarted = Date.now();
+        var pollTimer = null;
+        var pollOnboarding = function () {
+            if (document.visibilityState === 'hidden') { return; }
+            if (Date.now() - pollStarted > POLL_MAX_MS) { clearInterval(pollTimer); return; }
+            fetch('/api/me/onboarding-status', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                .then(function (resp) { return resp.ok ? resp.json() : null; })
+                .then(function (data) {
+                    if (data && data.onboarded) {
+                        clearInterval(pollTimer);
+                        window.location.assign(window.location.pathname + '?installed=1');
+                    }
+                })
+                .catch(function () { /* transient — the next tick retries */ });
+        };
+        pollTimer = setInterval(pollOnboarding, POLL_MS);
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible') { pollOnboarding(); }
+        });
+    } else if (/(?:^|[?&])installed=1(?:&|$)/.test(window.location.search)) {
+        // Arrived here from the live switch: open the collapsed setup panel so
+        // "Workspace installed … try:" is the first thing on screen.
+        var disclosure = document.getElementById('agent-setup-disclosure');
+        if (disclosure) {
+            disclosure.open = true;
+            if (disclosure.scrollIntoView) { disclosure.scrollIntoView({ block: 'start' }); }
+        }
+    }
 })();
 </script>
