@@ -5876,7 +5876,10 @@ def register_table(
             status_code=422,
             detail=(
                 f"Table name produces unsafe identifier '{table_id}'. "
-                "Use only letters, digits, and underscores — no hyphens or special characters."
+                "It becomes a view name, so it must start with a letter or underscore "
+                "and then use only letters, digits and underscores. Rename the "
+                "registration, not the source table: `source_table` and `bq_fqn` are "
+                "validated separately and do accept a leading digit."
             ),
         )
 

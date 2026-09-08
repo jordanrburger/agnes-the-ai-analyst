@@ -166,6 +166,31 @@ class TestBigQueryRegisterValidation:
         detail = resp.json()["detail"].lower()
         assert any(kw in detail for kw in ("view name", "unsafe identifier", "unsafe", "identifier"))
 
+    def test_leading_digit_name_says_which_rule_it_broke(
+        self, seeded_app, bq_instance, stub_bq_extractor
+    ):
+        """A BigQuery table may start with a digit; a view name may not.
+
+        The message used to read "use only letters, digits, and underscores",
+        which `01_management_dashboard` already satisfies, so it named neither
+        the rule that was broken nor the field to change. A whole data product
+        (Coupons, 17 tables) was blocked on this while the operator read the
+        error as "Foundry cannot ingest this table". It can: `source_table` and
+        `bq_fqn` are validated separately and accept the leading digit, so only
+        the registration name has to move.
+        """
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/register-table",
+            json=_bq_payload(name="01_management_dashboard"),
+            headers=_auth(token),
+        )
+        assert resp.status_code in (400, 422)
+        detail = resp.json()["detail"]
+        assert "start with a letter or underscore" in detail
+        assert "source_table" in detail
+
     def test_unsafe_dataset_returns_400(self, seeded_app, bq_instance, stub_bq_extractor):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
