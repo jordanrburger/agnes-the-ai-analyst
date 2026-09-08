@@ -72,3 +72,26 @@ class TestLlmsTxtAdminOverride:
         assert marker in r.text
         # The override still resolves through the server-url render context.
         assert "http://testserver" in r.text
+
+
+class TestRenderLlmsTxt:
+    def test_pure_renderer_matches_the_route(self, seeded_app):
+        from app.web.setup_instructions import render_llms_txt
+
+        served = seeded_app["client"].get("/llms.txt").text
+        assert render_llms_txt(server_url="http://testserver", instance_brand=None, override_content=None) == served
+
+    def test_strict_reraises_a_broken_override(self):
+        import pytest
+        from jinja2 import TemplateError
+
+        from app.web.setup_instructions import render_llms_txt
+
+        with pytest.raises(TemplateError):
+            render_llms_txt(server_url="http://x", instance_brand=None, override_content="{% if %}", strict=True)
+
+    def test_lenient_falls_back_to_the_default_body(self):
+        from app.web.setup_instructions import render_llms_txt
+
+        doc = render_llms_txt(server_url="http://x", instance_brand=None, override_content="{% if %}")
+        assert "agnes onboard" in doc

@@ -43,13 +43,11 @@ alive (grandfathered) for the old standalone editors.
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from jinja2 import TemplateError
-
-from src.prompt_render import make_prompt_env
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
@@ -59,6 +57,7 @@ from app.auth.dependencies import _get_db
 # built-in default text plus this endpoint's `kind` token for it.
 from connectors.sharepoint.facts_prompt import PROMPT_KIND as FACTS_PROMPT_KIND
 from connectors.sharepoint.facts_prompt import default_prompt as facts_default_prompt
+from src.prompt_render import make_prompt_env
 
 logger = logging.getLogger(__name__)
 
@@ -231,17 +230,17 @@ class PromptGetResponse(BaseModel):
     #: stored; ``default`` below is what runs), ``admin`` (the editor
     #: override in ``content``), or ``git`` (bound to an IWT file).
     origin: str = "builtin"
-    content: Optional[str]
-    git_path: Optional[str] = None
-    base_sha: Optional[str] = None
+    content: str | None
+    git_path: str | None = None
+    base_sha: str | None = None
     default: str
-    updated_at: Optional[str] = None
-    updated_by: Optional[str] = None
+    updated_at: str | None = None
+    updated_by: str | None = None
     iwt_configured: bool = False
     # --- Slice 2 (#622): per-file blob-sha divergence ---
     diverged: bool = False
     # True iff the bound file's current blob sha != the stored base_sha.
-    current_blob_sha: Optional[str] = None
+    current_blob_sha: str | None = None
     # Live blob sha of git_path in the IWT clone (None when absent/unbound).
 
 
@@ -259,6 +258,10 @@ class BindGitRequest(BaseModel):
 
 class PreviewRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=200_000)
+    # "setup": the prompt as /setup renders it for THIS admin (today's preview).
+    # "llms_txt": the whole GET /llms.txt document an agent fetches — install
+    # prompt only, anonymous context, fixed preamble and closing section.
+    surface: Literal["setup", "llms_txt"] = "setup"
 
 
 def _git_path_exists(kind: str, git_path: str) -> bool:
@@ -521,6 +524,25 @@ async def preview_prompt(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _validate_kind(kind)
+    if payload.surface == "llms_txt":
+        if kind != "install":
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "surface_not_applicable", "hint": "only the install prompt is served as /llms.txt"},
+            )
+        from app.instance_config import get_instance_brand
+        from app.web.setup_instructions import render_llms_txt
+
+        try:
+            rendered = render_llms_txt(
+                server_url=str(request.base_url).rstrip("/"),
+                instance_brand=get_instance_brand(),
+                override_content=payload.content,
+                strict=True,
+            )
+        except TemplateError as e:
+            raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        return {"content": rendered}
     if kind == FACTS_PROMPT_KIND:
         # Nothing renders this prompt, so a preview IS the content. Echoed
         # rather than 404'd so one editor UI can call one endpoint for

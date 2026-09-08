@@ -548,7 +548,7 @@ def _onboard_lines(server_url_placeholder: str = "{server_url}") -> list[str]:
         "   and asks before adopting a directory that already holds unrelated files.",
         "   Relay its instructions to the user and follow them — re-run with",
         "   `--accept-dir` only once the user has explicitly agreed to this directory",
-        "   (the install guide suggested ~/Desktop/{workspace_dir}).",
+        "   (the install guide suggested ~/{workspace_dir}).",
         "   Don't pick or create a folder on your own.",
         "",
         "   From there `agnes onboard` converges the rest in one run — workspace init,",
@@ -737,9 +737,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
         ca_pem = None
     has_ca = bool(ca_pem and ca_pem.strip())
 
-    cmds = [
-        "    " + line.strip() for line in _install_cli_commands(has_ca=has_ca, server_url_placeholder=server_url)
-    ]
+    cmds = ["    " + line.strip() for line in _install_cli_commands(has_ca=has_ca, server_url_placeholder=server_url)]
 
     parts: list[str] = [
         "## Requirements",
@@ -806,7 +804,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
         "initializes the workspace, pulls the first data, registers the",
         "instance's plugin marketplace, runs diagnostics and prints a summary",
         "that ends with the exact command to open the finished workspace. A",
-        "summary that starts with \"Setup is incomplete\" names the failed step and",
+        'summary that starts with "Setup is incomplete" names the failed step and',
         "how to recover; it is not a success.",
         "",
         "## Step 3 — Open the workspace in a fresh session",
@@ -823,9 +821,9 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
         "    agnes auth whoami   # who the stored token belongs to",
         "    agnes catalog       # the tables this account can query",
         "",
-        "A good first question in the fresh session: \"What data can I access",
+        'A good first question in the fresh session: "What data can I access',
         f"through {brand}? Give me a brief overview and suggest three useful",
-        "questions you can answer.\"",
+        'questions you can answer."',
         "",
         "## Resume an interrupted setup",
         "",
@@ -848,27 +846,27 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
     return "\n".join(parts)
 
 
-def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None) -> str:
-    """Render the full body served at `GET /llms.txt`.
+def render_llms_txt(
+    *,
+    server_url: str,
+    instance_brand: str | None,
+    override_content: str | None,
+    strict: bool = False,
+) -> str:
+    """Pure renderer behind `GET /llms.txt` and the admin editor's preview.
 
-    Structure: a short preamble (what Agnes is, that the setup code rides
-    the chat message, idempotence) + the install/onboard body + an
-    "Agent notes" section + a confirm step.
+    Structure: a fixed preamble (what the document is, that the setup code
+    rides the chat message, idempotence) + the install/onboard body + a fixed
+    "When it is done" section. The body is the admin's install-prompt
+    override when one is given — rendered through the same sandboxed Jinja2
+    pipeline as `/setup` (`make_prompt_env()` + `build_context(user=None)` +
+    `_sanitize_banner_html()`), so one authored prompt serves both surfaces —
+    otherwise `_default_llms_txt_body()`.
 
-    The install/onboard body honors the SAME admin override `/setup` does
-    (`resolve_prompt("install", conn)`), rendered through the identical
-    sandboxed Jinja2 pipeline (`make_prompt_env()` + `build_context()` +
-    `_sanitize_banner_html()` — see `app/web/router.py::setup_page` and
-    `src/welcome_template.py::render_agent_prompt_banner`) so an operator
-    who has already authored a custom install prompt gets ONE prompt across
-    both surfaces instead of two to keep in sync. A missing/broken override
-    (or none configured) falls back to `_default_llms_txt_body()`.
-
-    `conn` is forwarded to `resolve_prompt()` as-is (DuckDB connection or
-    None) — see that function's own docstring for the backend-aware
-    fallback when `conn` is None (Postgres app-state).
+    ``strict=True`` (the preview) re-raises a broken override so the editor
+    can show the error; the live route stays lenient and falls back to the
+    default body with a warning, as before.
     """
-    from src.initial_workspace import resolve_prompt
     from src.prompt_render import make_prompt_env
     from src.welcome_template import _sanitize_banner_html, build_context
 
@@ -888,7 +886,6 @@ def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None
         ]
     )
 
-    override_content, _mode = resolve_prompt("install", conn)
     body: str | None = None
     if override_content:
         try:
@@ -897,7 +894,9 @@ def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None
             ctx_vars = build_context(user=None, server_url=server_url)
             body = _sanitize_banner_html(template.render(**ctx_vars))
         except TemplateError as exc:
-            logger.warning("resolve_llms_txt: override render failed (%s); falling back to default", exc)
+            if strict:
+                raise
+            logger.warning("render_llms_txt: override render failed (%s); falling back to default", exc)
             body = None
     if body is None:
         body = _default_llms_txt_body(server_url, brand)
@@ -908,8 +907,18 @@ def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None
         "\n## When it is done\n\n"
         "A finished run ends with `agnes onboard` printing the exact command that\n"
         "opens the workspace in a fresh session and a first question to try. A\n"
-        "run that prints \"Setup is incomplete\" is not finished — its NEXT line\n"
+        'run that prints "Setup is incomplete" is not finished — its NEXT line\n'
         "says how to recover.\n"
     )
 
     return preamble + body + agent_notes + confirm
+
+
+def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None) -> str:
+    """Render the body served at `GET /llms.txt`: the admin override from
+    `resolve_prompt("install", conn)` when one is configured, else the
+    default — see `render_llms_txt` for the structure."""
+    from src.initial_workspace import resolve_prompt
+
+    override_content, _mode = resolve_prompt("install", conn)
+    return render_llms_txt(server_url=server_url, instance_brand=instance_brand, override_content=override_content)

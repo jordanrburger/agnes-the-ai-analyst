@@ -15,7 +15,6 @@ import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
-
 # ---------------------------------------------------------------------------
 # 1. Migration — v75 columns + backfill
 # ---------------------------------------------------------------------------
@@ -31,8 +30,7 @@ def test_fresh_db_has_v75_columns(tmp_path, monkeypatch):
         cols = {
             r[0]
             for r in conn.execute(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_name = 'instance_templates'"
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'instance_templates'"
             ).fetchall()
         }
         assert {"source_mode", "git_path", "base_sha"} <= cols
@@ -57,9 +55,7 @@ def test_v74_upgrades_to_v75_preserving_content(tmp_path):
         "CREATE TABLE instance_templates (key VARCHAR PRIMARY KEY, content TEXT, "
         "previous_content TEXT, updated_at TIMESTAMP, updated_by VARCHAR)"
     )
-    conn.execute(
-        "INSERT INTO instance_templates (key, content) VALUES ('claude_md', 'KEEP ME')"
-    )
+    conn.execute("INSERT INTO instance_templates (key, content) VALUES ('claude_md', 'KEEP ME')")
 
     from src.db import _v74_to_v75
 
@@ -139,8 +135,8 @@ def test_build_zip_editor_override_wins(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     _make_iwt_clone(tmp_path, claude_md="FROM CLONE")
 
-    from src.repositories import claude_md_template_repo
     import src.initial_workspace as iw
+    from src.repositories import claude_md_template_repo
 
     # bypass validate_template_tree + force the snapshot to our clone dir
     monkeypatch.setattr(iw, "validate_template_tree", lambda *a, **k: None)
@@ -165,8 +161,8 @@ def test_build_zip_git_mode_uses_clone(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     _make_iwt_clone(tmp_path, claude_md="FROM CLONE")
 
-    from src.repositories import claude_md_template_repo
     import src.initial_workspace as iw
+    from src.repositories import claude_md_template_repo
 
     monkeypatch.setattr(iw, "validate_template_tree", lambda *a, **k: None)
 
@@ -270,9 +266,7 @@ def test_resolve_prompt_rejects_path_traversal(tmp_path, monkeypatch):
     repo.bind_git("../outside_secret.env", base_sha="x", updated_by="a@x.com")
 
     content, mode = iw.resolve_prompt("workspace", None)
-    assert content is None and mode == "git", (
-        "a git_path escaping the IWT root must fall back, not read the file"
-    )
+    assert content is None and mode == "git", "a git_path escaping the IWT root must fall back, not read the file"
 
 
 def test_resolve_seed_file_rejects_path_traversal(monkeypatch, tmp_path: Path):
@@ -666,9 +660,7 @@ def test_prompt_repo_ignores_duckdb_conn_on_postgres(monkeypatch):
 
     conn = _duckdb.connect(":memory:")
     try:
-        assert iw._prompt_repo("workspace", conn) is sentinel, (
-            "PG backend + DuckDB conn must route through the factory"
-        )
+        assert iw._prompt_repo("workspace", conn) is sentinel, "PG backend + DuckDB conn must route through the factory"
     finally:
         conn.close()
 
@@ -767,7 +759,7 @@ def test_facts_extraction_preview_is_the_content_itself():
     the model is actually sent."""
     import asyncio
 
-    from app.api.prompts import preview_prompt, PreviewRequest
+    from app.api.prompts import PreviewRequest, preview_prompt
 
     body = PreviewRequest(content='Rule 1: emit {"id": "x"}.')
     result = asyncio.run(preview_prompt("facts-extraction", body, request=None, user={}, conn=None))
@@ -784,3 +776,65 @@ def test_an_unknown_prompt_kind_still_404s():
     assert exc_info.value.status_code == 404
     # The hint enumerates every kind, including the new one.
     assert "facts-extraction" in str(exc_info.value.detail["hint"])
+
+
+# ---------------------------------------------------------------------------
+# Preview as /llms.txt (surface="llms_txt")
+# ---------------------------------------------------------------------------
+
+
+def test_install_preview_as_llms_txt_renders_the_whole_document(admin_client):
+    """The editor's second preview shows the override exactly as an agent
+    fetches it from GET /llms.txt: fixed preamble + rendered override +
+    the fixed "When it is done" section — for unsaved text."""
+    client, token = admin_client
+    r = client.post(
+        "/api/admin/prompts/install/preview",
+        json={"content": "MARKER-{{ server.url }}", "surface": "llms_txt"},
+        headers=_hdr(token),
+    )
+    assert r.status_code == 200, r.text
+    doc = r.json()["content"]
+    assert "MARKER-http://testserver" in doc
+    assert "## When it is done" in doc
+    # nothing was saved
+    assert client.get("/api/admin/prompts/install", headers=_hdr(token)).json()["content"] in (None, "")
+
+
+def test_llms_txt_preview_is_install_only(admin_client):
+    client, token = admin_client
+    r = client.post(
+        "/api/admin/prompts/workspace/preview",
+        json={"content": "x", "surface": "llms_txt"},
+        headers=_hdr(token),
+    )
+    assert r.status_code == 400
+
+
+def test_llms_txt_preview_reports_a_broken_template(admin_client):
+    client, token = admin_client
+    r = client.post(
+        "/api/admin/prompts/install/preview",
+        json={"content": "{% if %}", "surface": "llms_txt"},
+        headers=_hdr(token),
+    )
+    assert r.status_code == 400
+
+
+def test_setup_preview_is_unchanged_by_default(admin_client):
+    client, token = admin_client
+    r = client.post(
+        "/api/admin/prompts/install/preview",
+        json={"content": "MARKER-{{ server.url }}"},
+        headers=_hdr(token),
+    )
+    assert r.status_code == 200
+    assert r.json()["content"] == "MARKER-http://testserver"
+
+
+def test_admin_prompts_page_offers_the_llms_txt_preview_and_guidance(admin_client):
+    client, token = admin_client
+    body = client.get("/admin/prompts", headers=_hdr(token)).text
+    assert 'data-action="preview-llms"' in body
+    assert "/llms.txt" in body
+    assert "documentation" in body.lower()
