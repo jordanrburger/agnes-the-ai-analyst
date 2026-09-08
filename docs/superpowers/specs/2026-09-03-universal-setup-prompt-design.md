@@ -201,11 +201,11 @@ token-free launch line (P2) and the pre-step for users without an agent (P1).
 
 | # | Follow-up | Effort | Closes |
 |---|---|---|---|
-| P1 | Collapsed "Don't have an agent yet?" pre-step above the picker (today's steps 1–3), or a direct route to the connector card | S | new users without an agent |
-| P2 | Token-free launch line for Claude Code (`claude --permission-mode auto --allowedTools "Bash(agnes:*)" …`) so the default session does not prompt on every shell command | S | 3–5 approval dialogs |
-| P3 | `/admin/prompts`: guidance + "as the agent sees it" preview for the `/llms.txt` rendering of an override | S | mixed-voice overrides |
-| P4 | Live completion detection on `/home` (first pull / first MCP session), replacing reload-based state | M | E4 |
-| P5 | One tool registry rendering `/home`, `/how-it-works`, `mcp_connect`, `setup_advanced` | M | E6 |
+| P1 | Collapsed "Don't have an AI agent yet?" pre-step above the picker: the Claude Code installer (shared partial with the legacy guide) or a no-install route that selects a connector tile | S | **done** (PR #2344) |
+| P2 | ~~Token-free launch line for Claude Code~~ — closed in revision 3: no permission-changing launch line; the `agnes init` seed is narrowed instead | — | closed |
+| P3 | `/admin/prompts`: "Preview as /llms.txt" renders the unsaved override through the same pipeline as `GET /llms.txt`; writing guidance (documentation voice, variables, whole-body replacement) on the card | S | **done** (PR #2344) |
+| P4 | `GET /api/me/onboarding-status` + a light poll on the not-onboarded `/home`; the page switches to the installed view and opens "Try it out" when `agnes onboard` flips the flag | M | **done** (PR #2344) |
+| P5 | One registry (`app/web/agent_registry.py`) renders the `/home` picker, the `/how-it-works#connect` tab strip + panels (`_connect/<id>.html`) and the `/mcp-connect` tab strip; `/setup-advanced` is a reference document, not a tool list — only its folder default was aligned | M | **done** (PR #2344) |
 | P6 | `.mcpb` for Claude Desktop, "Add to VS Code" and Cursor deep links, `codex mcp add` copy button | M | one-click for the tools that support it |
 | P7 | Admin-first org publication: runbooks for claude.ai / ChatGPT / M365, default path per RBAC group | M–L | enterprise onboarding |
 | P8 | "Ask now" as the primary `/home` CTA where chat is enabled | S | install as a gate |
@@ -342,8 +342,19 @@ classification (`/api/me/setup-code` is REST-only by design).
 
 | # | Follow-up | Effort |
 |---|---|---|
-| P10 | Align or retire the legacy Desktop-based guide so one default folder exists | S |
+| P10 | ~~Align or retire the legacy Desktop-based guide~~ — **done** (PR #2344): one default folder `~/<workspace_dir>` everywhere, guarded by `tests/test_workspace_folder_default.py` | S |
 | P11 | ~~Narrow the `agnes init` permission seed~~ — done in revision 3 (see above) | — |
+
+**Revision 4 — follow-ups landed (2026-09-08)**
+
+P1, P3, P4, P5 and P10 shipped on the PR branch (see §8/§12 statuses). Also:
+`agnes onboarded status` reads the new endpoint instead of scraping `/home`;
+`agnes onboard` hands `init` the legacy bootstrap token file only when it
+exists, so a setup-code sign-in no longer prints the old "Get your token"
+recovery note. Connector tab ids on `/how-it-works` follow the registry
+(`claude-ai`, `vscode-copilot`). Not done, by choice: P6–P9 (deep links,
+admin-first org publication, "Ask now", HTTPS checklist) — none is on the
+Claude Code path this revision targets.
 
 ## 13. Open questions for review
 

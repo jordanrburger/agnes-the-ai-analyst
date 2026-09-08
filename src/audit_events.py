@@ -311,6 +311,12 @@ CATALOG: dict[str, AuditEvent] = {
         "user_display_name_updated", "mutation", "A user's display name was updated."
     ),
     "user_onboarded": AuditEvent("user_onboarded", "mutation", "A new user completed onboarding."),
+    "setup_code_minted": AuditEvent(
+        "setup_code_minted",
+        "mutation",
+        "A signed-in user minted a single-use setup code for the universal setup "
+        "prompt on /home (the row records the TTL only, never the code).",
+    ),
     # --- entries below appended by later audit-coverage tasks ---
     # Task 2 (F1 — fallback middleware + route-posture ratchet)
     "http.request": AuditEvent(

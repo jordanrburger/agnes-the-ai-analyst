@@ -293,17 +293,6 @@ def test_home_manual_guide_reuses_the_installer_partial(seeded_app):
     assert body.count("https://claude.ai/install.sh | bash") == 2  # pre-step + step 1, nothing else
 
 
-@pytest.mark.xfail(
-    reason=(
-        "Every ~/Desktop path this task (Task 3) owns is fixed. One survivor is "
-        "the manual-guide preview's agnes-onboard prompt text, sourced from "
-        "app/web/setup_instructions.py::_onboard_lines — that file belongs to the "
-        "sibling plan task (Task 4: admin llms.txt preview), built in parallel in "
-        "a different worktree. Remove this marker once that task lands the same "
-        "~/Desktop -> ~/<workspace_dir> fix at line ~551."
-    ),
-    strict=False,
-)
 def test_home_has_one_default_folder(seeded_app):
     body = _home(seeded_app, seeded_app["analyst_token"]).text
     assert "~/Desktop/" not in body

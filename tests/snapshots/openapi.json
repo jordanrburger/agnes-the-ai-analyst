@@ -9237,6 +9237,15 @@
             "minLength": 1,
             "title": "Content",
             "type": "string"
+          },
+          "surface": {
+            "default": "setup",
+            "enum": [
+              "setup",
+              "llms_txt"
+            ],
+            "title": "Surface",
+            "type": "string"
           }
         },
         "required": [

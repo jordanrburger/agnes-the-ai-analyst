@@ -899,7 +899,7 @@ def onboard(
                 "marketplace clones into a home or system directory.",
                 "NEXT: create a dedicated workspace folder, cd into it, and re-run "
                 "`agnes onboard` from there — for example:",
-                "  mkdir -p ~/Desktop/agnes-workspace && cd ~/Desktop/agnes-workspace",
+                "  mkdir -p ~/agnes-workspace && cd ~/agnes-workspace",
             ],
         )
     if verdict == DIR_MISSING:
