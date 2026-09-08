@@ -841,247 +841,20 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       </div>
 
       <div class="aic-tabs" role="tablist" aria-label="Choose your AI tool">
-        <button type="button" class="aic-tab is-active" role="tab" aria-selected="true" data-tab="claude-code"><img src="{{ static_url('img/tools/claude-code.ico') }}" alt="" width="18" height="18"> Claude Code</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="claude-desktop">Claude Desktop</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="claude-web">Claude.ai</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="cursor"><img src="{{ static_url('img/tools/cursor.ico') }}" alt="" width="18" height="18"> Cursor</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="vscode"><img src="{{ static_url('img/tools/vscode.ico') }}" alt="" width="18" height="18"> VS Code</button>
-        <button type="button" class="aic-tab" role="tab" aria-selected="false" data-tab="chatgpt">ChatGPT</button>
+        {% for agent in connect_agents %}
+        <button type="button" class="aic-tab{% if loop.first %} is-active{% endif %}" role="tab"
+                aria-selected="{{ 'true' if loop.first else 'false' }}" data-tab="{{ agent.id }}">{% if agent.icon %}<img src="{{ static_url(agent.icon) }}" alt="" width="18" height="18"> {% endif %}{{ agent.label }}</button>
+        {% endfor %}
       </div>
 
-      {# ---------- Claude Code ---------- #}
-      <div class="aic-panel is-active" data-panel="claude-code" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the server</h3>
-            <p class="aic-sub-desc">Requires the Claude Code CLI installed, signed in to your Claude account. Run this once in a terminal — the <span class="aic-code">--scope user</span> flag makes it available in every folder.</p>
-            <div class="aic-term">
-              <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#cc-cmd">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="cc-cmd">claude mcp add --scope user --transport http agnes <span class="aic-term-url">{{ server_url }}/api/mcp/http</span></pre>
-            </div>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>The server only appears after restarting Claude Code — not in the session you run the command in.</span></div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <p class="aic-sub-desc">After adding the server, restart Claude Code and complete sign-in.</p>
-            <ol class="aic-checklist">
-              <li>Fully quit and relaunch Claude Code.</li>
-              <li>Run <span class="aic-code">/mcp</span> in Claude Code.</li>
-              <li>Choose <strong>agnes</strong> and select <strong>Authenticate</strong>.</li>
-              <li>Approve access in your browser after signing in to {{ instance_brand }}.</li>
-            </ol>
-            <div class="aic-callout">{{ ico.icon('link', 16) }}<span>One setup covers both your terminal and the Claude Code app — they share config.</span></div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">Once you've authenticated, try asking your assistant:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
+      {# One panel per registered connector guide — the body lives in
+         _connect/<agent id>.html so a new tool is one registry entry plus
+         one partial, never a second hand-written list. #}
+      {% for agent in connect_agents %}
+      <div class="aic-panel{% if loop.first %} is-active{% endif %}" data-panel="{{ agent.id }}" role="tabpanel">
+        {% include agent.connect_guide %}
       </div>
-
-      {# ---------- Claude Desktop ---------- #}
-      <div class="aic-panel" data-panel="claude-desktop" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the connector</h3>
-            <p class="aic-sub-desc">Requires the Claude Desktop app (macOS or Windows), signed in.</p>
-            <ol class="aic-checklist">
-              <li>Open <strong>Settings → Connectors</strong> and click <strong>Add custom connector</strong>.</li>
-              <li>Paste the connector URL above and click <strong>Add</strong>.</li>
-            </ol>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>Don't search the directory — {{ instance_brand }} isn't a listed app. Use <strong>Add custom connector</strong>.</span></div>
-            <div class="aic-callout">{{ ico.icon('warning', 16) }}<span>On <strong>Team or Enterprise</strong> plans, only a workspace admin can add a custom connector. If you don't see the option, ask your admin to add it once for the whole workspace.<span class="aic-admin-row"><button type="button" class="btn btn-secondary btn-sm" data-copy="#aic-admin-msg">Copy request for your admin</button></span></span></div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <ol class="aic-checklist">
-              <li>Claude opens a browser window automatically.</li>
-              <li>Sign in to {{ instance_brand }} with your usual identity provider.</li>
-              <li>Click <strong>Allow</strong> on the consent screen.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">In a new conversation, try asking:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
-
-      {# ---------- Claude.ai ---------- #}
-      <div class="aic-panel" data-panel="claude-web" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the connector</h3>
-            <p class="aic-sub-desc">Requires a Claude.ai plan that supports custom connectors.</p>
-            <ol class="aic-checklist">
-              <li>Go to <strong>Settings → Connectors</strong> and choose <strong>Add custom connector</strong>.</li>
-              <li>Paste the connector URL above and confirm.</li>
-            </ol>
-            <div class="aic-callout">{{ ico.icon('warning', 16) }}<span>On <strong>Team or Enterprise</strong> plans, only a workspace admin can add a custom connector. If you don't see the option, ask your admin to add it once for the whole workspace.<span class="aic-admin-row"><button type="button" class="btn btn-secondary btn-sm" data-copy="#aic-admin-msg">Copy request for your admin</button></span></span></div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <ol class="aic-checklist">
-              <li>Complete the browser sign-in and approve the consent screen.</li>
-              <li>Enable the connector in a chat to expose the tools to Claude.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">In a chat with the connector enabled, try asking:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
-
-      {# ---------- Cursor ---------- #}
-      <div class="aic-panel" data-panel="cursor" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the server</h3>
-            <p class="aic-sub-desc">Requires a recent Cursor build with MCP support. Create or edit <span class="aic-code">.cursor/mcp.json</span> (per-project) or <span class="aic-code">~/.cursor/mcp.json</span> (global):</p>
-            <div class="aic-codeblock">
-              <div class="aic-codeblock-head"><span class="aic-codeblock-file">.cursor/mcp.json</span><button type="button" class="btn btn-secondary btn-sm" data-copy="#cu-json">Copy</button></div>
-              <pre id="cu-json">{
-  "mcpServers": {
-    "agnes": {
-      "url": "{{ server_url }}/api/mcp/http"
-    }
-  }
-}</pre>
-            </div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <ol class="aic-checklist">
-              <li>Open <strong>Settings → MCP</strong>; the <strong>agnes</strong> server appears in the list.</li>
-              <li>Click the sign-in / refresh action next to it — a browser opens for the {{ instance_brand }} login.</li>
-              <li>Approve access; the tools become available in Agent and Composer.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">In Agent or Composer, try asking:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
-
-      {# ---------- VS Code ---------- #}
-      <div class="aic-panel" data-panel="vscode" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the server</h3>
-            <p class="aic-sub-desc">Requires VS Code 1.101+ with the GitHub Copilot Chat extension (native MCP with OAuth).</p>
-            <p class="aic-substep">Option A — Command Palette (recommended)</p>
-            <ol class="aic-checklist">
-              <li>Run <strong>MCP: Add Server</strong> from the Command Palette (<span class="aic-code">⇧⌘P</span> / <span class="aic-code">Ctrl+Shift+P</span>).</li>
-              <li>Choose <strong>HTTP</strong>, paste the connector URL, and name it <strong>agnes</strong>.</li>
-              <li>Sign in to {{ instance_brand }} in the browser and click <strong>Allow</strong>.</li>
-            </ol>
-            <p class="aic-substep">Option B — commit to the workspace</p>
-            <div class="aic-codeblock">
-              <div class="aic-codeblock-head"><span class="aic-codeblock-file">.vscode/mcp.json</span><button type="button" class="btn btn-secondary btn-sm" data-copy="#vs-json">Copy</button></div>
-              <pre id="vs-json">{
-  "servers": {
-    "agnes": {
-      "type": "http",
-      "url": "{{ server_url }}/api/mcp/http"
-    }
-  }
-}</pre>
-            </div>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Use it in Copilot</h3>
-            <ol class="aic-checklist">
-              <li>Open <strong>Copilot Chat</strong> and switch the mode selector to <strong>Agent</strong>.</li>
-              <li>Click the tools icon and enable <strong>agnes</strong>.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">With the agent in Agent mode, try asking:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
-
-      {# ---------- ChatGPT ---------- #}
-      <div class="aic-panel" data-panel="chatgpt" role="tabpanel">
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Add the connector</h3>
-            <p class="aic-sub-desc">Requires a ChatGPT plan that supports custom / remote MCP connectors.</p>
-            <ol class="aic-checklist">
-              <li>Open the connector settings and choose to add a <strong>remote MCP server</strong>.</li>
-              <li>Paste the connector URL above.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Authenticate</h3>
-            <ol class="aic-checklist">
-              <li>ChatGPT opens the browser for sign-in.</li>
-              <li>Approve the consent screen to finish.</li>
-            </ol>
-          </div>
-        </div>
-        <div class="aic-sub">
-          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
-          <div>
-            <h3 class="aic-sub-title">Verify connection</h3>
-            <p class="aic-sub-desc">Try asking the assistant:</p>
-            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
-            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
-          </div>
-        </div>
-      </div>
+      {% endfor %}
 
     {# Token fallback — OAuth above is the happy path; clients that can't do
        the browser sign-in (or locked-down setups) need a static PAT instead,
@@ -1197,16 +970,16 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           {# Step 2 — pick a folder #}
           <div class="aic-step-panel" role="tabpanel" data-step="2">
             <p class="aic-sub-desc">This is where {{ instance_brand_short }} — and all your AI projects — will live. <strong>~1&nbsp;min.</strong></p>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Tip: put it on your Desktop.</strong> Easy to find in Finder/Explorer (<span class="aic-code">~/Desktop/{{ workspace_dir }}</span> on macOS, <span class="aic-code">%USERPROFILE%\Desktop\{{ workspace_dir }}</span> on Windows). Your home folder works too — the install runs anywhere.</span></div>
+            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Tip: keep it in your home folder.</strong> <span class="aic-code">~/{{ workspace_dir }}</span> on macOS and Linux, <span class="aic-code">%USERPROFILE%\{{ workspace_dir }}</span> on Windows — the same folder the setup prompt on /home uses. Desktop and Documents are often cloud-synced, and the workspace holds company data.</span></div>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-unix">mkdir -p ~/Desktop/{{ workspace_dir }} &amp;&amp; cd ~/Desktop/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-mkdir-unix">mkdir -p ~/{{ workspace_dir }} &amp;&amp; cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-mkdir-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-mkdir-win">New-Item -ItemType Directory -Force -Path "$HOME\Desktop\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\Desktop\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-mkdir-win">New-Item -ItemType Directory -Force -Path "$HOME\{{ workspace_dir }}" | Out-Null; Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
-            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>What does <span class="aic-code">mkdir -p</span> do?</strong> It creates a folder (the <span class="aic-code">-p</span> means "don't complain if it already exists"). You'll now have an empty <span class="aic-code">{{ workspace_dir }}</span> folder on your Desktop.</span></div>
+            <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>What does <span class="aic-code">mkdir -p</span> do?</strong> It creates a folder (the <span class="aic-code">-p</span> means "don't complain if it already exists"). You'll now have an empty <span class="aic-code">{{ workspace_dir }}</span> folder in your home directory.</span></div>
           </div>
 
           {# Step 3 — open a terminal in the folder #}
@@ -1214,11 +987,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
             <p class="aic-sub-desc">You need to "be in" the <span class="aic-code">{{ workspace_dir }}</span> folder before you launch Claude. The <span class="aic-code">cd</span> in step 2 already put you there — this is how to get back if you closed the terminal. <strong>~1&nbsp;min.</strong></p>
             <div class="aic-term" data-os="unix">
               <div class="aic-term-head"><span class="aic-term-file">terminal</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-unix">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-unix">cd ~/Desktop/{{ workspace_dir }}</pre>
+              <pre class="aic-term-body" id="tut-cd-unix">cd ~/{{ workspace_dir }}</pre>
             </div>
             <div class="aic-term" data-os="windows">
               <div class="aic-term-head"><span class="aic-term-file">PowerShell</span><button type="button" class="aic-term-copy" data-copy="#tut-cd-win">{{ ico.icon('doc', 13) }} Copy</button></div>
-              <pre class="aic-term-body" id="tut-cd-win">Set-Location "$HOME\Desktop\{{ workspace_dir }}"</pre>
+              <pre class="aic-term-body" id="tut-cd-win">Set-Location "$HOME\{{ workspace_dir }}"</pre>
             </div>
             <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span><strong>Prefer drag-and-drop?</strong> Type <span class="aic-code">cd</span> and a space, then drag the <span class="aic-code">{{ workspace_dir }}</span> folder onto the terminal window — it pastes the path. Hit Enter.</span></div>
             <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>You're set up. Now use <strong>Set up a new Claude Code</strong> at the top of this tab — paste the copied script into Claude and hit Enter.</span></div>
@@ -1878,10 +1651,16 @@ Thanks!</pre>
       if (showTool(key)) remember('tool', key);
     });
   });
-  // Restore last visit's tool. Falls through to the markup default
-  // (Claude Code) when there is nothing stored or the stored tool no longer
-  // exists — a removed tab must not leave every panel hidden.
-  showTool(recall('tool'));
+  // Open the tool the reader asked for (`?tool=<id>`, e.g. from /home's
+  // connector card), else last visit's, else the markup default. A removed
+  // or unknown id must not leave every panel hidden.
+  var requestedTool = null;
+  try { requestedTool = new URLSearchParams(window.location.search).get('tool'); } catch (e) { /* no URL API */ }
+  if (requestedTool && showTool(requestedTool)) {
+    remember('tool', requestedTool);
+  } else {
+    showTool(recall('tool'));
+  }
 
   // ── Plugin packages download list ────────────────────────────────
   var coworkList = document.getElementById('cowork-plugin-list');

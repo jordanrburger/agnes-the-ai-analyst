@@ -7961,6 +7961,30 @@
         "title": "OnboardedRequest",
         "type": "object"
       },
+      "OnboardingStatusResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "onboarded"
+        ],
+        "title": "OnboardingStatusResponse",
+        "type": "object"
+      },
       "OntologyDraftCreate": {
         "properties": {
           "name": {
@@ -9212,6 +9236,15 @@
             "maxLength": 200000,
             "minLength": 1,
             "title": "Content",
+            "type": "string"
+          },
+          "surface": {
+            "default": "setup",
+            "enum": [
+              "setup",
+              "llms_txt"
+            ],
+            "title": "Surface",
             "type": "string"
           }
         },
@@ -11011,6 +11044,29 @@
           }
         },
         "title": "SetSharesRequest",
+        "type": "object"
+      },
+      "SetupCodeResponse": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "server_url": {
+            "title": "Server Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_at",
+          "server_url"
+        ],
+        "title": "SetupCodeResponse",
         "type": "object"
       },
       "SetupTokenItem": {
@@ -14666,7 +14722,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.97.0"
+    "version": "0.89.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -51009,6 +51065,118 @@
         ]
       }
     },
+    "/api/me/onboarding-status": {
+      "get": {
+        "description": "Self-scoped onboarding state \u2014 the read half of ``POST /api/me/onboarded``.\n\nTwo clients: the not-yet-onboarded ``/home`` page polls it so the page can\nswitch to the installed view the moment ``agnes onboard`` flips the flag\n(no reload by the person), and ``agnes onboarded status`` prints it. A\npure read: no audit row, no side effect. Any authenticated principal \u2014\nthe CLI calls it with a PAT.",
+        "operationId": "get_onboarding_status_api_me_onboarding_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Onboarding Status",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/setup-code": {
+      "post": {
+        "description": "Mint a one-time setup code for the universal setup prompt (/llms.txt).\n\nSession-only, like ``POST /auth/tokens`` (``require_session_token``\nrejects PATs, agent PATs, the scheduler secret, and the\n``X-StorageApi-Token`` service-credential path) \u2014 a long-lived\ncredential must never be usable to mint a fresh one. Same CSRF posture\nas that endpoint too: no double-submit token, riding the platform-wide\nSameSite=Lax cookie + JSON-body protection (a cross-site form POST can\nneither carry the Lax session cookie nor produce this JSON body).\n\nThe raw code is returned to the caller exactly once and is never\nlogged \u2014 only its sha256 hash is persisted (mirroring\n``cli_auth.py``'s own exchange codes), so the audit trail below records\nthat a code was minted and its TTL, nothing that could itself be\nreplayed.",
+        "operationId": "post_setup_code_api_me_setup_code_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupCodeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Setup Code",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/stats/queries": {
       "get": {
         "description": "Audit-log rows where ``action LIKE 'query.%'`` for the caller.\n\nCovers query.local (DuckDB on parquet), query.hybrid (BQ + local\njoin), query.remote (BQ direct), and query.internal (admin\ninternal queries that get attributed to the actor). Cursor\npagination on (timestamp, id) so streams under concurrent\nwrites don't double-render rows.",
@@ -66402,6 +66570,28 @@
         "summary": "Library Folder Peek Rows",
         "tags": [
           "web"
+        ]
+      }
+    },
+    "/llms.txt": {
+      "get": {
+        "description": "Serve the setup-prompt document. Unauthenticated by design \u2014 the\ndocument itself carries no credential, only instructions.",
+        "operationId": "llms_txt_llms_txt_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Llms Txt",
+        "tags": [
+          "llms-txt"
         ]
       }
     },

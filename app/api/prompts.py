@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -302,6 +303,10 @@ class BindGitRequest(BaseModel):
 
 class PreviewRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=200_000)
+    # "setup": the prompt as /setup renders it for THIS admin (today's preview).
+    # "llms_txt": the whole GET /llms.txt document an agent fetches — install
+    # prompt only, anonymous context, fixed preamble and closing section.
+    surface: Literal["setup", "llms_txt"] = "setup"
 
 
 def _git_path_exists(kind: str, git_path: str) -> bool:
@@ -566,6 +571,25 @@ async def preview_prompt(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _validate_kind(kind)
+    if payload.surface == "llms_txt":
+        if kind != "install":
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "surface_not_applicable", "hint": "only the install prompt is served as /llms.txt"},
+            )
+        from app.instance_config import get_instance_brand
+        from app.web.setup_instructions import render_llms_txt
+
+        try:
+            rendered = render_llms_txt(
+                server_url=str(request.base_url).rstrip("/"),
+                instance_brand=get_instance_brand(),
+                override_content=payload.content,
+                strict=True,
+            )
+        except TemplateError as e:
+            raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        return {"content": rendered}
     if kind == FACTS_PROMPT_KIND:
         # Nothing renders this prompt, so a preview IS the content. Echoed
         # rather than 404'd so one editor UI can call one endpoint for
