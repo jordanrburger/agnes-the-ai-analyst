@@ -6237,7 +6237,7 @@ async def library_matching_file_rows(
 
 
 @router.get("/library/{slug}", response_class=HTMLResponse)
-async def library_detail(
+def library_detail(
     slug: str,
     request: Request,
     facts_page: int = 1,
@@ -6301,6 +6301,15 @@ async def library_detail(
     files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm)
     files_last_page = max(1, -(-files_total // _FILES_SECTION_PAGE_SIZE)) if files_total else 1
     files_page_clamped = max(1, min(files_page, files_last_page))
+    # Plain `def`, not `async def`: every call below is blocking
+    # `corpus_files_repo`/`file_corpora_repo` DB work with zero `await`s, so
+    # FastAPI dispatches this to the thread pool. As an `async def` it ran ON
+    # the single event loop, and a slow render froze the whole process —
+    # measured 2026-09-08 on a 292k-file collection: six concurrent loads of
+    # this page took 35s each (6 x 5.85s, perfectly serialized) while six
+    # concurrent loads of a small one stayed under 0.7s. Same Tier-1
+    # convention as `library_folder_peek_rows`, pinned by
+    # `tests/test_event_loop_offload_guard.py`.
     files = cf_repo.list_for_corpus(
         col["id"],
         limit=_FILES_SECTION_PAGE_SIZE,
@@ -6316,48 +6325,31 @@ async def library_detail(
     # answerable from the Library table it was opened from.
     owner_id = col.get("created_by")
 
-    # Facts section (spec §13.2 "Collection detail" — state, not settings):
-    # flag off / DuckDB backend / zero facts -> `facts_summary` stays None and
-    # the template simply omits the section, no error, no empty shell. Scoped
-    # to the ACTUAL CALLER (`user`), never `owner_id` — a caller who can open
-    # this page via a group grant must see exactly what their own grants
-    # cover, not the owner's.
-    facts_summary = None
+    # Facts section (spec §13.2 "Collection detail" — state, not settings).
+    # Deliberately NOT derived here any more: `collection_facts_summary` was
+    # 4.9s of this route's 6.2s render on a 292k-file / 805k-fact collection
+    # (production measurement, 2026-09-08, caught mid-render in
+    # `pg_stat_activity`), and it stood between the reader and a page whose
+    # every other part was already resolved. The template renders a
+    # placeholder and `GET /library/{slug}/facts` fills it in after paint —
+    # the same lazy shape `/library/{slug}/peek` uses for a folder's rows.
+    #
+    # The URL carries the CURRENT Files-section state so the Facts pager it
+    # renders links back to this page as the reader left it, rather than
+    # dropping an active search or file page.
+    #
+    # Clamping `facts_page` against the real last page needs the total, which
+    # needs the query — so it happens in the fragment route now. `max(1, ...)`
+    # is all this route can honestly do, and all `pager_qs` needs.
     facts_page_clamped = max(1, facts_page)
-    facts_repo_ = _facts_repo_if_available()
-    if facts_repo_ is not None:
-        try:
-            # TCRD-296 gap #78: cached (see `_cached_collection_facts_summary`
-            # above `library_detail`) so `?files_page=N` — which re-renders
-            # this whole route without ever changing `facts_page` — reuses
-            # the same facts read instead of re-running it on every click
-            # through a large collection's file list.
-            summary = _cached_collection_facts_summary(
-                facts_repo_,
-                user,
-                col["id"],
-                limit=_FACTS_SECTION_PAGE_SIZE,
-                offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
-            )
-            if summary["total"] > 0:
-                # `?facts_page=999` used to render an empty list under "Page
-                # 999 of 3" with no way back — the total (always computed in
-                # full by `collection_facts_summary`, independent of the
-                # requested offset) is what lets us catch that and re-fetch
-                # the real last page instead.
-                last_page = max(1, -(-summary["total"] // _FACTS_SECTION_PAGE_SIZE))
-                if facts_page_clamped > last_page:
-                    facts_page_clamped = last_page
-                    summary = _cached_collection_facts_summary(
-                        facts_repo_,
-                        user,
-                        col["id"],
-                        limit=_FACTS_SECTION_PAGE_SIZE,
-                        offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
-                    )
-                facts_summary = {**summary, "page": facts_page_clamped, "page_size": _FACTS_SECTION_PAGE_SIZE}
-        except Exception as e:
-            logger.warning("/library/%s: facts summary failed: %s", slug, e)
+    facts_lazy_url = None
+    if _facts_repo_if_available() is not None:
+        _facts_qs = {"facts_page": facts_page_clamped, "files_page": files_page_clamped}
+        if q_norm:
+            _facts_qs["q"] = q_norm
+        if status_norm:
+            _facts_qs["status"] = status_norm
+        facts_lazy_url = f"/library/{quote(slug, safe='')}/facts?{urlencode(_facts_qs)}"
 
     # A scope-referenced collection refuses manual uploads (409
     # collection_source_managed on POST .../files) — tell the reader up
@@ -6439,11 +6431,114 @@ async def library_detail(
         # `can_share` would silently follow sharing if that predicate ever
         # widens — e.g. to a group an admin delegated re-sharing to.
         can_manage=is_admin or owner_id == user["id"],
-        facts_summary=facts_summary,
+        facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)
+
+
+@router.get("/library/{slug}/facts", response_class=HTMLResponse)
+def library_facts_section(
+    slug: str,
+    request: Request,
+    facts_page: int = 1,
+    files_page: int = 1,
+    q: str | None = None,
+    status: str | None = None,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The Facts section of one collection's detail page, on its own.
+
+    Split out of `library_detail` because deriving it was 4.9s of that
+    route's 6.2s render on a 292k-file / 805k-fact collection (production
+    measurement, 2026-09-08, caught mid-render in `pg_stat_activity`) — the
+    page now paints without it and this fills it in, the same lazy shape
+    `/library/{slug}/peek` uses for a folder's file rows.
+
+    Returns an EMPTY body — never a heading with nothing under it — when the
+    facts flag is off, the backend is DuckDB, the caller can read no facts
+    here, or the read fails. The client removes the placeholder in that
+    case, so the resulting DOM matches what the inline version rendered:
+    no section at all.
+
+    `files_page`/`q`/`status` are carried only so the Facts pager this
+    renders links back to the page as the reader left it; they select
+    nothing here.
+
+    Same 404-for-missing-and-for-forbidden contract as `library_detail`, so
+    this route cannot be used to probe which collections exist.
+
+    Plain `def` for the same reason as `library_detail` and
+    `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
+    in the thread pool rather than on the single event loop.
+    """
+    from app.auth.access import can_access_collection
+
+    col = file_corpora_repo().get_by_slug(slug)
+    if not col:
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    is_admin = is_user_admin(user["id"], conn)
+    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+        raise HTTPException(status_code=404, detail="collection_not_found")
+
+    facts_repo_ = _facts_repo_if_available()
+    if facts_repo_ is None:
+        return HTMLResponse("")
+
+    q_norm = (q or "").strip() or None
+    status_norm = (status or "").strip() or None
+    facts_page_clamped = max(1, facts_page)
+    try:
+        # Cached (see `_cached_collection_facts_summary`) so the Files
+        # section's own pager — which re-renders the page and re-requests
+        # this fragment without ever changing `facts_page` — reuses the same
+        # read instead of re-running it on every click.
+        summary = _cached_collection_facts_summary(
+            facts_repo_,
+            user,
+            col["id"],
+            limit=_FACTS_SECTION_PAGE_SIZE,
+            offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
+        )
+        if summary["total"] <= 0:
+            return HTMLResponse("")
+        # `?facts_page=999` used to render an empty list under "Page 999 of
+        # 3" with no way back — the total (always computed in full by
+        # `collection_facts_summary`, independent of the requested offset)
+        # is what lets us catch that and re-fetch the real last page.
+        last_page = max(1, -(-summary["total"] // _FACTS_SECTION_PAGE_SIZE))
+        if facts_page_clamped > last_page:
+            facts_page_clamped = last_page
+            summary = _cached_collection_facts_summary(
+                facts_repo_,
+                user,
+                col["id"],
+                limit=_FACTS_SECTION_PAGE_SIZE,
+                offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
+            )
+    except Exception as e:
+        # The section is a read-out on a page that already rendered; a graph
+        # that cannot answer costs the reader this block, never the page.
+        logger.warning("/library/%s/facts: facts summary failed: %s", slug, e)
+        return HTMLResponse("")
+
+    ctx = _build_context(
+        request,
+        user=user,
+        conn=conn,
+        is_admin=is_admin,
+        collection=col,
+        facts_summary={**summary, "page": facts_page_clamped, "page_size": _FACTS_SECTION_PAGE_SIZE},
+        pager_qs={
+            "q": q_norm,
+            "status": status_norm,
+            "files_page": max(1, files_page),
+            "facts_page": facts_page_clamped,
+        },
+    )
+    return templates.TemplateResponse(request, "library_facts_section.html", ctx)
 
 
 @router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
