@@ -1194,8 +1194,8 @@ def init(
                     # person trusts the folder. Pre-approves every `agnes` command in
                     # any permission mode; everything else keeps the person's own
                     # mode (auto-mode classifier on Pro/Max/Team, a prompt in Manual).
-                    # The former bare "Bash" entry bypassed the classifier for every
-                    # shell command in the workspace — narrowed after external review
+                    # The former bare "Bash" entry pre-approved every shell command in
+                    # the workspace regardless of the person's mode — narrowed after external review
                     # (see docs/superpowers/specs/2026-09-03-universal-setup-prompt-design.md §12).
                     {"model": "sonnet", "permissions": {"allow": ["Read", "Grep", "Glob", "Bash(agnes *)"]}},
                     indent=2,

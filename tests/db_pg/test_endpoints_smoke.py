@@ -3027,6 +3027,9 @@ KNOWN_UNTESTED = {
     # Setup-code mint for the universal setup prompt — covered behaviorally by
     # tests/test_setup_code.py (mint → exchange roundtrip, single-use, expiry).
     "POST /api/me/setup-code",
+    # Self-scoped onboarding read polled by /home — covered behaviorally by
+    # tests/test_api_me_onboarding_status.py (401, fresh user, flip, no audit row).
+    "GET /api/me/onboarding-status",
     "GET /cli/download",
     "GET /cli/install.sh",
     "GET /cli/latest",
