@@ -1457,6 +1457,8 @@ async def how_it_works_page(
         {"name": "skills", "description": "List marketplace skills you can access — includes full SKILL.md body."},
     ]
 
+    from app.web.agent_registry import connect_agents
+
     server_url = str(request.base_url).rstrip("/")
     ctx = _build_context(
         request,
@@ -1467,6 +1469,7 @@ async def how_it_works_page(
         passthrough_tools=passthrough_tools,
         skills=skills,
         server_url=server_url,
+        connect_agents=connect_agents(),
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -1531,11 +1534,14 @@ async def mcp_connect_page(
 
         return RedirectResponse("/", status_code=302)
 
+    from app.web.agent_registry import token_snippet_agents
+
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_user_admin(user["id"], conn),
+        token_snippet_agents=token_snippet_agents(),
     )
     return templates.TemplateResponse(request, "mcp_connect.html", ctx)
 

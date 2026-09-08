@@ -10,6 +10,10 @@ registry of agent choices; the actual paste-in prompt content is rendered
 by ``GET /llms.txt`` (``app/api/llms_txt.py``) and minted by
 ``POST /api/me/setup-code`` (``app/api/me.py``) — nothing here talks to
 either.
+
+It also drives the connector tab strip on /how-it-works#connect
+(``connect_agents()``) and the snippet tabs on /mcp-connect
+(``token_snippet_agents()``); see tests/test_agent_registry_single_source.py.
 """
 
 from __future__ import annotations
@@ -23,11 +27,21 @@ from typing import Literal
 # icon file actually ships, never to serve it (that's `static_url()`).
 _STATIC_TOOLS_DIR = Path(__file__).resolve().parent / "static" / "img" / "tools"
 
+_TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
 
 def _icon_if_exists(filename: str) -> str | None:
     """Return the `static_url()`-relative icon path, or None if the file
     isn't bundled. Keeps the registry honest — a tile never links a 404."""
     return f"img/tools/{filename}" if (_STATIC_TOOLS_DIR / filename).is_file() else None
+
+
+def _guide_if_exists(agent_id: str) -> str | None:
+    """Template partial holding the tool's MCP-connector steps — rendered as
+    that tool's tab on /how-it-works#connect. None when the tool has no guide
+    yet, so the tab strip never links an empty panel."""
+    rel = f"_connect/{agent_id}.html"
+    return rel if (_TEMPLATES_DIR / rel).is_file() else None
 
 
 @dataclass(frozen=True)
@@ -37,6 +51,10 @@ class Agent:
     capability: Literal["commands", "connector"]
     hint: str
     icon: str | None
+    # /how-it-works#connect: partial with this tool's connector steps, or None.
+    connect_guide: str | None = None
+    # /mcp-connect: the page can write a token-bearing config snippet for it.
+    token_snippet: bool = False
 
 
 # Order is the display order in the /home agent-tile grid. `commands`
@@ -49,6 +67,8 @@ AGENTS: tuple[Agent, ...] = (
         "commands",
         "Restart Claude Code after the install so hooks and plugins load.",
         _icon_if_exists("claude-code.ico"),
+        connect_guide=_guide_if_exists("claude-code"),
+        token_snippet=True,
     ),
     Agent(
         "codex",
@@ -63,6 +83,8 @@ AGENTS: tuple[Agent, ...] = (
         "commands",
         "Use Cursor's agent chat; it can run the install commands.",
         _icon_if_exists("cursor.ico"),
+        connect_guide=_guide_if_exists("cursor"),
+        token_snippet=True,
     ),
     Agent(
         "gemini-cli",
@@ -84,6 +106,8 @@ AGENTS: tuple[Agent, ...] = (
         "commands",
         "Use Copilot agent mode so it can run commands.",
         _icon_if_exists("vscode.ico"),
+        connect_guide=_guide_if_exists("vscode-copilot"),
+        token_snippet=True,
     ),
     Agent(
         "claude-desktop",
@@ -91,6 +115,7 @@ AGENTS: tuple[Agent, ...] = (
         "connector",
         "Claude Desktop can't run a terminal — connect it with the connector URL instead.",
         _icon_if_exists("claude-desktop.ico"),
+        connect_guide=_guide_if_exists("claude-desktop"),
     ),
     Agent(
         "claude-ai",
@@ -98,6 +123,7 @@ AGENTS: tuple[Agent, ...] = (
         "connector",
         "Claude.ai can't run a terminal — connect it with the connector URL instead.",
         None,
+        connect_guide=_guide_if_exists("claude-ai"),
     ),
     Agent(
         "chatgpt",
@@ -105,6 +131,7 @@ AGENTS: tuple[Agent, ...] = (
         "connector",
         "ChatGPT can't run a terminal — connect it with the connector URL instead.",
         _icon_if_exists("chatgpt.ico"),
+        connect_guide=_guide_if_exists("chatgpt"),
     ),
     Agent(
         "other",
@@ -121,6 +148,17 @@ AGENTS_BY_ID: dict[str, Agent] = {agent.id: agent for agent in AGENTS}
 def get_agent(agent_id: str) -> Agent | None:
     """Look up a registered agent by id, or None if unknown."""
     return AGENTS_BY_ID.get(agent_id)
+
+
+def connect_agents() -> list[Agent]:
+    """Agents with a connector guide — the tab strip on /how-it-works#connect,
+    in registry (display) order."""
+    return [agent for agent in AGENTS if agent.connect_guide]
+
+
+def token_snippet_agents() -> list[Agent]:
+    """Agents /mcp-connect can write a token-bearing config snippet for."""
+    return [agent for agent in AGENTS if agent.token_snippet]
 
 
 def build_example_prompts(conn, user: dict, brand: str) -> list[str]:
