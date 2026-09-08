@@ -396,6 +396,25 @@ def test_run_init_passes_every_init_parameter(monkeypatch):
     assert set(captured) == expected
 
 
+def test_run_init_passes_the_bootstrap_token_file_only_when_it_exists(monkeypatch, tmp_path):
+    """After a setup-code (or saved-credential) sign-in the legacy bootstrap
+    file ~/.agnes/token does not exist; handing its path to `agnes init`
+    anyway made init print "--token-file … does not exist … re-run the 'Get
+    your token' step on /home" — advice from the guide this flow replaced."""
+    captured: dict = {}
+    monkeypatch.setattr("cli.commands.init.init", lambda **kw: captured.update(kw))
+
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "absent")
+    onb._run_init(workspace=tmp_path, server_url="https://agnes.example.com")
+    assert captured["token_file"] is None
+
+    present = tmp_path / "token"
+    present.write_text("pat\n", encoding="utf-8")
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: present)
+    onb._run_init(workspace=tmp_path, server_url="https://agnes.example.com")
+    assert captured["token_file"] == str(present)
+
+
 # --------------------------------------------------------------------------- #
 # Server URL resolution — no silent default
 # --------------------------------------------------------------------------- #
@@ -1119,9 +1138,7 @@ def test_clean_run_marks_caller_onboarded(tmp_path, monkeypatch, stubbed):
 
 
 def test_degraded_run_does_not_mark_onboarded(tmp_path, monkeypatch, stubbed):
-    monkeypatch.setattr(
-        onb, "_step_diagnose", lambda **kw: {"step": "diagnose", "status": "failed", "detail": "stub"}
-    )
+    monkeypatch.setattr(onb, "_step_diagnose", lambda **kw: {"step": "diagnose", "status": "failed", "detail": "stub"})
     flips: list[bool] = []
     monkeypatch.setattr(onb, "_mark_onboarded", lambda **kw: flips.append(True))
     ws = tmp_path / "ws"
@@ -1170,13 +1187,21 @@ def test_consumed_setup_code_falls_back_to_saved_credential(monkeypatch):
     from cli.commands.auth import ExchangeCodeError
 
     monkeypatch.setattr(onb, "_saved_credential_email_for", lambda server_url: "alice@example.com")
-    with patch("cli.commands.auth.exchange_cli_auth_code", side_effect=ExchangeCodeError("code invalid or expired", status_code=400)):
-        src = onb._resolve_onboard_credential(setup_code="used-code", server_url="https://agnes.example.com", quiet=True)
+    with patch(
+        "cli.commands.auth.exchange_cli_auth_code",
+        side_effect=ExchangeCodeError("code invalid or expired", status_code=400),
+    ):
+        src = onb._resolve_onboard_credential(
+            setup_code="used-code", server_url="https://agnes.example.com", quiet=True
+        )
     assert src == onb.AUTH_SAVED
 
     # Without a stored credential FOR THIS SERVER the rejection stays fatal, with the hint.
     monkeypatch.setattr(onb, "_saved_credential_email_for", lambda server_url: None)
-    with patch("cli.commands.auth.exchange_cli_auth_code", side_effect=ExchangeCodeError("code invalid or expired", status_code=400)):
+    with patch(
+        "cli.commands.auth.exchange_cli_auth_code",
+        side_effect=ExchangeCodeError("code invalid or expired", status_code=400),
+    ):
         try:
             onb._resolve_onboard_credential(setup_code="used-code", server_url="https://agnes.example.com", quiet=True)
         except typer.Exit as exc:
@@ -1194,7 +1219,10 @@ def test_connection_failure_during_exchange_stays_fatal_even_with_saved_token(mo
     from cli.commands.auth import ExchangeCodeError
 
     monkeypatch.setattr(onb, "get_token", lambda: "tok")
-    with patch("cli.commands.auth.exchange_cli_auth_code", side_effect=ExchangeCodeError("connection refused", status_code=None)):
+    with patch(
+        "cli.commands.auth.exchange_cli_auth_code",
+        side_effect=ExchangeCodeError("connection refused", status_code=None),
+    ):
         try:
             onb._resolve_onboard_credential(setup_code="c", server_url="https://agnes.example.com", quiet=True)
         except typer.Exit as exc:
@@ -1219,7 +1247,7 @@ def test_saved_credential_email_for_requires_matching_server(tmp_path, monkeypat
     monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://other.example.com"})
     assert onb._saved_credential_email_for("https://agnes.example.com") is None
 
-    monkeypatch.setattr("cli.config.load_config", lambda: {})  # no server recorded yet -> usable
+    monkeypatch.setattr("cli.config.load_config", dict)  # no server recorded yet -> usable
     assert onb._saved_credential_email_for("https://agnes.example.com") == "alice@example.com"
 
     monkeypatch.setattr(onb, "get_token", lambda: None)

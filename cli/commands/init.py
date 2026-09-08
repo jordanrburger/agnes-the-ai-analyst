@@ -127,7 +127,7 @@ def _unsafe_workspace_reason(workspace: Path) -> str | None:
     ``None`` when it is fine.
 
     Exact matches only — a subdirectory of $HOME (the documented default
-    ``~/Desktop/<brand>``) is a normal workspace. Comparison happens on
+    ``~/<brand>``) is a normal workspace. Comparison happens on
     resolved paths so macOS' ``/tmp`` → ``/private/tmp`` symlink (and any
     similar alias) cannot dodge the list.
     """
@@ -524,7 +524,7 @@ def init(
                             f"{workspace} is {unsafe_reason} — initializing here "
                             "would scatter .claude/, .agnes/ and workspace files "
                             "across it. Create a dedicated workspace folder "
-                            "(e.g. ~/Desktop/Agnes), cd into it, and re-run "
+                            "(e.g. ~/Agnes), cd into it, and re-run "
                             "`agnes init` from there."
                         ),
                     }

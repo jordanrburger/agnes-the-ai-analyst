@@ -421,7 +421,11 @@ def _run_init(*, workspace: Path, server_url: str) -> None:
         server_url=server_url,
         token=None,
         # Path only — the token never reaches argv or this process's memory.
-        token_file=str(_bootstrap_token_path()),
+        # Handed over only when the legacy bootstrap file is actually there:
+        # after a setup-code or saved-credential sign-in it is not, and naming
+        # a missing file made `init` print the old guide's "Get your token"
+        # recovery advice into a flow that has no such step.
+        token_file=(str(_bootstrap_token_path()) if _bootstrap_token_path().is_file() else None),
         bundle=None,
         # Always None here: `_resolve_onboard_credential` already exchanged
         # (and consumed — codes are single-use) any `--setup-code` before
@@ -642,6 +646,7 @@ def _step_diagnose(*, workspace: Path, quiet: bool) -> dict:
 # Step 6 — connectors (informational; never fatal)
 # --------------------------------------------------------------------------- #
 
+
 def _mark_onboarded(*, quiet: bool) -> None:
     """Flip the caller's ``users.onboarded`` after a clean onboard.
 
@@ -661,6 +666,7 @@ def _mark_onboarded(*, quiet: bool) -> None:
         return
     if resp.status_code != 200 and not quiet:
         typer.echo(f"note: server did not accept the onboarded flag (HTTP {resp.status_code})", err=True)
+
 
 def _fetch_connectors() -> list[dict] | None:
     """This instance's connector manifest, or ``None`` when it can't be read.
@@ -688,8 +694,7 @@ _NEXT_BLOCK = (
 
 
 _FIRST_QUESTION = (
-    "What data can I access through Agnes? Give me a brief overview and suggest "
-    "three useful questions you can answer."
+    "What data can I access through Agnes? Give me a brief overview and suggest three useful questions you can answer."
 )
 
 
