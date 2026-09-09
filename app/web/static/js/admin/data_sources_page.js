@@ -4436,6 +4436,7 @@ async function _registerDbxRows() {
         if (existingRegistry === null) {
           existingRegistry = await fetch("/api/admin/registry", { credentials: "include" })
             .then((rr) => (rr.ok ? rr.json() : []))
+            .then((body) => (Array.isArray(body) ? body : Array.isArray(body && body.tables) ? body.tables : []))
             .catch(() => []);
         }
         const existing = (existingRegistry || []).find((t) => t.id === name);

@@ -1573,7 +1573,7 @@ const POST_STATUS = {json.dumps(post_status or {})};
 const fetchCalls = [];
 global.fetch = async (url, opts) => {{
   fetchCalls.push({{ url, opts }});
-  if (url === "/api/admin/registry") return {{ ok: true, json: async () => REGISTRY }};
+  if (url === "/api/admin/registry") return {{ ok: true, json: async () => ({{ tables: REGISTRY, count: REGISTRY.length }}) }};
   if (url === API_REGISTER_TABLE) {{
     const body = JSON.parse(opts.body);
     const status = Object.prototype.hasOwnProperty.call(POST_STATUS, body.name) ? POST_STATUS[body.name] : 201;
