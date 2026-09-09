@@ -179,6 +179,18 @@ def purge_blocked_bundles(
                     try:
                         ents_repo.delete(entity_id)
                     except Exception as e:
+                        # The directory is already gone, but the entity row
+                        # is not — reporting bytes_reclaimed=True here would
+                        # stamp bundle_purged_at on this submission, and a
+                        # stamped submission is skipped by every later sweep
+                        # (find_purge_candidates filters on bundle_purged_at
+                        # IS NULL), so the dangling bundle-less entity row
+                        # would never get another delete attempt. Falling
+                        # back to "not reclaimed" costs nothing extra:
+                        # _rmtree is idempotent against an already-removed
+                        # directory, so the next sweep's retry only has the
+                        # entity delete left to redo.
+                        bytes_reclaimed = False
                         logger.warning(
                             "purge: failed to delete entity %s for sub=%s: %s",
                             entity_id,

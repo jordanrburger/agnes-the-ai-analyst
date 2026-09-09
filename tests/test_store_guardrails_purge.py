@@ -602,6 +602,57 @@ class TestPurgeRetainsUnreclaimedBytes:
         )
         assert (store_root / eid).exists()
 
+    def test_entity_delete_failure_after_directory_removed_is_retained_not_purged(
+        self, conn, tmp_path
+    ):
+        """The directory can be gone while the entity row delete itself
+        fails (a lock, a constraint, a transient backend error). Reporting
+        that as a successful purge would stamp bundle_purged_at, which
+        ``find_purge_candidates`` filters out — so the bundle-less entity
+        row would never get another delete attempt from any later sweep.
+        """
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        store_root = tmp_path / "store"
+        sub_id, eid = _seed_with_bundle(
+            conn, store_root, "spammer3", "broken-entity-delete",
+            status="blocked_llm", days_old=45,
+        )
+
+        ents_repo = StoreEntitiesRepository(conn)
+        real_delete = ents_repo.delete
+
+        def _boom(entity_id):
+            raise RuntimeError("simulated delete failure")
+
+        ents_repo.delete = _boom  # type: ignore[method-assign]
+
+        result = purge_blocked_bundles(
+            ttl_days=30,
+            store_dir_resolver=lambda: store_root,
+            ents_repo=ents_repo,
+        )
+
+        assert result["purged"] == 0
+        assert sub_id in result["retained_ids"]
+
+        row = StoreSubmissionsRepository(conn).get(sub_id)
+        assert row["bundle_purged_at"] is None, (
+            "a failed entity delete must not be stamped purged"
+        )
+        assert row["entity_id"] == eid, "entity_id must not be nulled when the row survives"
+
+        ents_repo.delete = real_delete  # type: ignore[method-assign]
+        assert ents_repo.get(eid) is not None, (
+            "the entity row must still exist — the delete never actually happened"
+        )
+        # The directory itself IS gone — _rmtree already succeeded before
+        # the entity delete raised, and a retried _rmtree against an
+        # already-removed path is a harmless no-op on the next sweep.
+        assert not (store_root / eid / "plugin").exists()
+
 
 class TestRetentionDocMatchesCode:
     """`docs/STORE_GUARDRAILS.md`'s "Retention model" section must state the
