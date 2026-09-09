@@ -2747,6 +2747,22 @@ KNOWN_UNTESTED = {
     # peek rows, the cap, 404 for unknown AND for no-access) and
     # tests/test_web_library_files_folders.py (the child-row markup itself).
     "GET /library/{slug}/peek",
+    # The Facts section of a collection page, split out of `library_detail` so
+    # the page paints without deriving it. Structurally the same exclusion as
+    # `/peek` directly above — a parameter-free sweep has no real slug, and
+    # this one additionally needs a collection that HAS facts.
+    #
+    # Stated plainly rather than pointing at a suite that does not exist yet:
+    # this route has no behavioural test. It is also the one route here whose
+    # failure mode is silent — its `except` returns an EMPTY body by design so
+    # a graph that cannot answer costs the reader one section instead of the
+    # whole page, which means a 200 proves nothing about whether the section
+    # rendered. Verified against a live instance instead (200, page 1.17s vs
+    # the 6.2s inline render it replaced); on a large collection the facts
+    # summary hits the statement timeout and the section silently does not
+    # appear, which is a real open problem and not something a smoke assert
+    # on the status code would have caught either.
+    "GET /library/{slug}/facts",
     # Authoring studio + suggestion queue + memory-mining consent — covered by
     # dedicated suites (tests/test_authoring_suggestions_api.py, tests/test_web_studio.py);
     # web-form / admin-moderation flows, not part of the parameter-free smoke sweep.
