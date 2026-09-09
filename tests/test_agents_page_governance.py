@@ -98,9 +98,11 @@ def _auth(token: str) -> dict:
 
 
 def _enable_chat(client) -> None:
+    """Enabled AND running — the runtime gates on `chat_manager`, not the flag."""
     from app.chat.config import ChatConfig
 
     client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
+    client.app.state.chat_manager = object()
 
 
 def test_a_person_without_the_chat_grant_is_told_before_building(seeded_app_fresh):
@@ -147,5 +149,20 @@ def test_when_chat_is_off_for_the_instance_the_notice_says_that_instead(seeded_a
     client.app.state.chat_config = ChatConfig(enabled=False)
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
     assert resp.status_code == 200
-    assert "Chat is switched off on this instance" in resp.text
+    assert "Chat is not running on this instance" in resp.text
+    assert "cannot chat with them yet" not in resp.text
+
+
+def test_enabled_but_not_started_chat_reads_as_not_running_not_as_a_grant_problem(seeded_app_fresh):
+    """Startup can leave the flag on and the manager absent; every chat call
+    then 503s. Telling a granted person to ask for a grant would send them to
+    the wrong door."""
+    from app.chat.config import ChatConfig
+
+    client = seeded_app_fresh["client"]
+    client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
+    client.app.state.chat_manager = None
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
+    assert resp.status_code == 200
+    assert "Chat is not running on this instance" in resp.text
     assert "cannot chat with them yet" not in resp.text

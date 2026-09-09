@@ -149,8 +149,8 @@
                  'Web chat is switched on per group by an admin, and none of your groups has it — the Chat button on each card will answer “no access” until one does. Ask an admin to add you to a group that has chat.',
                  label='Chat access') }}
   {% else %}
-  {{ page_notice('Chat is switched off on this instance',
-                 'Agents can be built and shared, but nobody can talk to one here until an admin turns web chat on.',
+  {{ page_notice('Chat is not running on this instance',
+                 'Agents can be built and shared, but nobody can talk to one here until an admin turns web chat on and it starts cleanly.',
                  label='Chat access') }}
   {% endif %}
 {% endif %}

@@ -4572,8 +4572,12 @@ async def agents_page(
     # `chat_access_denied` with (`app/api/agent_runtime.py`) — `can_access`,
     # not the rail's stricter `has_explicit_grant` — so the page warns exactly
     # the people the runtime would refuse, and no one else.
+    # "Enabled" is not "running": startup can leave `chat_config.enabled` true
+    # while `chat_manager` is None after a provider/secret/runtime failure, and
+    # every chat call then answers 503 `chat_disabled` (`app/api/chat.py::
+    # _get_manager`). The notice reads the same fact the runtime does.
     chat_cfg = getattr(request.app.state, "chat_config", None)
-    chat_enabled = bool(chat_cfg and chat_cfg.enabled)
+    chat_enabled = bool(chat_cfg and chat_cfg.enabled) and getattr(request.app.state, "chat_manager", None) is not None
     can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
 
     ctx = _build_context(
