@@ -466,6 +466,124 @@ class TestPurgeSparesLiveItems:
         assert _entity_review_blocked(eid), "TTL expiry lifted a quarantine"
 
 
+class TestPurgeRetainsUnreclaimedBytes:
+    """A candidate whose bytes did NOT actually leave disk this run must
+    not be stamped ``bundle_purged_at`` — that would report reclaimed bytes
+    that are still there, and a submission stamped purged is skipped by
+    every later sweep, so the retained bytes would outlive the TTL forever
+    with no further attempt to reclaim them.
+    """
+
+    def test_missing_version_history_entry_is_retained_not_purged(self, conn, tmp_path):
+        """A pre-v37 row has no version_history entry to aim the rmtree at.
+
+        Guessing a directory is what TCRD-276 explicitly refused to do
+        (see the code comment), so nothing is removed — but the submission
+        must stay un-stamped and in ``retained_ids`` rather than being
+        reported as purged.
+        """
+        import json
+        import uuid
+
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories.user_store_installs import UserStoreInstallsRepository
+        from src.repositories.users import UserRepository
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        store_root = tmp_path / "store"
+        users = UserRepository(conn)
+        users.create(id="author", email="author@x.com", name="author")
+        eid = uuid.uuid4().hex
+
+        (store_root / eid / "plugin").mkdir(parents=True)
+        (store_root / eid / "plugin" / "SKILL.md").write_text("live v2", encoding="utf-8")
+        (store_root / eid / "versions" / "v3" / "plugin").mkdir(parents=True)
+        (store_root / eid / "versions" / "v3" / "plugin" / "SKILL.md").write_text(
+            "rejected v3", encoding="utf-8"
+        )
+
+        StoreEntitiesRepository(conn).create(
+            id=eid, owner_user_id="author", owner_username="author", type="skill",
+            name="legacy-item", description="x", category=None,
+            version="2.0.0", file_size=10, visibility_status="approved",
+        )
+        subs = StoreSubmissionsRepository(conn)
+        v1 = subs.create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name="legacy-item", version="1.0.0", status="approved", entity_id=eid,
+        )
+        v3 = subs.create(
+            submitter_id="author", submitter_email="author@x.com", type="skill",
+            name="legacy-item", version="3.0.0", status="blocked_llm", entity_id=eid,
+            file_size=42, bundle_sha256="deadbeef" * 8,
+        )
+        # v3 never got a version_history entry — the pre-v37 shape this
+        # branch has to handle. version_no stays at the v1-only history.
+        conn.execute(
+            "UPDATE store_entities SET version_no = 2, version_history = ? WHERE id = ?",
+            [json.dumps([{"n": 1, "submission_id": v1}]), eid],
+        )
+        conn.execute(
+            "UPDATE store_submissions SET created_at = ? WHERE id = ?",
+            [datetime.now(timezone.utc) - timedelta(days=90), v3],
+        )
+        installs = UserStoreInstallsRepository(conn)
+        installs.install("holder0", eid)
+
+        result = purge_blocked_bundles(
+            ttl_days=30,
+            store_dir_resolver=lambda: store_root,
+        )
+
+        assert result["purged"] == 0
+        assert v3 in result["retained_ids"]
+        assert result["items_spared"] == 1
+
+        row = subs.get(v3)
+        assert row["bundle_purged_at"] is None, "retained bytes must not be stamped purged"
+        assert row["entity_id"] == eid
+        # Nothing was removed — the alternative was guessing a directory.
+        assert (store_root / eid / "versions" / "v3" / "plugin" / "SKILL.md").exists()
+        assert StoreEntitiesRepository(conn).get(eid) is not None
+
+    def test_rmtree_failure_is_retained_not_purged(self, conn, tmp_path, monkeypatch):
+        """A filesystem error removing the bundle must not be reported as a
+        successful purge — the next sweep needs another chance at it.
+        """
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.store_guardrails import purge as purge_module
+
+        store_root = tmp_path / "store"
+        sub_id, eid = _seed_with_bundle(
+            conn, store_root, "spammer2", "broken-rmtree",
+            status="blocked_llm", days_old=45,
+        )
+
+        def _boom(path, *args, **kwargs):
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(purge_module.shutil, "rmtree", _boom)
+
+        result = purge_module.purge_blocked_bundles(
+            ttl_days=30,
+            store_dir_resolver=lambda: store_root,
+        )
+
+        assert result["purged"] == 0
+        assert sub_id in result["retained_ids"]
+
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        row = StoreSubmissionsRepository(conn).get(sub_id)
+        assert row["bundle_purged_at"] is None, "a failed rmtree must not be stamped purged"
+        assert row["entity_id"] == eid, "entity_id must not be nulled when nothing was removed"
+        assert StoreEntitiesRepository(conn).get(eid) is not None, (
+            "the entity row must survive a failed directory removal"
+        )
+        assert (store_root / eid).exists()
+
+
 class TestRetentionDocMatchesCode:
     """`docs/STORE_GUARDRAILS.md`'s "Retention model" section must state the
     exact same status set as `TERMINAL_BLOCKED_STATUSES`.

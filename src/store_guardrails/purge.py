@@ -106,9 +106,13 @@ def purge_blocked_bundles(
             defaults to ``user_store_installs_repo()``. Needed to tell an
             upload nobody has from one people are depending on.
 
-    Returns dict with ``purged`` (int), ``ids`` (list[str]) and
-    ``items_spared`` (int — candidates whose item was left standing) so the
-    admin endpoint can emit a sensible audit row.
+    Returns dict with ``purged`` (int), ``ids`` (list[str]),
+    ``items_spared`` (int — candidates whose item was left standing) and
+    ``retained_ids`` (list[str] — candidates whose bytes were NOT actually
+    reclaimed this run, either because no version-history entry pointed at
+    them or because the filesystem removal itself failed, so they stay
+    un-stamped and eligible for the next sweep) so the admin endpoint can
+    emit a sensible audit row.
     """
     if ttl_days <= 0:
         return {"purged": 0, "ids": [], "skipped": True}
@@ -140,14 +144,19 @@ def purge_blocked_bundles(
     )
 
     if not candidates:
-        return {"purged": 0, "ids": []}
+        return {"purged": 0, "ids": [], "retained_ids": []}
 
     store_root: Path = store_dir_resolver()
 
     purged_ids: List[str] = []
+    retained_ids: List[str] = []
     spared_items = 0
     for sub_id, entity_id in candidates:
         item_survived = False
+        # Whether bytes were actually reclaimed for THIS candidate this run.
+        # No entity_id means there is nothing on disk tied to an entity to
+        # reclaim in the first place, so there is nothing to fail at.
+        bytes_reclaimed = True
         if entity_id:
             # TCRD-276. This sweep used to rmtree the entity directory and
             # drop the entity row for EVERY candidate, so a rejected v3 on a
@@ -162,15 +171,29 @@ def purge_blocked_bundles(
                 ents_repo=ents_repo,
                 installs_repo=installs_repo,
             ):
-                _rmtree(store_root / entity_id, sub_id)
-                try:
-                    ents_repo.delete(entity_id)
-                except Exception as e:
+                bytes_reclaimed = _rmtree(store_root / entity_id, sub_id)
+                if bytes_reclaimed:
+                    try:
+                        ents_repo.delete(entity_id)
+                    except Exception as e:
+                        logger.warning(
+                            "purge: failed to delete entity %s for sub=%s: %s",
+                            entity_id,
+                            sub_id,
+                            e,
+                        )
+                else:
+                    # Directory removal failed (permissions, a held handle,
+                    # …). Stamping bundle_purged_at here would report bytes
+                    # as reclaimed when they are still on disk, and nulling
+                    # entity_id would make the leftover directory
+                    # unreachable from any admin surface. Leave the entity
+                    # row and the bytes both alone so the next sweep retries
+                    # cleanly.
                     logger.warning(
-                        "purge: failed to delete entity %s for sub=%s: %s",
-                        entity_id,
+                        "purge: sub=%s entity=%s bundle not fully removed; retaining for next sweep",
                         sub_id,
-                        e,
+                        entity_id,
                     )
             else:
                 # Live or multi-version item: reclaim only the staged bytes
@@ -179,14 +202,23 @@ def purge_blocked_bundles(
                 entity = ents_repo.get(entity_id) or {}
                 version_no = version_no_for_submission(entity, sub_id)
                 if version_no is not None:
-                    _rmtree(
+                    bytes_reclaimed = _rmtree(
                         store_root / entity_id / "versions" / f"v{int(version_no)}",
                         sub_id,
                     )
+                    if not bytes_reclaimed:
+                        logger.warning(
+                            "purge: sub=%s entity=%s version bytes not fully removed; retaining for next sweep",
+                            sub_id,
+                            entity_id,
+                        )
                 else:
                     # No version entry to aim at (pre-v37 row). Reclaiming
                     # nothing is the safe miss: the alternative is guessing at
-                    # a directory, and guessing here is what this fix is about.
+                    # a directory, and guessing here is what this fix is
+                    # about. Nothing was removed, so this candidate is
+                    # retained rather than reported as purged.
+                    bytes_reclaimed = False
                     logger.info(
                         "purge: sub=%s has no version entry on entity %s; leaving bytes in place rather than guessing",
                         sub_id,
@@ -194,30 +226,39 @@ def purge_blocked_bundles(
                     )
                 spared_items += 1
                 item_survived = True
-        # mark_bundle_purged nulls entity_id so the admin UI shows the bundle
-        # is gone without orphaning a foreign-key-shaped reference to a
-        # deleted entity. When the item SURVIVED there is no such reference to
-        # avoid, and dropping the pointer would lose the version switcher, the
-        # entity audit timeline, and — on a hidden item — the rejected row
-        # that keeps it quarantined.
-        subs_repo.mark_bundle_purged(sub_id, keep_entity_link=item_survived)
-        purged_ids.append(sub_id)
+        if bytes_reclaimed:
+            # mark_bundle_purged nulls entity_id so the admin UI shows the
+            # bundle is gone without orphaning a foreign-key-shaped
+            # reference to a deleted entity. When the item SURVIVED there is
+            # no such reference to avoid, and dropping the pointer would
+            # lose the version switcher, the entity audit timeline, and —
+            # on a hidden item — the rejected row that keeps it quarantined.
+            subs_repo.mark_bundle_purged(sub_id, keep_entity_link=item_survived)
+            purged_ids.append(sub_id)
+        else:
+            retained_ids.append(sub_id)
 
     return {
         "purged": len(purged_ids),
         "ids": purged_ids,
         "items_spared": spared_items,
+        "retained_ids": retained_ids,
     }
 
 
-def _rmtree(path: Path, sub_id: str) -> None:
-    """Best-effort recursive delete; a failure is logged, never raised.
+def _rmtree(path: Path, sub_id: str) -> bool:
+    """Best-effort recursive delete. Returns True iff ``path`` is gone
+    afterward — either it never existed, or the removal succeeded.
 
-    One sweep must not abort on one unreadable directory, or a single bad
-    path leaves every later candidate un-reclaimed.
+    The caller uses the return value to tell reclaimed bytes from a failed
+    attempt, so it never stamps ``bundle_purged_at`` on bytes that are
+    still on disk. A caught exception is logged, never raised: one bad
+    path must not abort the whole sweep and leave every later candidate
+    un-reclaimed.
     """
     try:
         if path.exists():
-            shutil.rmtree(path, ignore_errors=True)
+            shutil.rmtree(path)
     except OSError as e:
         logger.warning("purge: failed to rmtree %s for sub=%s: %s", path, sub_id, e)
+    return not path.exists()
