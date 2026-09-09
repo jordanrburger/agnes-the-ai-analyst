@@ -222,3 +222,68 @@ def test_update_cannot_flip_databricks_row_out_of_materialized(seeded_app):
     )
     assert r.status_code == 422, r.text
     assert "materialized" in r.text
+
+
+def test_register_rejects_connection_id_of_a_different_source_type(seeded_app):
+    """Devin round-2 finding: a `connection_id` that exists but belongs to a
+    keboola connection must not silently resolve through
+    `_databricks_default_catalog` (which would read an unrelated
+    connection's `config.catalog`) — the FK check has to also check
+    `source_type` coherence, not just existence."""
+    import uuid
+
+    from src.repositories import source_connections_repo
+
+    conn_id = f"kbc-conn-{uuid.uuid4().hex[:8]}"
+    source_connections_repo().create(
+        id=conn_id,
+        name="A Keboola connection",
+        source_type="keboola",
+        config={"stack_url": "https://connection.keboola.com"},
+        token_env="KEBOOLA_STORAGE_TOKEN",
+    )
+    try:
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        r = c.post(
+            "/api/admin/register-table",
+            json=_payload(name="dbx_wrong_conn_type", connection_id=conn_id),
+            headers=_auth(token),
+        )
+        assert r.status_code == 400, r.text
+        assert conn_id in r.text
+        assert "keboola" in r.text
+    finally:
+        source_connections_repo().delete(conn_id)
+
+
+def test_update_rejects_connection_id_of_a_different_source_type(seeded_app):
+    """Same coherence check on the PUT re-pin path."""
+    import uuid
+
+    from src.repositories import source_connections_repo
+
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    r = c.post("/api/admin/register-table", json=_payload(name="dbx_repin"), headers=_auth(token))
+    assert r.status_code in (200, 201), r.text
+
+    conn_id = f"kbc-conn-{uuid.uuid4().hex[:8]}"
+    source_connections_repo().create(
+        id=conn_id,
+        name="A Keboola connection",
+        source_type="keboola",
+        config={"stack_url": "https://connection.keboola.com"},
+        token_env="KEBOOLA_STORAGE_TOKEN",
+    )
+    try:
+        r = c.put(
+            "/api/admin/registry/dbx_repin",
+            json={"connection_id": conn_id},
+            headers=_auth(token),
+        )
+        assert r.status_code == 400, r.text
+        assert conn_id in r.text
+        assert "keboola" in r.text
+    finally:
+        source_connections_repo().delete(conn_id)

@@ -5219,6 +5219,34 @@ def _validate_source_type_configured(source_type: Optional[str]) -> None:
     )
 
 
+def _validate_connection_id_coherence(connection_id: Optional[str], source_type: Optional[str]) -> None:
+    """v79 FK check, extended: the pinned connection must both exist AND
+    belong to the same ``source_type`` as this row.
+
+    Pre-fix, only existence was checked — a keboola ``connection_id`` on a
+    databricks payload passed straight through, and connection-scoped
+    readers downstream (e.g. ``_databricks_default_catalog``, which reads
+    the pinned row's own ``config.catalog``) silently resolved against an
+    unrelated connection's config instead of failing loudly.
+    """
+    if connection_id is None:
+        return
+    from src.repositories import source_connections_repo
+
+    conn = source_connections_repo().get(connection_id)
+    if conn is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"connection_id '{connection_id}' not found in source_connections",
+        )
+    conn_source_type = conn.get("source_type")
+    if conn_source_type != source_type:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"connection_id '{connection_id}' is a {conn_source_type!r} connection, not {source_type!r}"),
+        )
+
+
 class UpdateTableRequest(BaseModel):
     name: Optional[str] = None
     sync_strategy: Optional[str] = Field(
@@ -5993,15 +6021,8 @@ def register_table(
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
 
-    # v79 — validate connection_id FK before persisting.
-    if request.connection_id is not None:
-        from src.repositories import source_connections_repo
-
-        if source_connections_repo().get(request.connection_id) is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"connection_id '{request.connection_id}' not found in source_connections",
-            )
+    # v79 — validate connection_id FK (+ source_type coherence) before persisting.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
 
     # §3.2 (table access policies design doc) — the physical-source twin.
     # Must run against the fully-normalized request (after the BQ coercion
@@ -7386,20 +7407,24 @@ async def update_table(
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
 
-        # v79 — validate connection_id FK before persisting, mirroring
-        # register_table. Checked directly against the request field (not
-        # `updates`) so an explicit `connection_id: null` (meaning "use the
-        # default connection") is treated the same as omission -- both skip
-        # the FK lookup, and an omitted field never clobbers the stored value
-        # once `updates`/`merged` below apply exclude_unset=True.
-        if request.connection_id is not None:
-            from src.repositories import source_connections_repo
-
-            if source_connections_repo().get(request.connection_id) is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"connection_id '{request.connection_id}' not found in source_connections",
-                )
+        # v79 — validate connection_id FK (+ source_type coherence) before
+        # persisting, mirroring register_table. Checked directly against the
+        # request field (not `updates`) so an explicit `connection_id: null`
+        # (meaning "use the default connection") is treated the same as
+        # omission -- both skip the FK lookup, and an omitted field never
+        # clobbers the stored value once `updates`/`merged` below apply
+        # exclude_unset=True. `source_type` is the request's own value when
+        # this PUT also re-pins the row to a different source_type, else the
+        # existing row's — a re-pin that flips both fields at once must be
+        # judged against the NEW type, not the one it's leaving. Runs before
+        # the per-source-type payload validators below (e.g.
+        # `_validate_databricks_register_payload`) for the same reason as
+        # register_table: a bad connection_id must surface as this 400, not
+        # get masked by that validator's own error.
+        _validate_connection_id_coherence(
+            request.connection_id,
+            request.source_type if request.source_type is not None else existing.get("source_type"),
+        )
 
         # `exclude_unset=True` honors the PUT-shape distinction between
         # "field omitted from body" (keep existing) vs "field sent as null"
