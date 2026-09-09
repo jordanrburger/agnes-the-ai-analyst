@@ -6532,7 +6532,10 @@ details.section-card > summary {
        contributes the other half; the two together land on `inner`. */
     margin: var(--cld-gap-tight, 5px) 0 0;
     max-width: 56ch;
-    font-size: 14px; line-height: 1.55;
+    /* 15px. At 14px it sat 1px above the greeting and 1.5px above the trust
+       line, so a first-time reader's main orientation text read at the same
+       weight as the two grey captions bracketing it. */
+    font-size: 15px; line-height: 1.55;
     color: var(--ds-text-secondary);
 }
 
@@ -6549,11 +6552,12 @@ details.section-card > summary {
    slot order depended on instance state and the row visibly moved the first
    time a table landed. */
 .cld-act {
-    display: flex; justify-content: center;
-    /* `block`, less the intro column's own flex gap, so the visible step lands
-       on the token exactly — the same subtraction every margin in that column
-       makes. */
-    margin: calc(var(--cld-gap-block, 26px) - var(--cld-gap-tight, 5px)) 0 0;
+    display: flex;
+    /* `inner`, less the intro column's own flex gap, so it BINDS to the lede
+       above it. At `block` it had 26px above and 25px below and belonged to
+       neither the sentence it answers nor the composer under it — the goal,
+       the gap and the move are one thought and should read as one. */
+    margin: calc(var(--cld-gap-inner, 10px) - var(--cld-gap-tight, 5px)) 0 0;
 }
 .cld-act-btn { text-decoration: none; }
 
@@ -6601,11 +6605,14 @@ details.section-card > summary {
    on the page, one step below the greeting — because a reader who does not want
    it should be able to not see it. */
 .cld-offer {
-    /* WRAPS rather than truncating. It ellipsised at 375px, which hid a third
-       of the sentence and cut it mid-clause after "Claude Code," — an
-       orienting line is worth two lines of a phone's width, and a truncated
-       one orients nobody. */
-    display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    /* WRAPS INSIDE THE SENTENCE, not around it. It ellipsised at 375px, hiding
+       a third of the line and cutting it mid-clause after "Claude Code,";
+       letting the ROW wrap instead was worse — the text claimed its full
+       content width and ejected both glyphs onto lines of their own, so at a
+       388px column the line became three left-flush pieces 97px tall.
+       So the row never wraps, the text is the flexible item and wraps within
+       itself, and both glyphs sit on its first line. */
+    display: inline-flex; align-items: flex-start; flex-wrap: nowrap; gap: 8px;
     max-width: 100%;
     /* No horizontal padding at rest, so the glyph starts on the column's edge
        with the selector's glyph above it and the heading's first letter above
@@ -6620,9 +6627,11 @@ details.section-card > summary {
     text-decoration: none;
     transition: color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
-.cld-offer svg { flex-shrink: 0; }
-.cld-offer > span:not(.cld-offer-go) { min-width: 0; }
-.cld-offer-go { display: inline-flex; opacity: .7; }
+/* Both glyphs hold their size and sit on the sentence's first line — the
+   14px/13px boxes are centred against a 13px x 1.45 line. */
+.cld-offer > svg { flex: 0 0 auto; margin-top: 2px; }
+.cld-offer > span:not(.cld-offer-go) { flex: 1 1 auto; min-width: 0; line-height: 1.45; }
+.cld-offer-go { flex: 0 0 auto; display: inline-flex; margin-top: 3px; opacity: 0.7; }
 /* Hover is ink and an underline, with no box at all. A resting box would have
    to be padded, and padding moves the glyph off the column's edge — the one
    thing this page's composition is built on. It is a text link; text links do

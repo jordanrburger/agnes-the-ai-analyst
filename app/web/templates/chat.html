@@ -292,9 +292,15 @@
            the markup — an ordinary space between the two spans collapses into
            the heading's own indentation on a reformat and silently glues the
            words together. #}
-        <h2 class="rdb-ask-heading">
+        {# `h1`, like the two headings it stands in for — this IS the page's
+           title when the conversation runs as a named agent, and only one of
+           the three ever renders (the other two take `display: none`, which
+           removes them from the accessibility tree too). The page had no h1 at
+           all before: its title was an h2 at 28px and the suggestions label
+           another h2 at 11.5px, with nothing above either. #}
+        <h1 class="rdb-ask-heading">
           <span id="chat-agent-intro-name"></span><span class="cld-agent-intro-kind">agent</span>
-        </h2>
+        </h1>
         <p id="chat-agent-intro-role" class="cld-agent-intro-role"></p>
       </div>
       {% if admin_notice %}
@@ -323,7 +329,7 @@
          what to do, and the fact belongs one size down where the lede carries
          it. No first name — the personalized "Let's get {brand} answering,
          {name}." read as chummy for what is a piece of infrastructure work. #}
-      <h2 class="rdb-ask-heading">Set up {{ instance_brand_short or 'Agnes' }} for your team</h2>
+      <h1 class="rdb-ask-heading">Set up {{ instance_brand_short or 'Agnes' }} for your team</h1>
       {# "your company", not the org name, and deliberately so. `instance.name`
          is DOCUMENTED as the deploying organization but nothing enforces it,
          and instances routinely leave it product-shaped — this one is called
@@ -362,7 +368,7 @@
       </p>
       {% else %}
       {{ _greeting_line }}
-      <h2 class="rdb-ask-heading">Ask {{ instance_brand_short or 'Agnes' }} anything</h2>
+      <h1 class="rdb-ask-heading">Ask {{ instance_brand_short or 'Agnes' }} anything</h1>
       {% if not home_returning %}
       <p class="cld-lede">
         {{ instance_brand_short or 'Agnes' }} answers from your company's own data, documents and
@@ -457,23 +463,27 @@
           </li>
         </ul>
       </span>
-      {# The placeholder's example has to be answerable. "summarize revenue
-         trends" on an instance with no registered data names the one thing that
-         cannot work, which is the same defect as the four data-shaped suggested
-         actions below. In the zero state it offers what IS answerable — the
-         setup question — without promising the composer can perform the setup
-         itself.
+      {# The placeholder says what the FIELD is for, and nothing else.
 
-         It no longer opens with "Ask {brand} anything", which is the heading
-         four lines above it, verbatim. One field, one heading, one sentence
-         between them, and the sentence said what the heading had just said —
-         so the placeholder's only real job, showing the SHAPE of a question
-         that works here, was buried behind a repeat. It is the example alone
-         now, which also stops the string being clipped mid-word inside the
-         one-row pill on a phone (measured at 420px: the old placeholder wrapped
-         to a second line the fixed-height composer cuts off). #}
+         It read "Ask {brand} anything... (try: summarize revenue trends)" and
+         carried two problems at once. The first half was the page heading four
+         lines above it, verbatim — one field, one heading, one sentence between
+         them, and the sentence repeated the heading. The second half was an
+         EXAMPLE, which since the suggestions moved below the composer sits
+         ~140px above a block headed "Suggested for you" that contains
+         "Compare revenue trends": a fifth suggestion, in a different format,
+         outside the group that names itself as the suggestions. The four cards
+         are the examples now.
+         It also stops the string being clipped mid-word inside the one-row
+         pill on a phone — measured at 420px, the old placeholder wrapped to a
+         second line the fixed-height composer cuts off.
+
+         The ZERO state keeps its own, because there the composer is the only
+         thing on the page that can answer anything and the question worth
+         suggesting is the setup one — without promising the composer can
+         perform the setup itself. #}
       <textarea id="chat-input" class="cloud-chat-input" rows="1"
-        placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Try: summarize revenue trends{% endif %}"></textarea>
+        placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"></textarea>
       {# No agent picker in the composer.
 
          It lived here — a "Default" pill beside Send — and it was wrong in a
@@ -894,15 +904,19 @@
 
        The `.rdb` wrapper the cards needed is gone with them: it contributed a
        block margin this one line does not want. #}
+    {# The element itself is conditional, not just its contents. It held a
+       Jinja `{% if %}` and therefore whitespace, so `#chat-empty-extras:empty`
+       and `:not(:empty)` BOTH matched and its `block` top margin was 26px of
+       dead space under the suggestions in every state with nothing to offer. #}
+    {% if home_offer_tools %}
     <div id="chat-empty-extras" class="cloud-chat-empty-extras">
-      {% if home_offer_tools %}
       <a class="cld-offer" href="/how-it-works#connect">
         {{ ico.icon('link', 14) }}
         <span>Use this same knowledge in Claude Code, Cursor or your terminal</span>
         <span class="cld-offer-go" aria-hidden="true">{{ ico.icon('arrow-up-right', 13) }}</span>
       </a>
-      {% endif %}
     </div>
+    {% endif %}
 
     {# The hero slot is GONE, element and all.
 

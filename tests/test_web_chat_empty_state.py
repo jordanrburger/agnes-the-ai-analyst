@@ -350,6 +350,15 @@ class TestChatEmptyStatePill:
         """
         _enable_rail_chat(seeded_app, monkeypatch)
         c = seeded_app["client"]
+        import src.repositories as repos
+
+        # A reader who has asked something and not yet opened the connect page,
+        # so the ONE contextual line is on screen and its slot can be placed.
+        class _Earned:
+            def get(self, user_id):
+                return {"first_asked": True, "use_anywhere": False}
+
+        monkeypatch.setattr(repos, "user_journey_repo", lambda: _Earned())
 
         admin = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
         _grant("Everyone", "chat", "chat", users=["analyst1"])
@@ -372,6 +381,20 @@ class TestChatEmptyStatePill:
             # order 0 carrying a 12px margin above the page's own introduction,
             # which no state could ever fill and nothing referenced.
             assert "chat-empty-banner" not in landing, f"{who}: the dead hero slot is back"
+
+        # With nothing to offer, the slot is not an EMPTY element either. It
+        # held a Jinja `{% if %}` and therefore whitespace, so both `:empty`
+        # and `:not(:empty)` matched it and its block top margin was 26px of
+        # dead space under the suggestions in every such state.
+        class _Done:
+            def get(self, user_id):
+                return {"first_asked": True, "use_anywhere": True}
+
+        monkeypatch.setattr(repos, "user_journey_repo", lambda: _Done())
+        quiet = _landing(c.get("/chat", headers=_auth(seeded_app["admin_token"])).text)
+        assert "chat-empty-extras" not in quiet, (
+            "the contextual slot must not render at all when there is nothing in it"
+        )
 
     def test_the_zero_state_offers_ONE_action_not_a_card(self, seeded_app, monkeypatch):
         """An admin on an instance with nothing registered is the one reader for

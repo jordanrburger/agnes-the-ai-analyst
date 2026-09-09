@@ -72,10 +72,15 @@ html[data-ui-layout="rail"] .rdb {
     margin: 0 0 var(--cld-gap-inner, 10px);
     font-size: 11.5px;
     font-weight: 600;
-    letter-spacing: 0.04em;
+    /* Positive, in px, and !important-free but specific enough to land: at
+       11.5px uppercase this computed to -0.15px, because the paper skin tracks
+       headings negatively and this is an <h2>. Uppercase at label scale needs
+       the letters opened up, not closed. */
+    letter-spacing: 0.46px;
     text-transform: uppercase;
     color: var(--ds-text-muted);
 }
+[data-theme] .rdb-actions-hd { letter-spacing: 0.46px; }
 .rdb-panel-title {
     margin: 0 0 12px;
     font-size: 15px;
@@ -118,7 +123,14 @@ html[data-ui-layout="rail"] .rdb {
     padding: 0;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    /* EQUAL rows. Without this a row is as tall as its tallest cell and the
+       reason lines are content, so a 72px card beside a 56px one was the
+       common case, not the exception — which is the opposite of the "read as a
+       SET" claim this grid is here to make.
+       10px, not 8px: at ~356px wide, four cards 8px apart read as one glued
+       block rather than four countable things. `inner` on the scale. */
+    grid-auto-rows: 1fr;
+    gap: var(--cld-gap-inner, 10px);
 }
 /* 540, not a new 560: the sheet already breaks at 540 and adjacent
    near-duplicate breakpoints are how components start re-flowing at different
@@ -169,24 +181,35 @@ html[data-ui-layout="rail"] .rdb {
        Two insets, deliberately, rather than the five-value scatter these
        leading glyphs used to land on. */
     padding: 9px 12px 10px 8px;
-    border: 1px solid color-mix(in srgb, var(--ds-border) 70%, transparent);
+    /* Full-strength border on an OPAQUE surface. It was `--ds-border` at 70%
+       over `--ds-surface` at 60%, which measured 1.18:1 and 1.04:1 against the
+       page — a card with no boundary anyone can see, in the page's most-looked
+       -at block. `/agents` draws its cards on opaque white with a full border;
+       two card systems on adjacent screens was the other half of the problem. */
+    border: 1px solid var(--ds-border);
     /* --ds-radius-btn (9px), not a raw 11px. This chip is a labelled button
        and the design system reserves one radius for those; the hand-set value
        was the last thing keeping it and the answer's follow-up chips — which
        now reuse this exact class — from being the same shape. */
     border-radius: var(--ds-radius-btn);
-    background: color-mix(in srgb, var(--ds-surface) 60%, transparent);
+    background: var(--ds-surface);
     font: inherit;
     text-align: left;
     color: inherit;
     cursor: pointer;
-    transition: background var(--ds-motion-fast) var(--ds-ease-standard),
-                border-color var(--ds-motion-fast) var(--ds-ease-standard);
+    transition: background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
+                border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
 
+/* The same hover every other "you can change this" control in the product
+   uses (`.lib-vis--editable` / `.lib-addstack` in library.html, and the agent
+   selector beside this row). It was a 100% `--ds-primary` border, which took
+   the card from 1.18:1 at rest to ~4.2:1 hovered — so a hovered SUGGESTION
+   outranked the composer it feeds, and the three controls in this 100px stack
+   answered a pointer three different ways. */
 .rdb-action:hover:not(:disabled) {
-    border-color: var(--ds-primary);
-    background: color-mix(in srgb, var(--ds-primary) 6%, var(--ds-surface));
+    border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent);
+    background: var(--ds-primary-light);
 }
 
 .rdb-action:focus-visible {
@@ -210,7 +233,11 @@ html[data-ui-layout="rail"] .rdb {
     /* Matches the title's line box (13px x 1.3 ~ 17px) so the glyph sits ON
        the first line rather than above it. */
     height: 17px;
-    color: var(--ds-primary-dark, var(--ds-primary));
+    /* `--ds-primary`, not `--ds-primary-dark`: the `-dark` variant is not a
+       shade of primary in every theme — it resolves to green under `dark` and
+       `navy` — so these glyphs changed hue family with the palette and read as
+       a status colour. */
+    color: var(--ds-primary);
 }
 
 .rdb-action-icon svg {
@@ -245,6 +272,10 @@ html[data-ui-layout="rail"] .rdb {
     line-height: 1.3;
     color: var(--ds-text-primary);
     white-space: nowrap;
+    /* Its wrapper is `overflow: hidden`, so without this a title longer than
+       the cell was cut flush against the inner edge mid-word ("…the platform
+       team change mos") above a wrapped subline. */
+    text-overflow: ellipsis;
 }
 
 /* Description hidden — the title alone carries the action (kept in the DOM

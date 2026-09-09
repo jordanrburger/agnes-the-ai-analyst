@@ -5267,7 +5267,12 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  /* Tokens, not hand-set milliseconds: the four controls in this stack were
+     running 0.12s, 0.15s, 0.16s and 120ms on three different curves. */
+  transition:
+    background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
+    border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
+    color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
 /* Hover and OPEN are different states and must not look identical — they did,
    sharing one declaration block, on a menu trigger.
@@ -5280,14 +5285,16 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
    the product, which is a token-level property of `--ds-border`, not something
    for one control to fix locally. */
 .cloud-chat-agent-select-btn:hover {
-  color: var(--ds-primary);
-  background: var(--ds-primary-light);
-  border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent);
-}
-/* OPEN is heavier and it stays put while the pointer moves into the panel. */
-.cloud-chat-agent-select-btn.is-open {
   color: var(--ds-text-primary);
   background: var(--ds-surface-dim);
+  border-color: color-mix(in srgb, var(--ds-primary) 25%, transparent);
+}
+/* OPEN is the HELD state and must read heavier than the transient one — it had
+   the quieter fill and the plainer ink, so hovering the trigger looked more
+   active than opening it. */
+.cloud-chat-agent-select-btn.is-open {
+  color: var(--ds-primary);
+  background: var(--ds-primary-light);
   border-color: color-mix(in srgb, var(--ds-primary) 45%, transparent);
 }
 .cloud-chat-agent-select-btn:focus-visible {
@@ -5331,7 +5338,11 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
      that opened it. */
   left: 0;
   z-index: 40;
-  width: 17rem;
+  /* 21rem, not 17rem. At 272px inside a 720px column — 448px of unused room —
+     every one of the role lines truncated ("Answers questions about Customer
+     ..."), which is the one line that says what an agent is FOR at the moment
+     you choose one. */
+  width: 21rem;
   max-width: calc(100vw - 32px);
   padding: 5px;
   /* --radius-lg (style-custom.css). NOT --ds-radius-lg: that property does not
@@ -5340,7 +5351,11 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
      square corners inside a rounded design. Same trap documented on
      .cloud-chat-system-note above. */
   border-radius: var(--radius-lg);
-  border: 1px solid var(--ds-border-light);
+  /* `--ds-border`, not `--ds-border-light`: this panel floats OVER content, and
+     at 1.06:1 against the page its edge was hard to locate against the cards
+     behind it. The elevation token is deliberately soft, so the border is what
+     has to separate it. */
+  border: 1px solid var(--ds-border);
   background: var(--ds-surface);
   box-shadow: var(--ds-shadow-lg, 0 12px 32px rgba(15, 23, 42, 0.14));
 }
@@ -5395,7 +5410,10 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
    not a heading — but above the rows rather than in the foot, because it has
    to be read BEFORE a pick, and the foot is where "Manage agents" lives. */
 .cloud-chat-agent-select-note {
-  margin: 2px 8px 6px;
+  /* Same horizontal inset as the rows and the filter below it — it was 8px
+     further in, so a 272px panel had two competing left edges. */
+  margin: 2px 0 6px;
+  padding: 0 8px;
   color: var(--ds-text-muted);
   font-family: var(--ds-font);
   font-size: var(--text-sm);
@@ -5436,6 +5454,9 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 .cloud-chat-agent-select-item {
   display: flex;
   align-items: flex-start;
+  /* One height whether or not the agent has a role line — a row without one
+     was 31px among 48px neighbours, a visible jog mid-list. */
+  min-height: 44px;
   gap: 7px;
   padding: 6px 8px;
   border-radius: var(--radius-md);
