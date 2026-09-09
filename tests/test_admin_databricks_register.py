@@ -131,6 +131,83 @@ def test_register_plain_bucket_without_catalog_is_422_with_hint(seeded_app):
     assert "catalog" in r.text
 
 
+def test_register_schema_only_bucket_resolves_against_pinned_connection_catalog(seeded_app):
+    """TCRD-277 Devin follow-up: a schema-only `bucket` used to resolve
+    against the legacy `data_source.databricks.catalog` instance config even
+    when the row was pinned to a `source_connections` row carrying its OWN
+    catalog — which fails outright on an instance configured only through
+    `source_connections` (no legacy `data_source.databricks.*` block at
+    all, exactly this test's setup). The connection's own `config.catalog`
+    must be what a pinned row resolves against."""
+    import uuid
+
+    from src.repositories import source_connections_repo
+
+    conn_id = f"dbx-conn-{uuid.uuid4().hex[:8]}"
+    source_connections_repo().create(
+        id=conn_id,
+        name="Pinned Databricks",
+        source_type="databricks",
+        config={"host": "https://example.databricks.com", "warehouse_id": "wh1", "catalog": "main"},
+    )
+    try:
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        r = c.post(
+            "/api/admin/register-table",
+            json=_payload(
+                name="dbx_pinned_cat",
+                source_query=None,
+                bucket="sales",
+                source_table="orders",
+                connection_id=conn_id,
+            ),
+            headers=_auth(token),
+        )
+        assert r.status_code in (200, 201), r.text
+        listed = c.get("/api/admin/registry", headers=_auth(token)).json()
+        row = next(t for t in listed["tables"] if t["name"] == "dbx_pinned_cat")
+        assert row["source_query"] == "SELECT * FROM `main`.`sales`.`orders`"
+    finally:
+        source_connections_repo().delete(conn_id)
+
+
+def test_register_pinned_connection_without_catalog_is_422_naming_the_connection(seeded_app):
+    """A pinned connection with no `config.catalog` of its own must not
+    silently fall through to the legacy instance config (which, on this
+    test instance, has none either) — the 422 must point at the
+    connection, not at instance.yaml."""
+    import uuid
+
+    from src.repositories import source_connections_repo
+
+    conn_id = f"dbx-conn-{uuid.uuid4().hex[:8]}"
+    source_connections_repo().create(
+        id=conn_id,
+        name="Pinned Databricks No Catalog",
+        source_type="databricks",
+        config={"host": "https://example.databricks.com", "warehouse_id": "wh1"},
+    )
+    try:
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        r = c.post(
+            "/api/admin/register-table",
+            json=_payload(
+                name="dbx_pinned_nocat",
+                source_query=None,
+                bucket="sales",
+                source_table="orders",
+                connection_id=conn_id,
+            ),
+            headers=_auth(token),
+        )
+        assert r.status_code == 422, r.text
+        assert conn_id in r.text
+    finally:
+        source_connections_repo().delete(conn_id)
+
+
 def test_update_cannot_flip_databricks_row_out_of_materialized(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]

@@ -4506,6 +4506,38 @@ def _rebuild_databricks_remote_extract() -> str | None:
     return None
 
 
+def _databricks_default_catalog(connection_id: Optional[str]) -> str:
+    """Resolve the default catalog a schema-only ``bucket`` (no dotted
+    ``catalog.schema``) falls back on.
+
+    Connection-scoped when the row is pinned (``connection_id`` set): reads
+    the pinned ``source_connections`` row's own ``config.catalog`` — never
+    the legacy ``data_source.databricks.catalog`` instance config, which is
+    an entirely different workspace's setting on an instance whose Databricks
+    source is configured only through ``source_connections`` (no legacy
+    ``data_source.databricks.*`` block at all). An unknown ``connection_id``
+    resolves to no catalog here; the FK existence check that runs later in
+    the register/update flow is what reports THAT as its own 400 — this
+    function only decides what catalog to fall back on for a row that turns
+    out to be validly pinned.
+
+    Falls back to the legacy ``data_source.databricks.catalog`` instance
+    config only when ``connection_id`` is ``None`` (the row uses the
+    type's default connection), preserving the pre-existing behavior for
+    every instance that has not adopted per-connection catalogs yet.
+    """
+    if connection_id:
+        from src.repositories import source_connections_repo
+
+        conn = source_connections_repo().get(connection_id)
+        if conn is not None:
+            return str((conn.get("config") or {}).get("catalog") or "").strip()
+        return ""
+    from app.instance_config import get_value
+
+    return get_value("data_source", "databricks", "catalog", default="") or ""
+
+
 def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
     """Enforce Databricks-specific shape on a register/update request.
 
@@ -4546,18 +4578,21 @@ def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
                 "bucket is the schema, or 'catalog.schema' to override the default catalog)"
             ),
         )
-    from app.instance_config import get_value
     from connectors.databricks.extractor import full_table_sql, split_bucket
 
-    default_catalog = get_value("data_source", "databricks", "catalog", default="") or ""
+    default_catalog = _databricks_default_catalog(req.connection_id)
     catalog, schema = split_bucket(req.bucket.strip(), default_catalog)
     if not catalog:
         raise HTTPException(
             status_code=422,
             detail=(
                 "databricks: no catalog to resolve against — set "
-                "data_source.databricks.catalog in instance.yaml / "
-                "/admin/server-config, or use a dotted bucket 'catalog.schema'"
+                + (
+                    f"catalog on connection '{req.connection_id}', or "
+                    if req.connection_id
+                    else "data_source.databricks.catalog in instance.yaml / /admin/server-config, or "
+                )
+                + "use a dotted bucket 'catalog.schema'"
             ),
         )
     try:
@@ -7553,6 +7588,13 @@ async def update_table(
                         sync_strategy=merged.get("sync_strategy") or "full_refresh",
                         sync_schedule=merged.get("sync_schedule"),
                         server_only=bool(merged.get("server_only") or False),
+                        # Carried through so a schema-only `bucket` resolves
+                        # against the ROW's own pinned connection catalog,
+                        # not the legacy instance config — see
+                        # `_databricks_default_catalog`. Omitting this here
+                        # would silently fall back to the legacy path on
+                        # every edit of an already-pinned row.
+                        connection_id=merged.get("connection_id"),
                     )
                 except ValidationError as e:
                     raise HTTPException(status_code=422, detail=str(e)) from e
