@@ -5,6 +5,9 @@ Server: {server_url}
 BRAND is this organization's own deployment of Agnes, served
 from {server_url}, and the command-line tool it installs is named `agnes`.
 
+Requirements: `uv` (https://docs.astral.sh/uv/) and `curl`, plus network
+access to the server above.
+
 Your login token is already saved on this machine at ~/.agnes/token
 (written by step 4 of the install guide at {server_url}). The steps below
 use that file path, so there is no need to display its contents.
