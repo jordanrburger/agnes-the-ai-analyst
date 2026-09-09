@@ -180,6 +180,46 @@ def _strip_leading_sql_comments(sql: str) -> str:
         return stripped
 
 
+_STATEMENT_SEPARATOR_TOKEN = ";"
+
+
+def _semicolon_outside_comments(body: str, *, mask_literals: bool) -> bool:
+    """True if *body* still contains a `;` once comments are blanked.
+
+    A `;` inside a `--` or `/* */` comment is inert punctuation, not a second
+    statement — routine in generated / dbt-style header comments — but the
+    blocklists below scan raw text, so both refused it. Only the `;` token gets
+    this treatment: every other keyword stays scanned inside comments, which is
+    what keeps `-- drop this table` refused.
+
+    Reuses ``app/api/query.py``'s single masking scanner rather than growing a
+    second copy of the literal/comment/nesting rules (the drift class this pair
+    of blocklists exists to avoid); the import is function-local because
+    ``app.api.query`` imports this module. It is the same direction of reuse as
+    that module's import of ``_strip_leading_sql_comments`` from here.
+
+    ``mask_literals`` — blank string literals too (the DuckDB scan, in lockstep
+    with ``_assert_select_only``) or merely step over them, leaving a `;` inside
+    one visible and therefore still refused (the BigQuery scan, whose literal
+    syntax is not DuckDB's, so a mis-parsed literal must not be able to HIDE a
+    real terminator).
+
+    Raises ``RemoteQueryError`` on an unterminated literal / identifier /
+    comment: whatever follows the opener must never be silently treated as
+    commented out.
+    """
+    from app.api.query import _scan_and_mask_sql, _UnterminatedSqlLiteralError
+
+    try:
+        masked = _scan_and_mask_sql(body, mask_comments=True, strict=True, mask_literals=mask_literals)
+    except _UnterminatedSqlLiteralError as exc:
+        raise RemoteQueryError(
+            f"Malformed SQL: {exc}",
+            error_type="query_error",
+        ) from None
+    return _STATEMENT_SEPARATOR_TOKEN in masked
+
+
 def _validate_sql(sql: str) -> None:
     """Raise RemoteQueryError if *sql* contains blocked patterns.
 
@@ -192,12 +232,24 @@ def _validate_sql(sql: str) -> None:
     body = strip_one_trailing_semicolon(sql_lower)
 
     for keyword in _BLOCKED_KEYWORDS:
+        if keyword == _STATEMENT_SEPARATOR_TOKEN:
+            # Checked below over a comments-masked copy instead — a `;` in a
+            # comment is not a second statement (see
+            # `_semicolon_outside_comments`). Kept in lockstep with
+            # `app/api/query.py::_assert_select_only`.
+            continue
         if keyword in body:
             raise RemoteQueryError(
                 f"Blocked SQL pattern: {keyword!r}",
                 error_type="query_error",
                 details={"blocked_keyword": keyword},
             )
+    if _STATEMENT_SEPARATOR_TOKEN in body and _semicolon_outside_comments(body, mask_literals=True):
+        raise RemoteQueryError(
+            f"Blocked SQL pattern: {_STATEMENT_SEPARATOR_TOKEN!r}",
+            error_type="query_error",
+            details={"blocked_keyword": _STATEMENT_SEPARATOR_TOKEN},
+        )
 
     # The access-policy scalar UDFs (``agnes_hmac``) are registered on the
     # very analytics connection this engine executes against, so a caller
@@ -245,11 +297,23 @@ def _validate_bq_sql(sql: str) -> None:
     # _assert_select_only) rather than treating it as a second statement.
     body = strip_one_trailing_semicolon(sql_lower)
     for keyword in _BQ_BLOCKED_KEYWORDS:
+        if keyword == _STATEMENT_SEPARATOR_TOKEN:
+            continue  # see below
         if keyword in body:
             raise RemoteQueryError(
                 f"Blocked BQ SQL keyword: {keyword.strip()}",
                 error_type="query_error",
             )
+    # `;` only: a terminator inside a comment is not a second statement. String
+    # literals stay VISIBLE here (`mask_literals=False`) — BigQuery's literal
+    # forms (triple-quoted, raw strings) are not DuckDB's, so a `;` in one is
+    # still refused rather than risk the masker mis-reading a span and hiding a
+    # real terminator.
+    if _STATEMENT_SEPARATOR_TOKEN in body and _semicolon_outside_comments(body, mask_literals=False):
+        raise RemoteQueryError(
+            f"Blocked BQ SQL keyword: {_STATEMENT_SEPARATOR_TOKEN}",
+            error_type="query_error",
+        )
     import re as _re
 
     if not _re.match(r"^(select|with)\s", _strip_leading_sql_comments(body)):
