@@ -832,7 +832,7 @@ fails verification gets `422 invalid_viewer_assertion` — never a silent
 anonymous row.
 
 **Postgres-only.** Declarations, stats and column lists live in the
-`data_app_tables` table (migration `0115`,
+`data_app_tables` table (migration `0116`,
 `src/repositories/data_app_tables_pg.py`) — there is no DuckDB app-state
 sibling (A3 ratchet). On an instance still running the DuckDB app-state
 backend every route under `/api/data-apps/{slug}/tables*` answers the typed
