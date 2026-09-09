@@ -52,17 +52,29 @@ html[data-ui-layout="rail"] .rdb {
     text-align: left;
 }
 
-/* The group's heading is a NAME, not a line of visible chrome — it carries
-   `.cld-sr` in the template (see style-custom.css) and is drawn nowhere. It was
-   a letterspaced all-caps label between the page heading and the input, which
-   is the most dashboard-shaped thing a page can put in its own best space, to
-   tell a reader that four question-shaped buttons directly above a question
-   field are suggestions.
+/* The group's heading. On the LANDING it is a NAME and nothing else — the
+   template gives it `.cld-sr` (see style-custom.css) so it stays in the
+   accessibility tree and is drawn nowhere. It was a letterspaced all-caps
+   label between the page heading and the input, which is the most
+   dashboard-shaped thing a page can put in its own best space, to tell a
+   reader that four question-shaped buttons directly above a question field are
+   suggestions.
 
-   No type rules of its own any more: `.cld-sr` takes the element out of the
-   flow entirely, so a font-size here would be describing something with no
-   box. The class stays on it because tests and the a11y tree both name it. */
-.rdb-actions-hd { margin: 0; }
+   The type rules STAY here rather than moving, because this class is shared:
+   chat.js gives the in-answer follow-ups `rdb-actions-hd
+   cloud-chat-next-actions-hd`, and there the heading is visible and wants
+   exactly this label scale (`.cloud-chat-next-actions-hd` overrides only its
+   margin — the chip and its heading are deliberately ONE component in both
+   places, see the note in chat.css). `.cld-sr` is absolutely positioned and
+   clipped, so it wins over these declarations wherever it is applied. */
+.rdb-actions-hd {
+    margin: 0 0 var(--cld-gap-inner, 10px);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ds-text-muted);
+}
 .rdb-panel-title {
     margin: 0 0 12px;
     font-size: 15px;
@@ -112,12 +124,18 @@ html[data-ui-layout="rail"] .rdb {
     .rdb-actions-list { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* The grid's cell. `display: flex` so the chip inside stretches to fill it —
-   without it the button sits at its own content width inside a wider cell and
-   the two columns' right edges go back to being ragged, which is the whole
-   thing this grid exists to fix. */
+/* The grid's cell. `display: grid`, not flex, and that is the whole trick: a
+   grid item stretches to its cell on BOTH axes by default, so the chip fills
+   the column with no rule of its own — where a flex row would have needed a
+   `flex-grow` ON the chip, and `.rdb-action` is a shared component (chat.js
+   renders the in-answer follow-ups with the same class so the two cannot
+   drift — see the note in chat.css) whose other home is a left-aligned
+   COLUMN, where growing it would grow the wrong axis. Without the fill the
+   button sits at its own content width inside a wider cell and the two
+   columns' right edges go back to being ragged, which is the whole thing this
+   grid exists to fix. */
 .rdb-action-card {
-    display: flex;
+    display: grid;
     min-width: 0;
 }
 
@@ -132,16 +150,13 @@ html[data-ui-layout="rail"] .rdb {
    Quiet enough not to compete with the composer above: a hairline border and a
    barely-tinted fill, both from `--ds-*` so every theme follows. */
 .rdb-action {
-    /* Fills its grid cell (see .rdb-action-card) so the two columns share one
-       right edge. `flex: 0 1 auto` was right for the wrapping row this
-       replaces and is what left the edges ragged in a grid. */
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: 8px;
-    padding: 9px 12px 9px 10px;
+    padding: 7px 12px 7px 10px;
     border: 1px solid color-mix(in srgb, var(--ds-border) 70%, transparent);
     /* --ds-radius-btn (9px), not a raw 11px. This chip is a labelled button
        and the design system reserves one radius for those; the hand-set value
