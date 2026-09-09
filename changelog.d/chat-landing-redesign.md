@@ -113,6 +113,21 @@
   where a row had no role line, a border at 1.06:1 against the page it floats
   over, and no open animation while both of its sibling popovers had one.
 
+### Added
+- **The local-dev preview switch composes.** `?preview=` takes a set now
+  (`?preview=empty,member`) and its rows are toggles rather than an exclusive
+  list, because the landing varies on three independent things — audience,
+  whether the instance has data, whether this reader has asked anything — so
+  four exclusive names covered eight states and left the interesting half
+  unreachable: a **member's first visit**, and a **member on an instance with
+  nothing registered**. A fourth dimension, `tools`, forces the one-time
+  "take {brand} to your tools" line back on, which is otherwise gone for good
+  on any instance you have used (`use_anywhere` is a milestone and nothing
+  un-ticks it). Unknown tokens are dropped rather than half-honoured, `admin`
+  names the real view and normalizes away, and the survivors come back in one
+  canonical order, so one state has one URL. Still render-only: no authority,
+  no grant, no repo read and no journey row is faked or written.
+
 ### Removed
 - The chat landing's dead hero slot (`#chat-empty-banner`) — an empty `<div>` at
   order 0 carrying a 12px margin above the page's own introduction, left behind

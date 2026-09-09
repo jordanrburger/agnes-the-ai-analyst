@@ -6957,7 +6957,33 @@ async def memory_domain_detail(
 
 #: The three audiences the local-dev switch can render as. `None` is the
 #: caller's real one — an admin looking at their own instance.
-DEV_PREVIEW_MODES = ("member", "admin", "empty", "newcomer")
+#: Every dimension of the landing that the local-dev switch can force, plus
+#: ``admin`` — which is the REAL view and therefore inert, kept because it is a
+#: legible thing to type and the switch used to emit it.
+#:
+#: These COMPOSE: ``?preview=`` takes a comma-separated list, because the
+#: states worth reviewing are combinations. A single-value switch could show
+#: "member" or "first visit" but never a member's first visit, and never a
+#: member on an instance with nothing registered — eight distinct states behind
+#: four names, with the useful half unreachable.
+DEV_PREVIEW_MODES = ("member", "admin", "empty", "newcomer", "tools")
+
+#: Rendered in this order whatever order they arrive in, so one state has one
+#: URL and the switch can highlight itself.
+_DEV_PREVIEW_ORDER = ("empty", "member", "newcomer", "tools")
+
+
+def _dev_preview_tokens(value: str | None) -> tuple[str, ...]:
+    """The forced dimensions in ``value``, canonically ordered.
+
+    Templates get this as ``dev_preview_on`` and test it with ``in``, which is
+    an exact match — a substring test against the joined string would be one
+    rename away from ``"member" in "remembered"``.
+    """
+    if not value:
+        return ()
+    parts = {p.strip() for p in value.split(",")}
+    return tuple(t for t in _DEV_PREVIEW_ORDER if t in parts)
 
 
 def _dev_preview_enabled() -> bool:
@@ -6973,7 +6999,13 @@ def _dev_preview_enabled() -> bool:
 
 
 def _resolve_dev_preview(request: Request) -> str | None:
-    """Which audience this render is pretending to be for, or None.
+    """Which state this render is pretending to be in, or None.
+
+    A canonical comma-joined string of the recognized tokens — unrecognized
+    ones are dropped rather than half-honoured, so a typo renders the real
+    view instead of a state nobody designed. Read it with
+    ``_dev_preview_tokens`` (or the templates' ``dev_preview_on``); the string
+    itself is for the switch's own labels and URLs.
 
     Changes only what is RENDERED. No authority, no grant and no repo read is
     faked, which is why it must never be read as a role-switcher: an admin
@@ -6981,8 +7013,13 @@ def _resolve_dev_preview(request: Request) -> str | None:
     """
     if not _dev_preview_enabled():
         return None
-    value = request.query_params.get("preview")
-    return value if value in DEV_PREVIEW_MODES else None
+    raw = request.query_params.get("preview")
+    if not raw:
+        return None
+    known = {p.strip() for p in raw.split(",")} & set(DEV_PREVIEW_MODES)
+    # `admin` is the real view; it forces nothing, so it normalizes away.
+    forced = _dev_preview_tokens(",".join(known))
+    return ",".join(forced) or None
 
 
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
@@ -7012,6 +7049,11 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "request": request,
         "user": _flex(user) if user else _FlexDict(),
         "dev_preview": _preview,
+        # The same answer as a list, for `in` tests in templates. The rail used
+        # to compare `dev_preview != 'member'`, which silently stopped
+        # suppressing the admin surfaces the moment the switch learned to
+        # compose ("member,newcomer" is != "member").
+        "dev_preview_on": list(_dev_preview_tokens(_preview)),
         # The switch is chrome, so whether to render it is chrome's business.
         # LOCAL-DEV-ONLY here; the admin half of the rule is enforced in
         # `_dev_preview.html`, against the `session.user.is_admin` this dict
@@ -12897,10 +12939,11 @@ async def chat_page(
     # only page that understood `?preview=`, which is exactly why the switch
     # worked nowhere else.
     _dev_preview = _resolve_dev_preview(request)
+    _forced = _dev_preview_tokens(_dev_preview)
 
     admin_notice = None
     admin_setup = None
-    if _dev_preview != "member" and is_user_admin(user["id"], conn):
+    if "member" not in _forced and is_user_admin(user["id"], conn):
         try:
             from app.services.admin_dashboard import resolve_journey
 
@@ -12911,11 +12954,11 @@ async def chat_page(
             # done nor a safe thing to assert about — staying silent is the
             # honest reading of "we could not check", not "there is no data".
             _nothing_registered = bool(_tables) and not _tables.get("done") and not _tables.get("failed")
-            if _nothing_registered or _dev_preview == "empty":
+            if _nothing_registered or "empty" in _forced:
                 _next = next((s for s in _steps if not s.get("done") and not s.get("failed")), None)
                 if _next:
                     admin_notice = {"cta": _next["cta"], "href": _next["href"]}
-                elif _dev_preview == "empty":
+                elif "empty" in _forced:
                     # Forced preview on an instance that is fully set up: there
                     # is no real "next step" to borrow, so name the first one.
                     admin_notice = {"cta": "Connect a source", "href": "/admin/data-sources?add=1"}
@@ -12967,7 +13010,7 @@ async def chat_page(
     # a long-standing user meeting the introduction once more, never a
     # newcomer who is denied it.
     home_returning = bool(_journey.get("first_asked"))
-    if _dev_preview == "newcomer":
+    if "newcomer" in _forced:
         home_returning = False
 
     # The one-time offer, at the only moment it can land. Before anyone has
@@ -12982,7 +13025,13 @@ async def chat_page(
     # Never on an instance with nothing registered: an admin looking at a
     # workspace that cannot answer from company data yet has exactly one job,
     # and it is not installing a CLI.
-    home_offer_tools = bool(home_returning and not _journey.get("use_anywhere") and not admin_notice)
+    # `tools` forces only the ONE flag it names — "pretend this reader has not
+    # opened the connect page". The other two conditions still have to hold, so
+    # `?preview=newcomer,tools` correctly shows nothing: a reader who has asked
+    # nothing does not get the offer, and a switch that faked its way past that
+    # would be showing a state the product cannot be in.
+    _seen_tools = bool(_journey.get("use_anywhere")) and "tools" not in _forced
+    home_offer_tools = bool(home_returning and not _seen_tools and not admin_notice)
 
     # The first move an admin can actually make, named after the connector this
     # instance is configured for. `openWizard(connector)` in
@@ -13064,7 +13113,7 @@ async def chat_page(
         # definition, in chrome, where the switch is chrome.
     )
     ctx["chat_capabilities"] = _chat_capability_snapshot(conn, user)
-    if _dev_preview == "member":
+    if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
         # preview showed an admin their OWN governance question, including
@@ -13075,7 +13124,7 @@ async def chat_page(
         # Render-only, like the rest of the switch: no grant, no authority and
         # no repo read is faked, and the caller keeps every permission they had.
         ctx["chat_capabilities"] = {**ctx["chat_capabilities"], "is_admin": False}
-    if _dev_preview == "empty":
+    if "empty" in _forced:
         # Render-only, matching the heading it accompanies: without this the
         # forced preview showed "it knows nothing about your company" above four
         # suggestions that all need data — a combination no real instance can be
