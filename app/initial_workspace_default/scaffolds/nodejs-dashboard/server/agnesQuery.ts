@@ -10,6 +10,10 @@
 
 const AGNES_URL = process.env.AGNES_URL ?? "http://app:8000";
 const AGNES_TOKEN = process.env.AGNES_TOKEN ?? "";
+// Injected by the Agnes control plane at deploy time — the app's own slug,
+// read once into a constant (never re-read `process.env` per call, and never
+// put it — or AGNES_TOKEN — into a response the app sends back to a browser).
+const AGNES_APP_SLUG = process.env.AGNES_APP_SLUG ?? "";
 
 /**
  * `owner` (default): every call runs as the app owner's `AGNES_TOKEN` —
@@ -111,4 +115,88 @@ export async function listTables(viewerToken?: string): Promise<CatalogTable[]> 
 export async function getTableProfile(tableName: string, viewerToken?: string): Promise<Record<string, unknown>> {
   const res = await agnesFetch(`/api/catalog/profile/${encodeURIComponent(tableName)}`, {}, viewerToken, viewerToken === undefined);
   return (await res.json()) as Record<string, unknown>;
+}
+
+// ---------------------------------------------------------------------------
+// App-owned tables (write-back path) — the ONLY sanctioned way this app
+// writes data back into Agnes. See `.claude/skills/agnes-data-apps-extras/
+// references/app-tables.md` for the full contract (limits, error codes,
+// reading current state). `agnesFetch` already surfaces a non-2xx response
+// as `Agnes API <path> -> <status>: <body>`, where `<body>` is the upstream
+// JSON (its `detail`/`error` code included) — never a request header, and
+// never re-thrown with anything added that could leak one.
+// ---------------------------------------------------------------------------
+
+export interface DeclareTableColumn {
+  name: string;
+  type: string;
+}
+
+export interface DeclareTableOptions {
+  primaryKey?: string[];
+  description?: string;
+}
+
+export interface DeclareTableResult {
+  created: boolean;
+  columns_added: string[];
+  view: string;
+  table_registry_id: string;
+}
+
+/**
+ * Declare a new app-owned table, or additively evolve an existing one —
+ * `PUT /api/data-apps/{slug}/tables/{table}`. Call this once at startup (or
+ * ship `agnes-config/tables.json` in the repo instead — either is fine, but
+ * a table must be declared before `appendRows` can write to it).
+ *
+ * Evolution is additive-only: a type change or column removal on an already
+ * declared table fails (`schema_incompatible`) rather than being applied.
+ */
+export async function declareTable(
+  table: string,
+  columns: DeclareTableColumn[],
+  opts: DeclareTableOptions = {},
+): Promise<DeclareTableResult> {
+  const body: Record<string, unknown> = { columns };
+  if (opts.primaryKey !== undefined) body.primary_key = opts.primaryKey;
+  if (opts.description !== undefined) body.description = opts.description;
+  const res = await agnesFetch(`/api/data-apps/${AGNES_APP_SLUG}/tables/${encodeURIComponent(table)}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+  return (await res.json()) as DeclareTableResult;
+}
+
+export interface AppendRowsResult {
+  table: string;
+  rows_written: number;
+  part: string;
+}
+
+/**
+ * Append a batch of rows to a declared app-owned table —
+ * `POST /api/data-apps/{slug}/tables/{table}/rows`. Rows are append-only;
+ * Agnes stamps `_submission_id`, `_submitted_at`, and (when identity is
+ * available) `_submitted_by` on every row — never send those columns
+ * yourself.
+ *
+ * `viewerAssertion` is the raw `X-Agnes-Viewer` header value this app
+ * receives on the inbound request (see `getViewer()` in `agnesViewer.ts`) —
+ * pass it through unchanged to attribute the row to that viewer. It is
+ * ATTRIBUTION the app owner could forge for their own app, not
+ * authorization; omit it and `_submitted_by` is left NULL.
+ */
+export async function appendRows(
+  table: string,
+  rows: Record<string, unknown>[],
+  viewerAssertion?: string,
+): Promise<AppendRowsResult> {
+  const body: Record<string, unknown> = { rows };
+  if (viewerAssertion !== undefined) body.viewer_assertion = viewerAssertion;
+  const res = await agnesFetch(`/api/data-apps/${AGNES_APP_SLUG}/tables/${encodeURIComponent(table)}/rows`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  return (await res.json()) as AppendRowsResult;
 }

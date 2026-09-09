@@ -1355,6 +1355,42 @@ the shared skill's authoring flow maps onto Agnes's `data_app_*` MCP tools and
 `/apps/<slug>/` hosting. Once the upstream PR lands, the overlay shrinks to a
 one-line pointer at the shared doc.
 
+#### App-owned tables
+
+A hosted app can declare tables and append rows to them via
+`agnes app tables …` / the REST `/api/data-apps/{slug}/tables*` routes / MCP
+`data_app_table*` — see [`architecture.md`](architecture.md#hosted-data-apps)
+→ *App-owned tables* for the full design (storage layout, RBAC, identity,
+Postgres-only posture). Nothing here needs enabling beyond `data_apps.enabled`
+itself; the feature shares that flag. Nine flat integer keys under the
+`data_apps:` block cap it (defaults shown, all present in
+`config/instance.yaml.example`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `tables_max_tables_per_app` | 20 | declared tables per app |
+| `tables_max_columns_per_table` | 200 | declared columns per table |
+| `tables_max_rows_per_request` | 1000 | rows per `POST .../rows` call |
+| `tables_max_request_bytes` | 5242880 | 5 MiB — JSON size of one rows request |
+| `tables_max_bytes_per_app` | 2147483648 | 2 GiB — total parquet bytes per app |
+| `tables_inline_compact_threshold` | 256 | parts before an append triggers inline compaction |
+| `tables_max_parts_per_table` | 4096 | hard cap even after inline compaction |
+| `tables_compact_after_hours` | 6 | nightly sweep: merge parts older than this |
+| `tables_compact_max_bytes` | 4294967296 | 4 GiB — nightly sweep candidate-set cap per table |
+
+The scheduler runs a daily `data-app-tables-compact` job (06:15,
+`POST /api/data-apps/compact-tables`) that merges old parquet parts per
+table and refreshes their row/size counts — this is the same mechanism an
+append triggers inline once a table crosses `tables_inline_compact_threshold`
+parts, just on a fixed schedule instead of on the hot append path. See
+[`jobs-classification.md`](jobs-classification.md) for where it sits among
+the other scheduled jobs.
+
+This feature is **Postgres-only** (app-state, A3 ratchet): on an instance
+still running the DuckDB app-state backend, every route under
+`/api/data-apps/{slug}/tables*` answers the typed
+`501 requires_postgres_backend` rather than a raw error.
+
 ### Metrics (Prometheus)
 
 Every role process exposes `GET /metrics` (`app/observability/metrics.py`)

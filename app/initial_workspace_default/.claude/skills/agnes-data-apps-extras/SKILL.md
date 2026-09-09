@@ -236,9 +236,53 @@ debug page hands a caller the means to forge or replay a viewer's identity.
 The scaffold's error handling is a worked example: it returns the upstream
 response text on failure, never the request headers it sent.
 
+## 9. Writing data: app-owned tables
+
+If a chat user wants the app to **collect** data — a survey, a feedback
+form, an intake sheet — and have the answers land somewhere Agnes governs
+and can analyze (chat, `agnes query`, MCP), use **app-owned tables**:
+`declareTable()`/`appendRows()` in the scaffold's `server/agnesQuery.ts`,
+backed by `PUT`/`POST .../tables/{table}` REST routes. This is the **only**
+sanctioned write path a hosted app has back into Agnes, and it **supersedes**
+the vendored `dataapp-development` skill's `references/storage-access.md`
+section on writing back to Keboola Storage — that section describes the
+upstream Keboola platform's own storage API, which is not wired up here and
+must not be used from an Agnes-hosted app. If a form needs somewhere to
+write, this is that somewhere; do not reach for a Keboola Storage write-back
+call instead.
+
+**Declare before you append** — one of two ways, either is fine:
+
+1. Call `declareTable(table, columns, opts)` once at app startup (idempotent:
+   re-declaring an identical schema is a no-op).
+2. Ship an `agnes-config/tables.json` in the repo; Agnes applies it on every
+   deploy, additively, before the app boots.
+
+Rows are **append-only** — there is no update or delete route. Agnes stamps
+`_submission_id`, `_submitted_at`, and `_submitted_by` on every row; never
+send those column names yourself. `_submitted_by` is **attribution the app
+owner could forge** for their own app when it comes from a `viewer_assertion`
+(the raw `X-Agnes-Viewer` header the app forwards) in owner data-identity
+mode — treat it as "who the app says submitted this," not as an
+authorization decision. In viewer data-identity mode the app instead
+authenticates each write as a verified viewer identity with no forgery
+surface. See `references/app-tables.md` for the exact mechanics and the
+error codes this surface returns.
+
+**Who can read the results:** only the app's owner and an Admin — the same
+DATA_APP grant that lets someone open the app does not also let them read
+what other people submitted to it. Wider sharing is an admin adding the
+table to a data package, same as any other table. The results land as a
+normal, `server_only` catalog table named `app_<slug>_<table>` — query it
+with `agnes query`, ask the chat agent about it, or reach it over MCP,
+exactly like any other table the owner can see.
+
 ## References
 
 - `references/path-d.md` — how Agnes shows up as a deployment path in the
   general skill's detection logic (interim overlay pending upstream merge).
-- `references/agnes-query.md` — the `agnesQuery.ts` helper contract.
+- `references/agnes-query.md` — the `agnesQuery.ts` helper contract (reading
+  data).
+- `references/app-tables.md` — the `declareTable`/`appendRows` helper
+  contract, schema JSON shape, limits, and error codes (writing data).
 - `references/promote-flow.md` — the exact draft→prod git sequence.

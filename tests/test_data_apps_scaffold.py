@@ -41,6 +41,28 @@ def test_agnesquery_uses_env_token():
     assert "/api/query" in src
 
 
+def test_agnesquery_exports_table_write_back_helpers():
+    """`declareTable`/`appendRows` are the ONLY sanctioned write path a hosted
+    app has back into Agnes (app-owned tables) — both must exist, use the
+    app's own slug from `AGNES_APP_SLUG`, and hit the documented REST routes
+    via the existing `agnesFetch` helper (never a bespoke fetch call)."""
+    src = (ROOT / "server" / "agnesQuery.ts").read_text()
+
+    assert "export async function declareTable(" in src
+    assert "export async function appendRows(" in src
+    assert "process.env.AGNES_APP_SLUG" in src
+    assert "AGNES_APP_SLUG" in src.split("export async function declareTable(", 1)[1]
+    assert "AGNES_APP_SLUG" in src.split("export async function appendRows(", 1)[1]
+    assert "/tables/${" in src
+    assert "/rows" in src
+    assert "viewer_assertion" in src
+    # Both new exports route through `agnesFetch`, never a bare `fetch(`.
+    declare_body = src.split("export async function declareTable(", 1)[1].split("\n\n", 1)[0]
+    append_body = src.split("export async function appendRows(", 1)[1].split("\n\n", 1)[0]
+    assert "agnesFetch(" in declare_body
+    assert "agnesFetch(" in append_body
+
+
 def test_no_keboola_design_dependency():
     pkg = (ROOT / "package.json").read_text()
     assert "@keboola/design" not in pkg
