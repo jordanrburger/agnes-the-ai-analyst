@@ -182,6 +182,44 @@ def test_dynamic_client_registration(seeded_app):
     assert "http://localhost:9999/callback" in reg["redirect_uris"]
 
 
+def test_dynamic_client_registration_with_url_metadata(seeded_app):
+    """RFC 7591 URL metadata fields must survive registration.
+
+    Claude Desktop / Cowork send client_uri, logo_uri, policy_uri and
+    tos_uri; the SDK parses them into pydantic ``AnyHttpUrl`` objects, which
+    the repositories cannot ``json.dumps``. Registration must coerce them to
+    strings before persisting, or the whole POST 500s before sign-in starts.
+    """
+    client = seeded_app["client"]
+    r = client.post(
+        f"{MCP_MOUNT}/register",
+        json={
+            "client_name": "URL Metadata Client",
+            "redirect_uris": ["http://localhost:9999/callback"],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "client_secret_post",
+            "client_uri": "https://client.example.com",
+            "logo_uri": "https://client.example.com/logo.png",
+            "policy_uri": "https://client.example.com/privacy",
+            "tos_uri": "https://client.example.com/terms",
+        },
+    )
+    assert r.status_code in (200, 201), r.text
+    reg = r.json()
+    assert reg["client_id"]
+
+    # The stored metadata must round-trip back out of the repository — a
+    # client the provider cannot re-read is as broken as one it cannot store.
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_client(reg["client_id"])
+    assert row is not None
+    meta = row["client_metadata"]
+    assert meta["client_uri"] == "https://client.example.com/"
+    assert meta["logo_uri"] == "https://client.example.com/logo.png"
+
+
 def test_full_authorization_code_flow(seeded_app_fresh):
     admin_token = seeded_app_fresh["admin_token"]
     redirect_uri = "http://localhost:9999/callback"
