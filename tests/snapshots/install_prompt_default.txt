@@ -27,6 +27,7 @@ Before you start, confirm the login token file is in place:
    not signed in to {server_url}: stop, send the user to {server_url}/how-it-works#connect.
 
 1) Install the CLI:
+   If someone else runs this, copy the commands below into the reply in full — not a reference to "step 1".
    TMPDIR_WHEEL=$(mktemp -d -t agnes_cli.XXXXXX)
    (cd "$TMPDIR_WHEEL" && curl -fsSL --max-redirs 0 -OJ {server_url}/cli/download)
    WHEEL=$(ls "$TMPDIR_WHEEL"/*.whl 2>/dev/null | head -n1)

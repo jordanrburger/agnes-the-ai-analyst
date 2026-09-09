@@ -480,6 +480,8 @@ def _install_cli_lines(*, has_ca: bool, server_url_placeholder: str = "{server_u
             "   so direct `uv tool install <https-url>` against the server fails (even",
             "   with --native-tls). Workaround: curl-then-local-install.",
             "",
+            '   If someone else runs this, copy the commands below into the reply in full — not a reference to "step 1".',
+            "",
             "   If uv is missing first, install it from the official instructions at",
             "   https://docs.astral.sh/uv/ — on Windows `winget install --id=astral-sh.uv`,",
             "   on macOS `brew install uv`. If you use the shell installer instead,",
@@ -499,6 +501,7 @@ def _install_cli_lines(*, has_ca: bool, server_url_placeholder: str = "{server_u
         ]
     return [
         "1) Install the CLI:",
+        '   If someone else runs this, copy the commands below into the reply in full — not a reference to "step 1".',
         *_install_cli_commands(has_ca=False, server_url_placeholder=server_url_placeholder),
         "",
         "   If uv is not installed yet, install it from the official instructions at",
