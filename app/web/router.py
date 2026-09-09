@@ -3179,7 +3179,7 @@ async def library_page(
                     title=s.get("name") or "",
                     description=s.get("description") or "",
                     href=f"/marketplace/flea/{s['id']}?from=library",
-                    glyph="plugins" if _etype == "plugin" else "doc",
+                    glyph={"plugin": "plugins", "agent": "agent_template"}.get(_etype, "doc"),
                     type_key=_etype,
                     type_label=_type_label,
                     origin=origin,
@@ -3672,7 +3672,7 @@ async def library_page(
                 title=inst.get("name"),
                 description=inst.get("description"),
                 href=f"/marketplace/flea/{inst['id']}?from=library",
-                glyph="doc",
+                glyph="agent_template",
                 type_key="agent",
                 # "Agent" was the row's tag while the section above it said
                 # "Agent templates" and /agents held something else entirely
@@ -4231,7 +4231,9 @@ async def library_page(
         "files": ("library", "library"),
         "skill": ("skill", "skill"),
         "plugin": ("plugin", "plugins"),
-        "agent": ("agent", "agent"),
+        # Colour stays the agent hue; the GLYPH is the template's own — the
+        # band lists role definitions, not the running agents /agents holds.
+        "agent": ("agent", "agent_template"),
         "recipe": ("recipe", "recipes"),
         "data_package": ("data", "data"),
         "data_app": ("app", "app"),
@@ -4561,14 +4563,25 @@ async def agents_page(
     if not get_agent_profiles_enabled():
         return RedirectResponse("/", status_code=302)
 
+    from app.auth.access import can_access
+    from app.resource_types import ResourceType
     from app.services.agent_ingredients import knowledge_sources_for
 
     knowledge_sources = knowledge_sources_for(user)
+    # The same predicate `require_agent_runtime_principal` answers 403
+    # `chat_access_denied` with (`app/api/agent_runtime.py`) — `can_access`,
+    # not the rail's stricter `has_explicit_grant` — so the page warns exactly
+    # the people the runtime would refuse, and no one else.
+    chat_cfg = getattr(request.app.state, "chat_config", None)
+    chat_enabled = bool(chat_cfg and chat_cfg.enabled)
+    can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
 
     ctx = _build_context(
         request,
         user=user,
         knowledge_sources=knowledge_sources,
+        chat_enabled=chat_enabled,
+        can_chat_here=can_chat_here,
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
 
@@ -11327,7 +11340,11 @@ def _shares_owned_by(owner_id: str) -> dict:
     grants = resource_grants_repo()
     items: list[dict] = []
     for a in agents_repo().list_for_user(owner_id) or []:
-        items.append({"kind": "agent", "id": a["id"], "name": a.get("name") or a["id"], "href": None})
+        # `/admin/agents#agent-<id>` — the admin inventory, which lands on
+        # this one row. Was `None` while no admin page for an agent existed.
+        items.append(
+            {"kind": "agent", "id": a["id"], "name": a.get("name") or a["id"], "href": f"/admin/agents#agent-{a['id']}"}
+        )
     for c in file_corpora_repo().list_all() or []:
         if str(c.get("created_by") or "") == owner_id:
             # `/library/{slug}` — the route resolves by SLUG, and there is
@@ -11390,6 +11407,32 @@ def _shares_owned_by(owner_id: str) -> dict:
         "kinds_covered": ["agents", "collections"],
         "kinds_missing": ["data apps", "skills"],
     }
+
+
+@router.get("/admin/agents", response_class=HTMLResponse)
+async def admin_agents_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    """Every agent on the instance, whoever owns it — the third People tab
+    (TCRD-282 / TCRD-283 item 5).
+
+    `/agents` lists the CALLER's agents; `agent` has long been a grantable
+    `ResourceType`, so an admin could grant what they could not list, and a
+    leaver's agents — with the agent PATs minted for them — were invisible.
+    Server-rendered from one batched projection
+    (`app.services.admin_agents_inventory.build_inventory`); the two admin
+    actions the rows offer live in `app/api/admin_agents.py`.
+
+    Reading other people's agents is new admin reach, so the route declares
+    a real audit action (`admin.agents_browse`) rather than an exemption.
+    Not gated on the agent-profiles toggle: a disabled instance still holds
+    seeded default agents and their tokens, and governance must reach them.
+    """
+    from app.services.admin_agents_inventory import build_inventory
+
+    ctx = _build_context(request, user=user, inventory=build_inventory())
+    return templates.TemplateResponse(request, "admin_agents.html", ctx)
 
 
 @router.get("/admin/usage")
