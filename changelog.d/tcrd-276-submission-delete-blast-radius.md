@@ -34,7 +34,13 @@
   this. The sweep now reclaims only the rejected version's
   `versions/v<N>/plugin/` bytes and leaves the item, its live bundle and its
   installs alone; an upload nobody depends on is still purged whole, so
-  quarantined spam does not accumulate. The result dict gained `items_spared`.
+  quarantined spam does not accumulate. The result dict gained `items_spared`
+  (now present on every return path, including the `ttl_days<=0` and
+  no-candidates no-ops). A candidate whose bytes the sweep failed to actually
+  remove — a filesystem error, or a pre-v37 row with no version-history entry
+  to aim at — is no longer stamped `bundle_purged_at`; it lands in the new
+  `retained_ids` instead and stays eligible for the next run, rather than
+  being silently reported as purged while its bytes stay on disk.
 - **TTL expiry no longer lifts a quarantine.** `mark_bundle_purged` always
   nulled the submission's `entity_id`, which was right when the entity went
   with the bundle but not when the item survives: `_entity_review_blocked`
@@ -53,7 +59,11 @@
   tombstoned (`status='deleted'`) instead of destroyed — the sha256, size and
   verdict survive under the queue's **Deleted** filter, matching the entity
   hard-delete — and the `audit_log` params record how many installs, versions
-  and votes went with it.
+  and votes went with it. `_purge_entity` also drops any `resource_grants`
+  row naming the deleted entity — there is no foreign key from grants to
+  store entities, so nothing else pruned it and a group's Access page would
+  have kept showing a grant to a `store_entity` id that no longer resolved
+  to anything.
 - **The nightly sweep now reports what it spared.** `store-blocked-purge` runs
   unattended at 04:00, and sparing a live item is the whole point of the change
   above — but its audit row carried only `ttl_days` / `purged` / `skipped`, so
