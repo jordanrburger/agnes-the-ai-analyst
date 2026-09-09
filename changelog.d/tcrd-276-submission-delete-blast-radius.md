@@ -59,7 +59,9 @@
   tombstoned (`status='deleted'`) instead of destroyed — the sha256, size and
   verdict survive under the queue's **Deleted** filter, matching the entity
   hard-delete — and the `audit_log` params record how many installs, versions
-  and votes went with it. `_purge_entity` also drops any `resource_grants`
+  and votes went with it. A `deleted` tombstone is terminal: a review that was still
+  running when the admin deleted can no longer rewrite it as approved or
+  blocked. `_purge_entity` also drops any `resource_grants`
   row naming the deleted entity — there is no foreign key from grants to
   store entities, so nothing else pruned it and a group's Access page would
   have kept showing a grant to a `store_entity` id that no longer resolved

@@ -1093,3 +1093,29 @@ def test_run_llm_review_factory_path_resolves_pg(store_repos, tmp_path):
     assert result.passed
     assert repos["submissions"].get(sub_id)["status"] == "approved"
     assert repos["entities"].get("entity-1")["visibility_status"] == "approved"
+
+
+def test_deleted_tombstone_is_terminal_against_late_verdicts(store_repos):
+    """``mark_deleted_for_entity`` tombstones a row as ``deleted``; a background
+    review that finishes afterwards calls ``update_status`` without the
+    override flag and must be refused, on both backends. Otherwise the late
+    verdict rewrites the tombstone, the row leaves the queue's Deleted filter,
+    and a verdict is announced for content that no longer exists."""
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"])
+    sub_id = repos["submissions"].create(
+        submitter_id="user-1",
+        submitter_email="alice@x.com",
+        type="skill",
+        name="late-verdict",
+        version="1.0.0",
+        status="pending_llm",
+        entity_id="entity-1",
+    )
+    assert repos["submissions"].mark_deleted_for_entity("entity-1") == 1
+    for late in ("approved", "blocked_llm", "review_error"):
+        written = repos["submissions"].update_status(sub_id, status=late)
+        assert written is False, f"late {late!r} overwrote a deleted tombstone"
+        assert repos["submissions"].get(sub_id)["status"] == "deleted"
+

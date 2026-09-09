@@ -17,7 +17,7 @@ from src.repositories.store_submissions import VALID_STATUSES
 
 
 class StoreSubmissionsPgRepository:
-    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline"})
+    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
 
     _SORT_COLUMNS: Dict[str, str] = {
         # PG: EXTRACT(EPOCH FROM ts) replaces DuckDB's epoch(ts).

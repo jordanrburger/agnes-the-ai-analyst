@@ -231,7 +231,12 @@ class StoreSubmissionsRepository:
     # flag — so a late LLM verdict racing with an admin override OR
     # with a more recent terminal verdict can no longer clobber the
     # row.
-    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline"})
+    # ``deleted`` is terminal too: a hard delete tombstones the row via
+    # ``mark_deleted_for_entity`` (a dedicated write), and a review that
+    # was still running when the admin deleted must not rewrite the
+    # tombstone as approved/blocked — that would drop the row from the
+    # queue's Deleted filter and announce a verdict for removed content.
+    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
 
     def update_status(
         self,

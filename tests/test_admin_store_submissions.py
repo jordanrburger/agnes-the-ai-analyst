@@ -3794,3 +3794,33 @@ class TestRefreshIsBoundedWithoutStorage:
         assert "storageOk && n < GIVE_UP_AFTER" in html, "the reload timer must be gated on working storage"
         assert "blocks session storage" in html, "the stopped notice must explain why it is not refreshing"
 
+
+class TestLateVerdictAfterDelete:
+    """An admin deletes a pending upload while its review is still running.
+    The review's late write must not resurrect the row (TCRD-276, surfaced
+    in review)."""
+
+    def test_late_review_does_not_overwrite_the_tombstone(self, web_client):
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        (sid,) = TestAdminDelete._seed(conn, eid="ent-racing", status="pending_llm")
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.delete("/api/admin/store/submissions/" + sid, cookies=admin_cookies)
+        assert r.status_code == 204, r.text
+
+        # The reviewer finishes now, the way runner.run_llm_review writes.
+        conn = get_system_db()
+        subs = StoreSubmissionsRepository(conn)
+        assert subs.update_status(sid, status="approved") is False
+        assert subs.get(sid)["status"] == "deleted"
+        conn.close()
+
+        # Still where the admin will look for it.
+        r = web_client.get("/api/admin/store/submissions?status=deleted", cookies=admin_cookies)
+        assert r.status_code == 200
+        assert sid in {row["id"] for row in r.json()["items"]}
+
