@@ -5209,9 +5209,14 @@ html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-empty-extra
        4px-padded 12px line did not — and it has an adjacent control of similar
        size, so it never qualified for the spacing exemption.
 
-   Hover is answered by BACKGROUND, not by primary ink: this surface already
-   spends primary on the composer's focus ring directly above, and primary ink
-   at rest on a nearby control reads as "the pointer is here". */
+   Hover and open both answer in a BACKGROUND as well as in ink, so the state
+   survives greyscale — and the ink they reach for is the product's own
+   outlined-control hover (`.lib-vis--editable` / `.lib-addstack` in
+   library.html), reused rather than invented so this control and every other
+   "you can change this" chip in the app respond the same way. Nothing here is
+   primary AT REST, which is the part the design-system corollary warns
+   against: primary ink sitting on a control next to a surface that already
+   spends primary on focus reads as "the pointer is here". */
 .cloud-chat-agent-select[hidden] { display: none; }
 html[data-ui-layout="rail"] .cloud-chat-agent-select {
   position: relative;
@@ -5237,7 +5242,10 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
    sentence. */
 .cloud-chat-agent-select-cap {
   flex: 0 0 auto;
-  font-weight: 550;
+  /* 500 — only 400/500/600/700 Inter faces load, so 550 rendered as 600 and
+     named a weight that does not exist. This half is the label; the value
+     beside it is the 600. */
+  font-weight: 500;
   color: var(--ds-text-muted);
 }
 .cloud-chat-agent-select-cap::after {
