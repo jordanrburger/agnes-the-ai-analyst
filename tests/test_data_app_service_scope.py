@@ -298,6 +298,63 @@ def test_no_request_fails_closed(client):
 
 
 # --------------------------------------------------------------------------
+# The data-app table CRUD surface (`_DATA_APP_ALLOWED_PATTERNS`)
+# --------------------------------------------------------------------------
+#
+# A later change adds `GET/PUT/DELETE /api/data-apps/{slug}/tables/{table}`,
+# `GET /api/data-apps/{slug}/tables`, and
+# `POST /api/data-apps/{slug}/tables/{table}/rows` that the service token
+# must reach. These routes are nested two path parameters below
+# `/api/data-apps`, which the exact/subtree mechanism cannot express (a
+# subtree only anchors one parameter, at its own tail), hence the third,
+# regex-based list. Exercised directly against `_data_app_path_allowed` —
+# no `shared_app`, no HTTP — since the routes themselves do not exist yet in
+# this codebase; `test_the_admitted_route_set_is_pinned` below is what pins
+# the real route table once they do.
+
+_DATA_APP_TABLES_ALLOWED = [
+    "/api/data-apps/demo/tables",
+    "/api/data-apps/demo/tables/answers",
+    "/api/data-apps/demo/tables/answers/rows",
+    # The literal route-template segments FastAPI's route table itself uses
+    # — the pattern must admit these as well as a concrete slug/table, since
+    # `test_the_admitted_route_set_is_pinned` feeds them straight from
+    # `shared_app.routes` without expanding `{slug}`/`{table}`.
+    "/api/data-apps/{slug}/tables",
+    "/api/data-apps/{slug}/tables/{table}",
+    "/api/data-apps/{slug}/tables/{table}/rows",
+]
+
+_DATA_APP_TABLES_DENIED = [
+    "/api/data-apps/demo",
+    "/api/data-apps/demo/deploy",
+    "/api/data-apps/demo/secrets",
+    "/api/data-apps/compact-tables",
+    "/api/data-apps/demo/tables/answers/rows/x",
+    "/api/data-apps/demo/tablesx",
+    "/api/data-apps//tables",
+]
+
+
+@pytest.mark.parametrize("path", _DATA_APP_TABLES_ALLOWED)
+def test_data_app_table_routes_are_admitted(path):
+    from app.auth.pat_resolver import _data_app_path_allowed
+
+    assert _data_app_path_allowed(path) is True, f"{path} is part of the hosted app's own table CRUD surface"
+
+
+@pytest.mark.parametrize("path", _DATA_APP_TABLES_DENIED)
+def test_data_app_table_routes_boundary_is_not_matched(path):
+    """Siblings of the table CRUD surface — the app's own control-plane
+    routes (`/deploy`, `/secrets`, `/compact-tables`), the bare app resource,
+    anything nested below `/rows`, a name that merely starts with `tables`,
+    and an empty slug segment — must not ride in on the pattern."""
+    from app.auth.pat_resolver import _data_app_path_allowed
+
+    assert _data_app_path_allowed(path) is False, f"{path} must not be admitted by the table-CRUD pattern"
+
+
+# --------------------------------------------------------------------------
 # The admin bypass (§12) must not follow the service token
 # --------------------------------------------------------------------------
 #
