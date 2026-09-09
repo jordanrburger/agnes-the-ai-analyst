@@ -309,3 +309,124 @@ def test_register_schema_only_bucket_with_unknown_connection_id_reports_connecti
     )
     assert r.status_code == 400, r.text
     assert "does-not-exist" in r.text
+
+
+def _make_conn(source_type, *, is_default=False, **config):
+    import uuid
+
+    from src.repositories import source_connections_repo
+
+    conn_id = f"{source_type[:3]}-conn-{uuid.uuid4().hex[:8]}"
+    source_connections_repo().create(
+        id=conn_id,
+        name=f"{source_type} {conn_id}",
+        source_type=source_type,
+        config=config,
+        is_default=is_default,
+        **({"token_env": "KEBOOLA_STORAGE_TOKEN"} if source_type == "keboola" else {}),
+    )
+    return conn_id
+
+
+def test_update_source_type_only_rechecks_the_retained_connection(seeded_app):
+    """Devin round-3: a PUT that changes only `source_type` retained the
+    existing `connection_id` but skipped the coherence check, so a row could
+    end up on a source type whose pinned connection belongs to the old one.
+    The check runs against the MERGED pair."""
+    from src.repositories import source_connections_repo
+
+    dbx = _make_conn("databricks", host="https://example.databricks.com", warehouse_id="wh1", catalog="main")
+    kbc = _make_conn("keboola", stack_url="https://connection.keboola.com")
+    try:
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        r = c.post(
+            "/api/admin/register-table",
+            json=_payload(name="dbx_retained_conn", connection_id=dbx),
+            headers=_auth(token),
+        )
+        assert r.status_code in (200, 201), r.text
+        row_id = r.json().get("id") or "dbx_retained_conn"
+
+        # source_type-only change: the retained databricks connection is now incompatible.
+        r = c.put(f"/api/admin/registry/{row_id}", json={"source_type": "keboola"}, headers=_auth(token))
+        assert r.status_code == 400, r.text
+        assert dbx in r.text and "keboola" in r.text
+
+        # Both fields at once, coherent: not refused by the coherence check.
+        r = c.put(
+            f"/api/admin/registry/{row_id}",
+            json={"source_type": "keboola", "connection_id": kbc},
+            headers=_auth(token),
+        )
+        assert r.status_code != 400, r.text
+
+        # Explicit null still means "use the default connection" and passes.
+        r = c.put(f"/api/admin/registry/{row_id}", json={"connection_id": None}, headers=_auth(token))
+        assert r.status_code != 400, r.text
+    finally:
+        source_connections_repo().delete(dbx)
+        source_connections_repo().delete(kbc)
+
+
+def test_unpinned_schema_only_bucket_uses_the_default_connection_catalog(seeded_app, monkeypatch):
+    """Devin round-3: with `connection_id` absent, the catalog came from the
+    legacy `data_source.databricks.catalog` even when a DEFAULT Databricks
+    connection row existed — so registration embedded another workspace's
+    catalog while materialization (`resolve_databricks_settings`, row-first)
+    would run against the default row. The default row's catalog wins; the
+    legacy config is only the last resort."""
+    from app import instance_config
+    from src.repositories import source_connections_repo
+
+    real_get_value = instance_config.get_value
+
+    def _legacy(section, *keys, default=None):
+        if (section, *keys) == ("data_source", "databricks", "catalog"):
+            return "legacy_ws"
+        return real_get_value(section, *keys, default=default)
+
+    monkeypatch.setattr(instance_config, "get_value", _legacy)
+    dbx = _make_conn(
+        "databricks", is_default=True,
+        host="https://example.databricks.com", warehouse_id="wh1", catalog="conn_cat",
+    )
+    try:
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        r = c.post(
+            "/api/admin/register-table",
+            json=_payload(name="dbx_default_cat", source_query=None, bucket="sales", source_table="orders"),
+            headers=_auth(token),
+        )
+        assert r.status_code in (200, 201), r.text
+        listed = c.get("/api/admin/registry", headers=_auth(token)).json()
+        row = next(t for t in listed["tables"] if t["name"] == "dbx_default_cat")
+        assert row["source_query"] == "SELECT * FROM `conn_cat`.`sales`.`orders`", row["source_query"]
+    finally:
+        source_connections_repo().delete(dbx)
+
+
+def test_unpinned_schema_only_bucket_falls_back_to_legacy_catalog_without_any_connection(seeded_app, monkeypatch):
+    from app import instance_config
+
+    real_get_value = instance_config.get_value
+
+    def _legacy(section, *keys, default=None):
+        if (section, *keys) == ("data_source", "databricks", "catalog"):
+            return "legacy_ws"
+        return real_get_value(section, *keys, default=default)
+
+    monkeypatch.setattr(instance_config, "get_value", _legacy)
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    r = c.post(
+        "/api/admin/register-table",
+        json=_payload(name="dbx_legacy_cat", source_query=None, bucket="sales", source_table="orders"),
+        headers=_auth(token),
+    )
+    assert r.status_code in (200, 201), r.text
+    listed = c.get("/api/admin/registry", headers=_auth(token)).json()
+    row = next(t for t in listed["tables"] if t["name"] == "dbx_legacy_cat")
+    assert row["source_query"] == "SELECT * FROM `legacy_ws`.`sales`.`orders`", row["source_query"]
+

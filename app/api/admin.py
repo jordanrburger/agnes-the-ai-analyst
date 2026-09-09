@@ -4522,17 +4522,22 @@ def _databricks_default_catalog(connection_id: Optional[str]) -> str:
     decides what catalog to fall back on for a row that turns out to be
     validly pinned.
 
-    Falls back to the legacy ``data_source.databricks.catalog`` instance
-    config only when ``connection_id`` is ``None`` (the row uses the
-    type's default connection), preserving the pre-existing behavior for
-    every instance that has not adopted per-connection catalogs yet.
+    When ``connection_id`` is ``None`` the row uses the type's DEFAULT
+    connection, so that row's ``config.catalog`` is what the table contract
+    (and ``resolve_databricks_settings``, which materialization goes
+    through) will actually use — read it from ``get_default("databricks")``
+    first, so registration and materialization agree. The legacy
+    ``data_source.databricks.catalog`` instance config is the last resort,
+    for an instance that predates the connection registry and has no
+    Databricks connection row at all.
     """
-    if connection_id:
-        from src.repositories import source_connections_repo
+    from src.repositories import source_connections_repo
 
-        conn = source_connections_repo().get(connection_id)
-        if conn is not None:
-            return str((conn.get("config") or {}).get("catalog") or "").strip()
+    repo = source_connections_repo()
+    conn = repo.get(connection_id) if connection_id else repo.get_default("databricks")
+    if conn is not None:
+        return str((conn.get("config") or {}).get("catalog") or "").strip()
+    if connection_id:
         return ""
     from app.instance_config import get_value
 
@@ -7422,12 +7427,18 @@ async def update_table(
             raise HTTPException(status_code=404, detail="Table not found")
 
         # v79 — validate connection_id FK (+ source_type coherence) before
-        # persisting, mirroring register_table. Checked directly against the
-        # request field (not `updates`) so an explicit `connection_id: null`
-        # (meaning "use the default connection") is treated the same as
-        # omission -- both skip the FK lookup, and an omitted field never
-        # clobbers the stored value once `updates`/`merged` below apply
-        # exclude_unset=True. `source_type` is the request's own value when
+        # persisting, mirroring register_table. Judged against the row's
+        # EFFECTIVE post-merge connection_id, not the raw request field: an
+        # omitted `connection_id` retains the existing row's pinned
+        # connection (the PUT-shape contract — see `updates`/`merged` below),
+        # and that retained connection must still be coherent with whatever
+        # source_type this PUT leaves the row on. A PUT that changes only
+        # `source_type` and says nothing about `connection_id` used to skip
+        # this check entirely, silently keeping a now-incompatible pinned
+        # connection. An explicit `connection_id: null` still means "use the
+        # default connection" and is unaffected — it resolves to `None` below
+        # exactly as it did before, and `_validate_connection_id_coherence`
+        # no-ops on `None`. `source_type` is the request's own value when
         # this PUT also re-pins the row to a different source_type, else the
         # existing row's — a re-pin that flips both fields at once must be
         # judged against the NEW type, not the one it's leaving. Runs before
@@ -7435,8 +7446,13 @@ async def update_table(
         # `_validate_databricks_register_payload`) for the same reason as
         # register_table: a bad connection_id must surface as this 400, not
         # get masked by that validator's own error.
+        _effective_connection_id = (
+            request.connection_id
+            if "connection_id" in request.model_fields_set
+            else existing.get("connection_id")
+        )
         _validate_connection_id_coherence(
-            request.connection_id,
+            _effective_connection_id,
             request.source_type if request.source_type is not None else existing.get("source_type"),
         )
 
