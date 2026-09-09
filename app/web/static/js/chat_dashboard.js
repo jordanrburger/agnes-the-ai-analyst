@@ -277,6 +277,13 @@ const ADMIN_TASKS = [
 //   available    false → disabled card with an unavailable hint
 //   task         the TASKS entry to run
 
+/** Named subset of a task list, in the order asked for. Missing ids are
+ *  dropped rather than throwing: a set that has lost an entry should offer
+ *  three questions, not none. */
+function _pickTasks(list, ids) {
+  return ids.map((id) => list.find((t) => t.id === id)).filter(Boolean);
+}
+
 /** Build the caller's suggested-action list — the four guided
  *  conversation-starter cards. `sessions` is accepted for signature
  *  compatibility with chat.js but no longer consumed: the dashboard row is a
@@ -312,7 +319,17 @@ function buildSuggestedActions(_sessions) {
     // package is invisible to every analyst, and instances discover that late
     // — but as ONE of four, not four of four. The other three live on /admin,
     // which is where an admin goes to do admin work.
-    tasks = [ADMIN_TASKS[0], ...TASKS.slice(0, 3)];
+    //
+    // Picked BY ID, not by slice position, so reordering either list cannot
+    // silently change which questions an admin is offered. "Summarize a
+    // document" is the one data starter left out: it is gated on `tables_total`
+    // alone and the capability snapshot carries no document count at all, so it
+    // is the weakest of the four to promise. The governance question trails,
+    // because the page leads with what Agnes is FOR.
+    tasks = [
+      ..._pickTasks(TASKS, ["find-owner", "explain-metric", "compare-revenue"]),
+      ..._pickTasks(ADMIN_TASKS, ["admin-who-sees-what"]),
+    ];
   } else {
     tasks = TASKS;
   }
