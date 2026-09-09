@@ -133,7 +133,27 @@
 {# The "not wired to the surfaces yet" caveat is gone: agents run from here now
    (each card's Chat action opens a session as that agent). The other
    surfaces are still a per-surface rollout, but "you cannot use what you
-   built" — the thing this notice was apologising for — is no longer true. #}
+   built" — the thing this notice was apologising for — is no longer true.
+
+   What CAN still be true is that this person may not chat at all: web chat is
+   granted per group, and the runtime answers 403 `chat_access_denied` to a
+   caller without it — after they have built the agent and pressed Chat. The
+   Chat button stays on every card (every agent is talk-to-able by SOMEONE),
+   so the person is told here, before they build, and told who to ask.
+   `can_chat_here` is the same `can_access` the runtime enforces, so the two
+   cannot disagree; an admin passes it by god-mode exactly as they pass the
+   route (TCRD-283). #}
+{% if not can_chat_here %}
+  {% if chat_enabled %}
+  {{ page_notice('You can build agents here, but you cannot chat with them yet',
+                 'Web chat is switched on per group by an admin, and none of your groups has it — the Chat button on each card will answer “no access” until one does. Ask an admin to add you to a group that has chat.',
+                 label='Chat access') }}
+  {% else %}
+  {{ page_notice('Chat is switched off on this instance',
+                 'Agents can be built and shared, but nobody can talk to one here until an admin turns web chat on.',
+                 label='Chat access') }}
+  {% endif %}
+{% endif %}
 {% endblock %}
 
 {% block page_surface %}
@@ -339,8 +359,11 @@
   var builderView = document.getElementById('ag-builder-view');
 
   function agentCounts(a) {
-    var sn = Object.keys(a.surfaces).filter(function (k) { return a.surfaces[k]; }).length;
-    return a.knowledge.length + ' knowledge · ' + a.plugins.length + ' tool' + (a.plugins.length === 1 ? '' : 's') + ' · ' + sn + ' surface' + (sn === 1 ? '' : 's');
+    // Only web chat runs; a planned surface is counted as planned, not as one
+    // the agent is reachable on (see surfacesBody).
+    var planned = plannedSurfaces(a);
+    return a.knowledge.length + ' knowledge · ' + a.plugins.length + ' tool' + (a.plugins.length === 1 ? '' : 's') +
+      ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
   }
 
   var AVA_SVG = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>';
@@ -493,12 +516,59 @@
 
   /* `opts.isNew` marks a placeholder minted by "New agent" — see
      headActionsHtml and leaveBuilder for what that changes. */
+  /* ── History ──
+     The builder is a PLACE, not a mode: opening one pushes `?open=<id>` and
+     leaving it pushes the bare list, so the browser's Back does what the
+     "← All agents" button does instead of skipping the list entirely (the
+     page used replaceState alone, so Back left the site — TCRD-283). A
+     popstate that lands on the list runs the same exit as the button,
+     including its unsaved-changes question; if the owner stays, the address
+     is put back to match the screen. `fromHistory` stops the handlers
+     re-pushing the entry the browser just moved to. */
+  var fromHistory = false;
+  function pushBuilderUrl(id, replace) {
+    try {
+      var url = new URL(window.location.href);
+      if (url.searchParams.get('open') === id && !replace) return;
+      url.searchParams.set('open', id);
+      history[replace ? 'replaceState' : 'pushState']({ agOpen: id }, '', url.pathname + '?' + url.searchParams.toString());
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
+  function pushListUrl() {
+    try {
+      var url = new URL(window.location.href);
+      if (!url.searchParams.has('open')) return;
+      url.searchParams.delete('open');
+      var qs = url.searchParams.toString();
+      history.pushState({ agOpen: null }, '', url.pathname + (qs ? '?' + qs : ''));
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
+  window.addEventListener('popstate', function () {
+    var openId = new URLSearchParams(window.location.search).get('open');
+    if (openId) {
+      if (currentId !== openId && agents.some(function (a) { return a.id === openId; })) {
+        fromHistory = true;
+        try { openBuilder(openId); } finally { fromHistory = false; }
+      }
+      return;
+    }
+    if (currentId === null) return;
+    var stillOpen = currentId;
+    fromHistory = true;
+    try { leaveBuilder(); } finally { fromHistory = false; }
+    // Still here — either the exit is waiting on a confirm, or it was refused.
+    // Put the address back to what is on screen; a confirm that closes it
+    // later pushes the list entry itself.
+    if (currentId !== null) pushBuilderUrl(stillOpen, true);
+  });
+
   function openBuilder(id, opts) {
     // The conversation and the live preview socket belong to ONE agent —
     // carrying either into the next builder would show someone else's
     // transcript and stream a previous agent's answers into this one's pane.
     if (currentId !== id) resetBuilderPanes();
     currentId = id;
+    if (!fromHistory) pushBuilderUrl(id);
     isNewAgent = !!(opts && opts.isNew);
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
@@ -515,6 +585,7 @@
   function closeBuilder() {
     resetBuilderPanes();
     currentId = null; baseline = null; isNewAgent = false;
+    if (!fromHistory) pushListUrl();
     renderList(); window.scrollTo(0, 0);
   }
 
@@ -605,7 +676,9 @@
         '<textarea rows="4" data-ag-field="instructions" placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers.">' + esc(a.instructions) + '</textarea></label>' +
       '<div class="ag-field"><span>Tone</span><div class="ag-chips">' +
         TONES.map(function (t) {
-          return '<button type="button" class="ag-chip' + (a.tone === t[0] ? ' on' : '') + '" data-ag-tone="' + t[0] + '">' + t[1] + '</button>';
+          // `aria-pressed` is the selected state assistive tech reads; the
+          // `.on` class only ever changed the font weight (TCRD-283).
+          return '<button type="button" class="ag-chip' + (a.tone === t[0] ? ' on' : '') + '" aria-pressed="' + (a.tone === t[0] ? 'true' : 'false') + '" data-ag-tone="' + t[0] + '">' + t[1] + '</button>';
         }).join('') + '</div></div>' +
       '<label class="ag-field"><span>Greeting</span>' +
         '<textarea rows="2" data-ag-field="greeting" placeholder="Hi, I&#39;m …">' + esc(a.greeting) + '</textarea></label>' +
@@ -990,18 +1063,34 @@
     if (pickerFilter && pickerFilter.apply) pickerFilter.apply();
   }
 
+  /* Web chat is the only surface that runs today; the other four are a
+     per-surface rollout that the `surfaces` field records an intent for and
+     nothing yet acts on. So the caveat comes FIRST — it used to sit under
+     toggles that had already said "✓ On" — and a non-base toggle says
+     "Planned", not "On": the row is a wish, and the label must not promise
+     what the button cannot deliver (TCRD-283). */
+  function plannedSurfaces(a) {
+    return SURFACE_DEFS.filter(function (d) { return !d.base && a.surfaces[d.id]; }).length;
+  }
+  function surfaceSummary(a) {
+    var planned = plannedSurfaces(a);
+    return 'Web chat' + (planned ? ' · ' + planned + ' planned' : '');
+  }
   function surfacesBody(a) {
-    return SURFACE_DEFS.map(function (d) {
-      var on = !!a.surfaces[d.id];
-      return '<div class="ag-row">' +
-        '<div class="ag-row-body">' +
-          '<div class="ag-row-name">' + d.name + (d.base ? ' <span class="ag-kind ag-kind--data">base</span>' : '') + '</div>' +
-          '<div class="ag-row-desc">' + d.hint + '</div>' +
-        '</div>' +
-        '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') + '"' + (d.base ? ' disabled' : '') + ' data-ag-surf="' + d.id + '">' + (on ? '✓ On' : '+ Enable') + '</button>' +
-      '</div>';
-    }).join('') +
-    '<div class="ag-note">Where the agent will be reachable once publishing lands. Web chat is the base surface.</div>';
+    return '<div class="ag-note">Web chat is where this agent runs today — every card\'s Chat opens it. The other ' +
+      'surfaces are being rolled out one by one; marking one records where you want this agent once it lands, and ' +
+      'publishes nothing yet.</div>' +
+      SURFACE_DEFS.map(function (d) {
+        var on = !!a.surfaces[d.id];
+        var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Plan');
+        return '<div class="ag-row">' +
+          '<div class="ag-row-body">' +
+            '<div class="ag-row-name">' + d.name + (d.base ? ' <span class="ag-kind ag-kind--data">base</span>' : '') + '</div>' +
+            '<div class="ag-row-desc">' + d.hint + '</div>' +
+          '</div>' +
+          '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') + '"' + (d.base ? ' disabled' : '') + ' aria-pressed="' + (on ? 'true' : 'false') + '" data-ag-surf="' + d.id + '">' + label + '</button>' +
+        '</div>';
+      }).join('');
   }
 
   function boundariesBody() {
@@ -1444,7 +1533,6 @@
   }
 
   function cfgBodyHtml(a) {
-    var sn = Object.keys(a.surfaces).filter(function (k) { return a.surfaces[k]; }).length;
     /* No avatar slot here. It was a 74px dashed ring around the same glyph
        the list cards already carry, and nothing ever filled it — dashes mean
        "empty slot" everywhere else in this codebase, so the first thing in
@@ -1459,8 +1547,8 @@
         'The tools it can use — plugins and skills.',
         a.plugins.length + ' enabled', capabilitiesBody(a), 'capabilities') +
       section('surfaces', 4, 'Surfaces', 'where it runs',
-        'The same agent, reachable where your team already works.',
-        'On ' + sn, surfacesBody(a)) +
+        'Web chat today; the rest as each surface lands.',
+        surfaceSummary(a), surfacesBody(a)) +
       section('schedules', 5, 'Schedules', 'when it runs on its own',
         'Run this agent unattended on a cadence — each schedule sends its own prompt.',
         scheduleSummary(), schedulesBody(a)) +

@@ -1,0 +1,144 @@
+"""/agents — the TCRD-283 leftovers: nothing offered that does not work yet, a
+person told BEFORE building that they cannot chat, Back returning to the list,
+and the selected tone announced to assistive tech.
+
+Markup-level contracts on `agents.html` (its views render from the page's own
+inline script, as this page's other suites already assume) plus rendered
+checks of the chat-access notice, which is the one server-side part.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+TEMPLATE = Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html"
+
+
+@pytest.fixture(scope="module")
+def markup() -> str:
+    return TEMPLATE.read_text(encoding="utf-8")
+
+
+def _fn(markup: str, name: str) -> str:
+    block = re.search(rf"function {name}\((?:[^)]*)\) \{{(.*?)\n  \}}\n", markup, re.S)
+    assert block, f"{name} not found"
+    return block.group(1)
+
+
+# ─── surfaces: honest labels, caveat first ───────────────────────────────────
+
+
+def test_the_rollout_caveat_comes_before_the_toggles(markup):
+    body = _fn(markup, "surfacesBody")
+    assert body.index("ag-note") < body.index("SURFACE_DEFS.map"), "the caveat used to sit under toggles already saying ✓ On"
+    assert "once publishing lands" not in markup
+    assert "publishes nothing yet" in body
+
+
+def test_a_non_base_surface_says_planned_never_on(markup):
+    body = _fn(markup, "surfacesBody")
+    assert "var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Plan');" in body
+    assert "'+ Enable'" not in body
+
+
+def test_the_summary_and_the_card_count_only_the_surface_that_runs(markup):
+    assert "'Web chat' + (planned ? ' · ' + planned + ' planned' : '')" in _fn(markup, "surfaceSummary")
+    counts = _fn(markup, "agentCounts")
+    assert "' · web chat'" in counts and "planned" in counts
+    assert "' surface'" not in counts
+
+
+# ─── tone chips announce their state ─────────────────────────────────────────
+
+
+def test_tone_chips_carry_aria_pressed(markup):
+    body = _fn(markup, "identityBody")
+    assert "aria-pressed=\"' + (a.tone === t[0] ? 'true' : 'false') + '\"" in body
+    css = (TEMPLATE.parents[1] / "static" / "css" / "builder.css").read_text(encoding="utf-8")
+    assert '.ag-chip[aria-pressed="true"]' in css, "the pressed look must key off the attribute, not only the class"
+
+
+# ─── the builder is a place: Back returns to the list ────────────────────────
+
+
+def test_opening_the_builder_pushes_an_entry_and_leaving_pushes_the_list(markup):
+    assert "if (!fromHistory) pushBuilderUrl(id);" in _fn(markup, "openBuilder")
+    assert "if (!fromHistory) pushListUrl();" in _fn(markup, "closeBuilder")
+    assert "history[replace ? 'replaceState' : 'pushState']" in markup
+    assert "window.addEventListener('popstate'" in markup
+
+
+def test_back_from_the_builder_runs_the_same_exit_as_the_button(markup):
+    handler = markup.split("window.addEventListener('popstate', function () {", 1)[1].split("\n  });", 1)[0]
+    assert "leaveBuilder();" in handler, "Back must ask the same unsaved-changes question the button asks"
+    assert "pushBuilderUrl(stillOpen, true)" in handler, "a refused exit must put the address back to match the screen"
+
+
+def test_the_deep_link_params_are_still_consumed_on_boot(markup):
+    # Pins that neighbouring suites rely on and this change must not move.
+    for p in ("open", "new", "template", "from_template"):
+        assert f"params.delete('{p}')" in markup
+
+
+# ─── the chat-access notice, rendered ────────────────────────────────────────
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}", "Accept": "text/html"}
+
+
+def _enable_chat(client) -> None:
+    from app.chat.config import ChatConfig
+
+    client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
+
+
+def test_a_person_without_the_chat_grant_is_told_before_building(seeded_app_fresh):
+    client = seeded_app_fresh["client"]
+    _enable_chat(client)
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
+    assert resp.status_code == 200, resp.text
+    assert "you cannot chat with them yet" in resp.text
+    assert "Ask an admin to add you to a group that has chat" in resp.text
+    # The Chat button itself is untouched — every card keeps it (decided).
+    assert '\'<a class="ag-chat" href="/chat?agent=' in resp.text
+
+
+def test_a_person_with_the_chat_grant_sees_no_notice(seeded_app_fresh):
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    client = seeded_app_fresh["client"]
+    _enable_chat(client)
+    everyone = user_groups_repo().get_by_name("Everyone")
+    # Membership is a real row, not a virtual "everyone is in Everyone" (see
+    # app/auth/access.py::_user_group_ids) — the seed puts nobody in it.
+    user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
+    resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="admin1")
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
+    assert resp.status_code == 200
+    assert "cannot chat with them yet" not in resp.text
+    assert "Chat is switched off" not in resp.text
+
+
+def test_an_admin_is_not_warned_because_the_runtime_lets_them_through(seeded_app_fresh):
+    """God-mode passes `can_access`, which is what the runtime enforces — so a
+    warning here would contradict what happens on click."""
+    client = seeded_app_fresh["client"]
+    _enable_chat(client)
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
+    assert resp.status_code == 200
+    assert "cannot chat with them yet" not in resp.text
+
+
+def test_when_chat_is_off_for_the_instance_the_notice_says_that_instead(seeded_app_fresh):
+    from app.chat.config import ChatConfig
+
+    client = seeded_app_fresh["client"]
+    client.app.state.chat_config = ChatConfig(enabled=False)
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
+    assert resp.status_code == 200
+    assert "Chat is switched off on this instance" in resp.text
+    assert "cannot chat with them yet" not in resp.text
