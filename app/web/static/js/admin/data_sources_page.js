@@ -4390,6 +4390,9 @@ async function _registerDbxRows() {
   }
   const registered = [];
   let failed = 0;
+  // Lazily fetched (once) the first time a 409 needs it — the common case
+  // (no collision) never pays for it.
+  let existingRegistry = null;
   for (const r of rows) {
     if (!r.schema || !r.table) {
       r.statusEl.textContent = "✗ needs both schema and table";
@@ -4399,12 +4402,21 @@ async function _registerDbxRows() {
     }
     r.statusEl.textContent = "registering…";
     r.statusEl.className = "ds-table-status";
+    // Same derivation as the Snowflake row editor (`_registerSfRows`):
+    // schema + table, not table alone. `r.table` alone let "orders" in two
+    // different schemas collide on the same registry id — the second POST
+    // came back 409, and (before this fix) 409 was treated as unconditional
+    // success, silently re-bundling the FIRST schema's table under the
+    // second row's status.
+    let name = (r.schema + "_" + r.table).toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!name) name = "dbx_" + Math.random().toString(36).slice(2, 7);
+    if (/^\d/.test(name)) name = "_" + name;
     try {
       const resp = await fetch(API_REGISTER_TABLE, {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: r.table,
+          name,
           source_type: "databricks",
           bucket: r.schema,
           source_table: r.table,
@@ -4413,7 +4425,35 @@ async function _registerDbxRows() {
           description: "Added via the Add-data wizard",
         }),
       });
-      if (resp.ok || resp.status === 201 || resp.status === 202 || resp.status === 409) {
+      if (resp.status === 409) {
+        // A 409 on the derived id is not by itself proof this row is
+        // covered — a stale or hand-typed row can collide on the same id
+        // while pointing at a different schema/table/connection. Only
+        // count the row as "already registered" when the EXISTING
+        // registry row's own source coordinates match this row's;
+        // otherwise it's a genuine conflict and must surface as an error,
+        // never a silent success.
+        if (existingRegistry === null) {
+          existingRegistry = await fetch("/api/admin/registry", { credentials: "include" })
+            .then((rr) => (rr.ok ? rr.json() : []))
+            .catch(() => []);
+        }
+        const existing = (existingRegistry || []).find((t) => t.id === name);
+        const matches =
+          existing &&
+          (existing.bucket || "") === r.schema &&
+          (existing.source_table || "") === r.table &&
+          (existing.connection_id || "") === (_dbxConnId || "");
+        if (matches) {
+          r.statusEl.textContent = "already registered";
+          r.statusEl.className = "ds-table-status ok";
+          registered.push({ id: name, name: r.table, bucket: r.schema });
+        } else {
+          r.statusEl.textContent = "✗ id '" + name + "' is already registered to a different table";
+          r.statusEl.className = "ds-table-status fail";
+          failed++;
+        }
+      } else if (resp.ok || resp.status === 201 || resp.status === 202) {
         const b = await resp.json().catch(() => ({}));
         // TCRD-277 item 2: `register-table` answers `registered_unverified`
         // instead of a plain `registered` when no `source_connections` row
@@ -4422,10 +4462,9 @@ async function _registerDbxRows() {
         // wizard's own connection was removed between the probe above and
         // this call.
         const unverified = b && b.status === "registered_unverified";
-        r.statusEl.textContent =
-          resp.status === 409 ? "already registered" : unverified ? "✓ registered (unverified)" : "✓ registered";
+        r.statusEl.textContent = unverified ? "✓ registered (unverified)" : "✓ registered";
         r.statusEl.className = "ds-table-status " + (unverified ? "warn" : "ok");
-        registered.push({ id: r.table.trim().toLowerCase().replace(/ /g, "_"), name: r.table, bucket: r.schema });
+        registered.push({ id: name, name: r.table, bucket: r.schema });
       } else {
         const b = await resp.json().catch(() => ({}));
         r.statusEl.textContent = "✗ " + _registerErrorText(b);
