@@ -32,6 +32,7 @@ from src.data_apps.tables_store import (
     write_schema_part,
 )
 from src.duckdb_conn import _open_duckdb
+from src.sql_ident import quote_ident
 
 ANSWERS_COLUMNS = [{"name": "q1", "type": "VARCHAR"}]
 SCORED_COLUMNS = [{"name": "q1", "type": "VARCHAR"}, {"name": "score", "type": "INTEGER"}]
@@ -605,3 +606,27 @@ def test_reconcile_discards_a_merge_that_crashed_before_the_rename(tmp_path):
         assert not staged.exists()
         assert list(staging.iterdir()) == []
         assert _rows(source_dir, view) == 2
+
+
+def test_write_schema_part_recreates_the_inner_view_with_the_new_column(tmp_path):
+    """Read through the INNER VIEW in extract.duckdb (not `read_parquet`
+    directly): after an additive evolve the view exposes the new column and
+    old parts read back NULL for it (Devin review on #2397)."""
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    view = "app_x_answers"
+    now = datetime.now(UTC)
+    wider = [*ANSWERS_COLUMNS, {"name": "score", "type": "INTEGER"}]
+    with table_lock(source_dir, view):
+        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
+        _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("a",)], None, now - timedelta(hours=1))
+        write_schema_part(source_dir, view, wider)
+        _append_and_backdate(source_dir, view, wider, [("b", 7)], None, now)
+
+    conn = _open_duckdb(str(source_dir / "extract.duckdb"))
+    try:
+        cols = [r[0] for r in conn.execute(f"DESCRIBE {quote_ident(view)}").fetchall()]
+        rows = conn.execute(f"SELECT q1, score FROM {quote_ident(view)} ORDER BY _submitted_at").fetchall()
+    finally:
+        conn.close()
+    assert "score" in cols
+    assert rows == [("a", None), ("b", 7)]

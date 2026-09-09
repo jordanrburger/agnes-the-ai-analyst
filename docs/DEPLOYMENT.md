@@ -1372,7 +1372,7 @@ itself; the feature shares that flag. Nine flat integer keys under the
 | `tables_max_columns_per_table` | 200 | declared columns per table |
 | `tables_max_rows_per_request` | 1000 | rows per `POST .../rows` call |
 | `tables_max_request_bytes` | 5242880 | 5 MiB — JSON size of one rows request |
-| `tables_max_bytes_per_app` | 2147483648 | 2 GiB — total parquet bytes per app |
+| `tables_max_bytes_per_app` | 2147483648 | 2 GiB — soft cap on an app's total parquet bytes: an append is refused when the recorded parquet bytes of all its tables plus the JSON size of the incoming batch would exceed it (approximate by design — the batch's eventual parquet size is only known after the write) |
 | `tables_inline_compact_threshold` | 256 | parts before an append triggers inline compaction |
 | `tables_max_parts_per_table` | 4096 | hard cap even after inline compaction |
 | `tables_compact_after_hours` | 6 | nightly sweep: merge parts older than this |

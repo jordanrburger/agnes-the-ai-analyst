@@ -1033,3 +1033,118 @@ class TestAppendRobustness:
             results = list(pool.map(append, ["t_one", "t_two"]))
         kinds = sorted(type(r).__name__ for r in results)
         assert kinds == ["QuotaExceeded", "dict"], results
+
+
+class TestDeleteRobustness:
+    """Devin review on #2397 (round 3): delete serializes with declarations via
+    the per-app lock, an admin can purge an orphan whose slug was reused, and
+    viewer-token appends are audited as such."""
+
+    _COLS = [{"name": "q1", "type": "VARCHAR"}]
+
+    @staticmethod
+    def _app_row(env) -> dict:
+        from src.repositories import data_apps_repo
+
+        return data_apps_repo().get_by_slug(env["slug"])
+
+    @staticmethod
+    def _limits():
+        from src.data_apps.tables_service import TableLimits
+
+        return TableLimits.from_config({})
+
+    def test_delete_waits_for_the_app_lock_like_declare_does(self, env):
+        import threading
+
+        from src.data_apps import tables_service, tables_store
+
+        app_row = self._app_row(env)
+        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        decl = tables_service.get_table(app_row["id"], "answers")
+        source_dir = tables_service._source_dir(decl["source_name"])
+
+        holding = threading.Event()
+        release = threading.Event()
+
+        def hold_app_lock():
+            with tables_store.table_lock(source_dir, tables_service._APP_LOCK_NAME):
+                holding.set()
+                release.wait(timeout=10)
+
+        holder = threading.Thread(target=hold_app_lock, daemon=True)
+        holder.start()
+        assert holding.wait(timeout=5)
+
+        done = threading.Event()
+
+        def delete():
+            tables_service.delete_table(app_row["id"], "answers", actor_id="owner1")
+            done.set()
+
+        threading.Thread(target=delete, daemon=True).start()
+        assert not done.wait(timeout=1.0), "delete_table must block while a declaration holds the app lock"
+        release.set()
+        assert done.wait(timeout=10), "delete_table never completed after the lock was released"
+        assert tables_service.get_table(app_row["id"], "answers") is None
+
+    def test_admin_can_purge_an_orphan_whose_slug_was_reused(self, env):
+        from src.repositories import data_apps_repo, table_registry_repo
+
+        client = env["client"]
+        resp = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": self._COLS},
+            headers=_auth(env["owner_token"]),
+        )
+        assert resp.status_code == 201
+        view = resp.json()["view"]
+
+        # The app is deleted (tables intentionally survive) and the slug reused.
+        old_app_id = env["app_id"]
+        data_apps_repo().delete(old_app_id)
+        new_app_id = data_apps_repo().create(slug=env["slug"], name="Survey v2", owner_user_id="owner1")
+        assert new_app_id != old_app_id
+
+        # The new app cannot declare the same table: the orphan owns the view name.
+        blocked = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": self._COLS},
+            headers=_auth(env["owner_token"]),
+        )
+        assert blocked.status_code == 409, blocked.text
+
+        # The new app's owner is NOT the orphan's owner: 404, never a purge.
+        assert client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["owner_token"])).status_code == 404
+        # An admin can purge it through the same route ...
+        purged = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+        assert purged.status_code == 204, purged.text
+        assert table_registry_repo().get(view) is None
+        # ... after which the new app declares it normally.
+        again = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": self._COLS},
+            headers=_auth(env["owner_token"]),
+        )
+        assert again.status_code == 201, again.text
+
+    def test_viewer_token_append_is_audited_as_viewer_token(self, env):
+        from app.auth.data_app_viewer import mint_viewer_data_token
+        from src.repositories import audit_repo, data_apps_repo
+
+        client = env["client"]
+        client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": self._COLS},
+            headers=_auth(env["owner_token"]),
+        )
+        data_apps_repo().set_data_identity(env["slug"], "viewer")
+        token = mint_viewer_data_token(data_apps_repo().get_by_slug(env["slug"]), {"id": "owner1", "email": "owner@test.local"})
+        resp = client.post(
+            f"/api/data-apps/{env['slug']}/tables/answers/rows",
+            json={"rows": [{"q1": "v"}]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        rows, _ = audit_repo().query(action="data_app.table_rows_append", resource=f"data_app:{env['slug']}")
+        assert rows and rows[0]["params"]["submitted_by_source"] == "viewer_token"

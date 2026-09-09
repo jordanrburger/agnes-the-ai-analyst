@@ -532,7 +532,9 @@ def append_rows(
             # itself — an email/user-id is arguably fine on its own, but a
             # bool keeps this row shaped like every other append audit entry
             # regardless of whether viewer-assertion append is even enabled.
-            "submitted_by_source": "viewer_assertion" if submitted_by else "none",
+            "submitted_by_source": (
+                "viewer_token" if via == "viewer_token" else "viewer_assertion" if submitted_by else "none"
+            ),
         },
     )
     return {"table": view, "rows_written": n, "part": filename}
@@ -556,11 +558,19 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
     source_dir = _source_dir(source)
 
     # The whole teardown — storage AND every catalog/declaration row — runs
-    # under the table lock, so an `append_rows` that read the declaration
-    # before this delete started finds it gone when IT re-reads under the same
-    # lock, instead of recreating the directory and reporting success for rows
+    # under the app lock THEN the table lock (the same order `declare_table`
+    # and `append_rows` use), so it serializes with an in-flight evolution as
+    # well as with appends: an evolve that already passed its own checks
+    # cannot re-register the table in the gap between our storage drop and
+    # our row deletes, and an append that read the declaration before this
+    # delete started finds it gone when IT re-reads under the same lock,
+    # instead of recreating the directory and reporting success for rows
     # nothing will ever serve.
-    with tables_store.table_lock(source_dir, view):
+    with tables_store.table_lock(source_dir, _APP_LOCK_NAME), tables_store.table_lock(source_dir, view):
+        # Re-read inside the critical section — a concurrent delete may have
+        # already won.
+        if repo.get(decl["id"]) is None:
+            raise TableNotDeclared(table)
         empty = tables_store.drop_table(source_dir, view)
         counts = table_registry_repo().unregister(view)
         sync_state_repo().clear_for_table(view)

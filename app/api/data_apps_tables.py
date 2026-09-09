@@ -304,6 +304,17 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
             raise HTTPException(status_code=403, detail="service_token_cannot_delete")
         _reject_linked(app_row)
         app_id = app_row["id"]
+        if data_app_tables_repo().get_by_app_table(app_id, table) is None:
+            # Slug reuse: the active app has no such table, but a declaration
+            # left behind by a DELETED app that carried the same slug may — and
+            # it still owns the unique view name, so the new app cannot declare
+            # that table until the orphan is purged. Admin only: the orphan's
+            # owner is gone, and the active app's owner is not its owner.
+            orphan = data_app_tables_repo().get_by_slug_table(slug, table)
+            if orphan is not None and orphan["app_id"] != app_id:
+                if not is_user_admin(user["id"]):
+                    raise HTTPException(status_code=404, detail="table_not_declared")
+                app_id = orphan["app_id"]
     else:
         # Orphan purge: the app row is gone (or soft-hidden) but its table
         # declaration survives — admin only, since there is no owner left to

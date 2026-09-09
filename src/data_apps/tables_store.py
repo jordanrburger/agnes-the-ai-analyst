@@ -293,14 +293,60 @@ def bootstrap_table(
     raise last_exc
 
 
-def write_schema_part(source_dir: Path, view: str, columns: list[dict]) -> int:
+def write_schema_part(
+    source_dir: Path,
+    view: str,
+    columns: list[dict],
+    *,
+    retries: int = _BOOTSTRAP_RETRIES,
+    retry_delay_s: float = _BOOTSTRAP_RETRY_DELAY_S,
+) -> int:
     """Additive schema evolution: rewrite `_schema.parquet` with the FULL new
-    column set. No `extract.duckdb` write, no rebuild — the inner view's
-    `union_by_name=true` glob picks up the new column on the next query; old
-    parts read back with `NULL` for it. Caller holds the lock.
+    column set, then re-create the inner view in `extract.duckdb`. Caller
+    holds the lock.
+
+    The glob view is `SELECT * FROM read_parquet(..., union_by_name=true)`, and
+    DuckDB re-binds a view's SQL text on every query, so a new part with a new
+    column IS visible through the existing view (pinned by
+    `test_write_schema_part_evolve_old_parts_read_back_null`). The view is
+    still re-created here — same DDL, same transient-I/O retry posture as
+    `bootstrap_table` — so the stored view definition never depends on that
+    re-binding behaviour and a reader that DID cache the bound schema gets a
+    fresh one. No orchestrator rebuild is needed: the master view is
+    `SELECT * FROM <source>.<view>` over this inner view.
     """
     schema_path = _table_dir(source_dir, view) / _SCHEMA_PART_NAME
-    return _write_schema_parquet(schema_path, columns)
+    size = _write_schema_parquet(schema_path, columns)
+    _recreate_inner_view(source_dir, view, retries=retries, retry_delay_s=retry_delay_s)
+    return size
+
+
+def _recreate_inner_view(source_dir: Path, view: str, *, retries: int, retry_delay_s: float) -> None:
+    """`CREATE OR REPLACE` the inner glob view for `view` in `extract.duckdb`,
+    retrying transient `duckdb.IOException`s like `bootstrap_table`. Caller
+    holds the table lock. Raises the last `IOException` if every retry fails."""
+    ext_db = source_dir / "extract.duckdb"
+    glob = str(_table_dir(source_dir, view) / "*.parquet")
+    last_exc: duckdb.IOException | None = None
+    for attempt in range(retries):
+        try:
+            conn = _open_duckdb(str(ext_db))
+            try:
+                conn.execute(_META_TABLE_DDL)
+                conn.execute(
+                    f"CREATE OR REPLACE VIEW {quote_ident(view)} AS "
+                    f"SELECT * FROM read_parquet('{_escape(glob)}', union_by_name=true)"
+                )
+                conn.execute("CHECKPOINT")
+            finally:
+                conn.close()
+            return
+        except duckdb.IOException as exc:
+            last_exc = exc
+            if attempt < retries - 1:
+                time.sleep(retry_delay_s)
+    assert last_exc is not None
+    raise last_exc
 
 
 def _ts_component(*, with_micros: bool) -> str:
