@@ -54,10 +54,18 @@
      find the tables that show nothing, so those are the rows that cannot be
      the ones a cap removes.
 
-       0 — shows nothing (not shared, empty slice, or a refused filter)
+       0 — shows nothing (not shared, empty slice, a refused filter, or a
+           counted `rows_visible === 0` under any OTHER reason — the count
+           is the ground truth here, not the label the server put on it)
        1 — filtered, and something comes through
        2 — no filter at all
-  */
+
+     `rows_visible === 0` under `reason: "ok"` happens for real: an
+     admin-bypass read (§12) or an unpolicied table that is simply empty
+     reports `applies: true, reason: "ok", rows_visible: 0` — no filter
+     misbehaved, the table just has nothing in it. The reader still sees
+     nothing there, so it sorts and counts the same as a refusal, and
+     `verdict()` already says so honestly (`"0 rows"`, not `"Blocked"`). */
   function rank(entry) {
     var p = (entry && entry.policy) || {};
     if (entry && entry.readable === false) return 0;
@@ -66,6 +74,7 @@
     if (p.reason === "identity_unresolvable") return 0;
     if (p.reason === "policy_error") return 0;
     if (p.reason === "not_granted") return 0;
+    if (p.applies && p.rows_visible === 0) return 0;
     if (!p.applies) return 2;
     return 1;
   }

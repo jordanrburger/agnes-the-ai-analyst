@@ -294,6 +294,33 @@ class TestTheReadOutRenders:
         )
         assert "tpol__why" not in html
 
+    def test_a_zero_count_under_reason_ok_still_counts_as_blind(self):
+        """`reason: "ok"` with `rows_visible: 0` is a real server shape — an
+        admin-bypass read or an unpolicied table that is simply empty — and
+        it is not a refusal. The row still has to say "0 rows", not
+        "Blocked", but the summary and sort must not let the honest reason
+        hide the fact that the reader sees nothing there."""
+        html = self._render(
+            {
+                "tables": [
+                    {
+                        "table_id": "tbl_empty",
+                        "readable": True,
+                        "policy": {"applies": True, "rows_visible": 0, "reason": "ok"},
+                    },
+                    {
+                        "table_id": "tbl_full",
+                        "readable": True,
+                        "policy": {"applies": True, "rows_visible": 5, "reason": "ok"},
+                    },
+                ]
+            }
+        )
+        assert "0 rows" in html
+        assert "Blocked" not in html, "an empty table with no refusal must not read as one"
+        assert "1 of 2 tables show them nothing." in html
+        assert html.index("tbl_empty") < html.index("tbl_full"), "the zero-count row did not sort blind-first"
+
     def test_an_unreachable_table_is_explained_not_omitted(self):
         html = self._render(
             {
@@ -367,7 +394,7 @@ class TestTheReadOutRenders:
             for i in range(14)
         ]
         html = self._render({"tables": tables})
-        shown = [t["table_id"] for t in tables if f'>{t["table_id"]}<' in html]
+        shown = [t["table_id"] for t in tables if f">{t['table_id']}<" in html]
         assert any(i.startswith("reads_") for i in shown), (
             "every visible row was a table the person cannot read: " + repr(shown)
         )
@@ -401,8 +428,8 @@ class TestTheReadOutRenders:
             for i in range(14)
         ]
         html = self._render({"tables": tables})
-        drawn = sum(1 for t in tables if f'>{t["table_id"]}<' in html)
-        hidden_blind = 450 - sum(1 for t in tables if t["readable"] is False and f'>{t["table_id"]}<' in html)
+        drawn = sum(1 for t in tables if f">{t['table_id']}<" in html)
+        hidden_blind = 450 - sum(1 for t in tables if t["readable"] is False and f">{t['table_id']}<" in html)
         assert f"+{464 - drawn} more" in html
         assert f"{hidden_blind} of which show nothing" in html
 
