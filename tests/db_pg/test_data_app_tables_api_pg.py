@@ -533,10 +533,24 @@ class TestViewerAssertion:
         listing = client.get(f"/api/data-apps/{env['slug']}/tables", headers=_auth(foreign))
         assert listing.status_code == 403
 
-    def test_a_viewer_token_can_never_delete(self, env):
+    def test_a_viewer_token_only_appends(self, env):
+        """Declarations and stats are owner/Admin reads (docs/RBAC.md); a
+        viewer-mode app writes AS the viewer but never reads or manages the
+        schema under that identity — those go through the app's own service
+        token (owner) — and it can never delete."""
         client = env["client"]
         self._declare(env)
         token = self._viewer_token(env["slug"], "owner1", "owner@test.local")
+        assert client.get(f"/api/data-apps/{env['slug']}/tables", headers=_auth(token)).status_code == 403
+        assert client.get(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(token)).status_code == 403
+        assert (
+            client.put(
+                f"/api/data-apps/{env['slug']}/tables/answers",
+                json={"columns": [{"name": "q1", "type": "VARCHAR"}, {"name": "q2", "type": "VARCHAR"}]},
+                headers=_auth(token),
+            ).status_code
+            == 403
+        )
         resp = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(token))
         assert resp.status_code == 403
         # The table is still there for its owner.

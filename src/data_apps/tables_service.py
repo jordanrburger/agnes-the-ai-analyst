@@ -380,9 +380,18 @@ def append_rows(
         repo.record_append(decl["id"], n, size)
         # Best-effort by design — see `tables_store.refresh_meta`'s own
         # docstring; nightly compaction's own refresh is the authoritative
-        # catch-up on a transient failure here.
+        # catch-up on a transient failure here. Mirror the repository's
+        # counter AFTER the atomic increment rather than `decl["row_count"] + n`:
+        # the row read at the top of this call can be stale (inline compaction
+        # above calls `set_stats`, and concurrent appends on other requests
+        # advance the counter too), and `_meta.rows` is meant to mirror the
+        # durable counter, not a per-request arithmetic on a snapshot.
+        current = repo.get(decl["id"]) or {}
         tables_store.refresh_meta(
-            source_dir, view, rows=decl["row_count"] + n, size_bytes=tables_store.dir_size_bytes(source_dir, view)
+            source_dir,
+            view,
+            rows=int(current.get("row_count") or (decl["row_count"] + n)),
+            size_bytes=tables_store.dir_size_bytes(source_dir, view),
         )
 
     _maybe_schedule_rebuild_for_append(source)

@@ -115,9 +115,12 @@ def _via_for(request: Request) -> str:
 def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewer: bool) -> tuple[str, str | None, str]:
     """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
 
-    ``allow_viewer=True`` (every route but ``DELETE``) additionally accepts a
-    ``DataAppViewerPrincipal`` (a viewer-mode app writing with the viewer data
-    token, `app/auth/data_app_viewer.py`) pinned to THIS exact app — both
+    ``allow_viewer=True`` (ONLY the ``POST .../rows`` append route) additionally
+    accepts a ``DataAppViewerPrincipal`` (a viewer-mode app writing with the
+    viewer data token, `app/auth/data_app_viewer.py`) pinned to THIS exact
+    app. Declarations and stats are owner/Admin reads (docs/RBAC.md) and
+    schema management is an app-level action the app performs with its own
+    service token, so list/show/declare/delete refuse every principal. Both
     ``slug`` and ``app_id`` must match, so a token minted for app A can never
     write to app B's tables even if the slug was reused. The check is
     attribute-based rather than an ``isinstance`` on the class so the two
@@ -157,7 +160,7 @@ def _rows_error_status(code: str) -> int:
 async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _authorize(request, user, row, slug, allow_viewer=True)
+    _authorize(request, user, row, slug, allow_viewer=False)
     tables_out = await run_in_threadpool(tables_service.list_tables, row["id"])
     return {"tables": tables_out}
 
@@ -166,7 +169,7 @@ async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(
 async def get_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _authorize(request, user, row, slug, allow_viewer=True)
+    _authorize(request, user, row, slug, allow_viewer=False)
     decl = await run_in_threadpool(tables_service.get_table, row["id"], table)
     if decl is None:
         raise HTTPException(status_code=404, detail="table_not_declared")
@@ -183,7 +186,7 @@ async def declare_data_app_table(
 ):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
+    _via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
     limits = tables_service.TableLimits.from_config(_effective_config())
     declaration = {
         "columns": payload.columns,
