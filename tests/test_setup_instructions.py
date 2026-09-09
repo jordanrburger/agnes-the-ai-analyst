@@ -341,6 +341,13 @@ def test_onboard_step_relays_the_cli_directory_check():
     assert "--accept-dir" in joined
     assert "explicitly agreed" in joined
     assert "Don't pick or create a folder on your own." in joined
+    # Same relay-if-you-won't-run-it note as step 1 (#2380): observed live,
+    # an agent that reasonably declined step 1 itself, then reached step 2,
+    # had its own read-only CLI probes blocked by its tool-permission
+    # classifier, and left the person with no command to run themselves —
+    # step 2 didn't say to surface the finished command line the way step 1
+    # already did.
+    assert 'not a reference to "step 2"' in joined
     # What onboard converges, in one sentence — the recap in step 4 asks
     # the agent to report on exactly these.
     assert "safe to re-run" in joined
