@@ -1962,10 +1962,17 @@ class TestSharePointSourceCardRendering:
                 "function _spStateChip(fs, status) {",
                 "function _spPanelHtml(title, toolbarHtml, bodyHtml) {",
                 "function _spScopesPanelHtml(row) {",
+                "const _spScopesView = {",
+                "function _spScopesViewState(connId) {",
+                "function _spScopeGroupKey(s) {",
+                "function _spScopeLeafName(s) {",
+                "function _spScopeUniformColumns(scopes) {",
                 "function _spScopesTableHtml(connId, scopes) {",
+                "function _spScopesListHtml(connId, scopes, uniform) {",
+                "function _spScopesTableShellHtml(connId, scopes, uniform, opts) {",
                 "function _spAccessBadge(s) {",
                 "function _spAnonymizeBadge(s) {",
-                "function _spScopeTableRowHtml(connId, s) {",
+                "function _spScopeTableRowHtml(connId, s, uniform, opts) {",
                 "function _spScopeMinModifiedBadge(s) {",
                 "function _spRunsPanelHtml(row) {",
                 "function _spNotIndexedPanelHtml(row) {",
@@ -2416,12 +2423,16 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
                 "function _spScopeMinModifiedBadge(s) {",
                 "function _spAccessBadge(s) {",
                 "function _spAnonymizeBadge(s) {",
-                "function _spScopeTableRowHtml(connId, s) {",
+                "function _spScopeLeafName(s) {",
+                "function _spScopeTableRowHtml(connId, s, uniform, opts) {",
             )
         )
+        # No hoisted columns and the full path: this harness renders ONE row
+        # in isolation, which is what `_spScopeUniformColumns` declines to
+        # collapse anyway (a single scope shares nothing with anything).
         script = f"""
 {fns}
-console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dumps(scope)}) }}));
+console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dumps(scope)}, {{}}, {{}}) }}));
 """
         with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
             f.write(script)
@@ -2463,6 +2474,103 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
         )
         assert "No group yet" in html
         assert "badge-warn" in html
+
+    # ── The scopes list at scale ──────────────────────────────────────────
+    # A live connection carries 388 confirmed scopes, and the table rendered
+    # one six-column row for each — 2 716 controls, five of the six columns
+    # holding the SAME value on every row. These pin the collapse.
+
+    @staticmethod
+    def _scopes(n, *, prefix="00_Customers/_Private Equity", **over):
+        base = {
+            "collection": {"id": "c", "slug": "s", "name": "Coll"},
+            "no_group_warning": False,
+            "access_mode": "manual",
+            "min_modified": {"value": "2023-12-31", "source": "connection", "own_value": None},
+            "anonymize": False,
+        }
+        return [
+            {**base, "source_scope_id": f"s{i}", "display_path": f"{prefix}/Customer {i}", **over}
+            for i in range(n)
+        ]
+
+    def _scopes_table(self, scopes, body_extra=""):
+        import json
+        return self._run(
+            f"const scopes = {json.dumps(scopes)};\n{body_extra}"
+            'console.log(JSON.stringify({ html: _spScopesTableHtml("sp-conn-1", scopes) }));'
+        )["html"]
+
+    def test_columns_identical_on_every_scope_are_stated_once_and_dropped(self):
+        """The readability fix: 8 folders that share Since / Access /
+        Anonymize repeat one fact 24 times. Report each once above the
+        table and drop its column, leaving what actually differs.
+
+        Deliberately a SHORT list, so this asserts the column collapse on
+        its own rather than through a collapsed group with no table in it
+        at all."""
+        html = self._scopes_table(self._scopes(8))
+        assert "Same on all 8 folders" in html
+        assert "since 2023-12-31 (default)" in html
+        assert "You manage" in html
+        # A shared value of "nothing set" is still a fact, and saying it in
+        # words is what keeps a dropped column from looking like a missing
+        # feature.
+        assert "none" in html
+        # The collapsed columns are gone from the header; Folder and
+        # Collection — the ones that differ per row — stay.
+        assert "<th>Since</th>" not in html
+        assert "<th>Access</th>" not in html
+        assert "<th>Anonymize</th>" not in html
+        assert "<th>Folder</th>" in html
+        assert "<th>Collection</th>" in html
+
+    def test_a_column_whose_rows_differ_keeps_its_place(self):
+        """Data-driven, not hardcoded: the moment one scope disagrees, its
+        column has something to say and must survive."""
+        scopes = self._scopes(8)
+        scopes[3]["no_group_warning"] = True  # one row now differs on Access
+        html = self._scopes_table(scopes)
+        assert "<th>Access</th>" in html
+        assert "No group yet" in html
+        # The columns that ARE still uniform collapse regardless.
+        assert "<th>Anonymize</th>" not in html
+
+    def test_a_long_list_groups_under_its_parent_folder_collapsed(self):
+        """388 rows in one flat table is the complaint. Group under the
+        parent folder, collapsed, with a count — so the first paint is a
+        handful of headings, not the whole estate."""
+        scopes = self._scopes(30) + self._scopes(12, prefix="00_Customers")
+        html = self._scopes_table(scopes)
+        assert "00_Customers/_Private Equity" in html
+        assert ">30<" in html and ">12<" in html          # the counts
+        assert "<tr>" not in html                          # collapsed: no rows yet
+        assert 'aria-expanded="false"' in html
+
+    def test_a_short_list_stays_one_flat_table(self):
+        """Grouping a handful of folders buys nothing and costs a click."""
+        html = self._scopes_table(self._scopes(5))
+        assert "sp-scopes__group-head" not in html
+        # One button per folder — `<tr>` would also count the header row.
+        assert html.count('class="ds-sp-scope-row"') == 5
+
+    def test_filtering_renders_flat_with_full_paths(self):
+        """A search result is already the answer — hiding it inside a group
+        the reader must then open would undo the search, and the full path
+        is what tells two same-named folders apart."""
+        scopes = self._scopes(30)
+        html = self._scopes_table(
+            scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n'
+        )
+        assert "sp-scopes__group-head" not in html
+        assert "00_Customers/_Private Equity/Customer 7" in html
+        assert html.count('class="ds-sp-scope-row"') == 1
+
+    def test_a_filter_matching_nothing_says_so(self):
+        html = self._scopes_table(
+            self._scopes(30), body_extra='_spScopesViewState("sp-conn-1").q = "zzzz";\n'
+        )
+        assert "No folder matches" in html
 
     def test_scopes_table_renders_since_with_default_marker(self):
         """The `Since` column (§2.2, #2282's per-scope `min_modified`
