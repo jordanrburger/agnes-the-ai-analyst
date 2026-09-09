@@ -533,9 +533,9 @@
   .ds-table-status { font-size: 11px; flex-shrink: 0; min-width: 90px; text-align: right; }
   .ds-table-status.ok { color: var(--ds-accent-success-ink); }
   .ds-table-status.fail { color: var(--ds-accent-danger-ink); }
-  /* TCRD-277 item 2: "registered (unverified)" — a table pinned to a
-     connection with no recorded passing test — gets its own tone, not a
-     silent fallthrough to the "ok" (verified) green. */
+  /* TCRD-277 item 2: "registered (unverified)" — registered for a
+     source_type that has no connection configured at all — gets its own
+     tone, not a silent fallthrough to the "ok" (verified) green. */
   .ds-table-status.warn { color: var(--ds-accent-warn-ink); }
   .ds-browse-actions {
     display: flex; align-items: center; gap: 8px; margin-top: 10px;
