@@ -797,7 +797,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
     },
     # App-owned tables for hosted data apps (write-back declarations,
-    # migration 0114_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # migration 0115_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state table, no DuckDB backend.
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),

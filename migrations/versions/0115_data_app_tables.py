@@ -45,8 +45,8 @@ matching DuckDB ``_vN_to_v(N+1)`` step in ``src/db.py`` and ``SCHEMA_VERSION``
 does not move. See ``CLAUDE.md`` -> "Dual-backend discipline" and
 ``docs/migrations.md`` -> "Adding a PG-only feature (post-A3)".
 
-Revision ID: 0114_data_app_tables
-Revises: 0113_data_apps_data_identity
+Revision ID: 0115_data_app_tables
+Revises: 0114_corpus_chunks_tsv
 Create Date: 2026-09-09
 """
 
@@ -58,8 +58,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0114_data_app_tables"
-down_revision: str | None = "0113_data_apps_data_identity"
+revision: str = "0115_data_app_tables"
+down_revision: str | None = "0114_corpus_chunks_tsv"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
