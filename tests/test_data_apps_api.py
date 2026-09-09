@@ -261,9 +261,14 @@ def dead_runner(monkeypatch):
     return runner
 
 
-def _seed_app_with_commit(data_dir, slug="sapp", owner_id="owner1"):
+def _seed_app_with_commit(data_dir, slug="sapp", owner_id="owner1", extra_files: dict | None = None):
     """Register a `data_apps` row + materialize its bare repo with one
-    commit on `main` — the shape `deploy` needs to succeed."""
+    commit on `main` — the shape `deploy` needs to succeed.
+
+    `extra_files` (repo-relative path -> text content) lets a caller seed
+    ``agnes-config/tables.json`` (task F's deploy-time apply hook) alongside
+    the app's own source in the same commit.
+    """
     from src.data_apps.git_repos import init_app_repo
     from src.db import get_system_db
     from src.repositories.data_apps import DataAppsRepository
@@ -278,6 +283,10 @@ def _seed_app_with_commit(data_dir, slug="sapp", owner_id="owner1"):
     work = data_dir / f"work-{slug}"
     subprocess.run(["git", "clone", str(repo_dir), str(work)], check=True, capture_output=True)
     (work / "app.py").write_text("print('hi')")
+    for rel_path, content in (extra_files or {}).items():
+        target = work / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
     subprocess.run(["git", "-C", str(work), "add", "."], check=True)
     subprocess.run(
         ["git", "-C", str(work), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "c1"],
@@ -890,6 +899,109 @@ class TestDeploy:
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
         r = client_as_user.post(f"/api/data-apps/{d['slug']}/deploy", json={})
         assert r.status_code == 400 and r.json()["detail"] == "prod_on_draft"
+
+
+class TestDeployTablesFile:
+    """Deploy-time `agnes-config/tables.json` (task F) — never blocks the
+    deploy below, whatever the outcome. This suite runs on the DuckDB
+    app-state backend (`api_env`), so a genuinely VALID file still can't be
+    applied end-to-end here: `data_app_tables` is PG-only (A3), and that
+    specific contract is covered separately in
+    `tests/db_pg/test_data_app_tables_api_pg.py`."""
+
+    def test_no_tables_file_is_reported_as_skipped(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 200, r.text
+        assert r.json()["tables"] == {"status": "skipped", "reason": "no_file"}
+
+    def test_external_repo_is_reported_as_skipped(self, client_as_user, fake_runner, api_env):
+        _seed_external_app(
+            slug="eapp3", owner_id="owner1", repo_url="https://example.com/org/app.git", repo_branch="main"
+        )
+        r = client_as_user.post("/api/data-apps/eapp3/deploy", json={})
+        assert r.status_code == 200, r.text
+        assert r.json()["tables"] == {"status": "skipped", "reason": "external_repo"}
+
+    def test_invalid_json_is_an_error_but_never_blocks_the_deploy(self, client_as_user, fake_runner, api_env):
+        _seed_app_with_commit(
+            api_env["data_dir"],
+            slug="badtables",
+            owner_id="owner1",
+            extra_files={"agnes-config/tables.json": "not json at all"},
+        )
+        r = client_as_user.post("/api/data-apps/badtables/deploy", json={})
+        assert r.status_code == 200, r.text
+        tables = r.json()["tables"]
+        assert tables["status"] == "error"
+        assert tables["error"] == "tables_file_invalid_json"
+
+    def test_valid_file_on_duckdb_backend_reports_requires_postgres_backend(
+        self, client_as_user, fake_runner, api_env
+    ):
+        """A well-formed file that CAN be parsed still can't be applied here
+        — `data_app_tables` is Postgres-only (A3 PG-first ratchet) — but that
+        must surface as a distinct, named error rather than an unhandled 500
+        or a silent no-op indistinguishable from "no file present"."""
+        tables_json = '{"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}}'
+        _seed_app_with_commit(
+            api_env["data_dir"],
+            slug="pgonlytables",
+            owner_id="owner1",
+            extra_files={"agnes-config/tables.json": tables_json},
+        )
+        r = client_as_user.post("/api/data-apps/pgonlytables/deploy", json={})
+        assert r.status_code == 200, r.text
+        tables = r.json()["tables"]
+        assert tables["status"] == "error"
+        assert tables["error"] == "requires_postgres_backend"
+
+    def test_dev_mode_reads_the_file_from_the_parent_repo_and_draft_branch(
+        self, client_as_user, fake_runner, api_env
+    ):
+        """Mirrors `redeploy_current`'s own clone-slug resolution: a draft
+        shares its parent's repo and reads `agnes-config/tables.json` off
+        its OWN pinned branch, not `agnes-live`. Landing on
+        `requires_postgres_backend` (rather than `skipped: no_file`) is the
+        proof the file was actually found and parsed at the right ref."""
+        tables_json = '{"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}}'
+        _seed_app_with_commit(
+            api_env["data_dir"],
+            slug="devtables",
+            owner_id="owner1",
+            extra_files={"agnes-config/tables.json": tables_json},
+        )
+        d = client_as_user.post("/api/data-apps/devtables/drafts", json={"branch": "init"}).json()
+        r = client_as_user.post(f"/api/data-apps/{d['slug']}/deploy", json={"mode": "dev"})
+        assert r.status_code == 200, r.text
+        tables = r.json()["tables"]
+        assert tables["status"] == "error"
+        assert tables["error"] == "requires_postgres_backend"
+
+
+class TestLifecycleTablesBestEffortOnDuckDB:
+    """`purge_all_for_app`/`_tables_left_in_catalog` reach the PG-only
+    `data_app_tables` repo — on the DuckDB app-state backend that raises
+    `RequiresPostgresBackend`, which must never break the lifecycle
+    operation it's attached to (see `CLAUDE.md` -> "Dual-backend
+    discipline")."""
+
+    def test_draft_teardown_purge_is_best_effort(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
+        r = client_as_user.delete(f"/api/data-apps/sapp/drafts/{d['slug']}")
+        assert r.status_code == 204, r.text
+
+    def test_delete_records_empty_tables_left_in_catalog(self, client_as_user, fake_runner, seeded_repo_with_commit):
+        r = client_as_user.delete("/api/data-apps/sapp")
+        assert r.status_code == 204, r.text
+
+        from src.repositories import audit_repo
+
+        rows, _ = audit_repo().query(action="data_app.delete", resource="data_app:sapp")
+        assert rows, "data_app.delete audit row missing"
+        params = rows[0]["params"]
+        if isinstance(params, str):
+            params = json.loads(params)
+        assert params["tables_left_in_catalog"] == []
 
 
 def _seed_app_with_bad_file(data_dir, slug="badapp", owner_id="owner1"):

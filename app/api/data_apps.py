@@ -455,6 +455,27 @@ def _audit(
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
+def _tables_left_in_catalog(app_id: str) -> list[str]:
+    """View names of any `data_app_tables` rows still declared for `app_id`
+    at delete time — informational only for the `data_app.delete` audit row
+    (`delete_data_app` never touches app-owned tables; they stay in the
+    catalog for an admin to purge later via `DELETE .../tables/{table}`).
+
+    `[]` on a DuckDB app-state instance, where the PG-only `data_app_tables`
+    repo raises `RequiresPostgresBackend` (A3 PG-first ratchet) — audit
+    enrichment must never turn a working delete into a 500.
+    """
+    from src.repositories import RequiresPostgresBackend, data_app_tables_repo
+
+    try:
+        return [row["view_name"] for row in data_app_tables_repo().list_for_app(app_id)]
+    except RequiresPostgresBackend:
+        return []
+    except Exception as exc:  # noqa: BLE001 — audit enrichment must not break delete
+        logger.warning("_tables_left_in_catalog: lookup failed for app %s: %s", app_id, exc)
+        return []
+
+
 def _feature_gate() -> None:
     if not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
         raise HTTPException(status_code=404, detail="data_apps_disabled")
@@ -1679,6 +1700,43 @@ async def deploy_data_app(
                     raise HTTPException(status_code=409, detail="deploy_empty_repo")
                 raise HTTPException(status_code=400, detail=str(exc))
 
+        # Deploy-time `agnes-config/tables.json` (soft-fail, never blocks the
+        # deploy below): applied BEFORE `redeploy_current` so any table it
+        # declares already exists by the time the container boots. External
+        # repos never reach Agnes at all, so there is nothing to read.
+        # Lazily imported — avoids a module-level import cycle risk between
+        # this control-plane router and the service layer it now reaches into.
+        from src.data_apps import tables_service
+
+        if row["repo_mode"] == "external":
+            tables_result: dict = {"status": "skipped", "reason": "external_repo"}
+        else:
+            if payload.mode == "dev":
+                # Mirrors `redeploy_current`'s own clone-slug resolution: a
+                # draft shares its parent's repo and is pinned to its own
+                # iteration branch, never `agnes-live`.
+                tables_repo_slug = slug
+                if row.get("is_draft") and row.get("parent_app_id"):
+                    parent = repo.get(row["parent_app_id"])
+                    if parent:
+                        tables_repo_slug = parent["slug"]
+                tables_ref = row.get("draft_branch") or ""
+            else:
+                tables_repo_slug = slug
+                tables_ref = sha
+            try:
+                tables_result = await run_in_threadpool(
+                    tables_service.apply_tables_file,
+                    row,
+                    tables_repo_slug,
+                    tables_ref,
+                    user["id"],
+                    limits=tables_service.TableLimits.from_config(_effective_config()),
+                )
+            except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
+                logger.warning("deploy_data_app: apply_tables_file failed for %s: %s", slug, exc)
+                tables_result = {"status": "error", "error": "internal_error"}
+
         try:
             # OFF the event loop. `redeploy_current` ends in a synchronous
             # httpx call to the runner sidecar budgeted at `up_timeout()`
@@ -1705,7 +1763,7 @@ async def deploy_data_app(
         repo.set_state(row["id"], "running")
         _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
 
-        result: dict = {"state": "running", "deployed_sha": sha}
+        result: dict = {"state": "running", "deployed_sha": sha, "tables": tables_result}
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
         return result
@@ -1924,12 +1982,25 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
 
     _revoke_service_token(draft)
 
+    from src.data_apps import tables_service
     from src.data_apps.git_repos import delete_branch
 
     try:
         delete_branch(parent_slug, draft["draft_branch"])
     except ValueError:
         pass
+
+    # Best-effort: a draft's own app-owned tables (declared while iterating
+    # in dev mode) never outlive the draft — unlike a promoted prod app's
+    # tables, which `delete_data_app` deliberately leaves in the catalog.
+    # Never blocks the teardown below (a DuckDB app-state instance raises
+    # `RequiresPostgresBackend`; any other failure is logged and skipped).
+    try:
+        tables_service.purge_all_for_app(
+            draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
 
     repo.delete(draft["id"])
     _rmtree_config_dir(draft_slug)
@@ -2093,7 +2164,14 @@ async def delete_data_app(
             user["id"],
             "data_app.delete",
             f"data_app:{slug}",
-            {"repo_dir_left_on_disk": True},
+            {
+                "repo_dir_left_on_disk": True,
+                # Tables stay in the catalog on purpose (see the docstring
+                # above) — recorded here so it's visible who deleted the app
+                # without also purging its declared tables, in case an
+                # admin later needs to trace an orphan back to its owner.
+                "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
+            },
         )
     finally:
         release_op_lease(slug, holder)

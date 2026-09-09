@@ -242,6 +242,61 @@ def test_deploy_dev_requires_draft_friendly_message():
 
 
 # ---------------------------------------------------------------------------
+# deploy-time `agnes-config/tables.json` apply (task F)
+# ---------------------------------------------------------------------------
+
+
+def test_deploy_prints_created_tables():
+    fake = _mock_response(
+        200,
+        {
+            "state": "running",
+            "deployed_sha": "abc123",
+            "tables": {
+                "status": "applied",
+                "created": ["answers"],
+                "columns_added": {},
+                "type_conflict": {},
+                "invalid": {},
+                "unchanged": [],
+            },
+        },
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0, result.output
+    assert "Tables:" in result.stdout
+    assert "created: answers" in result.stdout
+
+
+def test_deploy_prints_tables_apply_error():
+    fake = _mock_response(
+        200,
+        {
+            "state": "running",
+            "deployed_sha": "abc123",
+            "tables": {"status": "error", "error": "tables_file_invalid_json", "detail": {}},
+        },
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0
+    assert "Tables:" in result.stdout
+    assert "tables_file_invalid_json" in result.stdout
+
+
+def test_deploy_skipped_tables_prints_nothing_extra():
+    fake = _mock_response(
+        200,
+        {"state": "running", "deployed_sha": "abc123", "tables": {"status": "skipped", "reason": "no_file"}},
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0
+    assert "Tables:" not in result.stdout
+
+
+# ---------------------------------------------------------------------------
 # deploy-time exposure check (#1946)
 # ---------------------------------------------------------------------------
 

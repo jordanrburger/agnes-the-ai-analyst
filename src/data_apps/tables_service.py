@@ -36,7 +36,9 @@ from pathlib import Path
 
 from src.audit_helpers import log_safe
 from src.data_apps import tables, tables_store
+from src.data_apps.git_repos import read_blob
 from src.repositories import (
+    RequiresPostgresBackend,
     data_app_tables_repo,
     sync_state_repo,
     table_registry_repo,
@@ -447,18 +449,125 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
 
 
 def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *, limits: TableLimits) -> dict:
-    """Task F: apply an `agnes-config/tables.json` blob at deploy time.
+    """Apply an `agnes-config/tables.json` blob at deploy time (deploy hook).
 
-    Stubbed here so task F's diff only fills in the body — see the plan's
-    "Persistence"/"Other ratchets" sections for the soft-fail-per-table
-    contract this must implement.
+    Soft-fail throughout — a malformed file or a bad individual table entry
+    never raises past this function; the caller (``deploy_data_app``) folds
+    the return value into the deploy response and the deploy proceeds either
+    way. Return shapes:
+
+    - No file at `repo_slug@ref`: ``{"status": "skipped", "reason": "no_file"}``.
+    - The file doesn't parse (bad JSON / wrong outer shape / too large):
+      ``{"status": "error", "error": <code>, "detail": {...}}``.
+    - The Postgres app-state backend isn't available (DuckDB-backed
+      instance — `data_app_tables` is PG-only, see `CLAUDE.md` -> "Dual-backend
+      discipline"): ``{"status": "error", "error": "requires_postgres_backend",
+      "detail": {"feature": ...}}``. Chosen over "skipped" because a
+      declared `tables.json` genuinely could not be applied, which is worth
+      surfacing distinctly from "there was nothing to apply".
+    - Otherwise ``{"status": "applied", "created": [table, ...],
+      "columns_added": {table: [col, ...]}, "type_conflict": {table:
+      {"conflicts": [...], "removals": [...]}}, "invalid": {table: {"code":
+      ..., "detail": {...}}}, "unchanged": [table, ...]}`` — one entry per
+      table, in exactly one of the five buckets. A table whose file
+      declaration removed columns relative to the stored schema lands in
+      `type_conflict` with `conflicts: []` and a non-empty `removals` (never
+      applied — evolution stays additive-only per `tables.diff_schema`); that
+      `removals` list is the "removed_in_file" signal callers read.
     """
-    raise NotImplementedError
+    raw = read_blob(repo_slug, ref, "agnes-config/tables.json", max_bytes=262144)
+    if raw is None:
+        return {"status": "skipped", "reason": "no_file"}
+
+    try:
+        declarations = tables.parse_tables_file(raw)
+    except tables.SchemaError as exc:
+        logger.warning(
+            "apply_tables_file: agnes-config/tables.json for %s@%s is invalid: %s %s",
+            repo_slug,
+            ref,
+            exc.code,
+            exc.detail,
+        )
+        return {"status": "error", "error": exc.code, "detail": exc.detail}
+
+    created: list[str] = []
+    columns_added: dict[str, list[str]] = {}
+    type_conflict: dict[str, dict] = {}
+    invalid: dict[str, dict] = {}
+    unchanged: list[str] = []
+
+    try:
+        for table, declaration in declarations.items():
+            try:
+                result = declare_table(
+                    app_row, table, declaration, actor_id=actor_id, declared_via="repo", limits=limits
+                )
+            except tables.SchemaConflict as exc:
+                type_conflict[table] = {"conflicts": exc.conflicts, "removals": exc.removals}
+            except tables.SchemaError as exc:
+                invalid[table] = {"code": exc.code, "detail": exc.detail}
+            except TableIdTaken as exc:
+                invalid[table] = {"code": "table_id_taken", "detail": {"view": exc.view}}
+            except QuotaExceeded as exc:
+                invalid[table] = {"code": exc.code, "detail": exc.detail}
+            else:
+                if result["created"]:
+                    created.append(table)
+                elif result["columns_added"]:
+                    columns_added[table] = result["columns_added"]
+                else:
+                    unchanged.append(table)
+    except RequiresPostgresBackend as exc:
+        # Systemic, not per-table — every remaining table would fail the
+        # same way, so short-circuit rather than repeat the same finding
+        # once per declared table.
+        logger.warning("apply_tables_file: %s@%s needs the Postgres app-state backend: %s", repo_slug, ref, exc)
+        return {"status": "error", "error": "requires_postgres_backend", "detail": {"feature": exc.feature}}
+
+    log_safe(
+        user_id=actor_id,
+        action="data_app.tables_apply",
+        resource=f"data_app:{app_row['slug']}",
+        params={
+            "created": len(created),
+            "columns_added": len(columns_added),
+            "type_conflict": len(type_conflict),
+            "invalid": len(invalid),
+            "unchanged": len(unchanged),
+        },
+    )
+    return {
+        "status": "applied",
+        "created": created,
+        "columns_added": columns_added,
+        "type_conflict": type_conflict,
+        "invalid": invalid,
+        "unchanged": unchanged,
+    }
 
 
 def purge_all_for_app(app_row: dict, actor_id: str, *, limits: TableLimits) -> list[str]:
-    """Task F: tear down every table this app declared (draft/app delete).
+    """Tear down every table this app declared (draft teardown / app delete).
 
-    Stubbed here so task F's diff only fills in the body.
+    Per-table best-effort: one table's `delete_table` failure is logged and
+    skipped rather than aborting the rest — mirrors `reap_idle_data_apps`'s
+    per-row try/except (`app/api/data_apps.py`). Returns the view names that
+    were actually deleted. `limits` is accepted for signature symmetry with
+    every other entry point in this module; deletion has no configurable cap
+    to apply.
     """
-    raise NotImplementedError
+    deleted: list[str] = []
+    for row in data_app_tables_repo().list_for_app(app_row["id"]):
+        try:
+            delete_table(app_row["id"], row["table_name"], actor_id=actor_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "purge_all_for_app: failed to delete table %r for app %s: %s",
+                row["table_name"],
+                app_row.get("slug"),
+                exc,
+            )
+            continue
+        deleted.append(row["view_name"])
+    return deleted

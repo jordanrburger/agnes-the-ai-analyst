@@ -218,6 +218,38 @@ def _print_deploy_check(report: Optional[dict]) -> None:
         typer.echo(f"  [{finding.get('rule_id', '?')}] {loc}: {finding.get('message', '')}")
 
 
+def _print_tables_result(result: Optional[dict]) -> None:
+    """Human-readable summary of a deploy's ``agnes-config/tables.json``
+    apply (``src.data_apps.tables_service.apply_tables_file``).
+
+    Silent for the common case (no ``tables.json`` in the repo, or an
+    external repo — nothing was even attempted); a genuine outcome —
+    created/evolved/conflicting/invalid tables, or an apply error — gets a
+    short ``Tables:`` block.
+    """
+    if not result or result.get("status") == "skipped":
+        return
+    if result.get("status") == "error":
+        typer.echo(f"Tables: error applying agnes-config/tables.json ({result.get('error')})")
+        return
+    lines: list[str] = []
+    for table in result.get("created") or []:
+        lines.append(f"  created: {table}")
+    for table, cols in (result.get("columns_added") or {}).items():
+        lines.append(f"  columns added to {table}: {', '.join(cols)}")
+    for table, conflict in (result.get("type_conflict") or {}).items():
+        conflicts = conflict.get("conflicts") or []
+        removals = conflict.get("removals") or []
+        lines.append(f"  not applied (schema_incompatible) {table}: conflicts={conflicts} removals={removals}")
+    for table, detail in (result.get("invalid") or {}).items():
+        lines.append(f"  invalid {table}: {detail.get('code')}")
+    if not lines:
+        return
+    typer.echo("Tables:")
+    for line in lines:
+        typer.echo(line)
+
+
 def _not_found(slug: str) -> None:
     typer.echo(f"Data app not found: {slug}", err=True)
     typer.echo("Try: agnes app list  — to see the apps you can access.", err=True)
@@ -429,6 +461,7 @@ def deploy_app(
 
     typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
     _print_deploy_check(body.get("deploy_check"))
+    _print_tables_result(body.get("tables"))
 
 
 # ---------------------------------------------------------------------------

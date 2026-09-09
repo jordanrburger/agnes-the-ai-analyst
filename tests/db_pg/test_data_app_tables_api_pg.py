@@ -17,6 +17,9 @@ without inventing a second app-bootstrap path.
 
 from __future__ import annotations
 
+import json
+import subprocess
+
 import pytest
 import yaml
 
@@ -70,6 +73,60 @@ def _service_token(slug: str, owner_id: str = "owner1", owner_email: str = "owne
 
     _token_id, jwt_token = _mint_service_token(slug, {"id": owner_id, "email": owner_email})
     return jwt_token
+
+
+class _FakeRunner:
+    """Minimal stand-in for the apps-runner sidecar client — just enough for
+    `deploy_data_app`'s `redeploy_current` call to succeed without a real
+    Docker socket. Mirrors `tests/test_data_apps_api.py::_FakeRunner`."""
+
+    def __init__(self):
+        self.up_calls = []
+        self.stop_calls = []
+
+    def up(self, slug, spec, config_json):
+        self.up_calls.append((slug, spec, config_json))
+        return {"container": "running", "ready": True}
+
+    def stop(self, slug, mode="recreate"):
+        self.stop_calls.append((slug, mode))
+        return {"container": "stopped", "ready": False}
+
+
+@pytest.fixture
+def fake_runner(monkeypatch):
+    import app.api.data_apps as data_apps_api
+
+    runner = _FakeRunner()
+    monkeypatch.setattr(data_apps_api, "_runner", lambda: runner)
+    return runner
+
+
+def _seed_commit(slug: str, data_dir, files: dict[str, str]) -> None:
+    """Materialize `slug`'s bare repo (idempotent) and push one commit
+    containing `files` (repo-relative path -> text content) onto `main` —
+    the shape a deploy needs to apply `agnes-config/tables.json`. A fresh
+    work-tree clone per call so seeding several commits for the same slug
+    (e.g. an evolve-then-conflict test) never collides on a leftover
+    directory from an earlier call."""
+    import uuid
+
+    from src.data_apps.git_repos import init_app_repo
+
+    repo_dir = init_app_repo(slug)
+    work = data_dir / f"work-{slug}-{uuid.uuid4().hex[:8]}"
+    subprocess.run(["git", "clone", str(repo_dir), str(work)], check=True, capture_output=True)
+    for rel_path, content in files.items():
+        target = work / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    subprocess.run(["git", "-C", str(work), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(work), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "c1"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(work), "push", "origin", "HEAD:main"], check=True, capture_output=True)
 
 
 class TestDeclare:
@@ -492,3 +549,165 @@ class TestDelete:
         resp = env["client"].delete(f"/api/data-apps/{env['slug']}/tables/ghost", headers=_auth(env["owner_token"]))
         assert resp.status_code == 404
         assert resp.json()["detail"] == "table_not_declared"
+
+
+class TestDeployAppliesTablesFile:
+    """Deploy-time `agnes-config/tables.json` (task F) — this is the ONE
+    backend where a valid file can actually be applied end-to-end, since
+    `data_app_tables` is Postgres-only (A3)."""
+
+    def test_deploy_creates_declared_tables(self, env, fake_runner):
+        tables_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}})
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": tables_json})
+
+        resp = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert resp.status_code == 200, resp.text
+        tables = resp.json()["tables"]
+        assert tables["status"] == "applied"
+        assert tables["created"] == ["answers"]
+
+        from src.repositories import data_app_tables_repo
+
+        decl = data_app_tables_repo().get_by_app_table(env["app_id"], "answers")
+        assert decl is not None
+        assert decl["declared_via"] == "repo"
+
+    def test_second_deploy_with_the_same_file_reports_unchanged(self, env, fake_runner):
+        tables_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}})
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": tables_json})
+        first = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert first.status_code == 200, first.text
+
+        second = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert second.status_code == 200, second.text
+        tables = second.json()["tables"]
+        assert tables["status"] == "applied"
+        assert tables["unchanged"] == ["answers"]
+        assert tables["created"] == []
+
+    def test_type_conflict_is_reported_without_blocking_the_deploy(self, env, fake_runner):
+        first_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}})
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": first_json})
+        first = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert first.status_code == 200, first.text
+
+        conflicting_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "INTEGER"}]}}})
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": conflicting_json})
+        second = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        # The deploy itself still succeeds — a conflicting table.json entry
+        # is reported, never a reason to refuse the deploy.
+        assert second.status_code == 200, second.text
+        tables = second.json()["tables"]
+        assert tables["status"] == "applied"
+        assert "answers" in tables["type_conflict"]
+        assert tables["type_conflict"]["answers"]["conflicts"][0]["name"] == "q1"
+
+        from src.repositories import data_app_tables_repo
+
+        # Never applied — the stored schema keeps the ORIGINAL type.
+        decl = data_app_tables_repo().get_by_app_table(env["app_id"], "answers")
+        assert decl["columns"][0]["type"] == "VARCHAR"
+
+    def test_invalid_json_is_an_error_but_the_deploy_still_succeeds(self, env, fake_runner):
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": "not json at all"})
+        resp = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert resp.status_code == 200, resp.text
+        tables = resp.json()["tables"]
+        assert tables["status"] == "error"
+        assert tables["error"] == "tables_file_invalid_json"
+
+    def test_external_repo_is_skipped(self, env, fake_runner):
+        from src.repositories import data_apps_repo
+
+        data_apps_repo().create(
+            slug="extsurvey",
+            name="ExtSurvey",
+            owner_user_id="owner1",
+            repo_mode="external",
+            repo_url="https://example.com/org/app.git",
+            repo_branch="main",
+        )
+        resp = env["client"].post("/api/data-apps/extsurvey/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["tables"] == {"status": "skipped", "reason": "external_repo"}
+
+    def test_tables_apply_audit_row_is_written(self, env, fake_runner):
+        tables_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}})
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": tables_json})
+        resp = env["client"].post(f"/api/data-apps/{env['slug']}/deploy", json={}, headers=_auth(env["owner_token"]))
+        assert resp.status_code == 200, resp.text
+
+        from src.repositories import audit_repo
+
+        rows, _ = audit_repo().query(action="data_app.tables_apply", resource=f"data_app:{env['slug']}")
+        assert rows, "data_app.tables_apply audit row missing"
+        assert rows[0]["params"]["created"] == 1
+        assert rows[0]["params"]["unchanged"] == 0
+
+
+class TestLifecycleTablesOnPostgres:
+    """Draft teardown purges its own declared tables; app delete leaves
+    tables in the catalog and records them for audit (task F's lifecycle
+    hooks)."""
+
+    def test_draft_teardown_purges_its_declared_tables(self, env, fake_runner):
+        tables_json = json.dumps({"tables": {"answers": {"columns": [{"name": "q1", "type": "VARCHAR"}]}}})
+        # Seeded onto `main` BEFORE the draft branches off it, so the new
+        # branch inherits the file — `ensure_branch` branches from `main`.
+        _seed_commit(env["slug"], env["data_dir"], {"agnes-config/tables.json": tables_json})
+
+        draft = (
+            env["client"]
+            .post(f"/api/data-apps/{env['slug']}/drafts", json={"branch": "init"}, headers=_auth(env["owner_token"]))
+            .json()
+        )
+        deploy = env["client"].post(
+            f"/api/data-apps/{draft['slug']}/deploy", json={"mode": "dev"}, headers=_auth(env["owner_token"])
+        )
+        assert deploy.status_code == 200, deploy.text
+        assert deploy.json()["tables"]["created"] == ["answers"]
+
+        from src.data_apps import tables as tables_mod
+        from src.data_apps import tables_service
+        from src.repositories import data_app_tables_repo, data_apps_repo, table_registry_repo
+
+        draft_row = data_apps_repo().get_by_slug(draft["slug"])
+        decl = data_app_tables_repo().get_by_app_table(draft_row["id"], "answers")
+        assert decl is not None
+        view = decl["view_name"]
+        source = tables_mod.source_name_for(draft_row["id"])
+        source_dir = tables_service._source_dir(source)
+        assert source_dir.exists()
+
+        teardown = env["client"].delete(
+            f"/api/data-apps/{env['slug']}/drafts/{draft['slug']}", headers=_auth(env["owner_token"])
+        )
+        assert teardown.status_code == 204, teardown.text
+
+        assert data_app_tables_repo().get_by_app_table(draft_row["id"], "answers") is None
+        assert table_registry_repo().get(view) is None
+        assert not source_dir.exists()
+
+    def test_delete_leaves_tables_and_records_them_in_the_audit_row(self, env, fake_runner):
+        client = env["client"]
+        declare = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        assert declare.status_code == 201, declare.text
+        view = declare.json()["view"]
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}", headers=_auth(env["owner_token"]))
+        assert resp.status_code == 204, resp.text
+
+        from src.repositories import data_app_tables_repo
+
+        # Tables survive the app delete — an admin purges them separately.
+        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is not None
+
+        from src.repositories import audit_repo
+
+        rows, _ = audit_repo().query(action="data_app.delete", resource=f"data_app:{env['slug']}")
+        assert rows, "data_app.delete audit row missing"
+        assert rows[0]["params"]["tables_left_in_catalog"] == [view]
