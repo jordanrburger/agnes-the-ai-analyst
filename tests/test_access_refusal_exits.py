@@ -401,6 +401,33 @@ class TestTheReadOutRenders:
         )
         assert "tpol__why" not in html
 
+    def test_an_uncounted_remote_table_is_not_claimed_to_show_rows(self):
+        """A policied remote table gets `applies: true, rows_visible: null,
+        reason: "ok"` with a skip note — the server refused to run a live
+        scan for a page load. That is an unknown, not a confirmed count, so
+        neither the summary nor the overflow line may say it shows rows."""
+        remote = {
+            "table_id": "tbl_remote",
+            "readable": True,
+            "policy": {
+                "applies": True, "rows_visible": None, "reason": "ok",
+                "note": "row count skipped for a remote (BigQuery) table to avoid a live scan",
+            },
+        }
+        full = {"table_id": "tbl_full", "readable": True, "policy": {"applies": True, "rows_visible": 5, "reason": "ok"}}
+        blind = {"table_id": "tbl_blind", "readable": True, "policy": {"applies": True, "rows_visible": 0, "reason": "empty_slice"}}
+        plain = {"table_id": "tbl_plain", "readable": True, "policy": {"applies": False, "rows_visible": None, "reason": "ok"}}
+
+        html = self._render({"tables": [remote, full, plain]})
+        assert "shows them rows" not in html, "an uncounted table was reported as confirmed data"
+        assert "None of 3 tables is known to show them nothing. 1 table could not be counted." in html
+
+        html = self._render({"tables": [remote, full, blind]})
+        assert "1 of 3 tables show them nothing. 1 table could not be counted." in html
+
+        html = self._render({"tables": [full, plain]})
+        assert "Every one of 2 tables shows them rows." in html, "unpolicied and counted tables still read as showing rows"
+
     def test_a_zero_count_under_reason_ok_still_counts_as_blind(self):
         """`reason: "ok"` with `rows_visible: 0` is a real server shape — an
         admin-bypass read or an unpolicied table that is simply empty — and

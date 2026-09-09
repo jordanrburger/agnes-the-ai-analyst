@@ -161,13 +161,31 @@
 
   /* The lede. It names the finding first — how many tables show nothing —
      because that is the number somebody opened this for. */
+  /* A policied table whose count was skipped (a remote table: the server
+     will not run a live scan for a page load) is neither blind nor proven
+     to show rows — `applies: true, rows_visible: null, reason: "ok"`.
+     Saying "every one shows rows" over that is claiming a count nobody
+     took; it is reported as uncounted instead. An unpolicied table
+     (`applies: false`) has nothing to count and does show rows. */
+  function uncounted(entry) {
+    var p = (entry && entry.policy) || {};
+    return rank(entry) !== 0 && !!p.applies && p.rows_visible == null;
+  }
+
   function summary(entries, audience) {
     var blind = entries.filter(function (e) { return rank(e) === 0; }).length;
+    var unknown = entries.filter(uncounted).length;
     var them = audience === "self" ? "you" : "them";
     var n = entries.length;
     var tables = n === 1 ? "table" : "tables";
-    if (!blind) return "Every one of " + n + " " + tables + " shows " + them + " rows.";
-    return blind + " of " + n + " " + tables + " show " + them + " nothing.";
+    var tail = unknown
+      ? " " + unknown + (unknown === 1 ? " table" : " tables") + " could not be counted."
+      : "";
+    if (!blind) {
+      if (!unknown) return "Every one of " + n + " " + tables + " shows " + them + " rows.";
+      return "None of " + n + " " + tables + " is known to show " + them + " nothing." + tail;
+    }
+    return blind + " of " + n + " " + tables + " show " + them + " nothing." + tail;
   }
 
   /* `payload` is the whole effective-access body. Returns "" when it carries
@@ -226,10 +244,13 @@
          if every table on the instance shows nothing, the hidden ones do
          too, and the line has to be able to say so. */
       var hiddenBlind = hidden.filter(function (e) { return rank(e) === 0; }).length;
+      var hiddenUnknown = hidden.filter(uncounted).length;
       more = '<div class="tpol__more">+' + hidden.length + " more" +
         (hiddenBlind
           ? ", " + hiddenBlind + " of which show nothing"
-          : " — every one of them shows rows") + "</div>";
+          : hiddenUnknown
+            ? " — none of them is known to show nothing"
+            : " — every one of them shows rows") + "</div>";
     }
     return '<div class="tpol">' +
       '<div class="tpol__head">' + esc(o.title || "What Agnes shows in each table") +
