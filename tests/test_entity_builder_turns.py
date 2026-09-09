@@ -297,13 +297,19 @@ class TestNameAndDescriptionAreDerivedNotAsked:
     (Vertex, claude-sonnet-5), same prompt, same schema, first turn on an
     empty panel, three runs each:
 
-        without the rule:  patch keys ['body'] ['body'] ['body']
-        with the rule:     ['body','category','description','name'],
-                           ['description','name'], ['description','name']
+        no rule:      body 3/3, name+description 0/3
+        first wording: name+description 3/3, but body only 1/3 — the rule
+                       replaced the turn's work instead of adding to it, and
+                       an author got a filled-in name over an empty body
+        final wording: all three present 5/5, body 549-937 chars
 
-    So the pin exists to stop the rule being deleted silently, which would
-    put the panel back to a name and a trigger the author has to sit through
-    two more turns to get.
+    The middle row is why the rule now says "IN ADDITION to the work of the
+    turn, never instead of it" and why a second rule states outright that the
+    body is the item. Filling `description` also satisfies the `purpose`
+    slot's `known` predicate, so the model had structural permission to treat
+    identity as the turn's whole output and move on.
+
+    So the pin exists to stop either rule being deleted silently.
     """
 
     def test_the_system_prompt_orders_them_derived_on_the_first_write(self):
@@ -314,7 +320,9 @@ class TestNameAndDescriptionAreDerivedNotAsked:
         prose = " ".join(SYSTEM.split())
 
         assert "NAME and DESCRIPTION are always derived, never asked" in prose
-        assert "first turn in which you write any real content must carry them" in prose
+        # The additive half. Without it the rule traded the body away.
+        assert "IN ADDITION to the work of the turn, never instead of it" in prose
+        assert "The BODY is the item" in prose
 
     def test_both_fields_are_patchable_for_every_markdown_type(self):
         """The rule is only obeyable if the patch can carry them."""
@@ -323,3 +331,30 @@ class TestNameAndDescriptionAreDerivedNotAsked:
         for type_ in ("skill", "agent", "plugin"):
             assert "name" in PATCHABLE[type_]
             assert "description" in PATCHABLE[type_]
+
+
+def test_discarding_a_draft_returns_to_the_type_picker():
+    """Discard used to re-render the builder over a blank draft.
+
+    An empty form looks the same as a builder that failed to load, and it
+    answers none of "so what now" — the author has just said they do not
+    want this thing, and the next question is which thing they do want.
+    `type = null` is the page's own name for that first step (see the
+    declaration comment: "null -> step 1 expanded, nothing below it yet").
+
+    Asserted against the template text the way `/library`'s own tier test
+    does — the handler is delegated inline JS with no seam to call.
+    """
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "skills.html").read_text()
+    handler = page.split("t.id === 'sk-discard'", 1)[1].split("toast('Draft discarded.')", 1)[0]
+
+    assert "type = null;" in handler, "discard left the author in the builder"
+    # The transcript belongs to the discarded draft; carrying it would open
+    # the next one mid-conversation about the thing just thrown away.
+    assert "convs[type] = []" in handler
+    # `?type=` is read once, at init, so leaving it behind would put a reload
+    # straight back into the form the author just abandoned.
+    assert "dp.delete('type')" in handler
+    assert "replaceState" in handler

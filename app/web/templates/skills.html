@@ -3538,6 +3538,28 @@
       _reviewBannerHtml = null;
       var wrap = document.getElementById('sk-review-banner-wrap');
       if (wrap) wrap.remove();
+      /* Back to step 1, not to an empty form. Discarding used to re-render
+         the BUILDER over a blank draft, which looks the same as a builder
+         that failed to load and offers no answer to "so what now" — the
+         author has just said they do not want this thing, and the next
+         question is which thing they do want. `type = null` is that step.
+         The assistant's transcript goes with it: keeping it would open the
+         next draft mid-conversation about the discarded one. */
+      convs[type] = [];
+      openedFor[type] = false;
+      preview.reset();
+      type = null;
+      /* A deep link is read once, at init — so leaving `?type=` behind would
+         put a reload straight back into the form the author just abandoned.
+         Stripped the same way the spotlight param is, one-shot and
+         non-fatal if history is unavailable. */
+      try {
+        var dp = new URLSearchParams(window.location.search);
+        dp.delete('type');
+        dp.delete('edit');
+        var dqs = dp.toString();
+        history.replaceState(null, '', window.location.pathname + (dqs ? '?' + dqs : ''));
+      } catch (e) { /* history unavailable — non-fatal */ }
       render();
       toast('Draft discarded.');
     }
