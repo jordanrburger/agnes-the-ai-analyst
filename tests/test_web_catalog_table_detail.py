@@ -140,10 +140,20 @@ class TestCatalogTableDetail:
 
     def test_bulk_member_lookup_failure_degrades_not_500(self, seeded_app, monkeypatch):
         """F2 (review): if the bulk membership query raises, the route must
-        degrade via the existing logged fail-closed path — 403 for a
-        non-admin, 200 for admin — never a 500. The bulk call was moved
-        back inside the parent-package try/except so a query failure can't
-        bypass the final authorization check."""
+        never 500. The bulk call was moved back inside the parent-package
+        try/except so a query failure degrades the (informational)
+        parent-packages listing instead of crashing the request.
+
+        Since Task E added a ``can_access_table(user, table_id, conn)``
+        fallback to this route's own gate, a genuinely granted analyst no
+        longer depends solely on the broken local enumeration for the
+        final yes/no: ``can_access_table`` re-derives package membership
+        via ``StackResolver`` + ``list_packages_of_table`` — neither of
+        which the monkeypatch below touches — so they still see the table
+        (200) while the parent-packages list silently degrades. A table
+        the analyst holds no grant on at all is unaffected by the bulk
+        failure either way and stays fail-closed (403), never a 500.
+        """
         from src.repositories.data_packages import DataPackagesRepository
 
         def _boom(self, *args, **kwargs):
@@ -158,14 +168,25 @@ class TestCatalogTableDetail:
         _grant_pkg("Everyone", pkg_id, requirement="available", users=["analyst1"])
         c = seeded_app["client"]
 
-        # Non-admin: bulk failure → fail-closed 403 (not 500).
+        # Non-admin, genuinely granted: bulk failure degrades the
+        # parent-packages listing only — can_access_table's independent
+        # path still resolves the real grant → 200, never a 500.
         resp = c.get(f"/catalog/t/{table_id}", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 403
+        assert resp.status_code == 200
 
         # Admin: god-mode is resolved before the try, so a bulk failure
         # still renders (degraded, empty parent_packages) → 200 (not 500).
         resp = c.get(f"/catalog/t/{table_id}", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
+
+        # Non-admin, genuinely ungranted: no package contains this table at
+        # all, so neither the (broken) bulk enumeration nor
+        # can_access_table can produce a yes — still fail-closed 403, not
+        # a 500, even while the bulk query is raising.
+        ungranted_table_id = f"t-{uuid.uuid4().hex[:8]}"
+        _make_table(ungranted_table_id, "Ungranted Table")
+        resp = c.get(f"/catalog/t/{ungranted_table_id}", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 403
 
 
 # ── table access policies (design doc §11; plan Task 13) ───────────────────
@@ -197,7 +218,7 @@ def _seed_profile(table_id: str, columns: list[dict]) -> None:
 # "products" sibling, `finance_user`/`finance_token` granted both via a data
 # package (satisfying this route's OWN package-grant RBAC gate, not just the
 # stack check the resolver uses).
-from tests.test_access_policy_effective_schema import policied_invoices  # noqa: F401,E402
+from tests.test_access_policy_effective_schema import policied_invoices  # noqa: F401
 
 
 class TestCatalogTableDetailAccessPolicy:
