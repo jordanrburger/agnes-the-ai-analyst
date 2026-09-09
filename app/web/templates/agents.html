@@ -1081,7 +1081,9 @@
       'surfaces are being rolled out one by one; marking one records where you want this agent once it lands, and ' +
       'publishes nothing yet.</div>' +
       SURFACE_DEFS.map(function (d) {
-        var on = !!a.surfaces[d.id];
+        // The base surface is always on whatever the stored flag says (the
+        // Chat button on every card is the proof), so its state reads true.
+        var on = d.base || !!a.surfaces[d.id];
         var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Plan');
         return '<div class="ag-row">' +
           '<div class="ag-row-body">' +
