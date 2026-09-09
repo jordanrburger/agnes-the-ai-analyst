@@ -9,6 +9,7 @@ actionable; the tests below hold it to exactly that.
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -157,6 +158,7 @@ def test_the_row_says_who_can_use_it_and_how_far_it_reaches(world):
     body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     shared = body.split('data-agent-id="ada-analyst"', 1)[1].split("</tr>", 1)[0]
     assert ">Everyone<" in shared
+    assert "Everything the owner has" in shared  # open modes: passthrough, whatever is attached
     assert 'data-shared="Shared with a group"' in body
     solo = body.split('data-agent-id="bo-reviewer"', 1)[1].split("</tr>", 1)[0]
     assert "Owner only" in solo
@@ -253,6 +255,58 @@ def test_deleting_removes_the_agent_its_tokens_and_its_grants(world):
     # Gone from the inventory too.
     body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     assert 'data-agent-id="ada-analyst"' not in body
+
+
+def test_a_half_finished_delete_can_be_retried_to_completion(world, monkeypatch):
+    """The delete is several independent writes. If one fails after the
+    soft-delete, the agent must not be stranded as a tombstone the route then
+    404s on: the caller gets a retryable error, the audit row says cleanup was
+    incomplete, and the retry finishes the job."""
+    import app.api.agents_admin as owner_mod
+    from src.repositories import agents_repo, audit_repo, resource_grants_repo
+
+    calls = {"n": 0}
+
+    def _flaky_cascade(agent_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("object store down")
+
+    monkeypatch.setattr(owner_mod, "_cascade_delete_agent_resources", _flaky_cascade)
+    h = _auth(world["admin_token"])
+    first = world["client"].delete("/api/admin/agents/ada-analyst", headers=h)
+    assert first.status_code == 500 and first.json()["detail"]["code"] == "agent_cleanup_incomplete"
+    assert agents_repo().get_by_id("ada-analyst")["deleted_at"] is not None  # tokens are dead from here
+    def _params(row):
+        raw = row["params"]
+        return json.loads(raw) if isinstance(raw, str) else (raw or {})
+
+    rows, _ = audit_repo().query(action_in=["agent.admin_delete"])
+    assert rows and _params(rows[0])["cleanup_complete"] is False
+    # The grant survived the failed attempt…
+    assert [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == "ada-analyst"]
+    # …and the retry is accepted on the tombstone and finishes it.
+    second = world["client"].delete("/api/admin/agents/ada-analyst", headers=h)
+    assert second.status_code == 204
+    assert not [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == "ada-analyst"]
+    rows, _ = audit_repo().query(action_in=["agent.admin_delete"])
+    assert _params(rows[0])["cleanup_complete"] is True
+
+
+def test_reach_is_decided_by_the_scope_modes_not_by_attachments():
+    """The runtime passes an all-'all' agent straight through whatever its
+    knowledge JSON says (`agent_is_passthrough`); the builder flips a mode to
+    'selected' when something is attached. So a legacy row with attachments
+    but open modes reaches everything its owner has, and must say so."""
+    from app.services.admin_agents_inventory import reach_of
+
+    open_modes = dict(plugins_mode="all", connections_mode="all", tables_mode="all", memory_mode="all")
+    assert reach_of({**open_modes, "knowledge": ["pkg-1"], "plugins": []})["kind"] == "all"
+    assert reach_of({**open_modes, "tables_mode": "selected", "knowledge": ["pkg-1"]}) == {
+        "kind": "narrowed",
+        "knowledge": 1,
+        "plugins": 0,
+    }
 
 
 def test_the_default_agent_cannot_be_deleted_even_by_an_admin(world):

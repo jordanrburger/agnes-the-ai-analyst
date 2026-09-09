@@ -57,12 +57,16 @@ def live_agent_tokens_by_agent() -> Dict[str, int]:
 def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
     """How far the agent's authority extends, RELATIVE TO ITS OWNER.
 
-    `all` — every mode column is `'all'` and nothing is attached: the agent
-    reaches exactly what its owner reaches (the seeded default is the common
-    case). `narrowed` — the owner attached knowledge and/or capabilities, or
-    pinned a mode to `'selected'`: the agent reaches a subset of the owner's
-    access. Either way it never exceeds the owner; that is the invariant the
-    page's copy leans on.
+    `all` — every mode column is `'all'`: the runtime passes the owner's
+    identity straight through (`agent_is_passthrough`), so the agent reaches
+    exactly what its owner reaches — the seeded default is the common case.
+    `narrowed` — some mode is not `'all'`, so the runtime intersects. The MODES
+    decide, not the attachments: the builder flips a mode to `'selected'`
+    whenever the owner attaches something (v122 backfilled older rows), and a
+    legacy row with attachments but all-`'all'` modes is enforced as
+    passthrough, so labelling it narrowed would understate its reach. The
+    attachment counts ride along as detail. Either way the agent never exceeds
+    its owner; that is the invariant the page's copy leans on.
     """
     modes = (
         agent.get("plugins_mode"),
@@ -72,7 +76,7 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
     )
     knowledge = agent.get("knowledge") or []
     plugins = agent.get("plugins") or []
-    narrowed = any(m and m != "all" for m in modes) or bool(knowledge) or bool(plugins)
+    narrowed = any(m != "all" for m in modes)
     return {
         "kind": "narrowed" if narrowed else "all",
         "knowledge": len(knowledge),
@@ -84,7 +88,11 @@ def build_inventory() -> Dict[str, Any]:
     """Rows for `/admin/agents`, plus the aggregates its strip and facets read.
 
     Every subsystem is read once, batched: agents, their scope rows, all
-    users, all agent grants, all groups, all tokens. A failure in one of the
+    users, all agent grants, all groups, all tokens. That is six whole-table
+    reads per page load — fine at the scale an admin console runs at today;
+    if an instance ever holds tokens or users in the hundreds of thousands,
+    the fix is a filtered projection per repository (tokens by agent, users by
+    id), not per-row queries. A failure in one of the
     side reads (tokens, grants) degrades THAT column to "unknown" rather than
     taking the page down — the list of agents is the fact the admin came for.
     """
