@@ -608,6 +608,7 @@ from app.api.admin_analytics import router as admin_analytics_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.api.data_apps import router as data_apps_router
+from app.api.data_apps_tables import router as data_apps_tables_router
 from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
@@ -3200,6 +3201,7 @@ def create_app() -> FastAPI:
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.
     app.include_router(data_apps_router)
+    app.include_router(data_apps_tables_router)
 
     # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
     # (detail) — see app/web/router.py's `apps_web_router`. MUST be

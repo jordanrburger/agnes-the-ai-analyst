@@ -276,6 +276,11 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_share_get",
         "data_app_share",
         "data_app_set_data_identity",
+        # App-owned tables (data-apps write-back path, task C).
+        "data_app_tables_list",
+        "data_app_table_declare",
+        "data_app_table_append",
+        "data_app_table_delete",
         "agnes_data_app_preview",
         "agnes_data_app_refresh",
         "agnes_data_app_close",
@@ -462,6 +467,10 @@ _TITLE_VERBS = {
     "reattach",
     "link",
     "unlink",
+    # App-owned tables (data-apps write-back path, task C) — the vocabulary
+    # was simply missing these two, same reasoning as detach/reattach above.
+    "declare",
+    "append",
 }
 
 

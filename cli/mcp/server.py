@@ -1125,6 +1125,104 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
         raise ValueError(_mcp_error(f"data_app_set_data_identity({slug})", exc)) from exc
 
 
+@tool(read_only=True)
+def data_app_tables_list(slug: str) -> dict:
+    """List an app-owned table's declarations (row/size/part counts, no row content).
+
+    Owner/Admin, or the app's own ``data-app:<slug>`` service token.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"tables": [...]}``. Mirrors ``GET /api/data-apps/{slug}/tables``
+    and ``agnes app tables list``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{slug}/tables")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_tables_list({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_table_declare(
+    slug: str,
+    table: str,
+    columns: list[dict],
+    primary_key: list[str] | None = None,
+    description: str = "",
+) -> dict:
+    """Declare a new app-owned table, or additively evolve an existing one.
+
+    Evolution is additive-only — a type change or a column removal fails with
+    ``schema_incompatible`` rather than being silently applied. Owner/Admin,
+    or the app's own ``data-app:<slug>`` service token.
+
+    Args:
+        slug:        The app's slug.
+        table:       Table name (``[a-z][a-z0-9_]*``, starts with a letter).
+        columns:     ``[{"name": "q1", "type": "VARCHAR"}, ...]``.
+        primary_key: Optional list of column names.
+        description: Optional table description.
+
+    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id"}``.
+    Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
+    ``agnes app tables declare``.
+    """
+    payload: dict = {"columns": columns}
+    if primary_key is not None:
+        payload["primary_key"] = primary_key
+    if description:
+        payload["description"] = description
+    try:
+        return api_put_json(f"/api/data-apps/{slug}/tables/{table}", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
+
+
+@tool(read_only=False)
+def data_app_table_append(slug: str, table: str, rows: list[dict]) -> dict:
+    """Append a batch of rows to a declared app-owned table.
+
+    Every value must be a scalar (string, number, boolean, or null) — never a
+    nested object/array. Owner/Admin, or the app's own ``data-app:<slug>``
+    service token.
+
+    Args:
+        slug:  The app's slug.
+        table: The declared table's name.
+        rows:  ``[{"col": "value", ...}, ...]``.
+
+    Returns ``{"table", "rows_written", "part"}``. Mirrors
+    ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
+    ``agnes app tables append``.
+    """
+    try:
+        return api_post_json(f"/api/data-apps/{slug}/tables/{table}/rows", {"rows": rows})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_append({slug}, {table})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True)
+def data_app_table_delete(slug: str, table: str) -> dict:
+    """Delete a declared app-owned table — parquet, registry row, and declaration all removed.
+
+    Owner/Admin only — the app's own service token is refused
+    (``403 service_token_cannot_delete``).
+
+    Args:
+        slug:  The app's slug.
+        table: The declared table's name.
+
+    Returns ``{"status": "deleted"}``. Mirrors
+    ``DELETE /api/data-apps/{slug}/tables/{table}`` and ``agnes app tables delete``.
+    """
+    try:
+        api_delete(f"/api/data-apps/{slug}/tables/{table}")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_delete({slug}, {table})", exc)) from exc
+    return {"status": "deleted"}
+
+
 @tool(read_only=False)
 def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     """Open or refresh the in-chat split-pane preview of a hosted data app.

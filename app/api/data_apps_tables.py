@@ -1,0 +1,290 @@
+"""REST surface for app-owned tables (hosted data apps write-back).
+
+Endpoints:
+
+  - ``GET    /api/data-apps/{slug}/tables``               — list declared tables
+  - ``GET    /api/data-apps/{slug}/tables/{table}``        — one table's declaration + stats
+  - ``PUT    /api/data-apps/{slug}/tables/{table}``        — declare or additively evolve
+  - ``POST   /api/data-apps/{slug}/tables/{table}/rows``   — append a batch of rows
+  - ``DELETE /api/data-apps/{slug}/tables/{table}``        — delete a declared table
+
+RBAC: owner, Admin, or the app's OWN ``data-app:<slug>`` service token may
+reach every route above except ``DELETE`` (service tokens never delete — see
+``_authorize``). A caller holding only a ``resource_grants`` view grant on the
+app is refused here even though it can view the app itself — this surface
+manages the app's OWN data, not a viewer's read access to it. All mutating
+routes go through ``src.data_apps.tables_service``, which does the actual
+validation/persistence/audit; this module's job is authorization and mapping
+typed exceptions to HTTP responses.
+
+``POST /api/data-apps/compact-tables`` (nightly compaction sweep) is a LATER
+task's addition to this file, not here yet.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+from app.api.data_apps import (
+    _effective_config,
+    _feature_gate,
+    _get_row_or_404,
+    _reject_linked,
+    _require_owner_or_admin,
+)
+from app.auth.access import is_user_admin
+from app.auth.dependencies import get_current_user, reject_keboola_header_credential
+from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX
+from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.session_principal import PRINCIPAL_TYPES
+from src.data_apps import tables, tables_service, tables_store
+from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
+
+# `app.auth.data_app_viewer` lands with the unmerged sibling PR (#2383) that
+# introduces `DataAppViewerPrincipal` — an owner-mode "append on behalf of a
+# named viewer" assertion. Absent here means the module doesn't exist YET on
+# this branch, not that the feature is disabled; `append_data_app_table_rows`
+# answers 501 `viewer_identity_unavailable` for a caller who supplies
+# ``viewer_assertion`` on an instance still missing the module. Referenced as
+# a plain module-level name (never re-imported per call) so tests can
+# monkeypatch this exact attribute.
+try:
+    from app.auth.data_app_viewer import verify_viewer_assertion
+except ImportError:  # pragma: no cover - lands with sibling PR #2383
+    verify_viewer_assertion = None  # type: ignore[assignment]
+
+router = APIRouter(prefix="/api/data-apps", tags=["data-apps"])
+
+
+class _DeclareTableBody(BaseModel):
+    columns: list[dict[str, Any]] = []
+    primary_key: list[str] | None = None
+    description: str | None = None
+
+
+class _AppendRowsBody(BaseModel):
+    rows: list[dict[str, Any]] = []
+    viewer_assertion: str | None = None
+
+
+def _token_payload(request: Request) -> dict:
+    """The current request's verified JWT payload, or ``{}``.
+
+    Stashed by ``app.auth.pat_resolver.resolve_token_to_user`` on every
+    successful PAT/session resolution (``_stash_payload``) — reading it back
+    here avoids re-verifying the bearer token a second time just to look at
+    its ``scope`` claim.
+    """
+    return getattr(request.state, "token_payload", None) or {}
+
+
+def _pin_service_scope(request: Request, slug: str) -> None:
+    """A ``data-app:<slug'>`` service token may only ever act on ITS OWN app.
+
+    ``resolve_token_to_user`` already resolves a service token to its
+    owner's plain user dict — the very same dict a browser session or a
+    scopeless PAT resolves to — so without this check an app owned by a
+    prolific admin/analyst could reach every OTHER app that same owner also
+    owns, service token included. A non-service-token caller (no ``scope``
+    claim, or one not prefixed ``data-app:``) is unaffected.
+    """
+    scope = _token_payload(request).get("scope") or ""
+    if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX) and scope != f"{DATA_APP_SERVICE_SCOPE_PREFIX}{slug}":
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _via_for(request: Request) -> str:
+    scope = _token_payload(request).get("scope") or ""
+    return "service_token" if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX) else "pat"
+
+
+def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewer: bool) -> tuple[str, str | None, str]:
+    """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
+
+    ``allow_viewer=True`` (every route but ``DELETE``) additionally accepts a
+    viewer principal pinned to this exact app — duck-typed rather than
+    ``isinstance``-checked against a named class, since ``DataAppViewerPrincipal``
+    lands with the unmerged sibling PR #2383 (see the module note on
+    ``verify_viewer_assertion``). Today no principal in ``PRINCIPAL_TYPES``
+    (``SessionPrincipal``/``AgentPrincipal``) satisfies the duck-type check, so
+    this branch is unreachable until that class exists — the mechanism is
+    still implemented here so wiring it up later needs no change to this
+    module.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        if not allow_viewer:
+            raise HTTPException(status_code=403, detail="forbidden")
+        if not (getattr(user, "slug", None) == slug and getattr(user, "app_id", None) == row["id"]):
+            raise HTTPException(status_code=403, detail="forbidden")
+        viewer_user_id = getattr(user, "viewer_user_id", None)
+        if not viewer_user_id:
+            raise HTTPException(status_code=403, detail="forbidden")
+        viewer = users_repo().get_by_id(viewer_user_id)
+        submitted_by = (viewer or {}).get("email")
+        return "viewer_token", submitted_by, viewer_user_id
+
+    _pin_service_scope(request, slug)
+    _require_owner_or_admin(user, row)
+    _reject_linked(row)
+    return _via_for(request), None, user["id"]
+
+
+def _schema_error_status(code: str) -> int:
+    return 422
+
+
+def _rows_error_status(code: str) -> int:
+    return 413 if code in ("too_many_rows", "request_too_large") else 422
+
+
+@router.get("/{slug}/tables")
+async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(get_current_user)):
+    _feature_gate()
+    row = _get_row_or_404(slug)
+    _authorize(request, user, row, slug, allow_viewer=True)
+    tables_out = await run_in_threadpool(tables_service.list_tables, row["id"])
+    return {"tables": tables_out}
+
+
+@router.get("/{slug}/tables/{table}")
+async def get_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
+    _feature_gate()
+    row = _get_row_or_404(slug)
+    _authorize(request, user, row, slug, allow_viewer=True)
+    decl = await run_in_threadpool(tables_service.get_table, row["id"], table)
+    if decl is None:
+        raise HTTPException(status_code=404, detail="table_not_declared")
+    return decl
+
+
+@router.put("/{slug}/tables/{table}", dependencies=[Depends(reject_keboola_header_credential)])
+async def declare_data_app_table(
+    slug: str,
+    table: str,
+    payload: _DeclareTableBody,
+    request: Request,
+    user: Any = Depends(get_current_user),
+):
+    _feature_gate()
+    row = _get_row_or_404(slug)
+    _via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
+    limits = tables_service.TableLimits.from_config(_effective_config())
+    declaration = {
+        "columns": payload.columns,
+        "primary_key": payload.primary_key,
+        "description": payload.description,
+    }
+    try:
+        result = await run_in_threadpool(
+            tables_service.declare_table,
+            row,
+            table,
+            declaration,
+            actor_id=actor_id,
+            declared_via="api",
+            limits=limits,
+        )
+    except tables.SchemaError as exc:
+        raise HTTPException(
+            status_code=_schema_error_status(exc.code), detail={"error": exc.code, **exc.detail}
+        ) from exc
+    except tables.SchemaConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "schema_incompatible", "conflicts": exc.conflicts, "removals": exc.removals},
+        ) from exc
+    except tables_service.TableIdTaken as exc:
+        raise HTTPException(status_code=409, detail={"error": "table_id_taken", "view": exc.view}) from exc
+    except tables_service.QuotaExceeded as exc:
+        raise HTTPException(status_code=409, detail={"error": exc.code, **exc.detail}) from exc
+
+    return JSONResponse(status_code=201 if result["created"] else 200, content=result)
+
+
+@router.post("/{slug}/tables/{table}/rows", dependencies=[Depends(reject_keboola_header_credential)])
+@_rate_limiter.limit("120/minute")
+async def append_data_app_table_rows(
+    request: Request,
+    slug: str,
+    table: str,
+    payload: _AppendRowsBody,
+    user: Any = Depends(get_current_user),
+):
+    _feature_gate()
+    row = _get_row_or_404(slug)
+    via, submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
+
+    if payload.viewer_assertion:
+        if verify_viewer_assertion is None:
+            raise HTTPException(status_code=501, detail="viewer_identity_unavailable")
+        claims = verify_viewer_assertion(row, payload.viewer_assertion)
+        if claims is None:
+            raise HTTPException(status_code=422, detail="invalid_viewer_assertion")
+        submitted_by = claims.get("email")
+
+    limits = tables_service.TableLimits.from_config(_effective_config())
+    try:
+        result = await run_in_threadpool(
+            tables_service.append_rows,
+            row,
+            table,
+            payload.rows,
+            submitted_by=submitted_by,
+            actor_id=actor_id,
+            via=via,
+            limits=limits,
+        )
+    except tables_service.TableNotDeclared as exc:
+        raise HTTPException(status_code=404, detail="table_not_declared") from exc
+    except tables.SchemaError as exc:
+        raise HTTPException(status_code=_rows_error_status(exc.code), detail={"error": exc.code, **exc.detail}) from exc
+    except tables_service.QuotaExceeded as exc:
+        raise HTTPException(status_code=413, detail={"error": exc.code, **exc.detail}) from exc
+    except tables_service.TooFragmented as exc:
+        raise HTTPException(status_code=429, detail={"error": "too_fragmented", "table": exc.table}) from exc
+    except tables_store.RowCastError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "row_cast_failed",
+                "row_index": exc.row_index,
+                "column": exc.column,
+                "message": exc.message,
+            },
+        ) from exc
+    return result
+
+
+@router.delete("/{slug}/tables/{table}", status_code=204, dependencies=[Depends(reject_keboola_header_credential)])
+async def delete_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
+    _feature_gate()
+    if isinstance(user, PRINCIPAL_TYPES):
+        # DELETE never accepts a viewer principal, pinned or otherwise.
+        raise HTTPException(status_code=403, detail="forbidden")
+
+    app_row = data_apps_repo().get_by_slug(slug)
+    if app_row is not None and app_row.get("state") != "linked_hidden":
+        _pin_service_scope(request, slug)
+        _require_owner_or_admin(user, app_row)
+        if _token_payload(request).get("scope", "").startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+            raise HTTPException(status_code=403, detail="service_token_cannot_delete")
+        _reject_linked(app_row)
+        app_id = app_row["id"]
+    else:
+        # Orphan purge: the app row is gone (or soft-hidden) but its table
+        # declaration survives — admin only, since there is no owner left to
+        # authorize against.
+        orphan = data_app_tables_repo().get_by_slug_table(slug, table)
+        if orphan is None or not is_user_admin(user["id"]):
+            raise HTTPException(status_code=404, detail="data_app_not_found")
+        app_id = orphan["app_id"]
+
+    try:
+        await run_in_threadpool(tables_service.delete_table, app_id, table, actor_id=user["id"])
+    except tables_service.TableNotDeclared as exc:
+        raise HTTPException(status_code=404, detail="table_not_declared") from exc

@@ -1,0 +1,464 @@
+"""Orchestration for app-owned tables (hosted data apps write-back).
+
+Composes the pure schema/naming primitives (`src.data_apps.tables`), the
+parquet-writing layer (`src.data_apps.tables_store`), and the declaration
+repository (`src.repositories.data_app_tables_repo`, PG-only) into the five
+operations every caller — REST (`app/api/data_apps_tables.py`), the CLI, MCP,
+the deploy hook (task F's `apply_tables_file`), draft teardown (task F's
+`purge_all_for_app`), and nightly compaction (task G) — shares. Deliberately
+importable without FastAPI: nothing here depends on `fastapi`, `Request`, or
+any HTTP status code, so a caller maps the typed exceptions below to whatever
+status/response shape its own surface needs.
+
+Every mutation follows the same shape: validate (pure, `src.data_apps.tables`)
+-> touch parquet under the table's advisory lock (`src.data_apps.tables_store
+.table_lock`) -> update the declaration row (`data_app_tables_repo()`) ->
+best-effort refresh the master views (`SyncOrchestrator.rebuild_source`,
+mirroring `src/ingest/tabular.py`'s own best-effort rebuild) -> one audit row
+via `log_safe`. The parquet write and the declaration-row write are
+deliberately two different systems with no shared transaction — a crash
+between them leaves an orphan (a parquet part with no `data_app_tables` row
+bump, or vice versa) that a future reconciliation pass would need to notice;
+today, like `src/ingest/tabular.py`, this is an accepted trade-off, not a
+guarantee this module makes.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import threading
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from src.audit_helpers import log_safe
+from src.data_apps import tables, tables_store
+from src.repositories import (
+    data_app_tables_repo,
+    sync_state_repo,
+    table_registry_repo,
+    view_ownership_repo,
+)
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "QuotaExceeded",
+    "TableIdTaken",
+    "TableLimits",
+    "TableNotDeclared",
+    "TooFragmented",
+    "append_rows",
+    "apply_tables_file",
+    "declare_table",
+    "delete_table",
+    "get_table",
+    "list_tables",
+    "purge_all_for_app",
+]
+
+
+class TableNotDeclared(Exception):
+    """No `data_app_tables` row exists for `(app_id, table)`."""
+
+    def __init__(self, table: str) -> None:
+        self.table = table
+        super().__init__(f"table not declared: {table!r}")
+
+
+class TableIdTaken(Exception):
+    """The derived view name is already registered to a DIFFERENT app.
+
+    `view_name_for` is injective per app slug, so this only fires on a
+    genuine cross-app collision (never on re-declaring one's own table,
+    which is the evolve path in `declare_table`).
+    """
+
+    def __init__(self, view: str) -> None:
+        self.view = view
+        super().__init__(f"table id already registered to another app: {view!r}")
+
+
+class QuotaExceeded(Exception):
+    """A configured cap (`TableLimits`) was exceeded.
+
+    `code` is the stable, machine-matchable string a caller renders back
+    (e.g. `"tables_quota_exceeded"`) — the SAME code names both the
+    tables-per-app cap (`declare_table`) and the bytes-per-app cap
+    (`append_rows`); callers pick their own HTTP status per route since the
+    two mean different things at different surfaces (409 vs 413).
+    """
+
+    def __init__(self, code: str, detail: dict | None = None) -> None:
+        self.code = code
+        self.detail = detail or {}
+        super().__init__(f"{code}: {self.detail}")
+
+
+class TooFragmented(Exception):
+    """A table has too many parquet parts even after inline compaction."""
+
+    def __init__(self, table: str) -> None:
+        self.table = table
+        super().__init__(f"too many parquet parts for table: {table!r}")
+
+
+@dataclass(frozen=True)
+class TableLimits:
+    """Config-driven caps for the app-owned tables surface.
+
+    Built from `app.api.data_apps._effective_config()`'s flat
+    `tables_*` keys (see `CLAUDE.md` -> "Config"); every field has a
+    default matching `_CONFIG_DEFAULTS` so a bare `TableLimits()` is a
+    valid, standalone value for tests and for callers (task G's
+    compaction sweep) that only need the two `compact_*` fields.
+    """
+
+    max_tables_per_app: int = 20
+    max_columns: int = 200
+    max_rows_per_request: int = 1000
+    max_request_bytes: int = 5242880
+    max_bytes_per_app: int = 2147483648
+    inline_compact_threshold: int = 256
+    max_parts_per_table: int = 4096
+    compact_after_hours: int = 6
+    compact_max_bytes: int = 4294967296
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> TableLimits:
+        defaults = cls()
+        return cls(
+            max_tables_per_app=cfg.get("tables_max_tables_per_app", defaults.max_tables_per_app),
+            max_columns=cfg.get("tables_max_columns_per_table", defaults.max_columns),
+            max_rows_per_request=cfg.get("tables_max_rows_per_request", defaults.max_rows_per_request),
+            max_request_bytes=cfg.get("tables_max_request_bytes", defaults.max_request_bytes),
+            max_bytes_per_app=cfg.get("tables_max_bytes_per_app", defaults.max_bytes_per_app),
+            inline_compact_threshold=cfg.get("tables_inline_compact_threshold", defaults.inline_compact_threshold),
+            max_parts_per_table=cfg.get("tables_max_parts_per_table", defaults.max_parts_per_table),
+            compact_after_hours=cfg.get("tables_compact_after_hours", defaults.compact_after_hours),
+            compact_max_bytes=cfg.get("tables_compact_max_bytes", defaults.compact_max_bytes),
+        )
+
+
+def _extracts_dir() -> Path:
+    # Lazy import — mirrors `src/ingest/tabular.py::_extracts_dir` so both
+    # ingestion paths land under the same DATA_DIR-derived root the
+    # orchestrator's rebuild scan already walks, without a second source of
+    # truth for where DATA_DIR resolves.
+    from src.db import _get_data_dir
+
+    return _get_data_dir() / "extracts"
+
+
+def _source_dir(source_name: str) -> Path:
+    return tables_store.source_dir_for(_extracts_dir(), source_name)
+
+
+def _best_effort_rebuild(source_name: str) -> None:
+    """Refresh the master views for `source_name`. Never raises.
+
+    The durable contract (parquet + extract.duckdb + registry/declaration
+    rows) is already written by the time this runs; a rebuild hiccup must
+    not fail the request that triggered it — mirrors
+    `src/ingest/tabular.py:170-179`.
+    """
+    try:
+        from src.orchestrator import SyncOrchestrator
+
+        SyncOrchestrator().rebuild_source(source_name)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("rebuild_source(%s) after data-app table change failed: %s", source_name, exc)
+
+
+# Debounce state for the append-time rebuild trigger, DuckLake analytics
+# backend only (see `append_rows`'s module note). A plain module-level dict
+# guarded by a lock is enough: the value being protected is "did we already
+# trigger a rebuild for this source in the last _DEBOUNCE_INTERVAL_S", not
+# anything that needs to survive a process restart.
+_DEBOUNCE_INTERVAL_S = 60.0
+_debounce_lock = threading.Lock()
+_last_rebuild_at: dict[str, float] = {}
+
+
+def _maybe_schedule_rebuild_for_append(source_name: str) -> None:
+    """Ducklake-only: trigger `rebuild_source` at most once per source per
+    `_DEBOUNCE_INTERVAL_S`.
+
+    On the legacy analytics backend `append_rows` deliberately triggers NO
+    rebuild at all (the inner `union_by_name=true` view already picks up a
+    new part on the next query, see `tables_store`'s module docstring) — a
+    per-append rebuild would be pure overhead. DuckLake's catalog needs an
+    explicit refresh to see a new part, so a bounded-frequency trigger here
+    keeps a burst of appends from re-running the (comparatively expensive)
+    rebuild on every single one.
+    """
+    from src.analytics_backend import analytics_backend
+
+    if analytics_backend() != "ducklake":
+        return
+    now = time.monotonic()
+    with _debounce_lock:
+        last = _last_rebuild_at.get(source_name, 0.0)
+        if now - last < _DEBOUNCE_INTERVAL_S:
+            return
+        _last_rebuild_at[source_name] = now
+    _best_effort_rebuild(source_name)
+
+
+def declare_table(
+    app_row: dict,
+    table: str,
+    declaration: dict,
+    *,
+    actor_id: str,
+    declared_via: str = "api",
+    limits: TableLimits,
+) -> dict:
+    """Create or additively evolve one app-owned table.
+
+    Returns ``{"created": bool, "columns_added": [name, ...], "view": str,
+    "table_registry_id": str}``. Raises `tables.SchemaError` /
+    `tables.SchemaConflict` (validation/evolution), `TableIdTaken` (view name
+    collision with a DIFFERENT app), or `QuotaExceeded`
+    (`"tables_quota_exceeded"`, the per-app table-count cap).
+    """
+    table = tables.validate_table_name(table)
+    canonical, primary_key = tables.validate_schema(
+        declaration.get("columns"), declaration.get("primary_key"), max_columns=limits.max_columns
+    )
+    # `None` (key absent) means "leave the stored description alone" on an
+    # evolve — only an explicit `""` clears it. `update_columns` already
+    # implements that COALESCE-style semantics; `declaration.get(...)`
+    # (not `.get(..., "")`) is what preserves the distinction all the way in.
+    description = declaration.get("description")
+
+    view = tables.view_name_for(app_row["slug"], table)
+    source = tables.source_name_for(app_row["id"])
+    source_dir = _source_dir(source)
+    repo = data_app_tables_repo()
+
+    existing = repo.get_by_app_table(app_row["id"], table)
+    if existing is not None:
+        added = tables.diff_schema(existing["columns"], canonical)  # raises SchemaConflict
+        added_names = [c["name"] for c in added]
+        if added:
+            with tables_store.table_lock(source_dir, view):
+                tables_store.write_schema_part(source_dir, view, canonical)
+            repo.update_columns(existing["id"], canonical, primary_key=primary_key, description=description)
+            _best_effort_rebuild(source)
+        created = False
+    else:
+        registry_row = table_registry_repo().get(view)
+        if registry_row is not None and registry_row.get("bucket") != app_row["id"]:
+            raise TableIdTaken(view)
+        if repo.count_for_app(app_row["id"]) >= limits.max_tables_per_app:
+            raise QuotaExceeded("tables_quota_exceeded", {"limit": limits.max_tables_per_app})
+
+        desc = description or ""
+        with tables_store.table_lock(source_dir, view):
+            tables_store.bootstrap_table(source_dir, view, canonical, description=desc)
+        repo.create(
+            app_id=app_row["id"],
+            app_slug=app_row["slug"],
+            table_name=table,
+            view_name=view,
+            source_name=source,
+            columns=canonical,
+            primary_key=primary_key,
+            description=desc,
+            declared_via=declared_via,
+            created_by=actor_id,
+        )
+        table_registry_repo().register(
+            id=view,
+            name=view,
+            source_type="data_app",
+            bucket=app_row["id"],
+            source_table=table,
+            query_mode="local",
+            server_only=True,
+            description=desc,
+            registered_by=actor_id,
+            primary_key=primary_key or None,
+        )
+        _best_effort_rebuild(source)
+        added_names = [c["name"] for c in canonical]
+        created = True
+
+    log_safe(
+        user_id=actor_id,
+        action="data_app.table_declare",
+        resource=f"data_app:{app_row['slug']}",
+        params={
+            "table": table,
+            "view": view,
+            "columns": added_names,
+            "created": created,
+            "declared_via": declared_via,
+        },
+    )
+    return {"created": created, "columns_added": added_names, "view": view, "table_registry_id": view}
+
+
+def list_tables(app_id: str) -> list[dict]:
+    """Every declared table for `app_id`, stats included (row_count/size_bytes/part_count)."""
+    return data_app_tables_repo().list_for_app(app_id)
+
+
+def get_table(app_id: str, table: str) -> dict | None:
+    """One declared table's row, or `None` if `table` was never declared."""
+    return data_app_tables_repo().get_by_app_table(app_id, table)
+
+
+def append_rows(
+    app_row: dict,
+    table: str,
+    rows: list,
+    *,
+    submitted_by: str | None,
+    actor_id: str,
+    via: str,
+    limits: TableLimits,
+) -> dict:
+    """Append a batch of rows to a declared table.
+
+    Returns ``{"table": view, "rows_written": n, "part": filename}``. Raises
+    `TableNotDeclared`, `tables.SchemaError` (row validation —
+    `no_rows`/`too_many_rows`/`request_too_large`/`unknown_column`/
+    `reserved_column`/`non_scalar_value`/`invalid_row`), `QuotaExceeded`
+    (`"tables_quota_exceeded"`, the per-app bytes cap), `TooFragmented`
+    (still over `max_parts_per_table` after an inline compaction attempt),
+    or `tables_store.RowCastError` (a value that validated as scalar JSON but
+    does not cast to its declared column type).
+    """
+    repo = data_app_tables_repo()
+    decl = repo.get_by_app_table(app_row["id"], table)
+    if decl is None:
+        raise TableNotDeclared(table)
+
+    tuples = tables.validate_rows(
+        rows, decl["columns"], max_rows=limits.max_rows_per_request, max_bytes=limits.max_request_bytes
+    )
+
+    view = decl["view_name"]
+    source = decl["source_name"]
+    source_dir = _source_dir(source)
+
+    # Rough pre-write estimate (JSON size of the validated payload) — not the
+    # eventual parquet size, but the quota this guards is a soft, best-effort
+    # cap on runaway growth, not a byte-exact accounting boundary. The real
+    # write's actual size is what `record_append` folds into the durable
+    # counter afterward.
+    estimate = len(json.dumps(rows, default=str))
+
+    with tables_store.table_lock(source_dir, view):
+        if repo.sum_bytes_for_app(app_row["id"]) + estimate > limits.max_bytes_per_app:
+            raise QuotaExceeded("tables_quota_exceeded", {"limit": limits.max_bytes_per_app})
+
+        part_count = decl["part_count"]
+        if part_count >= limits.inline_compact_threshold:
+            tables_store.compact_parts(source_dir, view, age_hours=0, only_oldest_fraction=0.5)
+            row_count, size_bytes, part_count = tables_store.recount(source_dir, view)
+            repo.set_stats(
+                decl["id"],
+                row_count=row_count,
+                size_bytes=size_bytes,
+                part_count=part_count,
+                last_compacted_at=datetime.now(UTC),
+            )
+        if part_count >= limits.max_parts_per_table:
+            raise TooFragmented(table)
+
+        filename, n, size = tables_store.append_part(
+            source_dir, view, decl["columns"], tuples, submitted_by=submitted_by
+        )
+        repo.record_append(decl["id"], n, size)
+        # Best-effort by design — see `tables_store.refresh_meta`'s own
+        # docstring; nightly compaction's own refresh is the authoritative
+        # catch-up on a transient failure here.
+        tables_store.refresh_meta(
+            source_dir, view, rows=decl["row_count"] + n, size_bytes=tables_store.dir_size_bytes(source_dir, view)
+        )
+
+    _maybe_schedule_rebuild_for_append(source)
+
+    log_safe(
+        user_id=actor_id,
+        action="data_app.table_rows_append",
+        resource=f"data_app:{app_row['slug']}",
+        params={
+            "table": table,
+            "rows": n,
+            "bytes": size,
+            "via": via,
+            # Classifies WHERE `submitted_by` came from, never the value
+            # itself — an email/user-id is arguably fine on its own, but a
+            # bool keeps this row shaped like every other append audit entry
+            # regardless of whether viewer-assertion append is even enabled.
+            "submitted_by_source": "viewer_assertion" if submitted_by else "none",
+        },
+    )
+    return {"table": view, "rows_written": n, "part": filename}
+
+
+def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
+    """Delete one declared table — parquet, registry row, declaration, and
+    dependants (sync_state, view ownership).
+
+    Raises `TableNotDeclared` if `table` was never declared for `app_id`.
+    Returns the `table_registry_repo().unregister()` counts
+    (`package_memberships_removed`/`grants_revoked`).
+    """
+    repo = data_app_tables_repo()
+    decl = repo.get_by_app_table(app_id, table)
+    if decl is None:
+        raise TableNotDeclared(table)
+
+    view = decl["view_name"]
+    source = decl["source_name"]
+    source_dir = _source_dir(source)
+
+    with tables_store.table_lock(source_dir, view):
+        empty = tables_store.drop_table(source_dir, view)
+        if empty:
+            # Removes `.locks/<view>.lock` too, including the very file this
+            # `with` block holds an (now-unlinked, still-valid-until-close) fd
+            # on — safe on POSIX: the flock/close below operate on the fd,
+            # not the vanished directory entry.
+            shutil.rmtree(source_dir, ignore_errors=True)
+
+    counts = table_registry_repo().unregister(view)
+    sync_state_repo().clear_for_table(view)
+    view_ownership_repo().release(view, source)
+    repo.delete(decl["id"])
+
+    _best_effort_rebuild(source)
+
+    log_safe(
+        user_id=actor_id,
+        action="data_app.table_delete",
+        resource=f"data_app:{decl['app_slug']}",
+        params={"table": table, "view": view, **counts},
+    )
+    return counts
+
+
+def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *, limits: TableLimits) -> dict:
+    """Task F: apply an `agnes-config/tables.json` blob at deploy time.
+
+    Stubbed here so task F's diff only fills in the body — see the plan's
+    "Persistence"/"Other ratchets" sections for the soft-fail-per-table
+    contract this must implement.
+    """
+    raise NotImplementedError
+
+
+def purge_all_for_app(app_row: dict, actor_id: str, *, limits: TableLimits) -> list[str]:
+    """Task F: tear down every table this app declared (draft/app delete).
+
+    Stubbed here so task F's diff only fills in the body.
+    """
+    raise NotImplementedError

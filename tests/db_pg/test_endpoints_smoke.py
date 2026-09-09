@@ -2826,6 +2826,17 @@ KNOWN_UNTESTED = {
     # tests/test_data_apps_preview.py (TestPreviewGrantEndpoint) and
     # tests/test_data_apps_proxy.py (proxy accept/reject).
     "POST /api/data-apps/{slug}/preview-grant",
+    # App-owned tables (data-apps write-back path, task C) — needs a real
+    # `data_apps` row + owner/Admin/service-token RBAC + a real Postgres
+    # backend (PG-only repo), so none of these are parameter-free either.
+    # Full coverage lives in tests/db_pg/test_data_app_tables_api_pg.py; the
+    # DuckDB-instance typed-501 contract lives in
+    # tests/test_data_app_tables_endpoint_duckdb.py.
+    "GET /api/data-apps/{slug}/tables",
+    "GET /api/data-apps/{slug}/tables/{table}",
+    "PUT /api/data-apps/{slug}/tables/{table}",
+    "POST /api/data-apps/{slug}/tables/{table}/rows",
+    "DELETE /api/data-apps/{slug}/tables/{table}",
     # Data apps web UI (Task 12) — HTML pages, not part of the parameter-free
     # API smoke sweep (same convention as the other `GET /admin/*` / `GET
     # /library*` web routes above). RBAC/rendering/feature-flag/route-collision

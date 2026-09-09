@@ -313,6 +313,14 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/{issue_id}/comments": ("issue comment", "issue_comment"),
     "/api/admin/issues": ("admin issue list", "issue_queue_list"),
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
+    # App-owned tables (hosted data apps write-back path, task C) —
+    # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
+    # get one cohort row each; DELETE and the rows-append POST share their
+    # path's declare row (path-level classification, not per-method — see
+    # `_live_surface_paths`), so they need no separate entries here.
+    "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
+    "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
+    "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
 }
 
 

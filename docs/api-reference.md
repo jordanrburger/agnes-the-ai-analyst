@@ -3826,13 +3826,16 @@ may view; only owner or Admin may mutate. Gated behind
 `data_apps.enabled` in `instance.yaml` (404 `data_apps_disabled` when off).
 CLI: `agnes app list/show/create/deploy/stop/delete/logs/git-credential`
 plus `agnes app draft create/delete`, `agnes app share` (see `/api/sharing`
-above), and `agnes app set-identity` (below). MCP tools (list/show/deploy/logs
-plus the wave 3B AI-authoring flow,
-matching the view-vs-mutate RBAC split above): `data_apps_list`,
-`data_app_get`, `data_app_deploy`, `data_app_logs`, `data_app_create_draft`,
-`data_app_delete_draft`, `data_app_git_credential`,
-`data_app_share_get`/`data_app_share`, `data_app_set_data_identity` — no MCP
-analogue for create/stop/delete/secrets/reap-idle.
+above), `agnes app set-identity` (below), and `agnes app tables
+list/show/declare/append/delete`. MCP tools (list/show/deploy/logs plus the
+wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
+`data_apps_list`, `data_app_get`, `data_app_deploy`, `data_app_logs`,
+`data_app_create_draft`, `data_app_delete_draft`, `data_app_git_credential`,
+`data_app_share_get`/`data_app_share`, `data_app_set_data_identity`,
+`data_app_tables_list`, `data_app_table_declare`, `data_app_table_append`,
+`data_app_table_delete` — no MCP analogue for
+create/stop/delete/secrets/reap-idle, or for `tables show` (redundant with
+`data_app_tables_list`'s per-table stats).
 
 **Data identity (TCRD-291, Postgres-backed instances only).** `data_identity`
 on the app row is `"owner"` (default — the app's server-side data calls run
@@ -3878,6 +3881,9 @@ by-slug surface but keep their grants for a lossless re-link.
 - /api/data-apps/{slug}/readiness
 - /api/data-apps/{slug}/secrets
 - /api/data-apps/{slug}/stop
+- /api/data-apps/{slug}/tables
+- /api/data-apps/{slug}/tables/{table}
+- /api/data-apps/{slug}/tables/{table}/rows
 
 `POST /{slug}/deploy` fast-forwards the app's internal git repo's
 `agnes-live` branch, mints a fresh PAT scoped to `data-app:<slug>` (revoking
@@ -3926,6 +3932,32 @@ exact slug in place of a normal session/PAT; the token is rejected outright
 on this JSON control-plane API. Chat-only MCP tools
 (`agnes_data_app_preview`/`_refresh`/`_close`/`_credentials`, no REST/CLI
 analogue) drive the in-chat split-pane preview iframe on top of this grant.
+
+**App-owned tables** (write-back path, `app/api/data_apps_tables.py`,
+`src/data_apps/tables_service.py`) — Postgres app-state only (A3 PG-first
+ratchet; a DuckDB-backed instance answers a typed `501
+requires_postgres_backend` on every route below). RBAC: owner, Admin, or the
+app's own `data-app:<slug>` service token may reach every route except
+`DELETE`, which never accepts a service token (`403
+service_token_cannot_delete`) — a resource-grants viewer of the app is
+refused everywhere here, since this surface manages the app's OWN data, not
+read access to it. `PUT /{slug}/tables/{table}` declares a new table
+(`{"columns": [{"name", "type"}], "primary_key"?, "description"?}`, 201) or
+additively evolves an existing one (200, `columns_added` lists the new
+column names) — a type change or column removal fails 409
+`schema_incompatible`. `POST /{slug}/tables/{table}/rows` appends
+(`{"rows": [...]}` — every value a scalar or null); rows land as an
+immutable parquet part carrying `_submission_id`/`_submitted_at`/
+`_submitted_by` alongside the declared columns, so the table is queryable
+through the normal catalog/`agnes query` path immediately (`query_mode:
+"local"`, `server_only: true` — synced server-side, never distributed to
+`agnes pull`). `GET /{slug}/tables` / `GET /{slug}/tables/{table}` return the
+declaration plus running stats (`row_count`/`size_bytes`/`part_count`) —
+never row content. `DELETE /{slug}/tables/{table}` removes the parquet,
+`table_registry` row, and declaration; an admin may also purge an orphaned
+declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
+`tables_max_rows_per_request`, `tables_max_bytes_per_app`, etc.) come from
+`instance.yaml`'s `data_apps:` block — see `config/instance.yaml.example`.
 
 ### `/api/data-packages` — Public data packages
 

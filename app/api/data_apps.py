@@ -181,6 +181,19 @@ _CONFIG_DEFAULTS = {
     # entirely. A plain config key, not a switches.py entry — it's a
     # three-way mode, not a feature flag (see `_deploy_check_mode`).
     "deploy_checks": "warn",
+    # App-owned tables (data-apps write-back path, task C) — flat integer
+    # caps read by `src.data_apps.tables_service.TableLimits.from_config`.
+    # Plain ints, not switches — see `config/instance.yaml.example`'s
+    # `data_apps:` block for the documented meaning of each.
+    "tables_max_tables_per_app": 20,
+    "tables_max_columns_per_table": 200,
+    "tables_max_rows_per_request": 1000,
+    "tables_max_request_bytes": 5242880,
+    "tables_max_bytes_per_app": 2147483648,
+    "tables_inline_compact_threshold": 256,
+    "tables_max_parts_per_table": 4096,
+    "tables_compact_after_hours": 6,
+    "tables_compact_max_bytes": 4294967296,
 }
 
 # `POST /api/data-apps` quota-check-then-create serialization. Short TTL —
