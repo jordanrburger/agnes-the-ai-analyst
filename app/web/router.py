@@ -11414,7 +11414,7 @@ async def admin_agents_page(
     request: Request,
     user: dict = Depends(require_admin),
 ):
-    """Every agent on the instance, whoever owns it — the third People tab
+    """Every agent on the instance, whoever owns it — Content → Agents
     (TCRD-282 / TCRD-283 item 5).
 
     `/agents` lists the CALLER's agents; `agent` has long been a grantable

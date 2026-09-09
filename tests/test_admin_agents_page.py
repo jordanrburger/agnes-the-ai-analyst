@@ -70,9 +70,9 @@ def test_an_admin_sees_every_agent_whoever_owns_it(world):
     assert 'href="/admin/users/ada"' in body and 'href="/admin/users/bo"' in body
     # The scratch preview identity is machinery, not an agent anyone made.
     assert 'data-agent-id="bo-scratch"' not in body
-    # It is the People section, on its own tab.
+    # It is a Content page (things people made), with its own sidebar row.
     assert 'page_hero_title' not in body  # the set-variable is consumed, never printed
-    assert ">People<" in body and 'href="/admin/agents"' in body
+    assert "<h1" in body and ">Agents<" in body and 'href="/admin/agents"' in body
 
 
 def test_a_leavers_agents_are_flagged_and_counted(world):

@@ -1,18 +1,18 @@
 {% extends "base_admin_page.html" %}
 {% from "macros/_catalog_card.html" import kind_glyph %}
-{% block title %}Agents — People — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}Agents — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block container_modifier %}container--full{% endblock %}
 
-{# One head for the whole People section — the tab strip below names the lens
-   (People · Tokens · Agents), exactly as admin_users.html and admin_tokens.html
-   do. Agents sit under People because an agent is something a PERSON owns and
-   runs on that person's authority, and the questions this page answers —
-   "what did this leaver leave behind, and what can still authenticate as
-   them" — are the offboarding questions Tokens already answers one tab over.
-   Access shows the same agents from the GROUP's side (who was granted one);
-   Content is where agent TEMPLATES live, which are a different object. #}
-{% set page_hero_title = "People" %}
-{% set page_hero_subtitle = "Every account on this instance, whether the data is reaching it, and the credentials issued to it. Agents are the assistants people built for themselves — each runs on its owner's access, never on its own." %}
+{# Content → Agents. Every agent people built, whoever owns it. It lives in the
+   Maintain half with the other user-made things admins curate — beside Store
+   moderation, where agent SHARE approvals already land, and the Library kinds
+   that hold agent TEMPLATES. It is not a People page: People lists accounts,
+   and an agent is something a person made. Access keeps the group-side view
+   (who was granted an agent) and stays the place to change that. #}
+{% set page_hero_eyebrow = "Content" %}
+{% set page_hero_title = "Agents" %}
 {% set page_hero_plain = True %}
+{% set page_hero_subtitle = "Every agent people have built on this instance, whoever owns it. An agent runs on its owner's access, never on its own — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves." %}
 
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
@@ -55,7 +55,6 @@
 {% endblock %}
 
 {% block page %}
-{% include "_admin_tabs.html" %}
 
 {# ── The leaver strip ─────────────────────────────────────────────────────
    The standing fact worth acting on, said above the table in the strip every
@@ -76,7 +75,7 @@
 {% endif %}
 
 <div class="apg-sechead">
-  <h2 class="apg-sechead__title">Agents</h2>
+  <h2 class="apg-sechead__title">On this instance</h2>
   <span class="apg-sechead__count">{{ inventory.total }} agent{{ '' if inventory.total == 1 else 's' }} · {{ inventory.owners }} owner{{ '' if inventory.owners == 1 else 's' }}</span>
 </div>
 <p class="apg-sec-desc">
