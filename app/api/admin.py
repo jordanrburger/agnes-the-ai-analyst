@@ -4515,11 +4515,12 @@ def _databricks_default_catalog(connection_id: Optional[str]) -> str:
     the legacy ``data_source.databricks.catalog`` instance config, which is
     an entirely different workspace's setting on an instance whose Databricks
     source is configured only through ``source_connections`` (no legacy
-    ``data_source.databricks.*`` block at all). An unknown ``connection_id``
-    resolves to no catalog here; the FK existence check that runs later in
-    the register/update flow is what reports THAT as its own 400 — this
-    function only decides what catalog to fall back on for a row that turns
-    out to be validly pinned.
+    ``data_source.databricks.*`` block at all). An unknown or wrong-source-
+    type ``connection_id`` never reaches this function at all —
+    ``_validate_connection_id_coherence`` runs earlier in the register/
+    update flow and reports that as its own 400; this function only
+    decides what catalog to fall back on for a row that turns out to be
+    validly pinned.
 
     Falls back to the legacy ``data_source.databricks.catalog`` instance
     config only when ``connection_id`` is ``None`` (the row uses the
@@ -5228,6 +5229,13 @@ def _validate_connection_id_coherence(connection_id: Optional[str], source_type:
     readers downstream (e.g. ``_databricks_default_catalog``, which reads
     the pinned row's own ``config.catalog``) silently resolved against an
     unrelated connection's config instead of failing loudly.
+
+    Both call sites (register_table, update_table) run this BEFORE the
+    per-source-type payload validators (``_validate_databricks_register_
+    payload`` and friends) — a bad ``connection_id`` must always surface as
+    this 400, never get masked by one of those validators' own error (e.g.
+    a databricks schema-only bucket 422ing on "no catalog to resolve
+    against" when the real problem is the connection itself).
     """
     if connection_id is None:
         return
@@ -5984,6 +5992,15 @@ def register_table(
     # they wonder why `agnes catalog` is missing the table.
     _validate_source_type_configured(request.source_type)
 
+    # v79 — validate connection_id FK (+ source_type coherence) before any
+    # source-type-specific payload validator runs below. Must precede those
+    # validators: a databricks row with a schema-only bucket AND an unknown
+    # connection_id would otherwise 422 out of
+    # `_validate_databricks_register_payload` ("no catalog to resolve
+    # against") instead of reporting the real, actionable problem as this
+    # 400.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
+
     # BQ rows go through the extra validation + post-insert materialization
     # contract from issue #108. Other source types keep the legacy insert-only
     # flow — Keboola materialization happens via the scheduled sync, Jira via
@@ -6020,9 +6037,6 @@ def register_table(
             parse_bq_fqn(request.bq_fqn)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
-
-    # v79 — validate connection_id FK (+ source_type coherence) before persisting.
-    _validate_connection_id_coherence(request.connection_id, request.source_type)
 
     # §3.2 (table access policies design doc) — the physical-source twin.
     # Must run against the fully-normalized request (after the BQ coercion

@@ -287,3 +287,25 @@ def test_update_rejects_connection_id_of_a_different_source_type(seeded_app):
         assert "keboola" in r.text
     finally:
         source_connections_repo().delete(conn_id)
+
+
+def test_register_schema_only_bucket_with_unknown_connection_id_reports_connection_400(seeded_app):
+    """Devin round-2 finding: with a schema-only `bucket` AND an unknown
+    `connection_id`, the connection FK/coherence check must win over the
+    later catalog-resolution 422 — otherwise the admin sees "no catalog to
+    resolve against" instead of the actionable "connection_id not found"."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    r = c.post(
+        "/api/admin/register-table",
+        json=_payload(
+            name="dbx_badconn_schema_only",
+            source_query=None,
+            bucket="sales",
+            source_table="orders",
+            connection_id="does-not-exist",
+        ),
+        headers=_auth(token),
+    )
+    assert r.status_code == 400, r.text
+    assert "does-not-exist" in r.text
