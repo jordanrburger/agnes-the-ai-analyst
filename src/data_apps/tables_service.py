@@ -441,7 +441,10 @@ def append_rows(
     if decl is None:
         raise TableNotDeclared(table)
 
-    tuples = tables.validate_rows(
+    # Cheap, lock-free validation first so an obviously bad request never
+    # touches the locks; it is re-run below against the declaration as it is
+    # UNDER the lock, since a concurrent evolve may have widened the schema.
+    tables.validate_rows(
         rows, decl["columns"], max_rows=limits.max_rows_per_request, max_bytes=limits.max_request_bytes
     )
 
@@ -456,11 +459,26 @@ def append_rows(
     # counter afterward.
     estimate = len(json.dumps(rows, default=str))
 
-    with tables_store.table_lock(source_dir, view):
+    # Lock order: app → table. The per-APP lock is what makes
+    # `sum_bytes_for_app` + write a single reservation — appends to two
+    # different tables of one app otherwise both pass the cap against the same
+    # total. It serializes an app's appends (each is a small parquet write);
+    # other apps are unaffected.
+    with tables_store.table_lock(source_dir, _APP_LOCK_NAME), tables_store.table_lock(source_dir, view):
+        # Re-read under the lock: the declaration may have been deleted (a
+        # concurrent `delete_table` runs its whole teardown under this same
+        # lock) or evolved since the lock-free read above.
+        current = repo.get(decl["id"])
+        if current is None:
+            raise TableNotDeclared(table)
+        tuples = tables.validate_rows(
+            rows, current["columns"], max_rows=limits.max_rows_per_request, max_bytes=limits.max_request_bytes
+        )
+
         if repo.sum_bytes_for_app(app_row["id"]) + estimate > limits.max_bytes_per_app:
             raise QuotaExceeded("tables_quota_exceeded", {"limit": limits.max_bytes_per_app})
 
-        part_count = decl["part_count"]
+        part_count = current["part_count"]
         if part_count >= limits.inline_compact_threshold:
             tables_store.compact_parts(source_dir, view, age_hours=0, only_oldest_fraction=0.5)
             row_count, size_bytes, part_count = tables_store.recount(source_dir, view)
@@ -475,9 +493,14 @@ def append_rows(
             raise TooFragmented(table)
 
         filename, n, size = tables_store.append_part(
-            source_dir, view, decl["columns"], tuples, submitted_by=submitted_by
+            source_dir, view, current["columns"], tuples, submitted_by=submitted_by
         )
-        repo.record_append(decl["id"], n, size)
+        if not repo.record_append(decl["id"], n, size):
+            # The row vanished between the locked re-read and this write —
+            # only possible across hosts (the advisory lock is host-local).
+            # Never report rows as recorded when nothing will ever serve them.
+            (tables_store.source_dir_for(_extracts_dir(), source) / "data" / view / filename).unlink(missing_ok=True)
+            raise TableNotDeclared(table)
         # Best-effort by design — see `tables_store.refresh_meta`'s own
         # docstring; nightly compaction's own refresh is the authoritative
         # catch-up on a transient failure here. Mirror the repository's
@@ -532,19 +555,23 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
     source = decl["source_name"]
     source_dir = _source_dir(source)
 
+    # The whole teardown — storage AND every catalog/declaration row — runs
+    # under the table lock, so an `append_rows` that read the declaration
+    # before this delete started finds it gone when IT re-reads under the same
+    # lock, instead of recreating the directory and reporting success for rows
+    # nothing will ever serve.
     with tables_store.table_lock(source_dir, view):
         empty = tables_store.drop_table(source_dir, view)
+        counts = table_registry_repo().unregister(view)
+        sync_state_repo().clear_for_table(view)
+        view_ownership_repo().release(view, source)
+        repo.delete(decl["id"])
         if empty:
             # Removes `.locks/<view>.lock` too, including the very file this
             # `with` block holds an (now-unlinked, still-valid-until-close) fd
             # on — safe on POSIX: the flock/close below operate on the fd,
             # not the vanished directory entry.
             shutil.rmtree(source_dir, ignore_errors=True)
-
-    counts = table_registry_repo().unregister(view)
-    sync_state_repo().clear_for_table(view)
-    view_ownership_repo().release(view, source)
-    repo.delete(decl["id"])
 
     _best_effort_rebuild(source)
 

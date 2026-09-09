@@ -17,6 +17,8 @@ Layout under `${DATA_DIR}/extracts/<source>/`::
     data/<view>/_schema.parquet                      # 0-row typed part, rewritten on evolve
     data/<view>/<YYYYMMDDTHHMMSSffffffZ>-<uuid8>.parquet   # one part per append
     data/<view>/compact-<YYYYMMDDTHHMMSSZ>-<uuid8>.parquet # nightly/inline merge output
+    data/<view>/.compact/                            # staging for in-flight merges + commit manifests
+                                                     # (a SUBdirectory: the live `*.parquet` glob never sees it)
 
 Never a flat `data/<view>.parquet` sibling — a flat file wins over a
 directory of the same base name in the orchestrator's glob resolution
@@ -44,7 +46,9 @@ playbook §1, §2, §6).
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
+import os
 import shutil
 import time
 import uuid
@@ -368,6 +372,7 @@ def append_part(
     ...)` parameters (never string-interpolated), and publishes the result
     atomically. Returns `(filename, n_rows, size_bytes)`.
     """
+    _reconcile_compaction(source_dir, view)
     table_dir = _table_dir(source_dir, view)
     table_dir.mkdir(parents=True, exist_ok=True)
 
@@ -461,6 +466,7 @@ def compact_parts(
     count BEFORE unlinking any candidate — a mismatch aborts without
     touching the source parts, leaving the caller free to retry.
     """
+    _reconcile_compaction(source_dir, view)
     table_dir = _table_dir(source_dir, view)
     cutoff = datetime.now(UTC) - timedelta(hours=age_hours)
 
@@ -483,34 +489,129 @@ def compact_parts(
     if max_candidate_bytes is not None and total_bytes > max_candidate_bytes:
         return CompactionResult(None, [], 0, "too_large")
 
+    # Recoverable commit protocol. The merge output is built in a STAGING
+    # directory the live glob never sees (`data/<view>/.compact/`, a
+    # subdirectory — `*.parquet` at the table level does not descend), then:
+    #   1. verify its row count against the candidates;
+    #   2. write a manifest naming the merged file and every candidate;
+    #   3. rename the merged file into the live directory (atomic);
+    #   4. unlink the candidates;
+    #   5. remove the manifest.
+    # A crash or unlink failure between 3 and 5 leaves BOTH the merged part
+    # and some candidates visible — every row in them twice — but only until
+    # the next locked operation on the table: `_reconcile_compaction` (run by
+    # `compact_parts`, `append_part` and `recount`) reads the manifest and
+    # finishes step 4/5. A crash before step 3 leaves an inert staging file the
+    # same reconcile deletes. Duplicates are therefore transient (bounded by
+    # the next write/compaction), never durable, and a merge is never
+    # retried against a half-removed candidate set.
+    staging = _staging_dir(table_dir)
+    staging.mkdir(parents=True, exist_ok=True)
+    filename = _compact_filename()
+    staged = staging / filename
+    dest = table_dir / filename
+
     paths_sql = ", ".join(f"'{_escape(str(p))}'" for p in candidates)
     conn = _open_duckdb(":memory:")
     try:
         pre_count = conn.execute(f"SELECT count(*) FROM read_parquet([{paths_sql}], union_by_name=true)").fetchone()[0]
-
-        filename = _compact_filename()
-        dest = table_dir / filename
-        with atomic_publish(dest) as tmp:
+        with atomic_publish(staged) as tmp:
             conn.execute(
                 f"COPY (SELECT * FROM read_parquet([{paths_sql}], union_by_name=true) "
                 f"ORDER BY _submitted_at) TO '{_escape(str(tmp))}' (FORMAT PARQUET, COMPRESSION ZSTD)"
             )
-        merged_count = conn.execute(f"SELECT count(*) FROM read_parquet('{_escape(str(dest))}')").fetchone()[0]
+        merged_count = conn.execute(f"SELECT count(*) FROM read_parquet('{_escape(str(staged))}')").fetchone()[0]
     finally:
         conn.close()
 
     if merged_count != pre_count:
         # Row-count mismatch: leave every candidate untouched and drop the
-        # merge output rather than risk data loss. Caller/nightly job can
+        # staged output rather than risk data loss. Caller/nightly job can
         # simply retry later.
-        dest.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
         raise RuntimeError(f"compaction row-count mismatch for {view}: expected {pre_count}, got {merged_count}")
 
     merged_names = [p.name for p in candidates]
-    for p in candidates:
-        p.unlink(missing_ok=True)
+    _write_manifest(staging / f"{filename}{_MANIFEST_SUFFIX}", filename, merged_names)
+    os.replace(staged, dest)  # step 3 — the only instant duplicates can appear
+    _finish_compaction(table_dir, filename, merged_names)  # steps 4 + 5
 
     return CompactionResult(dest, merged_names, merged_count, None)
+
+
+#: Staging subdirectory (outside the live `*.parquet` glob) for in-flight
+#: merge outputs and their commit manifests.
+_STAGING_DIR_NAME = ".compact"
+_MANIFEST_SUFFIX = ".manifest.json"
+
+
+def _staging_dir(table_dir: Path) -> Path:
+    return table_dir / _STAGING_DIR_NAME
+
+
+def _write_manifest(path: Path, merged: str, candidates: list[str]) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps({"merged": merged, "candidates": candidates}))
+    os.replace(tmp, path)
+
+
+def _finish_compaction(table_dir: Path, merged: str, candidates: list[str]) -> None:
+    """Steps 4 + 5 of the commit protocol: unlink every candidate, then drop the
+    manifest. A candidate that cannot be unlinked keeps the manifest in place
+    (so `_reconcile_compaction` retries it) and raises AFTER the others were
+    attempted — one stubborn file must not leave its siblings duplicated too."""
+    failed: list[str] = []
+    for name in candidates:
+        if name == merged:
+            continue
+        try:
+            (table_dir / name).unlink(missing_ok=True)
+        except OSError:
+            failed.append(name)
+    if failed:
+        raise RuntimeError(
+            f"compaction of {table_dir.name}: could not remove merged candidates {failed}; manifest kept"
+        )
+    (_staging_dir(table_dir) / f"{merged}{_MANIFEST_SUFFIX}").unlink(missing_ok=True)
+
+
+def _reconcile_compaction(source_dir: Path, view: str) -> None:
+    """Finish (or discard) any compaction a previous run left half-committed.
+
+    Caller holds the table lock. For every manifest in the staging directory:
+    if its merged file already reached the live directory, the candidates it
+    lists are the duplicates — remove them and the manifest; otherwise the
+    merge never committed, so the staged output is inert — remove it and the
+    manifest, leaving the candidates (the only copy) untouched. Best-effort
+    on I/O errors: a failure here is retried by the next locked operation.
+    """
+    table_dir = _table_dir(source_dir, view)
+    staging = _staging_dir(table_dir)
+    if not staging.is_dir():
+        return
+    for manifest in sorted(staging.glob(f"*{_MANIFEST_SUFFIX}")):
+        try:
+            data = json.loads(manifest.read_text())
+            merged = str(data["merged"])
+            candidates = [str(c) for c in data.get("candidates", [])]
+        except (OSError, ValueError, KeyError):
+            logger.warning("data-app tables: unreadable compaction manifest %s, removing", manifest)
+            manifest.unlink(missing_ok=True)
+            continue
+        if (table_dir / merged).exists():
+            logger.warning("data-app tables: finishing interrupted compaction of %s (%s)", view, merged)
+            try:
+                _finish_compaction(table_dir, merged, candidates)
+            except RuntimeError as exc:
+                logger.warning("%s", exc)
+        else:
+            (staging / merged).unlink(missing_ok=True)
+            manifest.unlink(missing_ok=True)
+    # Leftover staged outputs with no manifest (crash before the manifest was
+    # written) are inert; sweep them too.
+    for stray in staging.glob("*.parquet"):
+        if not (staging / f"{stray.name}{_MANIFEST_SUFFIX}").exists():
+            stray.unlink(missing_ok=True)
 
 
 def recount(source_dir: Path, view: str) -> tuple[int, int, int]:
@@ -521,6 +622,7 @@ def recount(source_dir: Path, view: str) -> tuple[int, int, int]:
     `_schema.parquet`). `row_count` globs `data/<view>/*.parquet` including
     the schema part, which is harmless — it always has 0 rows.
     """
+    _reconcile_compaction(source_dir, view)
     table_dir = _table_dir(source_dir, view)
     all_parquets = list(table_dir.glob("*.parquet"))
     part_count = len([p for p in all_parquets if p.name != _SCHEMA_PART_NAME])

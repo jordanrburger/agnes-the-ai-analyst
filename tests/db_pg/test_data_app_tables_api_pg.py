@@ -953,3 +953,83 @@ def declare_same(app_row, limits):
     return tables_service.declare_table(
         app_row, "same_name", {"columns": [{"name": "q1", "type": "VARCHAR"}]}, actor_id="owner1", limits=limits
     )
+
+
+class TestAppendRobustness:
+    """Devin review on #2397: append vs. concurrent delete, and the per-app byte
+    cap across DIFFERENT tables."""
+
+    _COLS = [{"name": "q1", "type": "VARCHAR"}]
+
+    @staticmethod
+    def _app_row(env) -> dict:
+        from src.repositories import data_apps_repo
+
+        return data_apps_repo().get_by_slug(env["slug"])
+
+    @staticmethod
+    def _limits(**overrides):
+        from dataclasses import replace
+
+        from src.data_apps.tables_service import TableLimits
+
+        return replace(TableLimits.from_config({}), **overrides)
+
+    def test_an_append_holding_a_stale_declaration_is_refused_after_delete(self, env, monkeypatch):
+        from src.data_apps import tables_service
+        from src.repositories import data_app_tables_repo
+
+        app_row = self._app_row(env)
+        limits = self._limits()
+        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=limits)
+        real_repo = data_app_tables_repo()
+        stale = real_repo.get_by_app_table(app_row["id"], "answers")
+        source_dir = tables_service._source_dir(stale["source_name"])
+
+        tables_service.delete_table(app_row["id"], "answers", actor_id="owner1")
+        assert not (source_dir / "data" / stale["view_name"]).exists()
+
+        # The request read its declaration BEFORE the delete: it must still be
+        # refused when it re-reads under the lock, and it must not recreate
+        # the table's storage.
+        class _Stale:
+            def get_by_app_table(self, app_id, table):
+                return stale
+
+            def __getattr__(self, name):
+                return getattr(real_repo, name)
+
+        monkeypatch.setattr(tables_service, "data_app_tables_repo", lambda: _Stale())
+        with pytest.raises(tables_service.TableNotDeclared):
+            tables_service.append_rows(
+                app_row, "answers", [{"q1": "late"}], submitted_by=None, actor_id="owner1", via="pat", limits=limits
+            )
+        assert not (source_dir / "data" / stale["view_name"]).exists()
+
+    def test_per_app_byte_cap_holds_across_two_tables_appended_concurrently(self, env):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from src.data_apps import tables_service
+
+        app_row = self._app_row(env)
+        # One parquet part is several hundred bytes; the JSON estimate of one
+        # tiny row is ~30 bytes. Cap 200: the first append passes (0 + 30 <=
+        # 200), the second must see the first's recorded part size (> 200) —
+        # which only holds if the quota check and the write are one reservation
+        # per APP, not per table.
+        limits = self._limits(max_bytes_per_app=200)
+        for t in ("t_one", "t_two"):
+            tables_service.declare_table(app_row, t, {"columns": self._COLS}, actor_id="owner1", limits=limits)
+
+        def append(t):
+            try:
+                return tables_service.append_rows(
+                    app_row, t, [{"q1": "x"}], submitted_by=None, actor_id="owner1", via="pat", limits=limits
+                )
+            except tables_service.QuotaExceeded as exc:
+                return exc
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(append, ["t_one", "t_two"]))
+        kinds = sorted(type(r).__name__ for r in results)
+        assert kinds == ["QuotaExceeded", "dict"], results

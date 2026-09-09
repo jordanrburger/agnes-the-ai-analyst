@@ -491,3 +491,117 @@ def test_drop_table_returns_false_when_other_tables_remain(tmp_path):
     assert result is False
     assert not (source_dir / "data" / "v1").exists()
     assert (source_dir / "data" / "v2").exists()
+
+
+# --- compaction commit protocol (Devin review on #2397) -----------------------
+# The merge output is staged under `data/<view>/.compact/` (outside the live
+# glob) and committed through a manifest; an interruption or unlink failure
+# after the rename leaves duplicates only until the next locked operation
+# reconciles them, never durably.
+
+
+def _rows(source_dir, view) -> int:
+    return recount(source_dir, view)[0]
+
+
+def test_compaction_unlink_failure_keeps_manifest_and_next_operation_repairs(tmp_path, monkeypatch):
+    from pathlib import Path as _P
+
+    from src.data_apps import tables_store as ts
+
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    view = "app_x_answers"
+    now = datetime.now(UTC)
+    with table_lock(source_dir, view):
+        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
+        old1 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("a",)], None, now - timedelta(hours=10))
+        old2 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("b",)], None, now - timedelta(hours=8))
+        assert _rows(source_dir, view) == 2
+
+        real_unlink = _P.unlink
+        state = {"failed": False}
+
+        def flaky_unlink(self, missing_ok=False):
+            if self.name == old2.name and not state["failed"]:
+                state["failed"] = True
+                raise OSError("EBUSY: simulated unlink failure")
+            return real_unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(_P, "unlink", flaky_unlink)
+        with pytest.raises(RuntimeError, match="could not remove merged candidates"):
+            compact_parts(source_dir, view, age_hours=6)
+        monkeypatch.setattr(_P, "unlink", real_unlink)
+
+        # Interrupted state: merged part + one candidate both live → duplicates,
+        # and the manifest is still there to say so.
+        manifests = list((source_dir / "data" / view / ts._STAGING_DIR_NAME).glob("*.manifest.json"))
+        assert len(manifests) == 1
+        assert old2.exists() and not old1.exists()
+        live = {p.name for p in (source_dir / "data" / view).glob("*.parquet")}
+        assert old2.name in live and any(n.startswith("compact-") for n in live)  # b is on disk twice
+
+        # The next locked operation reconciles: duplicates gone, manifest gone
+        # (`recount` runs `_reconcile_compaction` first, like every locked op).
+        assert _rows(source_dir, view) == 2
+        assert not old2.exists()
+        assert list((source_dir / "data" / view / ts._STAGING_DIR_NAME).glob("*.manifest.json")) == []
+
+
+def test_reconcile_finishes_a_merge_that_crashed_after_the_rename(tmp_path):
+    import json as _json
+
+    from src.data_apps import tables_store as ts
+
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    view = "app_x_answers"
+    now = datetime.now(UTC)
+    with table_lock(source_dir, view):
+        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
+        old1 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("a",)], None, now - timedelta(hours=10))
+        old2 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("b",)], None, now - timedelta(hours=8))
+        # Craft the post-rename crash state by hand: a "merged" part in the live
+        # dir (any valid parquet stands in for it) plus the manifest naming it.
+        table_dir = source_dir / "data" / view
+        merged = table_dir / "compact-20260101T000000Z-deadbeef.parquet"
+        merged.write_bytes(old1.read_bytes())
+        staging = table_dir / ts._STAGING_DIR_NAME
+        staging.mkdir(exist_ok=True)
+        (staging / f"{merged.name}{ts._MANIFEST_SUFFIX}").write_text(
+            _json.dumps({"merged": merged.name, "candidates": [old1.name, old2.name]})
+        )
+
+        ts._reconcile_compaction(source_dir, view)
+
+        assert merged.exists()
+        assert not old1.exists() and not old2.exists()
+        assert list(staging.glob("*.manifest.json")) == []
+
+
+def test_reconcile_discards_a_merge_that_crashed_before_the_rename(tmp_path):
+    import json as _json
+
+    from src.data_apps import tables_store as ts
+
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    view = "app_x_answers"
+    now = datetime.now(UTC)
+    with table_lock(source_dir, view):
+        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
+        old1 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("a",)], None, now - timedelta(hours=10))
+        old2 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("b",)], None, now - timedelta(hours=8))
+        table_dir = source_dir / "data" / view
+        staging = table_dir / ts._STAGING_DIR_NAME
+        staging.mkdir(exist_ok=True)
+        staged = staging / "compact-20260101T000000Z-cafebabe.parquet"
+        staged.write_bytes(old1.read_bytes())
+        (staging / f"{staged.name}{ts._MANIFEST_SUFFIX}").write_text(
+            _json.dumps({"merged": staged.name, "candidates": [old1.name, old2.name]})
+        )
+        (staging / "compact-20260101T000001Z-00000000.parquet").write_bytes(b"stray")  # no manifest at all
+
+        ts._reconcile_compaction(source_dir, view)
+
+        assert old1.exists() and old2.exists(), "the candidates are the only copy — never removed"
+        assert not staged.exists()
+        assert list(staging.iterdir()) == []
+        assert _rows(source_dir, view) == 2

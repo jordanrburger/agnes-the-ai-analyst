@@ -225,7 +225,7 @@ class DataAppTablesPgRepository:
                 },
             )
 
-    def record_append(self, id: str, n_rows: int, size_bytes: int) -> None:
+    def record_append(self, id: str, n_rows: int, size_bytes: int) -> bool:
         """Atomically fold one append request's counters into the row.
 
         A single ``UPDATE ... SET x = x + :n`` — never a Python-side
@@ -233,7 +233,7 @@ class DataAppTablesPgRepository:
         both land instead of one clobbering the other's increment.
         """
         with self._engine.begin() as conn:
-            conn.execute(
+            result = conn.execute(
                 sa.text(
                     """
                     UPDATE data_app_tables
@@ -247,6 +247,10 @@ class DataAppTablesPgRepository:
                 ),
                 {"id": id, "n_rows": n_rows, "size_bytes": size_bytes},
             )
+            # ``False`` = no such row any more (the table was deleted between
+            # the caller's declaration read and this write) — the caller must
+            # treat the append as refused, never as recorded.
+            return result.rowcount > 0
 
     def set_stats(
         self,
