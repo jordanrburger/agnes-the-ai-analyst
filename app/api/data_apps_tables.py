@@ -58,18 +58,14 @@ from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
 
 logger = logging.getLogger(__name__)
 
-# `app.auth.data_app_viewer` lands with the unmerged sibling PR (#2383) that
-# introduces `DataAppViewerPrincipal` — an owner-mode "append on behalf of a
-# named viewer" assertion. Absent here means the module doesn't exist YET on
-# this branch, not that the feature is disabled; `append_data_app_table_rows`
-# answers 501 `viewer_identity_unavailable` for a caller who supplies
-# ``viewer_assertion`` on an instance still missing the module. Referenced as
-# a plain module-level name (never re-imported per call) so tests can
-# monkeypatch this exact attribute.
-try:
-    from app.auth.data_app_viewer import verify_viewer_assertion
-except ImportError:  # pragma: no cover - lands with sibling PR #2383
-    verify_viewer_assertion = None  # type: ignore[assignment]
+# Viewer identity (#2383): `verify_viewer_assertion` checks the raw
+# `X-Agnes-Viewer` header an app forwards as ``viewer_assertion`` (owner-mode
+# attribution — the app owner could forge it, it never authorizes anything),
+# while a viewer-mode app authenticates the write itself with the viewer data
+# token, which `pat_resolver` resolves to a `DataAppViewerPrincipal` (verified
+# identity). Imported as a plain module-level name so tests can monkeypatch
+# this exact attribute.
+from app.auth.data_app_viewer import verify_viewer_assertion
 
 router = APIRouter(prefix="/api/data-apps", tags=["data-apps"])
 
@@ -120,14 +116,15 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
 
     ``allow_viewer=True`` (every route but ``DELETE``) additionally accepts a
-    viewer principal pinned to this exact app — duck-typed rather than
-    ``isinstance``-checked against a named class, since ``DataAppViewerPrincipal``
-    lands with the unmerged sibling PR #2383 (see the module note on
-    ``verify_viewer_assertion``). Today no principal in ``PRINCIPAL_TYPES``
-    (``SessionPrincipal``/``AgentPrincipal``) satisfies the duck-type check, so
-    this branch is unreachable until that class exists — the mechanism is
-    still implemented here so wiring it up later needs no change to this
-    module.
+    ``DataAppViewerPrincipal`` (a viewer-mode app writing with the viewer data
+    token, `app/auth/data_app_viewer.py`) pinned to THIS exact app — both
+    ``slug`` and ``app_id`` must match, so a token minted for app A can never
+    write to app B's tables even if the slug was reused. The check is
+    attribute-based rather than an ``isinstance`` on the class so the two
+    modules stay decoupled; every other restricted principal
+    (``SessionPrincipal``/``AgentPrincipal``) is refused. Note the principal
+    branch runs BEFORE ``_require_owner_or_admin``, which indexes ``user["id"]``
+    and would crash on the frozen dataclass.
     """
     if isinstance(user, PRINCIPAL_TYPES):
         if not allow_viewer:
@@ -137,8 +134,9 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
         viewer_user_id = getattr(user, "viewer_user_id", None)
         if not viewer_user_id:
             raise HTTPException(status_code=403, detail="forbidden")
-        viewer = users_repo().get_by_id(viewer_user_id)
-        submitted_by = (viewer or {}).get("email")
+        submitted_by = getattr(user, "viewer_email", None) or (users_repo().get_by_id(viewer_user_id) or {}).get(
+            "email"
+        )
         return "viewer_token", submitted_by, viewer_user_id
 
     _pin_service_scope(request, slug)
@@ -233,12 +231,15 @@ async def append_data_app_table_rows(
     via, submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
 
     if payload.viewer_assertion:
-        if verify_viewer_assertion is None:
-            raise HTTPException(status_code=501, detail="viewer_identity_unavailable")
+        # Always verified when supplied — a bad assertion is a 422, never a
+        # silent fall-back to an anonymous row. A viewer-token caller already
+        # carries a VERIFIED identity, which the (owner-forgeable) assertion
+        # must not override.
         claims = verify_viewer_assertion(row, payload.viewer_assertion)
         if claims is None:
             raise HTTPException(status_code=422, detail="invalid_viewer_assertion")
-        submitted_by = claims.get("email")
+        if via != "viewer_token":
+            submitted_by = claims.get("email")
 
     limits = tables_service.TableLimits.from_config(_effective_config())
     try:

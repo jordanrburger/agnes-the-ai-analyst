@@ -462,23 +462,86 @@ class TestViewerAssertion:
         assert resp.status_code == 422
         assert resp.json()["detail"] == "invalid_viewer_assertion"
 
-    def test_a_supplied_assertion_with_no_verifier_is_a_501(self, env, monkeypatch):
-        import app.api.data_apps_tables as mod
+    # -- viewer data-identity mode (#2383): the app authenticates the write
+    # itself with the viewer data token, which `pat_resolver` resolves to a
+    # `DataAppViewerPrincipal`. That is the VERIFIED identity path — no
+    # `viewer_assertion` needed, and one supplied alongside never overrides it.
 
-        client = env["client"]
-        client.put(
+    @staticmethod
+    def _viewer_token(slug: str, user_id: str, email: str) -> str:
+        from app.auth.data_app_viewer import mint_viewer_data_token
+        from src.repositories import data_apps_repo
+
+        data_apps_repo().set_data_identity(slug, "viewer")
+        row = data_apps_repo().get_by_slug(slug)
+        return mint_viewer_data_token(row, {"id": user_id, "email": email})
+
+    def _declare(self, env):
+        resp = env["client"].put(
             f"/api/data-apps/{env['slug']}/tables/answers",
             json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
             headers=_auth(env["owner_token"]),
         )
-        monkeypatch.setattr(mod, "verify_viewer_assertion", None)
+        assert resp.status_code in (200, 201), resp.text
+
+    def test_a_viewer_token_writes_as_the_verified_viewer(self, env):
+        client = env["client"]
+        self._declare(env)
+        # `set_data_identity` above is the deploy-time flip; the runtime row
+        # the resolver re-reads needs a service_token_id only for the
+        # assertion path, so the principal path works right away.
+        token = self._viewer_token(env["slug"], "owner1", "owner@test.local")
         resp = client.post(
             f"/api/data-apps/{env['slug']}/tables/answers/rows",
-            json={"rows": [{"q1": "a"}], "viewer_assertion": "sometoken"},
+            json={"rows": [{"q1": "from-viewer"}], "viewer_assertion": "ignored-when-verified"},
+            headers=_auth(token),
+        )
+        # An invalid assertion alongside a verified viewer token is still a
+        # protocol error — never silently accepted.
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"] == "invalid_viewer_assertion"
+
+        resp = client.post(
+            f"/api/data-apps/{env['slug']}/tables/answers/rows",
+            json={"rows": [{"q1": "from-viewer"}]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rows_written"] == 1
+
+        q = client.post(
+            "/api/query",
+            json={"sql": f"SELECT q1, _submitted_by FROM app_{env['slug']}_answers"},
             headers=_auth(env["owner_token"]),
         )
-        assert resp.status_code == 501
-        assert resp.json()["detail"] == "viewer_identity_unavailable"
+        assert q.status_code == 200, q.text
+        assert q.json()["rows"] == [["from-viewer", "owner@test.local"]]
+
+    def test_a_viewer_token_is_pinned_to_its_own_app(self, env):
+        from src.repositories import data_apps_repo
+
+        client = env["client"]
+        self._declare(env)
+        data_apps_repo().create(slug="other-app", name="Other", owner_user_id="owner1")
+        foreign = self._viewer_token("other-app", "owner1", "owner@test.local")
+        resp = client.post(
+            f"/api/data-apps/{env['slug']}/tables/answers/rows",
+            json={"rows": [{"q1": "x"}]},
+            headers=_auth(foreign),
+        )
+        assert resp.status_code == 403, resp.text
+        listing = client.get(f"/api/data-apps/{env['slug']}/tables", headers=_auth(foreign))
+        assert listing.status_code == 403
+
+    def test_a_viewer_token_can_never_delete(self, env):
+        client = env["client"]
+        self._declare(env)
+        token = self._viewer_token(env["slug"], "owner1", "owner@test.local")
+        resp = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(token))
+        assert resp.status_code == 403
+        # The table is still there for its owner.
+        still = client.get(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["owner_token"]))
+        assert still.status_code == 200
 
     def test_no_assertion_leaves_submitted_by_null(self, env):
         client = env["client"]

@@ -144,7 +144,6 @@ _ERROR_MESSAGES = {
         " an admin to compact it."
     ),
     "service_token_cannot_delete": "A data app's own service token cannot delete its tables — use an owner/Admin credential.",
-    "viewer_identity_unavailable": "This server doesn't support viewer-assertion appends yet.",
     "invalid_viewer_assertion": "The viewer_assertion could not be verified.",
 }
 

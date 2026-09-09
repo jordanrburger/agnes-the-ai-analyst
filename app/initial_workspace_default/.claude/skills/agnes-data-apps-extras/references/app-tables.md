@@ -216,7 +216,6 @@ Every non-2xx response from the tables routes carries a structured
 | `schema_incompatible` | `declareTable()` tried a type change or column removal on an existing table |
 | `table_id_taken` | the computed view name collides with a different app's orphaned table |
 | `invalid_viewer_assertion` | the `viewerAssertion` passed to `appendRows()` failed verification |
-| `viewer_identity_unavailable` | a `viewerAssertion` was supplied but the server build doesn't support verifying it |
 
 ## CLI and MCP equivalents
 
