@@ -219,6 +219,9 @@ __all__ = [
     "chat_message_feedback_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
+    # App-owned tables for hosted data apps (write-back declarations) —
+    # Postgres-only
+    "data_app_tables_repo",
 ]
 
 
@@ -793,6 +796,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "export_watermarks": {
         PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
     },
+    # App-owned tables for hosted data apps (write-back declarations,
+    # migration 0113_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # app-state table, no DuckDB backend.
+    "data_app_tables": {
+        PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
+    },
 }
 
 
@@ -1332,3 +1341,9 @@ def chat_message_feedback_repo() -> Any:
 # RequiresPostgresBackend before ever asking for a watermark.
 def export_watermarks_repo() -> Any:
     return _build("export_watermarks")
+# App-owned tables for hosted data apps (write-back declarations) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance;
+# the app tables REST/CLI/MCP surface (a later task) lets that propagate to
+# the app-wide 501 handler.
+def data_app_tables_repo() -> Any:
+    return _build("data_app_tables")
