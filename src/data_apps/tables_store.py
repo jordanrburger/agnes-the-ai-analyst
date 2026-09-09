@@ -68,6 +68,7 @@ from src.sql_ident import quote_ident
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CompactionRecoveryError",
     "CompactionResult",
     "LockBusyError",
     "RowCastError",
@@ -104,6 +105,22 @@ _DROP_RETRY_DELAY_S = 0.2
 
 class LockBusyError(Exception):
     """A non-blocking `table_lock` acquisition exhausted its retries."""
+
+
+class CompactionRecoveryError(Exception):
+    """A committed compaction cannot be finished: its manifest is unreadable
+    AND the merged part carries no recoverable candidate list, so the parts
+    it replaced cannot be told apart from live ones. `_reconcile_compaction`
+    keeps the manifest in place (fail closed) and `compact_parts` refuses to
+    run — a further merge over the duplicated set would cement the
+    duplicates. Appends keep working (they cannot make the state worse); an
+    operator resolves it by restoring the manifest's candidate list or by
+    removing the merged part named in the manifest's filename."""
+
+    def __init__(self, view: str, manifest: str) -> None:
+        self.view = view
+        self.manifest = manifest
+        super().__init__(f"compaction of {view} needs manual recovery: unreadable manifest {manifest}")
 
 
 class RowCastError(Exception):
@@ -511,9 +528,11 @@ def compact_parts(
 
     Verifies the merged file's row count against the candidates' summed row
     count BEFORE unlinking any candidate — a mismatch aborts without
-    touching the source parts, leaving the caller free to retry.
+    touching the source parts, leaving the caller free to retry. Raises
+    `CompactionRecoveryError` (before touching anything) when an earlier,
+    committed merge cannot be reconciled — see `_reconcile_compaction`.
     """
-    _reconcile_compaction(source_dir, view)
+    _reconcile_compaction(source_dir, view, strict=True)
     table_dir = _table_dir(source_dir, view)
     cutoff = datetime.now(UTC) - timedelta(hours=age_hours)
 
@@ -540,7 +559,8 @@ def compact_parts(
     # directory the live glob never sees (`data/<view>/.compact/`, a
     # subdirectory — `*.parquet` at the table level does not descend), then:
     #   1. verify its row count against the candidates;
-    #   2. write a manifest naming the merged file and every candidate;
+    #   2. write a manifest naming the merged file and every candidate,
+    #      fsync'd (file + directory) so it is durable BEFORE step 3;
     #   3. rename the merged file into the live directory (atomic);
     #   4. unlink the candidates;
     #   5. remove the manifest.
@@ -551,21 +571,29 @@ def compact_parts(
     # finishes step 4/5. A crash before step 3 leaves an inert staging file the
     # same reconcile deletes. Duplicates are therefore transient (bounded by
     # the next write/compaction), never durable, and a merge is never
-    # retried against a half-removed candidate set.
+    # retried against a half-removed candidate set. The candidate list is
+    # ALSO written into the merged parquet's key-value metadata
+    # (`_KV_METADATA_KEY`), atomically with the file itself, so a manifest
+    # that still turns out unreadable after step 3 is repaired from the
+    # committed artifact instead of being discarded (which would have left
+    # the duplicates in place for good).
     staging = _staging_dir(table_dir)
     staging.mkdir(parents=True, exist_ok=True)
     filename = _compact_filename()
     staged = staging / filename
     dest = table_dir / filename
 
+    merged_names = [p.name for p in candidates]
     paths_sql = ", ".join(f"'{_escape(str(p))}'" for p in candidates)
+    kv_json = _escape(json.dumps({"merged": filename, "candidates": merged_names}))
     conn = _open_duckdb(":memory:")
     try:
         pre_count = conn.execute(f"SELECT count(*) FROM read_parquet([{paths_sql}], union_by_name=true)").fetchone()[0]
         with atomic_publish(staged) as tmp:
             conn.execute(
                 f"COPY (SELECT * FROM read_parquet([{paths_sql}], union_by_name=true) "
-                f"ORDER BY _submitted_at) TO '{_escape(str(tmp))}' (FORMAT PARQUET, COMPRESSION ZSTD)"
+                f"ORDER BY _submitted_at) TO '{_escape(str(tmp))}' "
+                f"(FORMAT PARQUET, COMPRESSION ZSTD, KV_METADATA {{{_KV_METADATA_KEY}: '{kv_json}'}})"
             )
         merged_count = conn.execute(f"SELECT count(*) FROM read_parquet('{_escape(str(staged))}')").fetchone()[0]
     finally:
@@ -578,7 +606,6 @@ def compact_parts(
         staged.unlink(missing_ok=True)
         raise RuntimeError(f"compaction row-count mismatch for {view}: expected {pre_count}, got {merged_count}")
 
-    merged_names = [p.name for p in candidates]
     _write_manifest(staging / f"{filename}{_MANIFEST_SUFFIX}", filename, merged_names)
     os.replace(staged, dest)  # step 3 — the only instant duplicates can appear
     _finish_compaction(table_dir, filename, merged_names)  # steps 4 + 5
@@ -590,6 +617,10 @@ def compact_parts(
 #: merge outputs and their commit manifests.
 _STAGING_DIR_NAME = ".compact"
 _MANIFEST_SUFFIX = ".manifest.json"
+#: Parquet key-value metadata key under which a `compact-*` part records the
+#: candidates it replaced (same JSON as its manifest) — the recovery source
+#: of last resort when the manifest is unreadable.
+_KV_METADATA_KEY = "agnes_compaction"
 
 
 def _staging_dir(table_dir: Path) -> Path:
@@ -597,9 +628,43 @@ def _staging_dir(table_dir: Path) -> Path:
 
 
 def _write_manifest(path: Path, merged: str, candidates: list[str]) -> None:
+    """Write the commit manifest durably: the bytes are fsync'd before the
+    rename and the directory entry after it, so a crash right after the
+    merged file is published (step 3) cannot leave a truncated manifest —
+    the only record that says which live parts are duplicates."""
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps({"merged": merged, "candidates": candidates}))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.write(fd, json.dumps({"merged": merged, "candidates": candidates}).encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     os.replace(tmp, path)
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def _candidates_from_parquet(path: Path) -> list[str] | None:
+    """The candidate list a `compact-*` part recorded in its own key-value
+    metadata (`_KV_METADATA_KEY`), or None when the file carries none / is
+    unreadable. Recovery source for an unreadable manifest."""
+    conn = _open_duckdb(":memory:")
+    try:
+        row = conn.execute(
+            f"SELECT decode(value) FROM parquet_kv_metadata('{_escape(str(path))}') WHERE decode(key) = ?",
+            [_KV_METADATA_KEY],
+        ).fetchone()
+        if row is None:
+            return None
+        data = json.loads(row[0])
+        return [str(c) for c in data["candidates"]]
+    except (duckdb.Error, ValueError, KeyError, TypeError):
+        return None
+    finally:
+        conn.close()
 
 
 def _finish_compaction(table_dir: Path, merged: str, candidates: list[str]) -> None:
@@ -622,7 +687,7 @@ def _finish_compaction(table_dir: Path, merged: str, candidates: list[str]) -> N
     (_staging_dir(table_dir) / f"{merged}{_MANIFEST_SUFFIX}").unlink(missing_ok=True)
 
 
-def _reconcile_compaction(source_dir: Path, view: str) -> bool:
+def _reconcile_compaction(source_dir: Path, view: str, *, strict: bool = False) -> bool:
     """Finish (or discard) any compaction a previous run left half-committed.
 
     Caller holds the table lock. For every manifest in the staging directory:
@@ -631,6 +696,16 @@ def _reconcile_compaction(source_dir: Path, view: str) -> bool:
     merge never committed, so the staged output is inert — remove it and the
     manifest, leaving the candidates (the only copy) untouched. Best-effort
     on I/O errors: a failure here is retried by the next locked operation.
+
+    An UNREADABLE manifest is never discarded blindly — its filename still
+    names the merged part. Uncommitted (merged part not live): staged output
+    and manifest are inert, removed. Committed: the candidate list is read
+    back from the merged part's own key-value metadata and the manifest is
+    rewritten from it; if even that is missing, the manifest stays in place
+    (fail closed) and, with ``strict=True`` (compaction), a
+    `CompactionRecoveryError` is raised — a merge over the duplicated set
+    would cement the duplicates. Non-strict callers (appends, recounts) log
+    an error and carry on: they cannot make the state worse.
     """
     table_dir = _table_dir(source_dir, view)
     staging = _staging_dir(table_dir)
@@ -638,14 +713,35 @@ def _reconcile_compaction(source_dir: Path, view: str) -> bool:
         return False
     changed = False
     for manifest in sorted(staging.glob(f"*{_MANIFEST_SUFFIX}")):
+        merged = manifest.name[: -len(_MANIFEST_SUFFIX)]
         try:
             data = json.loads(manifest.read_text())
-            merged = str(data["merged"])
-            candidates = [str(c) for c in data.get("candidates", [])]
-        except (OSError, ValueError, KeyError):
-            logger.warning("data-app tables: unreadable compaction manifest %s, removing", manifest)
-            manifest.unlink(missing_ok=True)
-            continue
+            if str(data["merged"]) != merged:
+                raise ValueError("manifest names a different merged part than its filename")
+            candidates = [str(c) for c in data["candidates"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            if not (table_dir / merged).exists():
+                # Never committed: the staged output (if any) is inert and the
+                # candidates are the only copy — drop the staging artefacts.
+                logger.warning("data-app tables: unreadable manifest for an uncommitted merge %s, discarding", manifest)
+                (staging / merged).unlink(missing_ok=True)
+                manifest.unlink(missing_ok=True)
+                continue
+            recovered = _candidates_from_parquet(table_dir / merged)
+            if recovered is None:
+                logger.error(
+                    "data-app tables: manifest %s is unreadable and %s carries no candidate list; "
+                    "keeping the manifest — compaction of %s refuses until an operator resolves it",
+                    manifest,
+                    merged,
+                    view,
+                )
+                if strict:
+                    raise CompactionRecoveryError(view, manifest.name)
+                continue
+            logger.warning("data-app tables: repaired unreadable manifest %s from %s's metadata", manifest, merged)
+            candidates = recovered
+            _write_manifest(manifest, merged, candidates)
         if (table_dir / merged).exists():
             logger.warning("data-app tables: finishing interrupted compaction of %s (%s)", view, merged)
             changed = True  # the live part set changes → callers must recount

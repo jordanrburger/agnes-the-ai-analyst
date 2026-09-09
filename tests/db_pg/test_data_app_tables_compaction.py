@@ -285,3 +285,30 @@ class TestSweepFinishesAnInterruptedMerge:
         (row,) = [t for t in listing.json()["tables"] if t["view_name"] == view]
         assert (row["row_count"], row["size_bytes"], row["part_count"]) == (row_count, size_bytes, part_count)
         assert part_count == 2, "merged (stand-in for a+b) + c"
+
+
+class TestUnrecoverableManifestSurfacesInTheSweep:
+    def test_the_table_is_reported_as_an_error_and_left_untouched(self, env):
+        from src.data_apps import tables_store as ts
+
+        _declare(env, "answers")
+        for v in ("a", "b"):
+            _append(env, "answers", v)
+        source_dir, view = _source_dir_and_view(env, "answers")
+        parts = sorted(ts.list_parts(source_dir, view))
+        for p in parts:
+            _backdate_part(p, 48)
+        parts = sorted(ts.list_parts(source_dir, view))
+        table_dir = source_dir / "data" / view
+        merged = table_dir / "compact-20260101T000000Z-deadbeef.parquet"
+        merged.write_bytes(parts[0].read_bytes())  # no candidate metadata
+        staging = table_dir / ts._STAGING_DIR_NAME
+        staging.mkdir(exist_ok=True)
+        (staging / f"{merged.name}{ts._MANIFEST_SUFFIX}").write_text("garbage")
+
+        resp = env["client"].post("/api/data-apps/compact-tables", headers=_auth(env["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["compacted"] == []
+        assert [e["error"] for e in body["errors"]] == ["CompactionRecoveryError"]
+        assert all(p.exists() for p in parts) and merged.exists(), "nothing merged, nothing removed"

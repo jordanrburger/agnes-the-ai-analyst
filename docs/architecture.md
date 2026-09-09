@@ -813,7 +813,12 @@ is skipped for that sweep), which also corrects any drift in the
 (a compaction interrupted between publishing its merged part and unlinking
 the inputs is finished by the next locked operation on the table — append or
 sweep — which recounts the stats right away, since the running counters still
-describe the pre-merge part set). Declarations, appends, deletes and
+describe the pre-merge part set; the commit manifest is fsync'd before the
+merged part is published and the same candidate list is stored in the merged
+parquet's key-value metadata, so an unreadable manifest is repaired from the
+committed artifact — and if even that is missing, the manifest is kept and
+compaction of that table refuses with `CompactionRecoveryError` until an
+operator resolves it, rather than merging the duplicates for good). Declarations, appends, deletes and
 compaction serialize on per-app/per-table `fcntl` advisory locks under
 `<source>/.locks/`, which are **host-local**: the assumption is one shared
 `DATA_DIR` per host (the compose topology, the same assumption the Jira

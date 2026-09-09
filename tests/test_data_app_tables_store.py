@@ -672,3 +672,97 @@ def test_reconcile_reports_whether_the_live_part_set_changed(tmp_path):
         assert ts.reconcile_compaction(source_dir, view) is True
         assert not old1.exists() and not old2.exists()
         assert ts.reconcile_compaction(source_dir, view) is False, "idempotent: nothing left to finish"
+
+
+# --------------------------------------------------------------------------
+# Manifest durability + recovery from the merged part's metadata (Devin round 8)
+# --------------------------------------------------------------------------
+
+
+def _two_old_parts(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    view = "app_x_answers"
+    now = datetime.now(UTC)
+    bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
+    old1 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("a",)], None, now - timedelta(hours=10))
+    old2 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("b",)], None, now - timedelta(hours=8))
+    return source_dir, view, old1, old2
+
+
+def test_manifest_is_fsynced_and_the_merged_part_records_its_candidates(tmp_path, monkeypatch):
+    import os as _os
+
+    from src.data_apps import tables_store as ts
+
+    synced: list[int] = []
+    real_fsync = _os.fsync
+    monkeypatch.setattr(ts.os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd)))
+
+    source_dir, view, old1, old2 = _two_old_parts(tmp_path)
+    with table_lock(source_dir, view):
+        result = compact_parts(source_dir, view, age_hours=6)
+    assert result.merged_path is not None
+    assert len(synced) >= 2, "manifest bytes AND its directory entry are fsync'd before the publish"
+    assert ts._candidates_from_parquet(result.merged_path) == sorted([old1.name, old2.name])
+    assert ts._candidates_from_parquet(source_dir / "data" / view / "_schema.parquet") is None
+
+
+def test_reconcile_repairs_a_corrupt_committed_manifest_from_the_merged_parts_metadata(tmp_path, monkeypatch):
+    """Crash right after step 3 with a manifest that turns out unreadable: the
+    merged part's own metadata names the candidates, so recovery still finishes
+    the merge instead of leaving every row queryable twice."""
+    from src.data_apps import tables_store as ts
+
+    source_dir, view, old1, old2 = _two_old_parts(tmp_path)
+    monkeypatch.setattr(ts, "_finish_compaction", lambda *a, **k: None)  # "crash" after the publish
+    with table_lock(source_dir, view):
+        result = compact_parts(source_dir, view, age_hours=6)
+        assert old1.exists() and old2.exists() and result.merged_path.exists(), "duplicated state"
+        manifest = source_dir / "data" / view / ts._STAGING_DIR_NAME / f"{result.merged_path.name}{ts._MANIFEST_SUFFIX}"
+        manifest.write_text('{"merged": "compact-truncated')  # torn write
+        monkeypatch.undo()
+
+        assert ts.reconcile_compaction(source_dir, view) is True
+        assert not old1.exists() and not old2.exists()
+        assert not manifest.exists()
+        assert _rows(source_dir, view) == 2
+
+
+def test_a_corrupt_committed_manifest_without_metadata_fails_closed(tmp_path):
+    """No manifest content and no metadata in the merged part: the duplicates
+    cannot be identified, so the manifest is KEPT, appends/recounts carry on,
+    and compaction refuses rather than merging the duplicates for good."""
+    from src.data_apps import tables_store as ts
+
+    source_dir, view, old1, old2 = _two_old_parts(tmp_path)
+    table_dir = source_dir / "data" / view
+    merged = table_dir / "compact-20260101T000000Z-deadbeef.parquet"
+    merged.write_bytes(old1.read_bytes())  # a plain part: no `agnes_compaction` metadata
+    staging = table_dir / ts._STAGING_DIR_NAME
+    staging.mkdir(exist_ok=True)
+    manifest = staging / f"{merged.name}{ts._MANIFEST_SUFFIX}"
+    manifest.write_text("not json")
+    with table_lock(source_dir, view):
+        assert ts.reconcile_compaction(source_dir, view) is False
+        assert manifest.exists(), "kept, never discarded blindly"
+        assert old1.exists() and old2.exists() and merged.exists()
+        assert recount(source_dir, view)[2] == 3, "recount still works (non-strict)"
+        with pytest.raises(ts.CompactionRecoveryError):
+            compact_parts(source_dir, view, age_hours=6)
+        assert old1.exists() and old2.exists(), "compaction touched nothing"
+
+
+def test_a_corrupt_manifest_for_an_uncommitted_merge_is_discarded(tmp_path):
+    from src.data_apps import tables_store as ts
+
+    source_dir, view, old1, old2 = _two_old_parts(tmp_path)
+    staging = source_dir / "data" / view / ts._STAGING_DIR_NAME
+    staging.mkdir(exist_ok=True)
+    staged = staging / "compact-20260101T000000Z-cafebabe.parquet"
+    staged.write_bytes(old1.read_bytes())
+    manifest = staging / f"{staged.name}{ts._MANIFEST_SUFFIX}"
+    manifest.write_text("{")
+    with table_lock(source_dir, view):
+        assert ts.reconcile_compaction(source_dir, view) is False
+    assert not staged.exists() and not manifest.exists()
+    assert old1.exists() and old2.exists(), "the candidates are the only copy"
