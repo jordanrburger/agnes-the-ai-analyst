@@ -1,4 +1,5 @@
 {% extends "base_admin_page.html" %}
+{% from "macros/_catalog_card.html" import kind_glyph %}
 {% block title %}Agents — People — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {# One head for the whole People section — the tab strip below names the lens
@@ -68,7 +69,7 @@
   <span>
     <strong>{{ inventory.leaver_count }} agent{{ '' if inventory.leaver_count == 1 else 's' }} belong{{ 's' if inventory.leaver_count == 1 else '' }} to people who have left</strong>
     — deactivating an account does not touch its agents.
-    {% if inventory.leaver_tokens %}{{ inventory.leaver_tokens }} agent token{{ '' if inventory.leaver_tokens == 1 else 's' }} minted for them {{ 'is' if inventory.leaver_tokens == 1 else 'are' }} still live and still authenticate{{ 's' if inventory.leaver_tokens == 1 else '' }}.{% else %}None of them holds a live token.{% endif %}
+    {% if inventory.leaver_tokens %}{{ inventory.leaver_tokens }} agent token{{ '' if inventory.leaver_tokens == 1 else 's' }} minted for them {{ 'is' if inventory.leaver_tokens == 1 else 'are' }} still live — refused while the account is deactivated, working again the day it is reactivated. Revoke them here to close that.{% else %}None of them holds a live token.{% endif %}
   </span>
   <span class="apg-strip__end"><a href="/admin/agents?owner=left" data-adm-ag-filter-leavers>Show only these →</a></span>
 </div>
@@ -103,7 +104,7 @@
     </button>
     <div class="fbar-menu fbar-menu--cats" id="adm-ag-filter-menu" role="menu" aria-label="Filter agents" hidden>
       {% for cat_key, cat_label, options in [
-           ('owner', 'Owner', ['Active', 'Left', 'Account gone']),
+           ('owner', 'Owner', ['Active', 'Left', 'Account gone', 'System']),
            ('status', 'State', ['Ready', 'Draft']),
            ('shared', 'Who can use it', ['Shared with a group', 'Owner only']),
            ('tokens', 'Tokens', ['Has live tokens', 'No live tokens']),
@@ -155,7 +156,7 @@
     </thead>
     <tbody id="adm-ag-rows">
       {% for r in inventory.rows %}
-      {% set owner_facet = {'active': 'Active', 'deactivated': 'Left', 'missing': 'Account gone'}[r.owner_state] %}
+      {% set owner_facet = {'active': 'Active', 'deactivated': 'Left', 'missing': 'Account gone', 'system': 'System'}[r.owner_state] %}
       <tr class="adm-ag-row{% if r.owner_state == 'missing' %} is-gone{% endif %}" id="agent-{{ r.id }}"
           data-agent-id="{{ r.id }}" data-agent-name="{{ r.name }}" data-is-default="{{ 'yes' if r.is_default else 'no' }}"
           data-search="{{ (r.name ~ ' ' ~ r.role ~ ' ' ~ (r.owner_name or '') ~ ' ' ~ (r.owner_email or '') ~ ' ' ~ (r.slug or '')) | lower }}"
@@ -168,7 +169,7 @@
           <div class="adm-ag-name">
             <span class="adm-ag-glyph" aria-hidden="true">{{ kind_glyph('agent') }}</span>
             <span class="adm-ag-text">
-              <b>{{ r.name }}{% if r.is_default %}<span class="adm-ag-pill" title="Seeded with the owner's first web chat — it is the plain chat's identity and cannot be deleted">Default</span>{% elif r.status == 'ready' %}<span class="adm-ag-pill adm-ag-pill--ready">Ready</span>{% else %}<span class="adm-ag-pill">Draft</span>{% endif %}</b>
+              <b>{{ r.name }}{% if r.is_default %}{% if r.name | lower != 'default' %}<span class="adm-ag-pill" title="Seeded with the owner's first web chat — it is the plain chat's identity and cannot be deleted">Default</span>{% endif %}{% elif r.status == 'ready' %}<span class="adm-ag-pill adm-ag-pill--ready">Ready</span>{% else %}<span class="adm-ag-pill">Draft</span>{% endif %}</b>
               {% if r.role %}<span class="adm-ag-role" title="{{ r.role }}">{{ r.role }}</span>{% elif r.is_default %}<span class="adm-ag-role">The plain chat, as this person</span>{% else %}<span class="adm-ag-role adm-ag-muted">No role yet</span>{% endif %}
             </span>
           </div>
@@ -179,7 +180,7 @@
             <small>{{ r.owner_id }}</small>
           {% else %}
             <a href="/admin/users/{{ r.owner_id | urlencode }}">{{ r.owner_name }}</a>
-            {% if r.owner_state == 'deactivated' %}<span class="adm-ag-pill adm-ag-pill--left" title="Deactivated account — its agents and their tokens are what this page exists to find">Left</span>{% endif %}
+            {% if r.owner_state == 'deactivated' %}<span class="adm-ag-pill adm-ag-pill--left" title="Deactivated account — its agents and their tokens are what this page exists to find">Left</span>{% elif r.owner_state == 'system' %}<span class="adm-ag-pill" title="A built-in service account, not a person — this agent is part of the platform">System</span>{% endif %}
             {% if r.owner_email and r.owner_email != r.owner_name %}<small>{{ r.owner_email }}</small>{% endif %}
           {% endif %}
         </td>
@@ -187,8 +188,8 @@
           {% if r.reach.kind == 'all' %}
             <span title="No knowledge or capability attached and every scope mode is open — the agent reaches exactly what the owner does">Everything the owner has</span>
           {% else %}
-            <span title="The owner attached specific sources or capabilities; the agent reaches that subset of the owner's access">Narrowed</span>
-            <small class="adm-ag-muted"> · {{ r.reach.knowledge }} source{{ '' if r.reach.knowledge == 1 else 's' }}, {{ r.reach.plugins }} tool{{ '' if r.reach.plugins == 1 else 's' }}</small>
+            <span title="The owner narrowed this agent — a scope mode is pinned or something is attached; the agent reaches that subset of the owner's access">Narrowed</span>
+            {% if r.reach.knowledge or r.reach.plugins %}<small class="adm-ag-muted"> · {{ r.reach.knowledge }} source{{ '' if r.reach.knowledge == 1 else 's' }}, {{ r.reach.plugins }} tool{{ '' if r.reach.plugins == 1 else 's' }}</small>{% else %}<small class="adm-ag-muted"> · nothing attached</small>{% endif %}
           {% endif %}
         </td>
         <td>

@@ -148,6 +148,10 @@ def build_inventory() -> Dict[str, Any]:
         agent = _serialize(raw, scope_rows=scope_by_agent.get(raw["id"], []), uid=None)
         owner = users_by_id.get(str(raw.get("owner_user_id") or ""))
         owner_active = bool(owner.get("active", True)) if owner else False
+        # A synthetic system account (`app/auth/system_users.py`, e.g. the
+        # memory curator) is not a person and cannot leave; the row says so
+        # rather than listing a robot under a colleague's column.
+        owner_is_system = bool(owner and str(owner.get("email") or "").endswith("@system.local"))
         shares = sorted(grants_by_agent.get(raw["id"], []), key=lambda g: str(g["group"]).lower())
         rows.append(
             {
@@ -163,7 +167,15 @@ def build_inventory() -> Dict[str, Any]:
                 # `missing` — the owner row is gone entirely (a hard-deleted
                 # account); shown apart from `deactivated` because the two
                 # need different next steps.
-                "owner_state": "missing" if owner is None else ("active" if owner_active else "deactivated"),
+                "owner_state": (
+                    "missing"
+                    if owner is None
+                    else "system"
+                    if owner_is_system
+                    else "active"
+                    if owner_active
+                    else "deactivated"
+                ),
                 "reach": reach_of(agent),
                 "shares": shares,
                 "shares_known": grants_known,
@@ -173,7 +185,7 @@ def build_inventory() -> Dict[str, Any]:
             }
         )
 
-    leaver_rows = [r for r in rows if r["owner_state"] != "active"]
+    leaver_rows = [r for r in rows if r["owner_state"] in ("deactivated", "missing")]
     return {
         "rows": rows,
         "total": len(rows),
