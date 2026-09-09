@@ -829,18 +829,20 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 _EXEMPT: dict[str, str] = {
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "
-        "ANOTHER person's agent (the owner's own delete is `agnes agent delete` "
-        "over /api/v1/agents). Offboarding a leaver is a decision a human takes "
-        "looking at who owned what; handing an agent a tool that deletes other "
-        "people's agents gives it a lever on access whose whole design is that "
-        "a human decides. Same class as the grant-scope reconcile below"
+        "ANOTHER person's agent when offboarding them (the owner's own delete is "
+        "`agnes agent delete` over /api/v1/agents). Same class as "
+        "/api/admin/users/{user_id}/revoke-sessions below — a one-off "
+        "incident-response click taken while looking at who owned what, not a "
+        "scriptable analyst task, so no CLI verb; and an agent must not hold a "
+        "lever that deletes other people's agents, so no MCP tool"
     ),
     "/api/admin/agents/{agent_id}/revoke-tokens": (
         "admin-console governance write behind /admin/agents: revoking every "
-        "live agent PAT of another person's agent. Credential revocation for "
-        "offboarding is an admin-console action (its sibling DELETE "
-        "/auth/admin/tokens/{token_id} is likewise REST-only); an agent must not "
-        "hold the lever that kills other agents' credentials"
+        "live agent PAT of another person's agent when offboarding them. Same "
+        "one-off incident-response class as /api/admin/users/{user_id}/"
+        "revoke-sessions below (the admin credential kill-switch, likewise no CLI "
+        "verb and no MCP tool); the scriptable sibling is the owner's own "
+        "`agnes agent token` flow over /api/v1/agents"
     ),
     "/api/admin/grants/reconcile-everyone-scope": (
         "the operator action that finishes migration 0098's deferred "
