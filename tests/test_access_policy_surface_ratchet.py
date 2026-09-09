@@ -140,11 +140,7 @@ def _files_to_scan() -> list[Path]:
                 # The resolver's own modules (src/access_policy.py,
                 # src/access_policy_validate.py, ...) reference their own
                 # target primitives throughout -- see _SCAN_ROOTS's comment.
-                if (
-                    root == src_root
-                    and path.parent == src_root
-                    and path.stem.startswith(_EXCLUDED_SRC_MODULE_PREFIX)
-                ):
+                if root == src_root and path.parent == src_root and path.stem.startswith(_EXCLUDED_SRC_MODULE_PREFIX):
                     continue
                 out.append(path)
         else:
@@ -322,6 +318,9 @@ EXEMPT: frozenset[str] = frozenset(
         "src/data_apps/tables_store.py::bootstrap_table",
         "src/data_apps/tables_store.py::compact_parts",
         "src/data_apps/tables_store.py::recount",
+        # Additive evolve re-creates the same inner glob view (DDL text only).
+        "src/data_apps/tables_store.py::write_schema_part",
+        "src/data_apps/tables_store.py::_recreate_inner_view",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
         # PUT /registry/{id} -- the get_analytics_db_readonly() call is

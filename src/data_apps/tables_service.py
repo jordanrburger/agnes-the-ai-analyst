@@ -133,18 +133,52 @@ class TableLimits:
 
     @classmethod
     def from_config(cls, cfg: dict) -> TableLimits:
+        """Build from the flat ``data_apps.tables_*`` config keys.
+
+        Every cap is coerced to a POSITIVE int; a missing, non-numeric,
+        zero or negative value falls back to the field's default with one
+        warning naming the key — a typo in instance.yaml must degrade to the
+        shipped default, never to "every write is refused" or to a
+        ``TypeError`` inside an append.
+        """
         defaults = cls()
-        return cls(
-            max_tables_per_app=cfg.get("tables_max_tables_per_app", defaults.max_tables_per_app),
-            max_columns=cfg.get("tables_max_columns_per_table", defaults.max_columns),
-            max_rows_per_request=cfg.get("tables_max_rows_per_request", defaults.max_rows_per_request),
-            max_request_bytes=cfg.get("tables_max_request_bytes", defaults.max_request_bytes),
-            max_bytes_per_app=cfg.get("tables_max_bytes_per_app", defaults.max_bytes_per_app),
-            inline_compact_threshold=cfg.get("tables_inline_compact_threshold", defaults.inline_compact_threshold),
-            max_parts_per_table=cfg.get("tables_max_parts_per_table", defaults.max_parts_per_table),
-            compact_after_hours=cfg.get("tables_compact_after_hours", defaults.compact_after_hours),
-            compact_max_bytes=cfg.get("tables_compact_max_bytes", defaults.compact_max_bytes),
-        )
+        keys = {
+            "max_tables_per_app": "tables_max_tables_per_app",
+            "max_columns": "tables_max_columns_per_table",
+            "max_rows_per_request": "tables_max_rows_per_request",
+            "max_request_bytes": "tables_max_request_bytes",
+            "max_bytes_per_app": "tables_max_bytes_per_app",
+            "inline_compact_threshold": "tables_inline_compact_threshold",
+            "max_parts_per_table": "tables_max_parts_per_table",
+            "compact_after_hours": "tables_compact_after_hours",
+            "compact_max_bytes": "tables_compact_max_bytes",
+        }
+        values: dict[str, int] = {}
+        for field, key in keys.items():
+            values[field] = _positive_int(cfg.get(key), getattr(defaults, field), key)
+        if values["max_parts_per_table"] < values["inline_compact_threshold"]:
+            logger.warning(
+                "data_apps.tables_max_parts_per_table (%d) is below tables_inline_compact_threshold (%d); "
+                "raising it to match so appends can still trigger inline compaction before hitting the cap",
+                values["max_parts_per_table"],
+                values["inline_compact_threshold"],
+            )
+            values["max_parts_per_table"] = values["inline_compact_threshold"]
+        return cls(**values)
+
+
+def _positive_int(raw: object, default: int, key: str) -> int:
+    if raw is None:
+        return default
+    try:
+        value = int(raw)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        logger.warning("data_apps.%s=%r is not an integer; using the default %d", key, raw, default)
+        return default
+    if isinstance(raw, bool) or value < 1:
+        logger.warning("data_apps.%s=%r must be a positive integer; using the default %d", key, raw, default)
+        return default
+    return value
 
 
 def _extracts_dir() -> Path:
@@ -161,20 +195,37 @@ def _source_dir(source_name: str) -> Path:
     return tables_store.source_dir_for(_extracts_dir(), source_name)
 
 
-def _best_effort_rebuild(source_name: str) -> None:
-    """Refresh the master views for `source_name`. Never raises.
+def _best_effort_rebuild(source_name: str, *, full_on_ducklake: bool = False) -> bool:
+    """Refresh the master views for `source_name`. Never raises; returns
+    whether the rebuild succeeded.
 
     The durable contract (parquet + extract.duckdb + registry/declaration
     rows) is already written by the time this runs; a rebuild hiccup must
     not fail the request that triggered it — mirrors
     `src/ingest/tabular.py:170-179`.
+
+    ``full_on_ducklake``: on the DuckLake analytics backend the per-source
+    rebuild (`_do_rebuild_ducklake(only_source=...)`) re-ingests CURRENT
+    tables but never drops a `lake.main` view whose table no longer exists —
+    only the full rebuild reconciles stale views. A caller that just REMOVED
+    a table (`delete_table`) must therefore ask for the full rebuild there,
+    or the deleted rows stay queryable (to admins in particular, whose
+    query path has no per-view denylist) until unrelated work rebuilds
+    everything. On the legacy backend `rebuild_source` is already a full
+    rebuild, so the flag changes nothing.
     """
     try:
+        from src.analytics_backend import analytics_backend
         from src.orchestrator import SyncOrchestrator
 
-        SyncOrchestrator().rebuild_source(source_name)
+        if full_on_ducklake and analytics_backend() == "ducklake":
+            SyncOrchestrator().rebuild()
+        else:
+            SyncOrchestrator().rebuild_source(source_name)
+        return True
     except Exception as exc:  # noqa: BLE001
-        logger.warning("rebuild_source(%s) after data-app table change failed: %s", source_name, exc)
+        logger.warning("rebuild after data-app table change on %s failed: %s", source_name, exc)
+        return False
 
 
 # Debounce state for the append-time rebuild trigger, DuckLake analytics
@@ -190,6 +241,10 @@ _last_rebuild_at: dict[str, float] = {}
 #: stay invisible on DuckLake until unrelated work happens to rebuild the
 #: source. One timer per source coalesces every suppressed append in the window.
 _pending_rebuild: dict[str, threading.Timer] = {}
+#: Consecutive failed append-triggered rebuilds per source (see
+#: `_rebuild_for_append`); cleared by the first success or a later append.
+_rebuild_failures: dict[str, int] = {}
+_MAX_REBUILD_RETRIES = 10
 
 #: Lock name (a `<source_dir>/.locks/<name>.lock` sibling of the per-table
 #: locks) that serializes DECLARATIONS for one app — the quota count, the
@@ -239,13 +294,47 @@ def _maybe_schedule_rebuild_for_append(source_name: str) -> None:
             # now are guaranteed to become queryable without waiting for
             # unrelated work to rebuild the source.
             run_now = False
-            if source_name not in _pending_rebuild:
-                timer = threading.Timer(remaining, _run_deferred_rebuild, args=(source_name,))
-                timer.daemon = True
-                _pending_rebuild[source_name] = timer
-                timer.start()
+            _arm_deferred_rebuild_locked(source_name, remaining)
     if run_now:
-        _best_effort_rebuild(source_name)
+        _rebuild_for_append(source_name)
+
+
+def _arm_deferred_rebuild_locked(source_name: str, delay_s: float) -> None:
+    """Arm the per-source trailing-edge timer if none is pending. Caller holds `_debounce_lock`."""
+    if source_name not in _pending_rebuild:
+        timer = threading.Timer(max(delay_s, 0.0), _run_deferred_rebuild, args=(source_name,))
+        timer.daemon = True
+        _pending_rebuild[source_name] = timer
+        timer.start()
+
+
+def _rebuild_for_append(source_name: str) -> None:
+    """Run the append-triggered rebuild and, if it FAILS, keep the work pending.
+
+    `_best_effort_rebuild` swallows the failure (the append itself must not
+    fail), but the rows just written are then still invisible on DuckLake —
+    so a failed attempt re-arms the trailing-edge timer instead of counting
+    as done, and the next window gets another try. Bounded by
+    `_MAX_REBUILD_RETRIES` consecutive failures per source so a permanently
+    broken rebuild is logged loudly once rather than retried forever; a
+    later append starts a fresh attempt budget.
+    """
+    ok = _best_effort_rebuild(source_name)
+    with _debounce_lock:
+        if ok:
+            _rebuild_failures.pop(source_name, None)
+            return
+        failures = _rebuild_failures.get(source_name, 0) + 1
+        _rebuild_failures[source_name] = failures
+        if failures >= _MAX_REBUILD_RETRIES:
+            logger.error(
+                "DuckLake refresh for %s failed %d times in a row; giving up until the next append",
+                source_name,
+                failures,
+            )
+            _rebuild_failures.pop(source_name, None)
+            return
+        _arm_deferred_rebuild_locked(source_name, _DEBOUNCE_INTERVAL_S)
 
 
 def _run_deferred_rebuild(source_name: str) -> None:
@@ -253,7 +342,7 @@ def _run_deferred_rebuild(source_name: str) -> None:
     with _debounce_lock:
         _pending_rebuild.pop(source_name, None)
         _last_rebuild_at[source_name] = time.monotonic()
-    _best_effort_rebuild(source_name)
+    _rebuild_for_append(source_name)
 
 
 def declare_table(
@@ -583,7 +672,9 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
             # not the vanished directory entry.
             shutil.rmtree(source_dir, ignore_errors=True)
 
-    _best_effort_rebuild(source)
+    # A REMOVED table needs the stale master view dropped, which on DuckLake
+    # only the full rebuild does — see `_best_effort_rebuild`.
+    _best_effort_rebuild(source, full_on_ducklake=True)
 
     log_safe(
         user_id=actor_id,

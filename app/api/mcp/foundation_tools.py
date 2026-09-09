@@ -2605,7 +2605,9 @@ def register_foundation_tools(
         "version", "visibility_status", …}``.
         """
         payload: dict = {"type": type, "name": name, "skill_md": skill_md}
-        if description:
+        # `None` = omitted (keep the stored description); an explicit "" clears it —
+        # the same absent-vs-empty contract as the REST body and the service.
+        if description is not None:
             payload["description"] = description
         if category:
             payload["category"] = category
@@ -3324,7 +3326,7 @@ def register_foundation_tools(
             query_mode: ``local`` | ``remote`` | ``materialized``. Defaults to ``materialized`` for
                 Databricks/Snowflake, ``remote`` for BigQuery, and ``local`` for Keboola/Jira/Local.
             source_query: Optional SQL/materialize query. Omit for full-table auto-generation.
-            description: Optional table description.
+            description: Optional table description; pass "" to clear a stored one, omit to keep it.
             dry_run: If true, call ``/api/admin/register-table/precheck`` instead (validation only).
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
@@ -5263,7 +5265,7 @@ def register_foundation_tools(
         table: str,
         columns: list[dict],
         primary_key: list[str] | None = None,
-        description: str = "",
+        description: str | None = None,
     ) -> dict:
         """Declare a new app-owned table, or additively evolve an existing one.
 
@@ -5276,7 +5278,7 @@ def register_foundation_tools(
             table:       Table name (``[a-z][a-z0-9_]*``, starts with a letter).
             columns:     ``[{"name": "q1", "type": "VARCHAR"}, ...]``.
             primary_key: Optional list of column names.
-            description: Optional table description.
+            description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
         Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id"}``.
         Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and

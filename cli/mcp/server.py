@@ -1149,7 +1149,7 @@ def data_app_table_declare(
     table: str,
     columns: list[dict],
     primary_key: list[str] | None = None,
-    description: str = "",
+    description: str | None = None,
 ) -> dict:
     """Declare a new app-owned table, or additively evolve an existing one.
 
@@ -1162,7 +1162,7 @@ def data_app_table_declare(
         table:       Table name (``[a-z][a-z0-9_]*``, starts with a letter).
         columns:     ``[{"name": "q1", "type": "VARCHAR"}, ...]``.
         primary_key: Optional list of column names.
-        description: Optional table description.
+        description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
     Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id"}``.
     Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
@@ -1171,7 +1171,9 @@ def data_app_table_declare(
     payload: dict = {"columns": columns}
     if primary_key is not None:
         payload["primary_key"] = primary_key
-    if description:
+    # `None` = omitted (keep the stored description); an explicit "" clears it —
+    # the same absent-vs-empty contract as the REST body and the service.
+    if description is not None:
         payload["description"] = description
     try:
         return api_put_json(f"/api/data-apps/{slug}/tables/{table}", payload)

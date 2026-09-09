@@ -77,7 +77,10 @@ class _DeclareTableBody(BaseModel):
 
 
 class _AppendRowsBody(BaseModel):
-    rows: list[dict[str, Any]] = []
+    # `list[Any]`, not `list[dict]`: a non-object element must reach
+    # `tables.validate_rows` and come back as the typed `invalid_row` error
+    # (with its row index), not as FastAPI's generic body-validation 422.
+    rows: list[Any] = []
     viewer_assertion: str | None = None
 
 
@@ -414,9 +417,13 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
     for row in rows:
         try:
             kind, payload = await run_in_threadpool(_compact_one_table, repo, row, limits, extracts_dir)
-        except Exception as exc:  # noqa: BLE001 - one bad table must never abort the sweep
-            logger.warning("compact-tables: %s failed: %s", row.get("view_name"), exc)
-            errors.append({"app_id": row.get("app_id"), "table": row.get("table_name"), "error": str(exc)})
+        except Exception as exc:
+            # Full diagnostics go to the server log; the response carries only
+            # a stable, path-free error class so the API contract never leaks
+            # filesystem paths or DuckDB diagnostics and never changes with
+            # exception wording.
+            logger.warning("compact-tables: %s failed: %s", row.get("view_name"), exc, exc_info=True)
+            errors.append({"app_id": row.get("app_id"), "table": row.get("table_name"), "error": type(exc).__name__})
             continue
         (compacted if kind == "compacted" else skipped).append(payload)
 

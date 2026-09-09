@@ -1148,3 +1148,22 @@ class TestDeleteRobustness:
         assert resp.status_code == 200, resp.text
         rows, _ = audit_repo().query(action="data_app.table_rows_append", resource=f"data_app:{env['slug']}")
         assert rows and rows[0]["params"]["submitted_by_source"] == "viewer_token"
+
+
+class TestAppendBodyShape:
+    def test_a_non_object_row_is_the_typed_invalid_row_error(self, env):
+        client = env["client"]
+        client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        resp = client.post(
+            f"/api/data-apps/{env['slug']}/tables/answers/rows",
+            json={"rows": [{"q1": "ok"}, 42]},
+            headers=_auth(env["owner_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert detail["error"] == "invalid_row"
+        assert detail["row_index"] == 1
