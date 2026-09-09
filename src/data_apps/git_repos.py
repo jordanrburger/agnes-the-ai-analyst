@@ -120,6 +120,26 @@ def read_tree(slug: str, ref: str, *, max_bytes: int) -> dict[str, str]:
     return files
 
 
+def blob_size(slug: str, ref: str, path: str) -> Optional[int]:
+    """Declared byte size of the blob at ``ref:path``, or ``None`` when the
+    path does not exist at that ref (or git fails). Never reads content —
+    `git cat-file -s` only — so a caller can tell "missing" from "too large"
+    BEFORE deciding whether to fetch (`read_blob` collapses both to `None`)."""
+    p = repo_path(slug)  # validates slug
+    result = subprocess.run(
+        ["git", "-C", str(p), "cat-file", "-s", f"{ref}:{path}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        return int(result.stdout.strip())
+    except ValueError:
+        return None
+
+
 def read_blob(slug: str, ref: str, path: str, *, max_bytes: int) -> Optional[str]:
     """Read one text blob at ``ref:path`` in app `slug`'s bare repo.
 

@@ -72,7 +72,10 @@ no-op (`200`, not `201`).
 
 Ship this at the repo root to declare schema as code, applied on every
 `POST /api/data-apps/{slug}/deploy` (soft-fail: a bad entry is reported in
-the deploy response, never blocks the deploy):
+the deploy response, never blocks the deploy; the file must stay under
+256 KiB — a larger one is reported as `tables_file_too_large`, not silently
+treated as absent). Re-declaring a table with only a changed `description` or
+`primary_key` updates that metadata without touching the parquet data:
 
 ```json
 {
@@ -210,7 +213,8 @@ Every non-2xx response from the tables routes carries a structured
 | `unknown_column` | an appended row has a key not in the declared schema |
 | `row_cast_failed` | a value couldn't be cast to its column's declared type |
 | `too_many_rows` | more rows in one `appendRows()` call than `tables_max_rows_per_request` |
-| `request_too_large` | the JSON body of one append exceeds `tables_max_request_bytes` |
+| `request_too_large` | one append exceeds `tables_max_request_bytes` — checked on the body as received (`Content-Length`) AND on the normalized rows |
+| `tables_file_too_large` | `agnes-config/tables.json` is over 256 KiB; reported in the deploy response (distinct from a missing file, which is `skipped`) |
 | `tables_quota_exceeded` | too many tables for this app, or too many total bytes |
 | `too_fragmented` | a table still has too many parts after inline compaction (`tables_max_parts_per_table`) — retry shortly, after the next compaction sweep |
 | `schema_incompatible` | `declareTable()` tried a type change or column removal on an existing table |

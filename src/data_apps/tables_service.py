@@ -34,9 +34,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from sqlalchemy.exc import IntegrityError
+
 from src.audit_helpers import log_safe
 from src.data_apps import tables, tables_store
-from src.data_apps.git_repos import read_blob
+from src.data_apps.git_repos import blob_size, read_blob
 from src.repositories import (
     RequiresPostgresBackend,
     data_app_tables_repo,
@@ -183,6 +185,27 @@ def _best_effort_rebuild(source_name: str) -> None:
 _DEBOUNCE_INTERVAL_S = 60.0
 _debounce_lock = threading.Lock()
 _last_rebuild_at: dict[str, float] = {}
+#: Per-source trailing-edge timer: an append that arrives INSIDE the debounce
+#: window must still produce a rebuild once the window closes, or its rows
+#: stay invisible on DuckLake until unrelated work happens to rebuild the
+#: source. One timer per source coalesces every suppressed append in the window.
+_pending_rebuild: dict[str, threading.Timer] = {}
+
+#: Lock name (a `<source_dir>/.locks/<name>.lock` sibling of the per-table
+#: locks) that serializes DECLARATIONS for one app — the quota count, the
+#: bootstrap and the two persistence writes have to be one critical section
+#: or two concurrent declarations can both pass `count_for_app`, and two
+#: concurrent evolutions can both diff against the same stale schema and
+#: overwrite each other's `update_columns`. Appends only ever take the
+#: per-table lock (lock order: app → table), so writes are never blocked by
+#: an unrelated table's declaration.
+_APP_LOCK_NAME = "_app"
+
+#: Deploy-time declarations file inside the app repo and its size cap
+#: (`apply_tables_file`). The cap is checked with `blob_size` BEFORE fetching
+#: so an oversized file is reported as such, not mistaken for a missing one.
+_TABLES_FILE = "agnes-config/tables.json"
+_TABLES_FILE_MAX_BYTES = 262144
 
 
 def _maybe_schedule_rebuild_for_append(source_name: str) -> None:
@@ -204,9 +227,32 @@ def _maybe_schedule_rebuild_for_append(source_name: str) -> None:
     now = time.monotonic()
     with _debounce_lock:
         last = _last_rebuild_at.get(source_name, 0.0)
-        if now - last < _DEBOUNCE_INTERVAL_S:
-            return
-        _last_rebuild_at[source_name] = now
+        remaining = _DEBOUNCE_INTERVAL_S - (now - last)
+        if remaining <= 0:
+            # Leading edge: nothing ran recently, rebuild right away.
+            _last_rebuild_at[source_name] = now
+            run_now = True
+        else:
+            # Trailing edge: inside the window. Arm ONE deferred rebuild for
+            # the moment the window closes (a second suppressed append finds
+            # the timer already armed and adds nothing), so the rows written
+            # now are guaranteed to become queryable without waiting for
+            # unrelated work to rebuild the source.
+            run_now = False
+            if source_name not in _pending_rebuild:
+                timer = threading.Timer(remaining, _run_deferred_rebuild, args=(source_name,))
+                timer.daemon = True
+                _pending_rebuild[source_name] = timer
+                timer.start()
+    if run_now:
+        _best_effort_rebuild(source_name)
+
+
+def _run_deferred_rebuild(source_name: str) -> None:
+    """Trailing-edge half of `_maybe_schedule_rebuild_for_append`."""
+    with _debounce_lock:
+        _pending_rebuild.pop(source_name, None)
+        _last_rebuild_at[source_name] = time.monotonic()
     _best_effort_rebuild(source_name)
 
 
@@ -229,7 +275,7 @@ def declare_table(
     """
     table = tables.validate_table_name(table)
     canonical, primary_key = tables.validate_schema(
-        declaration.get("columns"), declaration.get("primary_key"), max_columns=limits.max_columns
+        declaration.get("columns") or [], declaration.get("primary_key"), max_columns=limits.max_columns
     )
     # `None` (key absent) means "leave the stored description alone" on an
     # evolve — only an explicit `""` clears it. `update_columns` already
@@ -242,38 +288,12 @@ def declare_table(
     source_dir = _source_dir(source)
     repo = data_app_tables_repo()
 
-    existing = repo.get_by_app_table(app_row["id"], table)
-    if existing is not None:
-        added = tables.diff_schema(existing["columns"], canonical)  # raises SchemaConflict
-        added_names = [c["name"] for c in added]
-        if added:
-            with tables_store.table_lock(source_dir, view):
-                tables_store.write_schema_part(source_dir, view, canonical)
-            repo.update_columns(existing["id"], canonical, primary_key=primary_key, description=description)
-            _best_effort_rebuild(source)
-        created = False
-    else:
-        registry_row = table_registry_repo().get(view)
-        if registry_row is not None and registry_row.get("bucket") != app_row["id"]:
-            raise TableIdTaken(view)
-        if repo.count_for_app(app_row["id"]) >= limits.max_tables_per_app:
-            raise QuotaExceeded("tables_quota_exceeded", {"limit": limits.max_tables_per_app})
+    # `primary_key` mirrors `description`: an absent key keeps the stored
+    # value, an explicit `[]` clears it (`validate_schema` canonicalizes a
+    # present list; `None` here means the caller said nothing about it).
+    pk_given = declaration.get("primary_key") is not None
 
-        desc = description or ""
-        with tables_store.table_lock(source_dir, view):
-            tables_store.bootstrap_table(source_dir, view, canonical, description=desc)
-        repo.create(
-            app_id=app_row["id"],
-            app_slug=app_row["slug"],
-            table_name=table,
-            view_name=view,
-            source_name=source,
-            columns=canonical,
-            primary_key=primary_key,
-            description=desc,
-            declared_via=declared_via,
-            created_by=actor_id,
-        )
+    def _register(desc: str, pk: list[str] | None) -> None:
         table_registry_repo().register(
             id=view,
             name=view,
@@ -284,11 +304,91 @@ def declare_table(
             server_only=True,
             description=desc,
             registered_by=actor_id,
-            primary_key=primary_key or None,
+            primary_key=pk or None,
         )
-        _best_effort_rebuild(source)
-        added_names = [c["name"] for c in canonical]
-        created = True
+
+    # The whole declaration is one critical section per APP (see
+    # `_APP_LOCK_NAME`): the existing-row read, the diff, the schema-part
+    # write, the quota count, the bootstrap and both persistence writes happen
+    # under it, so concurrent declarations are serialized instead of racing
+    # `count_for_app` or overwriting each other's `update_columns`.
+    with tables_store.table_lock(source_dir, _APP_LOCK_NAME):
+        existing = repo.get_by_app_table(app_row["id"], table)
+        if existing is None:
+            registry_row = table_registry_repo().get(view)
+            if registry_row is not None and registry_row.get("bucket") != app_row["id"]:
+                raise TableIdTaken(view)
+            if repo.count_for_app(app_row["id"]) >= limits.max_tables_per_app:
+                raise QuotaExceeded("tables_quota_exceeded", {"limit": limits.max_tables_per_app})
+
+            desc = description or ""
+            with tables_store.table_lock(source_dir, view):
+                tables_store.bootstrap_table(source_dir, view, canonical, description=desc)
+            # Registry row FIRST, declaration row second: if the second write
+            # fails the retry finds no declaration, sees the registry row is
+            # ours, and re-runs this branch (bootstrap and `register` are both
+            # idempotent). The reverse order used to strand a table — a
+            # declaration with no registry row, which a retry then mistook for
+            # "already fully declared". The existing-row branch below repairs
+            # that shape too, for rows created before this ordering.
+            _register(desc, primary_key)
+            try:
+                repo.create(
+                    app_id=app_row["id"],
+                    app_slug=app_row["slug"],
+                    table_name=table,
+                    view_name=view,
+                    source_name=source,
+                    columns=canonical,
+                    primary_key=primary_key,
+                    declared_via=declared_via,
+                    created_by=actor_id,
+                    description=desc,
+                )
+            except IntegrityError:
+                # Lost a cross-host race on UNIQUE(app_id, table_name) (the
+                # advisory lock is host-local): the other writer's row is the
+                # truth — fall through to the idempotent existing-row path.
+                existing = repo.get_by_app_table(app_row["id"], table)
+                if existing is None:
+                    raise
+            else:
+                _best_effort_rebuild(source)
+                added_names = [c["name"] for c in canonical]
+                created = True
+
+        if existing is not None:
+            added = tables.diff_schema(existing["columns"], canonical)  # raises SchemaConflict
+            added_names = [c["name"] for c in added]
+            meta_changed = (description is not None and description != (existing.get("description") or "")) or (
+                pk_given and list(primary_key or []) != list(existing.get("primary_key") or [])
+            )
+            if added:
+                with tables_store.table_lock(source_dir, view):
+                    tables_store.write_schema_part(source_dir, view, canonical)
+            if added or meta_changed:
+                # `validate_schema` canonicalizes an explicit `[]` to `None`;
+                # the repo reads `None` as "keep", so hand it the empty list
+                # back when the caller explicitly asked to clear the key.
+                repo.update_columns(
+                    existing["id"],
+                    canonical,
+                    primary_key=(primary_key or []) if pk_given else None,
+                    description=description,
+                )
+            # Repair: a declaration whose registry row is missing (a failed
+            # earlier `register`, or an admin unregister) is not "already
+            # declared" — without the registry row the table is absent from the
+            # catalog and unqueryable, so put it back and rebuild.
+            registry_missing = table_registry_repo().get(view) is None
+            if registry_missing or meta_changed:
+                _register(
+                    description if description is not None else (existing.get("description") or ""),
+                    primary_key if pk_given else existing.get("primary_key"),
+                )
+            if added or registry_missing:
+                _best_effort_rebuild(source)
+            created = False
 
     log_safe(
         user_id=actor_id,
@@ -484,9 +584,31 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
       applied — evolution stays additive-only per `tables.diff_schema`); that
       `removals` list is the "removed_in_file" signal callers read.
     """
-    raw = read_blob(repo_slug, ref, "agnes-config/tables.json", max_bytes=262144)
-    if raw is None:
+    size = blob_size(repo_slug, ref, _TABLES_FILE)
+    if size is None:
         return {"status": "skipped", "reason": "no_file"}
+    if size > _TABLES_FILE_MAX_BYTES:
+        # Distinct from "no file": the declarations exist but were refused,
+        # which is worth telling the deployer (an oversized file otherwise
+        # looks exactly like a missing one — every declaration silently
+        # unapplied).
+        logger.warning(
+            "apply_tables_file: %s for %s@%s is %d bytes (max %d)",
+            _TABLES_FILE,
+            repo_slug,
+            ref,
+            size,
+            _TABLES_FILE_MAX_BYTES,
+        )
+        return {
+            "status": "error",
+            "error": "tables_file_too_large",
+            "detail": {"size_bytes": size, "max_bytes": _TABLES_FILE_MAX_BYTES},
+        }
+    raw = read_blob(repo_slug, ref, _TABLES_FILE, max_bytes=_TABLES_FILE_MAX_BYTES)
+    if raw is None:
+        # Raced a push that removed it, or the blob is not UTF-8 text.
+        return {"status": "error", "error": "tables_file_unreadable", "detail": {}}
 
     try:
         declarations = tables.parse_tables_file(raw)

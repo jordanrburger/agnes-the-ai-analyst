@@ -222,3 +222,26 @@ class TestFeatureGateAndDuckDbFailsClean:
             assert resp.json()["error"] == "requires_postgres_backend"
         finally:
             instance_config._instance_config = None
+
+
+class TestCapUsesLockedFilesystemState:
+    def test_oversize_on_disk_is_skipped_even_when_the_counter_is_small(self, env, monkeypatch):
+        """The stored `size_bytes` counter can lag the files (best-effort
+        `_meta`/stats refreshes); the cap must gate on what the merge would
+        actually read, measured under the table lock (Devin review on #2397)."""
+        from src.data_apps import tables_store
+
+        _declare(env, "answers")
+        for i in range(3):
+            _append(env, "answers", f"v{i}")
+        source_dir, view = _source_dir_and_view(env, "answers")
+        for part in tables_store.list_parts(source_dir, view):
+            _backdate_part(part, hours=48)
+        _write_data_apps_config(env["data_dir"], tables_compact_max_bytes=10_000_000)
+        monkeypatch.setattr(tables_store, "dir_size_bytes", lambda sd, v: 10_000_001)
+
+        resp = env["client"].post("/api/data-apps/compact-tables", headers=_auth(env["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["compacted"] == []
+        assert any(s["reason"] == "too_large" for s in body["skipped"]), body

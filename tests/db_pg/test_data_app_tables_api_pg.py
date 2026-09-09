@@ -788,3 +788,168 @@ class TestLifecycleTablesOnPostgres:
         rows, _ = audit_repo().query(action="data_app.delete", resource=f"data_app:{env['slug']}")
         assert rows, "data_app.delete audit row missing"
         assert rows[0]["params"]["tables_left_in_catalog"] == [view]
+
+
+class TestDeclareRobustness:
+    """Devin review on #2397: partial-creation repair, metadata-only
+    redeclarations, per-app serialization of declarations, the oversized
+    `agnes-config/tables.json` outcome, and the request-size cap."""
+
+    @staticmethod
+    def _app_row(env) -> dict:
+        from src.repositories import data_apps_repo
+
+        return data_apps_repo().get_by_slug(env["slug"])
+
+    @staticmethod
+    def _limits(**overrides):
+        from dataclasses import replace
+
+        from src.data_apps.tables_service import TableLimits
+
+        return replace(TableLimits.from_config({}), **overrides)
+
+    _COLS = [{"name": "q1", "type": "VARCHAR"}]
+
+    def test_a_failed_registration_is_repaired_on_retry(self, env, monkeypatch):
+        """`register` failing after the bootstrap must not strand the table:
+        the retry re-registers and reports the table as created, and the
+        catalog row exists afterwards."""
+        from src.data_apps import tables_service
+        from src.repositories import table_registry_repo
+
+        real = table_registry_repo()
+
+        class _Flaky:
+            failed = False
+
+            def register(self, **kw):
+                if not _Flaky.failed:
+                    _Flaky.failed = True
+                    raise RuntimeError("registry unavailable")
+                return real.register(**kw)
+
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+        monkeypatch.setattr(tables_service, "table_registry_repo", lambda: _Flaky())
+        app_row = self._app_row(env)
+        with pytest.raises(RuntimeError):
+            tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        result = tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        assert result["created"] is True
+        assert real.get(result["view"]) is not None
+        assert tables_service.get_table(app_row["id"], "answers") is not None
+
+    def test_a_stranded_declaration_gets_its_registry_row_back(self, env):
+        """A declaration whose registry row vanished (an earlier partial
+        failure, an admin unregister) is repaired by the next declaration
+        instead of being reported as already complete."""
+        from src.data_apps import tables_service
+        from src.repositories import table_registry_repo
+
+        app_row = self._app_row(env)
+        first = tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        table_registry_repo().unregister(first["view"])
+        assert table_registry_repo().get(first["view"]) is None
+
+        again = tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        assert again["created"] is False
+        assert table_registry_repo().get(first["view"]) is not None
+
+    def test_metadata_only_redeclarations_are_applied(self, env):
+        from src.data_apps import tables_service
+        from src.repositories import table_registry_repo
+
+        app_row = self._app_row(env)
+        decl = {"columns": self._COLS, "description": "first"}
+        view = tables_service.declare_table(app_row, "answers", decl, actor_id="owner1", limits=self._limits())["view"]
+
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS, "description": "second"}, actor_id="owner1", limits=self._limits()
+        )
+        stored = tables_service.get_table(app_row["id"], "answers")
+        assert stored["description"] == "second"
+        assert table_registry_repo().get(view)["description"] == "second"
+
+        # Absent key keeps the description; explicit "" clears it.
+        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        assert tables_service.get_table(app_row["id"], "answers")["description"] == "second"
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS, "description": ""}, actor_id="owner1", limits=self._limits()
+        )
+        assert tables_service.get_table(app_row["id"], "answers")["description"] == ""
+
+        # primary_key: explicit list sets, absent keeps, explicit [] clears.
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS, "primary_key": ["q1"]}, actor_id="owner1", limits=self._limits()
+        )
+        assert tables_service.get_table(app_row["id"], "answers")["primary_key"] == ["q1"]
+        assert table_registry_repo().get(view).get("primary_key") in (["q1"], "q1", '["q1"]')
+        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+        assert tables_service.get_table(app_row["id"], "answers")["primary_key"] == ["q1"]
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS, "primary_key": []}, actor_id="owner1", limits=self._limits()
+        )
+        assert not tables_service.get_table(app_row["id"], "answers")["primary_key"]
+
+    def test_concurrent_declarations_respect_the_quota_and_stay_idempotent(self, env):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from src.data_apps import tables_service
+
+        app_row = self._app_row(env)
+        limits = self._limits(max_tables_per_app=1)
+
+        def declare(name):
+            try:
+                return tables_service.declare_table(app_row, name, {"columns": self._COLS}, actor_id="owner1", limits=limits)
+            except tables_service.QuotaExceeded as exc:
+                return exc
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(declare, ["t_one", "t_two"]))
+        kinds = sorted(type(r).__name__ for r in results)
+        assert kinds == ["QuotaExceeded", "dict"], results
+        assert tables_service.list_tables(app_row["id"]) and len(tables_service.list_tables(app_row["id"])) == 1
+
+        # Identical concurrent declarations: both succeed, exactly one creates.
+        limits2 = self._limits(max_tables_per_app=5)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            same = list(pool.map(lambda _: declare_same(app_row, limits2), range(2)))
+        assert all(isinstance(r, dict) for r in same), same
+        assert sorted(r["created"] for r in same) == [False, True]
+
+    def test_oversized_tables_file_is_reported_not_hidden(self, env, monkeypatch):
+        from src.data_apps import tables_service
+
+        monkeypatch.setattr(tables_service, "blob_size", lambda slug, ref, path: 300_000)
+        result = tables_service.apply_tables_file(self._app_row(env), env["slug"], "main", "owner1", limits=self._limits())
+        assert result["status"] == "error"
+        assert result["error"] == "tables_file_too_large"
+        assert result["detail"]["size_bytes"] == 300_000
+
+    def test_request_byte_cap_covers_the_body_as_received(self, env):
+        client = env["client"]
+        client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": self._COLS},
+            headers=_auth(env["owner_token"]),
+        )
+        _write_data_apps_config(env["data_dir"], tables_max_request_bytes=60)
+        padded = b'{"rows": [{"q1": "a"}]' + b" " * 300 + b"}"  # normalized rows are ~13 bytes
+        resp = client.post(
+            f"/api/data-apps/{env['slug']}/tables/answers/rows",
+            content=padded,
+            headers={**_auth(env["owner_token"]), "Content-Type": "application/json"},
+        )
+        assert resp.status_code == 413, resp.text
+        assert resp.json()["detail"]["error"] == "request_too_large"
+
+
+def declare_same(app_row, limits):
+    from src.data_apps import tables_service
+
+    return tables_service.declare_table(
+        app_row, "same_name", {"columns": [{"name": "q1", "type": "VARCHAR"}]}, actor_id="owner1", limits=limits
+    )

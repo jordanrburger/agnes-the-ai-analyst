@@ -233,6 +233,19 @@ async def append_data_app_table_rows(
     row = _get_row_or_404(slug)
     via, submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
 
+    limits = tables_service.TableLimits.from_config(_effective_config())
+
+    # `tables_max_request_bytes` caps the request as RECEIVED as well as the
+    # normalized rows `tables.validate_rows` re-serializes: a body whose
+    # declared length already exceeds the cap is refused here without
+    # depending on how the payload compresses once re-encoded.
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > limits.max_request_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail={"error": "request_too_large", "max_bytes": limits.max_request_bytes},
+        )
+
     if payload.viewer_assertion:
         # Always verified when supplied — a bad assertion is a 422, never a
         # silent fall-back to an anonymous row. A viewer-token caller already
@@ -244,7 +257,6 @@ async def append_data_app_table_rows(
         if via != "viewer_token":
             submitted_by = claims.get("email")
 
-    limits = tables_service.TableLimits.from_config(_effective_config())
     try:
         result = await run_in_threadpool(
             tables_service.append_rows,
@@ -318,11 +330,19 @@ def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) ->
     base = {"app_id": row["app_id"], "table": row["table_name"], "view": view}
     source_dir = tables_store.source_dir_for(extracts_dir, row["source_name"])
 
+    # Cheap pre-check on the stored counter (skips the lock entirely for a
+    # table known to be huge)...
     if row["size_bytes"] > limits.compact_max_bytes:
         return "skipped", {**base, "reason": "too_large"}
 
     try:
         with tables_store.table_lock(source_dir, view, blocking=False):
+            # ...then the authoritative check on the LOCKED filesystem state:
+            # the counter can lag the files (best-effort `_meta`/stats
+            # refreshes, schema-part rewrites), and the cap exists to bound the
+            # bytes this merge actually reads.
+            if tables_store.dir_size_bytes(source_dir, view) > limits.compact_max_bytes:
+                return "skipped", {**base, "reason": "too_large"}
             result = tables_store.compact_parts(source_dir, view, age_hours=limits.compact_after_hours)
             if result.merged_path is None:
                 return "skipped", {**base, "reason": result.skipped_reason}

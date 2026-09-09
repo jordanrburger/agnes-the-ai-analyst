@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from src.data_apps.git_repos import fast_forward_live, init_app_repo, read_blob, repo_path, resolve_ref
+from src.data_apps.git_repos import blob_size, fast_forward_live, init_app_repo, read_blob, repo_path, resolve_ref
 
 
 def _basic(username: str, password: str) -> str:
@@ -146,6 +146,30 @@ def _seed_commit(slug: str, tmp_path, files: dict[str, bytes]) -> None:
         capture_output=True,
     )
     subprocess.run(["git", "-C", str(work), "push", "origin", "HEAD:main"], check=True, capture_output=True)
+
+
+class TestBlobSize:
+    """`blob_size` — the size-only probe `apply_tables_file` runs BEFORE
+    `read_blob`, so an oversized `agnes-config/tables.json` is reported as
+    `tables_file_too_large` instead of looking like a missing file (Devin
+    review on #2397: `read_blob` returns `None` for both)."""
+
+    def test_reports_the_declared_size(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("bs1")
+        _seed_commit("bs1", tmp_path, {"agnes-config/tables.json": b"x" * 100})
+        assert blob_size("bs1", "main", "agnes-config/tables.json") == 100
+
+    def test_missing_path_is_none(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("bs2")
+        _seed_commit("bs2", tmp_path, {"app.py": b"print(1)"})
+        assert blob_size("bs2", "main", "agnes-config/tables.json") is None
+
+    def test_bad_ref_is_none(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_app_repo("bs3")
+        assert blob_size("bs3", "main", "agnes-config/tables.json") is None
 
 
 class TestReadBlob:
