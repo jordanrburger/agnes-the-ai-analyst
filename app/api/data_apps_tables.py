@@ -7,22 +7,31 @@ Endpoints:
   - ``PUT    /api/data-apps/{slug}/tables/{table}``        — declare or additively evolve
   - ``POST   /api/data-apps/{slug}/tables/{table}/rows``   — append a batch of rows
   - ``DELETE /api/data-apps/{slug}/tables/{table}``        — delete a declared table
+  - ``POST   /api/data-apps/compact-tables``               — nightly compaction sweep (admin/scheduler)
 
 RBAC: owner, Admin, or the app's OWN ``data-app:<slug>`` service token may
 reach every route above except ``DELETE`` (service tokens never delete — see
-``_authorize``). A caller holding only a ``resource_grants`` view grant on the
-app is refused here even though it can view the app itself — this surface
-manages the app's OWN data, not a viewer's read access to it. All mutating
-routes go through ``src.data_apps.tables_service``, which does the actual
+``_authorize``) and ``compact-tables`` (``require_admin`` only — the
+scheduler's bearer resolves to a synthetic Admin, same shape as
+``reap_idle_data_apps`` in ``app/api/data_apps.py``). A caller holding only a
+``resource_grants`` view grant on the app is refused here even though it can
+view the app itself — this surface manages the app's OWN data, not a
+viewer's read access to it. All mutating routes go through
+``src.data_apps.tables_service``, which does the actual
 validation/persistence/audit; this module's job is authorization and mapping
 typed exceptions to HTTP responses.
 
-``POST /api/data-apps/compact-tables`` (nightly compaction sweep) is a LATER
-task's addition to this file, not here yet.
+``compact-tables`` is a maintenance sweep over EVERY declared table across
+EVERY app (no per-app RBAC to check — Admin only), so it talks to
+``src.data_apps.tables_store`` directly rather than through
+``tables_service`` (which is scoped to one app's declaration).
 """
 
 from __future__ import annotations
 
+import logging
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -37,13 +46,17 @@ from app.api.data_apps import (
     _reject_linked,
     _require_owner_or_admin,
 )
-from app.auth.access import is_user_admin
+from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
 from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.utils import get_data_dir
+from src.audit_helpers import log_safe
 from src.data_apps import tables, tables_service, tables_store
 from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
+
+logger = logging.getLogger(__name__)
 
 # `app.auth.data_app_viewer` lands with the unmerged sibling PR (#2383) that
 # introduces `DataAppViewerPrincipal` — an owner-mode "append on behalf of a
@@ -288,3 +301,101 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
         await run_in_threadpool(tables_service.delete_table, app_id, table, actor_id=user["id"])
     except tables_service.TableNotDeclared as exc:
         raise HTTPException(status_code=404, detail="table_not_declared") from exc
+
+
+def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) -> tuple[str, dict]:
+    """Compact a single declared table's old parquet parts. Plain sync code —
+    the caller runs this in the threadpool. Returns ``("compacted", {...})``
+    or ``("skipped", {...})``; anything else (a genuine failure) raises, and
+    the caller's per-row ``try/except`` folds it into ``errors`` instead of
+    aborting the sweep.
+    """
+    view = row["view_name"]
+    base = {"app_id": row["app_id"], "table": row["table_name"], "view": view}
+    source_dir = tables_store.source_dir_for(extracts_dir, row["source_name"])
+
+    if row["size_bytes"] > limits.compact_max_bytes:
+        return "skipped", {**base, "reason": "too_large"}
+
+    try:
+        with tables_store.table_lock(source_dir, view, blocking=False):
+            result = tables_store.compact_parts(source_dir, view, age_hours=limits.compact_after_hours)
+            if result.merged_path is None:
+                return "skipped", {**base, "reason": result.skipped_reason}
+
+            row_count, size_bytes, part_count = tables_store.recount(source_dir, view)
+            repo.set_stats(
+                row["id"],
+                row_count=row_count,
+                size_bytes=size_bytes,
+                part_count=part_count,
+                last_compacted_at=datetime.now(UTC),
+            )
+            # Best-effort by design, same as `append_rows`'s own call — a
+            # transient failure here just means `_meta`'s stats lag until the
+            # next sweep; the declaration row above is already authoritative.
+            tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes, retries=3)
+            return "compacted", {
+                **base,
+                "merged_parts": len(result.merged_parts),
+                "row_count": row_count,
+                "size_bytes": size_bytes,
+                "part_count": part_count,
+            }
+    except tables_store.LockBusyError:
+        return "skipped", {**base, "reason": "lock_busy"}
+
+
+@router.post("/compact-tables")
+async def compact_data_app_tables(user: dict = Depends(require_admin)):
+    """Nightly (or manually-triggered) compaction sweep over EVERY declared
+    app-owned table across every app — called by the scheduler
+    (``services/scheduler/__main__.py``'s ``data-app-tables-compact`` row),
+    whose bearer resolves to a synthetic Admin, same shape as
+    ``reap_idle_data_apps``.
+
+    A per-row ``try/except`` mirrors ``reap_idle_data_apps``: one table's
+    failure never aborts the sweep. A table over
+    ``tables_compact_max_bytes`` is skipped outright (``too_large``) rather
+    than attempting a merge whose read-back verification would itself be
+    expensive; a table whose lock is already held (a concurrent append) is
+    skipped (``lock_busy``) rather than blocking — this sweep must never
+    contend with a live append. One ``SyncOrchestrator().rebuild()`` runs
+    after the loop, only if at least one table actually compacted, so the
+    master views pick up the new ``compact-*`` parts without a rebuild on
+    every no-op nightly tick.
+    """
+    _feature_gate()
+    limits = tables_service.TableLimits.from_config(_effective_config())
+    extracts_dir = get_data_dir() / "extracts"
+
+    repo = data_app_tables_repo()
+    rows = await run_in_threadpool(repo.list_all)
+
+    compacted: list[dict] = []
+    skipped: list[dict] = []
+    errors: list[dict] = []
+
+    for row in rows:
+        try:
+            kind, payload = await run_in_threadpool(_compact_one_table, repo, row, limits, extracts_dir)
+        except Exception as exc:  # noqa: BLE001 - one bad table must never abort the sweep
+            logger.warning("compact-tables: %s failed: %s", row.get("view_name"), exc)
+            errors.append({"app_id": row.get("app_id"), "table": row.get("table_name"), "error": str(exc)})
+            continue
+        (compacted if kind == "compacted" else skipped).append(payload)
+
+    rebuilt = False
+    if compacted:
+        from src.orchestrator import SyncOrchestrator
+
+        await run_in_threadpool(SyncOrchestrator().rebuild)
+        rebuilt = True
+
+    log_safe(
+        user_id=user["id"],
+        action="data_app.tables_compact",
+        resource="data_app:*",
+        params={"compacted": len(compacted), "skipped": len(skipped), "errors": len(errors), "rebuilt": rebuilt},
+    )
+    return {"compacted": compacted, "skipped": skipped, "errors": errors, "rebuilt": rebuilt}

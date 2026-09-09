@@ -46102,6 +46102,60 @@
         ]
       }
     },
+    "/api/data-apps/compact-tables": {
+      "post": {
+        "description": "Nightly (or manually-triggered) compaction sweep over EVERY declared\napp-owned table across every app \u2014 called by the scheduler\n(``services/scheduler/__main__.py``'s ``data-app-tables-compact`` row),\nwhose bearer resolves to a synthetic Admin, same shape as\n``reap_idle_data_apps``.\n\nA per-row ``try/except`` mirrors ``reap_idle_data_apps``: one table's\nfailure never aborts the sweep. A table over\n``tables_compact_max_bytes`` is skipped outright (``too_large``) rather\nthan attempting a merge whose read-back verification would itself be\nexpensive; a table whose lock is already held (a concurrent append) is\nskipped (``lock_busy``) rather than blocking \u2014 this sweep must never\ncontend with a live append. One ``SyncOrchestrator().rebuild()`` runs\nafter the loop, only if at least one table actually compacted, so the\nmaster views pick up the new ``compact-*`` parts without a rebuild on\nevery no-op nightly tick.",
+        "operationId": "compact_data_app_tables_api_data_apps_compact_tables_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compact Data App Tables",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/reap-idle": {
       "post": {
         "description": "Admin-only idle sweep (called by the scheduler, whose synthetic user\nis Admin). `idle_timeout_s` is per-app, so each `running` row is\ncompared, in Python, against its *own* configured threshold rather than\none shared value \u2014 a single `repo.list(state=\"running\", ...)` scan\n(`list_idle` stays on the repo for callers that want SQL-side filtering\nagainst one shared threshold \u2014 e.g. any future admin/ops tooling \u2014 and\nremains contract-tested, but reap-idle itself no longer calls it per row).\n\nA runner failure on one app is recorded (state -> \"error\",\nstate_detail carries the runner's message) and does not abort the rest\nof the sweep \u2014 one dead container must not wedge every other reap.\n\nAlso checks `deploying` rows stuck longer than `_DEPLOY_STALE_TIMEOUT_S`\n(a wake or operator-deploy that never finished \u2014 e.g. the ingress\nproxy's backgrounded `_spawn_wake` task died without anything left to\nobserve it, or a `POST .../deploy` request process crashed mid-flight)\nagainst the runner before declaring the app dead: if the runner reports\nthe container is actually up and ready, the row is recovered to\n`running` (reported as `recovered`) rather than errored out from under\na deploy that in fact succeeded; only when the runner says otherwise\n(or can't be reached) is the row flipped to `error` (reported as\n`timed_out`).",

@@ -2062,6 +2062,14 @@ _EXEMPT: dict[str, str] = {
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
         "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
     ),
+    # compact-tables (task G) — same exemption class as reap-idle immediately
+    # above: a scheduler-triggered admin maintenance op over every declared
+    # app-owned table, not an analyst query surface.
+    "/api/data-apps/compact-tables": (
+        "scheduler-driven app-owned-tables compaction sweep (data-apps platform Task G) — "
+        "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
+        "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
+    ),
     "/api/admin/semantic-auto-draft-sweep": (
         "scheduler-driven semantic-layer auto-draft sweep trigger "
         "(semantic-phase5 wave 2) — admin/scheduler maintenance op, mirrors "

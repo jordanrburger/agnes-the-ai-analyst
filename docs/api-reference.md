@@ -3834,7 +3834,7 @@ wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
 `data_app_share_get`/`data_app_share`, `data_app_set_data_identity`,
 `data_app_tables_list`, `data_app_table_declare`, `data_app_table_append`,
 `data_app_table_delete` — no MCP analogue for
-create/stop/delete/secrets/reap-idle, or for `tables show` (redundant with
+create/stop/delete/secrets/reap-idle/compact-tables, or for `tables show` (redundant with
 `data_app_tables_list`'s per-table stats).
 
 **Data identity (TCRD-291, Postgres-backed instances only).** `data_identity`
@@ -3869,6 +3869,7 @@ set-description` + MCP `data_app_set_description` and the `kind` arg on
 by-slug surface but keep their grants for a lossless re-link.
 
 - /api/data-apps
+- /api/data-apps/compact-tables
 - /api/data-apps/reap-idle
 - /api/data-apps/runner-events
 - /api/data-apps/{slug}
@@ -3900,6 +3901,18 @@ second into the first blames a healthy, responding process; `GET /{slug}/logs`
 reports the same pair the same way. `POST /reap-idle` is `require_admin`-gated (the
 scheduler's shared-secret token resolves to a synthetic Admin user) and
 stops any `running` app idle longer than its own `idle_timeout_s`.
+
+`POST /compact-tables` is the same `require_admin`/scheduler shape as
+`/reap-idle`, over every declared app-owned table (`data_app_tables`,
+task C's write-back path) across every app instead of every running
+container: it merges each table's parquet parts older than
+`tables_compact_after_hours` into one new `compact-*` part (skipping a
+table over `tables_compact_max_bytes` as `too_large`, and one whose lock a
+concurrent append already holds as `lock_busy`, rather than blocking), then
+runs one `SyncOrchestrator().rebuild()` only if something actually
+compacted. A per-table failure is recorded in the response's `errors` list
+and never aborts the rest of the sweep, the same shape as `/reap-idle`'s own
+per-app fault isolation.
 
 `POST /{slug}/git-credential` mints a 24h-scoped PAT (`data-app-git:<slug>`)
 for an AI-authoring session and returns it embedded in a `git+https` clone
