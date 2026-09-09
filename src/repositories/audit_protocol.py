@@ -175,7 +175,10 @@ class AuditRepositoryProtocol(Protocol):
         ``resource_prefixes`` groups on everything up to the first ``:`` —
         the shape the timeline's own ``resource_prefix`` filter matches —
         so the Resource dropdown is built from what the trail actually
-        holds instead of a hand-written list.
+        holds instead of a hand-written list. Unlike the other buckets, it
+        is computed without the caller's own ``resource_prefix`` filter
+        (every other filter still applies), so picking one prefix does not
+        erase the rest of the dropdown's options.
         """
         ...
 

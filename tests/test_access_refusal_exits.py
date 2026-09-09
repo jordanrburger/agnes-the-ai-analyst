@@ -810,6 +810,20 @@ class TestTheActivityResourceFilterKnowsRbacWrites:
         assert "grant:" in prefixes, f"a grant write left no filterable prefix: {sorted(prefixes)}"
         assert "group:" in prefixes, f"a group write left no filterable prefix: {sorted(prefixes)}"
 
+        # Selecting one prefix and re-fetching (a window change re-runs
+        # `loadFacets` with the current `resource_prefix` still on the
+        # request, per `filterParams()`) must not erase the other.
+        r2 = c.get(
+            "/api/admin/observability/facets?since_minutes=60&resource_prefix=grant:",
+            headers=admin,
+        )
+        assert r2.status_code == 200, r2.text
+        prefixes2 = {p["value"] for p in r2.json()["resource_prefixes"]}
+        assert "grant:" in prefixes2
+        assert "group:" in prefixes2, (
+            f"picking `grant:` narrowed the Resource dropdown's own option set to just itself: {sorted(prefixes2)}"
+        )
+
     def test_the_dropdown_no_longer_carries_a_hand_written_list(self):
         """Two copies of it, in fact — the native select and the paired
         ds.dropdown — kept in step by hand."""

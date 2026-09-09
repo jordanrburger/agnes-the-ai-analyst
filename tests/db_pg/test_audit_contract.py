@@ -412,6 +412,20 @@ def test_facets_resource_prefixes_honor_the_timeline_filters(audit_repo):
     assert prefixes == {"grant:": 1}, prefixes
 
 
+def test_facets_resource_prefixes_do_not_narrow_to_their_own_selection(audit_repo):
+    """Every OTHER filter narrows the bucket (proved above); the dropdown's
+    own filter must not. Picking `grant:` and re-fetching (e.g. on a window
+    change) has to still offer `group:`, or the dropdown loses every option
+    but the one already selected."""
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    repo.log(user_id="u1", action="resource_grant.created", resource="grant:aaa")
+    repo.log(user_id="u1", action="user_group.created", resource="group:g1")
+    out = repo.facets(since=since, resource_prefix="grant:")
+    prefixes = {p["value"]: p["count"] for p in out["resource_prefixes"]}
+    assert prefixes == {"grant:": 1, "group:": 1}, prefixes
+
+
 def test_query_rows_carry_computed_source(audit_repo):
     repo, _, _ = audit_repo
     repo.log(user_id="u1", action="table.read", client_kind="cli")

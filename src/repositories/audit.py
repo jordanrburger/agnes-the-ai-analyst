@@ -502,6 +502,10 @@ class AuditRepository:
         (``grant:``, ``group:``, ``table:``) because that is what the
         timeline's ``resource_prefix`` filter matches on; ``resources``
         carries whole resource strings, which a prefix filter cannot use.
+        Unlike the other buckets, ``resource_prefixes`` is computed WITHOUT
+        the caller's own ``resource_prefix`` filter (every other filter
+        still applies) — the dropdown it feeds needs the full option set
+        even while one of its own values is selected.
 
         Accepts the same filter kwargs as :meth:`query_unified` (via
         ``_filters_where``), plus ``trail`` to narrow to one physical
@@ -520,12 +524,15 @@ class AuditRepository:
             params.append(trail)
         w = ("WHERE " + " AND ".join(where)) if where else ""
 
-        def _bucket(select: str, extra: str = "", group: str = "1") -> list:
-            clause = w + (f" AND {extra}" if (w and extra) else (f"WHERE {extra}" if extra else ""))
+        def _bucket(
+            select: str, extra: str = "", group: str = "1", *, clause: "tuple[str, list] | None" = None
+        ) -> list:
+            w_, params_ = clause if clause is not None else (w, params)
+            full = w_ + (f" AND {extra}" if (w_ and extra) else (f"WHERE {extra}" if extra else ""))
             return self.conn.execute(
-                f"SELECT {select}, COUNT(*) AS n FROM ({_UNIFIED_UNION_SQL}) unified {clause} "
+                f"SELECT {select}, COUNT(*) AS n FROM ({_UNIFIED_UNION_SQL}) unified {full} "
                 f"GROUP BY {group} ORDER BY n DESC LIMIT ?",
-                params + [limit],
+                params_ + [limit],
             ).fetchall()
 
         users = _bucket("user_id AS id", "user_id IS NOT NULL")
@@ -544,9 +551,23 @@ class AuditRepository:
         # grouped in SQL. Rows with no `:` at all (`manifest`, `auth`)
         # carry no prefix and are excluded rather than reported under a
         # trailing-colon label they cannot be filtered by.
+        #
+        # Computed against a WHERE clause that drops `resource_prefix`
+        # specifically (every OTHER active filter still applies): the
+        # dropdown reads its own option set from this bucket, and a filter
+        # narrowing its own bucket to the one value already selected is how
+        # a picked prefix erased every other option the moment any other
+        # filter (e.g. the time window) triggered a refetch.
+        rp_filters = {k: v for k, v in filters.items() if k != "resource_prefix"}
+        rp_where, rp_params = self._filters_where(since=since, **rp_filters)
+        if trail is not None:
+            rp_where.append("trail = ?")
+            rp_params.append(trail)
+        rp_w = ("WHERE " + " AND ".join(rp_where)) if rp_where else ""
         resource_prefixes = _bucket(
             "split_part(resource, ':', 1) || ':' AS label",
             "resource IS NOT NULL AND strpos(resource, ':') > 0",
+            clause=(rp_w, rp_params),
         )
         source_rows = _bucket(f"{AUDIT_SOURCE_CASE_SQL} AS src")
         return {
