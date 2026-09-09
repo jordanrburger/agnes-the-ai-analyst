@@ -46,6 +46,15 @@ from src.audit_helpers import (
 # ``chat_messages`` is NEVER part of this union — privacy decision (see
 # docs/observability.md), enforced simply by not being one of the four
 # SELECTs below.
+# The `resource_prefixes` facet bucket is low-cardinality by nature (a
+# handful of literal `<type>:` prefixes — `grant:`, `group:`, `table:`, one
+# per source/connector at most), so it gets a far larger cap than the
+# generic 50-row facet limit rather than sharing it: the dropdown it feeds
+# (Activity Center's Resource filter) is built EXCLUSIVELY from this
+# bucket, so a window with more than 50 distinct prefixes silently dropped
+# every option past the 50th from the only place that lists them.
+_RESOURCE_PREFIX_FACET_LIMIT = 1000
+
 _UNIFIED_UNION_SQL = """
     SELECT id, timestamp, user_id, action, resource, params, result, duration_ms,
            params_before, client_ip, client_kind, correlation_id, 'audit' AS trail
@@ -525,14 +534,20 @@ class AuditRepository:
         w = ("WHERE " + " AND ".join(where)) if where else ""
 
         def _bucket(
-            select: str, extra: str = "", group: str = "1", *, clause: "tuple[str, list] | None" = None
+            select: str,
+            extra: str = "",
+            group: str = "1",
+            *,
+            clause: "tuple[str, list] | None" = None,
+            cap: "int | None" = None,
         ) -> list:
             w_, params_ = clause if clause is not None else (w, params)
             full = w_ + (f" AND {extra}" if (w_ and extra) else (f"WHERE {extra}" if extra else ""))
+            eff_limit = limit if cap is None else cap
             return self.conn.execute(
                 f"SELECT {select}, COUNT(*) AS n FROM ({_UNIFIED_UNION_SQL}) unified {full} "
                 f"GROUP BY {group} ORDER BY n DESC LIMIT ?",
-                params_ + [limit],
+                params_ + [eff_limit],
             ).fetchall()
 
         users = _bucket("user_id AS id", "user_id IS NOT NULL")
@@ -568,6 +583,7 @@ class AuditRepository:
             "split_part(resource, ':', 1) || ':' AS label",
             "resource IS NOT NULL AND strpos(resource, ':') > 0",
             clause=(rp_w, rp_params),
+            cap=_RESOURCE_PREFIX_FACET_LIMIT,
         )
         source_rows = _bucket(f"{AUDIT_SOURCE_CASE_SQL} AS src")
         return {

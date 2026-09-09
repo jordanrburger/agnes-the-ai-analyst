@@ -426,6 +426,27 @@ def test_facets_resource_prefixes_do_not_narrow_to_their_own_selection(audit_rep
     assert prefixes == {"grant:": 1, "group:": 1}, prefixes
 
 
+def test_facets_resource_prefixes_survive_past_the_generic_facet_cap(audit_repo):
+    """`resource_prefixes` feeds the Activity Center's Resource dropdown
+    EXCLUSIVELY — nothing else lists these options. The generic facet cap
+    (`limit`, 50 by default) is meant for the OTHER buckets, whose long tail
+    a reader does not need; sharing it here silently dropped every prefix
+    past the 50th from the only place that offers one (TCRD-268 finding 3).
+    60 distinct prefixes, one row apiece, at the default `limit=50` — all 60
+    must still come back."""
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    prefixes_seeded = [f"kind{i:03d}" for i in range(60)]
+    for p in prefixes_seeded:
+        repo.log(user_id="u1", action="resource.touched", resource=f"{p}:abc")
+
+    out = repo.facets(since=since, limit=50)
+    prefixes = {p["value"]: p["count"] for p in out["resource_prefixes"]}
+    assert len(prefixes) == 60, f"only {len(prefixes)} of 60 prefixes survived the facet cap"
+    for p in prefixes_seeded:
+        assert prefixes.get(f"{p}:") == 1, f"{p}: missing or miscounted: {prefixes}"
+
+
 def test_query_rows_carry_computed_source(audit_repo):
     repo, _, _ = audit_repo
     repo.log(user_id="u1", action="table.read", client_kind="cli")
