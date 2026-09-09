@@ -584,6 +584,14 @@ def _confirm_lines() -> list[str]:
     of what `agnes onboard` itself reported. The bullets deliberately name
     only things the CLI prints, so the agent summarizes an observed
     transcript instead of re-deriving state (or hallucinating it).
+
+    The closing "good first question" line mirrors `_default_llms_txt_body`'s
+    "Verify the connection and try your first question" section — that newer,
+    setup-code-based prompt already nudges the person toward `agnes catalog`
+    and a data-oriented opener; this older, saved-token prompt was missing
+    the same nudge, which meant the reply landed on installation ceremony
+    (diagnose status, connectors) with nothing pointing the person at their
+    actual data.
     """
     return [
         "",
@@ -594,6 +602,10 @@ def _confirm_lines() -> list[str]:
         "   - the diagnose status it finished on",
         "   - which connectors are available to set up later — nothing to do now,",
         '     just ask when you want one (e.g. "set up Jira")',
+        "",
+        '   A good first question from here: "What data can I access through',
+        "   {instance_brand}? Give me a brief overview and suggest three useful",
+        '   questions you can answer."',
     ]
 
 
