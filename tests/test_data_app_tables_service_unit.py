@@ -200,3 +200,112 @@ def test_table_limits_coerce_and_fall_back_on_bad_config():
     assert limits.inline_compact_threshold == 300
     assert limits.max_parts_per_table == 300
     assert tables_service.TableLimits.from_config({}) == defaults
+
+
+# --------------------------------------------------------------------------
+# Durable "rebuild owed" markers (Devin review on #2397, round 6)
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    return tmp_path
+
+
+def test_a_failed_rebuild_leaves_a_durable_marker_and_a_success_clears_it(data_dir, monkeypatch):
+    spy = _Spy(outcomes=[False, True], target=99)
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
+
+    assert tables_service._rebuild_and_track("data_app_a") is False
+    assert tables_service.rebuild_pending("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"]
+    marker = data_dir / "extracts" / tables_service._PENDING_DIR_NAME / "data_app_a"
+    assert marker.is_file(), "the marker must be a FILE — it has to survive a process restart"
+
+    assert tables_service._rebuild_and_track("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == []
+
+
+def test_a_full_ducklake_rebuild_clears_every_marker(data_dir, monkeypatch):
+    import src.analytics_backend as ab
+
+    monkeypatch.setattr(ab, "analytics_backend", lambda: "ducklake")
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", _Spy(target=99))
+    tables_service._mark_rebuild_pending("data_app_a")
+    tables_service._mark_rebuild_pending("data_app_b")
+
+    assert tables_service._rebuild_and_track("data_app_a", full_on_ducklake=True) is True
+    assert tables_service.pending_rebuild_sources() == [], "a full rebuild reconciled every source"
+
+
+def test_a_per_source_rebuild_clears_only_its_own_marker(data_dir, monkeypatch):
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", _Spy(target=99))
+    tables_service._mark_rebuild_pending("data_app_a")
+    tables_service._mark_rebuild_pending("data_app_b")
+
+    assert tables_service._rebuild_and_track("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == ["data_app_b"]
+
+
+def test_the_append_scheduler_picks_up_a_marker_left_by_a_previous_process(data_dir, ducklake, monkeypatch):
+    """A worker restart discards the in-memory trailing-edge timer; the marker
+    on disk is what lets the NEXT append (on any app) re-arm the rebuild."""
+    spy = _Spy(target=2)
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
+    tables_service._mark_rebuild_pending("data_app_restarted")  # "left behind" by the dead process
+
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
+    assert [c[0] for c in spy.calls] == ["data_app_a"], "the appended source rebuilds on the leading edge"
+    assert "data_app_restarted" in tables_service._pending_rebuild, "the orphaned marker got a timer"
+    assert spy.event.wait(timeout=3.0), "the recovered source was never rebuilt"
+    time.sleep(0.05)
+    assert sorted(c[0] for c in spy.calls) == ["data_app_a", "data_app_restarted"]
+    assert tables_service.pending_rebuild_sources() == []
+
+
+def test_giving_up_on_retries_keeps_the_marker_for_the_nightly_sweep(data_dir, monkeypatch):
+    import src.analytics_backend as ab
+
+    monkeypatch.setattr(ab, "analytics_backend", lambda: "ducklake")
+    monkeypatch.setattr(tables_service, "_DEBOUNCE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(tables_service, "_MAX_REBUILD_RETRIES", 2)
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", _Spy(outcomes=[False] * 10, target=99))
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
+    time.sleep(0.4)
+    assert tables_service._pending_rebuild == {}, "the in-process retries stopped at the cap"
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"], "…but the owed rebuild is still recorded"
+
+
+def test_rebuild_if_owed_runs_one_full_rebuild_and_clears_the_markers(data_dir, monkeypatch):
+    import src.orchestrator as orch
+
+    calls: list[str] = []
+
+    class _Orch:
+        def rebuild(self):
+            calls.append("rebuild")
+
+    monkeypatch.setattr(orch, "SyncOrchestrator", _Orch)
+
+    assert tables_service.rebuild_if_owed() is False, "nothing owed → no rebuild"
+    assert calls == []
+
+    tables_service._mark_rebuild_pending("data_app_old")
+    assert tables_service.rebuild_if_owed(["data_app_compacted"]) is True
+    assert calls == ["rebuild"], "one full rebuild covers every owed source"
+    assert tables_service.pending_rebuild_sources() == []
+
+
+def test_rebuild_if_owed_keeps_the_markers_when_the_rebuild_fails(data_dir, monkeypatch):
+    import src.orchestrator as orch
+
+    class _Boom:
+        def rebuild(self):
+            raise RuntimeError("lake unavailable")
+
+    monkeypatch.setattr(orch, "SyncOrchestrator", _Boom)
+    assert tables_service.rebuild_if_owed(["data_app_compacted"]) is False
+    assert tables_service.pending_rebuild_sources() == ["data_app_compacted"], (
+        "a touched source is recorded BEFORE the rebuild runs, so a failure cannot lose it"
+    )

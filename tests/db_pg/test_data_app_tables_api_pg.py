@@ -1252,3 +1252,185 @@ class TestApplyTablesFileRobustness:
             app_row, "answers", {"columns": [{"name": "q1", "type": "VARCHAR"}]}, actor_id="owner1", limits=self._limits()
         )
         assert again["created"] is True
+
+
+class TestRebuildDurability:
+    """Devin review on #2397 (round 6): a rebuild the platform still OWES after
+    a declare/delete whose refresh failed is recorded durably, reported as
+    `"rebuild": "pending"`, and retried by the next declaration on the app
+    and by the nightly compaction sweep — never silently dropped."""
+
+    _COLS = [{"name": "q1", "type": "VARCHAR"}]
+
+    @staticmethod
+    def _app_row(env) -> dict:
+        from src.repositories import data_apps_repo
+
+        return data_apps_repo().get_by_slug(env["slug"])
+
+    @staticmethod
+    def _limits():
+        from src.data_apps.tables_service import TableLimits
+
+        return TableLimits.from_config({})
+
+    @staticmethod
+    def _flaky_rebuild(monkeypatch, outcomes: list[bool]) -> list[tuple[str, bool]]:
+        from src.data_apps import tables_service
+
+        calls: list[tuple[str, bool]] = []
+        script = list(outcomes)
+
+        def fake(source, *, full_on_ducklake=False):
+            ok = script.pop(0) if script else True
+            calls.append((source, full_on_ducklake))
+            return ok
+
+        monkeypatch.setattr(tables_service, "_best_effort_rebuild", fake)
+        return calls
+
+    def test_a_failed_rebuild_on_creation_is_reported_and_retried_by_an_unchanged_redeclare(self, env, monkeypatch):
+        from src.data_apps import tables, tables_service
+
+        app_row = self._app_row(env)
+        calls = self._flaky_rebuild(monkeypatch, [False, True])
+        source = tables.source_name_for(app_row["id"])
+
+        first = tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
+        assert first["created"] is True
+        assert first["rebuild"] == "pending", "the table exists but its master view does not — say so"
+        assert tables_service.pending_rebuild_sources() == [source]
+
+        # The identical re-declare used to be a pure no-op; it is the natural
+        # retry for the owed rebuild.
+        second = tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
+        assert second["created"] is False and second["columns_added"] == []
+        assert second["rebuild"] == "ok"
+        assert [c[0] for c in calls] == [source, source]
+        assert tables_service.pending_rebuild_sources() == []
+
+    def test_the_rest_response_carries_the_rebuild_state(self, env, monkeypatch):
+        self._flaky_rebuild(monkeypatch, [False])
+        resp = env["client"].put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": self._COLS},
+            headers=_auth(env["owner_token"]),
+        )
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["rebuild"] == "pending"
+
+    def test_a_failed_delete_rebuild_is_pending_and_the_sweep_recovers_it(self, env, monkeypatch):
+        from src.data_apps import tables, tables_service
+        from src.repositories import audit_repo
+
+        app_row = self._app_row(env)
+        source = tables.source_name_for(app_row["id"])
+        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits())
+
+        calls = self._flaky_rebuild(monkeypatch, [False])
+        result = tables_service.delete_table(app_row["id"], "answers", actor_id="owner1")
+        assert result["rebuild"] == "pending"
+        assert calls == [(source, True)], "a delete asks for the full rebuild (DuckLake stale-view semantics)"
+        assert tables_service.pending_rebuild_sources() == [source]
+        rows, _ = audit_repo().query(action="data_app.table_delete", resource=f"data_app:{env['slug']}")
+        assert rows and rows[0]["params"]["rebuild"] == "pending", "the audit row must not read as a clean success"
+
+        # Nothing to compact (the table is gone) — the sweep still runs the
+        # owed rebuild and clears the marker.
+        resp = env["client"].post("/api/data-apps/compact-tables", headers=_auth(env["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["compacted"] == []
+        assert body["rebuilt"] is True
+        assert body["rebuild_pending"] == []
+        assert tables_service.pending_rebuild_sources() == []
+
+    def test_the_sweep_reports_a_rebuild_it_could_not_run_instead_of_success(self, env, monkeypatch):
+        import src.orchestrator as orch
+        from src.data_apps import tables, tables_service
+
+        app_row = self._app_row(env)
+        source = tables.source_name_for(app_row["id"])
+        tables_service._mark_rebuild_pending(source)
+
+        class _Boom:
+            def rebuild(self):
+                raise RuntimeError("lake unavailable")
+
+        monkeypatch.setattr(orch, "SyncOrchestrator", _Boom)
+        resp = env["client"].post("/api/data-apps/compact-tables", headers=_auth(env["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["rebuilt"] is False
+        assert body["rebuild_pending"] == [source], "still owed — kept for the next pass"
+
+
+class TestRecoveredCompactionStats:
+    """Devin review on #2397 (round 6): when an append finishes a compaction
+    that crashed after publishing its merged part, the durable counters must be
+    recounted before `record_append` increments them — otherwise `part_count`
+    (and the sizes) keep describing the pre-merge part set forever."""
+
+    _COLS = [{"name": "q1", "type": "VARCHAR"}]
+
+    @staticmethod
+    def _app_row(env) -> dict:
+        from src.repositories import data_apps_repo
+
+        return data_apps_repo().get_by_slug(env["slug"])
+
+    @staticmethod
+    def _limits():
+        from src.data_apps.tables_service import TableLimits
+
+        return TableLimits.from_config({})
+
+    @staticmethod
+    def _craft_interrupted_merge(source_dir, view) -> None:
+        """Post-rename crash state by hand: a 'merged' part already in the live
+        dir (a copy of one input stands in for it) plus the manifest naming the
+        two inputs it replaced — exactly what `_reconcile_compaction` finishes."""
+        import json as _json
+
+        from src.data_apps import tables_store as ts
+
+        table_dir = source_dir / "data" / view
+        parts = sorted(ts.list_parts(source_dir, view))
+        merged = table_dir / "compact-20260101T000000Z-deadbeef.parquet"
+        merged.write_bytes(parts[0].read_bytes())
+        staging = table_dir / ts._STAGING_DIR_NAME
+        staging.mkdir(exist_ok=True)
+        (staging / f"{merged.name}{ts._MANIFEST_SUFFIX}").write_text(
+            _json.dumps({"merged": merged.name, "candidates": [parts[0].name, parts[1].name]})
+        )
+
+    def test_an_append_that_finishes_an_interrupted_merge_resyncs_the_counters(self, env):
+        from src.data_apps import tables_service, tables_store
+
+        app_row = self._app_row(env)
+        limits = self._limits()
+        tables_service.declare_table(app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=limits)
+        for v in ("a", "b", "c"):
+            tables_service.append_rows(
+                app_row, "answers", [{"q1": v}], submitted_by=None, actor_id="owner1", via="pat", limits=limits
+            )
+        decl = tables_service.get_table(app_row["id"], "answers")
+        assert decl["part_count"] == 3 and decl["row_count"] == 3
+        source_dir = tables_service._source_dir(decl["source_name"])
+        self._craft_interrupted_merge(source_dir, decl["view_name"])
+
+        tables_service.append_rows(
+            app_row, "answers", [{"q1": "d"}], submitted_by=None, actor_id="owner1", via="pat", limits=limits
+        )
+
+        # merged(1 row, replacing a+b) + c + d
+        row_count, size_bytes, part_count = tables_store.recount(source_dir, decl["view_name"])
+        assert (row_count, part_count) == (3, 3)
+        after = tables_service.get_table(app_row["id"], "answers")
+        assert after["part_count"] == part_count, "without the resync this would read 4 (3 + 1)"
+        assert after["row_count"] == row_count
+        assert after["size_bytes"] == size_bytes

@@ -630,3 +630,45 @@ def test_write_schema_part_recreates_the_inner_view_with_the_new_column(tmp_path
         conn.close()
     assert "score" in cols
     assert rows == [("a", None), ("b", 7)]
+
+
+def test_reconcile_reports_whether_the_live_part_set_changed(tmp_path):
+    """`reconcile_compaction` (public) tells the caller whether it FINISHED a
+    merge — that is when the durable counters need a recount (Devin round 6):
+    True only after the post-rename crash case, False for a clean table and for
+    the pre-rename case (the candidates stay, nothing live changed)."""
+    import json as _json
+
+    from src.data_apps import tables_store as ts
+
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    view = "app_x_answers"
+    now = datetime.now(UTC)
+    with table_lock(source_dir, view):
+        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
+        assert ts.reconcile_compaction(source_dir, view) is False, "no staging dir at all"
+
+        old1 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("a",)], None, now - timedelta(hours=10))
+        old2 = _append_and_backdate(source_dir, view, ANSWERS_COLUMNS, [("b",)], None, now - timedelta(hours=8))
+        table_dir = source_dir / "data" / view
+        staging = table_dir / ts._STAGING_DIR_NAME
+        staging.mkdir(exist_ok=True)
+
+        # Pre-rename crash: staged output discarded, candidates untouched → no live change.
+        staged = staging / "compact-20260101T000000Z-cafebabe.parquet"
+        staged.write_bytes(old1.read_bytes())
+        (staging / f"{staged.name}{ts._MANIFEST_SUFFIX}").write_text(
+            _json.dumps({"merged": staged.name, "candidates": [old1.name, old2.name]})
+        )
+        assert ts.reconcile_compaction(source_dir, view) is False
+        assert old1.exists() and old2.exists()
+
+        # Post-rename crash: the merge is finished here → the live set changed.
+        merged = table_dir / "compact-20260101T000001Z-deadbeef.parquet"
+        merged.write_bytes(old1.read_bytes())
+        (staging / f"{merged.name}{ts._MANIFEST_SUFFIX}").write_text(
+            _json.dumps({"merged": merged.name, "candidates": [old1.name, old2.name]})
+        )
+        assert ts.reconcile_compaction(source_dir, view) is True
+        assert not old1.exists() and not old2.exists()
+        assert ts.reconcile_compaction(source_dir, view) is False, "idempotent: nothing left to finish"

@@ -792,7 +792,14 @@ transiently collide with the read path's own attach; the nightly compaction
 sweep is the authoritative refresh). On the **DuckLake** analytics backend,
 which is copy-ingest rather than ATTACH, an append instead schedules a
 debounced per-source `rebuild_source()` (at most once per 60 s per source) —
-so a just-appended row can lag briefly before it is queryable there.
+so a just-appended row can lag briefly before it is queryable there. Every
+rebuild the platform still *owes* (a declare/append/delete whose refresh
+failed, or a debounce timer a worker restart discarded) is also recorded as a
+marker file under `extracts/.data_app_rebuild_pending/<source>`: the next
+append or declaration on that source and the nightly compaction sweep pick the
+marker up and clear it once a rebuild succeeds, and the declare/delete
+responses and audit rows report `"rebuild": "pending"` rather than a silent
+success.
 Declaring too many tables, too many columns, too large a request, or too
 much total data all fail with a typed error (`tables_quota_exceeded`,
 `too_many_columns`, `request_too_large`, …) rather than silently degrading.
@@ -802,7 +809,11 @@ scheduler job `data-app-tables-compact`): parts older than
 `data_apps.tables_compact_after_hours` are merged into one `compact-*.parquet`
 part per table (a table already larger than `data_apps.tables_compact_max_bytes`
 is skipped for that sweep), which also corrects any drift in the
-`_meta` row counts. An append additionally runs the same merge *inline*, on the
+`_meta` row counts and the declaration's `row_count`/`size_bytes`/`part_count`
+(a compaction interrupted between publishing its merged part and unlinking
+the inputs is finished by the next locked operation on the table — append or
+sweep — which recounts the stats right away, since the running counters still
+describe the pre-merge part set). An append additionally runs the same merge *inline*, on the
 oldest half of a table's parts, once it crosses
 `data_apps.tables_inline_compact_threshold` parts — a table that still can't
 be brought under `tables_max_parts_per_table` even after that fails the

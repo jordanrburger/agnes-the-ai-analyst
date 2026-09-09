@@ -77,6 +77,7 @@ __all__ = [
     "dir_size_bytes",
     "drop_table",
     "list_parts",
+    "reconcile_compaction",
     "recount",
     "refresh_meta",
     "source_dir_for",
@@ -621,7 +622,7 @@ def _finish_compaction(table_dir: Path, merged: str, candidates: list[str]) -> N
     (_staging_dir(table_dir) / f"{merged}{_MANIFEST_SUFFIX}").unlink(missing_ok=True)
 
 
-def _reconcile_compaction(source_dir: Path, view: str) -> None:
+def _reconcile_compaction(source_dir: Path, view: str) -> bool:
     """Finish (or discard) any compaction a previous run left half-committed.
 
     Caller holds the table lock. For every manifest in the staging directory:
@@ -634,7 +635,8 @@ def _reconcile_compaction(source_dir: Path, view: str) -> None:
     table_dir = _table_dir(source_dir, view)
     staging = _staging_dir(table_dir)
     if not staging.is_dir():
-        return
+        return False
+    changed = False
     for manifest in sorted(staging.glob(f"*{_MANIFEST_SUFFIX}")):
         try:
             data = json.loads(manifest.read_text())
@@ -646,6 +648,7 @@ def _reconcile_compaction(source_dir: Path, view: str) -> None:
             continue
         if (table_dir / merged).exists():
             logger.warning("data-app tables: finishing interrupted compaction of %s (%s)", view, merged)
+            changed = True  # the live part set changes → callers must recount
             try:
                 _finish_compaction(table_dir, merged, candidates)
             except RuntimeError as exc:
@@ -658,6 +661,16 @@ def _reconcile_compaction(source_dir: Path, view: str) -> None:
     for stray in staging.glob("*.parquet"):
         if not (staging / f"{stray.name}{_MANIFEST_SUFFIX}").exists():
             stray.unlink(missing_ok=True)
+    return changed
+
+
+def reconcile_compaction(source_dir: Path, view: str) -> bool:
+    """Public form of `_reconcile_compaction` for callers that keep durable
+    counters (`data_app_tables.row_count/size_bytes/part_count`): returns
+    True when an interrupted merge was just finished — the live part set
+    changed, so the caller must `recount` and persist the stats BEFORE using
+    them for quota or fragmentation decisions. Caller holds the table lock."""
+    return _reconcile_compaction(source_dir, view)
 
 
 def recount(source_dir: Path, view: str) -> tuple[int, int, int]:

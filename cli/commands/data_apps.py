@@ -1073,6 +1073,8 @@ def tables_declare(
     typer.echo(f"{verb} {table} (view={body.get('view', '')})")
     if body.get("columns_added"):
         typer.echo(f"Columns added: {', '.join(body['columns_added'])}")
+    if body.get("rebuild") == "pending":
+        typer.echo("Note: the catalog view refresh is pending (it is retried automatically).", err=True)
 
 
 @tables_app.command("append")

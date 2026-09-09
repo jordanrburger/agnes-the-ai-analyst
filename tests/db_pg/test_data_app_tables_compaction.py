@@ -245,3 +245,43 @@ class TestCapUsesLockedFilesystemState:
         body = resp.json()
         assert body["compacted"] == []
         assert any(s["reason"] == "too_large" for s in body["skipped"]), body
+
+
+class TestSweepFinishesAnInterruptedMerge:
+    def test_recovery_resyncs_stats_even_when_nothing_is_old_enough_to_merge(self, env):
+        """Devin review on #2397 (round 6): a compaction that crashed after
+        publishing its merged part is finished by the next sweep, and the
+        declaration's counters are recounted right away — even though the
+        sweep itself then has nothing to compact (every remaining part is
+        fresh)."""
+        import json as _json
+
+        from src.data_apps import tables_store as ts
+
+        _declare(env, "answers")
+        for v in ("a", "b", "c"):
+            _append(env, "answers", v)
+        source_dir, view = _source_dir_and_view(env, "answers")
+        table_dir = source_dir / "data" / view
+        parts = sorted(ts.list_parts(source_dir, view))
+        merged = table_dir / "compact-20260101T000000Z-deadbeef.parquet"
+        merged.write_bytes(parts[0].read_bytes())
+        staging = table_dir / ts._STAGING_DIR_NAME
+        staging.mkdir(exist_ok=True)
+        (staging / f"{merged.name}{ts._MANIFEST_SUFFIX}").write_text(
+            _json.dumps({"merged": merged.name, "candidates": [parts[0].name, parts[1].name]})
+        )
+
+        resp = env["client"].post("/api/data-apps/compact-tables", headers=_auth(env["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["compacted"] == [], "nothing old enough to merge"
+        (skipped,) = [s for s in body["skipped"] if s["view"] == view]
+        assert skipped["recovered"] is True
+        assert not parts[0].exists() and not parts[1].exists()
+
+        row_count, size_bytes, part_count = ts.recount(source_dir, view)
+        listing = env["client"].get(f"/api/data-apps/{env['slug']}/tables", headers=_auth(env["admin_token"]))
+        (row,) = [t for t in listing.json()["tables"] if t["view_name"] == view]
+        assert (row["row_count"], row["size_bytes"], row["part_count"]) == (row_count, size_bytes, part_count)
+        assert part_count == 2, "merged (stand-in for a+b) + c"

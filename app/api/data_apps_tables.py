@@ -30,7 +30,6 @@ EVERY app (no per-app RBAC to check — Admin only), so it talks to
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -351,6 +350,15 @@ def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) ->
 
     try:
         with tables_store.table_lock(source_dir, view, blocking=False):
+            # A previous sweep (or inline compaction) that crashed between
+            # publishing its merged part and unlinking the inputs is finished
+            # here; the durable counters then describe the OLD part set, so
+            # they are recounted right away — even if this sweep goes on to
+            # skip the table (too large, nothing old enough to merge).
+            if tables_store.reconcile_compaction(source_dir, view):
+                base["recovered"] = True
+                row_count, size_bytes, _ = tables_service.resync_stats(row["id"], source_dir, view, compacted=True)
+                tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes, retries=3)
             # ...then the authoritative check on the LOCKED filesystem state:
             # the counter can lag the files (best-effort `_meta`/stats
             # refreshes, schema-part rewrites), and the cap exists to bound the
@@ -361,14 +369,7 @@ def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) ->
             if result.merged_path is None:
                 return "skipped", {**base, "reason": result.skipped_reason}
 
-            row_count, size_bytes, part_count = tables_store.recount(source_dir, view)
-            repo.set_stats(
-                row["id"],
-                row_count=row_count,
-                size_bytes=size_bytes,
-                part_count=part_count,
-                last_compacted_at=datetime.now(UTC),
-            )
+            row_count, size_bytes, part_count = tables_service.resync_stats(row["id"], source_dir, view, compacted=True)
             # Best-effort by design, same as `append_rows`'s own call — a
             # transient failure here just means `_meta`'s stats lag until the
             # next sweep; the declaration row above is already authoritative.
@@ -399,9 +400,12 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
     expensive; a table whose lock is already held (a concurrent append) is
     skipped (``lock_busy``) rather than blocking — this sweep must never
     contend with a live append. One ``SyncOrchestrator().rebuild()`` runs
-    after the loop, only if at least one table actually compacted, so the
+    after the loop, only if a rebuild is owed — at least one table actually
+    compacted, or an earlier declare/append/delete left a durable
+    pending-rebuild marker (``tables_service.rebuild_if_owed``) — so the
     master views pick up the new ``compact-*`` parts without a rebuild on
-    every no-op nightly tick.
+    every no-op nightly tick. ``rebuild_pending`` lists the sources still
+    owed one after the sweep (non-empty only when the rebuild failed).
     """
     _feature_gate()
     limits = tables_service.TableLimits.from_config(_effective_config())
@@ -413,6 +417,7 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
     compacted: list[dict] = []
     skipped: list[dict] = []
     errors: list[dict] = []
+    touched_sources: set[str] = set()
 
     for row in rows:
         try:
@@ -426,18 +431,32 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
             errors.append({"app_id": row.get("app_id"), "table": row.get("table_name"), "error": type(exc).__name__})
             continue
         (compacted if kind == "compacted" else skipped).append(payload)
+        if kind == "compacted":
+            touched_sources.add(row["source_name"])
 
-    rebuilt = False
-    if compacted:
-        from src.orchestrator import SyncOrchestrator
-
-        await run_in_threadpool(SyncOrchestrator().rebuild)
-        rebuilt = True
+    # One full rebuild if anything is OWED: a table compacted just now, or a
+    # marker a failed declare/append/delete rebuild left behind (possibly in
+    # a previous process). A failure keeps the markers and is reported as
+    # `rebuild_pending`, never as success.
+    rebuilt = await run_in_threadpool(tables_service.rebuild_if_owed, sorted(touched_sources))
+    rebuild_pending = tables_service.pending_rebuild_sources()
 
     log_safe(
         user_id=user["id"],
         action="data_app.tables_compact",
         resource="data_app:*",
-        params={"compacted": len(compacted), "skipped": len(skipped), "errors": len(errors), "rebuilt": rebuilt},
+        params={
+            "compacted": len(compacted),
+            "skipped": len(skipped),
+            "errors": len(errors),
+            "rebuilt": rebuilt,
+            "rebuild_pending": len(rebuild_pending),
+        },
     )
-    return {"compacted": compacted, "skipped": skipped, "errors": errors, "rebuilt": rebuilt}
+    return {
+        "compacted": compacted,
+        "skipped": skipped,
+        "errors": errors,
+        "rebuilt": rebuilt,
+        "rebuild_pending": rebuild_pending,
+    }

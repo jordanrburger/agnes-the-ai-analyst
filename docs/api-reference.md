@@ -3958,7 +3958,9 @@ read access to it. `PUT /{slug}/tables/{table}` declares a new table
 (`{"columns": [{"name", "type"}], "primary_key"?, "description"?}`, 201) or
 additively evolves an existing one (200, `columns_added` lists the new
 column names) — a type change or column removal fails 409
-`schema_incompatible`. `POST /{slug}/tables/{table}/rows` appends
+`schema_incompatible`; `rebuild` is `"ok"` or `"pending"` (the table is
+declared, but the master-view refresh failed and is retried by the next
+declaration/append on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
 (`{"rows": [...]}` — every value a scalar or null); rows land as an
 immutable parquet part carrying `_submission_id`/`_submitted_at`/
 `_submitted_by` alongside the declared columns, so the table is queryable

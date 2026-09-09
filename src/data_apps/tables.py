@@ -28,6 +28,7 @@ __all__ = [
     "SchemaError",
     "diff_schema",
     "parse_tables_file",
+    "payload_size_bytes",
     "source_name_for",
     "validate_rows",
     "validate_schema",
@@ -262,6 +263,18 @@ def parse_tables_file(raw: str, *, max_bytes: int = 262144) -> dict[str, dict]:
     return tables
 
 
+def payload_size_bytes(rows: list) -> int:
+    """Size of `rows` as the compact UTF-8 JSON a client would send — BYTES,
+    not characters: `ensure_ascii=False` so a non-ASCII value counts its real
+    encoded width (`"ř"` is 2 bytes, not the 6-character `\\u0159` escape),
+    compact separators so the estimate is not padded by `json.dumps`'s default
+    `", "`/`": "` whitespace. This is the one measure both the request cap
+    (`validate_rows` -> `request_too_large`) and the per-app quota estimate
+    (`tables_service.append_rows`) use, so a payload is never charged two
+    different sizes."""
+    return len(json.dumps(rows, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8"))
+
+
 def validate_rows(rows: list, declared: list[dict], *, max_rows: int, max_bytes: int) -> list[tuple]:
     """Validate a batch of append rows against a table's declared columns.
 
@@ -275,7 +288,7 @@ def validate_rows(rows: list, declared: list[dict], *, max_rows: int, max_bytes:
     if len(rows) > max_rows:
         raise SchemaError("too_many_rows", {"max": max_rows, "count": len(rows)})
 
-    size_bytes = len(json.dumps(rows, default=str))
+    size_bytes = payload_size_bytes(rows)
     if size_bytes > max_bytes:
         raise SchemaError("request_too_large", {"max_bytes": max_bytes, "size_bytes": size_bytes})
 

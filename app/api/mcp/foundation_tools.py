@@ -5280,7 +5280,7 @@ def register_foundation_tools(
             primary_key: Optional list of column names.
             description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
-        Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id"}``.
+        Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
         Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
         ``agnes app tables declare``.
         """

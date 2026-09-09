@@ -429,3 +429,25 @@ def test_validate_rows_never_echoes_value_in_detail():
         validate_rows(rows, DECLARED, max_rows=10, max_bytes=10_000)
     detail_str = json.dumps(exc_info.value.detail)
     assert "do-not-leak" not in detail_str
+
+
+def test_payload_size_is_measured_in_utf8_bytes_of_the_compact_json():
+    from src.data_apps.tables import payload_size_bytes
+
+    ascii_rows = [{"q1": "x" * 100}]
+    czech_rows = [{"q1": "ř" * 100}]
+    assert payload_size_bytes(ascii_rows) == len('[{"q1":"' + "x" * 100 + '"}]')
+    # Bytes, not characters: `ř` is 2 UTF-8 bytes — and not the 6-character
+    # `\\u0159` escape `json.dumps` would emit with its default `ensure_ascii`.
+    assert payload_size_bytes(czech_rows) == payload_size_bytes(ascii_rows) + 100
+    # Compact separators: the estimate is not padded by `", "` / `": "`.
+    assert payload_size_bytes([{"a": 1, "b": 2}]) == len('[{"a":1,"b":2}]')
+
+
+def test_validate_rows_reports_the_byte_size_it_measured():
+    rows = [{"q1": "ř" * 10}]
+    with pytest.raises(SchemaError) as exc_info:
+        validate_rows(rows, DECLARED, max_rows=10, max_bytes=20)
+    err = _err(exc_info)
+    assert err.code == "request_too_large"
+    assert err.detail["size_bytes"] == len(('[{"q1":"' + "ř" * 10 + '"}]').encode())
