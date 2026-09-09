@@ -20,6 +20,10 @@ VALID_STATUSES = {
     "pending_inline",
     "blocked_inline",
     "pending_llm",
+    # Never put into review because its entity was created Private — see
+    # UNPUBLISHED_SUBMISSION_STATUS below. Shared with the Postgres sibling,
+    # which imports this set rather than keeping its own copy.
+    "unpublished",
     "approved",
     "blocked_llm",
     "review_error",
@@ -51,6 +55,24 @@ VALID_STATUSES = {
 # reaching its own author's Stack on an instance without LLM credentials, and
 # the bundle in question is one the author wrote and can only ever serve to
 # themselves.
+#: A submission that was never put INTO review, because its entity was
+#: created Private. Guardrail review gates who OTHER than the owner may
+#: reach a bundle, and a Private entity is reachable by nobody else — so
+#: reviewing one at creation spends an LLM call to decide a question no
+#: caller can ask, and (once the 30-minute reaper flips its untouched
+#: `pending_llm` row) leaves the author looking at a review error on
+#: something they never submitted. Review happens if and when the item is
+#: published: creating it as `everyone` reviews at creation as it always
+#: did, and an admin publishing a Private row runs it from the admin
+#: Retry path, which accepts this status for exactly that reason.
+#:
+#: The ROW still exists while unpublished — it is also the version record
+#: (`update_history_submission_id`, `_version_no_for_submission`) — it is
+#: simply not in the review flow. Deliberately absent from the admin
+#: queue's `pending` and `needs review` filters, and from
+#: `BLOCKING_SUBMISSION_STATUSES` below: not reviewed is not rejected.
+UNPUBLISHED_SUBMISSION_STATUS = "unpublished"
+
 BLOCKING_SUBMISSION_STATUSES = ("blocked_inline", "blocked_llm")
 
 # Same set as an inlinable SQL literal list, so the DuckDB and Postgres

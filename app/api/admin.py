@@ -11705,6 +11705,11 @@ async def admin_retry_store_submission(
       * ``pending_llm`` — submission was held when the LLM provider had
         no credentials in env (fail-CLOSED matrix: intent True + not
         ready). Admin sets the key and re-fires from here.
+      * ``unpublished`` — the entity was created Private, so it was never
+        put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is
+        the path an admin takes to review one BEFORE publishing it: the
+        bundle is still on disk, resolved below exactly as for any other
+        retried status.
 
     Only valid when the original submission's plugin tree is still on
     disk — for inline-blocked rows the bundle was deleted at POST time.
@@ -11725,7 +11730,7 @@ async def admin_retry_store_submission(
     sub = subs.get(submission_id)
     if sub is None:
         raise HTTPException(status_code=404, detail="submission_not_found")
-    if sub["status"] not in {"review_error", "blocked_llm", "pending_llm"}:
+    if sub["status"] not in {"review_error", "blocked_llm", "pending_llm", "unpublished"}:
         raise HTTPException(
             status_code=409,
             detail=f"cannot_retry_status:{sub['status']}",

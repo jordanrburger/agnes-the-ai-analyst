@@ -57,7 +57,10 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
+from src.repositories.store_submissions import (
+    BLOCKING_SUBMISSION_STATUSES,
+    UNPUBLISHED_SUBMISSION_STATUS,
+)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
@@ -3110,7 +3113,12 @@ async def create_entity(
         guardrails_enabled = get_guardrails_enabled()
         provider_ready = get_guardrails_llm_provider_ready()
         hold_for_review = guardrails_enabled  # intent drives the hold
-        schedule_async_llm = guardrails_enabled and provider_ready
+        # A Private entity is not being published, so it is not being
+        # submitted: see `UNPUBLISHED_SUBMISSION_STATUS`. Review is what
+        # decides whether people OTHER than the owner may reach a bundle,
+        # and nobody else can reach this one.
+        defer_review_until_published = access == "private"
+        schedule_async_llm = guardrails_enabled and provider_ready and not defer_review_until_published
         # `guardrails_on` retained for downstream audit-log compat —
         # historical column meaning is "did the pipeline gate this row".
         guardrails_on = hold_for_review
@@ -3151,7 +3159,11 @@ async def create_entity(
             type=type,
             name=final_name,
             version=version,
-            status="approved" if not guardrails_on else "pending_llm",
+            status=(
+                "approved"
+                if not guardrails_on
+                else (UNPUBLISHED_SUBMISSION_STATUS if defer_review_until_published else "pending_llm")
+            ),
             entity_id=entity_id,
             inline_checks=inline.to_response_dict(),
             file_size=bundle_meta.file_size,

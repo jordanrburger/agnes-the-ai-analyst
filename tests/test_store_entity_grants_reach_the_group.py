@@ -260,3 +260,100 @@ class TestPrivateIsNeverOrganizationPublished:
         )
         assert r.status_code == 201, r.text
         assert r.json()["publisher_kind"] == "organization"
+
+
+def _guardrails_on(monkeypatch):
+    """Turn the guardrail pipeline on for this test.
+
+    Patched on `app.api.store`, which imports both gates into its own
+    namespace — patching `app.instance_config` would leave the copies the
+    create path actually reads untouched, and every assertion here would
+    pass against a pipeline that never ran.
+    """
+    monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+    monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+
+
+class TestPrivateIsNotSubmittedForReview:
+    """A Private item enters review when it is PUBLISHED, not when it is made.
+
+    Guardrail review decides whether people OTHER than the owner may reach a
+    bundle. A Private entity is reachable by nobody else, so reviewing one at
+    creation spends an LLM call on a question no caller can ask — and because
+    nothing consumes the resulting `pending_llm` row, the 30-minute reaper
+    flips it to `review_error`, so the author ends up looking at a failed
+    review of something they never submitted.
+    """
+
+    def test_private_creation_schedules_no_review(self, client, monkeypatch):
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        _guardrails_on(monkeypatch)
+        calls: list = []
+        monkeypatch.setattr(
+            "app.api.store._schedule_llm_review",
+            lambda *a, **k: calls.append(a),
+        )
+        _, admin = _user(client, "root-def@x.com", admin=True)
+        eid = _private_entity(client, admin, name="never-submitted")
+
+        assert calls == [], "a Private creation put an LLM review on the queue"
+
+        from src.repositories import store_submissions_repo
+
+        subs = store_submissions_repo().list_for_entity(eid)
+        assert [s["status"] for s in subs] == [UNPUBLISHED_SUBMISSION_STATUS]
+
+    def test_public_creation_still_schedules_review(self, client, monkeypatch):
+        """The other half: publishing IS submitting, and still reviews."""
+        _guardrails_on(monkeypatch)
+        calls: list = []
+        monkeypatch.setattr(
+            "app.api.store._schedule_llm_review",
+            lambda *a, **k: calls.append(a),
+        )
+        _, admin = _user(client, "root-def2@x.com", admin=True)
+        r = client.post(
+            "/api/store/entities/from-markdown",
+            cookies=admin,
+            json={
+                "name": "published-now",
+                "description": _DESC,
+                "skill_md": _BODY,
+                "access": "everyone",
+            },
+        )
+        assert r.status_code == 201, r.text
+        assert len(calls) == 1, "publishing skipped the guardrail review"
+
+    def test_the_reaper_leaves_an_unpublished_row_alone(self, client, monkeypatch):
+        """Why a distinct status exists at all, rather than parking on pending_llm."""
+        from src.store_guardrails.reaper import reap_stuck_llm_reviews
+
+        _guardrails_on(monkeypatch)
+        _, admin = _user(client, "root-def3@x.com", admin=True)
+        eid = _private_entity(client, admin, name="left-alone")
+
+        reap_stuck_llm_reviews(grace_seconds=0)
+
+        from src.repositories import store_submissions_repo
+
+        statuses = [s["status"] for s in store_submissions_repo().list_for_entity(eid)]
+        assert "review_error" not in statuses, (
+            "the reaper turned a never-submitted Private row into a review error"
+        )
+
+    def test_admin_can_review_an_unpublished_row_before_publishing(self, client, monkeypatch):
+        """The admin's publish-time path: Retry accepts the parked status."""
+        _guardrails_on(monkeypatch)
+        _, admin = _user(client, "root-def4@x.com", admin=True)
+        monkeypatch.setattr("app.api.store._schedule_llm_review", lambda *a, **k: None)
+        eid = _private_entity(client, admin, name="admin-will-publish")
+
+        from src.repositories import store_submissions_repo
+
+        sub_id = store_submissions_repo().list_for_entity(eid)[0]["id"]
+        r = client.post(f"/api/admin/store/submissions/{sub_id}/retry", cookies=admin)
+        assert r.status_code not in (409,), (
+            f"admin cannot review a Private row before publishing it: {r.text}"
+        )
