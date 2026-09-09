@@ -3538,30 +3538,31 @@
       _reviewBannerHtml = null;
       var wrap = document.getElementById('sk-review-banner-wrap');
       if (wrap) wrap.remove();
-      /* Back to step 1, not to an empty form. Discarding used to re-render
-         the BUILDER over a blank draft, which looks the same as a builder
-         that failed to load and offers no answer to "so what now" — the
-         author has just said they do not want this thing, and the next
-         question is which thing they do want. `type = null` is that step.
-         The assistant's transcript goes with it: keeping it would open the
-         next draft mid-conversation about the discarded one. */
+      /* Out to the Library, not back to an empty form. Re-rendering the
+         BUILDER over a blank draft looks the same as a builder that failed
+         to load and answers none of "so what now" — the author has just
+         said they do not want this thing.
+   
+         The Library, specifically, because that is already this page's own
+         answer to "no type": the type picker was removed from here (see the
+         Boot block's `window.location.replace('/library')`), and the Library
+         carries the same three options, described, next to whatever drafts
+         remain. Setting `type = null` instead would land on the dead state
+         `render()` keeps only to catch a stale `?edit=`, which paints a
+         heading and a back link and nothing else.
+   
+         The transcript goes with the draft it belonged to, so a later draft
+         does not open mid-conversation about the discarded one — done before
+         leaving, since localStorage outlives the navigation.
+   
+         `replace`, not `assign`, for the reason Boot gives: a redirect you
+         can press Back into is a loop, and Back here would restore the very
+         form just abandoned. */
       convs[type] = [];
       openedFor[type] = false;
-      preview.reset();
-      type = null;
-      /* A deep link is read once, at init — so leaving `?type=` behind would
-         put a reload straight back into the form the author just abandoned.
-         Stripped the same way the spotlight param is, one-shot and
-         non-fatal if history is unavailable. */
-      try {
-        var dp = new URLSearchParams(window.location.search);
-        dp.delete('type');
-        dp.delete('edit');
-        var dqs = dp.toString();
-        history.replaceState(null, '', window.location.pathname + (dqs ? '?' + dqs : ''));
-      } catch (e) { /* history unavailable — non-fatal */ }
-      render();
+      persist();
       toast('Draft discarded.');
+      window.location.replace('/library');
     }
   });
 

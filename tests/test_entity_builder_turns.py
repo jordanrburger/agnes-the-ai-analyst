@@ -333,14 +333,17 @@ class TestNameAndDescriptionAreDerivedNotAsked:
             assert "description" in PATCHABLE[type_]
 
 
-def test_discarding_a_draft_returns_to_the_type_picker():
+def test_discarding_a_draft_leaves_for_the_library():
     """Discard used to re-render the builder over a blank draft.
 
-    An empty form looks the same as a builder that failed to load, and it
-    answers none of "so what now" — the author has just said they do not
-    want this thing, and the next question is which thing they do want.
-    `type = null` is the page's own name for that first step (see the
-    declaration comment: "null -> step 1 expanded, nothing below it yet").
+    An empty form looks the same as a builder that failed to load and answers
+    none of "so what now". The Library is the destination rather than a type
+    picker because this page HAS no picker any more — Boot answers a bare
+    `/skills` with `window.location.replace('/library')`, and `type = null`
+    is now only the dead state `render()` keeps to catch a stale `?edit=`,
+    which paints a heading and a back link and nothing else. Landing there
+    was the first attempt at this fix, and it produced exactly that empty
+    page on a live instance.
 
     Asserted against the template text the way `/library`'s own tier test
     does — the handler is delegated inline JS with no seam to call.
@@ -348,13 +351,15 @@ def test_discarding_a_draft_returns_to_the_type_picker():
     from pathlib import Path
 
     page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "skills.html").read_text()
-    handler = page.split("t.id === 'sk-discard'", 1)[1].split("toast('Draft discarded.')", 1)[0]
+    handler = page.split("t.id === 'sk-discard'", 1)[1].split("\n    }", 1)[0]
 
-    assert "type = null;" in handler, "discard left the author in the builder"
+    assert "window.location.replace('/library')" in handler, (
+        "discard left the author in the builder, or navigated somewhere it can press Back out of"
+    )
+    # The STATEMENT, not the prose: the comment above it names `type = null`
+    # to explain why the handler does not set it.
+    assert "type = null;" not in handler, "that state paints a heading and nothing else"
     # The transcript belongs to the discarded draft; carrying it would open
     # the next one mid-conversation about the thing just thrown away.
     assert "convs[type] = []" in handler
-    # `?type=` is read once, at init, so leaving it behind would put a reload
-    # straight back into the form the author just abandoned.
-    assert "dp.delete('type')" in handler
-    assert "replaceState" in handler
+    assert "persist()" in handler, "localStorage outlives the navigation, so write before leaving"
