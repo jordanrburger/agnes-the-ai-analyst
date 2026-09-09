@@ -72,3 +72,63 @@ class TestSnapshotLock:
             ["A", "A-done", "B", "B-done"],
             ["B", "B-done", "A", "A-done"],
         ), f"expected serialized acquisition; got {labels}"
+
+    def test_lock_works_without_fcntl_module(self, snap_dir, monkeypatch):
+        """The lock must not depend on POSIX ``fcntl`` (Windows has none).
+
+        ``sys.modules["fcntl"] = None`` makes any ``import fcntl`` raise
+        ImportError; reloading the module under that condition simulates a
+        Windows interpreter on every platform. After the reload the lock
+        must still be acquirable and release cleanly.
+        """
+        import importlib
+        import sys
+
+        import cli.snapshot_meta as snapshot_meta
+
+        monkeypatch.setitem(sys.modules, "fcntl", None)
+        importlib.reload(snapshot_meta)
+        try:
+            with snapshot_meta.snapshot_lock(snap_dir):
+                assert (snap_dir / ".lock").exists()
+        finally:
+            monkeypatch.undo()
+            importlib.reload(snapshot_meta)
+
+    def test_lock_is_exclusive_across_processes(self, snap_dir):
+        """A second *process* blocks until the first releases (OS-level lock).
+
+        The thread test above proves nothing on a lock that is only
+        thread-local; snapshot installs run in separate ``agnes`` processes.
+        """
+        import subprocess
+        import sys
+        import time
+
+        child = (
+            "import sys, time; from pathlib import Path; "
+            "from cli.snapshot_meta import snapshot_lock; "
+            "d = Path(sys.argv[1]); "
+            "lock = snapshot_lock(d); lock.__enter__(); "
+            "print(f'{time.time():.6f}'); "
+            "lock.__exit__(None, None, None)"
+        )
+        with snapshot_lock(snap_dir):
+            proc = subprocess.Popen(
+                [sys.executable, "-c", child, str(snap_dir)],
+                stdout=subprocess.PIPE,
+                text=True,
+                cwd=str(Path(__file__).resolve().parents[1]),
+            )
+            time.sleep(0.5)  # child must still be waiting on the lock here
+            assert proc.poll() is None, "child acquired the lock while parent held it"
+            released_at = time.time()
+        out, _ = proc.communicate(timeout=10)
+        assert proc.returncode == 0, out
+        # Wall-clock, not a duration threshold: the child's start-up cost varies
+        # far too much for "it waited N seconds" to be a stable assertion, but
+        # "it acquired only after the parent let go" is exact.
+        assert float(out.strip()) >= released_at, (
+            f"child acquired the lock before the parent released it: {out!r} "
+            f"< {released_at!r}"
+        )
