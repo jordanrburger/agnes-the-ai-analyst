@@ -34,9 +34,10 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.access import require_admin
+from app.auth.system_users import is_system_account
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
-from src.repositories import access_token_repo, agents_repo, resource_grants_repo
+from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,18 @@ async def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin))
             detail={
                 "code": "default_agent_undeletable",
                 "message": "the seeded default agent is the plain chat's identity and cannot be deleted",
+            },
+        )
+    # A platform component (the memory curator, the semantic drafter) runs as
+    # an agent owned by a synthetic system account. The owner route already
+    # treats those as machinery, and deleting one from the inventory would
+    # remove a piece of the platform in one click — refused, like the default.
+    if is_system_account(users_repo().get_by_id(row.get("owner_user_id") or "")):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "system_agent_undeletable",
+                "message": "this agent is part of the platform, not a person's",
             },
         )
     agents_repo().soft_delete(agent_id)

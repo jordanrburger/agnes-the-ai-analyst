@@ -69,7 +69,7 @@
   <span>
     <strong>{{ inventory.leaver_count }} agent{{ '' if inventory.leaver_count == 1 else 's' }} belong{{ 's' if inventory.leaver_count == 1 else '' }} to people who have left</strong>
     — deactivating an account does not touch its agents.
-    {% if inventory.leaver_tokens %}{{ inventory.leaver_tokens }} agent token{{ '' if inventory.leaver_tokens == 1 else 's' }} minted for them {{ 'is' if inventory.leaver_tokens == 1 else 'are' }} still live — refused while the account is deactivated, working again the day it is reactivated. Revoke them here to close that.{% else %}None of them holds a live token.{% endif %}
+    {% if inventory.leaver_tokens %}{{ inventory.leaver_tokens }} agent token{{ '' if inventory.leaver_tokens == 1 else 's' }} minted for them {{ 'is' if inventory.leaver_tokens == 1 else 'are' }} still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.{% else %}None of them holds a live token.{% endif %}
   </span>
   <span class="apg-strip__end"><a href="/admin/agents?owner=left" data-adm-ag-filter-leavers>Show only these →</a></span>
 </div>
@@ -180,7 +180,7 @@
             <small>{{ r.owner_id }}</small>
           {% else %}
             <a href="/admin/users/{{ r.owner_id | urlencode }}">{{ r.owner_name }}</a>
-            {% if r.owner_state == 'deactivated' %}<span class="adm-ag-pill adm-ag-pill--left" title="Deactivated account — its agents and their tokens are what this page exists to find">Left</span>{% elif r.owner_state == 'system' %}<span class="adm-ag-pill" title="A built-in service account, not a person — this agent is part of the platform">System</span>{% endif %}
+            {% if r.owner_state == 'deactivated' %}<span class="adm-ag-pill adm-ag-pill--left" title="Deactivated account — its agents, tokens and shares stay until an admin acts">Left</span>{% elif r.owner_state == 'system' %}<span class="adm-ag-pill" title="A built-in service account, not a person — this agent is part of the platform">System</span>{% endif %}
             {% if r.owner_email and r.owner_email != r.owner_name %}<small>{{ r.owner_email }}</small>{% endif %}
           {% endif %}
         </td>
@@ -189,13 +189,14 @@
             <span title="No knowledge or capability attached and every scope mode is open — the agent reaches exactly what the owner does">Everything the owner has</span>
           {% else %}
             <span title="The owner narrowed this agent — a scope mode is pinned or something is attached; the agent reaches that subset of the owner's access">Narrowed</span>
-            {% if r.reach.knowledge or r.reach.plugins %}<small class="adm-ag-muted"> · {{ r.reach.knowledge }} source{{ '' if r.reach.knowledge == 1 else 's' }}, {{ r.reach.plugins }} tool{{ '' if r.reach.plugins == 1 else 's' }}</small>{% else %}<small class="adm-ag-muted"> · nothing attached</small>{% endif %}
+            {% if r.reach.knowledge or r.reach.plugins %}<small class="adm-ag-muted"> · {{ r.reach.knowledge }} source{{ '' if r.reach.knowledge == 1 else 's' }}, {{ r.reach.plugins }} tool{{ '' if r.reach.plugins == 1 else 's' }}</small>{% else %}<small class="adm-ag-muted" title="A scope mode is pinned to a selection and nothing has been selected — on that axis the agent reaches nothing"> · pinned scope, nothing selected</small>{% endif %}
           {% endif %}
         </td>
         <td>
           {% if not r.shares_known %}<span class="adm-ag-muted" title="The grants table could not be read">Unknown</span>
           {% elif r.shares %}
             <a href="/admin/access" title="{{ r.shares | map(attribute='group') | join(', ') }}">{% if r.shares | length == 1 %}{{ r.shares[0].group }}{% else %}{{ r.shares | length }} groups{% endif %}</a>
+            {% if r.owner_state == 'deactivated' %}<small class="adm-ag-muted" title="A shared agent answers on its owner's access; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted"> · paused while the owner is deactivated</small>{% endif %}
           {% else %}<span class="adm-ag-muted">Owner only</span>{% endif %}
         </td>
         <td class="adm-ag-num" data-live-tokens="{{ r.live_tokens }}">
@@ -210,7 +211,9 @@
                     title="Revoke every live token minted for this agent; the agent stays">Revoke tokens</button>
             {% endif %}
             {% if r.is_default %}
-            <span class="adm-ag-muted" title="The seeded default agent is the plain chat's identity — deactivate the account instead">Cannot delete</span>
+            <span class="adm-ag-muted" title="The seeded default agent is the plain chat's identity; it lives and dies with the account">Default · stays with the account</span>
+            {% elif r.owner_state == 'system' %}
+            <span class="adm-ag-muted" title="A platform component running as an agent — not a person's to delete">Part of the platform</span>
             {% else %}
             <button type="button" class="btn btn-secondary btn-sm" data-adm-ag-delete="{{ r.id }}"
                     title="Soft-delete the agent, revoke its tokens, drop its sharing grants">Delete</button>
@@ -310,7 +313,9 @@
     }
     ask({
       title: 'Delete “' + name + '”?',
-      message: 'The agent is removed from its owner\'s list, its ' + live + ' live token' + (live === 1 ? '' : 's') + ' stop' + (live === 1 ? 's' : '') + ' working, and every group that could use it loses it. Its chats stay in the archive.',
+      message: 'The agent is removed from its owner\'s list' +
+        (live ? ', its ' + live + ' live token' + (live === 1 ? '' : 's') + ' stop' + (live === 1 ? 's' : '') + ' working' : '') +
+        ', and every group that could use it loses it. Its chats stay in the archive.',
       confirmText: 'Delete agent', cancelText: 'Keep it', danger: true
     }).then(function (ok) {
       if (!ok) return;

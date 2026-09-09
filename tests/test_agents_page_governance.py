@@ -40,7 +40,7 @@ def test_the_rollout_caveat_comes_before_the_toggles(markup):
 
 def test_a_non_base_surface_says_planned_never_on(markup):
     body = _fn(markup, "surfacesBody")
-    assert "var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Plan');" in body
+    assert "var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Mark planned');" in body
     assert "'+ Enable'" not in body
 
 

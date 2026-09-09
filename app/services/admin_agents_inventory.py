@@ -104,6 +104,7 @@ def build_inventory() -> Dict[str, Any]:
     taking the page down — the list of agents is the fact the admin came for.
     """
     from app.api.agents_admin import _serialize
+    from app.auth.system_users import is_system_account
     from src.repositories import agents_repo, resource_grants_repo, user_groups_repo, users_repo
 
     repo = agents_repo()
@@ -151,7 +152,7 @@ def build_inventory() -> Dict[str, Any]:
         # A synthetic system account (`app/auth/system_users.py`, e.g. the
         # memory curator) is not a person and cannot leave; the row says so
         # rather than listing a robot under a colleague's column.
-        owner_is_system = bool(owner and str(owner.get("email") or "").endswith("@system.local"))
+        owner_is_system = is_system_account(owner)
         shares = sorted(grants_by_agent.get(raw["id"], []), key=lambda g: str(g["group"]).lower())
         rows.append(
             {

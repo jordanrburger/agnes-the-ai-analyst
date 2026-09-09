@@ -90,9 +90,39 @@ def test_a_leavers_agents_are_flagged_and_counted(world):
 def test_the_seeded_default_is_marked_and_not_offered_for_deletion(world):
     body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     row = body.split(f'data-agent-id="{world["default_id"]}"', 1)[1].split("</tr>", 1)[0]
-    assert ">Default<" in row
-    assert "Cannot delete" in row
+    assert "stays with the account" in row
     assert f'data-adm-ag-delete="{world["default_id"]}"' not in body
+
+
+def test_a_platform_agent_is_named_and_cannot_be_deleted_even_by_an_admin(world):
+    """The memory curator runs as an agent owned by a synthetic system account.
+    It is part of the platform, not a person's leftover — the row says so and
+    the admin verb refuses, server-side, not only in the markup."""
+    from src.repositories import agents_repo, users_repo
+
+    users_repo().create(id="sys-curator", email="memory-curator@system.local", name="Memory Curator")
+    agents_repo().create(id="ag-curator", owner_user_id="sys-curator", name="Memory Curator", slug="memory-curator")
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    row = body.split('data-agent-id="ag-curator"', 1)[1].split("</tr>", 1)[0]
+    assert 'data-owner="System"' in row and ">System<" in row
+    assert "Part of the platform" in row and 'data-adm-ag-delete="ag-curator"' not in row
+    resp = world["client"].delete("/api/admin/agents/ag-curator", headers=_auth(world["admin_token"]))
+    assert resp.status_code == 400 and resp.json()["detail"]["code"] == "system_agent_undeletable"
+    assert agents_repo().get_by_id("ag-curator")["deleted_at"] is None
+
+
+def test_a_share_on_a_leavers_agent_is_shown_as_paused(world):
+    """The resolver refuses every session on an agent whose owner is
+    deactivated, so a group named beside such an agent cannot actually use it;
+    the cell must not read as a working share."""
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().create(world["everyone_id"], "agent", "bo-reviewer", assigned_by="bo")
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    row = body.split('data-agent-id="bo-reviewer"', 1)[1].split("</tr>", 1)[0]
+    assert "paused while the owner is deactivated" in row
+    ada = body.split('data-agent-id="ada-analyst"', 1)[1].split("</tr>", 1)[0]
+    assert "paused while" not in ada
 
 
 def test_the_row_says_who_can_use_it_and_how_far_it_reaches(world):

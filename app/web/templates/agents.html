@@ -1084,7 +1084,7 @@
         // The base surface is always on whatever the stored flag says (the
         // Chat button on every card is the proof), so its state reads true.
         var on = d.base || !!a.surfaces[d.id];
-        var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Plan');
+        var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Mark planned');
         return '<div class="ag-row">' +
           '<div class="ag-row-body">' +
             '<div class="ag-row-name">' + d.name + (d.base ? ' <span class="ag-kind ag-kind--data">base</span>' : '') + '</div>' +
