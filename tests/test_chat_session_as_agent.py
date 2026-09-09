@@ -687,6 +687,15 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert ".cloud-chat-capabilities.has-agent-intro > .rdb-ask-heading" in css
         assert ".cloud-chat-capabilities.has-agent-intro > .cld-lede" in css
         assert ".cloud-chat-capabilities.has-agent-intro > .cld-greet" in css
+        # The introduction's closing trust line and the zero state's one action
+        # go with the lede they belong to — otherwise "you're chatting with
+        # Delivery Health" is followed by the generic page's own claims.
+        assert ".cloud-chat-capabilities.has-agent-intro > .cld-trust" in css
+        assert ".cloud-chat-capabilities.has-agent-intro > .cld-act" in css
+        # …and so does the contextual tools offer, for the same reason the
+        # instance-level suggestions do: under an agent's name, a line about
+        # carrying the platform to your editor is a claim from somewhere else.
+        assert ".cloud-chat-main.has-agent-intro > #chat-empty-extras" in css
 
     def test_the_agent_follows_the_conversation_into_the_thread_header(self):
         """Who this runs as is a fact about the thread, so it sits with the

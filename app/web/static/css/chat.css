@@ -5119,6 +5119,12 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
    are computed from what this deployment holds, not from the agent, and under
    its name they read as its own. See chat.js _syncAgentIdentity. */
 html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-suggested { display: none; }
+/* The contextual tools offer goes with them, for the same reason: arriving
+   through an agent's own front door, the page is about that agent, and a line
+   about carrying the platform out to your editor is a claim from somewhere
+   else. It is not lost — the reader meets it on the ordinary landing, and the
+   rail's row is on every page. */
+html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-empty-extras { display: none; }
 .cld-agent-intro[hidden] { display: none; }
 /* The role line inside the intro is `.cld-agent-intro-role`, not `.cld-lede` —
    it shares the lede's rule in style-custom.css but not its class, so nothing
