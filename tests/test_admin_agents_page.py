@@ -1,0 +1,160 @@
+"""/admin/agents — the cross-owner agent inventory, and the two admin actions
+behind it (TCRD-282 / TCRD-283 item 5).
+
+Before this page an admin could GRANT an agent (`agent` is a `ResourceType`)
+but not list one they did not own, and a leaver's agents — with the agent PATs
+minted for them — were invisible. The page exists to make those visible and
+actionable; the tests below hold it to exactly that.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+
+def _auth(token: str, html: bool = False) -> dict:
+    h = {"Authorization": f"Bearer {token}"}
+    if html:
+        h["Accept"] = "text/html"
+    return h
+
+
+@pytest.fixture
+def world(seeded_app_fresh):
+    """Two owners, four agents: Ada (active) owns her seeded default plus a
+    shared, token-bearing analyst; Bo (deactivated — the leaver) owns one agent
+    with a live token; plus a scratch preview identity nobody should see."""
+    from src.repositories import access_token_repo, agents_repo, resource_grants_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="ada", email="ada@test.com", name="Ada")
+    users_repo().create(id="bo", email="bo@test.com", name="Bo")
+    users_repo().update("bo", active=False)
+
+    repo = agents_repo()
+    default = repo.get_or_create_default("ada")
+    repo.create(id="ada-analyst", owner_user_id="ada", name="Revenue analyst", slug="revenue-analyst", role="Answers revenue questions", status="ready")
+    repo.create(id="bo-reviewer", owner_user_id="bo", name="Ticket reviewer", slug="ticket-reviewer", status="ready")
+    repo.create(id="bo-scratch", owner_user_id="bo", name="Preview", slug="preview", status="scratch")
+
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    resource_grants_repo().create(everyone["id"], "agent", "ada-analyst", assigned_by="ada")
+
+    tokens = access_token_repo()
+    for i, agent_id in enumerate(["ada-analyst", "bo-reviewer", "bo-reviewer"]):
+        tokens.create(id=f"tok-{i}", user_id="ada" if agent_id == "ada-analyst" else "bo", name=f"t{i}", token_hash=f"h{i}", prefix=f"p{i}", agent_id=agent_id)
+    # A revoked token must not count.
+    tokens.create(id="tok-dead", user_id="bo", name="dead", token_hash="hd", prefix="pd", agent_id="bo-reviewer")
+    tokens.revoke("tok-dead")
+
+    return {**seeded_app_fresh, "default_id": default["id"], "everyone_id": everyone["id"]}
+
+
+# ─── the page ────────────────────────────────────────────────────────────────
+
+
+def test_a_non_admin_cannot_open_the_inventory(world):
+    resp = world["client"].get("/admin/agents", headers=_auth(world["analyst_token"], html=True))
+    assert resp.status_code != 200
+    assert "Ticket reviewer" not in resp.text
+
+
+def test_an_admin_sees_every_agent_whoever_owns_it(world):
+    resp = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True))
+    assert resp.status_code == 200, resp.text
+    body = resp.text
+    for name in ("Revenue analyst", "Ticket reviewer"):
+        assert name in body
+    # Owners are named and linked to their People page.
+    assert 'href="/admin/users/ada"' in body and 'href="/admin/users/bo"' in body
+    # The scratch preview identity is machinery, not an agent anyone made.
+    assert 'data-agent-id="bo-scratch"' not in body
+    # It is the People section, on its own tab.
+    assert 'page_hero_title' not in body  # the set-variable is consumed, never printed
+    assert ">People<" in body and 'href="/admin/agents"' in body
+
+
+def test_a_leavers_agents_are_flagged_and_counted(world):
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    # The strip says how many, and how many live tokens still authenticate.
+    assert "1 agent belongs to people who have left" in body
+    assert "2 agent tokens minted for them are still live" in body
+    row = body.split('data-agent-id="bo-reviewer"', 1)[1].split("</tr>", 1)[0]
+    assert 'data-owner="Left"' in row
+    assert ">Left<" in row
+    assert 'data-tokens="Has live tokens"' in body
+    assert "data-adm-ag-revoke=\"bo-reviewer\"" in body
+
+
+def test_the_seeded_default_is_marked_and_not_offered_for_deletion(world):
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    row = body.split(f'data-agent-id="{world["default_id"]}"', 1)[1].split("</tr>", 1)[0]
+    assert ">Default<" in row
+    assert "Cannot delete" in row
+    assert f'data-adm-ag-delete="{world["default_id"]}"' not in body
+
+
+def test_the_row_says_who_can_use_it_and_how_far_it_reaches(world):
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    shared = body.split('data-agent-id="ada-analyst"', 1)[1].split("</tr>", 1)[0]
+    assert ">Everyone<" in shared
+    assert 'data-shared="Shared with a group"' in body
+    solo = body.split('data-agent-id="bo-reviewer"', 1)[1].split("</tr>", 1)[0]
+    assert "Owner only" in solo
+    # Nothing attached and every mode open: the agent reaches what its owner does — never more.
+    assert "Everything the owner has" in solo
+
+
+def test_the_owners_people_page_links_each_agent_into_the_inventory(world):
+    resp = world["client"].get("/admin/users/ada", headers=_auth(world["admin_token"], html=True))
+    assert resp.status_code == 200
+    assert 'href="/admin/agents#agent-ada-analyst"' in resp.text
+
+
+# ─── the actions ─────────────────────────────────────────────────────────────
+
+
+def test_a_non_admin_cannot_use_the_admin_verbs(world):
+    c = world["client"]
+    assert c.delete("/api/admin/agents/bo-reviewer", headers=_auth(world["analyst_token"])).status_code == 403
+    assert c.post("/api/admin/agents/bo-reviewer/revoke-tokens", headers=_auth(world["analyst_token"])).status_code == 403
+
+
+def test_revoking_tokens_kills_live_ones_and_keeps_the_agent(world):
+    from src.repositories import access_token_repo, agents_repo, audit_repo
+
+    resp = world["client"].post("/api/admin/agents/bo-reviewer/revoke-tokens", headers=_auth(world["admin_token"]))
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"agent_id": "bo-reviewer", "revoked": 2}
+    assert access_token_repo().list_for_agent("bo-reviewer", include_revoked=False) == []
+    assert agents_repo().get_by_id("bo-reviewer")["deleted_at"] is None
+    rows, _ = audit_repo().query(action_in=["agent.admin_tokens_revoke"])
+    assert rows and rows[0]["resource"] == "agent:bo-reviewer"
+
+
+def test_deleting_removes_the_agent_its_tokens_and_its_grants(world):
+    from src.repositories import access_token_repo, agents_repo, audit_repo, resource_grants_repo
+
+    resp = world["client"].delete("/api/admin/agents/ada-analyst", headers=_auth(world["admin_token"]))
+    assert resp.status_code == 204, resp.text
+    assert agents_repo().get_by_id("ada-analyst")["deleted_at"] is not None
+    assert access_token_repo().list_for_agent("ada-analyst", include_revoked=False) == []
+    assert [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == "ada-analyst"] == []
+    rows, _ = audit_repo().query(action_in=["agent.admin_delete"])
+    assert rows and rows[0]["resource"] == "agent:ada-analyst"
+    # Gone from the inventory too.
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    assert 'data-agent-id="ada-analyst"' not in body
+
+
+def test_the_default_agent_cannot_be_deleted_even_by_an_admin(world):
+    resp = world["client"].delete(f"/api/admin/agents/{world['default_id']}", headers=_auth(world["admin_token"]))
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "default_agent_undeletable"
+
+
+def test_an_unknown_or_deleted_agent_is_a_404(world):
+    c, h = world["client"], _auth(world["admin_token"])
+    assert c.delete(f"/api/admin/agents/{uuid.uuid4()}", headers=h).status_code == 404
+    assert c.post(f"/api/admin/agents/{uuid.uuid4()}/revoke-tokens", headers=h).status_code == 404

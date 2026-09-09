@@ -336,6 +336,9 @@ POSTURE: dict[str, str] = {
     # -- app.api.agent_webhooks ------------------------------------------------
     "DELETE /api/v1/agents/{slug}/webhooks/{webhook_id}": "agent.webhook.delete",
     "POST /api/v1/agents/{slug}/webhooks": "agent.webhook.create",
+    # -- app.api.admin_agents --------------------------------------------------
+    "DELETE /api/admin/agents/{agent_id}": "agent.admin_delete",
+    "POST /api/admin/agents/{agent_id}/revoke-tokens": "agent.admin_tokens_revoke",
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
@@ -1356,6 +1359,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
+    # Lists other people's agents (owner, reach, grants, live tokens) — new
+    # admin reach, so a real read action rather than the HTML-shell exemption.
+    "GET /admin/agents": "admin.agents_browse",
     "GET /admin/agent-prompt": "exempt:ui_support",
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",

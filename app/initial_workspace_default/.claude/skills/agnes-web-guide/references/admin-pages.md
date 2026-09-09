@@ -15,6 +15,10 @@ ask their admin and name the page.
 - `/admin/users` — accounts: who has signed in, their groups, per-user
   detail pages.
 - `/admin/tokens` — API tokens (PATs) across the instance.
+- `/admin/agents` — every agent on the instance with its owner, how much of
+  the owner's access it reaches, which groups can use it and whether agent
+  tokens are still live for it. Flags agents whose owner has left; an admin
+  can revoke an agent's tokens or delete it from here.
 
 ### Data
 

@@ -826,6 +826,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.delete": AuditEvent("agent.delete", "mutation", "An agent profile was deleted."),
     "agent.create": AuditEvent("agent.create", "mutation", "An agent profile was created."),
     "agent.token_create": AuditEvent("agent.token_create", "mutation", "A PAT scoped to an agent profile was minted."),
+    "agent.admin_delete": AuditEvent(
+        "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
+    ),
+    "agent.admin_tokens_revoke": AuditEvent(
+        "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
+    ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
@@ -1105,6 +1111,9 @@ CATALOG: dict[str, AuditEvent] = {
     "adoption.user_kpis": AuditEvent("adoption.user_kpis", "read", "An admin viewed one user's adoption KPI summary."),
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
+    ),
+    "admin.agents_browse": AuditEvent(
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."

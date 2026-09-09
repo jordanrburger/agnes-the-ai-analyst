@@ -827,6 +827,21 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/agents/{agent_id}": (
+        "admin-console governance write behind /admin/agents: an admin deleting "
+        "ANOTHER person's agent (the owner's own delete is `agnes agent delete` "
+        "over /api/v1/agents). Offboarding a leaver is a decision a human takes "
+        "looking at who owned what; handing an agent a tool that deletes other "
+        "people's agents gives it a lever on access whose whole design is that "
+        "a human decides. Same class as the grant-scope reconcile below"
+    ),
+    "/api/admin/agents/{agent_id}/revoke-tokens": (
+        "admin-console governance write behind /admin/agents: revoking every "
+        "live agent PAT of another person's agent. Credential revocation for "
+        "offboarding is an admin-console action (its sibling DELETE "
+        "/auth/admin/tokens/{token_id} is likewise REST-only); an agent must not "
+        "hold the lever that kills other agents' credentials"
+    ),
     "/api/admin/grants/reconcile-everyone-scope": (
         "the operator action that finishes migration 0098's deferred "
         "scope='everyone' conversion. It HAS a CLI (`agnes admin grant "

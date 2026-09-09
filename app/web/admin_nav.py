@@ -167,6 +167,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # also left the instance with two lists of the same objects: this
             # table and the selector Access's editor already had.
             {"label": "Tokens", "href": "/admin/tokens", "match": ["/admin/tokens"]},
+            # An agent is something a PERSON owns and runs on that person's
+            # access, and the questions the tab answers — what did a leaver
+            # leave behind, what can still authenticate as them — are the
+            # offboarding questions Tokens answers one tab over. Access shows
+            # the same agents from the group's side; Content holds agent
+            # TEMPLATES, a different object (TCRD-282).
+            {"label": "Agents", "href": "/admin/agents", "match": ["/admin/agents"]},
         ],
     },
     {
