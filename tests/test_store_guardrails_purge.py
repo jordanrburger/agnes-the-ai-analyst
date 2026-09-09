@@ -738,3 +738,61 @@ class TestTheAuditRowNamesWhatWasSpared:
         params = self._row_params()
         for key in ("ttl_days", "purged", "skipped"):
             assert key in params, f"{key} went missing from the audit row"
+
+
+class TestWholeItemSweepCleansLikeTheAdminPath:
+    """The sweep's whole-item removal goes through the same record cleanup as
+    the admin hard delete (src/store_purge.py), and a group grant is a
+    dependency the sweep must respect (TCRD-276, surfaced in review)."""
+
+    def test_grant_only_item_is_spared(self, conn, tmp_path):
+        from src.db import SYSTEM_EVERYONE_GROUP
+        from src.repositories import resource_grants_repo, user_groups_repo
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        store_root = tmp_path / "store"
+        sub_id, eid = _seed_with_bundle(
+            conn, store_root, "spammer4", "granted-not-installed",
+            status="blocked_llm", days_old=45,
+        )
+        everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+        resource_grants_repo().create(everyone["id"], "store_entity", eid)
+
+        result = purge_blocked_bundles(ttl_days=30, store_dir_resolver=lambda: store_root)
+
+        assert result["items_spared"] == 1
+        assert StoreEntitiesRepository(conn).get(eid) is not None, "a granted item was removed"
+        assert (store_root / eid / "plugin").exists(), "the live bundle must survive"
+
+    def test_whole_item_purge_removes_votes_and_lint_findings(self, conn, tmp_path):
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_entity_votes import StoreEntityVotesRepository
+        from src.repositories.store_lint import StoreLintRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        store_root = tmp_path / "store"
+        sub_id, eid = _seed_with_bundle(
+            conn, store_root, "spammer5", "voted-on-spam",
+            status="blocked_llm", days_old=45,
+        )
+        StoreEntityVotesRepository(conn).vote(eid, "spammer5", 1)
+        lint = StoreLintRepository(conn)
+        lint.replace_findings(
+            eid, lint.start_run("test"),
+            [{"rule_id": "r1", "severity": "warn", "message": "m"}], "h",
+        )
+        assert StoreEntityVotesRepository(conn).get_aggregate(eid)["up"] == 1
+        assert lint.latest_findings(eid)
+
+        result = purge_blocked_bundles(ttl_days=30, store_dir_resolver=lambda: store_root)
+
+        assert result["purged"] == 1
+        assert StoreEntitiesRepository(conn).get(eid) is None
+        assert StoreEntityVotesRepository(conn).get_aggregate(eid)["up"] == 0, "votes orphaned"
+        assert StoreLintRepository(conn).latest_findings(eid) == [], "lint findings orphaned"
+        row = StoreSubmissionsRepository(conn).get(sub_id)
+        assert row["status"] == "blocked_llm", "the sweep keeps the candidate's verdict, it does not tombstone it"
+        assert row["bundle_purged_at"] is not None
+

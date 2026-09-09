@@ -12351,6 +12351,22 @@ async def admin_store_submission_detail_page(
                 f"{'person has' if entity_installer_count == 1 else 'people have'} it installed"
             )
             reasons.append((people, people))
+        # A group grant lets its members install the item with no install
+        # row existing yet — the fifth half of the predicate, and the one
+        # an install count cannot see.
+        try:
+            from src.repositories import resource_grants_repo
+
+            granted_groups = {
+                g.get("group_id")
+                for g in resource_grants_repo().list_all(resource_type="store_entity")
+                if g.get("resource_id") == sub["entity_id"]
+            }
+        except Exception:
+            granted_groups = set()
+        if granted_groups:
+            shared = f"it is shared with {len(granted_groups)} {'group' if len(granted_groups) == 1 else 'groups'}"
+            reasons.append((f"{shared}, whose members can install it", shared))
         if entity_visibility_status in LIVE_VISIBILITY_STATUSES:
             if entity_visibility_status == "approved":
                 reasons.append(("it is published, so anyone can install it", "it is published"))

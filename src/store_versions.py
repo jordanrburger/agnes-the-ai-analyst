@@ -74,10 +74,11 @@ def safe_to_remove_whole_item(
     subs_repo: Any,
     ents_repo: Any,
     installs_repo: Any,
+    grants_repo: Any = None,
 ) -> bool:
     """True when removing ``entity_id`` outright takes nothing from anyone.
 
-    Four conditions, all required. Any one of them alone is defeatable, and
+    Five conditions, all required. Any one of them alone is defeatable, and
     each was reached by getting a narrower version of this wrong:
 
     1. **One submission row.** More than one and this upload is an edit to
@@ -94,8 +95,12 @@ def safe_to_remove_whole_item(
        whole story: a ``hidden`` item reaches a group through a
        ``resource_grant``, so people can be depending on something that was
        never ``approved``.
+    5. **No group is granted it.** A ``store_entity`` grant lets every
+       member of that group install the item with no install row existing
+       yet, so "nobody has it installed" alone under-counts who depends on
+       it. ``grants_repo`` defaults to the factory-backed repository.
 
-    A rejected upload satisfies all four — it is never installable, so it
+    A rejected upload satisfies all five — it is never installable, so it
     carries no installs (see the 409 in ``POST /entities/{id}/install``) —
     which is why the one case this is meant to allow still works.
 
@@ -123,6 +128,18 @@ def safe_to_remove_whole_item(
     if (entity.get("visibility_status") or "") in LIVE_VISIBILITY_STATUSES:
         return False
     try:
-        return int(installs_repo.installer_count(entity_id) or 0) == 0
+        if int(installs_repo.installer_count(entity_id) or 0) > 0:
+            return False
     except Exception:
         return False  # can't prove nobody depends on it → don't destroy it
+    try:
+        if grants_repo is None:
+            from src.repositories import resource_grants_repo
+
+            grants_repo = resource_grants_repo()
+        for grant in grants_repo.list_all(resource_type="store_entity"):
+            if grant.get("resource_id") == entity_id:
+                return False
+    except Exception:
+        return False  # same posture: an unreadable grant table is not a "no"
+    return True

@@ -2,7 +2,7 @@
 - **A rejected upload can no longer take down an item people depend on.** One
   rule now governs both destructive paths — an upload may only remove the item
   when removing it takes nothing away from anybody: never published, nothing
-  installed, no versions beyond that submission. It is stated once in
+  installed, not shared with any group, no versions beyond that submission. It is stated once in
   `src/store_versions.py` and enforced in the two places that had each answered
   it their own way. Note the bound is *not* "is this the item's only version": a
   published skill that only ever had one version is still somebody's skill.
@@ -13,7 +13,7 @@
   triaging one rejected version could take a published skill away from everyone
   who had installed it. The route now refuses with 409 `item_has_dependents`
   and the page links out to the item's own page, where the hard-delete confirm
-  already lives, and says which of the three reasons applies. For an upload
+  already lives, and says which of the reasons applies. For an upload
   nobody depends on the label says what it does — **Delete this upload and its
   item** — and the confirm states the reach (that branch is only reachable when
   nobody has the item installed, so the label does not claim installs it cannot
@@ -63,7 +63,9 @@
   row naming the deleted entity — there is no foreign key from grants to
   store entities, so nothing else pruned it and a group's Access page would
   have kept showing a grant to a `store_entity` id that no longer resolved
-  to anything.
+  to anything. The nightly sweep's whole-item removal runs
+  the same cleanup (`src/store_purge.py`), so a purged upload no longer leaves
+  grants, votes or lint findings pointing at an id that is gone.
 - **The nightly sweep now reports what it spared.** `store-blocked-purge` runs
   unattended at 04:00, and sparing a live item is the whole point of the change
   above — but its audit row carried only `ttl_days` / `purged` / `skipped`, so
@@ -83,7 +85,9 @@
   ("it is published, so anyone can install it"); in a list the clauses stay
   short, because that trailing explanation's own comma turns a joined
   sentence into a run-on. A condition is claimed only when it is actually
-  known, so the version clause is not asserted off an install count.
+  known, so the version clause is not asserted off an install count. A
+  group grant counts too ("it is shared with 2 groups"), because a grant
+  lets people install the item before any install row exists.
 - **The review queue can be triaged without opening every row.** Three gaps,
   all on `/admin/store/submissions`. An **Item** column now says what the item
   itself is doing — a row the author deliberately made Private sat in the

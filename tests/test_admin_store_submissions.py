@@ -3746,3 +3746,38 @@ class TestTheQueueSaysWhatARowIs:
         # the code comment explaining this decision names `tr:has(...)` too.
         assert "querySelectorAll('tr:has" not in html
         assert 'querySelectorAll("tr:has' not in html
+
+
+class TestGrantsCountAsDependents:
+    """A ``store_entity`` grant lets every member of a group install the item
+    with no install row existing yet, so an install count of zero does not
+    prove nobody depends on it. Fifth condition of the bound (TCRD-276,
+    surfaced in review)."""
+
+    def test_delete_refused_when_a_group_is_granted_the_item(self, web_client):
+        from src.db import SYSTEM_EVERYONE_GROUP
+        from src.repositories import resource_grants_repo, user_groups_repo
+        from src.repositories.store_entities import StoreEntitiesRepository
+
+        _create_user(web_client, "author@x.com")
+        conn = get_system_db()
+        (sid,) = TestAdminDelete._seed(conn, eid="ent-granted")
+        conn.close()
+        everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+        resource_grants_repo().create(everyone["id"], "store_entity", "ent-granted")
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.delete("/api/admin/store/submissions/" + sid, cookies=admin_cookies)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "item_has_dependents"
+        assert "shared with a group" in r.json()["detail"]["hint"]
+
+        conn = get_system_db()
+        assert StoreEntitiesRepository(conn).get("ent-granted") is not None, "item removed"
+        conn.close()
+
+        # The page names the reason, in the same register as the other three.
+        html = web_client.get("/admin/store/submissions/" + sid, cookies=admin_cookies).text
+        assert "it is shared with 1 group, whose members can install it" in html
+        assert "Delete this upload and its item" not in html
+

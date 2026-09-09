@@ -43,6 +43,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.store_purge import purge_entity_records
 from src.store_versions import (
     safe_to_remove_whole_item,
     version_no_for_submission,
@@ -177,7 +178,19 @@ def purge_blocked_bundles(
                 bytes_reclaimed = _rmtree(store_root / entity_id, sub_id)
                 if bytes_reclaimed:
                     try:
-                        ents_repo.delete(entity_id)
+                        # The same record cleanup as the admin hard delete
+                        # (grants, votes, lint findings, installs, entity
+                        # row). Dropping only the entity row here left every
+                        # one of those pointing at an id that no longer
+                        # existed. The candidate keeps its rejected status;
+                        # the sweep stamps it below.
+                        purge_entity_records(
+                            entity_id,
+                            tombstone_submissions=False,
+                            subs_repo=subs_repo,
+                            ents_repo=ents_repo,
+                            installs_repo=installs_repo,
+                        )
                     except Exception as e:
                         # The directory is already gone, but the entity row
                         # is not — reporting bytes_reclaimed=True here would

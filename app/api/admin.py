@@ -11746,7 +11746,7 @@ async def admin_delete_store_submission(
                 detail={
                     "code": "item_has_dependents",
                     "hint": "Somebody depends on this item — it is published, "
-                    "installed, or has versions beyond this submission — so "
+                    "installed, shared with a group, or has versions beyond this submission — so "
                     "removing it is an item-level decision, not a queue action. "
                     f"Do it from the item's own page (/marketplace/flea/{entity_id}), "
                     "where the confirm covers every version and install.",

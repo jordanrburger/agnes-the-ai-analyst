@@ -50,7 +50,6 @@ from fastapi import (
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
-    resource_grants_repo,
     store_entities_repo,
     store_entity_votes_repo,
     store_lint_repo,
@@ -59,6 +58,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
+from src.store_purge import purge_entity_records
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
@@ -4334,25 +4334,14 @@ def _purge_entity(entity_id: str) -> dict[str, int]:
     Returns what it removed, so the caller can put real numbers in its
     audit params.
     """
-    installs = user_store_installs_repo()
-    installs_removed = installs.installer_count(entity_id)
-    submissions_tombstoned = store_submissions_repo().mark_deleted_for_entity(entity_id)
-    installs.delete_all_for_entity(entity_id)
-    votes_removed = store_entity_votes_repo().delete_all_for_entity(entity_id)
-    store_lint_repo().delete_for_entity(entity_id)
-    # A group grant naming this entity's id would otherwise dangle forever —
-    # `resource_grants` has no FK to `store_entities`, so nothing else prunes it.
-    resource_grants_repo().delete_by_resource("store_entity", entity_id)
-    store_entities_repo().delete(entity_id)
+    # The record cleanup is shared with the nightly sweep's whole-item path
+    # (src/store_purge.py), so the two cannot drift apart again.
+    removed = purge_entity_records(entity_id)
     shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
     # v46: attribution lookup is live — the next UsageProcessor tick
     # rebuilds its in-memory cache without the deleted entity.
     _invalidate_etag()
-    return {
-        "installs_removed": int(installs_removed or 0),
-        "submissions_tombstoned": int(submissions_tombstoned or 0),
-        "votes_removed": int(votes_removed or 0),
-    }
+    return removed
 
 
 @router.delete("/entities/{entity_id}", status_code=204)
