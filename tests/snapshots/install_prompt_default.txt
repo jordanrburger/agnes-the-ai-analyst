@@ -44,6 +44,9 @@ verification.
 
 2) Set up the BRAND workspace in the current directory:
 
+   If someone else runs this, copy the exact command (with the agreed folder) into
+   the reply in full — not a reference to "step 2".
+
    agnes onboard --server-url "{server_url}" --workspace .
 
    The CLI checks the directory first: it declines home and system directories,

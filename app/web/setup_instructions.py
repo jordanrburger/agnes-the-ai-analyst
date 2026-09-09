@@ -499,7 +499,7 @@ def _onboard_lines(server_url_placeholder: str = "{server_url}") -> list[str]:
     prompt neither enumerates the stages as instructions nor triages their
     errors.
 
-    Two things still need the agent, and they are all this step says:
+    Three things still need the agent, and they are all this step says:
 
       * The directory decision is the user's. The CLI declines home and
         system directories and asks before adopting a directory that
@@ -511,9 +511,23 @@ def _onboard_lines(server_url_placeholder: str = "{server_url}") -> list[str]:
       * `{workspace_dir}` is named only as the folder the install guide
         suggested, so the agent can echo the same suggestion the user
         already saw.
+      * Same relay note as step 1 (`_install_cli_lines`): a real session hit
+        this — declined to run step 1 itself (reasonably: downloading and
+        executing a wheel), relayed those commands, but then reached this
+        step, tried a handful of read-only CLI probes to answer an
+        unrelated question instead of running THIS command, had every one
+        of those probes blocked by its own tool-permission classifier, and
+        left the person with no command to run themselves at all. Step 1
+        already prints its commands regardless of who runs them; step 2
+        did not, because it names the placeholder folder `.` rather than
+        the substituted decision — nothing here forced the agent to surface
+        the finished command line.
     """
     return [
         "2) Set up the {instance_brand} workspace in the current directory:",
+        "",
+        "   If someone else runs this, copy the exact command (with the agreed folder) into",
+        '   the reply in full — not a reference to "step 2".',
         "",
         f'   agnes onboard --server-url "{server_url_placeholder}" --workspace .',
         "",

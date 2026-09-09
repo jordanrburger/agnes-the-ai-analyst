@@ -202,3 +202,8 @@ def test_the_seed_template_carries_the_same_hardenings_as_the_renderer():
             f"{source}: must state the agnes onboard browser-sign-in fallback"
         )
         assert "{server_url}/home" not in text, f"{source}: /home no longer hosts a sign-in step"
+        # Both numbered steps must say to surface the finished command line
+        # when the agent isn't the one running it (#2380 for step 1; a live
+        # session missing it for step 2 is what prompted adding it there too).
+        assert 'not a reference to "step 1"' in text, f"{source}: step 1 must relay its exact commands"
+        assert 'not a reference to "step 2"' in text, f"{source}: step 2 must relay its exact command"
