@@ -50,6 +50,7 @@ from fastapi import (
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
+    resource_grants_repo,
     store_entities_repo,
     store_entity_votes_repo,
     store_lint_repo,
@@ -4339,6 +4340,9 @@ def _purge_entity(entity_id: str) -> dict[str, int]:
     installs.delete_all_for_entity(entity_id)
     votes_removed = store_entity_votes_repo().delete_all_for_entity(entity_id)
     store_lint_repo().delete_for_entity(entity_id)
+    # A group grant naming this entity's id would otherwise dangle forever —
+    # `resource_grants` has no FK to `store_entities`, so nothing else prunes it.
+    resource_grants_repo().delete_by_resource("store_entity", entity_id)
     store_entities_repo().delete(entity_id)
     shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
     # v46: attribution lookup is live — the next UsageProcessor tick

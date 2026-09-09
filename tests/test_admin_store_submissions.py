@@ -839,9 +839,15 @@ class TestAdminDelete:
         """The item-level delete is where a removal with dependents happens.
 
         Same _purge_entity path, so this is what proves the cleanup is
-        complete — installs included, and no sibling row left pointing at an
-        entity that no longer exists.
+        complete — installs included, no sibling row left pointing at an
+        entity that no longer exists, and no dangling ``resource_grants``
+        row still targeting the deleted entity (it grants a group access to
+        a `store_entity` id that no longer resolves to anything, and would
+        otherwise sit there forever — see ``resource_grants_repo().
+        delete_by_resource``).
         """
+        from src.db import SYSTEM_EVERYONE_GROUP
+        from src.repositories import resource_grants_repo, user_groups_repo
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_entity_votes import StoreEntityVotesRepository
         from src.repositories.store_lint import StoreLintRepository
@@ -860,11 +866,17 @@ class TestAdminDelete:
             "ent-sib", lint.start_run("test"),
             [{"rule_id": "r1", "severity": "warn", "message": "m"}], "h",
         )
+        everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+        resource_grants_repo().create(everyone["id"], "store_entity", "ent-sib")
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
         r = web_client.delete("/api/store/entities/ent-sib?hard=true", cookies=admin_cookies)
         assert r.status_code == 204, r.text
+
+        assert resource_grants_repo().list_all(resource_type="store_entity") == [], (
+            "hard delete left a resource_grants row targeting a deleted entity"
+        )
 
         conn = get_system_db()
         subs = StoreSubmissionsRepository(conn)
