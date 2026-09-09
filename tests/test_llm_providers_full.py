@@ -10,6 +10,7 @@ import pytest
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
+    LLMQuotaExhaustedError,
     LLMFormatError,
     LLMRateLimitError,
     LLMRefusalError,
@@ -215,6 +216,74 @@ class TestAnthropicExtractor:
 
         ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
         with pytest.raises(LLMFormatError, match="no text block"):
+            ext.extract_json("prompt", 1000, _SCHEMA, "test_schema")
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_workspace_spend_cap_is_typed_as_quota_not_unsupported(self, mock_cls):
+        """A spend cap is not a malformed request, and the reset date survives.
+
+        The provider signals an exhausted workspace budget as a plain 400
+        `invalid_request_error`, which the provider path classified as
+        `LLMUnsupportedError` — "request rejected by the provider". An
+        operator reading that goes looking for the part of the request the
+        provider disliked, when nothing is wrong with the request and the
+        only actionable facts are that the budget is gone and when it returns.
+        """
+        mock_client = MagicMock()
+        mock_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.BadRequestError(
+            message=(
+                "Error code: 400 - {'type': 'error', 'error': {'type': "
+                "'invalid_request_error', 'message': 'You have reached your specified "
+                "workspace API usage limits. You will regain access on 2026-10-01 at "
+                "00:00 UTC.'}}"
+            ),
+            response=MagicMock(status_code=400),
+            body={"error": {"type": "invalid_request_error"}},
+        )
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMQuotaExhaustedError) as e:
+            ext.extract_json("prompt", 1000, _SCHEMA, "test_schema")
+
+        assert "2026-10-01" in str(e.value), "the reset date is the one actionable fact; keep it"
+        assert not isinstance(e.value, LLMUnsupportedError), "quota is not an unsupported request"
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_a_quota_refusal_is_not_retried(self, mock_cls):
+        """Permanent until the reset date — retrying only burns the budget's clock."""
+        from connectors.llm.anthropic_provider import MAX_RETRIES
+
+        mock_client = MagicMock()
+        mock_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.BadRequestError(
+            message="You have reached your specified workspace API usage limits.",
+            response=MagicMock(status_code=400),
+            body={},
+        )
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMQuotaExhaustedError):
+            ext.extract_json("prompt", 1000, _SCHEMA, "test_schema")
+
+        assert mock_client.messages.create.call_count == 1, (
+            f"retried a spend cap {mock_client.messages.create.call_count} times"
+        )
+        assert MAX_RETRIES > 1, "otherwise the assertion above proves nothing"
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_an_ordinary_bad_request_is_still_unsupported(self, mock_cls):
+        """The other side of the split: a real malformed request keeps its type."""
+        mock_client = MagicMock()
+        mock_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.BadRequestError(
+            message="output_config.format.schema: unknown field 'nope'",
+            response=MagicMock(status_code=400),
+            body={},
+        )
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMUnsupportedError):
             ext.extract_json("prompt", 1000, _SCHEMA, "test_schema")
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")

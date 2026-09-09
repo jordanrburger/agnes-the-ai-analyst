@@ -13,6 +13,7 @@ from .exceptions import (
     LLMAuthError,
     LLMFormatError,
     LLMModelNotFoundError,
+    LLMQuotaExhaustedError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
@@ -63,6 +64,27 @@ def _strict_json_schema(schema):
     if isinstance(schema, list):
         return [_strict_json_schema(item) for item in schema]
     return schema
+
+
+#: Phrases Anthropic uses for an exhausted account/workspace budget, matched
+#: case-insensitively against a 400's message. There is no machine-readable
+#: marker to key on — the error type is the same `invalid_request_error` a
+#: malformed request gets — so this is deliberately narrow: it must not
+#: swallow an ordinary bad request, and an unmatched quota wording stays
+#: `LLMUnsupportedError`, which is what it was before this split existed.
+_QUOTA_PHRASES = (
+    "usage limit",
+    "usage limits",
+    "credit balance is too low",
+    "exceeded your current quota",
+    "billing",
+)
+
+
+def _is_quota_exhausted(exc: Exception) -> bool:
+    """True when a 400 is the provider saying the budget is spent."""
+    text = str(exc).lower()
+    return any(p in text for p in _QUOTA_PHRASES)
 
 
 class AnthropicExtractor:
@@ -141,6 +163,10 @@ class AnthropicExtractor:
                     system=system,
                 )
             except LLMAuthError:
+                raise
+            except LLMQuotaExhaustedError:
+                # Permanent until a billing boundary — a backoff loop would
+                # only spend attempts against a wall.
                 raise
             except LLMRefusalError:
                 raise
@@ -238,9 +264,17 @@ class AnthropicExtractor:
                 f"model {self._model!r} not available for this provider/deployment: {e}"
             ) from e
         except anthropic.BadRequestError as e:
-            # 400: this deployment rejected the request as built. Carries the
-            # provider's own words, which are the only thing that says WHICH
-            # part it disliked.
+            # 400 covers two unrelated situations. An exhausted workspace
+            # budget arrives as a plain `invalid_request_error` with no
+            # distinguishing type, so the message is the only thing that
+            # separates "you are out of money until the 1st" from "your
+            # request is malformed" — and calling the first one
+            # "unsupported" sends an operator hunting a request defect that
+            # does not exist.
+            if _is_quota_exhausted(e):
+                raise LLMQuotaExhaustedError(f"provider budget exhausted: {e}") from e
+            # Carries the provider's own words, which are the only thing
+            # that says WHICH part it disliked.
             raise LLMUnsupportedError(f"request rejected by the provider: {e}") from e
 
         # Check for truncation - raise and let outer retry loop handle it
