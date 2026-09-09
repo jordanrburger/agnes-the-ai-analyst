@@ -6601,7 +6601,11 @@ details.section-card > summary {
    on the page, one step below the greeting — because a reader who does not want
    it should be able to not see it. */
 .cld-offer {
-    display: inline-flex; align-items: center; gap: 8px;
+    /* WRAPS rather than truncating. It ellipsised at 375px, which hid a third
+       of the sentence and cut it mid-clause after "Claude Code," — an
+       orienting line is worth two lines of a phone's width, and a truncated
+       one orients nobody. */
+    display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px;
     max-width: 100%;
     /* No horizontal padding at rest, so the glyph starts on the column's edge
        with the selector's glyph above it and the heading's first letter above
@@ -6617,10 +6621,6 @@ details.section-card > summary {
     transition: color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
 .cld-offer svg { flex-shrink: 0; }
-/* WRAPS rather than truncating. It ellipsised at 375px, which hid a third of
-   the sentence and cut it mid-clause after "Claude Code," — an orienting line
-   is worth two lines of a phone's width, and a truncated one orients nobody. */
-.cld-offer { flex-wrap: wrap; }
 .cld-offer > span:not(.cld-offer-go) { min-width: 0; }
 .cld-offer-go { display: inline-flex; opacity: .7; }
 /* Hover is ink and an underline, with no box at all. A resting box would have
