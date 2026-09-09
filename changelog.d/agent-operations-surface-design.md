@@ -5,6 +5,6 @@
   triggered it) and derives the rest from it: pinned agents in the rail with
   an attention badge, an `/agents/<slug>` operations page with a run history,
   persisting the owner question a `Surface.API` run currently auto-dismisses,
-  HMAC-signed inbound triggers, admin-granted capability scopes in place of
-  agent admin rights, and the async MCP/CLI run tools. Docs only — no code
-  change.
+  HMAC-signed inbound triggers, a three-tier authority ladder
+  (propose / own / admin-granted capability) in place of agent admin rights,
+  and the async MCP/CLI run tools. Docs only — no code change.

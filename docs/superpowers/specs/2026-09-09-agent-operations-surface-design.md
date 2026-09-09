@@ -472,6 +472,46 @@ the token.
 
 Instead, extend the mechanism that already exists for exactly this problem.
 
+### 7.0 First: most of this needs no new authority at all
+
+Reviewing the two motivating jobs route by route showed that the capability
+grant is the **last** resort, not the first. Three tiers, in the order they
+should be reached for — and the ladder is deliberately the same shape as
+`agent_memories`' existing `memory_write_mode` (`off` / `propose` / `auto`),
+because that ladder already solved this problem once for memories.
+
+**Tier 1 — propose into an existing queue. No new authority whatsoever.**
+
+`POST /api/authoring-suggestions` is gated `get_current_user`, not
+`require_admin` (`app/api/authoring_suggestions.py:286`), and a *machine*
+writing into it is already the established pattern: the memory miner writes
+`domain="corporate-memory"` rows with `created_by="memory-miner"`
+(`app/api/memory_mining.py:102`). An agent can write proposals into the same
+queue today, under its own ordinary identity, and a human resolves them via
+the admin half (`approve_suggestion` / `reject_suggestion`).
+
+**Tier 2 — own the artifact. No new authority whatsoever.**
+
+Store writes are mostly *not* admin-gated. `PUT /entities/{id}/from-markdown`
+authorizes on `entity["owner_user_id"] == user["id"] OR is_user_admin(...)`
+(`app/api/store.py:2526`), and a new revision lands at
+`visibility_status='pending'` with `set_visibility_if_pending` guarding the
+transition. So an agent whose owner owns the skills it maintains performs
+ordinary owner writes, into a review state, with no admin anywhere. Same for
+reading its owner's own session transcripts: `profile_session_download` is
+`get_current_user`.
+
+**Tier 3 — a capability, only for a genuinely admin-only decision route.**
+
+What survives the first two tiers is small: the routes that *decide* rather
+than propose. In the two motivating jobs that is essentially one cluster —
+corporate-memory approve/reject — plus fleet-wide (not own) session reads.
+
+The rule that follows: **a capability is justified only when the job's
+decision route is `require_admin` today and no propose-path substitutes for
+it.** Anything reachable by Tier 1 or Tier 2 must not get a capability, and
+§7.1's vocabulary is scoped accordingly.
+
 ### 7.1 Capability scope rows
 
 Add an `item_type` to `agent_scope`: **`capability`**, whose `item_id` comes
@@ -479,13 +519,21 @@ from a closed vocabulary in a new `src/agent_capabilities.py`. Each
 capability maps to a specific, enumerated set of endpoints and tools — never
 "admin":
 
-| Capability | Authorizes |
-|---|---|
-| `memory.review` | read the corporate-memory review queue; approve/reject items |
-| `skills.audit` | read session transcripts for skill-quality review |
-| `semantic.health` | read the semantic-layer health report; mute findings |
-| `store.moderate` | the store moderation queue |
-| `tables.register` | register tables |
+| Capability | Authorizes | Why not Tier 1/2 |
+|---|---|---|
+| `memory.review` | `GET /api/memory/admin/pending`, `POST /api/memory/admin/approve`, `/reject`, `/edit`, `/batch` | all `require_admin` (`app/api/memory.py:795-1064`); deciding is the point — proposing is Tier 1 |
+| `sessions.audit` | fleet-wide session reads (`app/api/admin_sessions.py`, `admin_user_sessions.py`) | own-session read is Tier 2; *other people's* is admin-only by design |
+| `suggestions.resolve` | `POST /api/authoring-suggestions/{id}/approve`, `/reject` | the resolving half of the Tier 1 queue |
+
+Deliberately **not** capabilities, having been checked and found reachable
+without one: editing a skill (Tier 2), reading a skill's markdown
+(`GET /entities/{id}/markdown`, non-admin), requesting verification
+(`request_entity_verification`, non-admin), and writing memory proposals
+(Tier 1). `semantic.health`, `store.moderate` and `tables.register` were in
+an earlier draft of this table on the assumption that they would be needed;
+they are not needed by either motivating job and are dropped rather than
+carried speculatively — a capability vocabulary is a security surface and it
+should grow only on a demonstrated route.
 
 ### 7.2 The rules that make it safe
 
@@ -517,18 +565,48 @@ that function is already the per-listing tool-hiding hook, and it already
 documents the right posture (hidden, never unregistered; a call to a hidden
 tool still runs its own gate, so the two cannot disagree).
 
-### 7.4 What this buys
+### 7.4 The two motivating jobs, worked through concretely
 
-The user's two use cases become **configuration**, not code:
+**A — corporate-memory evaluation.**
 
-- **Corporate-memory evaluation** — an agent with `memory.review`, a nightly
-  schedule, and the evaluation rubric in its prompt. Note the scope: this
-  replaces the *governance/approve* half (`services/corporate_memory/governance.py`'s
-  threshold decision). It should **not** replace the extraction half in
-  `services/session_processors/verification.py` — that is a tight
-  structured-output loop with a wall-clock budget and a documented
-  2026-07-15 incident behind it; an agent turn is the wrong shape.
-- **Nightly skill check** — an agent with `skills.audit` and `daily 02:00`.
+| Step | Authority needed |
+|---|---|
+| read pending items to judge | Tier 1 read: `GET /api/memory` is `get_current_user` |
+| judge each one against a rubric | none — this is the model's turn |
+| **write the verdict** | either Tier 1 (`POST /api/authoring-suggestions`, a human resolves) **or** Tier 3 `memory.review` (decides directly) |
+
+So this job runs in two flavours, and the choice is the operator's:
+*propose* needs **nothing new** and keeps a human in the loop; *decide*
+needs one capability. Start on propose, promote to `memory.review` once its
+verdicts have been watched for a while — the same progression
+`memory_write_mode` already offers for agent memories.
+
+Scope caveat, unchanged: this replaces the *governance/approve* half
+(`services/corporate_memory/governance.py`'s threshold decision), **not** the
+extraction half in `services/session_processors/verification.py` — that is a
+tight structured-output loop with a wall-clock budget and a documented
+2026-07-15 incident behind it, and an agent turn is the wrong shape for it.
+
+**B — nightly skill check *and fix*.**
+
+The "fix" half is the part that sounds like it needs admin and does not:
+
+| Step | Authority needed |
+|---|---|
+| read the skills to review | none — `GET /api/store/entities/{id}/markdown` is non-admin |
+| read sessions to see how skills actually behaved | **Tier 2** for its owner's own (`profile_session_download`); Tier 3 `sessions.audit` only for a fleet-wide sweep |
+| judge the skill | none |
+| **fix a skill the owner owns** | **Tier 2** — `PUT /api/store/entities/{id}/from-markdown`, ordinary owner write, lands at `visibility_status='pending'` |
+| fix a skill someone else owns | Tier 1 — propose; the owner accepts |
+| publish/verify the fixed skill | admin, and **stays** admin — `set_entity_verification` is a trust signal and an agent must not mint it |
+
+A single-owner skill-maintenance agent therefore needs **no capability at
+all**. Only a fleet-wide auditor does, and only for the session reads.
+
+That last row is the design's real load-bearing line: the agent may author
+the fix, and a human still decides that the fix is trustworthy. Which is the
+same division `visibility_status='pending'` already enforces for every human
+author.
 
 ### 7.5 What I want before this ships
 
