@@ -34,7 +34,14 @@ def world(seeded_app_fresh):
 
     repo = agents_repo()
     default = repo.get_or_create_default("ada")
-    repo.create(id="ada-analyst", owner_user_id="ada", name="Revenue analyst", slug="revenue-analyst", role="Answers revenue questions", status="ready")
+    repo.create(
+        id="ada-analyst",
+        owner_user_id="ada",
+        name="Revenue analyst",
+        slug="revenue-analyst",
+        role="Answers revenue questions",
+        status="ready",
+    )
     repo.create(id="bo-reviewer", owner_user_id="bo", name="Ticket reviewer", slug="ticket-reviewer", status="ready")
     repo.create(id="bo-scratch", owner_user_id="bo", name="Preview", slug="preview", status="scratch")
 
@@ -43,7 +50,14 @@ def world(seeded_app_fresh):
 
     tokens = access_token_repo()
     for i, agent_id in enumerate(["ada-analyst", "bo-reviewer", "bo-reviewer"]):
-        tokens.create(id=f"tok-{i}", user_id="ada" if agent_id == "ada-analyst" else "bo", name=f"t{i}", token_hash=f"h{i}", prefix=f"p{i}", agent_id=agent_id)
+        tokens.create(
+            id=f"tok-{i}",
+            user_id="ada" if agent_id == "ada-analyst" else "bo",
+            name=f"t{i}",
+            token_hash=f"h{i}",
+            prefix=f"p{i}",
+            agent_id=agent_id,
+        )
     # A revoked token must not count.
     tokens.create(id="tok-dead", user_id="bo", name="dead", token_hash="hd", prefix="pd", agent_id="bo-reviewer")
     tokens.revoke("tok-dead")
@@ -71,7 +85,7 @@ def test_an_admin_sees_every_agent_whoever_owns_it(world):
     # The scratch preview identity is machinery, not an agent anyone made.
     assert 'data-agent-id="bo-scratch"' not in body
     # It is a Content page (things people made), with its own sidebar row.
-    assert 'page_hero_title' not in body  # the set-variable is consumed, never printed
+    assert "page_hero_title" not in body  # the set-variable is consumed, never printed
     assert "<h1" in body and ">Agents<" in body and 'href="/admin/agents"' in body
 
 
@@ -84,7 +98,7 @@ def test_a_leavers_agents_are_flagged_and_counted(world):
     assert 'data-owner="Left"' in row
     assert ">Left<" in row
     assert 'data-tokens="Has live tokens"' in body
-    assert "data-adm-ag-revoke=\"bo-reviewer\"" in body
+    assert 'data-adm-ag-revoke="bo-reviewer"' in body
 
 
 def test_the_seeded_default_is_marked_and_not_offered_for_deletion(world):
@@ -162,7 +176,9 @@ def test_the_owners_people_page_links_each_agent_into_the_inventory(world):
 def test_a_non_admin_cannot_use_the_admin_verbs(world):
     c = world["client"]
     assert c.delete("/api/admin/agents/bo-reviewer", headers=_auth(world["analyst_token"])).status_code == 403
-    assert c.post("/api/admin/agents/bo-reviewer/revoke-tokens", headers=_auth(world["analyst_token"])).status_code == 403
+    assert (
+        c.post("/api/admin/agents/bo-reviewer/revoke-tokens", headers=_auth(world["analyst_token"])).status_code == 403
+    )
 
 
 def test_revoking_tokens_kills_live_ones_and_keeps_the_agent(world):
@@ -177,6 +193,51 @@ def test_revoking_tokens_kills_live_ones_and_keeps_the_agent(world):
     assert rows and rows[0]["resource"] == "agent:bo-reviewer"
 
 
+def test_revoking_reports_only_tokens_that_were_live(world):
+    """An expired-but-unrevoked row is debris: it is revoked with the rest, but
+    it is not something the admin just switched off, so it is not counted —
+    the answer and the audit row agree with the inventory's own number."""
+    from datetime import datetime, timedelta, timezone
+
+    from src.repositories import access_token_repo
+
+    access_token_repo().create(
+        id="tok-expired",
+        user_id="bo",
+        name="old",
+        token_hash="hx",
+        prefix="px",
+        agent_id="bo-reviewer",
+        expires_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    resp = world["client"].post("/api/admin/agents/bo-reviewer/revoke-tokens", headers=_auth(world["admin_token"]))
+    assert resp.status_code == 200 and resp.json()["revoked"] == 2
+    assert access_token_repo().list_for_agent("bo-reviewer", include_revoked=False) == []
+
+
+def test_when_the_users_read_fails_owners_read_as_unknown_not_gone(world, monkeypatch):
+    """A failed users read must not turn every owner into a departed one: the
+    rows say "unknown", nobody is counted as a leaver, and the page still lists
+    the agents — the fact the admin came for."""
+    import app.services.admin_agents_inventory as inv
+
+    real = inv.build_inventory
+
+    def _broken_users():
+        from src.repositories import users_repo as _users_repo
+
+        repo = _users_repo()
+        monkeypatch.setattr(type(repo), "list_all", lambda self: (_ for _ in ()).throw(RuntimeError("users down")))
+        return real()
+
+    monkeypatch.setattr(inv, "build_inventory", _broken_users)
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    assert 'data-agent-id="bo-reviewer"' in body
+    assert "Owner unknown" in body and 'data-owner="Unknown"' in body
+    assert 'data-owner="Account gone"' not in body  # the facet OPTION may exist; no row may carry it
+    assert "belong to people who have left" not in body and "belongs to people who have left" not in body
+
+
 def test_deleting_removes_the_agent_its_tokens_and_its_grants(world):
     from src.repositories import access_token_repo, agents_repo, audit_repo, resource_grants_repo
 
@@ -184,7 +245,9 @@ def test_deleting_removes_the_agent_its_tokens_and_its_grants(world):
     assert resp.status_code == 204, resp.text
     assert agents_repo().get_by_id("ada-analyst")["deleted_at"] is not None
     assert access_token_repo().list_for_agent("ada-analyst", include_revoked=False) == []
-    assert [g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == "ada-analyst"] == []
+    assert [
+        g for g in resource_grants_repo().list_all(resource_type="agent") if g["resource_id"] == "ada-analyst"
+    ] == []
     rows, _ = audit_repo().query(action_in=["agent.admin_delete"])
     assert rows and rows[0]["resource"] == "agent:ada-analyst"
     # Gone from the inventory too.

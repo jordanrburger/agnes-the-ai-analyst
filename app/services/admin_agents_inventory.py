@@ -26,32 +26,18 @@ Nothing here writes. The two admin actions live in `app/api/admin_agents.py`.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
 
-def _as_datetime(value: Any) -> Optional[datetime]:
-    """Token timestamps come back as `datetime` on Postgres and either
-    `datetime` or ISO text on DuckDB depending on the writer; compare them
-    as one type, and treat the unparseable as "unknown" (not expired)."""
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+def _token_is_live(token: Dict[str, Any]) -> bool:
+    """Unrevoked and unexpired — the shared `pat_is_expired` reading of
+    ``expires_at`` (datetime on Postgres, ISO text on DuckDB, naive or aware),
+    so this page and the revoke verb count the same tokens."""
+    from app.auth.pat_resolver import pat_is_expired
 
-
-def _token_is_live(token: Dict[str, Any], now: datetime) -> bool:
-    if token.get("revoked_at") is not None:
-        return False
-    expires = _as_datetime(token.get("expires_at"))
-    return expires is None or expires > now
+    return token.get("revoked_at") is None and not pat_is_expired(token)
 
 
 def live_agent_tokens_by_agent() -> Dict[str, int]:
@@ -59,11 +45,10 @@ def live_agent_tokens_by_agent() -> Dict[str, int]:
     per-agent query. A token counts while it is unrevoked and unexpired."""
     from src.repositories import access_token_repo
 
-    now = datetime.now(timezone.utc)
     counts: Dict[str, int] = {}
     for token in access_token_repo().list_all() or []:
         agent_id = token.get("agent_id")
-        if not agent_id or not _token_is_live(token, now):
+        if not agent_id or not _token_is_live(token):
             continue
         counts[agent_id] = counts.get(agent_id, 0) + 1
     return counts
@@ -104,7 +89,7 @@ def build_inventory() -> Dict[str, Any]:
     taking the page down — the list of agents is the fact the admin came for.
     """
     from app.api.agents_admin import _serialize
-    from app.auth.system_users import is_system_account
+    from src.service_accounts import is_system_identity
     from src.repositories import agents_repo, resource_grants_repo, user_groups_repo, users_repo
 
     repo = agents_repo()
@@ -112,10 +97,12 @@ def build_inventory() -> Dict[str, Any]:
     scope_by_agent = repo.get_scope_for_agents([r["id"] for r in raw_rows]) if raw_rows else {}
 
     users_by_id: Dict[str, Dict[str, Any]] = {}
+    users_known = True
     try:
         users_by_id = {str(u["id"]): u for u in users_repo().list_all() or []}
     except Exception:  # noqa: BLE001 — owner labels degrade to ids, the list still renders
-        logger.exception("admin agents: users read failed; owners will show as ids")
+        users_known = False
+        logger.exception("admin agents: users read failed; owner state will read as unknown")
 
     groups: Dict[str, str] = {}
     grants_by_agent: Dict[str, List[Dict[str, Any]]] = {}
@@ -152,7 +139,7 @@ def build_inventory() -> Dict[str, Any]:
         # A synthetic system account (`app/auth/system_users.py`, e.g. the
         # memory curator) is not a person and cannot leave; the row says so
         # rather than listing a robot under a colleague's column.
-        owner_is_system = is_system_account(owner)
+        owner_is_system = is_system_identity(owner)
         shares = sorted(grants_by_agent.get(raw["id"], []), key=lambda g: str(g["group"]).lower())
         rows.append(
             {
@@ -165,11 +152,15 @@ def build_inventory() -> Dict[str, Any]:
                 "owner_id": raw.get("owner_user_id"),
                 "owner_email": (owner or {}).get("email"),
                 "owner_name": (owner or {}).get("name") or (owner or {}).get("email") or raw.get("owner_user_id"),
-                # `missing` — the owner row is gone entirely (a hard-deleted
-                # account); shown apart from `deactivated` because the two
-                # need different next steps.
+                # `missing` — a SUCCESSFUL, exhaustive users read that lacks this
+                # owner id (a hard-deleted account); shown apart from
+                # `deactivated` because the two need different next steps.
+                # `unknown` — the users read itself failed, so nothing can be
+                # said about any owner; never counted as a leaver.
                 "owner_state": (
-                    "missing"
+                    "unknown"
+                    if not users_known
+                    else "missing"
                     if owner is None
                     else "system"
                     if owner_is_system

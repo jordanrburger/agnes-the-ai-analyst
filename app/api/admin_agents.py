@@ -10,7 +10,9 @@ authenticating (an agent PAT checks that the agent row exists, not that its
 owner still does anything).
 
 Two verbs, both `require_admin`, both audited under their own action so the
-trail says an ADMIN did it and to whom:
+trail says an ADMIN did it and to whom. Both are plain ``def``: synchronous
+repository work and an object-store cascade, zero ``await``s, so they run on
+the worker pool rather than the event loop:
 
   * ``POST /api/admin/agents/{agent_id}/revoke-tokens`` — kill every live PAT
     minted for the agent, keep the agent. The offboarding move when the agent
@@ -34,10 +36,11 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.access import require_admin
-from app.auth.system_users import is_system_account
+from app.auth.pat_resolver import pat_is_expired
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
+from src.service_accounts import is_system_identity
 
 logger = logging.getLogger(__name__)
 
@@ -52,11 +55,15 @@ def _load_live_agent(agent_id: str) -> Dict[str, Any]:
 
 
 @router.post("/{agent_id}/revoke-tokens")
-async def admin_revoke_agent_tokens(agent_id: str, user: dict = Depends(require_admin)) -> Dict[str, Any]:
+def admin_revoke_agent_tokens(agent_id: str, user: dict = Depends(require_admin)) -> Dict[str, Any]:
     """Revoke every live agent PAT minted for this agent; the agent stays."""
     row = _load_live_agent(agent_id)
     tokens = access_token_repo()
-    live = [t for t in tokens.list_for_agent(agent_id, include_revoked=False) or []]
+    # Every unrevoked row is revoked (an expired credential is still debris),
+    # but only the ones that were LIVE — unrevoked and unexpired, the shared
+    # `pat_is_expired` reading — are reported, so the answer and the audit row
+    # agree with the inventory's own count.
+    live = [t for t in tokens.list_for_agent(agent_id, include_revoked=False) or [] if not pat_is_expired(t)]
     tokens.revoke_for_agent(agent_id)
     log_safe(
         user_id=user["id"],
@@ -68,7 +75,7 @@ async def admin_revoke_agent_tokens(agent_id: str, user: dict = Depends(require_
 
 
 @router.delete("/{agent_id}", status_code=204)
-async def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> None:
+def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> None:
     """The owner's delete, performed by an admin — same cascade, own audit action."""
     # The cascade helper is the owner route's own, imported so the two deletes
     # can never drift apart in what they clean up.
@@ -87,7 +94,7 @@ async def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin))
     # an agent owned by a synthetic system account. The owner route already
     # treats those as machinery, and deleting one from the inventory would
     # remove a piece of the platform in one click — refused, like the default.
-    if is_system_account(users_repo().get_by_id(row.get("owner_user_id") or "")):
+    if is_system_identity(users_repo().get_by_id(row.get("owner_user_id") or "")):
         raise HTTPException(
             status_code=400,
             detail={

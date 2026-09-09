@@ -65,7 +65,7 @@
 {% if inventory.leaver_count %}
 <div class="apg-strip apg-strip--warn" id="adm-ag-leavers">
   <span class="apg-strip__mark" aria-hidden="true">!</span>
-  <span>
+  <span id="adm-ag-leavers-text">
     <strong>{{ inventory.leaver_count }} agent{{ '' if inventory.leaver_count == 1 else 's' }} belong{{ 's' if inventory.leaver_count == 1 else '' }} to people who have left</strong>
     — deactivating an account does not touch its agents.
     {% if inventory.leaver_tokens %}{{ inventory.leaver_tokens }} agent token{{ '' if inventory.leaver_tokens == 1 else 's' }} minted for them {{ 'is' if inventory.leaver_tokens == 1 else 'are' }} still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.{% else %}None of them holds a live token.{% endif %}
@@ -76,7 +76,7 @@
 
 <div class="apg-sechead">
   <h2 class="apg-sechead__title">On this instance</h2>
-  <span class="apg-sechead__count">{{ inventory.total }} agent{{ '' if inventory.total == 1 else 's' }} · {{ inventory.owners }} owner{{ '' if inventory.owners == 1 else 's' }}</span>
+  <span class="apg-sechead__count" id="adm-ag-summary">{{ inventory.total }} agent{{ '' if inventory.total == 1 else 's' }} · {{ inventory.owners }} owner{{ '' if inventory.owners == 1 else 's' }}</span>
 </div>
 <p class="apg-sec-desc">
   An agent reaches only what its owner can reach, narrowed to what the owner attached — sharing one with a group
@@ -103,7 +103,7 @@
     </button>
     <div class="fbar-menu fbar-menu--cats" id="adm-ag-filter-menu" role="menu" aria-label="Filter agents" hidden>
       {% for cat_key, cat_label, options in [
-           ('owner', 'Owner', ['Active', 'Left', 'Account gone', 'System']),
+           ('owner', 'Owner', ['Active', 'Left', 'Account gone', 'System', 'Unknown']),
            ('status', 'State', ['Ready', 'Draft']),
            ('shared', 'Who can use it', ['Shared with a group', 'Owner only']),
            ('tokens', 'Tokens', ['Has live tokens', 'No live tokens']),
@@ -155,9 +155,10 @@
     </thead>
     <tbody id="adm-ag-rows">
       {% for r in inventory.rows %}
-      {% set owner_facet = {'active': 'Active', 'deactivated': 'Left', 'missing': 'Account gone', 'system': 'System'}[r.owner_state] %}
+      {% set owner_facet = {'active': 'Active', 'deactivated': 'Left', 'missing': 'Account gone', 'system': 'System', 'unknown': 'Unknown'}[r.owner_state] %}
       <tr class="adm-ag-row{% if r.owner_state == 'missing' %} is-gone{% endif %}" id="agent-{{ r.id }}"
           data-agent-id="{{ r.id }}" data-agent-name="{{ r.name }}" data-is-default="{{ 'yes' if r.is_default else 'no' }}"
+          data-owner-id="{{ r.owner_id }}" data-live="{{ r.live_tokens }}"
           data-search="{{ (r.name ~ ' ' ~ r.role ~ ' ' ~ (r.owner_name or '') ~ ' ' ~ (r.owner_email or '') ~ ' ' ~ (r.slug or '')) | lower }}"
           data-owner="{{ owner_facet }}"
           data-status="{{ 'Ready' if r.status == 'ready' else 'Draft' }}"
@@ -174,7 +175,10 @@
           </div>
         </td>
         <td class="adm-ag-owner">
-          {% if r.owner_state == 'missing' %}
+          {% if r.owner_state == 'unknown' %}
+            <span class="adm-ag-pill" title="The users table could not be read, so nothing can be said about this owner right now — reload to try again">Owner unknown</span>
+            <small>{{ r.owner_id }}</small>
+          {% elif r.owner_state == 'missing' %}
             <span class="adm-ag-pill adm-ag-pill--gone" title="The owner's account no longer exists; nothing can authenticate as it">Account gone</span>
             <small>{{ r.owner_id }}</small>
           {% else %}
@@ -198,7 +202,7 @@
             {% if r.owner_state == 'deactivated' %}<small class="adm-ag-muted" title="A shared agent answers on its owner's access; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted"> · paused while the owner is deactivated</small>{% endif %}
           {% else %}<span class="adm-ag-muted">Owner only</span>{% endif %}
         </td>
-        <td class="adm-ag-num" data-live-tokens="{{ r.live_tokens }}">
+        <td class="adm-ag-num" data-live-tokens="{{ r.live_tokens }}" data-owner-email="{{ r.owner_email or '' }}">
           {% if not r.tokens_known %}<span class="adm-ag-muted" title="The token table could not be read">?</span>
           {% elif r.live_tokens %}<a href="/admin/tokens{% if r.owner_email %}?user={{ r.owner_email | urlencode }}{% endif %}" title="Live agent tokens — open the owner's tokens on the Tokens tab">{{ r.live_tokens }}</a>
           {% else %}<span class="adm-ag-muted">0</span>{% endif %}
@@ -275,6 +279,38 @@
   }
 
   function toast(kind, msg) { if (window.appToast) window.appToast({ kind: kind, msg: msg }); }
+
+  /* The head count and the leaver strip are derived from the rows; after a
+     revoke or a delete they are recomputed from what is on screen — the same
+     rules the server used to render them — so they never read stale next to a
+     table that just changed. A default agent of a leaver counts only while it
+     still holds a live token, exactly as the server counts it. */
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function recount() {
+    var rows = [].slice.call(document.querySelectorAll('#adm-ag-rows tr'));
+    var owners = {};
+    rows.forEach(function (r) { owners[r.getAttribute('data-owner-id')] = 1; });
+    var summary = document.getElementById('adm-ag-summary');
+    if (summary) summary.textContent = plural(rows.length, 'agent', 'agents') + ' · ' + plural(Object.keys(owners).length, 'owner', 'owners');
+    var leavers = rows.filter(function (r) {
+      var o = r.getAttribute('data-owner');
+      var live = Number(r.getAttribute('data-live')) || 0;
+      return (o === 'Left' || o === 'Account gone') && (r.getAttribute('data-is-default') !== 'yes' || live > 0);
+    });
+    var tokens = leavers.reduce(function (n, r) { return n + (Number(r.getAttribute('data-live')) || 0); }, 0);
+    var strip = document.getElementById('adm-ag-leavers');
+    if (!strip) return;
+    if (!leavers.length) { strip.hidden = true; return; }
+    var text = document.getElementById('adm-ag-leavers-text');
+    if (text) {
+      text.innerHTML = '<strong>' + plural(leavers.length, 'agent belongs', 'agents belong') + ' to people who have left</strong>' +
+        ' — deactivating an account does not touch its agents. ' +
+        (tokens
+          ? plural(tokens, 'agent token', 'agent tokens') + ' minted for them ' + (tokens === 1 ? 'is' : 'are') +
+            ' still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.'
+          : 'None of them holds a live token.');
+    }
+  }
   // modal.js is loaded by the shared _app_scripts.html on every page, so the
   // promise-based dialog is always there; no native-dialog fallback (#497 §1).
   function ask(opts) { return window.confirmModal(opts); }
@@ -301,9 +337,10 @@
           .then(function (d) {
             var cell = row && row.querySelector('[data-live-tokens]');
             if (cell) { cell.setAttribute('data-live-tokens', '0'); cell.innerHTML = '<span class="adm-ag-muted">0</span>'; }
-            if (row) row.setAttribute('data-tokens', 'No live tokens');
+            if (row) { row.setAttribute('data-tokens', 'No live tokens'); row.setAttribute('data-live', '0'); }
             revoke.remove();
             if (filter && filter.apply) filter.apply();
+            recount();
             toast('success', 'Revoked ' + d.revoked + ' token' + (d.revoked === 1 ? '' : 's') + ' of “' + name + '”.');
           })
           .catch(function (err) { revoke.disabled = false; toast('error', 'Could not revoke the tokens: ' + err.message); });
@@ -324,6 +361,7 @@
         .then(function () {
           if (row) row.remove();
           if (filter && filter.apply) filter.apply();
+          recount();
           toast('success', 'Deleted “' + esc(name) + '”.');
         })
         .catch(function (err) { del.disabled = false; toast('error', 'Could not delete the agent: ' + err.message); });

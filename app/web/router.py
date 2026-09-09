@@ -11410,7 +11410,7 @@ def _shares_owned_by(owner_id: str) -> dict:
 
 
 @router.get("/admin/agents", response_class=HTMLResponse)
-async def admin_agents_page(
+def admin_agents_page(
     request: Request,
     user: dict = Depends(require_admin),
 ):
@@ -11428,6 +11428,11 @@ async def admin_agents_page(
     a real audit action (`admin.agents_browse`) rather than an exemption.
     Not gated on the agent-profiles toggle: a disabled instance still holds
     seeded default agents and their tokens, and governance must reach them.
+
+    Plain ``def``, not ``async def`` — the inventory is a stack of synchronous
+    repository reads with zero ``await``s, so FastAPI offloads it to the worker
+    pool instead of blocking the event loop (Tier-1 convention,
+    `tests/test_event_loop_offload_guard.py`).
     """
     from app.services.admin_agents_inventory import build_inventory
 

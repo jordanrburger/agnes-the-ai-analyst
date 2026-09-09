@@ -81,16 +81,6 @@ def ensure_semantic_drafter_user(conn: Optional[object] = None) -> dict:
 # owns.
 MEMORY_CURATOR_USER_EMAIL = "memory-curator@system.local"
 
-_SYSTEM_ACCOUNT_DOMAIN = "@system.local"
-
-
-def is_system_account(user: Optional[dict]) -> bool:
-    """True for a synthetic platform identity (the drafter, the curator) —
-    an account that is not a person, cannot sign in and cannot leave. Both
-    live under one reserved domain, so the test is the domain rather than a
-    list that has to be kept in step with every new system user."""
-    return bool(user) and str(user.get("email") or "").lower().endswith(_SYSTEM_ACCOUNT_DOMAIN)
-
 
 MEMORY_CURATOR_USER_NAME = "Memory Curator"
 

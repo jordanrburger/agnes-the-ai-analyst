@@ -65,16 +65,23 @@ def test_tone_chips_carry_aria_pressed(markup):
 
 
 def test_opening_the_builder_pushes_an_entry_and_leaving_pushes_the_list(markup):
-    assert "if (!fromHistory) pushBuilderUrl(id);" in _fn(markup, "openBuilder")
-    assert "if (!fromHistory) pushListUrl();" in _fn(markup, "closeBuilder")
-    assert "history[replace ? 'replaceState' : 'pushState']" in markup
+    assert "if (!(opts && opts.fromHistory)) pushBuilderUrl(id);" in _fn(markup, "openBuilder")
+    assert "if (!(opts && opts.fromHistory)) pushListUrl();" in _fn(markup, "closeBuilder")
+    assert "history.pushState({ agOpen: id }" in markup
+    assert "replaceState" not in _fn(markup, "pushBuilderUrl"), "a history entry the browser reached is never rewritten"
     assert "window.addEventListener('popstate'" in markup
 
 
 def test_back_from_the_builder_runs_the_same_exit_as_the_button(markup):
     handler = markup.split("window.addEventListener('popstate', function () {", 1)[1].split("\n  });", 1)[0]
-    assert "leaveBuilder();" in handler, "Back must ask the same unsaved-changes question the button asks"
-    assert "pushBuilderUrl(stillOpen, true)" in handler, "a refused exit must put the address back to match the screen"
+    assert "leaveBuilder({ fromHistory: true }).then(function (closed) {" in handler, (
+        "Back must ask the same unsaved-changes question the button asks, and WAIT for the answer"
+    )
+    assert "if (!closed && currentId === stillOpen) pushBuilderUrl(stillOpen);" in handler, (
+        "a refused exit re-enters the builder as a new entry; the list entry beneath is kept"
+    )
+    leave = _fn(markup, "leaveBuilder")
+    assert "return Promise.resolve(true)" in leave and "return !!ok;" in leave
 
 
 def test_the_deep_link_params_are_still_consumed_on_boot(markup):

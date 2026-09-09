@@ -522,16 +522,17 @@
      "← All agents" button does instead of skipping the list entirely (the
      page used replaceState alone, so Back left the site — TCRD-283). A
      popstate that lands on the list runs the same exit as the button,
-     including its unsaved-changes question; if the owner stays, the address
-     is put back to match the screen. `fromHistory` stops the handlers
-     re-pushing the entry the browser just moved to. */
-  var fromHistory = false;
-  function pushBuilderUrl(id, replace) {
+     including its unsaved-changes question — and WAITS for the answer: a
+     confirmed exit leaves the browser on the list entry it already reached,
+     a refused one re-enters the builder as a fresh entry on top, so the list
+     entry beneath is never rewritten. `opts.fromHistory` tells openBuilder /
+     closeBuilder that the browser already moved and no entry is to be pushed. */
+  function pushBuilderUrl(id) {
     try {
       var url = new URL(window.location.href);
-      if (url.searchParams.get('open') === id && !replace) return;
+      if (url.searchParams.get('open') === id) return;
       url.searchParams.set('open', id);
-      history[replace ? 'replaceState' : 'pushState']({ agOpen: id }, '', url.pathname + '?' + url.searchParams.toString());
+      history.pushState({ agOpen: id }, '', url.pathname + '?' + url.searchParams.toString());
     } catch (e) { /* history unavailable — non-fatal */ }
   }
   function pushListUrl() {
@@ -547,19 +548,17 @@
     var openId = new URLSearchParams(window.location.search).get('open');
     if (openId) {
       if (currentId !== openId && agents.some(function (a) { return a.id === openId; })) {
-        fromHistory = true;
-        try { openBuilder(openId); } finally { fromHistory = false; }
+        openBuilder(openId, { fromHistory: true });
       }
       return;
     }
     if (currentId === null) return;
     var stillOpen = currentId;
-    fromHistory = true;
-    try { leaveBuilder(); } finally { fromHistory = false; }
-    // Still here — either the exit is waiting on a confirm, or it was refused.
-    // Put the address back to what is on screen; a confirm that closes it
-    // later pushes the list entry itself.
-    if (currentId !== null) pushBuilderUrl(stillOpen, true);
+    leaveBuilder({ fromHistory: true }).then(function (closed) {
+      // Refused: the builder is still open but the address says list — re-enter
+      // it as a new entry, leaving the list entry beneath untouched.
+      if (!closed && currentId === stillOpen) pushBuilderUrl(stillOpen);
+    });
   });
 
   function openBuilder(id, opts) {
@@ -568,7 +567,7 @@
     // transcript and stream a previous agent's answers into this one's pane.
     if (currentId !== id) resetBuilderPanes();
     currentId = id;
-    if (!fromHistory) pushBuilderUrl(id);
+    if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
     isNewAgent = !!(opts && opts.isNew);
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
@@ -582,10 +581,10 @@
     renderBuilder();
     window.scrollTo(0, 0);
   }
-  function closeBuilder() {
+  function closeBuilder(opts) {
     resetBuilderPanes();
     currentId = null; baseline = null; isNewAgent = false;
-    if (!fromHistory) pushListUrl();
+    if (!(opts && opts.fromHistory)) pushListUrl();
     renderList(); window.scrollTo(0, 0);
   }
 
@@ -600,26 +599,28 @@
 
      Either way the owner is asked first, and only when there is something to
      lose: a clean existing agent leaves without a dialog. */
-  function leaveBuilder() {
+  /* Resolves to true once the builder is closed, false when the owner chose
+     to stay — the popstate handler needs the answer, the button ignores it. */
+  function leaveBuilder(opts) {
     var a = current();
-    if (!a) { closeBuilder(); return; }
+    if (!a) { closeBuilder(opts); return Promise.resolve(true); }
     if (isNewAgent) {
-      confirmModal({
+      return confirmModal({
         title: 'Discard this agent?',
         message: 'It has not been saved. The configuration and this conversation will be lost.',
         confirmText: 'Discard', cancelText: 'Keep building', danger: true
-      }).then(function (ok) { if (ok) discardNewAgent(a); });
-      return;
+      }).then(function (ok) { if (ok) discardNewAgent(a, opts); return !!ok; });
     }
-    if (!isDirty()) { closeBuilder(); return; }
-    confirmModal({
+    if (!isDirty()) { closeBuilder(opts); return Promise.resolve(true); }
+    return confirmModal({
       title: 'Leave without saving?',
       message: 'Your changes to “' + (a.name || 'this agent') + '” will be discarded.',
       confirmText: 'Discard changes', cancelText: 'Keep editing', danger: true
     }).then(function (ok) {
-      if (!ok) return;
+      if (!ok) return false;
       revertToBaseline(a);
-      closeBuilder();
+      closeBuilder(opts);
+      return true;
     });
   }
 
@@ -631,10 +632,10 @@
     EDITABLE.forEach(function (k) { a[k] = saved[k]; });
   }
 
-  function discardNewAgent(a) {
+  function discardNewAgent(a, opts) {
     var id = a.id;
     agents = agents.filter(function (x) { return x.id !== id; });
-    closeBuilder();
+    closeBuilder(opts);
     fetch('/api/v1/agents/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
       .then(function (r) { if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status); })
       .catch(function (err) {
