@@ -813,7 +813,15 @@ is skipped for that sweep), which also corrects any drift in the
 (a compaction interrupted between publishing its merged part and unlinking
 the inputs is finished by the next locked operation on the table — append or
 sweep — which recounts the stats right away, since the running counters still
-describe the pre-merge part set). An append additionally runs the same merge *inline*, on the
+describe the pre-merge part set). Declarations, appends, deletes and
+compaction serialize on per-app/per-table `fcntl` advisory locks under
+`<source>/.locks/`, which are **host-local**: the assumption is one shared
+`DATA_DIR` per host (the compose topology, the same assumption the Jira
+connector's month-file locks make). A role-split deployment whose API
+replicas write the same `DATA_DIR` from different hosts must not enable
+app-owned tables until that lock is moved onto the coordination lease
+(`try_acquire_op_lease`); the Postgres `UNIQUE(app_id, table_name)` on
+declarations is the only cross-host guard today. An append additionally runs the same merge *inline*, on the
 oldest half of a table's parts, once it crosses
 `data_apps.tables_inline_compact_threshold` parts — a table that still can't
 be brought under `tables_max_parts_per_table` even after that fails the

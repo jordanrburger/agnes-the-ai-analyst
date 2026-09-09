@@ -385,7 +385,11 @@ def get_accessible_tables(
         from app.auth.access import owned_data_app_ids as _owned_apps
 
         allowed_corpora = _acc_cols(user, conn)  # None == admin (returned above)
-        owned_apps = _owned_apps(user, conn)  # None == admin (returned above)
+        # A full-surface admin returned `None` above, so an admin who gets
+        # here holds a stack-scoped PAT: ownership must still count for them
+        # (`admin_sees_all=False`), or the sentinel would collapse to "no
+        # owned apps" and hide their own apps' tables.
+        owned_apps = _owned_apps(user, conn, admin_sees_all=False)
         corpora = set(allowed_corpora) if allowed_corpora else set()
         apps = set(owned_apps) if owned_apps else set()
         if corpora or apps:

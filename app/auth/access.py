@@ -899,11 +899,19 @@ def accessible_collection_ids(user, conn=None):
     return frozenset(granted) | owned
 
 
-def owned_data_app_ids(user, conn=None):
+def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
     """Data app ids the caller OWNS — admin => ``None`` (all), else the set
     of apps (incl. drafts) they created. The list-surface counterpart to
     :func:`is_data_app_owner`, used by ``src.rbac.get_accessible_tables`` to
     decide which ``source_type='data_app'`` tables a caller may read.
+
+    ``admin_sees_all=False`` skips the admin sentinel and answers ownership
+    for an admin like for anyone else. This helper cannot see the credential
+    surface; ``get_accessible_tables`` can, and it has ALREADY returned the
+    ``None`` sentinel for a full-surface admin by the time it calls here — an
+    admin who reaches this call holds a ``surface='stack'`` PAT, whose god
+    mode is deliberately bypassed, and must still see the tables of the apps
+    they own (converting ``None`` into "no owned apps" hid them entirely).
 
     Deliberately narrower than :func:`accessible_collection_ids`: a
     ``resource_grants`` row on ``(data_app, <slug>)`` means "may open the
@@ -920,7 +928,7 @@ def owned_data_app_ids(user, conn=None):
     user_id = user.get("id")
     if not user_id:
         return frozenset()
-    if is_user_admin(user_id, conn):
+    if admin_sees_all and is_user_admin(user_id, conn):
         return None  # admin — sees everything
     from src.repositories import data_apps_repo
 

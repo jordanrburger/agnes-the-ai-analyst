@@ -105,6 +105,34 @@ def test_admin_accessible_tables_is_none(setup_db):
     assert get_accessible_tables(_u("admin1"), setup_db["conn"]) is None
 
 
+def test_stack_scoped_admin_keeps_the_tables_of_the_apps_they_own(setup_db):
+    """An admin on a ``surface='stack'`` PAT has god mode bypassed on purpose;
+    that must narrow them to ownership like any analyst — NOT to nothing.
+    (Devin review on #2397, round 7: the admin `None` sentinel used to be
+    converted into an empty owned-app set on this path.)"""
+    from src.rbac import can_access_table, get_accessible_tables
+    from src.repositories import data_apps_repo, table_registry_repo
+
+    own_app = data_apps_repo().create(slug="adminapp", name="Admin App", owner_user_id="admin1")
+    table_registry_repo().register(
+        id="app_adminapp_notes",
+        name="app_adminapp_notes",
+        registered_by="admin1",
+        source_type="data_app",
+        bucket=own_app,
+        query_mode="local",
+        server_only=True,
+    )
+    stack_admin = {"id": "admin1", "credential_surface": "stack"}
+
+    visible = get_accessible_tables(stack_admin, setup_db["conn"])
+    assert visible is not None, "stack-scoped: never the all-access sentinel"
+    assert "app_adminapp_notes" in visible, "…but the admin's OWN app tables stay visible"
+    assert setup_db["table_id"] not in visible, "another owner's app table is not (no package grant)"
+    assert can_access_table(stack_admin, "app_adminapp_notes", setup_db["conn"]) is True
+    assert can_access_table(stack_admin, setup_db["table_id"], setup_db["conn"]) is False
+
+
 def test_data_app_grant_does_not_grant_table_access(setup_db):
     """Decision under test: a (data_app, <slug>) grant means "may open the
     app", NOT "may read every respondent's answers" — a grantee stays
