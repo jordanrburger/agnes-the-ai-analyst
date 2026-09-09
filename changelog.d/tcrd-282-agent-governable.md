@@ -1,0 +1,11 @@
+### Added
+- **Admins can now see and act on every agent on the instance, on a new People → Agents tab (`/admin/agents`).** Each row names the owner, how much of the owner's access the agent reaches, which groups can use it and how many agent tokens are still live for it; agents whose owner has been deactivated are flagged and counted, with a one-click filter. Two admin actions ride the rows — revoke an agent's tokens, or delete the agent (same cascade as the owner's delete; the seeded default is refused) — each audited under its own action (`agent.admin_tokens_revoke`, `agent.admin_delete`), and the person's page under People links each agent into the inventory. Until now `agent` was grantable on Access while an admin could not list an agent they did not own (TCRD-282, TCRD-283 item 5).
+
+### Changed
+- **An agent template and a running agent no longer share the robot glyph.** Templates (the Library's Agent-templates band, its rows, the template's own page and the `/skills` builder) wear a sheet-with-a-face — the document that describes a role — while running agents (`/agents`, the rail, the chat picker, Access) keep the robot. The nouns are unchanged (TCRD-282).
+- **`/agents` tells a person before they build if they cannot chat.** Web chat is granted per group; someone without it used to find out from a 403 after pressing Chat on the agent they had just built. The page now says so up front, and who to ask; the Chat button stays on every card.
+- **The Surfaces section of the agent builder is honest about what runs.** The rollout caveat sits above the toggles instead of under rows already reading "✓ On", and a surface that is not live yet reads "Planned" rather than "On"; the card and section summaries count web chat only.
+- **Browser Back leaves the agent builder for the list**, with the same unsaved-changes question the "← All agents" button asks; the tone chips announce their selected state to assistive tech (TCRD-283).
+
+### Fixed
+- **An agent session dies with its owner's account.** A shared agent whose owner had been deactivated kept answering colleagues with the leaver's access; the resolver now refuses it (`agent_owner_deactivated`), as it already did the owner's own tokens.
