@@ -202,6 +202,12 @@ const MEMBER_ZERO_TASKS = [
 // Each opener tells Agnes to CHECK rather than assert, and to say so when it
 // cannot: an admin acting on an invented access answer is worse served than one
 // told the question needs the admin pages.
+//
+// Only the FIRST of these reaches the chat landing (see buildSuggestedActions):
+// an admin there is a person about to ask a data question, and four governance
+// chores in the page's best space told them this product is an access console.
+// The rest are kept as a set because they belong together and are the obvious
+// content for an admin-side surface to offer.
 
 const ADMIN_TASKS = [
   {
@@ -290,8 +296,23 @@ function buildSuggestedActions(_sessions) {
     // the caller can act on — an admin can connect a source, a member cannot.
     tasks = isAdmin ? ADMIN_ZERO_TASKS : MEMBER_ZERO_TASKS;
   } else if (isAdmin) {
-    // Data exists, and an admin's own questions are about who reaches it.
-    tasks = ADMIN_TASKS;
+    // Data exists. An admin gets a MIXED set: the data starters everyone gets,
+    // plus the one governance question that is genuinely theirs.
+    //
+    // All four used to be governance chores — "Who can see what?", "What can
+    // nobody reach?", "What are we missing definitions for?", "What would an
+    // analyst see?" — on the landing page of a data-analysis product, three
+    // inches under a heading that says "Ask Agnes anything" and directly over
+    // a placeholder that says "Try: summarize revenue trends". So the page
+    // contradicted itself about what Agnes is for, to the one reader who runs
+    // the internal demo and has to justify the spend, and never once showed
+    // them the product doing its actual job.
+    //
+    // The governance questions are real and worth keeping — a table in no
+    // package is invisible to every analyst, and instances discover that late
+    // — but as ONE of four, not four of four. The other three live on /admin,
+    // which is where an admin goes to do admin work.
+    tasks = [ADMIN_TASKS[0], ...TASKS.slice(0, 3)];
   } else {
     tasks = TASKS;
   }

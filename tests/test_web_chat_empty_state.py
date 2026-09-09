@@ -165,14 +165,25 @@ class TestChatEmptyStatePill:
         for retired in ("Agnes is your knowledge layer.", "Connect your tools"):
             assert retired not in body, f"the retired hero's copy is back: {retired}"
         assert 'id="rdb-actions"' in body
-        # The suggestions region keeps its NAME for assistive technology — it is
-        # a list of controls and needs one — but no longer DRAWS it. The
-        # letterspaced all-caps label was the most dashboard-shaped element in
-        # the page's best space, telling a reader that four question-shaped
-        # buttons directly above a question field were suggestions.
+        # The suggestions are a labelled group BELOW the composer. The label was
+        # briefly hidden, on the argument that four question-shaped buttons
+        # directly above a question field need no header — an argument that
+        # belonged to the old position. Past the page's one section break, four
+        # unlabelled boxes float attached to nothing, and the label is also what
+        # lets a returning reader skip the block in one word.
         assert 'aria-label="Suggested for you"' in body
-        assert "rdb-actions-hd cld-sr" in body, (
-            "the suggestions heading must stay in the a11y tree, just not on the page"
+        assert 'class="rdb-actions-hd"' in body
+        assert "cld-sr" not in body, "the suggestions label is drawn, not hidden"
+        # The composer FOCUSES itself on load (chat.js), so its own helpers
+        # cannot sit above it: a page that puts the cursor in a field and stacks
+        # that field's suggestions before it is pointing two ways at once. Moved
+        # in the MARKUP, not just in flex `order`, so reading and focus order
+        # follow the visual order (WCAG 2.4.3).
+        assert body.index('id="chat-form"') < body.index('id="rdb-actions-list"'), (
+            "the suggestions belong below the composer they feed"
+        )
+        assert body.index('id="chat-agent-select"') < body.index('id="rdb-actions-list"'), (
+            "…and below the selector, which belongs to the field above it"
         )
         # No Stack count line, and no row under the composer to hold one.
         assert 'class="rdb-context"' not in body
@@ -216,7 +227,15 @@ class TestChatEmptyStatePill:
         assert 'class="cld-lede"' in first
         assert "shows you where each answer came from" in first
         assert 'class="cld-trust"' in first
-        assert "Secure. Private. Always in sync." in first
+        # ONE specific claim, no link. "Secure. Private. Always in sync." went
+        # because the third adjective is a promise this product cannot keep —
+        # the rail's own conversation list carried "Why did Tuesday's sync
+        # fail?" on the same screen — and the "See how Agnes works" link went
+        # because arriving at /how-it-works sets `use_anywhere`, which retires
+        # the tools offer below: a curious first-time reader burned an offer
+        # they had not yet qualified to see.
+        assert "stay inside your own Agnes" in first
+        assert "Always in sync" not in first
         assert _uid, "the landing must read the CALLER's journey row, not a global"
 
         _state = {"first_asked": True, "use_anywhere": True}
@@ -224,7 +243,7 @@ class TestChatEmptyStatePill:
         assert 'class="cld-lede"' not in again, (
             "a returning reader is shown the introduction again"
         )
-        assert "Secure. Private. Always in sync." not in again
+        assert 'class="cld-trust"' not in again
         # …and the heading and greeting stay. The page gets quieter, not blank.
         assert "Ask Agnes anything" in again
         assert 'class="cld-greet"' in again
@@ -279,42 +298,38 @@ class TestChatEmptyStatePill:
             "the offer came back after the reader had already opened the connect page"
         )
 
-    def test_the_span_from_suggestions_to_the_input_is_nothing_else(self, seeded_app, monkeypatch):
-        """The suggested questions run straight into the composer — no
-        onboarding, no marketing, no documentation link between them.
+    def test_the_span_from_the_heading_to_the_input_is_nothing_else(self, seeded_app, monkeypatch):
+        """The introduction runs straight into the composer — no onboarding, no
+        marketing, no documentation link, and no suggestions between them.
 
-        The rule protects the INTENT ZONE: the span a reader crosses between the
-        suggestions that help them phrase a question and the field they type it
-        into, where a navigate-away control is a detour. The zone used to sit
-        BELOW the composer, when the chips trailed it; the chips lead it now, so
-        the span runs from the chips down to `</form>` instead. Same invariant,
-        mirrored.
-
-        It used to also allow two readouts here (the Stack count line and the
-        agent picker); the picker moved into the composer pill and the count
-        line is retired, so the zone is strictly the chips and then the input.
+        The rule protects the INTENT ZONE, and it is older than this redesign;
+        what changed is where the zone runs. It used to be measured from the
+        suggested questions down to `</form>`, because the chips led the ask
+        region. They close it now (the composer focuses itself, so its helpers
+        cannot sit above it — see the ordering test), which makes the span the
+        stronger one: from the page's own heading to the field, with nothing in
+        it at all.
         """
         _enable_rail_chat(seeded_app, monkeypatch)
         resp = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200, resp.text
-        body = resp.text
-        # The chips precede the input they feed.
-        assert body.index('id="rdb-actions-list"') < body.index('id="chat-form"'), (
-            "the suggestions belong above the composer"
-        )
-        zone = body[body.index('id="rdb-actions"') : body.index("</form>")]
-        for retired in ("rdb-orient", "New here?", 'href="/how-it-works"', 'class="rdb-context"'):
-            assert retired not in zone, f"suggestions-to-input span is not clean: {retired}"
-        # Nothing trails the composer but the ways out.
-        below = body[body.index("</form>") :]
-        assert 'id="rdb-actions"' not in below
-        # No agent control in the composer. Choosing an agent starts a NEW
+        body = _landing(resp.text)
+        zone = body[body.index('id="chat-capabilities"') : body.index("</form>")]
+        for retired in (
+            "rdb-orient",
+            "New here?",
+            'href="/how-it-works"',
+            'class="rdb-context"',
+            'id="rdb-actions"',
+        ):
+            assert retired not in zone, f"heading-to-input span is not clean: {retired}"
+        # No agent control INSIDE the composer. Choosing an agent starts a NEW
         # session, so a control inside the input promised to adjust the message
         # being composed while actually abandoning it — the choice lives below
-        # the composer now (#chat-agent-select).
+        # the composer (#chat-agent-select).
         composer = body[body.index('class="cloud-chat-composer"') : body.index("</form>")]
         assert 'id="chat-agent-btn"' not in composer
-        assert 'id="chat-agent-select"' in below
+        assert 'id="chat-agent-select"' in body[body.index("</form>") :]
 
     def test_nothing_below_the_composer_but_the_one_contextual_line(self, seeded_app, monkeypatch):
         """Everything past the composer is the agent selector, the one
@@ -346,11 +361,12 @@ class TestChatEmptyStatePill:
             assert "See what Agnes knows" not in landing, (
                 f"{who}: the member's Library card is back — the rail carries that row"
             )
-            # One slot order, every state: introduction → suggestions →
-            # composer → selector → the contextual slot → footer.
-            below = landing[landing.index("</form>") :]
-            assert 'id="rdb-actions"' not in below
-            assert landing.index('id="chat-agent-select"') < landing.index('id="chat-empty-extras"')
+            # One slot order, every state: introduction → composer → selector
+            # → suggestions → the contextual slot → footer.
+            assert landing.index('id="chat-capabilities"') < landing.index('id="chat-form"')
+            assert landing.index('id="chat-form"') < landing.index('id="chat-agent-select"')
+            assert landing.index('id="chat-agent-select"') < landing.index('id="rdb-actions"')
+            assert landing.index('id="rdb-actions"') < landing.index('id="chat-empty-extras"')
             assert landing.index('id="chat-empty-extras"') < landing.index("cloud-chat-empty-foot")
             # And the dead hero slot is gone with them — an empty <div> at
             # order 0 carrying a 12px margin above the page's own introduction,
@@ -436,12 +452,6 @@ class TestChatEmptyStatePill:
         # than this redesign; what changed is that it now runs the whole length
         # of the landing rather than stopping where the cards began.
         zone = landing[landing.index('id="chat-capabilities"') : landing.index("</form>")]
-        # Minus the suggestions' own empty-state panel, which is hidden unless
-        # the caller can reach nothing at all. Its "your Stack" link is the
-        # explanation for why the list is empty, not a standing route offered
-        # beside a populated one.
-        _empty_panel = zone[zone.index('id="rdb-actions-empty"') :]
-        zone = zone.replace(_empty_panel[: _empty_panel.index("</div>")], "")
         for route in ('href="/how-it-works', 'href="/admin', 'href="/library'):
             assert route not in zone, f"a way out is back inside the ask region: {route}"
         # Nothing on a returning reader's landing points at setup or at the

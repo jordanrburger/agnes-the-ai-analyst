@@ -507,17 +507,32 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
             "the filter's focus ring paints outside the field, onto the panel edge"
         )
 
-    def test_the_panel_flips_when_it_would_run_past_the_fold(self):
-        """The control sits low in the empty state — under the composer, with
-        the two doors beneath — so on a laptop viewport the panel ran past the
-        bottom and its last rows and "Manage agents" could not be reached.
+    def test_the_panel_opens_on_the_roomier_side_and_fits_it(self):
+        """The panel must fit the window on whichever side it opens.
+
         Measured at open time rather than guessed at with a media query: what
-        matters is this button's distance to the fold, which varies with the
-        greeting, the suggestions and whether the instance has any data."""
+        matters is this button's distance to each edge, which varies with the
+        greeting, the suggestions and whether the instance has any data.
+
+        The rule used to be "flip up if it does not fit down", which flips up
+        even when there is LESS room up there — and that is what happened once
+        the composer moved above the suggestions and took the selector up with
+        it: the panel opened upward from ~235px and its note, its filter and
+        its first rows were clipped off the top of the window. So it takes the
+        roomier side, and the list — the only flexible part, the note and the
+        filter and the "Manage agents" foot being fixed — is clamped to what
+        that side actually has, through `--agent-list-max`.
+        """
         js = self._js()
-        assert "window.innerHeight - btn.getBoundingClientRect().bottom" in js
+        # Both edges measured, not just the bottom one.
+        assert "window.innerHeight - _r.bottom" in js
+        assert "_r.top - 16" in js
         assert 'menu.classList.add("is-up")' in js
-        assert ".cloud-chat-agent-select-menu.is-up" in self._css()
+        # …and the budget handed to the list, so neither side can overflow.
+        assert "--agent-list-max" in js
+        css = self._css()
+        assert ".cloud-chat-agent-select-menu.is-up" in css
+        assert "max-height: var(--agent-list-max" in css
 
     def test_the_selector_is_a_switch_not_a_one_way_door(self):
         """The default agent leads the list, under the instance's brand.

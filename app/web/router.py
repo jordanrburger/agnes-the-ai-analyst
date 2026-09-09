@@ -13064,6 +13064,17 @@ async def chat_page(
         # definition, in chrome, where the switch is chrome.
     )
     ctx["chat_capabilities"] = _chat_capability_snapshot(conn, user)
+    if _dev_preview == "member":
+        # The snapshot is what chat_dashboard.js picks the suggested questions
+        # from, and it picks by `is_admin` — so without this the "member"
+        # preview showed an admin their OWN governance question, including
+        # offering "What would an analyst see?" to the analyst. The switch's
+        # whole purpose is looking at the other audience's landing page, and it
+        # was lying about the one part of the page that varies most.
+        #
+        # Render-only, like the rest of the switch: no grant, no authority and
+        # no repo read is faked, and the caller keeps every permission they had.
+        ctx["chat_capabilities"] = {**ctx["chat_capabilities"], "is_admin": False}
     if _dev_preview == "empty":
         # Render-only, matching the heading it accompanies: without this the
         # forced preview showed "it knows nothing about your company" above four

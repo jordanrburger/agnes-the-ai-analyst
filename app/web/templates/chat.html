@@ -242,27 +242,26 @@
 
          The trust line closes the introduction rather than closing the PAGE.
          It used to be the last of four stacked bands at the foot (cards, trust
-         caption, footer credit, dev switch), where it read as a third footer;
-         up here it is the last clause of "here is what this is", which is the
-         claim it actually makes. Its "See how {brand} works" link is the rail's
-         own row too, so on a returning visit it goes with the rest — nothing
-         is lost, it is just no longer said twice on one screen.
+         caption, footer credit, dev switch), where it read as a third footer.
 
-         A <div>, not a <p>: it holds a span, a separator and a link, and a
-         block element inside a <p> makes the parser close the paragraph early
-         (this exact element rendered empty once for that reason). #}
+         ONE specific claim now, and no link. It read "Secure. Private. Always
+         in sync." beside a "See how {brand} works" link, and both halves were
+         wrong here. The third adjective is a promise this product cannot keep,
+         with the proof on the same screen — the rail's conversation list
+         carried "Why did Tuesday's sync fail?" — and three abstract words did
+         less work than one sentence naming the property a reader of a
+         SELF-HOSTED product actually wants confirmed. The link was a third
+         copy of a route the rail already carries, the only thing pointing away
+         from the composer inside the introduction, and — worst — a trap:
+         arriving at /how-it-works sets `use_anywhere`, the flag that retires
+         the contextual tools offer below, so a first-time reader clicking it
+         out of curiosity permanently burned an offer they had not yet
+         qualified to see. #}
       {% set _trust_line %}
-        <div class="cld-trust">
-          <span class="cld-trust-claim">
-            <svg class="cld-trust-lock" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="1.7"/></svg>
-            Secure. Private. Always in sync.
-          </span>
-          <span class="cld-trust-sep" aria-hidden="true"></span>
-          <a class="cld-trust-link" href="/how-it-works">
-            {{ ico.icon('info', 14) }}
-            See how {{ instance_brand_short or 'Agnes' }} works
-          </a>
-        </div>
+        <p class="cld-trust">
+          <svg class="cld-trust-lock" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="1.7"/></svg>
+          Your data and these conversations stay inside your own {{ instance_brand_short or 'Agnes' }}.
+        </p>
       {% endset %}
       {# WHO you are talking to, when it is not the plain chat.
 
@@ -375,62 +374,6 @@
     </aside>
 
     <div id="chat-messages" class="cloud-chat-messages" aria-live="polite"></div>
-
-    {# ── Suggested for you — ABOVE the composer ──────────────────────────────
-       Its own direct child of .cloud-chat-main so flex order (chat.css) can
-       place it between the hero and the composer. It used to close the empty
-       state from inside #chat-empty-extras, under the input.
-
-       Why it leads the ask region now: a reader who does not yet know what to
-       ask cannot act on an empty field, and the chips are the answer to that —
-       so they have to be readable BEFORE the eye reaches the input, not after
-       it has already been passed. Read top-down the page is now "here is what
-       you could ask" → "ask it", which is the order the reader needs them in.
-
-       It stays a sibling AFTER #chat-capabilities in the DOM so the existing
-       ``#chat-capabilities[hidden] ~ …`` rule still hides it the moment a
-       conversation starts. #}
-    <div id="chat-suggested" class="cloud-chat-suggested">
-      <div class="rdb">
-        {# Guided Agnes conversation-starters, directly above the composer so they
-           read as suggestions FOR the input. Items render from the typed task
-           model in js/chat_dashboard.js — each collects any missing input in the
-           shared dialog primitive and submits through chat.js's
-           submitUserMessage (the one conversation flow). The renderer toggles
-           the state elements below so loading / empty degrade section-locally.
-
-           "Suggested for you" is the region's NAME, not a line of visible
-           chrome any more. It was a letterspaced all-caps label sitting between
-           the heading and the input — the single most dashboard-shaped element
-           in the ask region — and directly above a question field, four
-           question-shaped buttons do not need a header to be read as
-           suggestions. What the label was really claiming ("these are derived
-           from what you can reach") is also the one thing a reader can neither
-           verify nor act on, so it cost a line and a section break to say
-           nothing they could use.
-
-           The name survives where it does work: `aria-label` on the section
-           plus a `.cld-sr` heading, so the list of controls is still announced
-           and still navigable by landmark. Screen readers lose nothing; the
-           page loses a band.
-
-           Not "Suggested questions": that exact phrase is the retired hero's
-           heading and a guard bans it returning anywhere in the body
-           (test_renders_dashboard_and_context_line). #}
-        <section class="rdb-actions" id="rdb-actions" aria-label="Suggested for you">
-          <h2 class="rdb-actions-hd cld-sr" id="rdb-actions-hd">Suggested for you</h2>
-          <ul id="rdb-actions-list" class="rdb-actions-list" role="list"></ul>
-          <p id="rdb-actions-loading" class="rdb-panel-note">Loading suggestions&hellip;</p>
-          <div id="rdb-actions-empty" class="rdb-actions-empty" hidden>
-            <p class="rdb-actions-empty-title">No suggested actions yet</p>
-            <p class="rdb-panel-note">
-              Ask {{ instance_brand_short or 'Agnes' }} anything below, or add more relevant sources and
-              capabilities to <a href="/library?stack=in_stack">your Stack</a>.
-            </p>
-          </div>
-        </section>
-      </div>
-    </div>
 
     <form id="chat-form" class="cloud-chat-form">
       {# Slash menu — GET /api/chat/skills backs it (server-normalized,
@@ -640,14 +583,86 @@
         <svg class="cloud-chat-agent-select-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       {# The panel. A filter appears only once the list is long enough to need
-         one — a search box over five rows is furniture. #}
+         one — a search box over five rows is furniture.
+
+         It opens with the CONSEQUENCE stated, because the trigger cannot state
+         it. Picking a row calls `newChat(slug)` (chat.js): it POSTs a new
+         session immediately and abandons the one on screen, and the binding is
+         permanent — scope, memory notebook, pinned model and token budget are
+         all fixed at session creation. Everything about the control's form says
+         "this sets a value" (a caret, a tick on the current row, a persistent
+         label), so a reader will reasonably browse it to see what fits, and
+         browsing costs a session each time; three picks in a few seconds is
+         three sessions, and the concurrency cap refuses the third. One line
+         before the list is the cheapest place to be honest about that. #}
       <div id="chat-agent-select-menu" class="cloud-chat-agent-select-menu" hidden>
+        <p class="cloud-chat-agent-select-note">Picking one starts a new conversation.</p>
         <input type="text" id="chat-agent-select-filter"
                class="cloud-chat-agent-select-filter"
                placeholder="Filter agents" aria-label="Filter agents" hidden>
         <ul id="chat-agent-select-list" class="cloud-chat-agent-select-list"
             role="listbox" aria-label="Choose an agent"></ul>
         <a class="cloud-chat-agent-select-foot" href="/agents">Manage agents</a>
+      </div>
+    </div>
+
+    {# ── Suggested for you — BELOW the composer ──────────────────────────────
+       Its own direct child of .cloud-chat-main; flex order (chat.css) places
+       it under the composer and its agent selector.
+
+       It sat ABOVE the input for a release, on the reasoning that a reader who
+       does not know what to ask cannot act on an empty field, so the chips had
+       to be readable before the eye reached it. What settles the question
+       against that is the composer's own behaviour: chat.js FOCUSES it on load.
+       A page that puts the cursor in a field and then stacks that field's
+       helpers above it is telling the reader two different things about where
+       to start — and the input is the visual anchor regardless (720px, ringed,
+       and now directly under the heading), so suggestions below it are found by
+       simply looking down. It is also where every other chat product puts them.
+
+       Moved in the DOM and not only in `order`: reading and focus order have to
+       agree with the visual order (WCAG 2.4.3), and a CSS-only swap would have
+       left the tab ring jumping from the chips backwards into the input.
+
+       It stays a sibling AFTER #chat-capabilities so the existing
+       ``#chat-capabilities[hidden] ~ …`` rule still hides it the moment a
+       conversation starts. #}
+    <div id="chat-suggested" class="cloud-chat-suggested">
+      <div class="rdb">
+        {# Guided Agnes conversation-starters, directly above the composer so they
+           read as suggestions FOR the input. Items render from the typed task
+           model in js/chat_dashboard.js — each collects any missing input in the
+           shared dialog primitive and submits through chat.js's
+           submitUserMessage (the one conversation flow). The renderer toggles
+           the state elements below so loading / empty degrade section-locally.
+
+           The label reads "Suggested for you", and the word that earns it is
+           "for you": these are not four static examples, they are derived from
+           what this caller can actually reach.
+
+           It was hidden for a release, on the argument that four
+           question-shaped buttons directly above a question field need no
+           header. That argument belonged to the old position. The group sits
+           BELOW the composer now, past the page's one section break, where four
+           unlabelled boxes float attached to nothing — and where a label is
+           also what lets a returning reader SKIP the block in one word instead
+           of parsing four questions to discover it is not the field.
+
+           Not "Suggested questions": that exact phrase is the retired hero's
+           heading and a guard bans it returning anywhere in the body
+           (test_renders_dashboard_and_context_line). #}
+        <section class="rdb-actions" id="rdb-actions" aria-label="Suggested for you">
+          <h2 class="rdb-actions-hd" id="rdb-actions-hd">Suggested for you</h2>
+          <ul id="rdb-actions-list" class="rdb-actions-list" role="list"></ul>
+          <p id="rdb-actions-loading" class="rdb-panel-note">Loading suggestions&hellip;</p>
+          <div id="rdb-actions-empty" class="rdb-actions-empty" hidden>
+            <p class="rdb-actions-empty-title">No suggested actions yet</p>
+            <p class="rdb-panel-note">
+              Ask {{ instance_brand_short or 'Agnes' }} anything below, or add more relevant sources and
+              capabilities to <a href="/library?stack=in_stack">your Stack</a>.
+            </p>
+          </div>
+        </section>
       </div>
     </div>
 

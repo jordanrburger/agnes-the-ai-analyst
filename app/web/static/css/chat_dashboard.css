@@ -52,25 +52,26 @@ html[data-ui-layout="rail"] .rdb {
     text-align: left;
 }
 
-/* The group's heading. On the LANDING it is a NAME and nothing else — the
-   template gives it `.cld-sr` (see style-custom.css) so it stays in the
-   accessibility tree and is drawn nowhere. It was a letterspaced all-caps
-   label between the page heading and the input, which is the most
-   dashboard-shaped thing a page can put in its own best space, to tell a
-   reader that four question-shaped buttons directly above a question field are
-   suggestions.
+/* The group's label. It names what these are — derived from what this caller
+   can actually reach, not four static examples.
 
-   The type rules STAY here rather than moving, because this class is shared:
-   chat.js gives the in-answer follow-ups `rdb-actions-hd
-   cloud-chat-next-actions-hd`, and there the heading is visible and wants
-   exactly this label scale (`.cloud-chat-next-actions-hd` overrides only its
-   margin — the chip and its heading are deliberately ONE component in both
-   places, see the note in chat.css). `.cld-sr` is absolutely positioned and
-   clipped, so it wins over these declarations wherever it is applied. */
+   It was hidden for a release (given `.cld-sr`) on the argument that four
+   question-shaped buttons directly above a question field need no header. That
+   argument died with the move: the group sits BELOW the composer now, past the
+   page's one section break, where an unlabelled row of four boxes floats
+   attached to nothing. A label is also what lets them be skipped — a returning
+   reader who wants the field can see in one word that the next block is not it.
+
+   Shared with the in-answer follow-ups, which chat.js renders as
+   `rdb-actions-hd cloud-chat-next-actions-hd` (that class overrides only the
+   margin — chip and heading are deliberately ONE component in both places, see
+   the note in chat.css). Label scale, not heading scale, so it cannot compete
+   with the page heading. Weight 600, not 650: only 400/500/600/700 Inter faces
+   load, so 650 rendered as 700 and named a weight that does not exist. */
 .rdb-actions-hd {
     margin: 0 0 var(--cld-gap-inner, 10px);
-    font-size: 11px;
-    font-weight: 650;
+    font-size: 11.5px;
+    font-weight: 600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--ds-text-muted);
@@ -120,7 +121,10 @@ html[data-ui-layout="rail"] .rdb {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
 }
-@media (max-width: 560px) {
+/* 540, not a new 560: the sheet already breaks at 540 and adjacent
+   near-duplicate breakpoints are how components start re-flowing at different
+   arbitrary widths. */
+@media (max-width: 540px) {
     .rdb-actions-list { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -154,9 +158,18 @@ html[data-ui-layout="rail"] .rdb {
     min-width: 0;
     display: flex;
     flex-direction: row;
-    align-items: center;
+    /* Top-aligned: with the relevance line back the card is two lines tall,
+       and a centred glyph would float between them. The in-answer follow-ups
+       are one line, where top and centre are the same thing. */
+    align-items: flex-start;
     gap: 8px;
-    padding: 7px 12px 7px 10px;
+    /* 8px leading inset + the 1px border puts the glyph at the same x as the
+       agent selector's glyph and the composer's "+" (measured: 489 / 489 /
+       488). Bordered controls sit their content inside their box; the page's
+       text — heading, greeting, trust line — hangs on the column edge itself.
+       Two insets, deliberately, rather than the five-value scatter these
+       leading glyphs used to land on. */
+    padding: 9px 12px 10px 8px;
     border: 1px solid color-mix(in srgb, var(--ds-border) 70%, transparent);
     /* --ds-radius-btn (9px), not a raw 11px. This chip is a labelled button
        and the design system reserves one radius for those; the hand-set value
@@ -195,7 +208,9 @@ html[data-ui-layout="rail"] .rdb {
     align-items: center;
     justify-content: center;
     width: 18px;
-    height: 18px;
+    /* Matches the title's line box (13px x 1.3 ~ 17px) so the glyph sits ON
+       the first line rather than above it. */
+    height: 17px;
     color: var(--ds-primary-dark, var(--ds-primary));
 }
 
@@ -204,22 +219,29 @@ html[data-ui-layout="rail"] .rdb {
     height: 16px;
 }
 
-/* Title + description on ONE line: bold title, then a muted description that
-   truncates with an ellipsis so the item never wraps to a second row. */
+/* Title over description, STACKED. It was a row with the description hidden,
+   so the row direction was describing a layout with one item in it.
+   `min-width: 0` + `overflow: hidden` are load-bearing and guarded: the title
+   is `flex-shrink: 0` + `nowrap`, so this wrapper is the shrinkable half and
+   the in-answer follow-ups reuse it for exactly that (see chat.js). Those
+   render a title and no description, so a column with one child leaves them
+   unchanged. */
 .rdb-action-txt {
     flex: 0 1 auto;
     min-width: 0;
     display: flex;
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
     overflow: hidden;
 }
 
 .rdb-action-title {
     flex-shrink: 0;
     font-size: 13px;
-    font-weight: 550;
+    /* 600, not 550 — only 400/500/600/700 Inter faces load, so 550 rendered as
+       600 while claiming a weight that does not exist. */
+    font-weight: 600;
     letter-spacing: -0.01em;
     line-height: 1.3;
     color: var(--ds-text-primary);
@@ -228,8 +250,25 @@ html[data-ui-layout="rail"] .rdb {
 
 /* Description hidden — the title alone carries the action (kept in the DOM
    for the button's aria-label). */
+/* The relevance line, VISIBLE again.
+
+   It was `display: none` while its text stayed in the DOM and in the button's
+   `aria-label`, which produced two different products: a screen-reader user
+   heard "Who can see what? — Which groups reach which packages, and who is in
+   them" and a sighted user got four words. "What can nobody reach?" is close
+   to unparseable without it.
+
+   It also left the boxes 34–63% full (average ~47%, varying by 29 points
+   between neighbours), because they had been sized for two lines and kept
+   their width with one line in them — which is what made four equal cells look
+   randomly weighted rather than like a set. Restoring the line fills the
+   measure the grid already committed to and removes the asymmetry in one
+   change. */
 .rdb-action-reason {
-    display: none;
+    color: var(--ds-text-muted);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.35;
 }
 
 .rdb-actions-empty {
@@ -309,11 +348,17 @@ html[data-ui-layout="rail"] .rdb {
 /* ── Responsive ──────────────────────────────────────────────────── */
 
 @media (max-width: 680px) {
-    /* Narrow: a long title may wrap rather than ellipsize, so the row is
-       allowed two lines. The trailing-CTA rules that used to live here went
-       with the CTA itself. */
+    /* Narrow: a long title wraps rather than ellipsizing.
+       `flex-wrap` stays OFF — it was `wrap` here, from when the chip was one
+       row of icon + title and a long title needed a second line. The chip is
+       icon beside STACKED title-over-reason now, and wrapping the outer row
+       moved the ICON onto its own line above the text whenever the text's base
+       size did not fit: measured at 420px, "Find an owner or expert" wanted
+       366px in a 341px cell, so one card in four had its glyph orphaned and
+       its title starting 26px left of the other three. The text wraps inside
+       its own column instead, which is what the rules below are for. */
     .rdb-action {
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
     }
 
     .rdb-action-title,

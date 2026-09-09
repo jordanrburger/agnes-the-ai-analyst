@@ -2906,11 +2906,30 @@ async function initAgentSelect() {
       // rather than assumed: the control's distance to the bottom of the window
       // depends on the empty state's height, which varies with the greeting,
       // the suggestions and whether this instance has any data registered.
+      // Which side, and how tall. The old rule was "flip up if it does not fit
+      // below" — which flips up even when there is LESS room up there, and
+      // that is exactly what happens now that the composer sits high and the
+      // selector with it: the panel opened upward from ~235px and its first
+      // rows, its filter and its note were clipped off the top of the window.
+      //
+      // So: take the roomier side, and never ask for more than that side has.
+      // The list is the flexible part — the note, the filter and the "Manage
+      // agents" foot are fixed — so the budget goes to `--agent-list-max` and
+      // the list scrolls inside whatever is left. A floor keeps a very short
+      // window from collapsing the list to nothing.
       menu.classList.remove("is-up");
-      const room = window.innerHeight - btn.getBoundingClientRect().bottom;
-      if (menu.getBoundingClientRect().height + 12 > room) {
-        menu.classList.add("is-up");
-      }
+      const _r = btn.getBoundingClientRect();
+      const _below = window.innerHeight - _r.bottom - 16;
+      const _above = _r.top - 16;
+      const _wanted = menu.getBoundingClientRect().height;
+      const _side = _wanted > _below && _above > _below ? _above : _below;
+      if (_side === _above) menu.classList.add("is-up");
+      const _list = $("chat-agent-select-list");
+      const _chrome = _wanted - (_list ? _list.getBoundingClientRect().height : 0);
+      menu.style.setProperty(
+        "--agent-list-max",
+        `${Math.max(140, Math.round(_side - _chrome))}px`,
+      );
       if (filter && !filter.hidden) filter.focus();
       _refreshAgents().then(() => {
         if (!menu.hidden) _renderAgentSelectMenu(filter ? filter.value : "");

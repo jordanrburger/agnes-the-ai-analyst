@@ -2859,12 +2859,15 @@ html[data-ui-layout="rail"] .cloud-chat-capabilities {
    credit are hidden and messages (order 0) precede the composer (order 3),
    pinning it to the bottom. */
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-capabilities { order: 1; }
-html[data-ui-layout="rail"] .cloud-chat-main > #chat-suggested { order: 2; }
-html[data-ui-layout="rail"] .cloud-chat-main > #chat-form { order: 3; }
-/* Directly under the composer, ahead of the ways out: "or start with one of
-   your agents" is still part of asking, and the extras below it are the
-   page's exits. */
-html[data-ui-layout="rail"] .cloud-chat-main > #chat-agent-select { order: 4; }
+html[data-ui-layout="rail"] .cloud-chat-main > #chat-form { order: 2; }
+/* Directly under the composer: who this conversation will run as belongs to
+   the input above it, not to the suggestions below. */
+html[data-ui-layout="rail"] .cloud-chat-main > #chat-agent-select { order: 3; }
+/* Then the suggestions, then the one contextual line. Every number here equals
+   the element's DOM position — reading and focus order have to agree with the
+   visual order, and the suggestions were moved in the markup rather than just
+   re-ordered here for exactly that reason (see chat.html). */
+html[data-ui-layout="rail"] .cloud-chat-main > #chat-suggested { order: 4; }
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-empty-extras { order: 5; }
 html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-empty-foot { order: 6; }
 /* The dashboard is ONE centered content column (~1280px): greeting, composer,
@@ -2902,9 +2905,16 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   align-self: center;
   align-items: center;
   /* The introduction: greeting, heading, and — on a first visit only — the
-     lede and the trust line. Centred on the column above the composer. The
-     tight gap keeps the greeting and heading reading as ONE block; breathing
-     room before the suggestions comes from their own section margin below. */
+     lede. LEFT-aligned on the column, like everything below it.
+     It was centred, and that was the page's real composition defect: two text
+     elements asserting a centre axis above four elements hanging off a left
+     edge, so the page committed to neither and the eye had no single line to
+     travel down. Left also matches the product's own page language — /library
+     and /agents lead with a left-aligned title over their content — where a
+     centred heading over a left-aligned composer matched nothing.
+     The tight gap keeps the greeting and heading reading as ONE block. */
+  align-items: flex-start;
+  text-align: left;
   width: var(--rdb-col);
   max-width: none;
   /* `auto` at both ends lets the flex column split the free space between the
@@ -2921,17 +2931,22 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
      have something to divide. */
   margin-top: auto;
   padding: 0;
-  gap: 5px;
-  text-align: center;
+  gap: var(--cld-gap-tight, 5px);
 }
 /* "Ask Agnes anything" — the heading that hands off to the composer below.
    No top margin: the caption sits directly above it (the 5px flex gap), so the
    two read as a single block. */
 html[data-ui-layout="rail"] #chat-capabilities .rdb-ask-heading {
   margin: 0;
-  font-size: clamp(23px, 2vw, 28px);
+  /* Floor raised from 23px and the slope steepened: at `2vw` the heading only
+     reached its designed 28px above ~1400px and bottomed out at 23px below
+     ~1150px, so most laptops rendered it at 24–26px and the size was decided
+     by the window rather than by the design.
+     Weight 700, not 720 — only 400/500/600/700 Inter faces load, so 720
+     rendered as 700 while naming a weight that does not exist. */
+  font-size: clamp(25px, 2.2vw, 28px);
   line-height: 1.15;
-  font-weight: 720;
+  font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--ds-text-primary);
 }
@@ -2967,26 +2982,38 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   --cld-gap-block: 26px;   /* end of a block, same region */
   --cld-gap-section: 40px; /* between the page's two regions */
 }
-html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-suggested {
-  /* The page's one SECTION break. Everything above is orientation — what this
-     is, what it answers from, the two doors, the promise — and everything below
-     is the act of asking. The break used to sit on #chat-form because the
-     composer opened that region; the suggestions open it now, so the boundary
-     moved up with them and the chips + input read as one block. */
-  margin-top: var(--cld-gap-section, 40px);
-}
-/* The section break above already opens the ask region, so the .rdb block gap
-   would double it — the chips carry the region's own top edge, not a second
-   one. (The .rdb in #chat-empty-extras keeps its gap: the ways out DO need
-   separating from the composer above them.) */
-html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) #chat-suggested .rdb {
-  margin-top: 0;
-}
-/* …and the gap it gives up reappears here, INSIDE the ask region, between the
-   chips and the input they feed. Block gap, not section: these two are one
-   thing now — "here is what you could ask" immediately above "ask it". */
+/* ── Every vertical step, stated ──────────────────────────────────────────
+   The measured gaps used to be 5 / 40 / 32 / 12 / 10 — five numbers, only two
+   of which were the tokens the scale declares, and the 12/10 pair at the
+   bottom was two near-identical values reading as a mistake. They came from
+   four places that each added their own: the section margin, #chat-form's own
+   padding, the selector's padding, and the extras' margin. Every step below is
+   now one token, set here, with the contributors zeroed.
+
+   introduction → composer            block   (the ask opens)
+   composer → agent selector          inner   (a control belongs to its field)
+   selector → suggestions             section (the page's ONE real boundary)
+   suggestions → contextual offer     block   (end of a group, same region) */
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-form {
   margin-top: var(--cld-gap-block, 26px);
+  /* Its own padding was adding 6px on top of that margin and 4px under it,
+     which is what made the two gaps around the composer unequal and neither
+     of them a token. */
+  padding: 0;
+}
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-agent-select {
+  padding-top: var(--cld-gap-inner, 10px);
+}
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-suggested {
+  /* The page's one SECTION break. Above it is asking — the introduction, the
+     field, and who the conversation runs as. Below it is the alternative to
+     typing, and then the one contextual line. */
+  margin-top: var(--cld-gap-section, 40px);
+}
+/* The section break above opens the group, so the .rdb wrapper's own block gap
+   would double it. */
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) #chat-suggested .rdb {
+  margin-top: 0;
 }
 /* Both drop the 24px inset in the empty state so their .rdb lands on the SAME
    --rdb-col-narrow grid as the composer — an inset here would sit the chips a
@@ -3030,22 +3057,19 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   align-self: center;
 }
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-empty-extras:not(:empty) {
-  margin-top: var(--cld-gap-inner, 10px);
+  margin-top: var(--cld-gap-block, 26px);
 }
-/* Where the ask group SITS in the surface. `#chat-capabilities` opens with
-   `margin-top: auto` and the footer closes with one, which splits the free
-   space evenly — dead centre. This third `auto` puts a second claim on the
-   space BELOW the group, so it takes two thirds and the top takes one, seating
-   the composer a little above the vertical middle.
+/* Where the ask group SITS in the surface: centred between the top of the
+   surface and the footer, by the two `auto` stops (`#chat-capabilities`
+   opening, the footer closing).
 
-   Which is where a focal element belongs: centred exactly, the group's own
-   mass (heading, four chips, then the input) pushed the composer 70px BELOW
-   the middle of the surface, so the thing the page is for sat lower than the
-   thing introducing it. Measured at 1440x900 and 1440x1080; the fractions are
-   viewport-independent, so it holds on both. */
-html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-empty-extras {
-  margin-bottom: auto;
-}
+   A third `auto` briefly claimed the space below the group so it would take
+   two thirds and seat the composer above the middle. That over-corrected
+   badly — measured at 1440x900 it put the block's optical centre 104px high
+   with a 331px hole beneath it, and 456px at 1080. What made the composer sit
+   low in the first place was the four suggestion cards ABOVE it; they are
+   below it now, so the even split lands the composer where the bias was
+   trying to put it and nothing has to be weighted. */
 
 /* Footer credit — pinned to the very bottom (margin-top:auto). No divider. */
 html[data-ui-layout="rail"] .cloud-chat-empty-foot {
@@ -5235,13 +5259,26 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.cloud-chat-agent-select-btn:hover,
+/* Hover and OPEN are different states and must not look identical — they did,
+   sharing one declaration block, on a menu trigger.
+
+   Hover borrows the product's own outlined-control pattern verbatim
+   (`.lib-vis--editable` / `.lib-addstack` in library.html): primary ink on a
+   primary-light fill with a primary-tinted border. Reusing it rather than
+   inventing one also answers the resting border's low contrast honestly — at
+   rest this control is exactly as visible as every other outlined control in
+   the product, which is a token-level property of `--ds-border`, not something
+   for one control to fix locally. */
+.cloud-chat-agent-select-btn:hover {
+  color: var(--ds-primary);
+  background: var(--ds-primary-light);
+  border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent);
+}
+/* OPEN is heavier and it stays put while the pointer moves into the panel. */
 .cloud-chat-agent-select-btn.is-open {
-  background: var(--ds-surface-dim);
-  /* The border stays put on hover — there is no darker border token, and
-     mixing one here would be inventing a value the palette does not own. The
-     background is the hover channel. */
   color: var(--ds-text-primary);
+  background: var(--ds-surface-dim);
+  border-color: color-mix(in srgb, var(--ds-primary) 45%, transparent);
 }
 .cloud-chat-agent-select-btn:focus-visible {
   outline: var(--ds-focus-outline);
@@ -5251,7 +5288,19 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
    read as a model or mode switch — which is exactly how the control this
    replaced was read. */
 .cloud-chat-agent-select-ico { flex: 0 0 auto; width: 15px; height: 15px; opacity: 0.75; }
-.cloud-chat-agent-select-caret { flex: 0 0 auto; width: 13px; height: 13px; opacity: 0.7; }
+/* The caret turns over when the panel opens — the cheapest possible "this is
+   open", and one that survives greyscale and colour-blindness where a fill
+   change alone does not. */
+.cloud-chat-agent-select-caret {
+  flex: 0 0 auto; width: 13px; height: 13px; opacity: 0.7;
+  transition: transform var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
+}
+.cloud-chat-agent-select-btn.is-open .cloud-chat-agent-select-caret {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-chat-agent-select-caret { transition: none; }
+}
 .cloud-chat-agent-select-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5296,6 +5345,27 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   bottom: calc(100% + 4px);
 }
 .cloud-chat-agent-select-menu[hidden] { display: none; }
+/* It opened with no animation at all, while both of its sibling popovers on
+   this page (`.cloud-chat-plus-menu`, `.cloud-chat-palette`) animate and both
+   carry a reduced-motion guard. Same treatment, same guard. */
+.cloud-chat-agent-select-menu:not([hidden]) {
+  animation: cloudChatAgentSelectIn var(--ds-motion-fast, 120ms) var(--ds-ease-enter, ease-out);
+}
+@keyframes cloudChatAgentSelectIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: none; }
+}
+.cloud-chat-agent-select-menu.is-up:not([hidden]) {
+  animation-name: cloudChatAgentSelectInUp;
+}
+@keyframes cloudChatAgentSelectInUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-chat-agent-select-menu:not([hidden]),
+  .cloud-chat-agent-select-menu.is-up:not([hidden]) { animation: none; }
+}
 .cloud-chat-agent-select-filter {
   width: 100%;
   margin-bottom: 4px;
@@ -5310,6 +5380,16 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   color: var(--ds-text-primary);
   font-family: var(--ds-font);
   font-size: var(--text-sm);
+}
+/* The consequence, stated before the list. Muted and small — it is a caveat,
+   not a heading — but above the rows rather than in the foot, because it has
+   to be read BEFORE a pick, and the foot is where "Manage agents" lives. */
+.cloud-chat-agent-select-note {
+  margin: 2px 8px 6px;
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font);
+  font-size: var(--text-sm);
+  line-height: 1.35;
 }
 .cloud-chat-agent-select-filter[hidden] { display: none; }
 /* Drawn INSIDE the field. The shared focus ring is 2px at +2px offset, which
@@ -5328,8 +5408,20 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 15rem;
+  /* Bounded by the room the panel ACTUALLY has on the side it opens, which
+     chat.js measures and writes into `--agent-list-max` (see the open handler
+     — it also picks the roomier side rather than merely flipping up when the
+     panel does not fit down).
+     A flat 15rem capped the list at 240px against 536px of rows on a 900px
+     viewport with ~300px of surface unused, and cut the fifth row through the
+     middle with no scrollbar, so it read as a render bug rather than as a list
+     that continues. A flat larger value overflowed the top of the window the
+     moment the panel flipped. The fallback stays conservative for the paint
+     before the handler runs. `scrollbar-width: thin` makes the overflow
+     visible where the platform hides it. */
+  max-height: var(--agent-list-max, 15rem);
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 .cloud-chat-agent-select-item {
   display: flex;
@@ -5371,14 +5463,22 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 /* The role, wrapped to two lines. This is where it belongs: in the row that
    makes a name mean something to a reader who did not build the agent, not
    under a chip in the page's most contested vertical space. */
+/* ONE line, clamped. At two it gave the rows three different heights — 30.6px
+   with no role, 45.1px with a short one, 58.6px with a long one — so a list of
+   eleven agents scrolling inside a fixed panel read as ragged rather than as a
+   list. One line means two heights (role or no role), and a role that needs a
+   paragraph is a description, which is what the agent's own page is for.
+
+   `--text-sm` (12px), not `--text-xs` (10px): 10px is below the smallest size
+   anything else on this page uses, and this is the only line that says what an
+   agent is FOR at the moment you pick one. */
 .cloud-chat-agent-select-item-role {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ds-text-secondary);
   font-family: var(--ds-font);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 400;
   line-height: 1.35;
 }
@@ -5400,7 +5500,9 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   border-top: 1px solid var(--ds-border-light);
   color: var(--ds-text-secondary);
   font-family: var(--ds-font);
-  font-size: var(--text-xs);
+  /* `--text-sm`, matching the role lines above it — `--text-xs` (10px) sat
+     below every other size on this page. */
+  font-size: var(--text-sm);
   text-decoration: none;
 }
 .cloud-chat-agent-select-foot:hover { color: var(--ds-text-primary); }
