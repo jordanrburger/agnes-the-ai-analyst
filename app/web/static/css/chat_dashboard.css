@@ -116,7 +116,6 @@ html[data-ui-layout="rail"] .rdb {
     list-style: none;
     margin: 0;
     padding: 0;
-    max-width: min(100%, var(--cld-measure, 100%));
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;

@@ -2882,7 +2882,7 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   overflow-y: auto;
   /* ONE column, and only one. There were three measures on this page — a
      1280px `--rdb-col` for the intro, a `min(60%, 1280px)` for the composer,
-     and a 660px `--cld-measure` shared by the chips and the two cards — so
+     and a 660px measure shared by the chips and the two cards — so
      the intro, the chips, the input and the cards all started at different
      left edges. Nine elements centred on one axis at four different widths is
      what made a deliberately-composed page read as a stack of unrelated
@@ -2973,10 +2973,6 @@ html[data-ui-layout="rail"] #chat-capabilities .rdb-ask-heading {
    boundary that matters. Declared as tokens so the relationship is legible and
    one change moves every surface sharing a step. */
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) {
-  /* The secondary measure is the column itself now — there is nothing left on
-     this page that wants a width of its own. `--cld-measure` survives as an
-     alias because chat_dashboard.css names it for the chip row. */
-  --cld-measure: 100%;
   --cld-gap-tight: 5px;    /* two halves of one line (greeting → heading) */
   --cld-gap-inner: 10px;   /* a label and the thing it labels */
   --cld-gap-block: 26px;   /* end of a block, same region */
