@@ -3781,3 +3781,16 @@ class TestGrantsCountAsDependents:
         assert "it is shared with 1 group, whose members can install it" in html
         assert "Delete this upload and its item" not in html
 
+
+class TestRefreshIsBoundedWithoutStorage:
+    """When sessionStorage throws, the attempt counter cannot survive a full
+    reload, so a 5s reload would never reach its ceiling. The page must not
+    schedule one at all in that case and must say so."""
+
+    def test_no_storage_means_no_timer(self, web_client):
+        _, admin_cookies = _create_admin(web_client)
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert "storageOk = false" in html, "a storage failure must be recorded, not swallowed as n = 0"
+        assert "storageOk && n < GIVE_UP_AFTER" in html, "the reload timer must be gated on working storage"
+        assert "blocks session storage" in html, "the stopped notice must explain why it is not refreshing"
+

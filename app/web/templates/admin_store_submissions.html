@@ -475,17 +475,22 @@
   } else {
     const sig = pendingRows.map((tr) => tr.dataset.href || '').join('|');
     let n = 0;
+    // If storage is unavailable (private mode, a blocking policy) the count
+    // cannot survive a reload, so `n` would read 0 forever and the 5s reload
+    // would never reach its ceiling — the unbounded loop this replaced, back
+    // by a different door. No storage → no timer; say so instead.
+    let storageOk = true;
     try {
       const prev = JSON.parse(sessionStorage.getItem(KEY) || '{}');
       n = prev.sig === sig ? (prev.n || 0) : 0;
       sessionStorage.setItem(KEY, JSON.stringify({ sig: sig, n: n + 1 }));
-    } catch (e) { n = 0; }
+    } catch (e) { n = 0; storageOk = false; }
 
     // 5s while a verdict plausibly lands, then step back. Budget ~5 minutes,
     // which comfortably covers a slow LLM review without polling forever.
     const delay = n < 6 ? 5000 : n < 12 ? 15000 : 30000;
     const GIVE_UP_AFTER = 18;
-    if (n < GIVE_UP_AFTER) {
+    if (storageOk && n < GIVE_UP_AFTER) {
       setTimeout(() => window.location.reload(), delay);
     } else {
       // Say it stopped. Going quiet is its own defect: the admin cannot tell
@@ -494,7 +499,9 @@
       const note = document.createElement('div');
       note.className = 'subs-poll-stopped';
       note.innerHTML =
-        'Stopped auto-refreshing after 5 minutes — a verdict is still outstanding. ' +
+        (storageOk
+          ? 'Stopped auto-refreshing after 5 minutes — a verdict is still outstanding. '
+          : 'Not auto-refreshing — this browser blocks session storage, so the queue cannot pace its reloads. ') +
         '<button type="button" class="subs-poll-again" id="subs-poll-again">Check again</button>';
       host.prepend(note);
       const again = document.getElementById('subs-poll-again');
