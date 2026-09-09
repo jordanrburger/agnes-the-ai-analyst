@@ -192,18 +192,21 @@
        ``#chat-suggested`` and ``#chat-empty-extras`` follow #chat-capabilities
        in the DOM and auto-hide with it (sibling rule) the moment a
        conversation starts — so "New chat" simply returns here. #}
-{# The analyst welcome tour teaches "ask a question / your Library / your admin
-   set this up for you" — to the admin, on an instance where none of it is true
-   yet. `chat_onboarding.js` reads this flag and skips its unattended
-   first-visit launch; a NON-ADMIN is unaffected and still gets the tour on
-   their first visit, which is who it was written for. Cleared automatically
-   once the chain completes, because `admin_setup.complete` flips.
+    {# The analyst welcome tour teaches "ask a question / your Library / your
+       admin set this up for you" — to the admin, on an instance where none of
+       it is true yet. `chat_onboarding.js` reads this flag and skips its
+       unattended first-visit launch; a NON-ADMIN is unaffected and still gets
+       the tour on their first visit, which is who it was written for. Cleared
+       automatically once the chain completes, because `admin_setup.complete`
+       flips.
 
-   It used to sit inside the `_doors` nav this page no longer renders, which is
-   why it is a standalone element now rather than a line inside a card. #}
-{% if admin_setup and not admin_setup.complete %}
-<script>window._agAdminSetupPending = true;</script>
-{% endif %}
+       It used to sit inside the `_doors` nav this page no longer renders, so
+       it is a standalone element now rather than a line inside a card. A
+       <script> carries the UA stylesheet's `display: none`, so it is not a
+       flex item of .cloud-chat-main and cannot disturb the slot order. #}
+    {% if admin_setup and not admin_setup.complete %}
+    <script>window._agAdminSetupPending = true;</script>
+    {% endif %}
     <aside id="chat-capabilities" class="cloud-chat-capabilities">
       {% set _first_name = user.name.split(' ')[0] if user.name else '' %}
       {# The greeting, shared by both intro branches. Extracted so the markup
