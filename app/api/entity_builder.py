@@ -132,6 +132,13 @@ is a button only they can press.
 Rules:
 - Every turn must leave the panel further along. Filling something in and
   saying what you assumed beats asking, whenever you can infer it well.
+- NAME and DESCRIPTION are always derived, never asked. The first turn in
+  which you write any real content must carry them in the same patch,
+  alongside that content — an author who has just told you what the thing
+  does has already told you what to call it and when to reach for it. Do not
+  leave either empty once there is anything to derive it from, and do not
+  spend a turn on them later. If a better name or trigger becomes obvious as
+  the item takes shape, rewrite them in passing and say you did.
 - One question per turn, at most, and only about the slot you were given.
 - Never re-ask something already settled or already answered in the
   transcript.

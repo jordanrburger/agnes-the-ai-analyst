@@ -283,3 +283,43 @@ class TestTheTemplatePreviewAgent:
         assert TestClient(shared_app).post(
             "/api/store/entities/builder/preview-agent", json={"body": "x"}
         ).status_code in (401, 403)
+
+
+class TestNameAndDescriptionAreDerivedNotAsked:
+    """The builder fills name + description on its first substantive turn.
+
+    This class pins the INSTRUCTION, not the behaviour, and says so rather
+    than implying more: the behaviour belongs to the model, and every other
+    model-path test here fakes `_llm_turn` away — mocking the one thing a
+    prompt change acts on would assert nothing at all.
+
+    What the instruction is worth was measured against the live provider
+    (Vertex, claude-sonnet-5), same prompt, same schema, first turn on an
+    empty panel, three runs each:
+
+        without the rule:  patch keys ['body'] ['body'] ['body']
+        with the rule:     ['body','category','description','name'],
+                           ['description','name'], ['description','name']
+
+    So the pin exists to stop the rule being deleted silently, which would
+    put the panel back to a name and a trigger the author has to sit through
+    two more turns to get.
+    """
+
+    def test_the_system_prompt_orders_them_derived_on_the_first_write(self):
+        from app.api.entity_builder import SYSTEM
+
+        # Collapsed, so re-wrapping the paragraph does not fail the pin —
+        # the rule is the words, not where the lines happen to break.
+        prose = " ".join(SYSTEM.split())
+
+        assert "NAME and DESCRIPTION are always derived, never asked" in prose
+        assert "first turn in which you write any real content must carry them" in prose
+
+    def test_both_fields_are_patchable_for_every_markdown_type(self):
+        """The rule is only obeyable if the patch can carry them."""
+        from app.api.entity_builder import PATCHABLE
+
+        for type_ in ("skill", "agent", "plugin"):
+            assert "name" in PATCHABLE[type_]
+            assert "description" in PATCHABLE[type_]
