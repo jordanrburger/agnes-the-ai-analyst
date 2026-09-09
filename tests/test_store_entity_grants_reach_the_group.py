@@ -220,3 +220,43 @@ def test_sharing_a_store_entity_is_owner_scoped_not_admin_only():
 
     assert ResourceType.STORE_ENTITY.value in SHAREABLE_TYPES
     assert ResourceType.STORE_ENTITY.value in _OWNER_RESOLVERS
+
+
+class TestPrivateIsNeverOrganizationPublished:
+    """"Organization" is a trust mark, and a private item has no organization.
+
+    The builder stamped `publisher_kind: 'organization'` on anything an ADMIN
+    created, independent of the private/everyone choice they had just made.
+    The item really was private — `visibility_status='hidden'`, no
+    `resource_grants` row — but its card read "Your organization" with an
+    Organization badge, which is how an author who deliberately chose Private
+    is told their skill went out to the company.
+    """
+
+    def test_admin_private_entity_is_self_published(self, client):
+        _, admin = _user(client, "root-pk@x.com", admin=True)
+        eid = _private_entity(client, admin, name="kept-to-myself", publisher="organization")
+
+        r = client.get(f"/api/store/entities/{eid}", cookies=admin)
+        assert r.status_code == 200, r.text
+        assert r.json()["publisher_kind"] == "user", (
+            "a private item claimed an organization publisher — the badge says "
+            "shared-with-the-company on something only its owner can reach"
+        )
+
+    def test_admin_everyone_entity_still_organization_published(self, client):
+        """The guard is scoped to private; org publishing itself is untouched."""
+        _, admin = _user(client, "root-pk2@x.com", admin=True)
+        r = client.post(
+            "/api/store/entities/from-markdown",
+            cookies=admin,
+            json={
+                "name": "shared-on-purpose",
+                "description": _DESC,
+                "skill_md": _BODY,
+                "access": "everyone",
+                "publisher_kind": "organization",
+            },
+        )
+        assert r.status_code == 201, r.text
+        assert r.json()["publisher_kind"] == "organization"

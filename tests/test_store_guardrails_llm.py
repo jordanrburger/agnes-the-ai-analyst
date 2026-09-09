@@ -802,6 +802,33 @@ class TestVertexMode:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-static")
         assert default_api_key_loader() == "sk-static"
 
+    def test_configured_vertex_beats_a_stray_static_key(self, monkeypatch):
+        """`ai.provider: vertex` wins over a key that merely happens to be set.
+
+        The loader used to ask "is a key present?" before "which provider is
+        configured?", so an instance running `ai.provider: vertex` WITH an
+        unused ANTHROPIC_API_KEY still sent guardrail review to the direct
+        Anthropic API — which is how a review died on that workspace's spend
+        cap while every other LLM path on the same instance ran happily on
+        Vertex. `connectors.llm.factory.vertex_config_or_none` has always
+        documented the opposite precedence ("explicit config wins"); this is
+        the guardrail path agreeing with it instead of re-deciding.
+        """
+        from src.store_guardrails.runner import default_api_key_loader
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-unused-but-present")
+        with patch("connectors.llm.factory.vertex_config_or_none", return_value=("p", "global")):
+            assert default_api_key_loader() == ""
+
+    def test_llm_api_key_does_not_beat_configured_vertex(self, monkeypatch):
+        """Same precedence for the LLM_API_KEY back-compat alias."""
+        from src.store_guardrails.runner import default_api_key_loader
+
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.setenv("LLM_API_KEY", "sk-unused-but-present")
+        with patch("connectors.llm.factory.vertex_config_or_none", return_value=("p", "global")):
+            assert default_api_key_loader() == ""
+
     def test_llm_review_builds_vertex_extractor_on_empty_key(self, plugin_dir):
         from src.store_guardrails.llm_review import review_bundle
 

@@ -474,17 +474,28 @@ def default_api_key_loader() -> str:
     Returns ``""`` (a documented sentinel, not an error) when the instance
     is configured for Vertex — that mode has no static key at all; the
     review call-sites build a VertexExtractor when they see it.
+
+    The configured PROVIDER is asked first, before any key is read. This
+    used to run the other way round, so an instance on ``ai.provider:
+    vertex`` that also had an ANTHROPIC_API_KEY set — unused by every other
+    LLM path there — sent guardrail review to the direct Anthropic API, and
+    a review died on that workspace's spend cap while the rest of the
+    instance ran fine on Vertex. ``vertex_config_or_none`` is the single
+    owner of that precedence ("explicit config wins"; a static key decides
+    only when there is no ``ai:`` block at all), so deferring to it means
+    this path no longer re-decides and cannot disagree.
     """
+    from connectors.llm.factory import vertex_config_or_none
+
+    if vertex_config_or_none():
+        return ""
+
     key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if not key:
         # Fall back to LLM_API_KEY for parity with the factory's
         # backward-compat resolution path.
         key = os.environ.get("LLM_API_KEY", "").strip()
     if not key:
-        from connectors.llm.factory import vertex_config_or_none
-
-        if vertex_config_or_none():
-            return ""
         raise RuntimeError(
             "Guardrail LLM review requires ANTHROPIC_API_KEY (or LLM_API_KEY) "
             "in the environment — or ai.provider: vertex in instance.yaml. "

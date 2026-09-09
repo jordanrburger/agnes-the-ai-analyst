@@ -2929,6 +2929,16 @@ async def create_entity(
         raise HTTPException(status_code=400, detail="invalid_publisher_kind")
     if publisher_kind == "organization" and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=403, detail="admin_required_for_publisher_kind")
+    # A PRIVATE item is owner-only, so there is no organization standing
+    # behind it to publish it: "Organization" is a trust mark, and on a
+    # private item it claimed a publisher the author never chose while
+    # reading, on the card, as though the thing had been shared company-wide.
+    # Coerced rather than refused — the pairing is a category error, not a
+    # request to reject, and every caller (the builder, the upload form, the
+    # JSON siblings that route their `access` through here) gets the same
+    # answer without having to know the rule.
+    if access == "private" and publisher_kind == "organization":
+        publisher_kind = "user"
 
     try:
         username = sanitize_username(user["email"])
