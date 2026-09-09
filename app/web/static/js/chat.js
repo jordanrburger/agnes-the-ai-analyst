@@ -93,6 +93,13 @@ function renderMarkdownSafe(text) {
 
 let ws = null;
 let currentChatId = null;
+/** The agent the EMPTY STATE is currently showing, held until the first
+ *  message binds it. Two values because the two consumers differ: the slug is
+ *  what `newChat` posts, and the id is what the panel ticks and
+ *  `_agentById` resolves for the hero. `null` on both means the default agent
+ *  — the plain chat — which posts no `agent_slug` at all. */
+let _pendingAgentSlug = null;
+let _pendingAgentId = null;
 /** Bumped by every `openSession` call. A call whose generation is no longer
  *  the newest one has been superseded — the user clicked another conversation,
  *  or a submit re-opened this one — and must not paint into the transcript or
@@ -2654,60 +2661,21 @@ function _namedAgentForSession() {
  * The default agent gets NOTHING, in either state. Badging the ordinary case
  * is how a badge stops being read. */
 function _syncAgentIdentity() {
+  // The HERO is the identity now, in every state — see `_renderAgentHero`.
+  // This function used to fill a separate "You're chatting with X agent" block
+  // (`#chat-agent-intro`) that existed only for a non-default agent and only
+  // before the first turn, so the page had two ways to say who was answering
+  // and neither said it in the ordinary case. That block is gone; what is left
+  // here is the THREAD badge, which is a different job: it carries the binding
+  // for the life of a conversation, once the hero is off screen.
+  _renderAgentHero();
+  const badge = $("chat-thread-agent");
+  if (!badge) return;
   const agent = _namedAgentForSession();
-  const name = _agentLabel(agent);
-
-  // 1. The hero, before the first turn. The whole block swaps: `has-agent-intro`
-  //    hides the greeting/heading/lede that would otherwise be making a
-  //    competing claim about what this page is for (rule in chat.css).
-  const intro = $("chat-agent-intro");
-  const aside = $("chat-capabilities");
-  if (intro) {
-    const nameEl = $("chat-agent-intro-name");
-    const roleEl = $("chat-agent-intro-role");
-    if (agent) {
-      if (nameEl) nameEl.textContent = name;
-      if (roleEl) {
-        // The agent's own role line when its owner wrote one. The fallback is
-        // deliberately about the ARRANGEMENT rather than the agent — anything
-        // that guessed at what this particular agent does would be inventing a
-        // description its owner declined to write.
-        roleEl.textContent = agent.role
-          || "One of your agents, with its own knowledge and permissions.";
-        roleEl.hidden = false;
-      }
-    }
-    intro.hidden = !agent;
-    if (aside) aside.classList.toggle("has-agent-intro", !!agent);
-  }
-
-  // The suggested questions go with it. They are INSTANCE-level prompts —
-  // "Who can see what?", "What are we missing definitions for?" — computed
-  // from what this deployment holds and offered to everyone; under a heading
-  // that just said "You're chatting with Delivery Health" they read as that
-  // agent's suggestions, which is a claim nothing behind them supports. An
-  // agent has no suggestions of its own to put here yet (there is no authored
-  // field for them on `agents`), so the honest state is none rather than four
-  // wrong ones. The class rides `.cloud-chat-main` because #chat-suggested is
-  // the intro panel's SIBLING, not its child.
-  const main = document.querySelector(".cloud-chat-main");
-  if (main) main.classList.toggle("has-agent-intro", !!agent);
-
-  // 2. The thread header, for the life of the conversation. The agent is bound
-  //    at session creation and cannot be re-pointed, so this is a fact about
-  //    the thread, which is exactly what the header is for.
-  // The selector's button states the current agent, so it follows the identity
-  // rather than being painted only at boot.
-  _syncAgentSelect();
-
-  const chip = $("chat-thread-agent");
-  if (chip) {
-    chip.textContent = name;
-    chip.title = agent
-      ? `This conversation runs as ${name} — start a new chat to talk to someone else`
-      : "";
-    chip.hidden = !agent;
-  }
+  // Withheld for the default agent: that is the plain chat, and badging the
+  // ordinary case is how a badge stops being read.
+  badge.textContent = agent ? _agentLabel(agent) : "";
+  badge.hidden = !agent;
 }
 
 /** The caller's named agents, most recently talked to first.
@@ -2832,14 +2800,22 @@ function _renderAgentSelectMenu(filter) {
 
     const choose = () => {
       _closeAgentSelect();
-      // `undefined`, not `null`: newChat only sets `agent_slug` on a truthy
-      // value, and the slugless default entry must post the plain create.
-      newChat(a.slug || undefined).catch((err) => {
-        console.error("chat: could not start a session as agent", err);
-        if (window.appToast) {
-          window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
-        }
-      });
+      // HOLD the choice; do not spend a session on it.
+      //
+      // This used to call `newChat(slug)` — a POST, immediately, per click. So
+      // the one obvious thing to do with an agent picker (try three, see which
+      // fits) cost three sessions in about four seconds and the concurrency cap
+      // refused the third, and that cost is why the control had to be small and
+      // apologetic in the first place. `ensureWsReady` already creates the
+      // session lazily on the first send, so the slug can simply wait there.
+      //
+      // Nothing is bound until a message goes: the empty state recomposes for
+      // the agent, and `chat_sessions.agent_id` is still written exactly once,
+      // at the INSERT the first message triggers.
+      _pendingAgentSlug = a.slug || null;
+      _pendingAgentId = a.is_default ? null : a.id;
+      _syncAgentSelect();
+      _renderAgentHero({ animate: true });
     };
     li.addEventListener("click", choose);
     li.addEventListener("keydown", (e) => {
@@ -2858,25 +2834,134 @@ function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
   if (!wrap || !label) return;
-  // Two or more agents, or no control. One entry is not a choice — and the one
-  // entry a caller with no agents of their own has is the default, which is
-  // what the composer directly above already talks to. Counted on the ROWS the
-  // panel would actually offer, so the rule reads the way it is stated rather
-  // than as a claim about a filtered list somewhere else.
-  wrap.hidden = _agentSelectRows().length < 2;
-  if (wrap.hidden) {
-    _closeAgentSelect();
-    return;
-  }
-  const brand = wrap.dataset.brand || "Agnes";
-  const current = _namedAgentForSession();
-  const name = current ? _agentLabel(current) : brand;
-  label.textContent = name;
+  // ALWAYS rendered — this element is the page's identity as well as its
+  // control, and the identity is true whether or not there is an alternative.
+  // It used to hide itself below two agents, which was right while "who" and
+  // "how do I change it" lived in different elements and this was only the
+  // second; now hiding it would take the heading with it. With nothing to
+  // choose it renders as TEXT (`is-static` drops the caret and the hover), so
+  // it never offers a menu of one.
+  wrap.hidden = false;
+  const rows = _agentSelectRows();
+  const canChoose = rows.length > 1;
+  wrap.classList.toggle("is-static", !canChoose);
   const btn = $("chat-agent-select-btn");
   if (btn) {
-    btn.title = current && current.role
-      ? `${current.role} — choose which agent to chat with`
-      : "Choose which agent to chat with";
+    btn.disabled = !canChoose;
+    if (canChoose) btn.setAttribute("aria-haspopup", "listbox");
+    else btn.removeAttribute("aria-haspopup");
+  }
+  if (!canChoose) _closeAgentSelect();
+  const brand = wrap.dataset.brand || "Agnes";
+  const current = _selectedAgent();
+  label.textContent = current ? _agentLabel(current) : brand;
+  if (btn) {
+    btn.title = canChoose ? "Choose which agent to chat with" : "";
+  }
+}
+
+/** The agent the empty state is showing: the one bound to an open session
+ *  once there is one, otherwise the one the reader picked and has not sent to
+ *  yet. `null` is the default agent — the plain chat.
+ *
+ *  Two sources because the empty state and a live thread answer the question
+ *  differently: mid-conversation the binding is a fact (`_currentAgentId`,
+ *  fixed at session creation), and before it the binding is an intention. */
+function _selectedAgent() {
+  const live = _namedAgentForSession();
+  if (live) return live;
+  if (currentChatId) return null; // a live session on the DEFAULT agent
+  return _pendingAgentId ? _agentById(_pendingAgentId) : null;
+}
+
+/** What each agent REACHES, and the starters that follow — embedded at render
+ *  by the /chat route (see `_chat_agent_reach`) so a switch recomposes without
+ *  a round-trip. Read once; a missing slug simply has no scope to name. */
+let _agentReach = null;
+function _reachFor(slug) {
+  if (_agentReach === null) {
+    _agentReach = {};
+    try {
+      const el = document.getElementById("chat-agent-reach-data");
+      if (el) _agentReach = JSON.parse(el.textContent) || {};
+    } catch (_) { /* a bad blob must not take the landing down */ }
+  }
+  return (slug && _agentReach[slug]) || null;
+}
+
+/** Paint the hero for whichever agent is selected: name, description, what it
+ *  can reach, and its own starters.
+ *
+ *  `animate` runs the RECOMPOSE — the orb and the composer never move, and the
+ *  three things that change settle together rather than the page blinking
+ *  between two layouts. The class is removed on the next frame so the
+ *  transition has two states to run between.
+ *
+ *  Everything is written with textContent: names, roles and package names are
+ *  user- and admin-authored. */
+function _renderAgentHero({ animate = false } = {}) {
+  const hero = $("chat-hero");
+  const desc = $("chat-agent-desc");
+  const reach = $("chat-agent-reach");
+  const sugg = $("chat-suggested");
+  if (!hero) return;
+
+  const agent = _selectedAgent();
+  const reachData = agent ? _reachFor(agent.slug) : null;
+  const starters = (reachData && reachData.starters) || [];
+
+  const paint = () => {
+    _syncAgentSelect();
+    if (desc) {
+      // The default agent keeps the sentence the server rendered — it is the
+      // product's own description and there is no `role` behind it.
+      if (agent) desc.textContent = agent.role || desc.dataset.fallback || "";
+      else if (desc.dataset.fallback) desc.textContent = desc.dataset.fallback;
+    }
+    if (reach) {
+      reach.textContent = "";
+      const items = (reachData && reachData.items) || [];
+      if (items.length) {
+        for (const it of items) {
+          const s = document.createElement("span");
+          s.className = "cld-reach-item";
+          s.textContent = it.name;
+          reach.appendChild(s);
+        }
+      } else {
+        // No named scope — either the plain chat, or an agent whose scope mode
+        // is `all`. Both reach whatever their owner reaches, and that is worth
+        // SAYING: this line is half of what makes an answer trustworthy, and a
+        // silent gap where the other agents show two package names reads as
+        // missing data rather than as "no restriction".
+        const s = document.createElement("span");
+        s.className = "cld-reach-all";
+        s.textContent = "Everything you can reach";
+        reach.appendChild(s);
+      }
+    }
+    updateDashboardSuggestions(null, starters);
+  };
+
+  // Paint FIRST and always, synchronously. An earlier version deferred the
+  // paint into `requestAnimationFrame` so the transition had a start state to
+  // run from — and rAF does not fire in a hidden tab, so a switch made just
+  // before the tab went to the background left the identity saying one thing
+  // and the description another until something forced a frame. The content is
+  // never allowed to depend on the animation.
+  paint();
+  if (!animate) return;
+  // The settle is a one-shot ANIMATION, restarted by a synchronous reflow —
+  // no rAF, no second state to schedule. The orb and the composer are not in
+  // the list: they do not change between agents, and holding them still is
+  // what makes this read as one screen recomposing rather than two screens
+  // swapping.
+  const settling = [$("chat-agent-select-label"), desc, reach, $("rdb-actions-list")];
+  for (const el of settling) {
+    if (!el) continue;
+    el.classList.remove("cld-settle");
+    void el.offsetWidth; // reflow — restarts the animation on the same element
+    el.classList.add("cld-settle");
   }
 }
 
@@ -7090,7 +7175,10 @@ async function ensureWsReady() {
   if (currentChatId) {
     await openSession(currentChatId);
   } else {
-    await newChat();
+    // The agent the empty state was showing when the reader hit send. This is
+    // the ONLY place a picked agent becomes a session — see the switcher's
+    // `choose` above for why it is not bound at pick time.
+    await newChat(_pendingAgentSlug || undefined);
   }
   for (let i = 0; i < 60; i++) {
     if (ws && ws.readyState === 1) return;

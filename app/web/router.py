@@ -13113,6 +13113,10 @@ async def chat_page(
         # definition, in chrome, where the switch is chrome.
     )
     ctx["chat_capabilities"] = _chat_capability_snapshot(conn, user)
+    # What each of the caller's agents reaches, and the starters that follow
+    # from it — embedded rather than fetched so switching agents recomposes the
+    # landing without a round-trip. See `_chat_agent_reach`.
+    ctx["chat_agent_reach"] = _chat_agent_reach(user)
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
@@ -13163,6 +13167,107 @@ def _chat_instance_org() -> str:
     except Exception:
         logger.exception("chat empty state: instance org lookup failed")
         return ""
+
+
+def _chat_agent_reach(user: dict) -> dict:
+    """What each of the caller's agents REACHES, and the starters that follow.
+
+    The chat landing recomposes around whichever agent is selected, and two of
+    the three things it shows about one are not on the agent record: the names
+    of the knowledge it is scoped to, and the questions worth suggesting under
+    its name. Both are one lookup away and neither may be invented.
+
+      * ``items`` — the agent's ``knowledge`` ids resolved to (kind, name).
+        The ids are all this side has; the kind is re-derived by probing the
+        three registries a knowledge id can belong to, exactly as
+        ``_classify_knowledge`` does for the write path.
+      * ``starters`` — the ``example_questions`` of the DATA PACKAGES in that
+        scope. Admin-authored, per package, so a starter under an agent's name
+        is a question that agent can actually answer. An empty list means
+        "nothing specific to say", and the client falls back to the
+        deployment-wide task set.
+
+    This is why the landing used to withhold suggestions from a named agent
+    altogether: the deployment-wide set is computed from what the INSTANCE
+    holds and offered to everyone, so under an agent's name it read as the
+    agent's own with nothing behind it. Now there is something behind it.
+
+    An agent whose scope mode is ``all`` reaches whatever its owner reaches, so
+    it gets no items and no starters — the generic set is already the honest
+    answer for it, and naming "everything" as a list of chips would be a
+    different claim.
+
+    Embedded at render like ``chat_capabilities`` rather than fetched: the
+    switch has to recompose without a blink, and a per-switch round-trip is
+    exactly a blink. Keyed by slug; a slug the client does not find here (an
+    agent created since this page loaded) falls back to the generic set.
+
+    Best-effort throughout — a landing page must not fail because one registry
+    read did.
+    """
+    out: dict = {}
+    try:
+        import json
+
+        from src.repositories import agents_repo, data_packages_repo, file_corpora_repo, memory_domains_repo
+
+        rows = agents_repo().list_for_user(user["id"]) or []
+    except Exception:
+        logger.exception("chat empty state: agent reach lookup failed")
+        return out
+
+    # One cache per render: several agents commonly share a package, and each
+    # miss is a repo read.
+    _seen: dict = {}
+
+    def _resolve(item_id: str):
+        if item_id in _seen:
+            return _seen[item_id]
+        found = None
+        for kind, lookup in (
+            ("data_package", lambda i: data_packages_repo().get(i)),
+            ("memory_domain", lambda i: memory_domains_repo().get(i)),
+            ("collection", lambda i: file_corpora_repo().get(i)),
+        ):
+            try:
+                row = lookup(item_id)
+            except Exception:
+                row = None
+            if row:
+                found = (kind, row)
+                break
+        _seen[item_id] = found
+        return found
+
+    for row in rows:
+        slug = (row.get("slug") or "").strip()
+        if not slug:
+            continue
+        items: list = []
+        starters: list = []
+        # `knowledge` is stored as JSON text by the builder; the list endpoint
+        # decodes it, this one may see either shape.
+        raw = row.get("knowledge") or []
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw) or []
+            except Exception:
+                raw = []
+        for item_id in raw[:12]:
+            hit = _resolve((item_id or "").strip())
+            if not hit:
+                continue
+            kind, obj = hit
+            name = (obj.get("name") or obj.get("title") or "").strip()
+            if name:
+                items.append({"kind": kind, "name": name})
+            if kind == "data_package":
+                for q in (obj.get("example_questions") or [])[:4]:
+                    q = (q or "").strip()
+                    if q and q not in starters:
+                        starters.append(q)
+        out[slug] = {"items": items, "starters": starters[:4]}
+    return out
 
 
 def _chat_capability_snapshot(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:

@@ -6496,11 +6496,144 @@ details.section-card > summary {
 
    All `--ds-*` tokens, so every palette theme follows with no override. */
 
+/* ══ The hero: orb, identity, description, reach ═══════════════════════════
+   One focal point and one identity. The previous pass hung nine elements off
+   a single left edge with nothing anchoring the column, which reads as
+   unstyled rather than as composition — a centred axis only works when
+   something SHAPED sits on it, and the orb is that thing.
+
+   Everything here is centred on the column, and the vertical steps are the
+   page's own scale (see the `--cld-gap-*` tokens in chat.css). */
+.cld-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    width: 100%;
+    /* The one place this page spends real space. The orb needs air above it or
+       it reads as a favicon that wandered onto the page. */
+    margin: 0 0 var(--cld-gap-section, 40px);
+}
+
+/* ---- The orb ----
+   The brand mark at page scale, with a halo that IS its own gradient. The orb
+   is a raster (192px source) whose palette runs indigo #001860 → #4860c0 →
+   teal #189090; `--ds-kind-agent` (violet) through `--ds-primary` (sky) is
+   that same arc in tokens, so the halo reads as the orb's light rather than as
+   a coloured circle someone put behind it. Two radials, offset from each
+   other, so the light has a direction. */
+.cld-orb {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 22px;
+}
+.cld-orb::before {
+    content: "";
+    position: absolute;
+    /* Wider than the mark and centred on it: a halo the same size as the orb
+       is a ring, not light. */
+    inset: -58px;
+    border-radius: 50%;
+    background:
+        radial-gradient(46% 46% at 38% 30%,
+            color-mix(in srgb, var(--ds-kind-agent) 22%, transparent), transparent 70%),
+        radial-gradient(52% 52% at 68% 72%,
+            color-mix(in srgb, var(--ds-primary) 20%, transparent), transparent 72%);
+    filter: blur(18px);
+    opacity: 0.85;
+    pointer-events: none;
+}
+.cld-orb-img {
+    position: relative;
+    display: block;
+    /* The mark sits ON the light, so it gets the lift and the halo does not. */
+    filter: drop-shadow(0 6px 18px color-mix(in srgb, var(--ds-kind-agent) 26%, transparent));
+}
+
+/* ---- The description ----
+   Who is answering, for EVERYONE. Held to a reading measure and centred under
+   the identity it belongs to. */
+.cld-desc {
+    margin: 10px 0 0;
+    max-width: 52ch;
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--ds-text-secondary);
+}
+
+/* ---- What it can reach ----
+   The other half of trusting an answer. Small, muted, and a LIST rather than
+   a sentence: these are named things, and a reader scans them for one they
+   recognise. Empty (and gone) when there is nothing specific to name. */
+.cld-reach {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    margin: 12px 0 0;
+    font-size: 12.5px;
+    color: var(--ds-text-muted);
+}
+.cld-reach:empty { display: none; }
+.cld-reach-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+/* A dot, not an icon: these are three different KINDS of thing (packages,
+   memory domains, collections) and a per-kind glyph at 12px would be three
+   unreadable shapes. The dot says "one of several"; the name does the work. */
+.cld-reach-item::before {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--ds-primary) 55%, transparent);
+}
+.cld-reach-all { color: var(--ds-text-muted); }
+
+/* ---- The recompose ----
+   Switching agents must not blink between two unrelated layouts. The orb and
+   the composer never move; the four things that DO change — the name, the
+   description, the reach line and the starters — settle together, lifting a
+   few pixels as they arrive.
+
+   A one-shot ANIMATION rather than a transition between two class states: a
+   transition needs the start state painted before the end state, which means
+   deferring the content into a frame callback, and `requestAnimationFrame`
+   does not fire in a hidden tab. Content must never wait on an animation, so
+   chat.js paints synchronously and restarts this with a reflow. */
+@keyframes cldSettle {
+    from { opacity: 0; transform: translateY(5px); }
+    to   { opacity: 1; transform: none; }
+}
+.cld-settle {
+    animation: cldSettle var(--ds-motion-med, .24s) var(--ds-ease-enter, ease-out) both;
+}
+/* The starters settle a beat after the identity above them, so the block reads
+   as one movement with a direction rather than four things twitching at once. */
+#rdb-actions-list.cld-settle { animation-delay: 60ms; }
+@media (prefers-reduced-motion: reduce) {
+    .cld-settle { animation: none; }
+}
+
+/* ---- The setup state keeps the orb and drops the identity ----
+   Nothing is registered, so the only agent is the default one and it reaches
+   nothing; "who is answering" is not the question. The branch below the hero
+   states the job instead. */
+.cld-hero.is-setup #chat-agent-select,
+.cld-hero.is-setup .cld-desc,
+.cld-hero.is-setup .cld-reach { display: none; }
+.cld-hero.is-setup { margin-bottom: var(--cld-gap-block, 26px); }
+
 /* The greeting locates the reader; it must not compete with the heading. */
 .cld-greet {
-    /* `flex-start`, not `center`: the introduction hangs off the column's left
-       edge with everything else on the page (see the note in chat.css). */
-    display: flex; align-items: center; gap: 6px;
+    /* Centred with the rest of the column — it opens a composition whose axis
+       is the orb below it. */
+    display: flex; align-items: center; justify-content: center; gap: 6px;
     margin: 0;
     font-size: 13px; font-weight: 500;
     color: var(--ds-text-muted);
@@ -6518,19 +6651,14 @@ details.section-card > summary {
    the ordinary state — see the template; the zero state keeps it, because
    there it is a live fact about the instance rather than an introduction.
 
-   `.cld-agent-intro-role` is the same slot saying something more specific — the
-   agent's own role line, when the conversation runs as one the caller named. It
-   shares the rule rather than the class so a test that reads "the page's lede"
-   by splitting on `class="cld-lede"` cannot land on the agent block instead. */
-.cld-lede,
-.cld-agent-intro-role {
-    /* `0` at the sides, not `auto`: centring a 56ch measure inside a 720px
-       column gave the lede a left edge of its own, ~24px inside the heading
-       above it and the composer below it — three left edges in one block. It
-       starts where they start now and simply ends sooner.
-       The top step is `tight` because the intro column's own flex gap
-       contributes the other half; the two together land on `inner`. */
-    margin: var(--cld-gap-tight, 5px) 0 0;
+   It used to share this rule with `.cld-agent-intro-role`, the retired
+   "you're chatting with X" block's own line. The hero's `.cld-desc` carries
+   the agent's role now, at its own size, so nothing else needs the lede's. */
+.cld-lede {
+    /* Centred on the column, held to a reading measure. It was `margin: … 0 0`
+       for one pass, when the whole page hung off a left edge; on a centred
+       axis that gives the lede an edge of its own. */
+    margin: var(--cld-gap-tight, 5px) auto 0;
     max-width: 56ch;
     /* 15px. At 14px it sat 1px above the greeting and 1.5px above the trust
        line, so a first-time reader's main orientation text read at the same
@@ -6584,7 +6712,7 @@ details.section-card > summary {
 
    Left-aligned on the column with the rest of the introduction. */
 .cld-trust {
-    display: flex; align-items: center;
+    display: flex; align-items: center; justify-content: center;
     gap: 6px;
     /* `inner`, less the intro column's flex gap: it belongs to the lede above
        it rather than standing as a region of its own. */

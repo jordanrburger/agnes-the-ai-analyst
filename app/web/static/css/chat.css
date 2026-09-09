@@ -2904,17 +2904,14 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-capabilities {
   align-self: center;
   align-items: center;
-  /* The introduction: greeting, heading, and — on a first visit only — the
-     lede. LEFT-aligned on the column, like everything below it.
-     It was centred, and that was the page's real composition defect: two text
-     elements asserting a centre axis above four elements hanging off a left
-     edge, so the page committed to neither and the eye had no single line to
-     travel down. Left also matches the product's own page language — /library
-     and /agents lead with a left-aligned title over their content — where a
-     centred heading over a left-aligned composer matched nothing.
-     The tight gap keeps the greeting and heading reading as ONE block. */
-  align-items: flex-start;
-  text-align: left;
+  /* CENTRED, and now it holds: the orb is a shape on the axis, so the axis is
+     asserted by something other than text that happens to be middle-aligned.
+     An intermediate version left-aligned everything for exactly the opposite
+     reason — nine elements on one edge with no focal point — and that read as
+     unstyled rather than as composition. The fix was never the alignment; it
+     was that the page had nothing to centre ON. */
+  align-items: center;
+  text-align: center;
   width: var(--rdb-col);
   max-width: none;
   /* `auto` at both ends lets the flex column split the free space between the
@@ -3047,7 +3044,7 @@ html[data-ui-layout="rail"] .cloud-chat-empty-extras {
    of its own. Empty and zero-height whenever there is nothing to offer, which
    is most readers most of the time. */
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-empty-extras {
-  align-items: flex-start;
+  align-items: center;
   width: var(--rdb-col);
   max-width: 100%;
   align-self: center;
@@ -5091,70 +5088,22 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
    the plain chat and needs no badge; every rule here only ever fires for an
    agent the caller built and named. */
 
-/* The hero, before the first turn. It REPLACES the generic intro rather than
-   stacking on it: chat.js puts `has-agent-intro` on the panel and the greeting,
-   heading and lede below go away, because a page cannot simultaneously say
-   "Ask Agnes anything" and "you're chatting with Delivery Health" without one
-   of them being wrong. Child combinator throughout — the intro's own heading
-   and lede are nested one level deeper and must survive. */
-.cloud-chat-capabilities.has-agent-intro > .cld-greet,
-.cloud-chat-capabilities.has-agent-intro > .rdb-ask-heading,
-.cloud-chat-capabilities.has-agent-intro > .cld-lede,
-/* The introduction's closing trust line goes with the lede it closes — a
-   first-time reader arriving through an agent's own front door would otherwise
-   get "you're chatting with Delivery Health" followed by the generic page's
-   "Secure. Private. Always in sync.", which is the stacking this block exists
-   to prevent. */
-.cloud-chat-capabilities.has-agent-intro > .cld-trust,
-/* And so does the zero state's one action: an admin on an instance with
-   nothing registered who opens an agent's chat is in the agent's context now,
-   and "Add your first data" under that agent's name reads as something to do
-   FOR the agent. The rail still carries setup, as it does everywhere. */
-.cloud-chat-capabilities.has-agent-intro > .cld-act { display: none; }
-/* The instance-level suggested questions are withheld in an agent's chat: they
-   are computed from what this deployment holds, not from the agent, and under
-   its name they read as its own. See chat.js _syncAgentIdentity. */
-html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-suggested { display: none; }
-/* The contextual tools offer goes with them, for the same reason: arriving
-   through an agent's own front door, the page is about that agent, and a line
-   about carrying the platform out to your editor is a claim from somewhere
-   else. It is not lost — the reader meets it on the ordinary landing, and the
-   rail's row is on every page. */
-html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-empty-extras { display: none; }
-.cld-agent-intro[hidden] { display: none; }
-/* The role line inside the intro is `.cld-agent-intro-role`, not `.cld-lede` —
-   it shares the lede's rule in style-custom.css but not its class, so nothing
-   that looks the page's lede up by class can land on this one while it is
-   empty. */
-.cld-agent-intro {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-}
-/* Small, muted, and above the name: it is the sentence the name completes,
-   not a heading of its own. */
-/* The category, trailing the name. Smaller and lighter, with the space it
-   needs supplied here rather than in the markup — an ordinary space between
-   the two spans would collapse into the heading's own leading whitespace on a
-   reformat and silently glue the words together. */
-/* The heading's own type, unchanged: "Delivery Health agent" is one phrase and
-   reads as one. Smaller and lighter was the first cut, and at heading scale it
-   read as an annotation stuck to the name rather than part of what the line
-   says. The only declaration here is the word space — the two spans are
-   adjacent in the markup (an ordinary space between them collapses into the
-   heading's indentation on a reformat), and `em` keeps that space proportional
-   to the heading's own clamp() at every viewport width. */
-.cld-agent-intro-kind { margin-left: 0.28em; }
-.cld-agent-intro-eyebrow {
-  margin: 0;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ds-text-secondary);
-}
+/* The `has-agent-intro` rules that stood here are gone with the block they
+   governed.
 
+   There used to be a SEPARATE identity block — "You're chatting with Delivery
+   Health agent" — that appeared only for a non-default agent and only before
+   the first turn, so these rules existed to switch off the generic heading,
+   lede, trust line, action, suggestions and tools offer whenever it did: eight
+   selectors whose whole job was stopping the page from saying who was
+   answering twice.
+
+   The hero says it ONCE, in every state, for every agent including the default
+   one — so there is nothing to suppress. The suggestions are no longer
+   withheld either: an agent's own starters come from the `example_questions`
+   of the packages in its scope (see `_chat_agent_reach`), which is the thing
+   that was missing when "computed from what the deployment holds" made them
+   dishonest under an agent's name. */
 /* The thread header, once the conversation has started. A quiet pill beside
    the title — the agent is a fact about the thread, so it sits with the other
    thread chrome rather than following the composer down the page (which is
@@ -5180,163 +5129,138 @@ html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-empty-extra
 }
 .cloud-chat-thread-agent[hidden] { display: none; }
 
-/* ── The agent selector ───────────────────────────────────────────────────
-   One small control under the composer, empty state only. Constant footprint:
-   the same width at three agents and at three hundred, which is what the row
-   of chips this replaced could not manage — that row grew with the list,
-   wrapped over the composer, and had to be capped with a "+11 more" link.
+/* ── The agent switcher — the page's IDENTITY ──────────────────────────────
+   The agent's name is the heading and the control that changes it. One
+   element answers "who am I talking to" and "how do I change that", which is
+   what makes this an empty state PER AGENT rather than one screen with a
+   setting attached to it.
 
-   Low emphasis, but a CONTROL. At rest it used to be transparent, borderless,
-   12px muted text centred under the composer with nothing to align to — which
-   is the design system's vocabulary for a read-out you cannot change (rule 5's
-   corollary: filled = the action, outlined = a state you can change, bare text
-   = a state you cannot), on the one element whose entire purpose is that you
-   can change it. It read as a caption. Three things fix that without letting
-   it compete with the input:
+   It was a small outlined chip under the composer, and it had to be small
+   because of what it did: picking a row POSTed a session immediately, so
+   browsing agents cost a session per click and the concurrency cap refused
+   the third in a few seconds. That is fixed at the source — the choice is
+   held and bound to the session the FIRST MESSAGE creates (see
+   `_pendingAgentSlug` in chat.js) — so browsing is free and the control can
+   finally be the size of its job.
 
-     • It is OUTLINED at rest, at the same 9px button radius as the chips above
-       and the offer below (pill radius is badge language here, never a
-       labelled control).
-     • It sits on the composer's own LEFT edge instead of the page's centre
-       axis, so it belongs to the field above it rather than floating between
-       the field and whatever follows — which is also the composer's own left
-       edge, so the panel it opens shares that edge too.
-     • Its box clears the 24px target minimum (WCAG 2.2 SC 2.5.8), which a
-       4px-padded 12px line did not — and it has an adjacent control of similar
-       size, so it never qualified for the spacing exemption.
-
-   Hover and open both answer in a BACKGROUND as well as in ink, so the state
-   survives greyscale — and the ink they reach for is the product's own
-   outlined-control hover (`.lib-vis--editable` / `.lib-addstack` in
-   library.html), reused rather than invented so this control and every other
-   "you can change this" chip in the app respond the same way. Nothing here is
-   primary AT REST, which is the part the design-system corollary warns
-   against: primary ink sitting on a control next to a surface that already
-   spends primary on focus reads as "the pointer is here". */
+   Type is the heading's, because it IS the heading; the affordance is carried
+   by the caret and by a hover that fills the box, not by making a page title
+   look like a button at rest. */
 .cloud-chat-agent-select[hidden] { display: none; }
 html[data-ui-layout="rail"] .cloud-chat-agent-select {
   position: relative;
   flex: 0 0 auto;
-  /* The composer's own column, so the control lands on its left edge. `center`
-     + `margin: 0 auto` put it on the page's centre axis, which is the one axis
-     nothing else on the page is anchored to. */
   align-self: center;
-  width: var(--rdb-col, auto);
   max-width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin: 0;
-  padding: var(--space-2) 0 0;
+  padding: 0;
 }
-/* The label half of "Agent · <name>", inside the button. The control only
-   renders when two or more agents exist, so whenever it is visible there is a
-   choice to name — and a robot glyph beside a proper noun leaves "Agnes"
-   reading as the product's name, which is what the heading above the composer
-   already says. Muted against the solid value beside it, and followed by a
-   hairline rather than a colon: the two are a label and a value, not a
-   sentence. */
-.cloud-chat-agent-select-cap {
-  flex: 0 0 auto;
-  /* 500 — only 400/500/600/700 Inter faces load, so 550 rendered as 600 and
-     named a weight that does not exist. This half is the label; the value
-     beside it is the 600. */
-  font-weight: 500;
-  color: var(--ds-text-muted);
-}
-.cloud-chat-agent-select-cap::after {
-  content: "";
-  display: inline-block;
-  width: 1px; height: 11px;
-  margin: 0 0 -1px 7px;
-  background: var(--ds-border);
-  vertical-align: middle;
-}
+/* The heading element the button lives in — it carries no type of its own;
+   the button is the thing you see. */
+.cld-identity { margin: 0; font-size: inherit; font-weight: inherit; line-height: inherit; }
 .cloud-chat-agent-select-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  max-width: 16rem;
-  padding: 5px 9px 5px 8px;
+  gap: 8px;
+  max-width: 100%;
+  /* Symmetric, and generous enough that the hover fill reads as a surface
+     rather than as an outline hugging the words. The left margin is the
+     optical correction: without it the padded box sits the NAME off the
+     column's centre by half the caret's width. */
+  padding: 6px 14px;
+  /* Measured, not derived: the caret (18px) plus its gap (8px) trail the name,
+     so the box has to shift right for the NAME to land on the orb's axis.
+     Half the trailing content is 13px in theory; 24px is what puts the label's
+     centre on the orb's centre in practice, and the label is the thing the eye
+     aligns. */
+  margin-left: 24px;
+  /* The caret holds the FIRST line when the name wraps to two, so it reads as
+     belonging to the start of the title rather than floating beside its
+     middle. */
+  align-items: flex-start;
   border-radius: var(--ds-radius-btn);
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-  color: var(--ds-text-secondary);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-text-primary);
   font-family: var(--ds-font);
-  font-size: var(--text-sm);
-  font-weight: 600;
+  font-size: clamp(25px, 2.2vw, 28px);
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   cursor: pointer;
-  /* Tokens, not hand-set milliseconds: the four controls in this stack were
-     running 0.12s, 0.15s, 0.16s and 120ms on three different curves. */
   transition:
     background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
-    border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
-    color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
+    border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
-/* Hover and OPEN are different states and must not look identical — they did,
-   sharing one declaration block, on a menu trigger.
-
-   Hover borrows the product's own outlined-control pattern verbatim
-   (`.lib-vis--editable` / `.lib-addstack` in library.html): primary ink on a
-   primary-light fill with a primary-tinted border. Reusing it rather than
-   inventing one also answers the resting border's low contrast honestly — at
-   rest this control is exactly as visible as every other outlined control in
-   the product, which is a token-level property of `--ds-border`, not something
-   for one control to fix locally. */
-.cloud-chat-agent-select-btn:hover {
-  color: var(--ds-text-primary);
-  background: var(--ds-surface-dim);
-  border-color: color-mix(in srgb, var(--ds-primary) 25%, transparent);
-}
-/* OPEN is the HELD state and must read heavier than the transient one — it had
-   the quieter fill and the plainer ink, so hovering the trigger looked more
-   active than opening it. */
+.cloud-chat-agent-select-btn:hover,
 .cloud-chat-agent-select-btn.is-open {
-  color: var(--ds-primary);
-  background: var(--ds-primary-light);
-  border-color: color-mix(in srgb, var(--ds-primary) 45%, transparent);
+  background: var(--ds-surface);
+  border-color: var(--ds-border);
 }
 .cloud-chat-agent-select-btn:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
-/* The rail's Agents glyph. Without it a name and a caret under the composer
-   read as a model or mode switch — which is exactly how the control this
-   replaced was read. */
-.cloud-chat-agent-select-ico { flex: 0 0 auto; width: 15px; height: 15px; opacity: 0.75; }
+/* ONE agent, nothing to choose: the name is still the identity, so it still
+   renders — as text. A caret over a menu of one is the control lying about
+   what it can do, and hiding the element entirely would take the page's
+   heading with it, which is what the old "hide below two agents" rule did
+   when the two jobs lived in different elements. */
+.cloud-chat-agent-select.is-static .cloud-chat-agent-select-btn {
+  cursor: default;
+  margin-left: 0;
+  background: transparent;
+  border-color: transparent;
+}
+.cloud-chat-agent-select.is-static .cloud-chat-agent-select-caret { display: none; }
 /* The caret turns over when the panel opens — the cheapest possible "this is
    open", and one that survives greyscale and colour-blindness where a fill
    change alone does not. */
 .cloud-chat-agent-select-caret {
-  flex: 0 0 auto; width: 13px; height: 13px; opacity: 0.7;
-  transition: transform var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
+  flex: 0 0 auto;
+  width: 18px; height: 18px;
+  /* Optically centred on the first line's cap height. */
+  margin-top: 0.32em;
+  opacity: 0.45;
+  transition: transform var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
+              opacity var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
+.cloud-chat-agent-select-btn:hover .cloud-chat-agent-select-caret { opacity: 0.8; }
 .cloud-chat-agent-select-btn.is-open .cloud-chat-agent-select-caret {
   transform: rotate(180deg);
+  opacity: 0.8;
 }
 @media (prefers-reduced-motion: reduce) {
   .cloud-chat-agent-select-caret { transition: none; }
 }
 .cloud-chat-agent-select-label {
+  /* WRAPS to two lines rather than ellipsizing. This is the page's title, and
+     a truncated title is the one thing a title may not be — measured at 420px,
+     a 51-character agent name rendered as "Revenue & Retention Anal…", which
+     names nothing. Two lines, then clamp, so a pathological name still cannot
+     push the composer off the screen. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--ds-text-primary);
 }
 
 /* The panel. Anchored to the row, opening downward over whatever follows —
    the same absolute-inside-relative shape `.cloud-chat-plus-wrap` uses. */
 .cloud-chat-agent-select-menu {
+  /* Its own axis. The hero centres its text and the panel is a descendant, so
+     without this every row's name and role centred themselves — a list you
+     scan needs one left edge, whatever the composition around it does. */
+  text-align: left;
   position: absolute;
   top: calc(100% + 4px);
-  /* Anchored to the row's LEADING edge, which is the button's edge. It used to
-     be `left: 50%; translateX(-50%)` — centred on its containing block — which
-     was the same thing while the row was only as wide as the button itself.
-     The row spans the composer's column now (so the control can sit on its
-     left edge), and a panel centred on THAT opens 200px away from the thing
-     that opened it. */
-  left: 0;
+  /* Centred on the trigger, which is itself centred on the column — the
+     identity is the page's axis now, so a left-aligned panel would hang off
+     it. (It was `left: 0` while the trigger sat on the composer's left edge.) */
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 40;
   /* 21rem, not 17rem. At 272px inside a 720px column — 448px of unused room —
      every one of the role lines truncated ("Answers questions about Customer
@@ -5376,16 +5300,19 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 .cloud-chat-agent-select-menu:not([hidden]) {
   animation: cloudChatAgentSelectIn var(--ds-motion-fast, 120ms) var(--ds-ease-enter, ease-out);
 }
+/* Both keyframes carry the centring translate: `transform` is one property,
+   so animating it to `none` would snap the panel back to the trigger's left
+   edge for the length of the animation. */
 @keyframes cloudChatAgentSelectIn {
-  from { opacity: 0; transform: translateY(-4px); }
-  to   { opacity: 1; transform: none; }
+  from { opacity: 0; transform: translateX(-50%) translateY(-4px); }
+  to   { opacity: 1; transform: translateX(-50%); }
 }
 .cloud-chat-agent-select-menu.is-up:not([hidden]) {
   animation-name: cloudChatAgentSelectInUp;
 }
 @keyframes cloudChatAgentSelectInUp {
-  from { opacity: 0; transform: translateY(4px); }
-  to   { opacity: 1; transform: none; }
+  from { opacity: 0; transform: translateX(-50%) translateY(4px); }
+  to   { opacity: 1; transform: translateX(-50%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .cloud-chat-agent-select-menu:not([hidden]),

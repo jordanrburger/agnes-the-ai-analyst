@@ -2185,7 +2185,11 @@ class TestRailDashboard:
         # cards gone the zero state's ONE action is what disappears with the
         # notice — nothing else on the landing is gated on instance state.
         assert 'class="cld-act"' not in text, "the zero state's action outlived the fact"
-        assert 'class="rdb-ask-heading"' in text
+        # The ordinary landing's title is the AGENT IDENTITY — an <h1> around
+        # the switcher — not `.rdb-ask-heading`, which is now the zero state's
+        # own heading and disappears with it.
+        assert 'class="cld-identity"' in text
+        assert 'class="rdb-ask-heading"' not in text
         assert 'id="chat-input"' in text
 
     def test_non_admin_never_sees_the_admin_notice(self, web_client, monkeypatch):
@@ -2223,7 +2227,7 @@ class TestRailDashboard:
         # They get the same landing page as everyone else — and no admin-only
         # card in place of one, which is what the member's "See what Agnes
         # knows" door used to be.
-        assert 'class="rdb-ask-heading"' in text
+        assert 'class="cld-identity"' in text, "a member gets no agent identity"
         assert "cld-door" not in text
         assert 'class="cld-act"' not in text
 

@@ -1,5 +1,6 @@
 {% extends 'base_ds.html' %}
 {% import "macros/_icon.html" as ico %}
+{% import "macros/_agnes_orb.html" as agnes_orb %}
 
 {# Cloud chat page. Extends the canonical Agnes design-system base so
    the Agnes top nav, footer, and shared design tokens (colors, type,
@@ -263,45 +264,94 @@
           Your data and these conversations stay inside your own {{ instance_brand_short or 'Agnes' }}.
         </p>
       {% endset %}
-      {# WHO you are talking to, when it is not the plain chat.
+      {{ _greeting_line }}
+      {# ── The hero: the orb, then WHO you are talking to ──────────────────
+         One focal point and one identity, in that order, centred on the
+         column. The orb is the page's anchor — the only shape on it, and the
+         thing that makes a centred axis read as composed rather than as text
+         that happens to be middle-aligned. Everything under it is type.
 
-         Hidden and empty for everyone arriving at /chat normally. It fills in
-         for exactly one case: the session runs as a NON-DEFAULT agent, because
-         you came through that agent's own front door (the Chat button on its
-         card, or a pick from the selector below).
+         This replaced a left-aligned stack that read as unstyled: nine
+         elements hanging off one edge with no focal point, which is a
+         composition only in the sense that a list is one.
 
-         It REPLACES the generic intro rather than joining it — chat.js puts
-         `has-agent-intro` on the aside and the CSS hides the greeting, heading
-         and lede that would otherwise be making a different, competing claim
-         about what this page is. The default agent never triggers any of it.
+         The IDENTITY IS THE SWITCHER. It was a small outlined control under
+         the composer, detached from the thing it names, and it had to be small
+         because of what it did — see the note on the panel below. With that
+         fixed, the agent's name can be what it should have been all along: the
+         page's heading, and the control that changes it. One element answers
+         "who am I talking to" and "how do I change that", which is what makes
+         the empty state per-agent rather than one screen with a setting on
+         it. #}
+      {# `is-setup` on an instance with nothing registered. There the hero keeps
+         its orb and drops the identity: the only agent is the default one, it
+         reaches nothing yet, and "who is answering" is not the question — the
+         branch below states the job and offers the move. Two identity blocks on
+         one screen is the duplication this redesign exists to remove. #}
+      <div class="cld-hero{% if admin_notice %} is-setup{% endif %}" id="chat-hero">
+        {# The orb, with a halo built from the two tokens whose arc matches its
+           own gradient — violet through sky, which is what the raster orb runs
+           (sampled: indigo #001860 → #4860c0 → teal #189090). The halo is the
+           gradient's presence at page scale; the orb itself stays the mark. #}
+        <span class="cld-orb" aria-hidden="true">
+          {{ agnes_orb.orb(css_class='cld-orb-img', size=76) }}
+        </span>
+        <div id="chat-agent-select" class="cloud-chat-agent-select" hidden
+             data-brand="{{ instance_brand_short or 'Agnes' }}">
+          {# An `h1` AROUND the button, not instead of it. The identity is both
+             the page's title and the control that changes it, and it has to be
+             both to the accessibility tree too — a page whose only title is a
+             <button> has no heading at all, which is what the first cut of
+             this hero shipped. The zero state has its own h1 and hides this
+             one, so there is exactly one either way. #}
+          <h1 class="cld-identity">
+          <button type="button" id="chat-agent-select-btn"
+                  class="cloud-chat-agent-select-btn"
+                  aria-haspopup="listbox" aria-expanded="false"
+                  aria-controls="chat-agent-select-menu">
+            <span id="chat-agent-select-label" class="cloud-chat-agent-select-label">{{ instance_brand_short or 'Agnes' }}</span>
+            <svg class="cloud-chat-agent-select-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          </h1>
+          {# The panel. A filter appears only once the list is long enough to need
+             one — a search box over five rows is furniture.
 
-         Name and role are user-authored: chat.js writes them with textContent.
-         The heading reuses `rdb-ask-heading` so an agent's name lands at the
-         same size and weight the generic heading had — this is the same slot,
-         saying something more specific. #}
-      <div id="chat-agent-intro" class="cld-agent-intro" hidden>
-        <p class="cld-agent-intro-eyebrow">You&rsquo;re chatting with</p>
-        {# "Delivery Health agent", not "Delivery Health". The name alone left
-           the reader to infer what KIND of thing they had landed on — an agent,
-           a workspace, a mode — from an eyebrow two lines up. The common noun
-           carries that, and it is markup rather than something chat.js appends
-           so the name element stays the one thing written from the API.
-
-           Same type as the name, deliberately: this is one phrase, and it
-           should read as one. The gap is a CSS margin rather than a space in
-           the markup — an ordinary space between the two spans collapses into
-           the heading's own indentation on a reformat and silently glues the
-           words together. #}
-        {# `h1`, like the two headings it stands in for — this IS the page's
-           title when the conversation runs as a named agent, and only one of
-           the three ever renders (the other two take `display: none`, which
-           removes them from the accessibility tree too). The page had no h1 at
-           all before: its title was an h2 at 28px and the suggestions label
-           another h2 at 11.5px, with nothing above either. #}
-        <h1 class="rdb-ask-heading">
-          <span id="chat-agent-intro-name"></span><span class="cld-agent-intro-kind">agent</span>
-        </h1>
-        <p id="chat-agent-intro-role" class="cld-agent-intro-role"></p>
+             It opens with the CONSEQUENCE stated, because the trigger cannot state
+             it. Picking a row calls `newChat(slug)` (chat.js): it POSTs a new
+             session immediately and abandons the one on screen, and the binding is
+             permanent — scope, memory notebook, pinned model and token budget are
+             all fixed at session creation. Everything about the control's form says
+             "this sets a value" (a caret, a tick on the current row, a persistent
+             label), so a reader will reasonably browse it to see what fits, and
+             browsing costs a session each time; three picks in a few seconds is
+             three sessions, and the concurrency cap refuses the third. One line
+             before the list is the cheapest place to be honest about that. #}
+          <div id="chat-agent-select-menu" class="cloud-chat-agent-select-menu" hidden>
+            <input type="text" id="chat-agent-select-filter"
+                   class="cloud-chat-agent-select-filter"
+                   placeholder="Filter agents" aria-label="Filter agents" hidden>
+            <ul id="chat-agent-select-list" class="cloud-chat-agent-select-list"
+                role="listbox" aria-label="Choose an agent"></ul>
+            <a class="cloud-chat-agent-select-foot" href="/agents">Manage agents</a>
+          </div>
+        </div>
+        {# The agent's own description, for EVERYONE — the returning reader had
+           nothing on this page to orient against, and hiding the copy from
+           them was the wrong fix for "don't repeat onboarding at me". This is
+           not onboarding: it is who is answering, and it is different per
+           agent. Written by chat.js from the agent record (`role`), with the
+           default agent's own sentence as the fallback. #}
+        {# `data-fallback` is the same sentence, kept so switching BACK to the
+           plain chat restores it — the element is rewritten per agent, and the
+           default agent has no `role` behind it to rewrite from. #}
+        <p id="chat-agent-desc" class="cld-desc"
+           data-fallback="{{ instance_brand_short or 'Agnes' }} answers from your company&rsquo;s own data, documents and shared memory &mdash; and shows you where each answer came from.">{{ instance_brand_short or 'Agnes' }} answers from your company&rsquo;s own data, documents and shared memory &mdash; and shows you where each answer came from.</p>
+        {# …and WHAT it can reach, which is the other half of trusting an
+           answer. Derived from the agent's scope, never asserted: an agent
+           scoped to named packages lists them; one scoped to everything says
+           so, because naming "everything" as a list of chips would be a
+           different claim. See `_chat_agent_reach` in the router. #}
+        <p id="chat-agent-reach" class="cld-reach"></p>
       </div>
       {% if admin_notice %}
       {# ZERO STATE, admin. The ordinary heading, "Ask {brand} anything", invites
@@ -324,7 +374,6 @@
          This state shows its lede to a RETURNING admin too, unlike the ordinary
          one: it is not an introduction to the product, it is a live fact about
          this instance, and it stops when the fact stops. #}
-      {{ _greeting_line }}
       {# Names the task rather than greeting the reader: a heading should say
          what to do, and the fact belongs one size down where the lede carries
          it. No first name — the personalized "Let's get {brand} answering,
@@ -367,12 +416,22 @@
         </a>
       </p>
       {% else %}
-      {{ _greeting_line }}
-      <h1 class="rdb-ask-heading">Ask {{ instance_brand_short or 'Agnes' }} anything</h1>
+      {# No heading and no lede here any more — the hero above carries both.
+         This branch used to open with "Ask {brand} anything" over the same
+         sentence the hero's description now holds, which was the page saying
+         one thing twice in two registers: a generic invitation competing with
+         the specific identity directly above it.
+
+         What is left is the FIRST-VISIT context, and only that. A newcomer
+         needs to know what {brand} is for on top of who is answering; a
+         returning reader needs the who (which they now get, always) without
+         the what. So the two are separate elements rather than one element
+         shown or hidden — the returning reader is not handed a hole where an
+         explanation used to be, they are handed the agent's own description. #}
       {% if not home_returning %}
       <p class="cld-lede">
-        {{ instance_brand_short or 'Agnes' }} answers from your company's own data, documents and
-        shared memory &mdash; and shows you where each answer came from.
+        Ask in plain language. {{ instance_brand_short or 'Agnes' }} reads only what you can
+        already reach, runs the query itself, and shows its working.
       </p>
       {{ _trust_line }}
       {% endif %}
@@ -536,85 +595,6 @@
          on, and its whole row now belongs to the suggestions that follow. The
          Stack itself is one click away from the rail and from the Library. #}
     </form>
-
-    {# ── The agent selector — BELOW the composer ────────────────────────────
-       ONE small control, stating who this conversation will run as and opening
-       to change it. Empty state only: an agent is bound at session creation, so
-       once there are turns there is nothing to choose and #chat-thread-agent
-       carries the fact instead.
-
-       Why a select and not a row of chips. The chips shipped first and were the
-       right shape for three agents and the wrong one for fifteen: the row grew
-       with the list, wrapped over the composer it was meant to sit under, and
-       had to be capped at four with a "+11 more" link — which is a list
-       apologising for being a list. A selector's footprint is constant. It also
-       does BOTH jobs with one element, where the row needed the hero to say who
-       and the chips to change it.
-
-       Why it is not the control that was removed from inside the composer.
-       That one sat in the pill beside Send, so it read as something that
-       adjusted the message about to be sent, and it was labelled "Default" —
-       the mechanism's name for a row, not an identity. This one is outside the
-       input, under it, carrying the agent's real name and the same glyph as the
-       rail's Agents row; choosing from it starts a new session, which is the
-       only thing choosing an agent has ever done.
-
-       `data-brand` names the default agent: its row is literally called
-       "Default", and it is seeded lazily so it may not exist at all yet.
-
-       Two things changed about how it READS, both of them the design system's
-       own rules rather than taste (see references/design-system.md, rule 5's
-       corollary). It was bare 12.5px muted text with a chevron, centred under
-       the composer with nothing to align to — which is the vocabulary for a
-       state you CANNOT change, on a control whose whole job is that you can.
-       It is an OUTLINED control now, hover-answered by a background change and
-       sized past the 24px target minimum, sitting on the composer's own left
-       edge so it belongs to the input above it instead of floating under it.
-
-       And it carries a word. The control only renders when there are two or
-       more agents to choose between, so whenever it is on screen a choice
-       exists and naming it is worth four characters — a robot glyph plus a
-       proper noun leaves "Agnes" reading as the product's name, which is also
-       what the heading directly above says. It reads "Agent · <name>": the
-       standard label-then-value shape of a filter control, muted prefix and
-       solid value, in ONE box so there is one hit target and one thing the
-       panel can align with. It is its OWN span, not text chat.js prepends —
-       the script writes the agent's name into `#chat-agent-select-label` with
-       textContent, which would wipe anything sharing that element. #}
-    <div id="chat-agent-select" class="cloud-chat-agent-select" hidden
-         data-brand="{{ instance_brand_short or 'Agnes' }}">
-      <button type="button" id="chat-agent-select-btn"
-              class="cloud-chat-agent-select-btn"
-              aria-haspopup="listbox" aria-expanded="false"
-              aria-controls="chat-agent-select-menu">
-        <svg class="cloud-chat-agent-select-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
-        <span class="cloud-chat-agent-select-cap">Agent</span>
-        <span id="chat-agent-select-label" class="cloud-chat-agent-select-label">{{ instance_brand_short or 'Agnes' }}</span>
-        <svg class="cloud-chat-agent-select-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-      {# The panel. A filter appears only once the list is long enough to need
-         one — a search box over five rows is furniture.
-
-         It opens with the CONSEQUENCE stated, because the trigger cannot state
-         it. Picking a row calls `newChat(slug)` (chat.js): it POSTs a new
-         session immediately and abandons the one on screen, and the binding is
-         permanent — scope, memory notebook, pinned model and token budget are
-         all fixed at session creation. Everything about the control's form says
-         "this sets a value" (a caret, a tick on the current row, a persistent
-         label), so a reader will reasonably browse it to see what fits, and
-         browsing costs a session each time; three picks in a few seconds is
-         three sessions, and the concurrency cap refuses the third. One line
-         before the list is the cheapest place to be honest about that. #}
-      <div id="chat-agent-select-menu" class="cloud-chat-agent-select-menu" hidden>
-        <p class="cloud-chat-agent-select-note">Picking one starts a new conversation.</p>
-        <input type="text" id="chat-agent-select-filter"
-               class="cloud-chat-agent-select-filter"
-               placeholder="Filter agents" aria-label="Filter agents" hidden>
-        <ul id="chat-agent-select-list" class="cloud-chat-agent-select-list"
-            role="listbox" aria-label="Choose an agent"></ul>
-        <a class="cloud-chat-agent-select-foot" href="/agents">Manage agents</a>
-      </div>
-    </div>
 
     {# ── Suggested for you — BELOW the composer ──────────────────────────────
        Its own direct child of .cloud-chat-main; flex order (chat.css) places
@@ -952,6 +932,15 @@
      render synchronously with the page, no auth races. #}
   <script id="chat-capabilities-data" type="application/json">
     {{ chat_capabilities | tojson }}
+  </script>
+  {# What each of the caller's agents REACHES, keyed by slug, and the starters
+     that follow from that scope (see `_chat_agent_reach` in the router). The
+     landing recomposes around whichever agent is selected, so this cannot be a
+     fetch per switch — a round-trip there is exactly the blink the recompose
+     exists to avoid. A slug missing from this map (an agent created since the
+     page loaded) falls back to the deployment-wide starter set. #}
+  <script id="chat-agent-reach-data" type="application/json">
+    {{ chat_agent_reach | tojson }}
   </script>
   {# window.chatRowMenu — shared "⋮" row menu (Pin/Unpin · Rename · Delete),
      also loaded by _app_rail.html; the component self-guards against running

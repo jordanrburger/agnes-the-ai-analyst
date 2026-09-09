@@ -349,6 +349,12 @@ function buildSuggestedActions(_sessions) {
 
 function _runAction(action) {
   if (!action.available) return;
+  // An agent starter is the question itself — it goes as typed, with no dialog
+  // in front of it. A guided task collects its missing input first (below).
+  if (action.kind === "prompt" && _submitPrompt && action.prompt) {
+    _submitPrompt(action.prompt);
+    return;
+  }
   if (action.kind === "task" && _submitPrompt && action.task?.opener) {
     // Start the conversation: send the opener as the first user message, and
     // Agnes replies asking what it needs / what to do next to reach the goal.
@@ -369,7 +375,11 @@ function _renderActionCard(action) {
 
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = "rdb-action";
+  // `--prompt` for an agent's own starter: the question IS the card, where a
+  // guided task is a short title over a separate line saying what it does. The
+  // two need different type rules (see chat_dashboard.css) — a task title is
+  // three words and may ellipsize, a question that ellipsizes cannot be read.
+  btn.className = action.kind === "prompt" ? "rdb-action rdb-action--prompt" : "rdb-action";
   btn.dataset.action = action.id;
   btn.disabled = !action.available;
   btn.setAttribute(
@@ -405,8 +415,20 @@ function _renderActionCard(action) {
 
 /** Render the Suggested-next-actions card row. Idempotent — safe to call on
  *  init and again from chat.js. `sessions` is unused (kept for the chat.js
- *  call signature); the row is a fixed set of guided-task cards. */
-export function updateDashboardSuggestions(sessions) {
+ *  call signature).
+ *
+ *  `agentStarters` is the selected agent's OWN questions — the
+ *  `example_questions` of the data packages in its scope, resolved server-side
+ *  (see `_chat_agent_reach`). When there are any they replace the
+ *  deployment-wide task set, which is the whole reason the landing used to
+ *  withhold suggestions from a named agent: that set is computed from what the
+ *  INSTANCE holds and offered to everyone, so under an agent's name it read as
+ *  the agent's own with nothing behind it. These are admin-authored, per
+ *  package, and in scope by construction.
+ *
+ *  An agent with no named scope passes none and falls back to the generic set,
+ *  which is the honest answer for it — it reaches whatever its owner does. */
+export function updateDashboardSuggestions(sessions, agentStarters) {
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");
   if (!section || !list) return; // topnav, or dashboard markup not on this page
@@ -414,7 +436,21 @@ export function updateDashboardSuggestions(sessions) {
   const empty = $("rdb-actions-empty");
   if (loading) loading.hidden = true;
 
-  const actions = buildSuggestedActions(sessions);
+  const actions = (agentStarters && agentStarters.length)
+    ? agentStarters.map((q, i) => ({
+        id: `agent-starter-${i}`,
+        kind: "prompt",
+        title: q,
+        // No `reason`: the question IS the whole content here, where a guided
+        // task has a title and a separate line saying what it does. Padding it
+        // with a derived subtitle would be inventing copy.
+        reason: "",
+        icon: ICONS.chat,
+        priority: 10 + i,
+        available: true,
+        prompt: q,
+      }))
+    : buildSuggestedActions(sessions);
 
   list.innerHTML = "";
   if (empty) empty.hidden = actions.length > 0;

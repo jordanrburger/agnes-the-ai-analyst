@@ -20,6 +20,8 @@ and CHAT *access* (admin clears it via god-mode; a normal user needs a
 
 from __future__ import annotations
 
+import json
+
 from types import SimpleNamespace
 
 
@@ -315,6 +317,11 @@ class TestChatEmptyStatePill:
         assert resp.status_code == 200, resp.text
         body = _landing(resp.text)
         zone = body[body.index('id="chat-capabilities"') : body.index("</form>")]
+        # The agent panel is inside this span and legitimately carries a
+        # "Manage agents" link — it is a popover, closed, not a standing route.
+        zone = zone.replace(
+            zone[zone.index('id="chat-agent-select-menu"') : zone.index("Manage agents") + 20], ""
+        )
         for retired in (
             "rdb-orient",
             "New here?",
@@ -329,7 +336,10 @@ class TestChatEmptyStatePill:
         # the composer (#chat-agent-select).
         composer = body[body.index('class="cloud-chat-composer"') : body.index("</form>")]
         assert 'id="chat-agent-btn"' not in composer
-        assert 'id="chat-agent-select"' in body[body.index("</form>") :]
+        # The identity sits in the HERO now, above the composer — it is the
+        # page's title as well as its switcher (see test_chat_session_as_agent).
+        # What must stay out of the pill is any agent control, and it is.
+        assert 'id="chat-agent-select"' in body[: body.index('id="chat-form"')]
 
     def test_nothing_below_the_composer_but_the_one_contextual_line(self, seeded_app, monkeypatch):
         """Everything past the composer is the agent selector, the one
@@ -370,11 +380,12 @@ class TestChatEmptyStatePill:
             assert "See what Agnes knows" not in landing, (
                 f"{who}: the member's Library card is back — the rail carries that row"
             )
-            # One slot order, every state: introduction → composer → selector
-            # → suggestions → the contextual slot → footer.
-            assert landing.index('id="chat-capabilities"') < landing.index('id="chat-form"')
-            assert landing.index('id="chat-form"') < landing.index('id="chat-agent-select"')
-            assert landing.index('id="chat-agent-select"') < landing.index('id="rdb-actions"')
+            # One slot order, every state: hero (orb → identity → description
+            # → reach) → composer → suggestions → the contextual slot → footer.
+            assert landing.index('id="chat-hero"') < landing.index('id="chat-agent-select"')
+            assert landing.index('id="chat-agent-select"') < landing.index('id="chat-agent-desc"')
+            assert landing.index('id="chat-agent-desc"') < landing.index('id="chat-form"')
+            assert landing.index('id="chat-form"') < landing.index('id="rdb-actions"')
             assert landing.index('id="rdb-actions"') < landing.index('id="chat-empty-extras"')
             assert landing.index('id="chat-empty-extras"') < landing.index("cloud-chat-empty-foot")
             # And the dead hero slot is gone with them — an empty <div> at
@@ -483,6 +494,99 @@ class TestChatEmptyStatePill:
         assert "Continue setup" not in landing
         assert "Take Agnes to your tools" not in landing
         assert "See how Agnes works" not in landing
+
+    def test_the_hero_is_the_page_and_the_orb_is_its_focal_point(self, seeded_app, monkeypatch):
+        """One focal point, one identity, then the input.
+
+        The composition before this hung nine elements off a single left edge
+        with nothing anchoring the column, which reads as unstyled rather than
+        as design — a centred axis only works when something SHAPED sits on it.
+        The orb is that thing, and it is the brand mark rather than a decoration
+        invented for this page (`macros/_agnes_orb.html`, the same mark the rail
+        logo renders).
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        body = _landing(seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"])).text)
+        assert 'id="chat-hero"' in body
+        assert "cld-orb-img" in body, "the hero has no focal mark"
+        # Order inside the hero: mark, then who, then what they answer, then
+        # what they can reach.
+        assert body.index("cld-orb-img") < body.index('id="chat-agent-select"')
+        assert body.index('id="chat-agent-select"') < body.index('id="chat-agent-desc"')
+        assert body.index('id="chat-agent-desc"') < body.index('id="chat-agent-reach"')
+        # …and the whole hero above the input it introduces.
+        assert body.index('id="chat-hero"') < body.index('id="chat-form"')
+
+    def test_the_agent_DESCRIPTION_is_for_everyone_not_just_newcomers(self, seeded_app, monkeypatch):
+        """A returning reader had nothing on this page to orient against.
+
+        The introduction is first-visit-only and should be — but WHO IS
+        ANSWERING is not onboarding, it is a fact that changes per agent, and
+        hiding it from the people who use the product most was the wrong fix
+        for "don't repeat onboarding at me". Both audiences get the
+        description; only the newcomer gets the extra context about what Agnes
+        is for.
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        c = seeded_app["client"]
+        import src.repositories as repos
+
+        _state: dict = {}
+
+        class _Journey:
+            def get(self, user_id):
+                return dict(_state)
+
+        monkeypatch.setattr(repos, "user_journey_repo", lambda: _Journey())
+
+        _state = {"first_asked": False, "use_anywhere": True}
+        first = _landing(c.get("/chat", headers=_auth(seeded_app["admin_token"])).text)
+        _state = {"first_asked": True, "use_anywhere": True}
+        again = _landing(c.get("/chat", headers=_auth(seeded_app["admin_token"])).text)
+
+        for who, body in (("newcomer", first), ("returning", again)):
+            assert 'id="chat-agent-desc"' in body, f"{who}: no description of who is answering"
+            assert "shows you where each answer came from" in body, f"{who}: the slot is empty"
+        # The EXTRA first-visit context is the only difference.
+        assert 'class="cld-lede"' in first
+        assert 'class="cld-lede"' not in again, "the returning reader gets onboarding again"
+
+    def test_an_agents_scope_and_starters_are_embedded_not_fetched(self, seeded_app, monkeypatch):
+        """Switching agents recomposes the landing, and a round-trip per switch
+        is exactly the blink the recompose exists to avoid.
+
+        The blob is keyed by slug and carries what the agent REACHES plus the
+        starters that follow from it — the `example_questions` of the data
+        packages in its scope. A slug missing from it (an agent created since
+        the page loaded) falls back to the deployment-wide set.
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        body = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        assert 'id="chat-agent-reach-data"' in body
+        blob = body.split('id="chat-agent-reach-data"', 1)[1].split("</script>", 1)[0]
+        payload = json.loads(blob[blob.index(">") + 1 :])
+        assert isinstance(payload, dict), "the reach blob must be keyed by slug"
+        for entry in payload.values():
+            assert set(entry) == {"items", "starters"}, entry
+
+    def test_a_registry_read_failure_leaves_the_landing_standing(self, seeded_app, monkeypatch):
+        """A landing page must not fail because one repo read did.
+
+        `_chat_agent_reach` walks three registries per knowledge id; any of them
+        can blip. The page renders with no per-agent scope rather than a 500 —
+        the agents still switch, they just fall back to the generic starters.
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        import src.repositories as repos
+
+        def _boom():
+            raise RuntimeError("registry down")
+
+        monkeypatch.setattr(repos, "agents_repo", _boom)
+        resp = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        assert 'id="chat-agent-reach-data"' in resp.text
+        assert 'id="chat-form"' in resp.text
 
     def test_requires_login(self, seeded_app):
         """Same auth gate as every other authenticated page — unauthenticated
