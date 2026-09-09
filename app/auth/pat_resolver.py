@@ -42,6 +42,7 @@ ResolutionReason = Literal[
     "pat_mismatch",
     "agent_pat_wrong_surface",
     "agent_pat_agent_deleted",
+    "agent_owner_deactivated",
     "pat_scope_forbidden",
     "pat_parent_revoked",
     "session_revoked",
@@ -74,7 +75,6 @@ _PAT_LIKE_TYPES = ("pat", "agent_pat")
 # `finally`), credentials minted from an interactive session JWT (no
 # revocable row to bind to), and every credential minted before this release.
 PARENT_TOKEN_ID_CLAIM = "parent_token_id"
-
 
 
 def pat_is_expired(record: dict) -> bool:
@@ -374,6 +374,14 @@ def resolve_token_to_user(
             owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
             if not owner:
                 return None, "invalid_token"
+            # The principal below runs on the OWNER's authority — a shared
+            # agent answers a colleague with its owner's access. A deactivated
+            # owner has none to lend: their own tokens die at the `active`
+            # check further down, and an agent session driven by someone else
+            # must die the same way, or a leaver's agent keeps their reach
+            # alive for whoever it was shared with (TCRD-282).
+            if not bool(owner.get("active", True)):
+                return None, "agent_owner_deactivated"
             # C2.3 caller binding: WHO is actually driving this turn — the
             # owner when they run their own agent, a different user when the
             # agent was shared to them. The JWT itself carries no identity
