@@ -72,12 +72,19 @@ class TestItStaysADevTool:
         assert "def _dev_preview_enabled(" in router
         assert "is_local_dev_mode()" in router
 
-    def test_only_the_three_known_modes_are_honoured(self):
+    def test_only_the_known_modes_are_honoured(self):
         """A value we do not recognise must be ignored outright, not
-        half-honoured."""
+        half-honoured.
+
+        `newcomer` joined the set with the chat landing's first-visit copy,
+        which is otherwise unreachable once you have asked one question:
+        `first_asked` is a per-user milestone and nothing un-ticks it (see
+        app/services/journey.py). Render-only, like `empty` — the journey row
+        is not written, so leaving the preview restores the real state.
+        """
         from app.web.router import DEV_PREVIEW_MODES
 
-        assert set(DEV_PREVIEW_MODES) == {"member", "admin", "empty"}
+        assert set(DEV_PREVIEW_MODES) == {"member", "admin", "empty", "newcomer"}
 
     def test_it_says_what_it_does_not_change(self, partial):
         """The one sentence that stops it being read as a role-switcher. An

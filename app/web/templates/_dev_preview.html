@@ -29,7 +29,7 @@
           aria-expanded="false" aria-haspopup="true"
           title="Local dev only — changes what renders, not what you can do">
     <span class="devsw-dot" aria-hidden="true"></span>
-    <span class="devsw-now">{% if dev_preview == 'member' %}Member{% elif dev_preview == 'empty' %}Empty instance{% else %}Admin{% endif %}</span>
+    <span class="devsw-now">{% if dev_preview == 'member' %}Member{% elif dev_preview == 'empty' %}Empty instance{% elif dev_preview == 'newcomer' %}First visit{% else %}Admin{% endif %}</span>
     <span class="devsw-chev" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none"><path d="M5 8.5l7 7 7-7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </span>
@@ -47,6 +47,14 @@
     </a>
     <a class="devsw-item{% if dev_preview == 'member' %} is-on{% endif %}" href="{{ _path }}?preview=member" role="menuitem">
       <span>Member</span><small>no admin surfaces</small>
+    </a>
+    {# The chat landing's FIRST-VISIT copy, which is otherwise unreachable once
+       you have asked one question — `first_asked` is a per-user milestone and
+       nothing un-ticks it (see app/services/journey.py). Render-only, like
+       `empty`: the journey row is not written, so leaving this preview puts
+       the real state straight back. #}
+    <a class="devsw-item{% if dev_preview == 'newcomer' %} is-on{% endif %}" href="{{ _path }}?preview=newcomer" role="menuitem">
+      <span>First visit</span><small>before your first question</small>
     </a>
     <p class="devsw-note">Render only — your data and permissions are unchanged.</p>
   </div>

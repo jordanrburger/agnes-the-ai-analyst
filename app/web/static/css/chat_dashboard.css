@@ -21,12 +21,11 @@
 html[data-ui-layout="rail"] .rdb {
     width: var(--rdb-col-narrow, 60%);
     min-width: 0;
-    /* Block gap above the group. In #chat-empty-extras (the ways out) this is
-       the whole separation from the composer above them. In #chat-suggested it
-       is zeroed — the page's one `section` break lands on that container
-       instead, so the gap above the "Suggested for you" label comes from there
-       and still far exceeds the 10px between label and chips, which is what
-       keeps the label reading as the chips' heading. See chat.css. */
+    /* Block gap above the group. In #chat-suggested it is zeroed — the page's
+       one `section` break lands on that container instead. (#chat-empty-extras
+       has no `.rdb` wrapper any more: the two cards that needed one are gone
+       and the one contextual line that replaced them takes its own spacing.)
+       See chat.css. */
     margin-top: var(--cld-gap-block, 26px);
     font-family: var(--ds-font);
 }
@@ -47,24 +46,23 @@ html[data-ui-layout="rail"] .rdb {
 
 .rdb-actions {
     min-width: 0;
-    text-align: center;
+    /* Left, not centre. The chips are a grid on the composer's edges now and
+       their own labels read left-to-right from those edges; a centred text
+       block inside them would put every label at a different inset. */
+    text-align: left;
 }
 
-/* Names the group — "Suggested for you", which is the claim worth a line: these
-   are derived from what this caller can reach, not four static examples. Label
-   scale, not heading scale, so it disambiguates the row without competing with
-   the page heading above the composer.
+/* The group's heading is a NAME, not a line of visible chrome — it carries
+   `.cld-sr` in the template (see style-custom.css) and is drawn nowhere. It was
+   a letterspaced all-caps label between the page heading and the input, which
+   is the most dashboard-shaped thing a page can put in its own best space, to
+   tell a reader that four question-shaped buttons directly above a question
+   field are suggestions.
 
-   (An earlier "Suggested to ask" was retired for saying only what the chips
-   already looked like. The word that earns the line is "for you".) */
-.rdb-actions-hd {
-    margin: 0 0 var(--cld-gap-inner, 10px);
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--ds-text-muted);
-}
+   No type rules of its own any more: `.cld-sr` takes the element out of the
+   flow entirely, so a font-size here would be describing something with no
+   box. The class stays on it because tests and the a11y tree both name it. */
+.rdb-actions-hd { margin: 0; }
 .rdb-panel-title {
     margin: 0 0 12px;
     font-size: 15px;
@@ -83,30 +81,41 @@ html[data-ui-layout="rail"] .rdb {
     color: var(--ds-primary-dark);
 }
 
-/* A centred, wrapping ROW. No `width: fit-content` any more — that existed to
-   keep a column of icons on one vertical line, and there is no column now; the
-   row centres its own chips and wraps to a second line on a narrow viewport. */
+/* A two-column GRID on the composer's own edges — not a centred wrapping row.
+   Four questions of this length come to ~900px, so on any realistic column
+   they wrap; the only question was whether they wrap into something composed
+   or into rubble. Centred and free-flowing they wrapped 2+2 at four different
+   widths, each row a different length, both rows ragged at both ends and none
+   of the four edges shared with anything else on the page — directly above the
+   input, which is the page's most-looked-at spot. Two equal columns give the
+   set one left edge, one right edge, and both of them the composer's, so the
+   suggestions read as belonging to the field they fill.
+
+   Equal cells mean a short label carries slack. That is the trade: a tidy
+   column beats a snug pill here, because these are read as a SET (pick one)
+   and a set wants a shared shape.
+
+   Scales without a special case: 2 items make one row, 6 make three, and an
+   odd count leaves one cell empty rather than stranding a chip in the middle
+   of nowhere. One column below 560px — two 13px questions side by side in a
+   phone's width is two words per line. */
 .rdb-actions-list {
     list-style: none;
-    /* Held to a reading measure and centred, NOT stretched to the composer's
-       full width. Four questions of this length come to ~900px, so they will
-       wrap on any realistic column; the choice is only whether they wrap into
-       balanced rows or leave one chip stranded under three. A measure narrower
-       than the input wraps them evenly and keeps the group reading as a block
-       belonging to the composer rather than a band spanning the page. */
-    margin: 0 auto;
+    margin: 0;
     padding: 0;
-    /* The shared secondary measure, so the chip row and the cards below it sit
-       on the SAME left and right edges. At 40rem it was 20px narrower than the
-       cards — a stagger too small to read as intent. */
-    max-width: min(100%, var(--cld-measure, 660px));
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: center;
+    max-width: min(100%, var(--cld-measure, 100%));
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
 }
+@media (max-width: 560px) {
+    .rdb-actions-list { grid-template-columns: minmax(0, 1fr); }
+}
 
+/* The grid's cell. `display: flex` so the chip inside stretches to fill it —
+   without it the button sits at its own content width inside a wider cell and
+   the two columns' right edges go back to being ragged, which is the whole
+   thing this grid exists to fix. */
 .rdb-action-card {
     display: flex;
     min-width: 0;
@@ -123,13 +132,16 @@ html[data-ui-layout="rail"] .rdb {
    Quiet enough not to compete with the composer above: a hairline border and a
    barely-tinted fill, both from `--ds-*` so every theme follows. */
 .rdb-action {
-    flex: 0 1 auto;
+    /* Fills its grid cell (see .rdb-action-card) so the two columns share one
+       right edge. `flex: 0 1 auto` was right for the wrapping row this
+       replaces and is what left the edges ragged in a grid. */
+    flex: 1 1 auto;
     min-width: 0;
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: 8px;
-    padding: 7px 12px 7px 10px;
+    padding: 9px 12px 9px 10px;
     border: 1px solid color-mix(in srgb, var(--ds-border) 70%, transparent);
     /* --ds-radius-btn (9px), not a raw 11px. This chip is a labelled button
        and the design system reserves one radius for those; the hand-set value

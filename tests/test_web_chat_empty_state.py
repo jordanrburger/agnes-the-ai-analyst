@@ -67,6 +67,18 @@ def _grant(
         conn.close()
 
 
+def _landing(body: str) -> str:
+    """Just the chat surface, without the rail around it.
+
+    The rail is on every page and it is where the landing's two retired cards
+    LIVE now — a "Take Agnes to your tools" row and a "Set up Agnes /
+    Continue setup" card with the same progress ring. So a body-wide assertion
+    that those strings are absent can only ever fail: the point of the redesign
+    is that they appear ONCE, in the chrome, instead of twice on one screen.
+    """
+    return body[body.index('class="cloud-chat-shell"') :]
+
+
 def _enable_rail_chat(seeded_app, monkeypatch) -> None:
     """Make ``/chat`` render its rail empty-state hero: rail chrome + an
     enabled chat backend. Callers still need CHAT *access* — admin via
@@ -109,8 +121,9 @@ def _enable_rail_chat(seeded_app, monkeypatch) -> None:
 
 class TestChatEmptyStatePill:
     def test_renders_the_dashboard(self, seeded_app, monkeypatch):
-        """Rail ``/chat`` empty state renders the Dashboard — greeting, heading,
-        lede, the guided task starters and the two doors.
+        """Rail ``/chat`` empty state renders the landing — greeting, heading,
+        the guided task starters and the composer, and NOT the two permanent
+        cards that used to close it.
 
         It used to assert a "Using N … from your Stack" line here too. That line
         is retired: it reported a count the reader could not act on, in the one
@@ -120,24 +133,30 @@ class TestChatEmptyStatePill:
         resp = c.get("/chat", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200, resp.text
         body = resp.text
-        # The page introduces itself in TEXT, not in a banner: greeting, the
-        # "Ask Agnes anything" heading, then one factual sentence about what it
-        # answers. The Knowledge Layer hero that used to lead here is retired —
-        # it asserted a category rather than a capability, and its "Connect your
-        # tools" CTA read as sending data INTO Agnes.
+        # The page introduces itself in TEXT, not in a banner: greeting, then
+        # the "Ask Agnes anything" heading. The Knowledge Layer hero that used
+        # to lead here is retired — it asserted a category rather than a
+        # capability, and its "Connect your tools" CTA read as sending data INTO
+        # Agnes.
         assert 'class="cld-greet"' in body
         assert "Ask Agnes anything" in body
-        assert 'class="cld-lede"' in body
-        assert "shows you where each answer came from" in body
-        # The doors at the foot carry the routes the hero carried, with the tools
-        # one naming the DIRECTION rather than "Connect your tools".
-        assert 'class="cld-doors"' in body
-        assert "Take Agnes to your tools" in body
-        # The tool NAMES stay (they are the useful half of the retired hero, and
-        # the door names them in its description); the floating chip markup that
-        # carried them is what went with the banner.
-        assert "Claude Code" in body
-        assert "Secure. Private. Always in sync." in body
+        # The two permanent CARDS are gone — element, class family and all. Each
+        # restated a row the rail carries on every page: "Set up Agnes" down to
+        # the same progress ring and the same fraction (and the rail's retires
+        # itself at 5/5, where the card carried on forever as "Admin
+        # overview"), "Take Agnes to your tools" down to the same label. A
+        # landing whose whole point is the composer cannot spend its lower half
+        # re-advertising two controls that are on screen anyway.
+        #
+        # Prefix guards, not a list of the classes anyone happened to think of:
+        # `.cld-door*` and `.cld-ring*` are deleted from style-custom.css, so
+        # the shape of a regression is "a door came back", not "this one class
+        # did".
+        assert "cld-door" not in body, "the retired landing cards are back"
+        assert "cld-ring" not in body, "the setup card's progress ring is back"
+        assert "Take Agnes to your tools" not in _landing(body), (
+            "the tools card is back on the landing — the rail carries that row"
+        )
         # The hero's whole `.klb-*` class family is deleted, not merely uncalled
         # (macros/_knowledge_layer.html and its ~230 lines of CSS are gone), so
         # the guard is the prefix rather than a list of the classes anyone
@@ -146,10 +165,15 @@ class TestChatEmptyStatePill:
         for retired in ("Agnes is your knowledge layer.", "Connect your tools"):
             assert retired not in body, f"the retired hero's copy is back: {retired}"
         assert 'id="rdb-actions"' in body
-        # The suggestions carry a label again, and it names the one thing the
-        # chips cannot say about themselves — that they are derived from what
-        # this caller can reach.
-        assert "Suggested for you" in body
+        # The suggestions region keeps its NAME for assistive technology — it is
+        # a list of controls and needs one — but no longer DRAWS it. The
+        # letterspaced all-caps label was the most dashboard-shaped element in
+        # the page's best space, telling a reader that four question-shaped
+        # buttons directly above a question field were suggestions.
+        assert 'aria-label="Suggested for you"' in body
+        assert "rdb-actions-hd cld-sr" in body, (
+            "the suggestions heading must stay in the a11y tree, just not on the page"
+        )
         # No Stack count line, and no row under the composer to hold one.
         assert 'class="rdb-context"' not in body
         assert "cloud-chat-composer-foot" not in body
@@ -157,6 +181,103 @@ class TestChatEmptyStatePill:
         assert "Ask anything." not in body
         assert "Operated by" not in body
         assert "Suggested questions" not in body
+
+    def test_the_introduction_is_for_a_FIRST_visit_only(self, seeded_app, monkeypatch):
+        """The lede and the trust line are the page's introduction, and an
+        introduction is worth the page's second-best space exactly once.
+
+        `first_asked` on the caller's own `user_journey_state` row is the gate —
+        the product's own record of "this person has asked something", set from
+        the first message of any conversation on any surface. Before this, the
+        landing rendered the same introduction on visit 1 and visit 500, which
+        is the definition of onboarding a reader cannot escape.
+
+        Self-healing by construction: an account that predates the column looks
+        like a newcomer until its next message sets the flag, so the failure
+        direction is one extra sentence for someone who did not need it — never
+        a withheld introduction for someone who did.
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        c = seeded_app["client"]
+        import src.repositories as repos
+
+        _uid = None
+
+        class _Journey:
+            def get(self, user_id):
+                nonlocal _uid
+                _uid = user_id
+                return dict(_state)
+
+        _state = {"first_asked": False, "use_anywhere": True}
+        monkeypatch.setattr(repos, "user_journey_repo", lambda: _Journey())
+
+        first = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        assert 'class="cld-lede"' in first
+        assert "shows you where each answer came from" in first
+        assert 'class="cld-trust"' in first
+        assert "Secure. Private. Always in sync." in first
+        assert _uid, "the landing must read the CALLER's journey row, not a global"
+
+        _state = {"first_asked": True, "use_anywhere": True}
+        again = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        assert 'class="cld-lede"' not in again, (
+            "a returning reader is shown the introduction again"
+        )
+        assert "Secure. Private. Always in sync." not in again
+        # …and the heading and greeting stay. The page gets quieter, not blank.
+        assert "Ask Agnes anything" in again
+        assert 'class="cld-greet"' in again
+
+    def test_the_tools_offer_is_one_line_shown_once(self, seeded_app, monkeypatch):
+        """"Take Agnes to your tools" is not a permanent card any more. It is one
+        line, under the composer, for one reader, once.
+
+        The two halves of its lifecycle are both real per-user server state:
+
+          • It needs `first_asked` — before anyone has asked anything, "this
+            same knowledge" names a thing the reader has no referent for. That
+            was the weakest half of the retired card pair: a permanent claim
+            about something a first-time reader could not yet understand.
+          • It ends on `use_anywhere`, which is set by ARRIVING at
+            /how-it-works (see that route). So following the link retires the
+            offer server-side, per user, for good — there is no dismiss button
+            to build and nothing in localStorage to lose. You do not hide it,
+            you outgrow it.
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        c = seeded_app["client"]
+        import src.repositories as repos
+
+        _state: dict = {}
+
+        class _Journey:
+            def get(self, user_id):
+                return dict(_state)
+
+        monkeypatch.setattr(repos, "user_journey_repo", lambda: _Journey())
+
+        _state = {"first_asked": False, "use_anywhere": False}
+        assert "cld-offer" not in c.get("/chat", headers=_auth(seeded_app["admin_token"])).text, (
+            "the offer is premature before the reader has asked anything"
+        )
+
+        _state = {"first_asked": True, "use_anywhere": False}
+        earned = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        assert 'class="cld-offer"' in earned
+        assert 'href="/how-it-works#connect"' in earned, (
+            "the offer must point at the same door the rail's row does"
+        )
+        # A line, not a card: it navigates AWAY from the composer, so it may be
+        # discoverable and must not be prominent.
+        offer = earned[earned.index('class="cld-offer"') :]
+        offer = offer[: offer.index("</a>")]
+        assert "btn btn-primary" not in offer, "the offer rendered as a button"
+
+        _state = {"first_asked": True, "use_anywhere": True}
+        assert "cld-offer" not in c.get("/chat", headers=_auth(seeded_app["admin_token"])).text, (
+            "the offer came back after the reader had already opened the connect page"
+        )
 
     def test_the_span_from_suggestions_to_the_input_is_nothing_else(self, seeded_app, monkeypatch):
         """The suggested questions run straight into the composer — no
@@ -195,90 +316,140 @@ class TestChatEmptyStatePill:
         assert 'id="chat-agent-btn"' not in composer
         assert 'id="chat-agent-select"' in below
 
-    def test_the_cards_sit_by_INSTANCE_STATE_not_by_audience(self, seeded_app, monkeypatch):
-        """The two cards close the page — after the composer and after the
-        suggestions — for admin and member alike. The reader came to ask
-        something and every card navigates away from the composer, so the ways
-        out belong past the thing they came for.
+    def test_nothing_below_the_composer_but_the_one_contextual_line(self, seeded_app, monkeypatch):
+        """Everything past the composer is the agent selector, the one
+        contextual offer, and the footer — for admin and member alike.
 
-        The one inversion is an instance with NOTHING REGISTERED: there is
-        nothing to ground an answer in, so "Add your first data" is the page's
-        real action and leads it (covered by the admin-notice tests in
-        tests/test_ui_layout_theme.py, which render that state).
+        This test used to pin WHERE the two permanent cards sat and which of
+        two mutually-exclusive slots emitted them, because the row moved above
+        the composer on an instance with nothing registered and back below it
+        otherwise: one layout that depended on instance state, and a row that
+        visibly moved the first time a table landed. With the cards deleted
+        there is one slot order in every state, which is the stronger property
+        to guard.
 
-        This was gated on AUDIENCE for one release (`admin_setup`) so that an
-        admin's lead card — a job, with setup progress on it — led the page on
-        every instance. The cost was that a fully configured instance still put
-        a setup card between an admin and the input. The gate is instance state
-        now, the same condition the heading and lede read.
-
-        The trust line travels with the cards either way.
+        The member's variant of the lead card ("See what Agnes knows → Browse
+        the library") went with the pair for the same reason the other two did:
+        the rail's Library row is the second item in its bottom zone, on every
+        page.
         """
         _enable_rail_chat(seeded_app, monkeypatch)
         c = seeded_app["client"]
 
-        # The seeded instance has a registered table (see _enable_rail_chat), so
-        # this is the ordinary state for both readers.
         admin = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
-        assert admin.index('id="chat-form"') < admin.index('class="cld-doors"'), (
-            "an admin's cards belong after the suggestions on an instance with data"
-        )
-        assert admin.index('id="rdb-actions"') < admin.index('class="cld-doors"')
-        assert admin.index('class="cld-doors"') < admin.index('class="cld-trust"')
-
         _grant("Everyone", "chat", "chat", users=["analyst1"])
         member = c.get("/chat", headers=_auth(seeded_app["analyst_token"])).text
-        assert member.index('id="chat-form"') < member.index('class="cld-doors"'), (
-            "a member's cards belong after the suggestions"
-        )
-        assert member.index('id="rdb-actions"') < member.index('class="cld-doors"')
-        assert member.index('class="cld-doors"') < member.index('class="cld-trust"')
 
-        # Exactly one of each, in both — the two emission points are mutually
-        # exclusive, not additive.
         for who, body in (("admin", admin), ("member", member)):
-            assert body.count('class="cld-doors"') == 1, who
-            assert body.count('class="cld-trust"') == 1, who
+            landing = _landing(body)
+            assert "cld-door" not in landing, f"{who}: a landing card is back"
+            assert "See what Agnes knows" not in landing, (
+                f"{who}: the member's Library card is back — the rail carries that row"
+            )
+            # One slot order, every state: introduction → suggestions →
+            # composer → selector → the contextual slot → footer.
+            below = landing[landing.index("</form>") :]
+            assert 'id="rdb-actions"' not in below
+            assert landing.index('id="chat-agent-select"') < landing.index('id="chat-empty-extras"')
+            assert landing.index('id="chat-empty-extras"') < landing.index("cloud-chat-empty-foot")
+            # And the dead hero slot is gone with them — an empty <div> at
+            # order 0 carrying a 12px margin above the page's own introduction,
+            # which no state could ever fill and nothing referenced.
+            assert "chat-empty-banner" not in landing, f"{who}: the dead hero slot is back"
 
-    def test_orientation_routes_live_in_the_doors_row(self, seeded_app, monkeypatch):
-        """The first-run path to /how-it-works, which the rail otherwise carries
-        only as a quiet ``.rail-meta`` row in its foot (_app_rail.html).
+    def test_the_zero_state_offers_ONE_action_not_a_card(self, seeded_app, monkeypatch):
+        """An admin on an instance with nothing registered is the one reader for
+        whom a move outranks the composer — and they get one button inside the
+        introduction, not a card above the input.
 
-        It used to be a text link under the hero's "Connect your tools" CTA.
-        With that hero retired it is one of TWO labelled doors at the foot of the
-        empty state — still a plain link, still not a button, and now beside the
-        one other route off this page instead of competing with a banner CTA
-        above the composer.
-
-        "How {brand} works" is no longer a door at all: it is reference reading,
-        not a move, so it sits in the foot line beside the trust caption where a
-        third card of equal weight used to imply it was a comparable choice.
+        The heading and lede already invert in this state (they name the job
+        instead of inviting a question), so the card was the same message a
+        third time, in a second page layout gated on the same condition.
         """
         _enable_rail_chat(seeded_app, monkeypatch)
-        resp = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200, resp.text
-        body = resp.text
-        doors = body[body.index('class="cld-doors"') :]
-        doors = doors[: doors.index("</nav>")]
-        # Both routes, and each says where it goes. The FIRST card is
-        # audience-dependent: an admin gets "Set up Agnes" (the job only they
-        # can do) where a member gets the Library door, so this test — which
-        # signs in as an admin — expects the setup card, and the member variant
-        # is covered in tests/test_ui_layout_theme.py.
-        assert "cld-door--setup" in doors
-        assert "Set up Agnes" in doors
-        assert 'href="/how-it-works#connect"' in doors
-        assert "Take Agnes to your tools" in doors
-        # The third card is retired. Its destination survives as a foot link,
-        # OUTSIDE this row — a card gave reference reading the same weight as
-        # setting the instance up.
-        assert "How Agnes works" not in doors
-        assert 'class="cld-trust-link" href="/how-it-works"' in body
-        assert "See how Agnes works" in body
-        # Links, not buttons — the composer above is the page's only action.
-        # (`klb-cta` was the hero CTA's class; it is deleted, and the body-wide
-        # prefix guard above covers it now.)
-        assert "btn btn-primary" not in doors, "a door rendered as a button"
+        c = seeded_app["client"]
+        import app.services.admin_dashboard as admin_dashboard
+
+        monkeypatch.setattr(
+            admin_dashboard,
+            "resolve_journey",
+            lambda: {
+                "setup": {
+                    "steps": [
+                        {
+                            "key": "tables",
+                            "done": False,
+                            "failed": False,
+                            "cta": "Invite people",
+                            "href": "/admin/users",
+                        }
+                    ],
+                    "complete": False,
+                    "done_count": 0,
+                    "total": 6,
+                    "summary": "",
+                }
+            },
+        )
+        body = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        assert "Set up Agnes for your team" in body
+        assert 'class="cld-act"' in body
+        # Filled, because it IS the action (design-system rule 5), and a real
+        # `.btn` so it takes the same 9px radius as every other labelled button.
+        act = body[body.index('class="cld-act"') :]
+        act = act[: act.index("</p>")]
+        assert "btn btn-primary" in act
+        # NOT `admin_notice.cta`: that names the journey's current step, and
+        # "nothing is registered yet → Invite people" is incoherent. The first
+        # thing to do about no data is add data.
+        assert "Invite people" not in act
+        # Still no card, and the tools offer stays away — an admin whose
+        # instance cannot answer from company data has one job, and it is not
+        # installing a CLI.
+        landing = _landing(body)
+        assert "cld-door" not in landing
+        assert "cld-offer" not in landing
+
+    def test_the_orientation_ROUTES_left_the_page_for_the_chrome(self, seeded_app, monkeypatch):
+        """The landing carries no standing routes any more — not the setup card,
+        not the tools card, not the "See how Agnes works" foot link on a
+        returning visit. All three are rail rows, on every page.
+
+        What is left is one route, and only when it is earned: the contextual
+        tools offer (its own test above). The trust line's link rides with the
+        introduction, so a first-time reader still meets /how-it-works here.
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        c = seeded_app["client"]
+        import src.repositories as repos
+
+        class _Returning:
+            def get(self, user_id):
+                return {"first_asked": True, "use_anywhere": True}
+
+        monkeypatch.setattr(repos, "user_journey_repo", lambda: _Returning())
+        body = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        landing = _landing(body)
+
+        # Between the introduction and the end of the composer there is nothing
+        # that navigates away. This is the INTENT ZONE and the rule is older
+        # than this redesign; what changed is that it now runs the whole length
+        # of the landing rather than stopping where the cards began.
+        zone = landing[landing.index('id="chat-capabilities"') : landing.index("</form>")]
+        # Minus the suggestions' own empty-state panel, which is hidden unless
+        # the caller can reach nothing at all. Its "your Stack" link is the
+        # explanation for why the list is empty, not a standing route offered
+        # beside a populated one.
+        _empty_panel = zone[zone.index('id="rdb-actions-empty"') :]
+        zone = zone.replace(_empty_panel[: _empty_panel.index("</div>")], "")
+        for route in ('href="/how-it-works', 'href="/admin', 'href="/library'):
+            assert route not in zone, f"a way out is back inside the ask region: {route}"
+        # Nothing on a returning reader's landing points at setup or at the
+        # tools page — both are rail rows, which is exactly where they still
+        # are (hence `_landing`, not the whole body).
+        assert "Continue setup" not in landing
+        assert "Take Agnes to your tools" not in landing
+        assert "See how Agnes works" not in landing
 
     def test_requires_login(self, seeded_app):
         """Same auth gate as every other authenticated page — unauthenticated

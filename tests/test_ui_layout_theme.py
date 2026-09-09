@@ -2133,22 +2133,23 @@ class TestRailDashboard:
         # product-shaped and turns the sentence into a bug.
         assert "your company's data" in text
         assert "AI Data Analyst answers" not in text
-        # ONE action, in the setup card. The hero used to carry a chip and a
-        # "Full checklist" link as well; three routes into the same job meant
-        # choosing between them before starting any of it.
-        assert "cld-door--setup" in text, "the setup card is the admin's action now"
-        assert 'class="cld-door-btn"' in text, "…and it carries a primary button"
+        # ONE action, and it closes the introduction rather than opening a card
+        # above the composer. The hero used to carry a chip and a "Full
+        # checklist" link as well, then a "Set up Agnes" CARD that rendered
+        # above the input in this state and below it in every other — three
+        # routes into the same job, and a page whose slot order depended on
+        # instance state.
+        assert 'class="cld-act"' in text, "the zero state's one action is missing"
+        assert "cld-door" not in text, "the retired setup card is back"
+        _act = text.split('class="cld-act"', 1)[1].split("</p>", 1)[0]
+        assert "btn btn-primary" in _act, "…and it is a filled design-system button"
         # That button is the CONNECT action, never the journey's current step:
         # `admin_notice.cta` can read "Invite people" on a partly-set-up
         # instance, which is incoherent beside "nothing is registered yet".
-        # Scoped to the hero, not the document: the rail's setup-chain row
+        # Scoped to the action, not the document: the rail's setup-chain row
         # lists every step by name — "Invite people" among them — which is
-        # correct there and says nothing about this button. Before that row
-        # existed the whole page was a safe proxy for the hero; it is not any
-        # more, and a document-wide assertion would have started failing for a
-        # reason unrelated to what it is checking.
-        _hero = text.split("cld-door--setup", 1)[1].split("</section>", 1)[0]
-        assert "Invite people" not in _hero
+        # correct there and says nothing about this button.
+        assert "Invite people" not in _act
         assert "/admin/data-sources?add=" in text
         # The composer must not advertise the one thing that cannot work here.
         assert "summarize revenue trends" not in text, "the zero state still offers a data example"
@@ -2180,9 +2181,12 @@ class TestRailDashboard:
         text = web_client.get("/chat", cookies=admin_cookie, follow_redirects=False).text
         assert "Set up Agnes for your team" not in text
         # …and the page itself is unchanged: it is the same landing page for
-        # everyone, which is the point of retiring the two-hero split.
-        assert 'class="cld-doors"' in text
+        # everyone, which is the point of retiring the two-hero split. With the
+        # cards gone the zero state's ONE action is what disappears with the
+        # notice — nothing else on the landing is gated on instance state.
+        assert 'class="cld-act"' not in text, "the zero state's action outlived the fact"
         assert 'class="rdb-ask-heading"' in text
+        assert 'id="chat-input"' in text
 
     def test_non_admin_never_sees_the_admin_notice(self, web_client, monkeypatch):
         """A member cannot act on it, so it would be a dead end."""
@@ -2216,8 +2220,12 @@ class TestRailDashboard:
         text = page.text
         assert "Set up Agnes for your team" not in text, "a non-admin was shown the admin notice"
         assert "cset-devsw" not in text, "a non-admin was shown the dev audience switch"
-        # They get the same landing page as everyone else.
-        assert 'class="cld-doors"' in text
+        # They get the same landing page as everyone else — and no admin-only
+        # card in place of one, which is what the member's "See what Agnes
+        # knows" door used to be.
+        assert 'class="rdb-ask-heading"' in text
+        assert "cld-door" not in text
+        assert 'class="cld-act"' not in text
 
     def test_dev_preview_member_hides_the_admin_notice(self, web_client, admin_cookie, monkeypatch):
         """`?preview=member` under LOCAL_DEV_MODE lets one account look at the

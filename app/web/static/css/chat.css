@@ -2866,7 +2866,6 @@ html[data-ui-layout="rail"] .cloud-chat-main > #chat-form { order: 3; }
    page's exits. */
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-agent-select { order: 4; }
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-empty-extras { order: 5; }
-html[data-ui-layout="rail"] .cloud-chat-main > #chat-empty-banner { order: 0; }
 html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-empty-foot { order: 6; }
 /* The dashboard is ONE centered content column (~1280px): greeting, composer,
    Stack status line, the five suggested-action cards, and the banner all share
@@ -2878,29 +2877,48 @@ html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-empty-foot { order: 6
    (880px) for the classic empty state; the dashboard lifts that cap. */
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) {
   overflow-y: auto;
-  /* Wide column — the greeting and the (full-width) banner diagram. */
-  --rdb-col: min(100% - 48px, 1280px);
-  /* Narrow column (≤60%) — the composer, Stack status line, and the
-     suggested-action list are capped to a comfortable reading width, centered
-     under the wide banner. */
-  --rdb-col-narrow: min(60%, 1280px);
+  /* ONE column, and only one. There were three measures on this page — a
+     1280px `--rdb-col` for the intro, a `min(60%, 1280px)` for the composer,
+     and a 660px `--cld-measure` shared by the chips and the two cards — so
+     the intro, the chips, the input and the cards all started at different
+     left edges. Nine elements centred on one axis at four different widths is
+     what made a deliberately-composed page read as a stack of unrelated
+     blocks: there was no spine for the eye to travel down.
+     Now the intro, the chips, the composer, the selector and the offer all
+     resolve to the same `--rdb-col`, so they share one left and one right
+     edge at every viewport.
+
+     720px, not 60%: a percentage of an "app surface" main column keeps
+     growing — at 1920 the composer reached ~985px, which puts the placeholder
+     a third of a screen from the send button and reads as a stretched input
+     rather than a wide one. A fixed measure is a decision; a percentage is a
+     deferral. */
+  --rdb-col: min(100% - 48px, 720px);
+  /* Kept as an alias rather than deleted: the base composer rules and
+     chat_dashboard.css both name it, and one column means one value. */
+  --rdb-col-narrow: var(--rdb-col);
 }
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-capabilities {
   align-self: center;
   align-items: center;
-  /* The transition into usage: trust caption + "Ask Agnes anything" heading,
-     centered above the composer. The hero banner (order 0) already said what
-     Agnes is, so this stays lightweight. The tight gap keeps the caption and
-     heading reading as ONE block; breathing room before the composer comes
-     from the #chat-form margin below. */
+  /* The introduction: greeting, heading, and — on a first visit only — the
+     lede and the trust line. Centred on the column above the composer. The
+     tight gap keeps the greeting and heading reading as ONE block; breathing
+     room before the suggestions comes from their own section margin below. */
   width: var(--rdb-col);
   max-width: none;
-  /* Don't glue the interaction group to the banner: `auto` lets the flex
-     column split the free space between banner and footer evenly — the
-     caption + heading + composer + suggestions sit balanced in that space,
-     and it self-adjusts across viewport heights (collapses to 0 and scrolls
-     when the content is taller than the viewport). The footer's own
-     margin-top:auto is the matching second stop. */
+  /* `auto` at both ends lets the flex column split the free space between the
+     top of the surface and the footer, so the whole ask group — introduction,
+     suggestions, composer, selector — sits optically balanced in whatever
+     height the viewport has, and self-adjusts (collapsing to 0 and scrolling
+     when the content is taller than the surface). The footer's own
+     margin-top:auto is the matching second stop.
+
+     This is the mechanism that could never work before: two permanent cards
+     and a trust band below the composer ate the lower half of the surface, so
+     the "balanced" group was pushed into the top third with a void above it
+     and an island of cards below. With the cards gone the two `auto` stops
+     have something to divide. */
   margin-top: auto;
   padding: 0;
   gap: 5px;
@@ -2940,15 +2958,14 @@ html[data-ui-layout="rail"] #chat-capabilities .rdb-ask-heading {
    boundary that matters. Declared as tokens so the relationship is legible and
    one change moves every surface sharing a step. */
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) {
-  /* ONE measure for everything secondary — the chips and the cards. They were
-     640px and 660px: close enough that their left edges landed 10px apart,
-     which reads as misalignment rather than as two different widths. Two
-     measures on this page, and only two: the composer's full column, and this. */
-  --cld-measure: 660px;
+  /* The secondary measure is the column itself now — there is nothing left on
+     this page that wants a width of its own. `--cld-measure` survives as an
+     alias because chat_dashboard.css names it for the chip row. */
+  --cld-measure: 100%;
   --cld-gap-tight: 5px;    /* two halves of one line (greeting → heading) */
   --cld-gap-inner: 10px;   /* a label and the thing it labels */
   --cld-gap-block: 26px;   /* end of a block, same region */
-  --cld-gap-section: 40px; /* between the page's three sections */
+  --cld-gap-section: 40px; /* between the page's two regions */
 }
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-suggested {
   /* The page's one SECTION break. Everything above is orientation — what this
@@ -2980,14 +2997,14 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 }
 @media (max-width: 680px) {
   html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) {
-    --rdb-col: min(100% - 32px, 1280px);
+    /* Same column, a tighter gutter — 16px each side instead of 24px. */
+    --rdb-col: min(100% - 32px, 720px);
   }
   html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-capabilities { margin-top: 14px; }
   html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) .cloud-chat-form { padding: 8px 0; }
 }
 /* Banner + extras + credit hide with the greeting panel once a conversation
    starts (all placed after #chat-capabilities in the DOM). */
-html[data-ui-layout="rail"] #chat-capabilities[hidden] ~ #chat-empty-banner,
 html[data-ui-layout="rail"] #chat-capabilities[hidden] ~ #chat-suggested,
 html[data-ui-layout="rail"] #chat-capabilities[hidden] ~ #chat-agent-select,
 html[data-ui-layout="rail"] #chat-capabilities[hidden] ~ #chat-empty-extras,
@@ -3000,17 +3017,36 @@ html[data-ui-layout="rail"] .cloud-chat-empty-extras {
   align-items: center;
   padding: 0 24px;
 }
-
-/* Hero banner — leads the page (order 0). Self-contained premium banner that
-   spans almost the full content column; a cap keeps it a tidy composition on
-   very wide displays. */
-html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-empty-banner {
-  align-self: center;
+/* The contextual offer's slot. Sized to the column and LEFT-aligned inside it
+   like the selector above, so the two things under the composer sit on its own
+   edge rather than on the page's centre axis. `inner`, not `block`: it belongs
+   to the group above it — the last quiet line of the ask region, not a region
+   of its own. Empty and zero-height whenever there is nothing to offer, which
+   is most readers most of the time. */
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-empty-extras {
+  align-items: flex-start;
   width: var(--rdb-col);
-  max-width: 1200px;
-  flex: 0 0 auto;
-  margin: 12px 0 0;
+  max-width: 100%;
+  align-self: center;
 }
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-empty-extras:not(:empty) {
+  margin-top: var(--cld-gap-inner, 10px);
+}
+/* Where the ask group SITS in the surface. `#chat-capabilities` opens with
+   `margin-top: auto` and the footer closes with one, which splits the free
+   space evenly — dead centre. This third `auto` puts a second claim on the
+   space BELOW the group, so it takes two thirds and the top takes one, seating
+   the composer a little above the vertical middle.
+
+   Which is where a focal element belongs: centred exactly, the group's own
+   mass (heading, four chips, then the input) pushed the composer 70px BELOW
+   the middle of the surface, so the thing the page is for sat lower than the
+   thing introducing it. Measured at 1440x900 and 1440x1080; the fractions are
+   viewport-independent, so it holds on both. */
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > #chat-empty-extras {
+  margin-bottom: auto;
+}
+
 /* Footer credit — pinned to the very bottom (margin-top:auto). No divider. */
 html[data-ui-layout="rail"] .cloud-chat-empty-foot {
   flex: 0 0 auto;
@@ -3024,9 +3060,11 @@ html[data-ui-layout="rail"] .cloud-chat-empty-foot {
 html[data-ui-layout="rail"] .cloud-chat-empty-foot .footer-copy { margin: 0; color: var(--ds-text-muted); }
 html[data-ui-layout="rail"] .cloud-chat-empty-foot b { color: var(--ds-text-secondary); }
 
-/* Composer row in the empty state: the narrow (≤60%) column, centered under
-   the wide banner — the pill itself is the inner .cloud-chat-composer.
-   Overrides the base ``margin: auto`` so it isn't shoved to the bottom. */
+/* Composer row in the empty state: THE column — the same one the
+   introduction, the chips, the selector and the offer resolve to, so all five
+   share one left and one right edge. The pill itself is the inner
+   .cloud-chat-composer. Overrides the base ``margin: auto`` so it isn't shoved
+   to the bottom. */
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) .cloud-chat-form {
   align-self: center;
   margin: 0;
@@ -5041,7 +5079,18 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
    and lede are nested one level deeper and must survive. */
 .cloud-chat-capabilities.has-agent-intro > .cld-greet,
 .cloud-chat-capabilities.has-agent-intro > .rdb-ask-heading,
-.cloud-chat-capabilities.has-agent-intro > .cld-lede { display: none; }
+.cloud-chat-capabilities.has-agent-intro > .cld-lede,
+/* The introduction's closing trust line goes with the lede it closes — a
+   first-time reader arriving through an agent's own front door would otherwise
+   get "you're chatting with Delivery Health" followed by the generic page's
+   "Secure. Private. Always in sync.", which is the stacking this block exists
+   to prevent. */
+.cloud-chat-capabilities.has-agent-intro > .cld-trust,
+/* And so does the zero state's one action: an admin on an instance with
+   nothing registered who opens an agent's chat is in the agent's context now,
+   and "Add your first data" under that agent's name reads as something to do
+   FOR the agent. The rail still carries setup, as it does everywhere. */
+.cloud-chat-capabilities.has-agent-intro > .cld-act { display: none; }
 /* The instance-level suggested questions are withheld in an agent's chat: they
    are computed from what this deployment holds, not from the agent, and under
    its name they read as its own. See chat.js _syncAgentIdentity. */
@@ -5111,26 +5160,74 @@ html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-suggested {
    of chips this replaced could not manage — that row grew with the list,
    wrapped over the composer, and had to be capped with a "+11 more" link.
 
-   Low emphasis at rest. The composer above is the answer for almost every
-   question (the default agent delegates to the others as subagents anyway), so
-   this is a statement you glance at far more often than a control you use. */
+   Low emphasis, but a CONTROL. At rest it used to be transparent, borderless,
+   12px muted text centred under the composer with nothing to align to — which
+   is the design system's vocabulary for a read-out you cannot change (rule 5's
+   corollary: filled = the action, outlined = a state you can change, bare text
+   = a state you cannot), on the one element whose entire purpose is that you
+   can change it. It read as a caption. Three things fix that without letting
+   it compete with the input:
+
+     • It is OUTLINED at rest, at the same 9px button radius as the chips above
+       and the offer below (pill radius is badge language here, never a
+       labelled control).
+     • It sits on the composer's own LEFT edge instead of the page's centre
+       axis, so it belongs to the field above it rather than floating between
+       the field and whatever follows — which is also the composer's own left
+       edge, so the panel it opens shares that edge too.
+     • Its box clears the 24px target minimum (WCAG 2.2 SC 2.5.8), which a
+       4px-padded 12px line did not — and it has an adjacent control of similar
+       size, so it never qualified for the spacing exemption.
+
+   Hover is answered by BACKGROUND, not by primary ink: this surface already
+   spends primary on the composer's focus ring directly above, and primary ink
+   at rest on a nearby control reads as "the pointer is here". */
 .cloud-chat-agent-select[hidden] { display: none; }
 html[data-ui-layout="rail"] .cloud-chat-agent-select {
   position: relative;
   flex: 0 0 auto;
+  /* The composer's own column, so the control lands on its left edge. `center`
+     + `margin: 0 auto` put it on the page's centre axis, which is the one axis
+     nothing else on the page is anchored to. */
   align-self: center;
-  margin: 0 auto;
+  width: var(--rdb-col, auto);
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
   padding: var(--space-2) 0 0;
+}
+/* The label half of "Agent · <name>", inside the button. The control only
+   renders when two or more agents exist, so whenever it is visible there is a
+   choice to name — and a robot glyph beside a proper noun leaves "Agnes"
+   reading as the product's name, which is what the heading above the composer
+   already says. Muted against the solid value beside it, and followed by a
+   hairline rather than a colon: the two are a label and a value, not a
+   sentence. */
+.cloud-chat-agent-select-cap {
+  flex: 0 0 auto;
+  font-weight: 550;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-agent-select-cap::after {
+  content: "";
+  display: inline-block;
+  width: 1px; height: 11px;
+  margin: 0 0 -1px 7px;
+  background: var(--ds-border);
+  vertical-align: middle;
 }
 .cloud-chat-agent-select-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 28px;
   max-width: 16rem;
-  padding: 4px 8px 4px 7px;
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid transparent;
-  background: transparent;
+  padding: 5px 9px 5px 8px;
+  border-radius: var(--ds-radius-btn);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
   color: var(--ds-text-secondary);
   font-family: var(--ds-font);
   font-size: var(--text-sm);
@@ -5141,7 +5238,9 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 .cloud-chat-agent-select-btn:hover,
 .cloud-chat-agent-select-btn.is-open {
   background: var(--ds-surface-dim);
-  border-color: var(--ds-border-light);
+  /* The border stays put on hover — there is no darker border token, and
+     mixing one here would be inventing a value the palette does not own. The
+     background is the hover channel. */
   color: var(--ds-text-primary);
 }
 .cloud-chat-agent-select-btn:focus-visible {
@@ -5157,15 +5256,21 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ds-text-primary);
 }
 
-/* The panel. Anchored to the button, opening downward over the doors below —
+/* The panel. Anchored to the row, opening downward over whatever follows —
    the same absolute-inside-relative shape `.cloud-chat-plus-wrap` uses. */
 .cloud-chat-agent-select-menu {
   position: absolute;
   top: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
+  /* Anchored to the row's LEADING edge, which is the button's edge. It used to
+     be `left: 50%; translateX(-50%)` — centred on its containing block — which
+     was the same thing while the row was only as wide as the button itself.
+     The row spans the composer's column now (so the control can sit on its
+     left edge), and a panel centred on THAT opens 200px away from the thing
+     that opened it. */
+  left: 0;
   z-index: 40;
   width: 17rem;
   max-width: calc(100vw - 32px);

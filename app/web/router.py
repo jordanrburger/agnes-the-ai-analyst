@@ -6957,7 +6957,7 @@ async def memory_domain_detail(
 
 #: The three audiences the local-dev switch can render as. `None` is the
 #: caller's real one — an admin looking at their own instance.
-DEV_PREVIEW_MODES = ("member", "admin", "empty")
+DEV_PREVIEW_MODES = ("member", "admin", "empty", "newcomer")
 
 
 def _dev_preview_enabled() -> bool:
@@ -12933,6 +12933,57 @@ async def chat_page(
         except Exception:
             logger.exception("chat empty state: admin setup notice failed")
 
+    # ── The landing's LIFECYCLE, read off the caller's own journey row ────────
+    #
+    # This page used to render the same thing on visit 1 and visit 500: an
+    # introduction to what Agnes is, a trust caption, and two large cards — one
+    # of which ("Set up Agnes") restated the rail's onboarding row down to the
+    # same ring and the same fraction, the other ("Take Agnes to your tools")
+    # the rail's own nav row of that exact name. Both are permanent chrome on
+    # every page, so the landing was spending its best space advertising two
+    # controls sitting a few hundred pixels to its left, forever.
+    #
+    # The cards are gone (the chrome keeps both, and the rail's setup row
+    # already retires itself at 5/5). What replaces them is not a smaller card
+    # but the state that decides whether anything needs saying at all —
+    # `user_journey_state`, which the product has recorded per user all along
+    # and this page never read.
+    _journey: dict = {}
+    try:
+        from src.repositories import user_journey_repo
+
+        _journey = user_journey_repo().get(user["id"]) or {}
+    except Exception:
+        # A landing that cannot read the journey renders the NEWCOMER copy —
+        # one extra sentence for someone who did not need it is the cheap
+        # direction to fail in; withholding the introduction from a first-time
+        # reader is not.
+        logger.exception("chat empty state: journey read failed")
+
+    # "Has used this before", by the product's own definition: `first_asked` is
+    # set on the first message of any conversation (chat_onboarding.js →
+    # onUserMessage), from any surface. That makes it self-healing for accounts
+    # that predate the column — one more message sets it — so the worst case is
+    # a long-standing user meeting the introduction once more, never a
+    # newcomer who is denied it.
+    home_returning = bool(_journey.get("first_asked"))
+    if _dev_preview == "newcomer":
+        home_returning = False
+
+    # The one-time offer, at the only moment it can land. Before anyone has
+    # asked anything, "the same knowledge in your editor" names a thing the
+    # reader has no referent for — which is why this was the weakest half of
+    # the retired card pair, permanently on a page where it could not mean
+    # anything yet. Offered once they HAVE asked, and never again once they
+    # have looked: arriving at /how-it-works sets `use_anywhere` (see that
+    # route), so following the link retires the offer server-side, per user,
+    # for good. Nothing to dismiss and nothing to store.
+    #
+    # Never on an instance with nothing registered: an admin looking at a
+    # workspace that cannot answer from company data yet has exactly one job,
+    # and it is not installing a CLI.
+    home_offer_tools = bool(home_returning and not _journey.get("use_anywhere") and not admin_notice)
+
     # The first move an admin can actually make, named after the connector this
     # instance is configured for. `openWizard(connector)` in
     # admin_data_sources.html already pre-selects its source from an argument,
@@ -12990,6 +13041,12 @@ async def chat_page(
         admin_notice=admin_notice,
         connect_options=connect_options,
         admin_setup=admin_setup,
+        # The landing's lifecycle — see the block that resolves them. `False`
+        # for both is the calmest render (returning reader, nothing to offer),
+        # which is what an instance whose journey read failed should NOT get,
+        # hence the explicit default above rather than a bare `.get`.
+        home_returning=home_returning,
+        home_offer_tools=home_offer_tools,
         # The DEPLOYING ORGANIZATION (`instance.name`), used only to say whose
         # company Agnes knows nothing about yet. Suppressed when it matches the
         # product brand: operators who leave `name` at a product-shaped default

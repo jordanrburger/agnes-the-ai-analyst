@@ -164,64 +164,53 @@
        instead, via a frozen partial that has since been deleted;
        #chat-capabilities is the id chat.js's showCapabilities/
        hideCapabilities always targeted, so nothing there needed to change. #}
-    {# The empty state
-       is split around the composer so the REAL composer sits under the
-       hero: greeting + Knowledge Layer banner above (this block — the
-       banner deliberately comes BEFORE the input: first understand what
-       Agnes is, then start using it), context line + activity panels below
-       (#chat-empty-extras). Flex ``order`` on .cloud-chat-main lays them
-       out hero → suggestions → composer → extras (see chat.css); both
+    {# ── The pre-conversation landing ────────────────────────────────────────
+       ONE column, three moments: who you are talking to, what you could ask,
+       and the input. Everything else on this page is either chrome (the rail)
+       or contextual (it appears because something is true right now, and
+       stops when it stops being true).
+
+       What was here before, and why it is not any more: two large cards below
+       the composer, permanently, for every reader on every visit. One was
+       "Set up {brand}" — the rail's onboarding row, restated down to the same
+       progress ring and the same fraction, except the rail's retires itself at
+       5/5 and this one carried on forever as "Admin overview". The other was
+       "Take {brand} to your tools" — the rail's nav row of that exact name,
+       and its copy ("same knowledge inside Claude Code, Cursor, VS Code")
+       named something a reader on their first visit has no referent for yet.
+       Both were the landing spending its best space re-advertising controls
+       that are on screen anyway, on every page, in the chrome. So the cards
+       are deleted rather than shrunk: the discoverability they were carrying
+       was never theirs to carry.
+
+       The lifecycle that replaces them reads `user_journey_state`, which this
+       product has recorded per user all along and this page never looked at —
+       see the block in the /chat route. `home_returning` is what makes visit
+       500 quieter than visit 1 instead of identical to it.
+
+       Flex ``order`` on .cloud-chat-main lays the slots out intro →
+       suggestions → composer → selector → footer (see chat.css); both
        ``#chat-suggested`` and ``#chat-empty-extras`` follow #chat-capabilities
        in the DOM and auto-hide with it (sibling rule) the moment a
        conversation starts — so "New chat" simply returns here. #}
-    {# Dashboard landing (issue #896): the Knowledge Layer lead (headline +
-       supporting sentence) is the page hero → suggested actions → Agnes composer
-       → the diagram-only Knowledge Layer banner docked at the FOOT. Leading
-       with the product value proposition (not a greeting) states what Agnes is
-       before the input; the diagram at the foot shows the two ways to use it.
-       Blocks share the one --rdb-col column (see the "HERO" section of
-       chat.css). #}
+{# The analyst welcome tour teaches "ask a question / your Library / your admin
+   set this up for you" — to the admin, on an instance where none of it is true
+   yet. `chat_onboarding.js` reads this flag and skips its unattended
+   first-visit launch; a NON-ADMIN is unaffected and still gets the tour on
+   their first visit, which is who it was written for. Cleared automatically
+   once the chain completes, because `admin_setup.complete` flips.
+
+   It used to sit inside the `_doors` nav this page no longer renders, which is
+   why it is a standalone element now rather than a line inside a card. #}
+{% if admin_setup and not admin_setup.complete %}
+<script>window._agAdminSetupPending = true;</script>
+{% endif %}
     <aside id="chat-capabilities" class="cloud-chat-capabilities">
-      {# The page's own introduction, because there is no banner above it any
-         more. The retired hero asserted a category ("{brand} is your knowledge
-         layer") and spent the page's best real estate on a CTA that navigated
-         AWAY from the composer; the feedback was that a first-time reader still
-         could not tell what {brand} was FOR, and that its "Connect your tools"
-         button read as sending data INTO {brand}.
-
-         What replaces it is one factual sentence about what this thing answers
-         and what it does with sources — a capability statement a newcomer can
-         check against the answer they get, rather than a claim they have to
-         take on faith. The greeting above it is small on purpose: it locates
-         the reader, it is not the message. #}
       {% set _first_name = user.name.split(' ')[0] if user.name else '' %}
-      {# The trust claim and the one piece of reference reading that used to be a
-         third card. Defined once and emitted in BOTH intro branches (the admin
-         zero state writes its own greeting and heading), so the markup cannot
-         drift between them — and emitted rather than reordered in CSS, because
-         `order` would move it visually while leaving a screen reader to meet it
-         wherever the DOM still had it.
-
-         It CLOSES the page, under the two cards. Everything in it is consulted
-         rather than acted on, which is what last is for; and the two positions
-         tried above it both cost something real — between the heading and the
-         lede it split a heading from its own description, and in the gap between
-         the suggestions and the cards it would have consumed the page's ONE
-         section break (see the scale in chat.css), so the two regions would stop
-         separating.
-
-         A <div>, not a <p>. The caption inside it used to be a <div> too, and a
-         <div> inside a <p> makes the parser CLOSE the paragraph before it — so
-         this element ended up empty, its children became block-level siblings of
-         whatever surrounded it, and the `justify-content: center` meant to centre
-         them applied to nothing. The caption is a <span> now, but the wrapper
-         stays a <div> — it also holds the separator and the link. #}
-      {# The greeting, shared by both intro branches. Extracted for the same
-         reason as the trust line below: the zero state had its OWN opener — an
-         "{instance} · Admin" eyebrow — so the two states greeted the reader
-         differently for no reason the reader could benefit from. The setup state
-         is still a person arriving at their tool in the morning; only what they
-         should do next differs, and that is what the heading is for.
+      {# The greeting, shared by both intro branches. Extracted so the markup
+         cannot drift between them — the setup state is still a person arriving
+         at their tool in the morning; only what they should do next differs,
+         and that is what the heading is for.
 
          `data-tod` picks the glyph, and chat_dashboard.js rewrites BOTH the
          attribute and `#rdb-greeting-tod` from the browser clock — the server's
@@ -242,13 +231,26 @@
           <span class="cld-greet-txt"><span id="rdb-greeting-tod">{{ greeting }}</span>{% if _first_name %}, {{ _first_name }}{% endif %}</span>
         </p>
       {% endset %}
+      {# WHAT this thing is, and that it is safe to put company questions into.
+         FIRST VISIT ONLY, and that is the whole point of it being here: an
+         introduction is worth the page's second-best space exactly once, and
+         re-reading it on visit 500 is the definition of onboarding you cannot
+         escape. `first_asked` is the gate (see the route) — the product's own
+         record of "this person has asked something", set from any surface.
+
+         The trust line closes the introduction rather than closing the PAGE.
+         It used to be the last of four stacked bands at the foot (cards, trust
+         caption, footer credit, dev switch), where it read as a third footer;
+         up here it is the last clause of "here is what this is", which is the
+         claim it actually makes. Its "See how {brand} works" link is the rail's
+         own row too, so on a returning visit it goes with the rest — nothing
+         is lost, it is just no longer said twice on one screen.
+
+         A <div>, not a <p>: it holds a span, a separator and a link, and a
+         block element inside a <p> makes the parser close the paragraph early
+         (this exact element rendered empty once for that reason). #}
       {% set _trust_line %}
         <div class="cld-trust">
-          {# Inlined rather than a macro. It was `knowledge_hub_label()` in
-             macros/_knowledge_layer.html, which existed to let the retired hero
-             and this line share one caption; with the hero gone the file held
-             one macro with one caller, and its `title`/`show_title` half was
-             dead — every call passed show_title=False. #}
           <span class="cld-trust-claim">
             <svg class="cld-trust-lock" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="1.7"/></svg>
             Secure. Private. Always in sync.
@@ -265,10 +267,7 @@
          Hidden and empty for everyone arriving at /chat normally. It fills in
          for exactly one case: the session runs as a NON-DEFAULT agent, because
          you came through that agent's own front door (the Chat button on its
-         card, or a starter chip below). That path used to announce itself
-         nowhere except a pill in the composer that looked like a settings
-         switch, so arriving somewhere specific was indistinguishable from
-         arriving nowhere in particular.
+         card, or a pick from the selector below).
 
          It REPLACES the generic intro rather than joining it — chat.js puts
          `has-agent-intro` on the aside and the CSS hides the greeting, heading
@@ -309,17 +308,15 @@
          general knowledge with no data registered at all. This very state proves
          it — the composer's placeholder is "Ask how to get {brand} set up…" and
          the suggested questions are "How do I connect our data?" and "What will
-         people be able to ask?", all of which get real answers. A reader who
-         typed one would catch the page lying to them on their first try, which
-         is an expensive thing to spend on an instance's first impression.
+         people be able to ask?", all of which get real answers.
 
          What is missing is not the ability to answer, it is the GROUNDING — so
          the lede draws that line instead: general knowledge now, your own
          numbers once you connect a source.
 
-         This REPLACES the separate notice bar that used to sit above the
-         heading: with the heading itself carrying the message, the bar was the
-         same sentence twice. #}
+         This state shows its lede to a RETURNING admin too, unlike the ordinary
+         one: it is not an introduction to the product, it is a live fact about
+         this instance, and it stops when the fact stops. #}
       {{ _greeting_line }}
       {# Names the task rather than greeting the reader: a heading should say
          what to do, and the fact belongs one size down where the lede carries
@@ -331,263 +328,48 @@
          and instances routinely leave it product-shaped — this one is called
          "AI Data Analyst", which turns the sentence into "it knows nothing
          about AI Data Analyst yet" and reads as a bug. It is not safe inside a
-         claim; "your company" is true on every instance. (The eyebrow that used
-         to carry the name as a plain LABEL is gone — this state greets the
-         reader like every other now. The deployment is still identified by the
-         rail's wordmark and the footer's build stamp.) #}
+         claim; "your company" is true on every instance. #}
       <p class="cld-lede">
         Nothing is connected yet, so {{ instance_brand_short or 'Agnes' }} answers from general knowledge rather
         than your company's data. Connect where your data lives and it can answer
         from your own numbers.
       </p>
-      {# The hero's "Add your first data" chip + "Full checklist" link used to
-         sit here. Removed: with the setup card below carrying a primary button,
-         an admin was offered three ways into the same job and had to pick one.
-         `connect_options` still resolves — the card's button uses it. #}
+      {# The one move that changes the state of the product, as ONE button in
+         the intro block — not a card, and not below four suggested questions.
+         This is the single state on this page where an action outranks the
+         composer, for the same reason the heading and lede already invert here:
+         there is nothing to ask about the company yet.
 
+         It replaces the "Set up {brand}" CARD that used to render above the
+         composer in this state alone (a whole second layout, gated on the same
+         condition). One primary button says the same thing, in the block that
+         already frames it, and the layout stops depending on instance state.
+
+         `.btn.btn-primary` from the design system: filled means "this is the
+         action", and it takes `--ds-radius-btn` like every other labelled
+         button (the pill radius is badge language — see the design-system
+         reference). Deliberately NOT `admin_notice.cta`, which names the
+         journey's current step and on a partly-set-up instance can be
+         something like "Invite people" — "nothing is registered yet → Invite
+         people" is incoherent. The first thing to do about no data is add
+         data. #}
+      {% set _go = (connect_options | selectattr('primary') | first) if connect_options else None %}
+      <p class="cld-act">
+        <a class="btn btn-primary cld-act-btn" href="{{ _go.href if _go else '/admin/data-sources?add=1' }}">
+          {{ _go.label if _go else 'Add your first data' }}
+        </a>
+      </p>
       {% else %}
       {{ _greeting_line }}
       <h2 class="rdb-ask-heading">Ask {{ instance_brand_short or 'Agnes' }} anything</h2>
+      {% if not home_returning %}
       <p class="cld-lede">
         {{ instance_brand_short or 'Agnes' }} answers from your company's own data, documents and
         shared memory &mdash; and shows you where each answer came from.
       </p>
+      {{ _trust_line }}
       {% endif %}
-
-      {# The doors, ABOVE the composer: each is somewhere you go INSTEAD of
-         asking a question, so they belong before the input rather than after
-         it. (They stay clear of the suggestions-to-composer span, which is
-         the ask region and carries nothing that navigates away.)
-
-         The first card is audience-dependent. An ADMIN gets "Set up {brand}" —
-         the one job only they can do — styled apart from the other two because
-         it is a different KIND of thing: a task they own, not a place to
-         browse. One card serves both states, which is why `admin_setup` is
-         resolved for every admin and not only an empty instance: it reads
-         "connect where your data lives" with nothing registered, and "N of M
-         steps done → Admin overview" once there is. A member gets the Library
-         door instead — the useful first stop for someone who cannot set
-         anything up, and the one place that answers "what is here?". #}
-      {# TWO doors, not three. "How {brand} works" was the third card and is now
-         one link in the foot beside the trust caption: it is reference reading,
-         not a move, and giving it a card of equal size to "set your instance up"
-         said the two were comparable choices. Two cards also let the pair sit at
-         a readable width under the composer instead of three narrow columns.
-
-         The corner mark is `arrow-up-right`, not `chevron-right`: this door
-         hands the reader off to a page about their own editor, which is a
-         different promise from "next step in here". #}
-      {% set _tool_door %}
-        {# `--split` for the layout, NOT `--lead`: the tinted "this is Agnes
-           itself" surface belongs to the audience card alone, and on both cards
-           it made the pair a band of panels with nothing telling them apart. #}
-        <a class="cld-door cld-door--split cld-door--tools" href="/how-it-works#connect">
-          <span class="cld-door-mark" aria-hidden="true">{{ ico.icon('arrow-up-right', 15) }}</span>
-          {# A leading mark in the SAME slot its neighbour uses for the progress
-             ring. Without one, the two cards' text columns started at different
-             insets — the left card's title after a 46px ring, this one's at its
-             own padding — so the pair's two titles did not sit on a shared line
-             and the left card read as the heavier of the two. `link`, because
-             what this card offers is connecting {brand} to an editor you already
-             use. #}
-          <span class="cld-door-ico" aria-hidden="true">{{ ico.icon('link', 17) }}</span>
-          {# Same `.cld-door-bd` column as the lead card's, so the two titles sit
-             on one line across the pair. Without it these three spans became
-             siblings of the row itself and the title took a column of its own,
-             one word per line. #}
-          <span class="cld-door-bd">
-            <span class="cld-door-t">Take {{ instance_brand_short or 'Agnes' }} to your tools</span>
-            <span class="cld-door-d">Same knowledge inside Claude Code, Cursor, VS Code or your terminal</span>
-            <span class="cld-door-tools" aria-hidden="true">
-              <img src="{{ static_url('img/tools/claude-code.ico') }}" alt="" width="16" height="16">
-              <img src="{{ static_url('img/tools/cursor.ico') }}" alt="" width="16" height="16">
-              <img src="{{ static_url('img/tools/vscode.ico') }}" alt="" width="16" height="16">
-            </span>
-          </span>
-        </a>
-      {% endset %}
-      {# `_doors` must be defined AFTER `_tool_door`: it renders it, and a
-         Jinja `{% set %}` block captures whatever the name holds at the
-         moment it runs — defined first, the reference was simply empty and
-         the tools card silently vanished from both states. #}
-{% set _doors %}
-      {# ---- The ways out, after the ways in ----
-         Two cards, centred and held to a reading width. The first is
-         audience-dependent and the difference is the point: an ADMIN owns
-         setting the instance up, so their card is that job and carries its
-         PROGRESS; a member cannot set anything up, so offering them a setup
-         card would be a chore they are not allowed to finish. They get the
-         one move they do have — see what is already here. #}
-      <nav class="cld-doors" aria-label="Where to go next">
-{# The analyst welcome tour teaches "ask a question / your Library / your
-   admin set this up for you" — to the admin, on an instance where none of it
-   is true yet. `chat_onboarding.js` reads this flag and skips its unattended
-   first-visit launch; a NON-ADMIN is unaffected and still gets the tour on
-   their first visit, which is who it was written for. Cleared automatically
-   once the chain completes, because `admin_setup.complete` flips. #}
-{% if admin_setup and not admin_setup.complete %}
-<script>window._agAdminSetupPending = true;</script>
-{% endif %}
-        {% if admin_setup %}
-        {# The WHOLE card is the link, so the action inside it is a <span>
-         styled as one — an anchor inside an anchor is neither valid nor
-         operable, and a card whose only hit area was its last line made the
-         reader aim at 13px of text. Both variants point where their own
-         action pointed. #}
-        {% set _go = (connect_options | selectattr('primary') | first) if connect_options else None %}
-        <a class="cld-door cld-door--lead cld-door--split cld-door--setup"
-         href="{% if admin_notice %}{{ _go.href if _go else '/admin/data-sources?add=1' }}{% else %}/admin{% endif %}">
-        <span class="cld-door-mark" aria-hidden="true">{{ ico.icon('layers', 15) }}</span>
-        {% if admin_notice %}
-        {# ZERO STATE. No ring: a meter reading 0/6 on an instance that
-           answers nothing measures the wrong thing — what matters is not
-           how far along the checklist is but that there is no data at all.
-           So the card states that and offers the one move. #}
-        <span class="cld-door-ico" aria-hidden="true">{{ ico.icon('rows', 17) }}</span>
-        <span class="cld-door-bd">
-          <span class="cld-door-t">Set up {{ instance_brand_short or 'Agnes' }}</span>
-          <span class="cld-door-d">No data connected yet, so answers can't use your numbers</span>
-          {# The CONNECT action, deliberately not `admin_notice.cta`. That
-             names the journey's current step, which on a partly-set-up
-             instance can be something like "Invite people" — and "nothing is
-             registered yet → Invite people" is incoherent. The first thing
-             to do about no data is add data. (The card carries the href; see
-             the note above.) #}
-          <span class="cld-door-btn">
-            {{ _go.label if _go else 'Add your first data' }} &rarr;
-          </span>
-        </span>
-        {% else %}
-        {# The ring replaces "3 of 6 steps done" as text. Same fact, but a
-           meter is read at a glance where a sentence has to be parsed, and
-           it puts the number where the eye lands first instead of at the
-           end of a link. Rendered server-side from `admin_setup` — the
-           rail's copy of this ring is filled by JS and can flash a wrong
-           number; here both halves of the fraction are already known.
-
-           r=15 on a 36x36 viewBox, so the circumference is 2*pi*15 ~ 94.25;
-           the filled arc is that times done/total. #}
-        {% set _circ = 94.25 %}
-        <span class="cld-ring" aria-hidden="true">
-          <svg class="cld-ring-svg" viewBox="0 0 36 36">
-            <circle class="cld-ring-track" cx="18" cy="18" r="15"></circle>
-            <circle class="cld-ring-fill" cx="18" cy="18" r="15"
-                    stroke-dasharray="{{ (_circ * admin_setup.done / admin_setup.total) | round(2) }} {{ _circ }}"></circle>
-          </svg>
-          <span class="cld-ring-num">{{ admin_setup.done }}/{{ admin_setup.total }}</span>
-        </span>
-        <span class="cld-door-bd">
-          <span class="cld-door-t">Set up {{ instance_brand_short or 'Agnes' }}</span>
-          <span class="cld-door-d">Sources, tables, packages and who they reach</span>
-          {# The ring already says how far along this is, so this says what
-             to DO — the two used to be the same sentence twice. #}
-          <span class="cld-door-btn cld-door-btn--quiet">
-            {% if admin_setup.complete %}Admin overview{% else %}Continue setup{% endif %} &rarr;
-          </span>
-        </span>
-        {% endif %}
-        </a>
-        {% else %}
-        {# The member's counterpart, in the same slot with the same anatomy —
-         one icon, a title, one line, one action — because it is the same
-         KIND of thing for a different audience: the one move this reader
-         has before they start asking. Deliberately NOT a setup card with
-         the buttons greyed out: a member is not a blocked admin.
-
-         A <span>, not an <a>, for the action: the whole card is the link
-         already and an anchor inside an anchor is neither valid nor
-         operable. It reads as the affordance without being a second one. #}
-        <a class="cld-door cld-door--lead cld-door--split cld-door--know" href="/library">
-        <span class="cld-door-mark" aria-hidden="true">{{ ico.icon('arrow-up-right', 15) }}</span>
-        {# The brand ORB, not a line glyph. This card speaks for {brand}
-           itself — "here is what it knows" — and `brain` was a generic
-           abstraction that at 17px read as an unrecognisable pair of
-           shapes rather than as anything. The orb is the one mark a reader
-           already associates with the product, and it is the same shared
-           macro the rail logo and the connect banner render, so there is
-           still exactly one place the mark lives.
-
-           `--orb` drops the tinted chip and its halo: those exist to give a
-           monochrome line glyph a surface to sit on, and behind a
-           full-colour mark they are a second badge around a badge. #}
-        <span class="cld-door-ico cld-door-ico--orb" aria-hidden="true">
-          {{ agnes_orb.orb(css_class='cld-door-orb', size=32) }}
-        </span>
-        <span class="cld-door-bd">
-          <span class="cld-door-t">See what {{ instance_brand_short or 'Agnes' }} knows</span>
-          <span class="cld-door-d">Data packages, skills, memory and agents you can reach</span>
-          <span class="cld-door-btn cld-door-btn--quiet">Browse the library &rarr;</span>
-        </span>
-        </a>
-        {% endif %}
-        {{ _tool_door }}
-      </nav>
-{% endset %}
-      {# The doors used to sit HERE unconditionally, above the composer. They
-         are BELOW the suggestions now (in #chat-empty-extras) in every state
-         but one — see `.cld-doors` there, and the slot further down this block
-         for the empty instance that keeps them up here.
-
-         What moved them: every one of them navigates AWAY from the composer,
-         and putting them between the heading and the input meant the reader's
-         first decision on a page whose whole point is "ask something" was
-         which of three places to leave for. The order now matches intent —
-         pick a question we suggest, or ask your own, and only then the ways
-         out. #}
-      {# A "Browse metrics & glossary" button used to sit here (#1108), the only
-         in-page path to /catalog/semantics in the rail chrome. Retired: this is
-         the moment of INTENT — the reader came to ask something and the
-         composer is directly below — so a control whose whole function is to
-         navigate away from the composer was a detour offered before anyone had
-         a question to check. Reference material belongs at the moment of doubt,
-         which is inside an answer, not in front of an empty one.
-         The semantic layer is reached from the Library's Definitions band and
-         from search (both of which can say how many definitions there are);
-         citing it inside the answer that used it is issue #1134. #}
-
-      {# The trust line has no slot of its own: it travels with the two cards,
-         closing whichever block holds them — this one on an empty instance,
-         #chat-empty-extras everywhere else. #}
-
-      {# ---- The two doors ----
-         Defined here, rendered in ONE of two places depending on whether the
-         instance has data. Normally they close the page, below the suggested
-         questions: they all navigate AWAY from the composer, so putting them
-         before it would make the reader's first decision on an "ask something"
-         page a choice of which way to leave.
-
-         On an EMPTY instance that reasoning inverts. There is nothing to ask
-         about the company yet, so the composer is not the thing to protect —
-         "Add your first data" is the only move that changes the state of the
-         product, and it should not sit below four other things. This is the same
-         rule the heading and lede already follow in this state (they state the
-         goal instead of the invitation); the cards just stopped following it.
-
-         `admin_notice` is the gate, so it is one condition for all three — the
-         heading, the lede and this — and they cannot disagree about which state
-         the page is in. #}
-      {# THE EMPTY INSTANCE gets the cards here, above the composer — and only
-         it. Nothing is registered, so there is nothing to ground an answer in;
-         "Add your first data" is the one move that changes that, and it must
-         not sit below four suggested questions. Up here the page reads as
-         orientation then action: what this is, what is missing, what to do
-         about it, the promise about your data — then the field.
-
-         Everyone else — admin or member, on an instance that has data — gets
-         them after the suggestions (see #chat-empty-extras). The composer is
-         the page's point for both, and every card navigates away from it.
-
-         This was gated on AUDIENCE for one release (`admin_setup`: an admin's
-         lead card is a job, so it led the page whether or not the instance had
-         data). The gate is instance STATE now, which is the condition the
-         heading and lede already read — so the three cannot disagree about
-         which state the page is in. The known cost is that the row moves the
-         first time a table lands; the alternative was every admin, forever,
-         meeting a setup card before the input on a fully configured instance.
-
-         The trust line travels with the cards, closing whichever block holds
-         them. #}
-      {% if admin_notice %}{{ _doors }}{{ _trust_line }}{% endif %}
+      {% endif %}
     </aside>
 
     <div id="chat-messages" class="cloud-chat-messages" aria-live="polite"></div>
@@ -605,9 +387,7 @@
 
        It stays a sibling AFTER #chat-capabilities in the DOM so the existing
        ``#chat-capabilities[hidden] ~ …`` rule still hides it the moment a
-       conversation starts. The ways out (.cld-doors) did NOT come with it —
-       they still close the page from #chat-empty-extras, because every one of
-       them navigates AWAY from the composer. #}
+       conversation starts. #}
     <div id="chat-suggested" class="cloud-chat-suggested">
       <div class="rdb">
         {# Guided Agnes conversation-starters, directly above the composer so they
@@ -617,20 +397,26 @@
            submitUserMessage (the one conversation flow). The renderer toggles
            the state elements below so loading / empty degrade section-locally.
 
-           The label reads "Suggested for you", which is the true claim and the
-           reason it is worth a line at all: these are not four static examples,
-           they are derived from what this caller can actually reach (the typed
-           task model in chat_dashboard.js, filtered by their own stack). An
-           earlier "Suggested to ask" only restated what the chips already look
-           like — questions beside a question field — and that is what made it
-           feel like chrome. Naming the personalisation says something the chips
-           cannot say about themselves.
+           "Suggested for you" is the region's NAME, not a line of visible
+           chrome any more. It was a letterspaced all-caps label sitting between
+           the heading and the input — the single most dashboard-shaped element
+           in the ask region — and directly above a question field, four
+           question-shaped buttons do not need a header to be read as
+           suggestions. What the label was really claiming ("these are derived
+           from what you can reach") is also the one thing a reader can neither
+           verify nor act on, so it cost a line and a section break to say
+           nothing they could use.
+
+           The name survives where it does work: `aria-label` on the section
+           plus a `.cld-sr` heading, so the list of controls is still announced
+           and still navigable by landmark. Screen readers lose nothing; the
+           page loses a band.
 
            Not "Suggested questions": that exact phrase is the retired hero's
            heading and a guard bans it returning anywhere in the body
            (test_renders_dashboard_and_context_line). #}
         <section class="rdb-actions" id="rdb-actions" aria-label="Suggested for you">
-          <h2 class="rdb-actions-hd" id="rdb-actions-hd">Suggested for you</h2>
+          <h2 class="rdb-actions-hd cld-sr" id="rdb-actions-hd">Suggested for you</h2>
           <ul id="rdb-actions-list" class="rdb-actions-list" role="list"></ul>
           <p id="rdb-actions-loading" class="rdb-panel-note">Loading suggestions&hellip;</p>
           <div id="rdb-actions-empty" class="rdb-actions-empty" hidden>
@@ -726,14 +512,23 @@
           </li>
         </ul>
       </span>
-      {# The placeholder's example has to be answerable. "try: summarize revenue
+      {# The placeholder's example has to be answerable. "summarize revenue
          trends" on an instance with no registered data names the one thing that
          cannot work, which is the same defect as the four data-shaped suggested
          actions below. In the zero state it offers what IS answerable — the
          setup question — without promising the composer can perform the setup
-         itself. #}
+         itself.
+
+         It no longer opens with "Ask {brand} anything", which is the heading
+         four lines above it, verbatim. One field, one heading, one sentence
+         between them, and the sentence said what the heading had just said —
+         so the placeholder's only real job, showing the SHAPE of a question
+         that works here, was buried behind a repeat. It is the example alone
+         now, which also stops the string being clipped mid-word inside the
+         one-row pill on a phone (measured at 420px: the old placeholder wrapped
+         to a second line the fixed-height composer cuts off). #}
       <textarea id="chat-input" class="cloud-chat-input" rows="1"
-        placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask {{ instance_brand_short or 'Agnes' }} anything... (try: summarize revenue trends){% endif %}"></textarea>
+        placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Try: summarize revenue trends{% endif %}"></textarea>
       {# No agent picker in the composer.
 
          It lived here — a "Default" pill beside Send — and it was wrong in a
@@ -810,7 +605,27 @@
        only thing choosing an agent has ever done.
 
        `data-brand` names the default agent: its row is literally called
-       "Default", and it is seeded lazily so it may not exist at all yet. #}
+       "Default", and it is seeded lazily so it may not exist at all yet.
+
+       Two things changed about how it READS, both of them the design system's
+       own rules rather than taste (see references/design-system.md, rule 5's
+       corollary). It was bare 12.5px muted text with a chevron, centred under
+       the composer with nothing to align to — which is the vocabulary for a
+       state you CANNOT change, on a control whose whole job is that you can.
+       It is an OUTLINED control now, hover-answered by a background change and
+       sized past the 24px target minimum, sitting on the composer's own left
+       edge so it belongs to the input above it instead of floating under it.
+
+       And it carries a word. The control only renders when there are two or
+       more agents to choose between, so whenever it is on screen a choice
+       exists and naming it is worth four characters — a robot glyph plus a
+       proper noun leaves "Agnes" reading as the product's name, which is also
+       what the heading directly above says. It reads "Agent · <name>": the
+       standard label-then-value shape of a filter control, muted prefix and
+       solid value, in ONE box so there is one hit target and one thing the
+       panel can align with. It is its OWN span, not text chat.js prepends —
+       the script writes the agent's name into `#chat-agent-select-label` with
+       textContent, which would wipe anything sharing that element. #}
     <div id="chat-agent-select" class="cloud-chat-agent-select" hidden
          data-brand="{{ instance_brand_short or 'Agnes' }}">
       <button type="button" id="chat-agent-select-btn"
@@ -818,6 +633,7 @@
               aria-haspopup="listbox" aria-expanded="false"
               aria-controls="chat-agent-select-menu">
         <svg class="cloud-chat-agent-select-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
+        <span class="cloud-chat-agent-select-cap">Agent</span>
         <span id="chat-agent-select-label" class="cloud-chat-agent-select-label">{{ instance_brand_short or 'Agnes' }}</span>
         <svg class="cloud-chat-agent-select-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
@@ -1031,75 +847,62 @@
       </div>
     </div>
 
-    {# Empty-state extras that sit BELOW the composer — the ways out, and
-       nothing else. Placed after #chat-form in the DOM; flex order (chat.css)
-       renders it below the composer. Auto-hides once a conversation starts via
-       the ``#chat-capabilities[hidden] ~ #chat-empty-extras`` rule.
+    {# ── The one contextual offer, BELOW the composer ────────────────────────
+       Placed after #chat-form in the DOM; flex order (chat.css) renders it
+       under the composer and the agent selector. Auto-hides once a
+       conversation starts via the ``#chat-capabilities[hidden] ~
+       #chat-empty-extras`` rule.
 
-       The suggested actions used to lead this block. They are #chat-suggested
-       now, above the composer, because they are the one thing here that helps
-       a reader USE the input rather than leave it — see the note there. What
-       is left is the ways out, which genuinely do belong past the thing the
-       reader came for.
+       This block used to hold the two permanent cards. What is here now is one
+       line, for one reader, once — and the difference is the whole redesign:
 
-       The Stack status line used to lead this block too; it moved up into the
-       composer's own footer row so it could share that line with the agent
-       picker, and is now retired. #}
+         • It appears only for someone who HAS used {brand} (`first_asked`), so
+           "this same knowledge" names something they have actually seen. The
+           card it replaces made that claim to first-time readers, who had no
+           referent for it yet, and to everyone else forever.
+         • It disappears for good the moment they follow it: arriving at
+           /how-it-works sets `use_anywhere` on their journey row (see that
+           route), so the offer retires itself server-side, per user. There is
+           no dismiss button and nothing in localStorage — you do not "hide"
+           this, you outgrow it.
+         • It never shows on an instance with nothing registered: an admin
+           looking at a workspace that cannot answer from company data yet has
+           one job, and it is not installing a CLI.
+
+       A line, not a card, on purpose. It sits past the thing the reader came
+       for and it navigates AWAY from the composer, so it may be discoverable
+       and must not be prominent. `/how-it-works#connect` is the same
+       destination the rail's row of this name points at — one door, one label
+       (see the note in _app_rail.html).
+
+       The `.rdb` wrapper the cards needed is gone with them: it contributed a
+       block margin this one line does not want. #}
     <div id="chat-empty-extras" class="cloud-chat-empty-extras">
-
-      <div class="rdb">
-        {# The cards' ORDINARY slot: after the suggestions, for admin and member
-           alike. On an instance with nothing registered they render above the
-           composer instead — see the note in #chat-capabilities for why that
-           one state inverts, and note this is the same condition, negated, so
-           the row can never appear twice or not at all. #}
-        {% if not admin_notice %}{{ _doors }}{{ _trust_line }}{% endif %}
-
-      </div>
+      {% if home_offer_tools %}
+      <a class="cld-offer" href="/how-it-works#connect">
+        {{ ico.icon('link', 14) }}
+        <span>Use this same knowledge in Claude Code, Cursor or your terminal</span>
+        <span class="cld-offer-go" aria-hidden="true">{{ ico.icon('arrow-up-right', 13) }}</span>
+      </a>
+      {% endif %}
     </div>
 
-    {# The hero slot. Empty for almost everyone now, by design.
+    {# The hero slot is GONE, element and all.
 
-       It used to hold the Knowledge Layer banner: a gradient hero with the
-       orb, four tool chips and a green "Connect your tools" CTA. Two pieces of
-       feedback retired it. It answered "what category of product is this"
-       rather than "what can I ask", so a first-time reader still did not know
-       what {brand} was for; and its CTA read as connecting a tool INTO
-       {brand} — the opposite of what it did, which is to carry {brand} OUT to
-       the tools you already use. The page now introduces itself in one factual
-       sentence above the composer (#chat-capabilities) and offers the routes
-       as plain labelled doors under it (.cld-doors), so nothing here has to
-       carry a slogan.
+       It held the retired Knowledge Layer banner (a gradient hero with the orb,
+       four tool chips and a green "Connect your tools" CTA), then briefly an
+       admin setup card, and after both were removed it stood as an empty <div>
+       at order 0 with a 12px top margin — twelve pixels of unexplained space
+       above the page's own introduction, which nothing in the JS or the tests
+       referenced and no state could ever fill. Deleted with its three CSS
+       rules; the two notes that lived in it are recorded where their subjects
+       went:
 
-       A setup CARD lived here too, briefly, for admins: the six-step chain
-       with a "0 of 6 done" meter. Removed as misleading rather than moved.
-       Three reasons, all of which are about the frame rather than the pixels —
-       it lived only in the pre-conversation state, so it vanished the moment
-       anyone typed; it presented recurring work as a ladder that finishes,
-       when connecting a second source is always legitimate; and being gated on
-       "chain incomplete" it disappeared permanently at 6 of 6, exactly when an
-       admin might still want to add a source. The chain's real home is
-       /admin, where it is one collapsible card among many and reads correctly.
-
-       What survives is the one thing that is a FACT rather than a milestone:
-       with nothing registered, no answer can be grounded in company data. (Not
-       "nobody can ask anything" — asking works, and the answer arrives from
-       general knowledge; it is the grounding that is missing. See the lede's
-       note above.) That is worth saying once, in a line, with the action next to
-       it — and it is true whenever it is true, so it neither graduates nor
-       returns misleadingly. #}
-    <div id="chat-empty-banner" class="cloud-chat-empty-banner">
-      {# The audience switch used to live here. It is chrome now — a corner
-         affordance rendered from base_ds.html on EVERY page — because inline
-         it read as part of the product, and its links could only point back
-         at /chat, so following any link off this page silently dropped the
-         preview. See templates/_dev_preview.html. #}
-      {# The "no data is registered yet" notice bar used to sit here. Removed,
-         not moved: the zero-state heading and lede above the composer now say
-         the same thing in the page's own voice, and a bar repeating it directly
-         above was the sentence twice. `admin_notice` still gates that heading — it is the
-         same signal, rendered once. #}
-    </div>
+         • the local-dev audience switch is chrome now, rendered from
+           base_ds.html on every page (templates/_dev_preview.html);
+         • the "no data is registered yet" notice bar is the zero state's own
+           heading and lede above the composer, said once in the page's voice
+           instead of twice in two registers. #}
 
     {# Shared footer partial, pinned to the very bottom of the empty state.
        `footer_class` keeps the `.cloud-chat-empty-foot` rules (rail ordering,
