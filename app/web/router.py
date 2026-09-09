@@ -4575,9 +4575,18 @@ async def agents_page(
     # "Enabled" is not "running": startup can leave `chat_config.enabled` true
     # while `chat_manager` is None after a provider/secret/runtime failure, and
     # every chat call then answers 503 `chat_disabled` (`app/api/chat.py::
-    # _get_manager`). The notice reads the same fact the runtime does.
+    # _get_manager`). But the manager is only expected HERE when this process
+    # holds the gateway role: in a role-split deployment the API replicas serve
+    # this page while the reverse proxy sends `/api/chat/*` to the gateway
+    # (deploy/caddy/Caddyfile.mtier), so an absent local manager there means
+    # "chat lives elsewhere", not "chat is down". Same split `app/main.py`
+    # applies when it decides whether to start the manager at all.
+    from app.roles import Role, role_enabled
+
     chat_cfg = getattr(request.app.state, "chat_config", None)
-    chat_enabled = bool(chat_cfg and chat_cfg.enabled) and getattr(request.app.state, "chat_manager", None) is not None
+    chat_runs_here = role_enabled(Role.GATEWAY)
+    chat_started = getattr(request.app.state, "chat_manager", None) is not None
+    chat_enabled = bool(chat_cfg and chat_cfg.enabled) and (chat_started or not chat_runs_here)
     can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
 
     ctx = _build_context(

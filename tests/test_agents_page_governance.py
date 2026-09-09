@@ -166,3 +166,19 @@ def test_enabled_but_not_started_chat_reads_as_not_running_not_as_a_grant_proble
     assert resp.status_code == 200
     assert "Chat is not running on this instance" in resp.text
     assert "cannot chat with them yet" not in resp.text
+
+
+def test_on_an_api_replica_of_a_role_split_deployment_chat_is_not_declared_down(seeded_app_fresh, monkeypatch):
+    """Role split: this process never starts the chat manager — the gateway
+    replica does, and the proxy routes chat there. An absent local manager is
+    the normal state, so the page must not announce an outage."""
+    import app.roles as roles
+    from app.chat.config import ChatConfig
+
+    monkeypatch.setattr(roles, "role_enabled", lambda role: role != roles.Role.GATEWAY)
+    client = seeded_app_fresh["client"]
+    client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
+    client.app.state.chat_manager = None
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
+    assert resp.status_code == 200
+    assert "Chat is not running on this instance" not in resp.text
