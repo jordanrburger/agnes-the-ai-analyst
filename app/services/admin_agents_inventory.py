@@ -186,7 +186,13 @@ def build_inventory() -> Dict[str, Any]:
             }
         )
 
-    leaver_rows = [r for r in rows if r["owner_state"] in ("deactivated", "missing")]
+    # What a leaver LEFT BEHIND that an admin can act on. The seeded default is
+    # the account's own chat identity — it cannot be deleted and dies with the
+    # account — so it only counts while it still holds a live token to revoke;
+    # otherwise the strip would invite action on a row that offers none.
+    leaver_rows = [
+        r for r in rows if r["owner_state"] in ("deactivated", "missing") and (not r["is_default"] or r["live_tokens"])
+    ]
     return {
         "rows": rows,
         "total": len(rows),

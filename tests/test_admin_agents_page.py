@@ -125,6 +125,20 @@ def test_a_share_on_a_leavers_agent_is_shown_as_paused(world):
     assert "paused while" not in ada
 
 
+def test_a_leavers_default_agent_is_not_counted_as_a_leftover(world):
+    """The seeded default is the account's chat identity: it cannot be deleted
+    and dies with the account. Listing it under a deactivated owner is true;
+    counting it in the strip would invite action on a row that offers none —
+    unless it still holds a live token, which IS actionable."""
+    from src.repositories import agents_repo
+
+    default = agents_repo().get_or_create_default("bo")
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    row = body.split(f'data-agent-id="{default["id"]}"', 1)[1].split("</tr>", 1)[0]
+    assert 'data-owner="Left"' in row and "stays with the account" in row
+    assert "1 agent belongs to people who have left" in body  # still only Ticket triage
+
+
 def test_the_row_says_who_can_use_it_and_how_far_it_reaches(world):
     body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     shared = body.split('data-agent-id="ada-analyst"', 1)[1].split("</tr>", 1)[0]
