@@ -99,6 +99,17 @@ class TestRewrite:
         )
         assert out == "SELECT * FROM `main`.`s`.`b`"
 
+    def test_string_literal_matching_a_registered_name_not_rewritten(self):
+        """`rewrite_to_native` shares `rewrite_bare_names`
+        (`src/remote_engines.py`) with the BigQuery rewriter, so the same
+        literal-masking fix reaches Databricks too."""
+        out = rewrite_to_native(
+            "SELECT 'orders' AS tag FROM orders",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == "SELECT 'orders' AS tag FROM `main`.`sales`.`orders_raw`"
+
     def test_unsafe_identifier_is_refused_not_escaped(self):
         """A registry row whose segments could break out of the backtick
         quoting is rejected outright — escaping it would put the decision in

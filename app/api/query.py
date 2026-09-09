@@ -71,6 +71,10 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.sql_ident import quote_ident
+from src.sql_masking import (
+    UnterminatedSqlLiteralError as _UnterminatedSqlLiteralError,
+    scan_and_mask_sql as _scan_and_mask_sql,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -968,188 +972,12 @@ _SQL_IDENT_PATH = re.compile(
 )
 
 
-# DuckDB dollar-quoted string literal opener: `$$` or `$tag$`, where a tag
-# must start with a letter/underscore (matching DuckDB's own rule — verified
-# empirically: `$1$…$1$` is a parser error, `$tag1$…$tag1$` is not). Anchored
-# via `.match(sql, i)` (never `.search`), so this is one bounded attempt per
-# `$` encountered, not a scan — no catastrophic backtracking (security
-# playbook rule #5: the body has no nested/overlapping quantifiers, so a
-# failed match backtracks the trailing `\w*` at most once, linearly).
-_DOLLAR_QUOTE_OPEN_RE = re.compile(r"\$([A-Za-z_]\w*)?\$")
-
-
-class _UnterminatedSqlLiteralError(ValueError):
-    """A quoted span (string literal, quoted identifier, dollar-quoted
-    string) or a block comment never closed before end-of-string.
-
-    DuckDB itself refuses every one of these shapes as a parser error
-    (`unterminated quoted string` / `unterminated quoted identifier` /
-    `unterminated dollar-quoted string` / `unterminated /* comment` —
-    verified empirically against 1.5.2), so a query built like this can
-    never actually execute. Silently treating "everything after the opening
-    delimiter is inside it" would still be wrong for a GUARD, though: it
-    would mask whatever real SQL happens to follow the truncated token —
-    hiding it from a security check that runs BEFORE DuckDB ever sees the
-    statement, on the strength of "DuckDB would reject it anyway" alone.
-    Guard call sites (`_mask_sql_for_guard`) turn this into a 400 instead —
-    fail closed. The non-security caller (`_mask_sql_noise`, best-effort
-    audit-tagging only, never gates access) keeps the old permissive
-    "run to end of string" behaviour so a malformed query never crashes
-    telemetry.
-    """
-
-
-def _scan_and_mask_sql(sql: str, *, mask_comments: bool, strict: bool, mask_literals: bool = True) -> str:
-    """One left-to-right, linear-time pass recognizing every span DuckDB
-    itself treats as opaque, blanking the ones each caller (``_mask_sql_noise``,
-    ``_mask_sql_for_guard``) needs blanked while preserving length and offsets.
-
-    Handles, in priority order at each position (order matters — see below):
-
-    * ``"`` / `` ` `` quoted identifiers — stepped over WITHOUT blanking.
-      Never masked, in any mode: an identifier is always a real name (a
-      catalog/schema/table qualifier, or an alias), never data. This is the
-      one property both call sites below share and the reason this function
-      exists in the first place — see ``_mask_sql_for_guard``'s docstring
-      for why that distinction is the crux of the #1394 fix.
-    * ``'`` single-quoted string literals, with ``''`` escape handling —
-      blanked (delimiters included).
-    * ``$$…$$`` / ``$tag$…$tag$`` dollar-quoted string literals (DuckDB
-      supports these; unlike a single-quoted literal, their body can
-      contain an unescaped ``'``) — blanked. Checked BEFORE the plain
-      single-quote branch reaches any of its body: a ``'`` inside a
-      dollar-quoted span must never be read as opening a *different* string,
-      which would desync the rest of the scan (the same class of bug
-      documented on ``connectors/internal/access.py``'s escape-string
-      regex).
-      ``mask_literals=False`` keeps every literal span VISIBLE while still
-      stepping over it correctly (so a ``--`` or ``/*`` inside a literal is
-      never mistaken for a comment). The qualified-path guards
-      (``_bq_guardrail_inputs`` / ``_sf_guardrail_inputs`` /
-      ``_kbc_guardrail_inputs``) need exactly that: they must see through a
-      comment, but a path-shaped string literal is deliberately still refused
-      there — strict-deny on a security boundary, pinned by
-      ``tests/test_api_query_rbac_bq_path.py::test_string_literal_matching_bq_path_rejected_403``.
-    * ``--`` line comments and nested ``/* */`` block comments — blanked
-      only when ``mask_comments`` is true. DuckDB nests block comments
-      (verified empirically: ``/* a /* b */ c */`` parses as ONE comment,
-      ``/* a /* b */`` alone is a parser error), so the depth counter below
-      is required for correctness, not just extra caution — a non-nesting
-      scanner would close on the first inner ``*/`` and un-comment real SQL
-      that DuckDB itself still treats as commented out.
-
-    ``strict`` — see ``_UnterminatedSqlLiteralError``.
-    """
-    out = list(sql)
-    i, n = 0, len(sql)
-    while i < n:
-        ch = sql[i]
-        if ch in ('"', "`"):
-            close = sql.find(ch, i + 1)
-            if close == -1:
-                if strict:
-                    raise _UnterminatedSqlLiteralError("unterminated quoted identifier")
-                i = n
-            else:
-                i = close + 1
-        elif (
-            ch in ("E", "e")
-            and i + 1 < n
-            and sql[i + 1] == "'"
-            and (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in "_$"))
-        ):
-            # DuckDB E-strings: `E'...'` / `e'...'` accept BACKSLASH escapes
-            # on top of the usual `''` (verified against the engine:
-            # `SELECT E'\''` yields `'`, and `SELECT E'a\'` is a parser
-            # error because the `\'` escapes the quote and the literal
-            # never closes). A scanner that ignored the prefix would read
-            # `E'\''` as an unterminated literal and refuse a valid query,
-            # and would end `E'\'; DROP TABLE x --'` early — exposing text
-            # DuckDB itself treats as data. Both mismatches fail CLOSED
-            # (a 400/403 on a valid query, never a hidden statement), but
-            # false positives are exactly what this masking exists to
-            # remove. The identifier guard on the preceding character keeps
-            # a trailing `e` of some longer word from starting an E-string.
-            j = i + 2
-            closed = False
-            while j < n:
-                if sql[j] == "\\" and j + 1 < n:
-                    j += 2
-                    continue
-                if sql[j] == "'":
-                    if j + 1 < n and sql[j + 1] == "'":
-                        j += 2
-                        continue
-                    closed = True
-                    break
-                j += 1
-            if not closed and strict:
-                raise _UnterminatedSqlLiteralError("unterminated E-string literal")
-            end = j + 1 if closed else n
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif ch == "'":
-            j = i + 1
-            closed = False
-            while j < n:
-                if sql[j] == "'":
-                    if j + 1 < n and sql[j + 1] == "'":  # '' escape
-                        j += 2
-                        continue
-                    closed = True
-                    break
-                j += 1
-            if not closed and strict:
-                raise _UnterminatedSqlLiteralError("unterminated string literal")
-            end = j + 1 if closed else n
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif ch == "$" and (m := _DOLLAR_QUOTE_OPEN_RE.match(sql, i)) is not None:
-            delim = m.group(0)
-            close = sql.find(delim, m.end())
-            if close == -1:
-                if strict:
-                    raise _UnterminatedSqlLiteralError("unterminated dollar-quoted string")
-                end = n
-            else:
-                end = close + len(delim)
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif ch == "-" and i + 1 < n and sql[i + 1] == "-":
-            j = sql.find("\n", i)
-            j = n if j == -1 else j
-            if mask_comments:
-                for k in range(i, j):
-                    out[k] = " "
-            i = j
-        elif ch == "/" and i + 1 < n and sql[i + 1] == "*":
-            depth = 1
-            j = i + 2
-            while j < n and depth > 0:
-                if sql[j] == "/" and j + 1 < n and sql[j + 1] == "*":
-                    depth += 1
-                    j += 2
-                elif sql[j] == "*" and j + 1 < n and sql[j + 1] == "/":
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
-            if depth > 0 and strict:
-                raise _UnterminatedSqlLiteralError("unterminated block comment")
-            end = j if depth == 0 else n
-            if mask_comments:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        else:
-            i += 1
-    return "".join(out)
+# The lexer (`_scan_and_mask_sql` / `_UnterminatedSqlLiteralError` /
+# `_DOLLAR_QUOTE_OPEN_RE`) moved to `src/sql_masking.py` so
+# `src/remote_engines.rewrite_bare_names` can reuse it without importing from
+# `app/` (a circular import, since `app/api/query.py` already imports from
+# `src/remote_engines`). Imported near the top of this file; these names are
+# aliased there to keep every existing call site in this module unchanged.
 
 
 def _mask_sql_noise(sql: str) -> str:
@@ -3706,13 +3534,15 @@ def _rewrite_bq_table_refs_to_native(
     2. ``bq."<ds>"."<tbl>"`` (and the unquoted variant) → ``\\`<project>.<ds>.<tbl>\\````.
        Distinct pattern from Pass 1, no overlap, separate re.sub.
 
-    The rewrite is regex-only (no SQL parser): a registered name appearing
-    inside a string literal (e.g. an `IN (...)` value or a `LIKE` pattern)
-    will also be rewritten. This is acceptable because (a) it's vanishingly
-    rare to have a string literal exactly matching a registered table name,
-    and (b) when it does happen the caller's error path covers the case
-    (dry-run falls back to per-table SELECT * estimate; execution falls
-    through to the ATTACH-catalog path).
+    The rewrite is regex-only (no SQL parser), but string literals and
+    comments are handled LEXICALLY, not left to chance: `rewrite_bare_names`
+    (`src/remote_engines.py`) matches against a masked copy of the SQL —
+    string/dollar-quoted literals, comments, and backticked segments blanked
+    to spaces at the same offsets (`src.sql_masking.scan_and_mask_sql`) — and
+    splices replacements into the ORIGINAL text by span. A registered name
+    that is only a string's VALUE (`SELECT 'unit_economics' AS tag`) or sits
+    inside a `--`/`/* */` comment is therefore never mistaken for a table
+    reference.
 
     CTE shadowing: a `WITH unit_economics AS (...)` followed by `FROM
     unit_economics` would also rewrite the `FROM` reference. BQ then treats
@@ -3720,20 +3550,22 @@ def _rewrite_bq_table_refs_to_native(
     the consequence — over-estimation for dry-run, fall-through-to-ATTACH
     via BQ parse error for execution.
 
-    TODO(durable fix): the residual cases above — string literals, CTE
-    shadowing, and a non-keyword name that collides with a *column* name
-    (`SELECT revenue FROM revenue` rewrites all three occurrences) — all
-    come from the same root cause: this is a regex over unparsed SQL, so it
-    cannot tell an identifier's role apart. `_sql_referenced_names` already
-    asks DuckDB's own parser (`json_serialize_sql`) which names are
-    `BASE_TABLE` references and is the right oracle here too, but it hands
-    back a *set of names*, not source positions, so position-accurate
-    rewriting needs more than a call swap: either a placeholder
-    substitution round-tripped through `json_deserialize_sql` (which
-    reformats the statement and drops comments) or a real tokenizer. It
-    also declines on backtick-quoted BQ paths — first-class input on this
-    path — so the regex must survive as the fallback either way. Left as a
-    design task rather than smuggled into the keyword fix below.
+    TODO(durable fix): the residual cases — CTE shadowing and a non-keyword
+    name that collides with a *column* name (`SELECT revenue FROM revenue`
+    rewrites all three occurrences) — come from the same root cause: this is
+    a regex over unparsed SQL, so it cannot tell an identifier's SYNTACTIC
+    ROLE apart (a lexer, which the literal/comment fix above added, can only
+    tell DATA from CODE — it says nothing about which parsed node a bare name
+    occupies). `_sql_referenced_names` already asks DuckDB's own parser
+    (`json_serialize_sql`) which names are `BASE_TABLE` references and is the
+    right oracle here too, but it hands back a *set of names*, not source
+    positions, so position-accurate rewriting needs more than a call swap:
+    either a placeholder substitution round-tripped through
+    `json_deserialize_sql` (which reformats the statement and drops
+    comments) or a real tokenizer. It also declines on backtick-quoted BQ
+    paths — first-class input on this path — so the regex must survive as
+    the fallback either way. Left as a design task rather than smuggled into
+    the keyword fix below.
     """
     out = sql
 

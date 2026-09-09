@@ -40,6 +40,8 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
+from src.sql_masking import scan_and_mask_sql
+
 logger = logging.getLogger(__name__)
 
 _BACKTICK_SEGMENT = re.compile(r"`[^`]*`")
@@ -152,13 +154,29 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str]) -> str:
       registered names ``orders`` + ``ue`` — rewriting ``orders`` inserts a
       path containing ``my-ue-project``, whose ``ue`` the next iteration then
       matched).
-    - **Outside backticks only.** ``re.split`` on `` `…` `` keeps the rewrite
-      out of user-supplied fully-qualified paths, whose final segment often
-      equals a registered bare name (issue #201).
+    - **Outside backticks only.** A registered bare name is never substituted
+      inside a `` `…` `` segment, so a user-supplied fully-qualified path
+      whose final segment equals a registered bare name (issue #201) is left
+      alone.
+    - **Outside string literals and comments.** A registered bare name inside
+      a ``'...'``/``E'...'``/dollar-quoted literal or a ``--``/``/* */``
+      comment is data or noise, never a real table reference: a literal
+      like ``SELECT 'unit_economics' AS tag`` used to get rewritten to the
+      engine-native path, silently changing the value.
     - **Keyword-named tables anchor to a table-reference position.** A table
       named ``order`` otherwise matches the keyword half of ``ORDER BY`` and
       re.sub corrupts the statement (issue #1322). The check runs inside the
       replacement callback so the pass stays single.
+
+    Matching is driven off a MASKED copy of ``sql`` — backticked segments,
+    string/dollar-quoted literals, and comments blanked to spaces, same
+    length, same offsets (``src.sql_masking.scan_and_mask_sql``) — while every
+    replacement is spliced into the ORIGINAL ``sql`` by match span. Because the
+    lexer preserves offsets, positions found on the masked copy are exact
+    positions in the original. ``strict=False``: this is a rewriter, not a
+    security guard (those already run their own strict guard upstream), so an
+    unterminated literal/comment degrades to "mask to end of string" —
+    rewriting less, the safe direction here — rather than raising.
 
     ``name_to_target`` maps lower-cased registered name → replacement text
     (already quoted in the engine's own flavor).
@@ -166,21 +184,22 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str]) -> str:
     if not name_to_target:
         return sql
 
+    masked = mask_backticks(scan_and_mask_sql(sql, mask_comments=True, strict=False, mask_literals=True))
+
     sorted_names = sorted(name_to_target.keys(), key=len, reverse=True)
     pattern = r"\b(" + "|".join(re.escape(n) for n in sorted_names) + r")\b(?!\s+by\b)"
 
-    def _repl(m: "re.Match") -> str:
+    pieces: List[str] = []
+    cursor = 0
+    for m in re.finditer(pattern, masked, flags=re.IGNORECASE):
         matched = m.group(1)
-        if matched.lower() in SQL_RESERVED_NAMES and not TABLE_REF_PREFIX_RE.search(m.string[: m.start(1)]):
-            return matched
-        return name_to_target[matched.lower()]
-
-    # `re.split` with a captured group returns [outside, backtick, outside, …].
-    parts = re.split(r"(`[^`]*`)", sql)
-    for i, part in enumerate(parts):
-        if i % 2 == 0:
-            parts[i] = re.sub(pattern, _repl, part, flags=re.IGNORECASE)
-    return "".join(parts)
+        if matched.lower() in SQL_RESERVED_NAMES and not TABLE_REF_PREFIX_RE.search(masked[: m.start(1)]):
+            continue
+        pieces.append(sql[cursor : m.start(1)])
+        pieces.append(name_to_target[matched.lower()])
+        cursor = m.end(1)
+    pieces.append(sql[cursor:])
+    return "".join(pieces)
 
 
 # ---------------------------------------------------------------------------
