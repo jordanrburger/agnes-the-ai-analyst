@@ -174,6 +174,53 @@ class TestTheUnreachableHalfIsReported:
         assert _entry(tables, "tbl_secrets") is not None
         assert all(t["readable"] is True for t in tables), tables
 
+    def test_an_unreachable_collection_table_names_the_real_route(self, two_table_workspace):
+        """`get_accessible_tables` grants `source_type='collection'` tables
+        through collection ownership/sharing, not the data-package stack
+        (src/rbac.py). An unreachable collection-derived table pointing the
+        analyst at "get a data package granted" would send them chasing a
+        remedy that was never the mechanism here — it needs its own note."""
+        from src.db import get_system_db
+        from src.repositories import file_corpora_repo, table_registry_repo
+        from src.repositories.users import UserRepository
+
+        conn = get_system_db()
+        try:
+            UserRepository(conn).create(id="u_owner", email="owner@example.com", name="Owner")
+        finally:
+            conn.close()
+
+        corpus_id = file_corpora_repo().create(
+            name="Owner Upload", slug="owner-upload", description=None, created_by="u_owner"
+        )
+        table_id = f"collection_{corpus_id}_notes_abcd1234"
+        table_registry_repo().register(
+            id=table_id,
+            name="notes",
+            registered_by="u_owner",
+            source_type="collection",
+            bucket=corpus_id,
+        )
+
+        c = two_table_workspace["client"]
+        r = c.get(
+            "/api/admin/users/u_analyst/effective-access",
+            headers=_auth(two_table_workspace["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        tables = r.json()["tables"]
+
+        collection_entry = _entry(tables, table_id)
+        assert collection_entry is not None, f"the unreachable collection table is absent: {tables}"
+        assert collection_entry["readable"] is False
+        assert collection_entry["policy"]["reason"] == "not_granted"
+        assert "collection" in collection_entry["policy"]["note"]
+        assert collection_entry["policy"]["note"] != "no data package granted to their groups carries this table"
+
+        package_entry = _entry(tables, "tbl_secrets")
+        assert package_entry is not None
+        assert package_entry["policy"]["note"] == "no data package granted to their groups carries this table"
+
 
 class TestTheReadOutRenders:
     """The component, executed. Every verdict is asserted on the HTML it
@@ -263,7 +310,9 @@ class TestTheReadOutRenders:
     def test_the_repeated_verdict_is_glossed_once_not_per_row(self):
         """`Not shared` is most of the list on a real instance. Eight copies
         of one sentence down a column is wallpaper, not an explanation — so
-        the card says it once, under the rows it explains."""
+        the card says it once, under the rows it explains. No `note` on any
+        row here, so all four fall back to the same default text and gloss
+        as one line."""
         tables = [
             {
                 "table_id": f"t{i}",
@@ -273,7 +322,7 @@ class TestTheReadOutRenders:
             for i in range(4)
         ]
         html = self._render({"tables": tables})
-        assert html.count("carries a data package with that table") == 1
+        assert html.count("no data package granted to their groups carries this table") == 1
         assert 'class="tpol__gloss"' in html
 
     def test_the_gloss_is_absent_when_nothing_needs_it(self):
@@ -281,6 +330,64 @@ class TestTheReadOutRenders:
             {"tables": [{"table_id": "t", "readable": True, "policy": {"applies": False, "reason": "ok"}}]}
         )
         assert "tpol__gloss" not in html
+
+    def test_the_gloss_renders_the_servers_note_not_a_guess(self):
+        """The gloss used to hardcode one sentence for every `readable ===
+        false` row. A collection-derived table is unreachable for a
+        different reason than an ordinary registered one, and the server
+        already says which (`policy.note`) — the gloss has to say that, not
+        re-guess a universal reason."""
+        html = self._render(
+            {
+                "tables": [
+                    {
+                        "table_id": "tbl_upload",
+                        "readable": False,
+                        "policy": {
+                            "applies": False,
+                            "rows_visible": 0,
+                            "reason": "not_granted",
+                            "note": "reached through a collection the person owns or that is shared with"
+                            " them, not a data package grant",
+                        },
+                    }
+                ]
+            }
+        )
+        assert "reached through a collection the person owns or that is shared with them" in html
+        assert "no data package granted to their groups carries this table" not in html
+
+    def test_the_gloss_says_each_distinct_note_once(self):
+        """A mix of an ordinary registered table and a collection-derived
+        one in the same list carries two different reasons — the gloss has
+        to say both, not collapse to one guess or repeat per row."""
+        tables = [
+            {
+                "table_id": "tbl_secrets",
+                "readable": False,
+                "policy": {
+                    "applies": False,
+                    "rows_visible": 0,
+                    "reason": "not_granted",
+                    "note": "no data package granted to their groups carries this table",
+                },
+            },
+            {
+                "table_id": "tbl_upload",
+                "readable": False,
+                "policy": {
+                    "applies": False,
+                    "rows_visible": 0,
+                    "reason": "not_granted",
+                    "note": "reached through a collection the person owns or that is shared with"
+                    " them, not a data package grant",
+                },
+            },
+        ]
+        html = self._render({"tables": tables})
+        assert html.count("no data package granted to their groups carries this table") == 1
+        assert html.count("reached through a collection the person owns or that is shared with them") == 1
+        assert html.count('class="tpol__gloss"') == 2
 
     def test_a_healthy_row_carries_no_explanation(self):
         """Proportion: the rows that need saying something say it; the rest

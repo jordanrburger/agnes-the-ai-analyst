@@ -2005,12 +2005,31 @@ def _table_access_diagnoses(
                 applies=bool(row.get("access_policy_sql")),
                 rows_visible=0,
                 reason="not_granted",
-                note="no data package granted to their groups carries this table",
+                note=_not_granted_note(row),
             ),
         )
         for row in sorted(unreachable, key=lambda r: r["id"])
     )
     return out
+
+
+def _not_granted_note(row: dict) -> str:
+    """The ``note`` for an unreachable (``reason='not_granted'``) row.
+
+    Most registered tables reach a principal (or don't) through the
+    data-package stack -- `src.rbac.get_accessible_tables` folding in every
+    group's granted packages -- so the ordinary remedy is "get a data
+    package with this table granted to one of your groups".
+
+    ``source_type == 'collection'`` tables are the one exception:
+    `get_accessible_tables` grants them through collection ownership/sharing
+    (`app.auth.access.accessible_collection_ids`), not the package stack, so
+    the data-package note would send an admin chasing a grant that was never
+    the mechanism here. They get their own note naming the real route.
+    """
+    if (row.get("source_type") or "") == "collection":
+        return "reached through a collection the person owns or that is shared with them, not a data package grant"
+    return "no data package granted to their groups carries this table"
 
 
 def _table_policy_diagnosis(row: dict, principal: dict) -> dict:

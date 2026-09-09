@@ -203,12 +203,22 @@
         '<span class="tpol__state tpol__state--' + v.tone + '">' + esc(v.label) + "</span></li>";
     }).join("");
     /* The one reason that repeats — said once, under the rows it explains,
-       rather than once per row. */
-    var they = audience === "self" ? "you are" : "they are";
-    var gloss = shown.some(function (e) { return e.readable === false; })
-      ? '<div class="tpol__gloss"><b>Not shared</b> — no group ' + they +
-        " in carries a data package with that table in it.</div>"
-      : "";
+       rather than once per row. It used to guess ONE sentence for every
+       `readable === false` row ("no group ... carries a data package with
+       that table") -- which stopped being true the moment `not_granted`
+       could mean a collection-derived table reached through sharing, not a
+       data package. The SERVER already knows which is which (`p.note`), so
+       the gloss groups shown blind rows by their distinct note and says
+       each one once, rather than re-guessing a single universal reason. */
+    var glossNotes = [];
+    shown.forEach(function (e) {
+      if (!e || e.readable !== false) return;
+      var noteText = (e.policy && e.policy.note) || "no data package granted to their groups carries this table";
+      if (glossNotes.indexOf(noteText) === -1) glossNotes.push(noteText);
+    });
+    var gloss = glossNotes
+      .map(function (t) { return '<div class="tpol__gloss"><b>Not shared</b> — ' + esc(t) + ".</div>"; })
+      .join("");
 
     var more = "";
     if (hidden.length) {
