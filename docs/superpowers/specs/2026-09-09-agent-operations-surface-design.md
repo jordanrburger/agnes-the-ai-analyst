@@ -2,6 +2,9 @@
 
 Status: **design proposal**, not yet accepted. Date: 2026-09-09.
 
+Visual companion: [`2026-09-09-agent-operations-surface-mock.html`](2026-09-09-agent-operations-surface-mock.html) — the rail zone at both widths and the
+`/agents/<slug>` page. Static mock, illustrative figures.
+
 Related: [`2026-07-21-agent-profiles-and-agent-api-design.md`](2026-07-21-agent-profiles-and-agent-api-design.md)
 (the agent-profiles foundation this builds on) and
 [`2026-08-17-agent-schedules-design.md`](2026-08-17-agent-schedules-design.md)
