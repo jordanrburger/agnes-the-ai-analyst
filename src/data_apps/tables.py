@@ -154,6 +154,16 @@ def validate_schema(
     declaration. Raises `SchemaError` for any violation; see the module and
     function docstrings for the exact codes.
     """
+    # Shape checks first: a declaration is untrusted JSON (REST body or a repo
+    # file), so a scalar or object where a list belongs must be a typed
+    # `SchemaError` the caller can report per table — never a `TypeError`
+    # that aborts the whole `tables.json` apply.
+    if not isinstance(columns, list):
+        raise SchemaError("invalid_columns", {"type": type(columns).__name__})
+    if primary_key is not None and (
+        not isinstance(primary_key, list) or any(not isinstance(k, str) for k in primary_key)
+    ):
+        raise SchemaError("invalid_primary_key", {"type": type(primary_key).__name__})
     if not columns:
         raise SchemaError("no_columns", {})
     if len(columns) > max_columns:

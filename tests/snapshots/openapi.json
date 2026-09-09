@@ -14454,10 +14454,7 @@
         "properties": {
           "rows": {
             "default": [],
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
+            "items": {},
             "title": "Rows",
             "type": "array"
           },

@@ -445,6 +445,7 @@ def declare_table(
                 _best_effort_rebuild(source)
                 added_names = [c["name"] for c in canonical]
                 created = True
+                metadata_changed = False
 
         if existing is not None:
             added = tables.diff_schema(existing["columns"], canonical)  # raises SchemaConflict
@@ -455,6 +456,7 @@ def declare_table(
             if added:
                 with tables_store.table_lock(source_dir, view):
                     tables_store.write_schema_part(source_dir, view, canonical)
+            metadata_changed = bool(meta_changed)
             if added or meta_changed:
                 # `validate_schema` canonicalizes an explicit `[]` to `None`;
                 # the repo reads `None` as "keep", so hand it the empty list
@@ -491,7 +493,13 @@ def declare_table(
             "declared_via": declared_via,
         },
     )
-    return {"created": created, "columns_added": added_names, "view": view, "table_registry_id": view}
+    return {
+        "created": created,
+        "columns_added": added_names,
+        "metadata_changed": metadata_changed,
+        "view": view,
+        "table_registry_id": view,
+    }
 
 
 def list_tables(app_id: str) -> list[dict]:
@@ -670,7 +678,16 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
             # `with` block holds an (now-unlinked, still-valid-until-close) fd
             # on — safe on POSIX: the flock/close below operate on the fd,
             # not the vanished directory entry.
-            shutil.rmtree(source_dir, ignore_errors=True)
+            # Remove the STORAGE only (data/ incl. the compaction staging dir, and
+            # extract.duckdb) and keep `.locks/` in place: a waiter blocked on the
+            # per-app lock holds the OLD inode, and deleting the lock file would let
+            # the next caller create a fresh one and run concurrently with that
+            # waiter — splitting the lock that serializes declarations. An empty
+            # source dir with only `.locks/` is skipped by the orchestrator (no
+            # extract.duckdb) and re-bootstrapped by the next declaration.
+            shutil.rmtree(source_dir / "data", ignore_errors=True)
+            (source_dir / "extract.duckdb").unlink(missing_ok=True)
+            (source_dir / "extract.duckdb.wal").unlink(missing_ok=True)
 
     # A REMOVED table needs the stale master view dropped, which on DuckLake
     # only the full rebuild does — see `_best_effort_rebuild`.
@@ -705,8 +722,10 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
     - Otherwise ``{"status": "applied", "created": [table, ...],
       "columns_added": {table: [col, ...]}, "type_conflict": {table:
       {"conflicts": [...], "removals": [...]}}, "invalid": {table: {"code":
-      ..., "detail": {...}}}, "unchanged": [table, ...]}`` — one entry per
-      table, in exactly one of the five buckets. A table whose file
+      ..., "detail": {...}}}, "metadata_updated": [table, ...], "unchanged":
+      [table, ...]}`` — one entry per table, in exactly one of the six
+      buckets (`metadata_updated` = same columns, but the description and/or
+      primary key changed and was applied). A table whose file
       declaration removed columns relative to the stored schema lands in
       `type_conflict` with `conflicts: []` and a non-empty `removals` (never
       applied — evolution stays additive-only per `tables.diff_schema`); that
@@ -754,10 +773,14 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
     columns_added: dict[str, list[str]] = {}
     type_conflict: dict[str, dict] = {}
     invalid: dict[str, dict] = {}
+    metadata_updated: list[str] = []
     unchanged: list[str] = []
 
     try:
         for table, declaration in declarations.items():
+            if not isinstance(declaration, dict):
+                invalid[table] = {"code": "tables_file_invalid_shape", "detail": {"type": type(declaration).__name__}}
+                continue
             try:
                 result = declare_table(
                     app_row, table, declaration, actor_id=actor_id, declared_via="repo", limits=limits
@@ -775,6 +798,8 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
                     created.append(table)
                 elif result["columns_added"]:
                     columns_added[table] = result["columns_added"]
+                elif result.get("metadata_changed"):
+                    metadata_updated.append(table)
                 else:
                     unchanged.append(table)
     except RequiresPostgresBackend as exc:
@@ -793,6 +818,7 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
             "columns_added": len(columns_added),
             "type_conflict": len(type_conflict),
             "invalid": len(invalid),
+            "metadata_updated": len(metadata_updated),
             "unchanged": len(unchanged),
         },
     )
@@ -802,6 +828,7 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         "columns_added": columns_added,
         "type_conflict": type_conflict,
         "invalid": invalid,
+        "metadata_updated": metadata_updated,
         "unchanged": unchanged,
     }
 

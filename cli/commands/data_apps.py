@@ -236,6 +236,8 @@ def _print_tables_result(result: Optional[dict]) -> None:
         lines.append(f"  created: {table}")
     for table, cols in (result.get("columns_added") or {}).items():
         lines.append(f"  columns added to {table}: {', '.join(cols)}")
+    for table in result.get("metadata_updated") or []:
+        lines.append(f"  metadata updated (description/primary key): {table}")
     for table, conflict in (result.get("type_conflict") or {}).items():
         conflicts = conflict.get("conflicts") or []
         removals = conflict.get("removals") or []

@@ -601,7 +601,10 @@ class TestDelete:
 
         source = tables_mod.source_name_for(env["app_id"])
         source_dir = tables_service._source_dir(source)
-        assert not source_dir.exists(), "the whole source dir must be gone once its last table is dropped"
+        assert not (source_dir / "data").exists(), "the table storage must be gone once its last table is dropped"
+        assert not (source_dir / "extract.duckdb").exists()
+        # `.locks/` deliberately survives: a waiter on the per-app lock holds the
+        # old inode, and replacing the lock file would split the lock.
 
     def test_an_admin_can_purge_an_orphaned_declaration(self, env):
         client = env["client"]
@@ -763,7 +766,8 @@ class TestLifecycleTablesOnPostgres:
 
         assert data_app_tables_repo().get_by_app_table(draft_row["id"], "answers") is None
         assert table_registry_repo().get(view) is None
-        assert not source_dir.exists()
+        assert not (source_dir / "data").exists()
+        assert not (source_dir / "extract.duckdb").exists()
 
     def test_delete_leaves_tables_and_records_them_in_the_audit_row(self, env, fake_runner):
         client = env["client"]
@@ -1167,3 +1171,84 @@ class TestAppendBodyShape:
         detail = resp.json()["detail"]
         assert detail["error"] == "invalid_row"
         assert detail["row_index"] == 1
+
+
+class TestApplyTablesFileRobustness:
+    """Devin review on #2397 (round 5): malformed entries are isolated per
+    table, metadata-only redeclarations are reported as applied, and deleting
+    the last table keeps the per-app lock inode."""
+
+    @staticmethod
+    def _app_row(env) -> dict:
+        from src.repositories import data_apps_repo
+
+        return data_apps_repo().get_by_slug(env["slug"])
+
+    @staticmethod
+    def _limits():
+        from src.data_apps.tables_service import TableLimits
+
+        return TableLimits.from_config({})
+
+    def _apply(self, env, monkeypatch, tables_json: str) -> dict:
+        from src.data_apps import tables_service
+
+        monkeypatch.setattr(tables_service, "blob_size", lambda slug, ref, path: len(tables_json.encode()))
+        monkeypatch.setattr(tables_service, "read_blob", lambda slug, ref, path, *, max_bytes: tables_json)
+        return tables_service.apply_tables_file(self._app_row(env), env["slug"], "main", "owner1", limits=self._limits())
+
+    def test_a_malformed_entry_is_isolated_and_later_tables_still_apply(self, env, monkeypatch):
+        result = self._apply(
+            env,
+            monkeypatch,
+            json.dumps(
+                {
+                    "tables": {
+                        "broken": {"columns": 7},
+                        "pk_broken": {"columns": [{"name": "q1", "type": "VARCHAR"}], "primary_key": 7},
+                        "fine": {"columns": [{"name": "q1", "type": "VARCHAR"}]},
+                    }
+                }
+            ),
+        )
+        assert result["status"] == "applied", result
+        assert result["created"] == ["fine"]
+        assert result["invalid"]["broken"]["code"] == "invalid_columns"
+        assert result["invalid"]["pk_broken"]["code"] == "invalid_primary_key"
+        # (A scalar where a declaration object belongs is a file-shape error
+        # `parse_tables_file` rejects up front — status "error", nothing applied.)
+
+    def test_metadata_only_changes_are_reported_as_applied_not_unchanged(self, env, monkeypatch):
+        from src.data_apps import tables_service
+
+        cols = [{"name": "q1", "type": "VARCHAR"}]
+        first = self._apply(env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "one"}}}))
+        assert first["created"] == ["answers"]
+        second = self._apply(env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "two"}}}))
+        assert second["metadata_updated"] == ["answers"] and second["unchanged"] == []
+        assert tables_service.get_table(self._app_row(env)["id"], "answers")["description"] == "two"
+        third = self._apply(env, monkeypatch, json.dumps({"tables": {"answers": {"columns": cols, "description": "two"}}}))
+        assert third["unchanged"] == ["answers"] and third["metadata_updated"] == []
+
+    def test_deleting_the_last_table_keeps_the_app_lock_inode(self, env):
+        from src.data_apps import tables_service
+
+        app_row = self._app_row(env)
+        tables_service.declare_table(
+            app_row, "answers", {"columns": [{"name": "q1", "type": "VARCHAR"}]}, actor_id="owner1", limits=self._limits()
+        )
+        decl = tables_service.get_table(app_row["id"], "answers")
+        source_dir = tables_service._source_dir(decl["source_name"])
+        lock_path = source_dir / ".locks" / f"{tables_service._APP_LOCK_NAME}.lock"
+        inode_before = lock_path.stat().st_ino
+
+        tables_service.delete_table(app_row["id"], "answers", actor_id="owner1")
+
+        assert not (source_dir / "data").exists() and not (source_dir / "extract.duckdb").exists()
+        assert lock_path.exists(), "the per-app lock file must survive the last-table delete"
+        assert lock_path.stat().st_ino == inode_before, "same inode — a blocked waiter still holds a valid lock"
+        # ...and the app can be declared into again from scratch.
+        again = tables_service.declare_table(
+            app_row, "answers", {"columns": [{"name": "q1", "type": "VARCHAR"}]}, actor_id="owner1", limits=self._limits()
+        )
+        assert again["created"] is True
