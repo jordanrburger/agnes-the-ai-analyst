@@ -46,7 +46,7 @@ does not move. See ``CLAUDE.md`` -> "Dual-backend discipline" and
 ``docs/migrations.md`` -> "Adding a PG-only feature (post-A3)".
 
 Revision ID: 0114_data_app_tables
-Revises: 0112_jobs_idem_pattern_index
+Revises: 0113_data_apps_data_identity
 Create Date: 2026-09-09
 """
 
@@ -59,7 +59,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "0114_data_app_tables"
-down_revision: str | None = "0112_jobs_idem_pattern_index"
+down_revision: str | None = "0113_data_apps_data_identity"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
