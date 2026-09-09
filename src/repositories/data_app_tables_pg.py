@@ -11,7 +11,7 @@ feature (post-A3)".
 
 One row per ``(app_id, table_name)`` — the declared shape of an app-owned
 table (hosted data apps' write-back path, see
-``migrations/versions/0113_data_app_tables.py`` for the full design
+``migrations/versions/0114_data_app_tables.py`` for the full design
 rationale) plus the running stats (``row_count``/``size_bytes``/
 ``part_count``) a caller can read without re-globbing the table's parquet
 directory. The actual rows live as parquet parts under the
