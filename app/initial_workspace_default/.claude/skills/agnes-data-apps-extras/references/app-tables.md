@@ -74,8 +74,16 @@ Ship this at the repo root to declare schema as code, applied on every
 `POST /api/data-apps/{slug}/deploy` (soft-fail: a bad entry is reported in
 the deploy response, never blocks the deploy; the file must stay under
 256 KiB — a larger one is reported as `tables_file_too_large`, not silently
-treated as absent). Re-declaring a table with only a changed `description` or
-`primary_key` updates that metadata without touching the parquet data:
+treated as absent). Soft-fail is deliberate — a config file must never brick
+a deploy of an app whose code is fine — so **read the deploy response's
+`tables` block** (`agnes app deploy` prints it; MCP `data_app_deploy` returns
+it): `status: "error"`, `type_conflict` or `invalid` means the app is about to
+serve against a missing or stale table. If the app cannot run without its
+tables, call `declareTable()` from the server on startup as well — it is
+idempotent, returns the same typed errors, and lets the app refuse to serve
+instead of failing on the first `appendRows()`. Re-declaring a table with only
+a changed `description` or `primary_key` updates that metadata without
+touching the parquet data:
 
 ```json
 {
