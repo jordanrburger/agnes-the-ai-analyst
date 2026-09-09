@@ -1182,7 +1182,7 @@ def data_app_table_declare(
 
 
 @tool(read_only=False)
-def data_app_table_append(slug: str, table: str, rows: list[dict]) -> dict:
+def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_key: str | None = None) -> dict:
     """Append a batch of rows to a declared app-owned table.
 
     Every value must be a scalar (string, number, boolean, or null) — never a
@@ -1193,13 +1193,19 @@ def data_app_table_append(slug: str, table: str, rows: list[dict]) -> dict:
         slug:  The app's slug.
         table: The declared table's name.
         rows:  ``[{"col": "value", ...}, ...]``.
+        idempotency_key: Optional client-chosen key (per table) that makes the
+            call safe to retry — the same key replays the earlier write
+            (``"replayed": true``) instead of appending again.
 
-    Returns ``{"table", "rows_written", "part"}``. Mirrors
+    Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
     ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
     ``agnes app tables append``.
     """
+    body: dict = {"rows": rows}
+    if idempotency_key is not None:
+        body["idempotency_key"] = idempotency_key
     try:
-        return api_post_json(f"/api/data-apps/{slug}/tables/{table}/rows", {"rows": rows})
+        return api_post_json(f"/api/data-apps/{slug}/tables/{table}/rows", body)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_append({slug}, {table})", exc)) from exc
 

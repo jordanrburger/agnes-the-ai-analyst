@@ -53,6 +53,8 @@ def test_agnesquery_exports_table_write_back_helpers():
     assert "process.env.AGNES_APP_SLUG" in src
     assert "AGNES_APP_SLUG" in src.split("export async function declareTable(", 1)[1]
     assert "AGNES_APP_SLUG" in src.split("export async function appendRows(", 1)[1]
+    # Safe retries: the helper forwards a client idempotency key as the API's body field.
+    assert "idempotencyKey" in src and "body.idempotency_key = opts.idempotencyKey" in src
     assert "/tables/${" in src
     assert "/rows" in src
     assert "viewer_assertion" in src

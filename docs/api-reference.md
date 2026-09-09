@@ -3961,9 +3961,13 @@ column names) — a type change or column removal fails 409
 `schema_incompatible`; `rebuild` is `"ok"` or `"pending"` (the table is
 declared, but the master-view refresh failed and is retried by the next
 declaration/append on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
-(`{"rows": [...]}` — every value a scalar or null); rows land as an
-immutable parquet part carrying `_submission_id`/`_submitted_at`/
-`_submitted_by` alongside the declared columns, so the table is queryable
+(`{"rows": [...], "idempotency_key"?: "<≤128 chars>"}` — every value a scalar
+or null); rows land as an immutable parquet part carrying
+`_submission_id`/`_submitted_at`/`_submitted_by` alongside the declared
+columns (response `{"table", "rows_written", "part", "replayed"}`; the same
+`idempotency_key` on a retry replays the earlier part, `replayed: true`,
+instead of appending again, and a failed counter update withdraws the part
+so a retry never duplicates), so the table is queryable
 through the normal catalog/`agnes query` path immediately (`query_mode:
 "local"`, `server_only: true` — synced server-side, never distributed to
 `agnes pull`). `GET /{slug}/tables` / `GET /{slug}/tables/{table}` return the

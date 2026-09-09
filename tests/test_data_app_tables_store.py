@@ -766,3 +766,26 @@ def test_a_corrupt_manifest_for_an_uncommitted_merge_is_discarded(tmp_path):
         assert ts.reconcile_compaction(source_dir, view) is False
     assert not staged.exists() and not manifest.exists()
     assert old1.exists() and old2.exists(), "the candidates are the only copy"
+
+
+def test_a_keyed_append_is_findable_by_its_tag_and_still_dated(tmp_path):
+    from src.data_apps import tables_store as ts
+    from src.data_apps.tables import idempotency_part_tag
+
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    view = "app_x_answers"
+    tag = idempotency_part_tag("submission-1")
+    with table_lock(source_dir, view):
+        bootstrap_table(source_dir, view, ANSWERS_COLUMNS)
+        assert ts.find_part_by_tag(source_dir, view, tag) is None
+        filename, n, _size = append_part(
+            source_dir, view, ANSWERS_COLUMNS, [("a",), ("b",)], submitted_by=None, part_tag=tag
+        )
+        assert filename.endswith(f"-{tag}.parquet")
+        found = ts.find_part_by_tag(source_dir, view, tag)
+        assert found is not None and found.name == filename
+        assert ts.part_row_count(found) == 2 == n
+        assert ts._part_timestamp(found) is not None, "the tag replaces only the random suffix; the age is still parsed"
+        # An unrelated random-suffix part and a compaction output never match a tag glob.
+        append_part(source_dir, view, ANSWERS_COLUMNS, [("c",)], submitted_by=None)
+        assert ts.find_part_by_tag(source_dir, view, idempotency_part_tag("submission-2")) is None

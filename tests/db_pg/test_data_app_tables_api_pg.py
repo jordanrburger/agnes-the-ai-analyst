@@ -1434,3 +1434,115 @@ class TestRecoveredCompactionStats:
         assert after["part_count"] == part_count, "without the resync this would read 4 (3 + 1)"
         assert after["row_count"] == row_count
         assert after["size_bytes"] == size_bytes
+
+
+class TestAppendRetrySafety:
+    """Devin review on #2397 (round 9): an append whose Postgres counter update
+    fails must not leave its parquet part live (a retry would duplicate every
+    submission), and a client `idempotency_key` makes a retry replay the earlier
+    write instead of appending again."""
+
+    _COLS = [{"name": "q1", "type": "VARCHAR"}]
+
+    @staticmethod
+    def _app_row(env) -> dict:
+        from src.repositories import data_apps_repo
+
+        return data_apps_repo().get_by_slug(env["slug"])
+
+    @staticmethod
+    def _limits():
+        from src.data_apps.tables_service import TableLimits
+
+        return TableLimits.from_config({})
+
+    def _declared(self, env):
+        from src.data_apps import tables_service
+
+        app_row = self._app_row(env)
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
+        decl = tables_service.get_table(app_row["id"], "answers")
+        return app_row, decl, tables_service._source_dir(decl["source_name"])
+
+    def test_a_failed_counter_update_withdraws_the_published_part(self, env, monkeypatch):
+        from src.data_apps import tables_service, tables_store
+        from src.repositories import data_app_tables_repo
+
+        app_row, decl, source_dir = self._declared(env)
+        real_repo = data_app_tables_repo()
+
+        class _Flaky:
+            failed = False
+
+            def record_append(self, *a, **k):
+                if not _Flaky.failed:
+                    _Flaky.failed = True
+                    raise RuntimeError("postgres went away")
+                return real_repo.record_append(*a, **k)
+
+            def __getattr__(self, name):
+                return getattr(real_repo, name)
+
+        monkeypatch.setattr(tables_service, "data_app_tables_repo", lambda: _Flaky())
+        with pytest.raises(RuntimeError):
+            tables_service.append_rows(
+                app_row,
+                "answers",
+                [{"q1": "alice"}],
+                submitted_by=None,
+                actor_id="owner1",
+                via="pat",
+                limits=self._limits(),
+            )
+        assert tables_store.list_parts(source_dir, decl["view_name"]) == [], "the failed request left nothing behind"
+
+        # The client's plain retry now writes the submission exactly once.
+        tables_service.append_rows(
+            app_row,
+            "answers",
+            [{"q1": "alice"}],
+            submitted_by=None,
+            actor_id="owner1",
+            via="pat",
+            limits=self._limits(),
+        )
+        assert tables_store.recount(source_dir, decl["view_name"])[0] == 1
+
+    def test_the_same_idempotency_key_replays_instead_of_appending_again(self, env):
+        from src.data_apps import tables_store
+        from src.repositories import audit_repo
+
+        _app_row, decl, source_dir = self._declared(env)
+        client = env["client"]
+        url = f"/api/data-apps/{env['slug']}/tables/answers/rows"
+        body = {"rows": [{"q1": "alice"}], "idempotency_key": "form-7f3a"}
+
+        first = client.post(url, json=body, headers=_auth(env["owner_token"]))
+        assert first.status_code == 200, first.text
+        assert first.json()["replayed"] is False and first.json()["rows_written"] == 1
+
+        second = client.post(url, json=body, headers=_auth(env["owner_token"]))
+        assert second.status_code == 200, second.text
+        assert second.json() == {**first.json(), "replayed": True}
+        assert tables_store.recount(source_dir, decl["view_name"])[:1] == (1,), "one row, not two"
+        assert len(tables_store.list_parts(source_dir, decl["view_name"])) == 1
+
+        # A different key is a different submission.
+        third = client.post(url, json={**body, "idempotency_key": "form-9c21"}, headers=_auth(env["owner_token"]))
+        assert third.status_code == 200 and third.json()["replayed"] is False
+        assert tables_store.recount(source_dir, decl["view_name"])[0] == 2
+
+        rows, _ = audit_repo().query(action="data_app.table_rows_append", resource=f"data_app:{env['slug']}")
+        assert sorted(r["params"]["replayed"] for r in rows) == [False, False, True]
+
+    def test_an_invalid_idempotency_key_is_the_typed_422(self, env):
+        self._declared(env)
+        resp = env["client"].post(
+            f"/api/data-apps/{env['slug']}/tables/answers/rows",
+            json={"rows": [{"q1": "x"}], "idempotency_key": "has spaces"},
+            headers=_auth(env["owner_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["error"] == "invalid_idempotency_key"

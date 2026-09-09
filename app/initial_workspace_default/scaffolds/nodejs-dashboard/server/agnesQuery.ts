@@ -180,6 +180,8 @@ export async function declareTable(
 export interface AppendRowsResult {
   table: string;
   rows_written: number;
+  /** True when `idempotencyKey` matched an earlier write and nothing new was appended. */
+  replayed?: boolean;
   part: string;
 }
 
@@ -216,14 +218,27 @@ export interface AppendRowsIdentity {
  * the inbound request and therefore works in both data-identity modes.
  * Omit identity entirely and `_submitted_by` is left NULL (owner mode only).
  */
+export interface AppendRowsOptions {
+  /**
+   * Client-chosen key (per table, 1-128 chars of `[A-Za-z0-9._:@-]`) that
+   * makes the append safe to retry: a second call with the same key replays
+   * the earlier write (`replayed: true`) instead of appending the rows again.
+   * Derive it from the submission (a form's own submission id, a UUID minted
+   * when the form rendered), never from the row contents.
+   */
+  idempotencyKey?: string;
+}
+
 export async function appendRows(
   table: string,
   rows: Record<string, unknown>[],
   identity: AppendRowsIdentity | string = {},
+  opts: AppendRowsOptions = {},
 ): Promise<AppendRowsResult> {
   const ident: AppendRowsIdentity = typeof identity === "string" ? { viewerAssertion: identity } : identity;
   const body: Record<string, unknown> = { rows };
   if (ident.viewerAssertion !== undefined) body.viewer_assertion = ident.viewerAssertion;
+  if (opts.idempotencyKey !== undefined) body.idempotency_key = opts.idempotencyKey;
   const res = await agnesFetch(
     `/api/data-apps/${AGNES_APP_SLUG}/tables/${encodeURIComponent(table)}/rows`,
     { method: "POST", body: JSON.stringify(body) },
@@ -244,9 +259,15 @@ export async function appendRowsFromRequest(
   table: string,
   rows: Record<string, unknown>[],
   req: Request,
+  opts: AppendRowsOptions = {},
 ): Promise<AppendRowsResult> {
-  return appendRows(table, rows, {
-    viewerAssertion: req.header("X-Agnes-Viewer") ?? undefined,
-    viewerToken: viewerTokenFrom(req),
-  });
+  return appendRows(
+    table,
+    rows,
+    {
+      viewerAssertion: req.header("X-Agnes-Viewer") ?? undefined,
+      viewerToken: viewerTokenFrom(req),
+    },
+    opts,
+  );
 }

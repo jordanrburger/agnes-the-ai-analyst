@@ -193,6 +193,30 @@ def test_validate_schema_rejects_primary_key_not_in_columns():
     assert _err(exc_info).code == "primary_key_not_in_columns"
 
 
+def test_validate_schema_rejects_a_duplicate_primary_key_column():
+    with pytest.raises(SchemaError) as exc_info:
+        validate_schema([{"name": "email", "type": "VARCHAR"}], ["email", "email"], max_columns=10)
+    err = _err(exc_info)
+    assert err.code == "duplicate_primary_key"
+    assert err.detail == {"key": "email"}
+
+
+def test_idempotency_key_validation_and_tag():
+    from src.data_apps.tables import idempotency_part_tag, validate_idempotency_key
+
+    assert validate_idempotency_key(None) is None
+    assert validate_idempotency_key("form:2026-09-10T10:00:00Z_abc.DEF-1@x") == "form:2026-09-10T10:00:00Z_abc.DEF-1@x"
+    for bad in ("", "x" * 129, "has space", "slash/y", 42, "ř"):
+        with pytest.raises(SchemaError) as exc_info:
+            validate_idempotency_key(bad)
+        assert _err(exc_info).code == "invalid_idempotency_key"
+    tag = idempotency_part_tag("submission-1")
+    assert tag == idempotency_part_tag("submission-1"), "deterministic per key"
+    assert tag != idempotency_part_tag("submission-2")
+    assert len(tag) == 17 and tag[0] == "k" and all(c in "0123456789abcdef" for c in tag[1:])
+    assert "submission-1" not in tag, "never the raw key"
+
+
 def test_validate_schema_accepts_valid_primary_key():
     columns, pk = validate_schema(
         [{"name": "q1", "type": "VARCHAR"}, {"name": "score", "type": "INTEGER"}],

@@ -5300,7 +5300,9 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def data_app_table_append(slug: str, table: str, rows: list[dict]) -> dict:
+    async def data_app_table_append(
+        slug: str, table: str, rows: list[dict], idempotency_key: str | None = None
+    ) -> dict:
         """Append a batch of rows to a declared app-owned table.
 
         Every value must be a scalar (string, number, boolean, or null) —
@@ -5311,15 +5313,21 @@ def register_foundation_tools(
             slug:  The app's slug.
             table: The declared table's name.
             rows:  ``[{"col": "value", ...}, ...]``.
+            idempotency_key: Optional client-chosen key (per table) that makes
+                the call safe to retry — the same key replays the earlier
+                write (``"replayed": true``) instead of appending again.
 
-        Returns ``{"table", "rows_written", "part"}``. Mirrors
+        Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
         ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
         ``agnes app tables append``.
         """
+        body: dict = {"rows": rows}
+        if idempotency_key is not None:
+            body["idempotency_key"] = idempotency_key
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/data-apps/{slug}/tables/{table}/rows",
-                json={"rows": rows},
+                json=body,
                 headers=headers_fn(),
                 timeout=60,
             )
@@ -5350,7 +5358,6 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"status": "deleted"}
-
 
     def _data_apps_disabled_payload() -> dict:
         return {

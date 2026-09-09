@@ -648,22 +648,38 @@ def append_rows(
     actor_id: str,
     via: str,
     limits: TableLimits,
+    idempotency_key: str | None = None,
 ) -> dict:
     """Append a batch of rows to a declared table.
 
-    Returns ``{"table": view, "rows_written": n, "part": filename}``. Raises
-    `TableNotDeclared`, `tables.SchemaError` (row validation —
-    `no_rows`/`too_many_rows`/`request_too_large`/`unknown_column`/
-    `reserved_column`/`non_scalar_value`/`invalid_row`), `QuotaExceeded`
+    Returns ``{"table": view, "rows_written": n, "part": filename,
+    "replayed": bool}``. Raises `TableNotDeclared`, `tables.SchemaError`
+    (row validation — `no_rows`/`too_many_rows`/`request_too_large`/
+    `unknown_column`/`reserved_column`/`non_scalar_value`/`invalid_row`, or
+    `invalid_idempotency_key`), `QuotaExceeded`
     (`"tables_quota_exceeded"`, the per-app bytes cap), `TooFragmented`
     (still over `max_parts_per_table` after an inline compaction attempt),
     or `tables_store.RowCastError` (a value that validated as scalar JSON but
     does not cast to its declared column type).
+
+    ``idempotency_key`` (optional, client-chosen, per table) makes the append
+    safe to retry: the part is published under a filename tag derived from
+    the key, and a later call with the same key finds that part under the
+    lock and REPLAYS it (``"replayed": True``, nothing written) instead of
+    writing the submissions a second time under fresh `_submission_id`s.
+    The parquet part itself is the record, so the guarantee survives a
+    crash between publishing the part and updating the Postgres counters
+    (which would otherwise be exactly the retry that duplicates). The replay
+    window lasts until compaction merges the part away (at least
+    ``tables_compact_after_hours``; sooner only if the table crosses the
+    inline-compaction threshold) — a retry hours later is a new write.
     """
     repo = data_app_tables_repo()
     decl = repo.get_by_app_table(app_row["id"], table)
     if decl is None:
         raise TableNotDeclared(table)
+    key = tables.validate_idempotency_key(idempotency_key)
+    part_tag = tables.idempotency_part_tag(key) if key else None
 
     # Cheap, lock-free validation first so an obviously bad request never
     # touches the locks; it is re-run below against the declaration as it is
@@ -700,6 +716,15 @@ def append_rows(
             rows, current["columns"], max_rows=limits.max_rows_per_request, max_bytes=limits.max_request_bytes
         )
 
+        if part_tag is not None:
+            earlier = tables_store.find_part_by_tag(source_dir, view, part_tag)
+            if earlier is not None:
+                n = tables_store.part_row_count(earlier)
+                _audit_append(
+                    app_row, table, n=n, size=0, via=via, submitted_by=submitted_by, actor_id=actor_id, replayed=True
+                )
+                return {"table": view, "rows_written": n, "part": earlier.name, "replayed": True}
+
         part_count = current["part_count"]
         if tables_store.reconcile_compaction(source_dir, view):
             # An interrupted compaction was just finished: the durable counters
@@ -718,13 +743,21 @@ def append_rows(
             raise TooFragmented(table)
 
         filename, n, size = tables_store.append_part(
-            source_dir, view, current["columns"], tuples, submitted_by=submitted_by
+            source_dir, view, current["columns"], tuples, submitted_by=submitted_by, part_tag=part_tag
         )
-        if not repo.record_append(decl["id"], n, size):
+        try:
+            recorded = repo.record_append(decl["id"], n, size)
+        except Exception:
+            # The part is already live but the request is about to FAIL: take
+            # the part back (we hold the lock, nothing has counted it) so the
+            # caller's retry does not write every submission a second time.
+            (source_dir / "data" / view / filename).unlink(missing_ok=True)
+            raise
+        if not recorded:
             # The row vanished between the locked re-read and this write —
             # only possible across hosts (the advisory lock is host-local).
             # Never report rows as recorded when nothing will ever serve them.
-            (tables_store.source_dir_for(_extracts_dir(), source) / "data" / view / filename).unlink(missing_ok=True)
+            (source_dir / "data" / view / filename).unlink(missing_ok=True)
             raise TableNotDeclared(table)
         # Best-effort by design — see `tables_store.refresh_meta`'s own
         # docstring; nightly compaction's own refresh is the authoritative
@@ -744,6 +777,13 @@ def append_rows(
 
     _maybe_schedule_rebuild_for_append(source)
 
+    _audit_append(app_row, table, n=n, size=size, via=via, submitted_by=submitted_by, actor_id=actor_id, replayed=False)
+    return {"table": view, "rows_written": n, "part": filename, "replayed": False}
+
+
+def _audit_append(
+    app_row: dict, table: str, *, n: int, size: int, via: str, submitted_by: str | None, actor_id: str, replayed: bool
+) -> None:
     log_safe(
         user_id=actor_id,
         action="data_app.table_rows_append",
@@ -753,6 +793,8 @@ def append_rows(
             "rows": n,
             "bytes": size,
             "via": via,
+            # A keyed retry that found its earlier part: nothing was written.
+            "replayed": replayed,
             # Classifies WHERE `submitted_by` came from, never the value
             # itself — an email/user-id is arguably fine on its own, but a
             # bool keeps this row shaped like every other append audit entry
@@ -762,7 +804,6 @@ def append_rows(
             ),
         },
     )
-    return {"table": view, "rows_written": n, "part": filename}
 
 
 def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:

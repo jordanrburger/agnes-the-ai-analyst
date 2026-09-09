@@ -783,7 +783,13 @@ reporting the remaining budget) rather than silently truncated.
 
 A declare writes the schema part and the `extract.duckdb` `_meta` row/inner
 view synchronously, then triggers one `SyncOrchestrator().rebuild_source()`
-so the new master view exists immediately. An append does **not** rebuild:
+so the new master view exists immediately. An append publishes its parquet
+part and then bumps the declaration's counters in Postgres; if that second
+step fails the part is withdrawn again (under the table lock) so the failed
+request leaves nothing behind, and a client-chosen `idempotency_key` makes a
+retry replay the earlier part — the part's filename carries a tag derived from
+the key, so the guarantee survives a crash between the two steps and lasts
+until compaction merges the part away. An append does **not** rebuild:
 it writes one new parquet part under `data/<view>/` and the inner view (a
 glob over `data/<view>/*.parquet` with `union_by_name=true`) picks it up at
 query time on the legacy DuckDB backend — the `_meta` row's `rows`/`size_bytes`

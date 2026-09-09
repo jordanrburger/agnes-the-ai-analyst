@@ -81,6 +81,12 @@ class _AppendRowsBody(BaseModel):
     # (with its row index), not as FastAPI's generic body-validation 422.
     rows: list[Any] = []
     viewer_assertion: str | None = None
+    # Optional client-chosen key (per table, ≤128 chars of `[A-Za-z0-9._:@-]`)
+    # that makes the append safe to retry: the same key replays the earlier
+    # part (`"replayed": true`) instead of writing the rows again. Validated
+    # by the service (`invalid_idempotency_key`, 422), not by pydantic, so the
+    # error is the typed one every other rows error uses.
+    idempotency_key: str | None = None
 
 
 def _token_payload(request: Request) -> dict:
@@ -269,6 +275,7 @@ async def append_data_app_table_rows(
             actor_id=actor_id,
             via=via,
             limits=limits,
+            idempotency_key=payload.idempotency_key,
         )
     except tables_service.TableNotDeclared as exc:
         raise HTTPException(status_code=404, detail="table_not_declared") from exc

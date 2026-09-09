@@ -318,6 +318,9 @@ EXEMPT: frozenset[str] = frozenset(
         "src/data_apps/tables_store.py::bootstrap_table",
         "src/data_apps/tables_store.py::compact_parts",
         "src/data_apps/tables_store.py::recount",
+        # Row COUNT of one part the app itself published earlier (idempotent
+        # replay of a keyed append) — a number, never row content.
+        "src/data_apps/tables_store.py::part_row_count",
         # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
         "src/data_apps/tables_store.py::_recreate_inner_view",

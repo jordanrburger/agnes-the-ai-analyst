@@ -77,7 +77,9 @@ __all__ = [
     "compact_parts",
     "dir_size_bytes",
     "drop_table",
+    "find_part_by_tag",
     "list_parts",
+    "part_row_count",
     "reconcile_compaction",
     "recount",
     "refresh_meta",
@@ -373,8 +375,10 @@ def _ts_component(*, with_micros: bool) -> str:
     return now.strftime(fmt) + "Z"
 
 
-def _part_filename() -> str:
-    return f"{_ts_component(with_micros=True)}-{uuid.uuid4().hex[:8]}.parquet"
+def _part_filename(tag: str | None = None) -> str:
+    """`<ts>-<suffix>.parquet`: the suffix is a random `uuid8`, or the caller's
+    idempotency tag (`tables.idempotency_part_tag`) for a keyed append."""
+    return f"{_ts_component(with_micros=True)}-{tag or uuid.uuid4().hex[:8]}.parquet"
 
 
 def _compact_filename() -> str:
@@ -428,13 +432,16 @@ def append_part(
     rows: list[tuple],
     *,
     submitted_by: str | None,
+    part_tag: str | None = None,
 ) -> tuple[str, int, int]:
     """Write one new parquet part for `rows`. Caller holds the lock.
 
     Builds an in-memory DuckDB table typed exactly like the declared
     columns + `SYSTEM_COLUMNS`, binds every row as `INSERT ... VALUES (?,
     ...)` parameters (never string-interpolated), and publishes the result
-    atomically. Returns `(filename, n_rows, size_bytes)`.
+    atomically. Returns `(filename, n_rows, size_bytes)`. `part_tag` (a keyed
+    append's `tables.idempotency_part_tag`) replaces the random filename
+    suffix so `find_part_by_tag` can recognise the part on a retry.
     """
     _reconcile_compaction(source_dir, view)
     table_dir = _table_dir(source_dir, view)
@@ -454,7 +461,7 @@ def append_part(
             row_index, column = _locate_row_cast_failure(columns, rows, submitted_at, submitted_by)
             raise RowCastError(row_index, column, "row failed to cast to the declared column type") from exc
 
-        filename = _part_filename()
+        filename = _part_filename(part_tag)
         dest = table_dir / filename
         with atomic_publish(dest) as tmp:
             conn.execute(f"COPY s TO '{_escape(str(tmp))}' (FORMAT PARQUET, COMPRESSION ZSTD)")
@@ -462,6 +469,27 @@ def append_part(
         conn.close()
 
     return filename, len(rows), dest.stat().st_size
+
+
+def find_part_by_tag(source_dir: Path, view: str, tag: str) -> Path | None:
+    """The live part a keyed append published earlier (`<ts>-<tag>.parquet`),
+    or None. Caller holds the table lock. The tag is `k` + 16 hex chars, so
+    the glob can never match a random-suffix part or a `compact-*` output.
+    Once compaction has merged the part its filename — and with it the
+    replay window — is gone; see `tables_service.append_rows`."""
+    table_dir = _table_dir(source_dir, view)
+    if not table_dir.is_dir():
+        return None
+    matches = sorted(table_dir.glob(f"*-{tag}.parquet"))
+    return matches[0] if matches else None
+
+
+def part_row_count(path: Path) -> int:
+    conn = _open_duckdb(":memory:")
+    try:
+        return int(conn.execute(f"SELECT count(*) FROM read_parquet('{_escape(str(path))}')").fetchone()[0])
+    finally:
+        conn.close()
 
 
 def list_parts(source_dir: Path, view: str) -> list[Path]:
@@ -485,9 +513,10 @@ def dir_size_bytes(source_dir: Path, view: str) -> int:
 def _part_timestamp(path: Path) -> datetime | None:
     """Best-effort parse of a part's embedded timestamp, for compaction age.
 
-    Handles both shapes: `<ts>-<uuid8>.parquet` (append, always
-    microsecond-precision) and `compact-<ts>-<uuid8>.parquet` (compaction
-    output, second-precision). Returns `None` for anything else (e.g. a
+    Handles both shapes: `<ts>-<suffix>.parquet` (append, always
+    microsecond-precision; the suffix is a `uuid8` or a keyed append's
+    `k<hex16>` tag) and `compact-<ts>-<uuid8>.parquet` (compaction output,
+    second-precision). Returns `None` for anything else (e.g. a
     foreign file dropped into the directory) rather than raising — an
     unparseable name is simply never a compaction candidate.
     """

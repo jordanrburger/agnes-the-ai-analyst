@@ -122,6 +122,8 @@ _ERROR_MESSAGES = {
     "unsupported_type": "Unsupported column type.",
     "invalid_decimal": "Invalid DECIMAL(precision,scale) — precision 1-38, scale 0-precision.",
     "primary_key_not_in_columns": "A primary_key column must also be declared in columns.",
+    "duplicate_primary_key": "A column is listed twice in primary_key.",
+    "invalid_idempotency_key": "--idempotency-key must be 1-128 characters of letters, digits, . _ : @ -",
     "table_id_too_long": "The derived table id is too long for this app slug/table name combination.",
     "schema_incompatible": (
         "The new schema isn't compatible with the existing one — evolution is additive-only"
@@ -1083,6 +1085,11 @@ def tables_append(
     table: str = typer.Argument(..., help="Table name"),
     rows_file: Optional[str] = typer.Option(None, "--rows-file", help="JSON file containing a list of row objects"),
     row: list[str] = typer.Option([], "--row", help='One row as a JSON object, repeatable (e.g. --row \'{"q1": "a"}\')'),
+    idempotency_key: Optional[str] = typer.Option(
+        None,
+        "--idempotency-key",
+        help="Client-chosen key (per table) that makes the append safe to retry: the same key replays the earlier write instead of appending again",
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Append rows to a declared app-owned table.
@@ -1132,7 +1139,10 @@ def tables_append(
         typer.echo("Provide --rows-file, one or more --row, or pipe NDJSON on stdin.", err=True)
         raise typer.Exit(1)
 
-    resp = api_post(f"/api/data-apps/{slug}/tables/{table}/rows", json={"rows": rows})
+    payload: dict = {"rows": rows}
+    if idempotency_key is not None:
+        payload["idempotency_key"] = idempotency_key
+    resp = api_post(f"/api/data-apps/{slug}/tables/{table}/rows", json=payload)
     if resp.status_code != 200:
         _handle_table_errors(resp, slug)
 

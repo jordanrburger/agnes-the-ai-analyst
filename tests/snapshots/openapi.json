@@ -14452,6 +14452,17 @@
       },
       "_AppendRowsBody": {
         "properties": {
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
           "rows": {
             "default": [],
             "items": {},

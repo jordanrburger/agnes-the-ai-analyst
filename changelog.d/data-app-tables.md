@@ -1,7 +1,8 @@
 ### Added
 - Hosted data apps can now declare **app-owned tables** and append rows to them
   through a new write API (`PUT /api/data-apps/{slug}/tables/{table}`,
-  `POST /api/data-apps/{slug}/tables/{table}/rows`, `agnes app tables …`, MCP
+  `POST /api/data-apps/{slug}/tables/{table}/rows` with an optional
+  `idempotency_key` for safe retries, `agnes app tables …`, MCP
   `data_app_table*`). Rows land as parquet parts under the existing
   `extract.duckdb` contract as a normal `server_only` catalog table
   (`app_<slug>_<table>`), readable by the app owner and Admins via `agnes query`,

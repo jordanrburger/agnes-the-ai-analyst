@@ -166,6 +166,30 @@ app.post("/api/submit", express.json(), async (req, res) => {
   `422 invalid_viewer_assertion` — it never silently drops to an anonymous
   row.
 
+## Retries: send an idempotency key
+
+A submit handler that retries (a flaky network, a double-clicked button, a
+502 from the helper) would otherwise append the same answers twice under
+fresh `_submission_id`s — the server never sees them as the same submission.
+Pass `idempotencyKey` (1-128 chars of `[A-Za-z0-9._:@-]`, unique per table)
+and a repeated call with the same key **replays** the earlier write instead:
+`{ rows_written, part, replayed: true }`, nothing appended. Mint the key when
+the form renders (a UUID in a hidden field) or from the submission's own id —
+never from the row values.
+
+```typescript
+const result = await appendRowsFromRequest("answers", [row], req, {
+  idempotencyKey: req.body.submission_id,
+});
+```
+
+The guarantee is held by the parquet part itself (its filename carries a tag
+derived from the key), so it survives a crash between publishing the part and
+updating the counters. It lasts until compaction merges the part away — at
+least `tables_compact_after_hours` — so a retry hours later is a new write.
+A failed append (an error status) leaves nothing behind: the part is
+withdrawn when the counter update fails, so retrying is always safe.
+
 ## Reading current state (append-only, so "current" needs a query)
 
 Because rows are append-only, "the current answer for respondent X" is the
@@ -211,6 +235,8 @@ Every non-2xx response from the tables routes carries a structured
 | Code | When |
 |---|---|
 | `unknown_column` | an appended row has a key not in the declared schema |
+| `invalid_idempotency_key` | `idempotencyKey` is not 1-128 chars of `[A-Za-z0-9._:@-]` |
+| `duplicate_primary_key` | `primary_key` lists the same column twice |
 | `row_cast_failed` | a value couldn't be cast to its column's declared type |
 | `too_many_rows` | more rows in one `appendRows()` call than `tables_max_rows_per_request` |
 | `request_too_large` | one append exceeds `tables_max_request_bytes` — checked on the body as received (`Content-Length`) AND on the normalized rows |
@@ -231,5 +257,5 @@ agent can use directly against the same tables:
 | — (list) | `agnes app tables list <slug>` | `data_app_tables_list(slug)` |
 | — (show one) | `agnes app tables show <slug> <table>` | — |
 | `declareTable(...)` | `agnes app tables declare <slug> <table> --column name:TYPE ...` | `data_app_table_declare(slug, table, columns, ...)` |
-| `appendRows(...)` | `agnes app tables append <slug> <table> --row '{...}'` | `data_app_table_append(slug, table, rows)` |
+| `appendRows(...)` | `agnes app tables append <slug> <table> --row '{...}' [--idempotency-key K]` | `data_app_table_append(slug, table, rows, idempotency_key=None)` |
 | — (delete, owner/Admin only) | `agnes app tables delete <slug> <table>` | `data_app_table_delete(slug, table)` |

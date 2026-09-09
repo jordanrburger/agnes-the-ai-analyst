@@ -17,6 +17,7 @@ instead.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
@@ -27,9 +28,11 @@ __all__ = [
     "SchemaConflict",
     "SchemaError",
     "diff_schema",
+    "idempotency_part_tag",
     "parse_tables_file",
     "payload_size_bytes",
     "source_name_for",
+    "validate_idempotency_key",
     "validate_rows",
     "validate_schema",
     "validate_table_name",
@@ -62,6 +65,12 @@ _SCALAR_TYPES = frozenset(
 )
 
 _DECIMAL_SHAPE_RE = re.compile(r"^DECIMAL\((.+)\)$")
+
+# Client-chosen idempotency key for an append (`POST .../rows` body field
+# `idempotency_key`): opaque, bounded, filename-safe characters only — it is
+# never used verbatim on disk (see `idempotency_part_tag`), the charset just
+# keeps the key printable in audit/error output.
+IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}$")
 
 
 class SchemaError(Exception):
@@ -184,9 +193,16 @@ def validate_schema(
     pk: list[str] | None = None
     if primary_key:
         names = {c["name"] for c in canonical}
+        seen_keys: set[str] = set()
         for key in primary_key:
             if key not in names:
                 raise SchemaError("primary_key_not_in_columns", {"key": key})
+            if key in seen_keys:
+                # Informational metadata or not, `["email", "email"]` would be
+                # stored verbatim and mislead every "current state" query
+                # generated from it.
+                raise SchemaError("duplicate_primary_key", {"key": key})
+            seen_keys.add(key)
         pk = list(primary_key)
 
     return canonical, pk
@@ -261,6 +277,25 @@ def parse_tables_file(raw: str, *, max_bytes: int = 262144) -> dict[str, dict]:
         if not isinstance(name, str) or not isinstance(decl, dict):
             raise SchemaError("tables_file_invalid_shape", {"table": name})
     return tables
+
+
+def validate_idempotency_key(key: object) -> str | None:
+    """Validate an optional client idempotency key for an append. `None` (absent)
+    passes through; anything else must be a string matching
+    `IDEMPOTENCY_KEY_RE` or the typed `invalid_idempotency_key` is raised."""
+    if key is None:
+        return None
+    if not isinstance(key, str) or not IDEMPOTENCY_KEY_RE.match(key):
+        raise SchemaError("invalid_idempotency_key", {"max_length": 128})
+    return key
+
+
+def idempotency_part_tag(key: str) -> str:
+    """The filename tag a keyed append's parquet part carries in place of the
+    random `uuid8` suffix: `k` + 16 hex chars of SHA-256(key). Deterministic
+    per (table, key), never the raw key, and shaped so it can never collide
+    with a random suffix (8 hex) or be mistaken for one."""
+    return "k" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
 def payload_size_bytes(rows: list) -> int:
