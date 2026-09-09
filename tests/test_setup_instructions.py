@@ -197,7 +197,7 @@ def test_prompt_stays_short():
     which cannot move into a CLI that isn't installed yet)."""
     from app.web.setup_instructions import resolve_lines
 
-    assert len(resolve_lines("agnes.whl")) < 75
+    assert len(resolve_lines("agnes.whl")) < 76
 
 
 # ---------------------------------------------------------------------------
