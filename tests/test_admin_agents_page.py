@@ -158,3 +158,33 @@ def test_an_unknown_or_deleted_agent_is_a_404(world):
     c, h = world["client"], _auth(world["admin_token"])
     assert c.delete(f"/api/admin/agents/{uuid.uuid4()}", headers=h).status_code == 404
     assert c.post(f"/api/admin/agents/{uuid.uuid4()}/revoke-tokens", headers=h).status_code == 404
+
+
+# ─── edges ───────────────────────────────────────────────────────────────────
+
+
+def test_an_instance_with_no_agents_says_so_instead_of_an_empty_table(seeded_app_fresh):
+    """Default agents are seeded lazily on a person's first web chat, so a young
+    instance legitimately has none — the page must explain that rather than
+    render a header over nothing."""
+    resp = seeded_app_fresh["client"].get("/admin/agents", headers=_auth(seeded_app_fresh["admin_token"], html=True))
+    assert resp.status_code == 200, resp.text
+    assert "No agents yet" in resp.text
+    assert "first web chat seeds their default agent" in resp.text
+    assert 'id="adm-ag-rows"' not in resp.text
+
+
+def test_an_agent_whose_owner_account_is_gone_is_shown_apart_from_a_leaver(world):
+    """A hard-deleted account leaves its agents behind with an owner id that
+    resolves to nobody. That is a different state from a deactivated owner
+    (nothing can authenticate as a missing account), so it gets its own pill
+    and its own facet value — and still counts in the leaver strip."""
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="orphan", owner_user_id="ghost-user", name="Orphaned helper", slug="orphaned-helper")
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    row = body.split('data-agent-id="orphan"', 1)[1].split("</tr>", 1)[0]
+    assert 'data-owner="Account gone"' in row
+    assert ">Account gone<" in row
+    assert "ghost-user" in row  # the raw id is the only thing left to show
+    assert "2 agents belong to people who have left" in body
