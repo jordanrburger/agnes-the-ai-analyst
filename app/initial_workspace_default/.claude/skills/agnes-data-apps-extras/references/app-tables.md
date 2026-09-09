@@ -115,18 +115,25 @@ await declareTable(
 );
 ```
 
-A form POST handler appending one submission — pass through the inbound
-`X-Agnes-Viewer` header as `viewerAssertion` so the row is attributed
-(attribution the app owner could forge, not authorization — see SKILL.md
-§ 9 and the Identity section below):
+A form POST handler appending one submission — use `appendRowsFromRequest`
+and hand it the inbound request. It derives the identity for you and works in
+BOTH data-identity modes: in `owner` mode it forwards the `X-Agnes-Viewer`
+assertion (attribution the app owner could forge, not authorization); in
+`viewer` mode (`AGNES_DATA_IDENTITY=viewer`) it also forwards the viewer
+token, so the write is authenticated AS the viewer and `_submitted_by` is a
+verified identity. Never call plain `appendRows(...)` without the viewer
+token in viewer mode — `authHeaders` refuses to fall back to the owner token
+by design (see SKILL.md § 9 and the Identity section below):
 
 ```typescript
+import { appendRowsFromRequest } from "./agnesQuery.js";
+
 app.post("/api/submit", express.json(), async (req, res) => {
   try {
-    const result = await appendRows(
+    const result = await appendRowsFromRequest(
       "answers",
       [{ q1: req.body.q1, score: Number(req.body.score) }],
-      req.header("X-Agnes-Viewer"),
+      req,
     );
     res.json({ ok: true, rows_written: result.rows_written });
   } catch (err) {

@@ -8,6 +8,9 @@
  * literally the same API the `agnes` CLI and MCP tools call.
  */
 
+import type { Request } from "express";
+import { viewerTokenFrom } from "./agnesViewer.js";
+
 const AGNES_URL = process.env.AGNES_URL ?? "http://app:8000";
 const AGNES_TOKEN = process.env.AGNES_TOKEN ?? "";
 // Injected by the Agnes control plane at deploy time — the app's own slug,
@@ -161,10 +164,16 @@ export async function declareTable(
   const body: Record<string, unknown> = { columns };
   if (opts.primaryKey !== undefined) body.primary_key = opts.primaryKey;
   if (opts.description !== undefined) body.description = opts.description;
-  const res = await agnesFetch(`/api/data-apps/${AGNES_APP_SLUG}/tables/${encodeURIComponent(table)}`, {
-    method: "PUT",
-    body: JSON.stringify(body),
-  });
+  // Declaring a table is schema management by the APP, never a per-viewer
+  // action, so it always runs under the app's own `AGNES_TOKEN` — also in
+  // viewer data-identity mode (`asOwner`), where a viewer token would be
+  // both unavailable at startup and the wrong identity for the operation.
+  const res = await agnesFetch(
+    `/api/data-apps/${AGNES_APP_SLUG}/tables/${encodeURIComponent(table)}`,
+    { method: "PUT", body: JSON.stringify(body) },
+    undefined,
+    true,
+  );
   return (await res.json()) as DeclareTableResult;
 }
 
@@ -175,28 +184,69 @@ export interface AppendRowsResult {
 }
 
 /**
+ * Who a written row is attributed to — see `appendRowsFromRequest`, which
+ * fills this in from the inbound request for you.
+ *
+ * - `viewerAssertion`: the raw `X-Agnes-Viewer` header value (see
+ *   `getViewer()` in `agnesViewer.ts`), passed through unchanged. Agnes
+ *   verifies it and stamps `_submitted_by`. It is ATTRIBUTION the app owner
+ *   could forge for their own app, not authorization.
+ * - `viewerToken`: the short-lived `X-Agnes-Viewer-Token` (see
+ *   `viewerTokenFrom(req)` in `agnesViewer.ts`), present only when the app
+ *   runs with `AGNES_DATA_IDENTITY=viewer`. When given, the write itself is
+ *   authenticated AS the viewer, so `_submitted_by` is a verified identity.
+ *   In viewer mode a write without it is refused by `authHeaders` (the app
+ *   must never silently fall back to the owner token).
+ */
+export interface AppendRowsIdentity {
+  viewerAssertion?: string;
+  viewerToken?: string;
+}
+
+/**
  * Append a batch of rows to a declared app-owned table —
  * `POST /api/data-apps/{slug}/tables/{table}/rows`. Rows are append-only;
  * Agnes stamps `_submission_id`, `_submitted_at`, and (when identity is
  * available) `_submitted_by` on every row — never send those columns
  * yourself.
  *
- * `viewerAssertion` is the raw `X-Agnes-Viewer` header value this app
- * receives on the inbound request (see `getViewer()` in `agnesViewer.ts`) —
- * pass it through unchanged to attribute the row to that viewer. It is
- * ATTRIBUTION the app owner could forge for their own app, not
- * authorization; omit it and `_submitted_by` is left NULL.
+ * `identity` is either an `AppendRowsIdentity` or, for backwards
+ * compatibility, the bare `viewerAssertion` string. Prefer
+ * `appendRowsFromRequest(table, rows, req)`, which derives both fields from
+ * the inbound request and therefore works in both data-identity modes.
+ * Omit identity entirely and `_submitted_by` is left NULL (owner mode only).
  */
 export async function appendRows(
   table: string,
   rows: Record<string, unknown>[],
-  viewerAssertion?: string,
+  identity: AppendRowsIdentity | string = {},
 ): Promise<AppendRowsResult> {
+  const ident: AppendRowsIdentity = typeof identity === "string" ? { viewerAssertion: identity } : identity;
   const body: Record<string, unknown> = { rows };
-  if (viewerAssertion !== undefined) body.viewer_assertion = viewerAssertion;
-  const res = await agnesFetch(`/api/data-apps/${AGNES_APP_SLUG}/tables/${encodeURIComponent(table)}/rows`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  if (ident.viewerAssertion !== undefined) body.viewer_assertion = ident.viewerAssertion;
+  const res = await agnesFetch(
+    `/api/data-apps/${AGNES_APP_SLUG}/tables/${encodeURIComponent(table)}/rows`,
+    { method: "POST", body: JSON.stringify(body) },
+    ident.viewerToken,
+  );
   return (await res.json()) as AppendRowsResult;
+}
+
+/**
+ * `appendRows` with the identity derived from the inbound Express request —
+ * the form the app should normally use in a submit handler. Works in BOTH
+ * data-identity modes: in `owner` mode only the `X-Agnes-Viewer` assertion
+ * exists and the row is attributed through it; in `viewer` mode the
+ * request also carries the viewer token, so the write is authenticated as
+ * the viewer (verified identity). Never copies either header anywhere else.
+ */
+export async function appendRowsFromRequest(
+  table: string,
+  rows: Record<string, unknown>[],
+  req: Request,
+): Promise<AppendRowsResult> {
+  return appendRows(table, rows, {
+    viewerAssertion: req.header("X-Agnes-Viewer") ?? undefined,
+    viewerToken: viewerTokenFrom(req),
+  });
 }

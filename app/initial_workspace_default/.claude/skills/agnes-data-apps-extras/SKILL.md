@@ -241,8 +241,12 @@ response text on failure, never the request headers it sent.
 If a chat user wants the app to **collect** data — a survey, a feedback
 form, an intake sheet — and have the answers land somewhere Agnes governs
 and can analyze (chat, `agnes query`, MCP), use **app-owned tables**:
-`declareTable()`/`appendRows()` in the scaffold's `server/agnesQuery.ts`,
-backed by `PUT`/`POST .../tables/{table}` REST routes. This is the **only**
+`declareTable()`/`appendRows()`/`appendRowsFromRequest()` in the scaffold's
+`server/agnesQuery.ts`, backed by `PUT`/`POST .../tables/{table}` REST
+routes. In a submit handler always use `appendRowsFromRequest(table, rows,
+req)` — it forwards the viewer assertion AND, in viewer data-identity mode,
+the viewer token, so the write is authenticated as the viewer; a plain
+`appendRows()` without the token is refused in viewer mode by design. This is the **only**
 sanctioned write path a hosted app has back into Agnes, and it **supersedes**
 the vendored `dataapp-development` skill's `references/storage-access.md`
 section on writing back to Keboola Storage — that section describes the

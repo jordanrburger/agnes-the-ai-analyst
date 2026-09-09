@@ -56,6 +56,17 @@ def test_agnesquery_exports_table_write_back_helpers():
     assert "/tables/${" in src
     assert "/rows" in src
     assert "viewer_assertion" in src
+    # Viewer data-identity mode (#2383): a write must carry the viewer token
+    # or `authHeaders` refuses it, so the helpers accept `viewerToken` and the
+    # request-derived convenience wraps both headers for the submit handler.
+    assert "export async function appendRowsFromRequest(" in src
+    assert "viewerTokenFrom(req)" in src
+    assert 'import { viewerTokenFrom } from "./agnesViewer.js"' in src
+    # Declaring a table is app-level schema management → always the owner
+    # token, also in viewer mode (the 4th `agnesFetch` arg is `asOwner`).
+    assert (
+        "undefined,\n    true,\n  );" in src.split("export async function declareTable(", 1)[1].split("export ", 1)[0]
+    )
     # Both new exports route through `agnesFetch`, never a bare `fetch(`.
     declare_body = src.split("export async function declareTable(", 1)[1].split("\n\n", 1)[0]
     append_body = src.split("export async function appendRows(", 1)[1].split("\n\n", 1)[0]
