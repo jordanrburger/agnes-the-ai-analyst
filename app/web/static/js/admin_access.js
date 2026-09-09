@@ -1535,19 +1535,31 @@
       .filter((g) => (!facetOn("kind") || facetHas("kind", "data_package"))
         && (!fq || String(g.resource_id).toLowerCase().includes(fq)));
     const danglingType = { type_key: "data_package", type_display: "Data packages" };
-    const danglingRows = danglingGrants.map((g) => `
+    /* `dangling_status` (sent per grant by `/api/admin/access-overview`,
+       app/api/access.py) tells a SOFT-deleted package -- the undo re-arms
+       this grant -- apart from an id that was never a real package at all,
+       where no restore will ever touch it. `|| "deleted"` covers a payload
+       from before the field existed, which kept the previous universal
+       reading rather than rendering "undefined". */
+    const danglingRows = danglingGrants.map((g) => {
+      const status = g.dangling_status || "deleted";
+      const detail = status === "missing"
+        ? "Nothing on this instance answers to this id, and never did — no restore will bring it back."
+        : "Nothing on this instance answers to this id — the package was deleted. The grant is kept " +
+          "so the delete can be undone, and restoring the package brings this back with it.";
+      const chipLabel = status === "missing" ? "Never existed" : "Points at nothing";
+      return `
       <div class="ax-r" data-type="data_package" data-rid="${esc(g.resource_id)}">
         ${kindTag(danglingType)}
         <span class="ax-r__nm"><code>${esc(g.resource_id)}</code>
-          <span class="ax-r__d">Nothing on this instance answers to this id — the package was
-            deleted. The grant is kept so the delete can be undone, and restoring the package
-            brings this back with it.</span>
+          <span class="ax-r__d">${detail}</span>
         </span>
-        <span class="ax-r__ctl"><span class="ax-chip warn">Points at nothing</span></span>
+        <span class="ax-r__ctl"><span class="ax-chip warn">${chipLabel}</span></span>
         <span class="ax-r__rd ax-r__manage">${manageCell({
           typeKey: "data_package", resourceId: g.resource_id, managedBy: g.managed_by,
         })}</span>
-      </div>`).join("");
+      </div>`;
+    }).join("");
 
     const sections = changeHere
       + (setElsewhere
@@ -1557,7 +1569,8 @@
       + setElsewhere
       + (danglingRows
         ? sectionLabel("Points at nothing",
-            "The package these were granted on is deleted. Revoke, or leave them for the undo.")
+            "The package these were granted on is deleted or never existed. Revoke, or leave the " +
+            "deleted ones for the undo.")
         : "")
       + danglingRows;
 

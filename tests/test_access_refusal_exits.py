@@ -1126,6 +1126,104 @@ class TestADanglingGrantIsVisibleInstanceWide:
         assert spec is not None, "the resolver exists but no row on /admin renders it"
         assert spec.resolve is not None
 
+    def test_a_grant_that_never_pointed_at_a_real_package_reads_differently(self, seeded_app):
+        """A soft-deleted package and an id that was never a real package
+        both fail the live-projection lookup, but only the first has a
+        restore that re-arms the grant — the blurb has to say which."""
+        from app.web.admin_signals import _resolve_dangling_grants
+
+        c = seeded_app["client"]
+        admin = _auth(seeded_app["admin_token"])
+        g = c.post("/api/admin/groups", json={"name": "tcrd268-never-existed"}, headers=admin)
+        gr = c.post(
+            "/api/admin/grants",
+            json={"group_id": g.json()["id"], "resource_type": "data_package", "resource_id": "pkg_never_existed"},
+            headers=admin,
+        )
+        assert gr.status_code == 201, gr.text
+
+        signal = _resolve_dangling_grants()
+        assert signal is not None
+        assert signal.count == 1
+        assert "no longer exists" in signal.blurb
+        assert "deleted data package" not in signal.blurb
+
+    def test_a_mixed_batch_names_both_reasons(self, seeded_app):
+        from app.web.admin_signals import _resolve_dangling_grants
+
+        c = seeded_app["client"]
+        admin = _auth(seeded_app["admin_token"])
+        g = c.post("/api/admin/groups", json={"name": "tcrd268-mixed"}, headers=admin)
+        gid = g.json()["id"]
+        pkg = c.post(
+            "/api/admin/data-packages",
+            json={"name": "Doomed mixed package", "slug": "tcrd268-doomed-mixed"},
+            headers=admin,
+        )
+        pkg_id = pkg.json()["id"]
+        c.post(
+            "/api/admin/grants",
+            json={"group_id": gid, "resource_type": "data_package", "resource_id": pkg_id},
+            headers=admin,
+        ).raise_for_status()
+        c.delete(f"/api/admin/data-packages/{pkg_id}", headers=admin)
+        c.post(
+            "/api/admin/grants",
+            json={"group_id": gid, "resource_type": "data_package", "resource_id": "pkg_never_existed_2"},
+            headers=admin,
+        ).raise_for_status()
+
+        signal = _resolve_dangling_grants()
+        assert signal is not None
+        assert signal.count == 2
+        assert "deleted data package" in signal.blurb
+        assert "no longer exists" in signal.blurb
+
+    def test_the_overview_payload_carries_the_dangling_status(self, seeded_app):
+        """`/api/admin/access-overview` is what the group lens actually
+        reads (`admin_access.js`'s `overview.grants`) — the split has to
+        reach the payload, not just the signal blurb."""
+        c = seeded_app["client"]
+        admin = _auth(seeded_app["admin_token"])
+        g = c.post("/api/admin/groups", json={"name": "tcrd268-overview"}, headers=admin)
+        gid = g.json()["id"]
+        pkg = c.post(
+            "/api/admin/data-packages",
+            json={"name": "Overview doomed package", "slug": "tcrd268-overview-doomed"},
+            headers=admin,
+        )
+        pkg_id = pkg.json()["id"]
+        c.post(
+            "/api/admin/grants",
+            json={"group_id": gid, "resource_type": "data_package", "resource_id": pkg_id},
+            headers=admin,
+        ).raise_for_status()
+        c.delete(f"/api/admin/data-packages/{pkg_id}", headers=admin)
+        c.post(
+            "/api/admin/grants",
+            json={"group_id": gid, "resource_type": "data_package", "resource_id": "pkg_never_existed_overview"},
+            headers=admin,
+        ).raise_for_status()
+
+        overview = c.get("/api/admin/access-overview", headers=admin).json()
+        by_rid = {r["resource_id"]: r for r in overview["grants"] if r["group_id"] == gid}
+        assert by_rid[pkg_id]["dangling_status"] == "deleted"
+        assert by_rid["pkg_never_existed_overview"]["dangling_status"] == "missing"
+        # An ordinary, live grant carries no dangling status at all.
+        live_pkg = c.post(
+            "/api/admin/data-packages",
+            json={"name": "Overview live package", "slug": "tcrd268-overview-live"},
+            headers=admin,
+        ).json()["id"]
+        c.post(
+            "/api/admin/grants",
+            json={"group_id": gid, "resource_type": "data_package", "resource_id": live_pkg},
+            headers=admin,
+        ).raise_for_status()
+        overview2 = c.get("/api/admin/access-overview", headers=admin).json()
+        by_rid2 = {r["resource_id"]: r for r in overview2["grants"] if r["group_id"] == gid}
+        assert by_rid2[live_pkg]["dangling_status"] is None
+
     def _render_group_lens(self, grants: list, items: list) -> str:
         """`renderResources` for real — the production row loop, which walks
         the live projection and therefore cannot reach a dangling grant on
@@ -1221,3 +1319,30 @@ class TestADanglingGrantIsVisibleInstanceWide:
         )
         assert "pkg_gone" in html
         assert 'class="ax-colhd"' in html, "a group holding only an orphan got no column header"
+
+    def test_a_grant_that_never_existed_reads_differently_from_a_deleted_one(self):
+        """`dangling_status` (sent by `/api/admin/access-overview`) is the
+        server's own answer to which of the two this is — the row has to
+        use it rather than guessing "deleted" for every one."""
+        html = self._render_group_lens(
+            grants=[
+                {
+                    "id": "gr1",
+                    "group_id": "g1",
+                    "resource_type": "data_package",
+                    "resource_id": "pkg_never_existed",
+                    "dangling_status": "missing",
+                },
+                {
+                    "id": "gr2",
+                    "group_id": "g1",
+                    "resource_type": "data_package",
+                    "resource_id": "pkg_deleted",
+                    "dangling_status": "deleted",
+                },
+            ],
+            items=[],
+        )
+        assert "Never existed" in html
+        assert "never did" in html
+        assert "Points at nothing" in html, "the deleted row must keep its own wording"

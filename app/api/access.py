@@ -428,12 +428,42 @@ async def access_overview(
         except Exception:  # a users-table read failure must not take the page down
             logger.exception("sharer names unresolved; rows fall back to the raw assigned_by")
 
+    # ── A dangling data-package grant: deleted vs never existed ──────────
+    # `_resolve_dangling_grants` (app/web/admin_signals.py) and the group
+    # lens's own `danglingGrantsFor` (admin_access.js) both infer "points at
+    # nothing" from a grant whose `resource_id` is absent from the live
+    # projection -- which cannot tell a SOFT-DELETED package (the undo
+    # re-arms the grant) apart from an id that was never a real package at
+    # all (no restore will ever touch it). `get(id, include_deleted=True)`
+    # answers that on both backends; resolved once per distinct dangling id
+    # here rather than per grant row.
+    from src.repositories import data_packages_repo as _dp_repo_factory
+
+    _dp_repo = _dp_repo_factory()
+    _live_pkg_ids = {p["id"] for p in _dp_repo.list(limit=100_000)}
+    _dangling_pkg_ids = {
+        r["resource_id"]
+        for r in _grant_rows
+        if r["resource_type"] == "data_package" and r["resource_id"] not in _live_pkg_ids
+    }
+    _dp_dangling_status = {
+        pid: ("deleted" if _dp_repo.get(pid, include_deleted=True) is not None else "missing")
+        for pid in _dangling_pkg_ids
+    }
+
     grants = [
         {
             "id": r["id"],
             "group_id": r["group_id"],
             "resource_type": r["resource_type"],
             "resource_id": r["resource_id"],
+            # Only set for a `data_package` grant whose target is absent
+            # from the live projection -- `None` on every ordinary grant.
+            # "deleted" (soft-deleted; the undo re-arms it) vs "missing"
+            # (never a real package id; no restore will ever touch it).
+            "dangling_status": (
+                _dp_dangling_status.get(r["resource_id"]) if r["resource_type"] == "data_package" else None
+            ),
             # The tier belongs in the snapshot: the editor on /admin/access
             # renders an Available/Required pair per grant off this payload,
             # and without the field every grant read back as Available — a
