@@ -73,3 +73,7 @@ Before you start, confirm the login token file is in place:
    - the diagnose status it finished on
    - which connectors are available to set up later — nothing to do now,
      just ask when you want one (e.g. "set up Jira")
+
+   A good first question from here: "What data can I access through
+   BRAND? Give me a brief overview and suggest three useful
+   questions you can answer."
