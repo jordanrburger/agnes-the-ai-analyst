@@ -112,10 +112,13 @@ def purge_blocked_bundles(
     reclaimed this run, either because no version-history entry pointed at
     them or because the filesystem removal itself failed, so they stay
     un-stamped and eligible for the next sweep) so the admin endpoint can
-    emit a sensible audit row.
+    emit a sensible audit row. Every return path — including the early
+    ``ttl_days <= 0`` and "nothing to do" no-ops — carries the same keys, so
+    a caller reading e.g. ``result["items_spared"]`` never has to
+    special-case an empty sweep.
     """
     if ttl_days <= 0:
-        return {"purged": 0, "ids": [], "skipped": True}
+        return {"purged": 0, "ids": [], "items_spared": 0, "retained_ids": [], "skipped": True}
 
     if store_dir_resolver is None:
         from app.utils import get_store_dir as _get_store
@@ -144,7 +147,7 @@ def purge_blocked_bundles(
     )
 
     if not candidates:
-        return {"purged": 0, "ids": [], "retained_ids": []}
+        return {"purged": 0, "ids": [], "items_spared": 0, "retained_ids": []}
 
     store_root: Path = store_dir_resolver()
 

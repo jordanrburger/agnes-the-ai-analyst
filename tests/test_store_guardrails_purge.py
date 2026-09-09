@@ -244,8 +244,27 @@ class TestPurgeBlockedBundles:
             ttl_days=0,
             store_dir_resolver=lambda: tmp_path / "store",
         )
-        assert result == {"purged": 0, "ids": [], "skipped": True}
+        assert result == {
+            "purged": 0,
+            "ids": [],
+            "items_spared": 0,
+            "retained_ids": [],
+            "skipped": True,
+        }
         assert (tmp_path / "store" / eid / "plugin").exists()
+
+    def test_no_candidates_still_carries_the_full_result_shape(self, conn, tmp_path):
+        """The early "nothing to do" return must not omit keys the normal
+        return path always has — a caller reading ``result["items_spared"]``
+        should not have to special-case an empty sweep.
+        """
+        from src.store_guardrails.purge import purge_blocked_bundles
+
+        result = purge_blocked_bundles(
+            ttl_days=30,
+            store_dir_resolver=lambda: tmp_path / "store",
+        )
+        assert result == {"purged": 0, "ids": [], "items_spared": 0, "retained_ids": []}
 
 
 class TestPurgeSparesLiveItems:
