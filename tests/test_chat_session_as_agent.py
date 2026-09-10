@@ -772,6 +772,89 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         helper = helper[: helper.index("\n}")]
         assert "setThreadTitle(" in helper, "the header no longer follows the turns flag"
 
+    def test_a_starter_PREFILLS_the_composer_and_never_sends(self):
+        """Clicking a suggestion puts the question in the input. It does not
+        send it.
+
+        Sending made the slot a promise it could not keep: the reader had not
+        seen the text, could not edit it, and paid a sandbox spawn plus a model
+        turn for a question they had not written. Prefilled, the card is a
+        first draft — click "What was net revenue retention last quarter?",
+        change "quarter" to "month", send. That editability is the whole value
+        of a starter, and sending removed it.
+
+        The `/chat?q=…` deep link already worked this way (a GET must stay
+        side-effect free), so this is one shared helper, not a second
+        mechanism.
+        """
+        js = self._js()
+        assert "export function fillComposer(text)" in js, "no shared prefill helper"
+        block = js[js.index("export function fillComposer(text)") :]
+        block = block[: block.index("\n}\n")]
+        assert "el.value = text;" in block and "el.focus()" in block
+        assert "setSelectionRange(el.value.length, el.value.length)" in block, (
+            "a selection means the first keystroke wipes the question"
+        )
+        assert "submitUserMessage" not in block, "the prefill helper sends"
+
+        from pathlib import Path
+
+        dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
+        run = dash[dash.index("function _runAction(action)") :]
+        run = run[: run.index("\n}\n")]
+        code = "\n".join(ln for ln in run.splitlines() if not ln.lstrip().startswith("//"))
+        assert "_fillComposer(text)" in code, "a starter click no longer prefills"
+        # The old auto-send survives only where no prefill is wired.
+        assert code.index("_fillComposer") < code.index("_submitPrompt")
+
+    def test_the_prefilled_text_reads_as_something_a_person_would_type(self):
+        """Prefill changes what an opener may BE.
+
+        While the card auto-sent, nobody saw the text, so openers were written
+        at the model: 40-word instructions ending in hedges like "Check the
+        real state rather than guessing, and tell me plainly if you cannot read
+        some of it". In the composer that is unreadable — and telling the
+        reader in their own words that the assistant invents things unless
+        nagged is an expensive thing to put in their input box.
+        """
+        from pathlib import Path
+
+        dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
+        import re
+
+        openers = re.findall(r'opener:\s*"([^"]+)"', dash)
+        assert openers, "no openers found — the shape of this test is stale"
+        for o in openers:
+            assert len(o.split()) <= 30, f"an opener is still model-facing prose: {o[:60]}…"
+            assert "Ask me" not in o, (
+                f"an opener still opens an interview instead of asking: {o[:60]}…"
+            )
+
+    def test_the_generic_category_cards_are_gone(self):
+        """A category cannot be answered, only narrowed — which is why all four
+        of them opened with "Ask me which…", so a click bought an interview.
+        They were also identical on every deployment, naming data a given
+        instance may not have."""
+        from pathlib import Path
+
+        dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
+        # Comments stripped: the note explaining the removal names all four,
+        # and a naive search finds the explanation instead of a live card.
+        code = "\n".join(
+            ln for ln in dash.splitlines() if not ln.lstrip().startswith("//")
+        )
+        for retired in (
+            '"Summarize a document"',
+            '"Find an owner or expert"',
+            '"Explain a metric or term"',
+            '"Compare revenue trends"',
+        ):
+            assert retired not in code, f"a generic category card is back: {retired}"
+        assert "const TASKS = [];" in code, (
+            "the generic fallback must stay EMPTY — four questions this "
+            "deployment cannot answer are worse than an empty slot"
+        )
+
     def test_picking_an_agent_spends_no_session(self):
         """Browsing agents must be free.
 

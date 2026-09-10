@@ -13117,6 +13117,9 @@ async def chat_page(
     # from it — embedded rather than fetched so switching agents recomposes the
     # landing without a round-trip. See `_chat_agent_reach`.
     ctx["chat_agent_reach"] = _chat_agent_reach(user)
+    # The plain chat's own entry, under a reserved key — its reach is the
+    # caller's reach, so it takes the same shape as a named agent's.
+    ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(conn, user)
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
@@ -13167,6 +13170,110 @@ def _chat_instance_org() -> str:
     except Exception:
         logger.exception("chat empty state: instance org lookup failed")
         return ""
+
+
+#: Reserved key in the agent-reach map for the PLAIN CHAT. The default agent's
+#: reach is the caller's own reach, so it needs the same shape as a named
+#: agent's and the client can look both up the same way.
+CHAT_DEFAULT_REACH_KEY = "__default__"
+
+
+def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
+    """Starters for the plain chat: questions this caller's own data supports.
+
+    The four that stood here were CATEGORIES — "Summarize a document",
+    "Compare revenue trends" — and a category cannot be answered, only
+    narrowed, which is why every one of their openers began "Ask me which…".
+    Clicking a suggestion produced an interview: a click, a sandbox spawn and a
+    model turn to arrive at a form. They were also identical on every
+    deployment, so half of them named data a given instance does not have.
+
+    What replaces them is authored, not generated: the ``example_questions``
+    an admin wrote on each data package, filtered to the packages this caller
+    can actually reach. Two properties follow for free —
+
+      * every question is answerable AS TYPED, so nothing has to interview;
+      * a question can never reference data the reader cannot see, because the
+        package it came from is in their accessible set by construction. That
+        is the RBAC constraint met by the source of the content rather than by
+        remembering to check.
+
+    Ordered STACK-FIRST. The stack is the packages this person actually works
+    with (admin-granted plus their own subscriptions), so it is a better
+    ordering than recency without being a ranking model — nothing here learns
+    anything, and there is no cold start beyond an admin writing the questions.
+
+    Falls back to the METRIC catalog when no package in reach has authored
+    questions: a canonical definition is specific, answerable, and exists
+    without anyone writing prose for it. Returns nothing at all when neither
+    is available — an empty slot beats four questions this instance cannot
+    answer, which is the standard the zero-data sets already hold.
+    """
+    out: dict = {"items": [], "starters": []}
+    try:
+        from app.resource_types import ResourceType
+        from src.rbac import get_accessible_ids
+        from src.repositories import data_packages_repo
+
+        allowed = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
+        packages = data_packages_repo().list()
+    except Exception:
+        logger.exception("chat empty state: default starters lookup failed")
+        return out
+
+    # `None` is admin god-mode — every package, no filter.
+    reachable = [p for p in packages if allowed is None or p.get("id") in allowed]
+
+    # Stack first. Best-effort: an ordering aid, never a gate — if the resolver
+    # blips the questions are the same ones in a different order.
+    in_stack: set = set()
+    try:
+        from app.resource_types import ResourceType as _RT
+        from app.services.stack_resolver import StackResolver
+
+        in_stack = {e.id for e in StackResolver(conn).stack(user["id"], _RT.DATA_PACKAGE)}
+    except Exception:
+        logger.debug("chat empty state: stack ordering unavailable", exc_info=True)
+    reachable.sort(key=lambda p: (p.get("id") not in in_stack, (p.get("name") or "").lower()))
+
+    # ROUND-ROBIN, one question per package per pass. Draining each package in
+    # turn gave three of four slots to whichever package happened to be first
+    # and authored the most — so the row advertised one dataset instead of the
+    # reader's reach, which is the more useful thing for four slots to say.
+    pools = [list(p.get("example_questions") or []) for p in reachable]
+    names = [(p.get("name") or "") for p in reachable]
+    depth = 0
+    while len(out["starters"]) < 4 and any(len(pool) > depth for pool in pools):
+        for pool, name in zip(pools, names):
+            if len(out["starters"]) >= 4:
+                break
+            if len(pool) <= depth:
+                continue
+            q = (pool[depth] or "").strip()
+            if not q or q in out["starters"]:
+                continue
+            out["starters"].append(q)
+            # The package is the provenance: it says which governed set the
+            # question comes from, which is the reader's cue for whether to
+            # trust the answer before they have one.
+            out["items"].append({"kind": "data_package", "name": name})
+        depth += 1
+
+    if not out["starters"]:
+        try:
+            from src.repositories import metrics_repo
+
+            for m in (metrics_repo().list() or [])[:4]:
+                name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
+                if name:
+                    out["starters"].append(f"How is {name} defined here, and how is it calculated?")
+                    out["items"].append({"kind": "metric", "name": name})
+        except Exception:
+            logger.exception("chat empty state: metric fallback failed")
+
+    out["starters"] = out["starters"][:4]
+    out["items"] = out["items"][:4]
+    return out
 
 
 def _chat_agent_reach(user: dict) -> dict:

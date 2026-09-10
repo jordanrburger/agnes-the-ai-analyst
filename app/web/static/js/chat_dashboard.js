@@ -30,6 +30,7 @@ const $ = (id) => document.getElementById(id);
 
 // Handler handed over by chat.js in initChatDashboard.
 let _submitPrompt = null;
+let _fillComposer = null;
 // The server-rendered capability snapshot (chat.js passes it in). Null means
 // "unknown", never "empty" — see buildSuggestedActions().
 let _capabilities = null;
@@ -86,48 +87,29 @@ const ICONS = {
   x: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
 };
 
-// Each task's `opener` is the first user message sent when the card is
-// clicked. It states the goal and asks Agnes to guide the user — so the click
-// STARTS a conversation and Agnes replies with what it needs / what to do next
-// to reach the goal, rather than opening a form up front.
-const TASKS = [
-  {
-    id: "summarize",
-    title: "Summarize a document",
-    description: "Key points from any document in your company knowledge",
-    icon: ICONS.doc,
-    available: true,
-    opener:
-      "Help me summarize a document from our company knowledge. Ask me which document and how I'd like it summarized (executive, key decisions, action items, or detailed), then find it and summarize it — and tell me if you can't find it.",
-  },
-  {
-    id: "find-owner",
-    title: "Find an owner or expert",
-    description: "Who owns — or knows the most about — a topic, dataset, or area",
-    icon: ICONS.person,
-    available: true,
-    opener:
-      "Help me find who owns or knows the most about something. Ask me the topic, dataset, project, or area, then search our company knowledge and tell me who to talk to — separating confirmed owners from likely experts.",
-  },
-  {
-    id: "explain-metric",
-    title: "Explain a metric or term",
-    description: "Grounded in your company's canonical definitions",
-    icon: ICONS.chart,
-    available: true,
-    opener:
-      "Help me understand a metric or term we use. Ask me which one, then explain it using our canonical definition (from the catalog), how it's calculated, and who owns it — and say if we don't have a company definition.",
-  },
-  {
-    id: "compare-revenue",
-    title: "Compare revenue trends",
-    description: "Across products, regions, or time periods",
-    icon: ICONS.bars,
-    available: true,
-    opener:
-      "Help me compare revenue trends. Ask me the metric, whether to break it down by product, region, or time, and the time range — then run the numbers from our data and show the breakdown with sources.",
-  },
-];
+// The four GENERIC task cards that stood here are gone: "Summarize a
+// document", "Find an owner or expert", "Explain a metric or term", "Compare
+// revenue trends".
+//
+// They were CATEGORIES, and a category cannot be answered — only narrowed —
+// which is why all four of their openers began "Ask me which…". Clicking a
+// suggestion produced an interview: a click, a sandbox spawn and a model turn
+// to arrive at a form the reader could have skipped by typing. They were also
+// identical on every deployment, so on any given instance some of them named
+// data that does not exist there.
+//
+// What replaces them is authored per deployment and resolved server-side —
+// the `example_questions` an admin wrote on each data package, filtered to the
+// packages this caller can reach (`_chat_default_starters` in the router,
+// embedded as `__default__`). Every one is answerable as typed, and none can
+// name data the reader cannot see, because the package it came from is in
+// their accessible set by construction.
+//
+// `TASKS` is kept as an empty list rather than deleted: `buildSuggestedActions`
+// still falls through to it, and an instance where no admin has authored a
+// question shows NOTHING rather than four questions it cannot answer — the
+// same standard the zero-data sets below already hold.
+const TASKS = [];
 
 // ---- Zero-data starters ---------------------------------------------------
 //
@@ -216,10 +198,14 @@ const ADMIN_TASKS = [
     description: "Which groups reach which packages, and who is in them",
     icon: ICONS.person,
     available: true,
-    opener:
-      "Give me an access picture of this instance: which data packages exist, which groups are "
-      + "granted each one, and roughly how many people are in those groups. Check the real state "
-      + "rather than guessing, and tell me plainly if you cannot read some of it.",
+    // The card PREFILLS this, so it has to read as something a person would
+    // type. It was a 46-word instruction to the model ("Check the real state
+    // rather than guessing, and tell me plainly if you cannot read some of
+    // it") — fine when the card auto-sent and nobody saw it, unreadable
+    // sitting in the composer. The hedges went with it: telling the reader, in
+    // their own words, that the assistant invents things unless nagged is an
+    // expensive thing to put in their input box.
+    opener: "Which groups can reach which data packages, and how many people are in each?",
   },
   {
     id: "admin-unreachable",
@@ -303,34 +289,20 @@ function buildSuggestedActions(_sessions) {
     // the caller can act on — an admin can connect a source, a member cannot.
     tasks = isAdmin ? ADMIN_ZERO_TASKS : MEMBER_ZERO_TASKS;
   } else if (isAdmin) {
-    // Data exists. An admin gets a MIXED set: the data starters everyone gets,
-    // plus the one governance question that is genuinely theirs.
+    // Data exists, but nothing authored reached us — see the note on TASKS.
+    // An admin still has one question that needs no authoring and is always
+    // answerable: which groups reach which packages. A table in no package is
+    // invisible to every analyst, and instances discover that late.
     //
-    // All four used to be governance chores — "Who can see what?", "What can
-    // nobody reach?", "What are we missing definitions for?", "What would an
-    // analyst see?" — on the landing page of a data-analysis product, three
-    // inches under a heading that says "Ask Agnes anything" and directly over
-    // a placeholder that says "Try: summarize revenue trends". So the page
-    // contradicted itself about what Agnes is for, to the one reader who runs
-    // the internal demo and has to justify the spend, and never once showed
-    // them the product doing its actual job.
-    //
-    // The governance questions are real and worth keeping — a table in no
-    // package is invisible to every analyst, and instances discover that late
-    // — but as ONE of four, not four of four. The other three live on /admin,
-    // which is where an admin goes to do admin work.
-    //
-    // Picked BY ID, not by slice position, so reordering either list cannot
-    // silently change which questions an admin is offered. "Summarize a
-    // document" is the one data starter left out: it is gated on `tables_total`
-    // alone and the capability snapshot carries no document count at all, so it
-    // is the weakest of the four to promise. The governance question trails,
-    // because the page leads with what Agnes is FOR.
-    tasks = [
-      ..._pickTasks(TASKS, ["find-owner", "explain-metric", "compare-revenue"]),
-      ..._pickTasks(ADMIN_TASKS, ["admin-who-sees-what"]),
-    ];
+    // Four governance chores used to stand here, on the landing page of a
+    // data-analysis product, under a heading saying "Ask Agnes anything". One
+    // is a useful specialism; four made the page contradict itself about what
+    // Agnes is for, to the reader who runs the internal demo.
+    tasks = _pickTasks(ADMIN_TASKS, ["admin-who-sees-what"]);
   } else {
+    // A member with no authored questions gets NOTHING rather than a generic
+    // set — `TASKS` is empty by design. Four questions this deployment cannot
+    // answer are worse than an empty slot.
     tasks = TASKS;
   }
   return tasks.map((task, i) => ({
@@ -349,17 +321,29 @@ function buildSuggestedActions(_sessions) {
 
 function _runAction(action) {
   if (!action.available) return;
-  // An agent starter is the question itself — it goes as typed, with no dialog
-  // in front of it. A guided task collects its missing input first (below).
-  if (action.kind === "prompt" && _submitPrompt && action.prompt) {
-    _submitPrompt(action.prompt);
-    return;
-  }
-  if (action.kind === "task" && _submitPrompt && action.task?.opener) {
-    // Start the conversation: send the opener as the first user message, and
-    // Agnes replies asking what it needs / what to do next to reach the goal.
-    _submitPrompt(action.task.opener);
-  }
+  // PREFILL, never send.
+  //
+  // A starter used to submit on click, which made it a promise the slot could
+  // not keep: the reader had not seen the text, could not edit it, and paid a
+  // sandbox spawn plus a model turn for a question they had not written. With
+  // a specific question in the box instead, the card becomes a first draft —
+  // click "What was net revenue retention last quarter?", change "quarter" to
+  // "month", send. That is the whole value of a starter, and sending removed
+  // it.
+  //
+  // It is also what makes the composer the page's centre of gravity rather
+  // than a thing the cards bypass: every question still leaves through the
+  // input the reader is looking at — and it is what makes these countable at
+  // all without new plumbing. There is no client analytics pipeline in Agnes
+  // (no posthog, no event endpoint), so a click cannot be reported anywhere;
+  // but a prefilled question leaves the SAME TEXT as the session's first user
+  // message, which is already persisted. Exact-matching that against the
+  // authored starter set is a lower bound on usage — it undercounts anyone who
+  // edited before sending, which is the honest direction to be wrong in.
+  const text = action.prompt || action.task?.opener;
+  if (!text) return;
+  if (_fillComposer) _fillComposer(text);
+  else if (_submitPrompt) _submitPrompt(text); // no prefill wired (topnav) — old behaviour
 }
 
 /** One guided-task row: pale-mint icon tile + bold title, centred under the
@@ -428,7 +412,16 @@ function _renderActionCard(action) {
  *
  *  An agent with no named scope passes none and falls back to the generic set,
  *  which is the honest answer for it — it reaches whatever its owner does. */
+let _lastStarters = null;
+
 export function updateDashboardSuggestions(sessions, agentStarters) {
+  // STICKY. Two other callers repaint this row without knowing anything about
+  // agents — `initChatDashboard` on boot and chat.js once the sidebar loads —
+  // and either one landing after the hero resolved would wipe the selected
+  // agent's questions back to the generic set. Passing `undefined` means "keep
+  // whatever is current"; passing an explicit array (including `[]`) sets it.
+  if (agentStarters === undefined) agentStarters = _lastStarters;
+  else _lastStarters = agentStarters;
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");
   if (!section || !list) return; // topnav, or dashboard markup not on this page
@@ -464,9 +457,10 @@ export function updateDashboardSuggestions(sessions, agentStarters) {
  *  guided-action cards immediately so they paint with the page (no loading
  *  flash); chat.js may call updateDashboardSuggestions() again — it's
  *  idempotent. `openSession` is accepted for call-site compatibility. */
-export function initChatDashboard({ submitPrompt, capabilities }) {
+export function initChatDashboard({ submitPrompt, fillComposer, capabilities }) {
   if (!$("rdb-actions")) return;
   _submitPrompt = submitPrompt;
+  _fillComposer = fillComposer || null;
   _capabilities = capabilities || null;
   fixGreeting();
   updateDashboardSuggestions(null);

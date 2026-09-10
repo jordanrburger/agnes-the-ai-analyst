@@ -2907,7 +2907,10 @@ function _renderAgentHero({ animate = false } = {}) {
   if (!hero) return;
 
   const agent = _selectedAgent();
-  const reachData = agent ? _reachFor(agent.slug) : null;
+  // The plain chat has an entry too, under a reserved key — its reach is the
+  // caller's own reach, so it takes the same shape as a named agent's and
+  // needs no second code path.
+  const reachData = _reachFor(agent ? agent.slug : "__default__");
   const starters = (reachData && reachData.starters) || [];
 
   const paint = () => {
@@ -7170,6 +7173,30 @@ function renderDataAppCredentials(directive) {
  *
  *  After whichever path runs, poll briefly for ``ws.readyState === 1``
  *  before resolving so callers can ``ws.send`` immediately. */
+/** Put `text` in the composer, size it, and leave the cursor at the end —
+ *  WITHOUT sending.
+ *
+ *  The one definition of "prefill", shared by the `/chat?q=…` deep link (the
+ *  detail pages' "Ask Agnes" links) and the starter cards. A GET must stay
+ *  side-effect free, which is why the deep link never auto-sent; a starter now
+ *  behaves the same way for a different reason — the reader gets to see and
+ *  edit the question before it costs a turn.
+ *
+ *  Cursor at the END, not selecting the text: the common edit is changing a
+ *  clause near the end ("last quarter" → "last month"), and a selection would
+ *  mean the first keystroke silently wipes the question.
+ */
+export function fillComposer(text) {
+  const el = $("chat-input");
+  if (!el) return;
+  el.value = text;
+  autosizeComposer();
+  el.focus();
+  try {
+    el.setSelectionRange(el.value.length, el.value.length);
+  } catch (_) { /* a browser that dislikes setSelectionRange still gets focus */ }
+}
+
 async function ensureWsReady() {
   if (ws && ws.readyState === 1) return;
   if (currentChatId) {
@@ -9683,6 +9710,7 @@ const ChatAttachments = (() => {
   // starters ("Compare revenue trends", …) would every one of them fail.
   initChatDashboard({
     submitPrompt: submitUserMessage,
+    fillComposer,
     openSession,
     capabilities: readCapabilitySnapshot(),
   });
@@ -9692,9 +9720,7 @@ const ChatAttachments = (() => {
   const _seededQ = new URLSearchParams(window.location.search).get("q");
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
-    _composer.value = _seededQ;
-    autosizeComposer();
-    _composer.focus();
+    fillComposer(_seededQ);
   } else if (_composer && $("rdb-actions")) {
     // Dashboard empty state — the Agnes input is the page's main affordance.
     _composer.focus();

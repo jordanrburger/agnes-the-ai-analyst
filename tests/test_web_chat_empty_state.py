@@ -588,6 +588,54 @@ class TestChatEmptyStatePill:
         assert 'id="chat-agent-reach-data"' in resp.text
         assert 'id="chat-form"' in resp.text
 
+    def test_the_plain_chats_starters_come_from_reachable_packages(self, seeded_app, monkeypatch):
+        """The default agent's questions are authored, not generated, and can
+        never name data the caller cannot see.
+
+        The four that stood here were categories, identical on every
+        deployment. These are the `example_questions` an admin wrote on each
+        data package, filtered to the packages in this caller's accessible set
+        — so the RBAC constraint is met by the SOURCE of the content rather
+        than by remembering to check it.
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        body = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        blob = body.split('id="chat-agent-reach-data"', 1)[1].split("</script>", 1)[0]
+        payload = json.loads(blob[blob.index(">") + 1 :])
+        assert "__default__" in payload, (
+            "the plain chat has no entry, so it falls back to the generic set"
+        )
+        entry = payload["__default__"]
+        assert set(entry) == {"items", "starters"}, entry
+        # Whatever is offered, each question names the package it came from —
+        # that is the reader's cue for whether to trust the answer.
+        assert len(entry["items"]) == len(entry["starters"])
+
+    def test_a_reachable_package_the_caller_LOSES_stops_being_suggested(self, seeded_app, monkeypatch):
+        """Access changes between renders, and a question about a package the
+        reader can no longer open is worse than no question at all.
+
+        Nothing caches: the set is recomputed from `get_accessible_ids` on
+        every render, so revoking a grant removes its questions on the next
+        page load without anything having to notice.
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        c = seeded_app["client"]
+        import src.rbac as rbac
+
+        def _load():
+            body = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
+            blob = body.split('id="chat-agent-reach-data"', 1)[1].split("</script>", 1)[0]
+            return json.loads(blob[blob.index(">") + 1 :])["__default__"]
+
+        # Reaching nothing must yield nothing from packages — never a generic
+        # set standing in for one.
+        monkeypatch.setattr(rbac, "get_accessible_ids", lambda *a, **k: frozenset())
+        narrowed = _load()
+        assert all(i["kind"] != "data_package" for i in narrowed["items"]), (
+            "a package question survived the caller losing access to every package"
+        )
+
     def test_requires_login(self, seeded_app):
         """Same auth gate as every other authenticated page — unauthenticated
         requests redirect to /login rather than rendering (TestClient
