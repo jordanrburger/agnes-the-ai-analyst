@@ -18,6 +18,7 @@ unchanged — existing scripts are the reason it stays.
 from __future__ import annotations
 
 import json
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -33,6 +34,22 @@ def tmp_config(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
     (tmp_path / "config").mkdir()
     yield tmp_path
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+
+
+def _plain(output: str) -> str:
+    """``--help`` output with the styling taken out.
+
+    Typer renders help through rich, which styles each fragment of an option
+    name separately: `--token-env` arrives as
+    `ESC[1;36m-ESC[0mESC[1;36m-tokenESC[0mESC[1;36m-envESC[0m`, so a literal
+    substring check finds nothing. It passed locally (no colour when the
+    runner has no tty) and failed on CI, where colour is on — assert on the
+    text, not on the terminal's rendering of it.
+    """
+    return _ANSI.sub("", output)
 
 
 def _resp(status_code=200, json_data=None, text=""):
@@ -406,8 +423,15 @@ class TestTheCredentialNeverTravelsOnArgv:
         so `--help` does not advertise a removed, unsafe flag."""
         result = runner.invoke(app, ["admin", "connection", "add", "--help"])
         assert result.exit_code == 0, result.output
-        assert "--token-env" in result.output
-        assert "--token-file" in result.output
+        help_text = _plain(result.output)
+        assert "--token-env" in help_text
+        assert "--token-file" in help_text
+        # No assertion that the bare `--token` is absent: it is `hidden=True`
+        # so it is not in the options table, but the command's own help prose
+        # explains that it was removed and what to use instead — which is the
+        # point. Asserting its absence from the whole rendered help would
+        # forbid that sentence, and asserting its absence from just the
+        # options table means parsing rich's box drawing.
 
 
 class TestKeboolaShorthandStillWorks:
