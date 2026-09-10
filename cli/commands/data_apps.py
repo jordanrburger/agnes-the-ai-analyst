@@ -20,6 +20,15 @@ Consumes the control-plane REST surface documented in
   - ``set-identity <slug> owner|viewer``
                                        PATCH  /api/data-apps/{slug}
 
+App-owned tables (hosted data apps write-back path, task C) —
+``app/api/data_apps_tables.py``:
+
+  - ``tables list <slug>``                     GET    /api/data-apps/{slug}/tables
+  - ``tables show <slug> <table>``             GET    /api/data-apps/{slug}/tables/{table}
+  - ``tables declare <slug> <table> ...``      PUT    /api/data-apps/{slug}/tables/{table}
+  - ``tables append <slug> <table> ...``       POST   /api/data-apps/{slug}/tables/{table}/rows
+  - ``tables delete <slug> <table>``           DELETE /api/data-apps/{slug}/tables/{table}
+
 ``open`` is deliberately print-only — no browser launch — so headless
 environments (CI, remote shells) behave identically to a desktop one.
 
@@ -49,6 +58,7 @@ see the exemption reasons in
 from __future__ import annotations
 
 import json as json_lib
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -101,6 +111,42 @@ _ERROR_MESSAGES = {
     ),
     # Sharing (`app share`) — mirrors app/api/sharing.py's set_shares ValueError.
     "group_not_shareable": "You can only share with a group you belong to, plus Everyone.",
+    # App-owned tables (data-apps write-back path, task C).
+    "table_not_declared": "That table hasn't been declared on this app yet.",
+    "invalid_table_name": "Invalid table name — lowercase letters, numbers, underscores, starting with a letter.",
+    "invalid_column_name": "Invalid column name.",
+    "reserved_column": "That column name is reserved (starts with `_`) — Agnes injects those columns itself.",
+    "duplicate_column": "Duplicate column name in the declaration.",
+    "no_columns": "A table declaration needs at least one column.",
+    "too_many_columns": "Too many columns in this declaration.",
+    "unsupported_type": "Unsupported column type.",
+    "invalid_decimal": "Invalid DECIMAL(precision,scale) — precision 1-38, scale 0-precision.",
+    "primary_key_not_in_columns": "A primary_key column must also be declared in columns.",
+    "duplicate_primary_key": "A column is listed twice in primary_key.",
+    "invalid_idempotency_key": "--idempotency-key must be 1-128 characters of letters, digits, . _ : @ -",
+    "table_id_too_long": "The derived table id is too long for this app slug/table name combination.",
+    "schema_incompatible": (
+        "The new schema isn't compatible with the existing one — evolution is additive-only"
+        " (no type changes, no column removals)."
+    ),
+    "table_id_taken": "That table id is already registered to a different app.",
+    "tables_quota_exceeded": (
+        "You've hit a configured cap for app-owned tables. Ask an admin to raise it, or free up"
+        " space/tables first."
+    ),
+    "no_rows": "Provide at least one row.",
+    "too_many_rows": "Too many rows in one request — split the batch.",
+    "request_too_large": "The request payload is too large — split the batch.",
+    "unknown_column": "A row referenced a column that isn't declared on this table.",
+    "non_scalar_value": "A row value must be a string, number, boolean, or null.",
+    "invalid_row": "A row must be a JSON object.",
+    "row_cast_failed": "A row's value didn't cast to its declared column type.",
+    "too_fragmented": (
+        "This table has too many parquet parts even after compaction — try again shortly or ask"
+        " an admin to compact it."
+    ),
+    "service_token_cannot_delete": "A data app's own service token cannot delete its tables — use an owner/Admin credential.",
+    "invalid_viewer_assertion": "The viewer_assertion could not be verified.",
 }
 
 
@@ -171,6 +217,40 @@ def _print_deploy_check(report: Optional[dict]) -> None:
         if finding.get("line"):
             loc = f"{loc}:{finding['line']}"
         typer.echo(f"  [{finding.get('rule_id', '?')}] {loc}: {finding.get('message', '')}")
+
+
+def _print_tables_result(result: Optional[dict]) -> None:
+    """Human-readable summary of a deploy's ``agnes-config/tables.json``
+    apply (``src.data_apps.tables_service.apply_tables_file``).
+
+    Silent for the common case (no ``tables.json`` in the repo, or an
+    external repo — nothing was even attempted); a genuine outcome —
+    created/evolved/conflicting/invalid tables, or an apply error — gets a
+    short ``Tables:`` block.
+    """
+    if not result or result.get("status") == "skipped":
+        return
+    if result.get("status") == "error":
+        typer.echo(f"Tables: error applying agnes-config/tables.json ({result.get('error')})")
+        return
+    lines: list[str] = []
+    for table in result.get("created") or []:
+        lines.append(f"  created: {table}")
+    for table, cols in (result.get("columns_added") or {}).items():
+        lines.append(f"  columns added to {table}: {', '.join(cols)}")
+    for table in result.get("metadata_updated") or []:
+        lines.append(f"  metadata updated (description/primary key): {table}")
+    for table, conflict in (result.get("type_conflict") or {}).items():
+        conflicts = conflict.get("conflicts") or []
+        removals = conflict.get("removals") or []
+        lines.append(f"  not applied (schema_incompatible) {table}: conflicts={conflicts} removals={removals}")
+    for table, detail in (result.get("invalid") or {}).items():
+        lines.append(f"  invalid {table}: {detail.get('code')}")
+    if not lines:
+        return
+    typer.echo("Tables:")
+    for line in lines:
+        typer.echo(line)
 
 
 def _not_found(slug: str) -> None:
@@ -384,6 +464,7 @@ def deploy_app(
 
     typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
     _print_deploy_check(body.get("deploy_check"))
+    _print_tables_result(body.get("tables"))
 
 
 # ---------------------------------------------------------------------------
@@ -793,3 +874,304 @@ def set_identity(
         return
     typer.echo(f"Data identity: {body.get('data_identity', data_identity)}")
     _print_redeploy(body.get("redeploy"))
+
+
+# ---------------------------------------------------------------------------
+# tables (sub-group) — app-owned tables (hosted data apps write-back path,
+# task C). Consumes app/api/data_apps_tables.py.
+# ---------------------------------------------------------------------------
+
+tables_app = typer.Typer(help="Manage app-owned tables")
+data_apps_app.add_typer(tables_app, name="tables")
+
+
+def _table_fail(resp) -> None:
+    """Richer failure printer for the tables sub-commands.
+
+    A structured ``{"error": code, ...}`` detail (every non-2xx tables
+    response) gets the mapped message plus whatever extra fields the code
+    carries (conflicts/removals, row_index/column, limits) — never the raw
+    row VALUES, only shape/counts. Falls back to `_fail` for anything else
+    (a bare string detail, an unparseable body).
+    """
+    try:
+        body = resp.json()
+    except Exception:
+        _fail(resp)
+        return
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, dict):
+        _fail(resp)
+        return
+
+    code = detail.get("error", "")
+    message = _ERROR_MESSAGES.get(code, code or resp.text)
+    typer.echo(f"Failed: {message}", err=True)
+    if code == "schema_incompatible":
+        for c in detail.get("conflicts", []):
+            typer.echo(
+                f"  conflict: {c.get('name')} {c.get('existing_type')} -> {c.get('requested_type')}", err=True
+            )
+        for r in detail.get("removals", []):
+            typer.echo(f"  removed column: {r}", err=True)
+    elif code == "row_cast_failed":
+        typer.echo(f"  row {detail.get('row_index')}, column {detail.get('column')}: {detail.get('message')}", err=True)
+    elif code in ("too_many_columns", "too_many_rows"):
+        typer.echo(f"  max: {detail.get('max')}, got: {detail.get('count')}", err=True)
+    elif code == "table_id_too_long":
+        typer.echo(f"  max length: {detail.get('max')}, over by: {detail.get('over_by')}", err=True)
+    elif code in ("tables_quota_exceeded", "request_too_large"):
+        limit = detail.get("limit", detail.get("max_bytes"))
+        if limit is not None:
+            typer.echo(f"  limit: {limit}", err=True)
+    raise typer.Exit(1)
+
+
+def _handle_table_errors(resp, slug: str) -> None:
+    """Common failure mapping for every tables sub-command. Never returns."""
+    if resp.status_code == 404:
+        detail = None
+        try:
+            detail = resp.json().get("detail")
+        except Exception:
+            pass
+        if detail == "table_not_declared":
+            typer.echo(f"Failed: {_ERROR_MESSAGES['table_not_declared']}", err=True)
+            typer.echo(f"Try: agnes app tables declare {slug} <table> --column name:TYPE ...", err=True)
+            raise typer.Exit(1)
+        _not_found(slug)
+    _table_fail(resp)
+
+
+@tables_app.command("list")
+def tables_list(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List declared app-owned tables (owner/Admin, or the app's own service token)."""
+    resp = api_get(f"/api/data-apps/{slug}/tables")
+    if resp.status_code != 200:
+        _handle_table_errors(resp, slug)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    rows = body.get("tables", [])
+    if not rows:
+        typer.echo("No tables declared.")
+        typer.echo(f"Try: agnes app tables declare {slug} <table> --column name:TYPE ...")
+        return
+
+    typer.echo(f"{'TABLE':24s} {'ROWS':>10s} {'SIZE':>12s} {'PARTS':>6s}")
+    for t in rows:
+        typer.echo(
+            f"{t.get('table_name', ''):24s} {t.get('row_count', 0):>10} "
+            f"{t.get('size_bytes', 0):>12} {t.get('part_count', 0):>6}"
+        )
+
+
+@tables_app.command("show")
+def tables_show(
+    slug: str = typer.Argument(..., help="App slug"),
+    table: str = typer.Argument(..., help="Table name"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show one app-owned table's declaration and running stats."""
+    resp = api_get(f"/api/data-apps/{slug}/tables/{table}")
+    if resp.status_code != 200:
+        _handle_table_errors(resp, slug)
+
+    t = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(t, indent=2, default=str))
+        return
+
+    typer.echo(f"Table:       {t.get('table_name', table)}")
+    typer.echo(f"View:        {t.get('view_name', '')}")
+    typer.echo(f"Rows:        {t.get('row_count', 0)}")
+    typer.echo(f"Size:        {t.get('size_bytes', 0)} bytes")
+    typer.echo(f"Parts:       {t.get('part_count', 0)}")
+    if t.get("primary_key"):
+        typer.echo(f"Primary key: {', '.join(t['primary_key'])}")
+    if t.get("description"):
+        typer.echo(f"Description: {t['description']}")
+    typer.echo("Columns:")
+    for c in t.get("columns", []):
+        typer.echo(f"  {c.get('name', '')}: {c.get('type', '')}")
+
+
+@tables_app.command("declare")
+def tables_declare(
+    slug: str = typer.Argument(..., help="App slug"),
+    table: str = typer.Argument(..., help="Table name"),
+    schema_file: Optional[str] = typer.Option(
+        None, "--schema-file", help='JSON file: {"columns": [...], "primary_key": [...], "description": "..."}'
+    ),
+    column: list[str] = typer.Option(
+        [], "--column", help="name:TYPE, repeatable (e.g. --column q1:VARCHAR --column score:INTEGER)"
+    ),
+    primary_key: list[str] = typer.Option([], "--primary-key", help="Primary key column(s), repeatable"),
+    description: Optional[str] = typer.Option(None, "--description", help="Table description"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Declare a new app-owned table, or additively evolve an existing one.
+
+    Evolution is additive-only: a type change or a column removal fails with
+    ``schema_incompatible`` rather than being silently applied. Owner/Admin,
+    or the app's own service token.
+    """
+    if schema_file and column:
+        typer.echo("Use --schema-file OR --column, not both.", err=True)
+        raise typer.Exit(1)
+
+    payload: dict = {}
+    if schema_file:
+        try:
+            data = json_lib.loads(Path(schema_file).read_text())
+        except (OSError, json_lib.JSONDecodeError) as exc:
+            typer.echo(f"Could not read --schema-file: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        if isinstance(data, dict):
+            payload["columns"] = data.get("columns", [])
+            if data.get("primary_key") is not None:
+                payload["primary_key"] = data["primary_key"]
+            if data.get("description") is not None:
+                payload["description"] = data["description"]
+        elif isinstance(data, list):
+            payload["columns"] = data
+        else:
+            typer.echo('--schema-file must contain a columns list or {"columns": [...]}.', err=True)
+            raise typer.Exit(1)
+    elif column:
+        cols = []
+        for c in column:
+            if ":" not in c:
+                typer.echo(f"Invalid --column {c!r} — expected name:TYPE.", err=True)
+                raise typer.Exit(1)
+            name, type_ = c.split(":", 1)
+            cols.append({"name": name, "type": type_})
+        payload["columns"] = cols
+    else:
+        typer.echo("Provide --schema-file or one or more --column name:TYPE.", err=True)
+        raise typer.Exit(1)
+
+    if primary_key:
+        payload.setdefault("primary_key", list(primary_key))
+    if description is not None:
+        payload["description"] = description
+
+    resp = api_put(f"/api/data-apps/{slug}/tables/{table}", json=payload)
+    if resp.status_code not in (200, 201):
+        _handle_table_errors(resp, slug)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    verb = "Created" if body.get("created") else "Updated"
+    typer.echo(f"{verb} {table} (view={body.get('view', '')})")
+    if body.get("columns_added"):
+        typer.echo(f"Columns added: {', '.join(body['columns_added'])}")
+    if body.get("rebuild") == "pending":
+        typer.echo("Note: the catalog view refresh is pending (it is retried automatically).", err=True)
+
+
+@tables_app.command("append")
+def tables_append(
+    slug: str = typer.Argument(..., help="App slug"),
+    table: str = typer.Argument(..., help="Table name"),
+    rows_file: Optional[str] = typer.Option(None, "--rows-file", help="JSON file containing a list of row objects"),
+    row: list[str] = typer.Option([], "--row", help='One row as a JSON object, repeatable (e.g. --row \'{"q1": "a"}\')'),
+    idempotency_key: Optional[str] = typer.Option(
+        None,
+        "--idempotency-key",
+        help="Client-chosen key (per table) that makes the append safe to retry: the same key replays the earlier write instead of appending again",
+    ),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Append rows to a declared app-owned table.
+
+    Provide rows via ``--rows-file`` (a JSON array), one or more ``--row``,
+    or pipe newline-delimited JSON (NDJSON) on stdin when neither is given.
+    """
+    if rows_file and row:
+        typer.echo("Use --rows-file OR --row, not both.", err=True)
+        raise typer.Exit(1)
+
+    if rows_file:
+        try:
+            rows = json_lib.loads(Path(rows_file).read_text())
+        except (OSError, json_lib.JSONDecodeError) as exc:
+            typer.echo(f"Could not read --rows-file: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        if not isinstance(rows, list):
+            typer.echo("--rows-file must contain a JSON array of row objects.", err=True)
+            raise typer.Exit(1)
+    elif row:
+        rows = []
+        for r in row:
+            try:
+                rows.append(json_lib.loads(r))
+            except json_lib.JSONDecodeError as exc:
+                typer.echo(f"Invalid --row JSON: {exc}", err=True)
+                raise typer.Exit(1) from exc
+    elif not sys.stdin.isatty():
+        rows = []
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json_lib.loads(line))
+            except json_lib.JSONDecodeError as exc:
+                typer.echo(f"Invalid NDJSON line: {exc}", err=True)
+                raise typer.Exit(1) from exc
+        # An empty pipe reads no different from no `--rows-file`/`--row` at
+        # all under a non-interactive stdin (e.g. `CliRunner`'s default empty
+        # stream) — proceeding here would silently POST `{"rows": []}`.
+        if not rows:
+            typer.echo("Provide --rows-file, one or more --row, or pipe NDJSON on stdin.", err=True)
+            raise typer.Exit(1)
+    else:
+        typer.echo("Provide --rows-file, one or more --row, or pipe NDJSON on stdin.", err=True)
+        raise typer.Exit(1)
+
+    payload: dict = {"rows": rows}
+    if idempotency_key is not None:
+        payload["idempotency_key"] = idempotency_key
+    resp = api_post(f"/api/data-apps/{slug}/tables/{table}/rows", json=payload)
+    if resp.status_code != 200:
+        _handle_table_errors(resp, slug)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    typer.echo(f"Appended {body.get('rows_written', 0)} row(s) to {table} (part={body.get('part', '')})")
+
+
+@tables_app.command("delete")
+def tables_delete(
+    slug: str = typer.Argument(..., help="App slug"),
+    table: str = typer.Argument(..., help="Table name"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Delete a declared app-owned table (owner/Admin only — a service token is refused)."""
+    if not yes:
+        confirmed = typer.confirm(f"Delete table {table} from {slug}? This removes its parquet data.")
+        if not confirmed:
+            raise typer.Abort()
+
+    resp = api_delete(f"/api/data-apps/{slug}/tables/{table}")
+    if resp.status_code != 204:
+        _handle_table_errors(resp, slug)
+
+    if json:
+        typer.echo(json_lib.dumps({"status": "deleted", "table": table}, indent=2, default=str))
+        return
+    typer.echo(f"Deleted {table} from {slug}")

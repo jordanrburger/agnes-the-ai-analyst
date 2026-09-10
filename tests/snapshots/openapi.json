@@ -14450,6 +14450,40 @@
         "title": "VoteRequest",
         "type": "object"
       },
+      "_AppendRowsBody": {
+        "properties": {
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "rows": {
+            "default": [],
+            "items": {},
+            "title": "Rows",
+            "type": "array"
+          },
+          "viewer_assertion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Assertion"
+          }
+        },
+        "title": "_AppendRowsBody",
+        "type": "object"
+      },
       "_ContributeRequest": {
         "properties": {
           "grant_group": {
@@ -14466,6 +14500,46 @@
           "skill_md"
         ],
         "title": "_ContributeRequest",
+        "type": "object"
+      },
+      "_DeclareTableBody": {
+        "properties": {
+          "columns": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "primary_key": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Key"
+          }
+        },
+        "title": "_DeclareTableBody",
         "type": "object"
       },
       "_GotchaItem": {
@@ -46052,6 +46126,60 @@
         ]
       }
     },
+    "/api/data-apps/compact-tables": {
+      "post": {
+        "description": "Nightly (or manually-triggered) compaction sweep over EVERY declared\napp-owned table across every app \u2014 called by the scheduler\n(``services/scheduler/__main__.py``'s ``data-app-tables-compact`` row),\nwhose bearer resolves to a synthetic Admin, same shape as\n``reap_idle_data_apps``.\n\nA per-row ``try/except`` mirrors ``reap_idle_data_apps``: one table's\nfailure never aborts the sweep. A table over\n``tables_compact_max_bytes`` is skipped outright (``too_large``) rather\nthan attempting a merge whose read-back verification would itself be\nexpensive; a table whose lock is already held (a concurrent append) is\nskipped (``lock_busy``) rather than blocking \u2014 this sweep must never\ncontend with a live append. One ``SyncOrchestrator().rebuild()`` runs\nafter the loop, only if a rebuild is owed \u2014 at least one table actually\ncompacted, or an earlier declare/append/delete left a durable\npending-rebuild marker (``tables_service.rebuild_if_owed``) \u2014 so the\nmaster views pick up the new ``compact-*`` parts without a rebuild on\nevery no-op nightly tick. ``rebuild_pending`` lists the sources still\nowed one after the sweep (non-empty only when the rebuild failed).",
+        "operationId": "compact_data_app_tables_api_data_apps_compact_tables_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compact Data App Tables",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/reap-idle": {
       "post": {
         "description": "Admin-only idle sweep (called by the scheduler, whose synthetic user\nis Admin). `idle_timeout_s` is per-app, so each `running` row is\ncompared, in Python, against its *own* configured threshold rather than\none shared value \u2014 a single `repo.list(state=\"running\", ...)` scan\n(`list_idle` stays on the repo for callers that want SQL-side filtering\nagainst one shared threshold \u2014 e.g. any future admin/ops tooling \u2014 and\nremains contract-tested, but reap-idle itself no longer calls it per row).\n\nA runner failure on one app is recorded (state -> \"error\",\nstate_detail carries the runner's message) and does not abort the rest\nof the sweep \u2014 one dead container must not wedge every other reap.\n\nAlso checks `deploying` rows stuck longer than `_DEPLOY_STALE_TIMEOUT_S`\n(a wake or operator-deploy that never finished \u2014 e.g. the ingress\nproxy's backgrounded `_spawn_wake` task died without anything left to\nobserve it, or a `POST .../deploy` request process crashed mid-flight)\nagainst the runner before declaring the app dead: if the runner reports\nthe container is actually up and ready, the row is recovered to\n`running` (reported as `recovered`) rather than errored out from under\na deploy that in fact succeeded; only when the runner says otherwise\n(or can't be reached) is the row flipped to `error` (reported as\n`timed_out`).",
@@ -46940,6 +47068,363 @@
           }
         },
         "summary": "Stop Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/tables": {
+      "get": {
+        "operationId": "list_data_app_tables_api_data_apps__slug__tables_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Tables",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/tables/{table}": {
+      "delete": {
+        "operationId": "delete_data_app_table_api_data_apps__slug__tables__table__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Data App Table",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "get": {
+        "operationId": "get_data_app_table_api_data_apps__slug__tables__table__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Table",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "declare_data_app_table_api_data_apps__slug__tables__table__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_DeclareTableBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Declare Data App Table",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/tables/{table}/rows": {
+      "post": {
+        "operationId": "append_data_app_table_rows_api_data_apps__slug__tables__table__rows_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_AppendRowsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Append Data App Table Rows",
         "tags": [
           "data-apps"
         ]

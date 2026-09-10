@@ -6465,7 +6465,7 @@ async def catalog_table_detail(
     """
     from app.resource_types import ResourceType
     from src.access_policy import effective_schema
-    from src.rbac import get_accessible_ids
+    from src.rbac import can_access_table, get_accessible_ids
 
     table_repo = table_registry_repo()
     table = table_repo.get(table_id)
@@ -6514,10 +6514,13 @@ async def catalog_table_detail(
                     has_grant = True
     except Exception:
         logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
-    if not (is_admin or has_grant):
+    if not (is_admin or has_grant or can_access_table(user, table_id, conn)):
         # Same door the package 403 opens, same reason: the route 404s a table
         # that does not exist, so a 403 already confirms existence and naming
         # it leaks nothing while making the request-access copy worth sending.
+        # can_access_table also covers an app-owned (source_type='data_app')
+        # table's owner (or admin, already short-circuited above), same as
+        # any other read path — see src/rbac.py.
         raise HTTPException(status_code=403, detail=f"not_shared:table:{table.get('name') or table_id}")
 
     # Resolve any pairs_well_with ids to (id, name) pairs the template

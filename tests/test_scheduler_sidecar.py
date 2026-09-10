@@ -718,6 +718,7 @@ class TestUnmigratedRowsUnchanged:
         "knowledge-digests": ("/api/admin/run-knowledge-digests", "POST"),
         "initial-workspace": ("/api/admin/initial-workspace/sync-if-configured", "POST"),
         "data-app-idle-reaper": ("/api/data-apps/reap-idle", "POST"),
+        "data-app-tables-compact": ("/api/data-apps/compact-tables", "POST"),
     }
 
     def test_unmigrated_rows_endpoint_and_method_unchanged(self):

@@ -972,6 +972,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Lightweight operation that runs every 5m by default; the actual
         # VM cleanup runs out-of-band via jobs.
         ("data-app-idle-reaper", _seconds_to_schedule(reap), "/api/data-apps/reap-idle", "POST", 120),
+        # App-owned tables nightly compaction sweep (data-apps write-back
+        # path, task G): merges each declared table's parquet parts older
+        # than `tables_compact_after_hours` into one `compact-*` part.
+        # Fixed daily slot, not an interval env var — 06:15 is free (offset
+        # from audit-prune 05:30 / retention-prune 05:45 above).
+        ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
     ]
 
     # Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B).

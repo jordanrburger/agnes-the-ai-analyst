@@ -242,6 +242,61 @@ def test_deploy_dev_requires_draft_friendly_message():
 
 
 # ---------------------------------------------------------------------------
+# deploy-time `agnes-config/tables.json` apply (task F)
+# ---------------------------------------------------------------------------
+
+
+def test_deploy_prints_created_tables():
+    fake = _mock_response(
+        200,
+        {
+            "state": "running",
+            "deployed_sha": "abc123",
+            "tables": {
+                "status": "applied",
+                "created": ["answers"],
+                "columns_added": {},
+                "type_conflict": {},
+                "invalid": {},
+                "unchanged": [],
+            },
+        },
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0, result.output
+    assert "Tables:" in result.stdout
+    assert "created: answers" in result.stdout
+
+
+def test_deploy_prints_tables_apply_error():
+    fake = _mock_response(
+        200,
+        {
+            "state": "running",
+            "deployed_sha": "abc123",
+            "tables": {"status": "error", "error": "tables_file_invalid_json", "detail": {}},
+        },
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0
+    assert "Tables:" in result.stdout
+    assert "tables_file_invalid_json" in result.stdout
+
+
+def test_deploy_skipped_tables_prints_nothing_extra():
+    fake = _mock_response(
+        200,
+        {"state": "running", "deployed_sha": "abc123", "tables": {"status": "skipped", "reason": "no_file"}},
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "deploy", "sapp"])
+    assert result.exit_code == 0
+    assert "Tables:" not in result.stdout
+
+
+# ---------------------------------------------------------------------------
 # deploy-time exposure check (#1946)
 # ---------------------------------------------------------------------------
 
@@ -918,3 +973,196 @@ def test_set_identity_json():
         result = runner.invoke(app, ["app", "set-identity", "kbc-x", "owner", "--json"])
     assert result.exit_code == 0, result.output
     assert '"data_identity": "owner"' in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# tables (app-owned tables, data-apps write-back path, task C)
+# ---------------------------------------------------------------------------
+
+
+def test_tables_list_human_readable():
+    fake = _mock_response(
+        200,
+        {"tables": [{"table_name": "answers", "row_count": 3, "size_bytes": 512, "part_count": 1}]},
+    )
+    with patch("cli.commands.data_apps.api_get", return_value=fake) as mock_get:
+        result = runner.invoke(app, ["app", "tables", "list", "demo"])
+    assert result.exit_code == 0, result.output
+    assert "answers" in result.stdout
+    mock_get.assert_called_once_with("/api/data-apps/demo/tables")
+
+
+def test_tables_list_empty_hints_declare():
+    fake = _mock_response(200, {"tables": []})
+    with patch("cli.commands.data_apps.api_get", return_value=fake):
+        result = runner.invoke(app, ["app", "tables", "list", "demo"])
+    assert result.exit_code == 0
+    assert "agnes app tables declare demo" in result.stdout
+
+
+def test_tables_list_not_found_hints_forward():
+    fake = _mock_response(404, {"detail": "data_app_not_found"})
+    with patch("cli.commands.data_apps.api_get", return_value=fake):
+        result = runner.invoke(app, ["app", "tables", "list", "ghost"])
+    assert result.exit_code != 0
+    assert "agnes app list" in result.output
+
+
+def test_tables_show_human_readable():
+    fake = _mock_response(
+        200,
+        {
+            "table_name": "answers",
+            "view_name": "app_demo_answers",
+            "row_count": 2,
+            "size_bytes": 128,
+            "part_count": 1,
+            "columns": [{"name": "q1", "type": "VARCHAR"}],
+        },
+    )
+    with patch("cli.commands.data_apps.api_get", return_value=fake) as mock_get:
+        result = runner.invoke(app, ["app", "tables", "show", "demo", "answers"])
+    assert result.exit_code == 0, result.output
+    assert "app_demo_answers" in result.stdout
+    assert "q1: VARCHAR" in result.stdout
+    mock_get.assert_called_once_with("/api/data-apps/demo/tables/answers")
+
+
+def test_tables_show_table_not_declared_hints_declare():
+    fake = _mock_response(404, {"detail": "table_not_declared"})
+    with patch("cli.commands.data_apps.api_get", return_value=fake):
+        result = runner.invoke(app, ["app", "tables", "show", "demo", "ghost"])
+    assert result.exit_code != 0
+    assert "agnes app tables declare demo <table>" in result.output
+
+
+def test_tables_declare_with_column_flags():
+    fake = _mock_response(201, {"created": True, "columns_added": ["q1"], "view": "app_demo_answers"})
+    with patch("cli.commands.data_apps.api_put", return_value=fake) as mock_put:
+        result = runner.invoke(
+            app, ["app", "tables", "declare", "demo", "answers", "--column", "q1:VARCHAR"]
+        )
+    assert result.exit_code == 0, result.output
+    assert "Created answers" in result.stdout
+    assert mock_put.call_args.args[0] == "/api/data-apps/demo/tables/answers"
+    assert mock_put.call_args.kwargs["json"] == {"columns": [{"name": "q1", "type": "VARCHAR"}]}
+
+
+def test_tables_declare_evolve_reports_columns_added():
+    fake = _mock_response(200, {"created": False, "columns_added": ["score"], "view": "app_demo_answers"})
+    with patch("cli.commands.data_apps.api_put", return_value=fake):
+        result = runner.invoke(
+            app, ["app", "tables", "declare", "demo", "answers", "--column", "score:INTEGER"]
+        )
+    assert result.exit_code == 0, result.output
+    assert "Updated answers" in result.stdout
+    assert "score" in result.stdout
+
+
+def test_tables_declare_with_schema_file(tmp_path):
+    schema_file = tmp_path / "schema.json"
+    schema_file.write_text('{"columns": [{"name": "q1", "type": "VARCHAR"}], "primary_key": ["q1"]}')
+    fake = _mock_response(201, {"created": True, "columns_added": ["q1"], "view": "app_demo_answers"})
+    with patch("cli.commands.data_apps.api_put", return_value=fake) as mock_put:
+        result = runner.invoke(
+            app, ["app", "tables", "declare", "demo", "answers", "--schema-file", str(schema_file)]
+        )
+    assert result.exit_code == 0, result.output
+    assert mock_put.call_args.kwargs["json"]["primary_key"] == ["q1"]
+
+
+def test_tables_declare_requires_columns_or_schema_file():
+    result = runner.invoke(app, ["app", "tables", "declare", "demo", "answers"])
+    assert result.exit_code != 0
+    assert "--schema-file" in result.output
+
+
+def test_tables_declare_invalid_column_syntax():
+    result = runner.invoke(app, ["app", "tables", "declare", "demo", "answers", "--column", "no-colon-here"])
+    assert result.exit_code != 0
+    assert "name:TYPE" in result.output
+
+
+def test_tables_declare_schema_incompatible_prints_conflicts():
+    fake = _mock_response(
+        409,
+        {
+            "detail": {
+                "error": "schema_incompatible",
+                "conflicts": [{"name": "q1", "existing_type": "VARCHAR", "requested_type": "INTEGER"}],
+                "removals": [],
+            }
+        },
+    )
+    with patch("cli.commands.data_apps.api_put", return_value=fake):
+        result = runner.invoke(
+            app, ["app", "tables", "declare", "demo", "answers", "--column", "q1:INTEGER"]
+        )
+    assert result.exit_code != 0
+    assert "conflict: q1 VARCHAR -> INTEGER" in result.output
+
+
+def test_tables_append_with_row_flags():
+    fake = _mock_response(200, {"table": "app_demo_answers", "rows_written": 1, "part": "part1.parquet"})
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
+        result = runner.invoke(
+            app, ["app", "tables", "append", "demo", "answers", "--row", '{"q1": "hi"}']
+        )
+    assert result.exit_code == 0, result.output
+    assert "Appended 1 row(s)" in result.stdout
+    assert mock_post.call_args.args[0] == "/api/data-apps/demo/tables/answers/rows"
+    assert mock_post.call_args.kwargs["json"] == {"rows": [{"q1": "hi"}]}
+
+
+def test_tables_append_from_stdin_ndjson():
+    fake = _mock_response(200, {"table": "app_demo_answers", "rows_written": 2, "part": "part1.parquet"})
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
+        result = runner.invoke(
+            app,
+            ["app", "tables", "append", "demo", "answers"],
+            input='{"q1": "a"}\n{"q1": "b"}\n',
+        )
+    assert result.exit_code == 0, result.output
+    assert mock_post.call_args.kwargs["json"] == {"rows": [{"q1": "a"}, {"q1": "b"}]}
+
+
+def test_tables_append_row_cast_failed_reports_column():
+    fake = _mock_response(
+        422, {"detail": {"error": "row_cast_failed", "row_index": 0, "column": "score", "message": "bad cast"}}
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(
+            app, ["app", "tables", "append", "demo", "answers", "--row", '{"score": "x"}']
+        )
+    assert result.exit_code != 0
+    assert "row 0, column score" in result.output
+
+
+def test_tables_append_no_input_source_fails():
+    result = runner.invoke(app, ["app", "tables", "append", "demo", "answers"])
+    assert result.exit_code != 0
+    assert "--rows-file" in result.output
+
+
+def test_tables_delete_with_yes():
+    fake = _mock_response(204, {})
+    with patch("cli.commands.data_apps.api_delete", return_value=fake) as mock_delete:
+        result = runner.invoke(app, ["app", "tables", "delete", "demo", "answers", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "Deleted answers" in result.stdout
+    mock_delete.assert_called_once_with("/api/data-apps/demo/tables/answers")
+
+
+def test_tables_delete_service_token_refused():
+    fake = _mock_response(403, {"detail": "service_token_cannot_delete"})
+    with patch("cli.commands.data_apps.api_delete", return_value=fake):
+        result = runner.invoke(app, ["app", "tables", "delete", "demo", "answers", "--yes"])
+    assert result.exit_code != 0
+    assert "owner/Admin credential" in result.output
+
+
+def test_tables_delete_without_yes_prompts():
+    with patch("cli.commands.data_apps.api_delete") as mock_delete:
+        result = runner.invoke(app, ["app", "tables", "delete", "demo", "answers"], input="n\n")
+    assert result.exit_code != 0
+    mock_delete.assert_not_called()

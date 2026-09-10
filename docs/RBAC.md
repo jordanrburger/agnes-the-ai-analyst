@@ -237,6 +237,21 @@ the app still requires the same `resource_grants(data_app, …)` row as
 always. Postgres-backed instances only (A3 ratchet); see
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
+### App-owned tables: a `data_app` grant does not carry to its tables
+
+A hosted app can declare tables and append rows to them (see
+[`architecture.md`](architecture.md#hosted-data-apps) → *App-owned tables*).
+Reading those tables' declarations, stats, or rows is deliberately **not**
+part of the `data_app` grant above: only the app's owner and an Admin can
+reach `GET`/`PUT`/`POST rows` on `/api/data-apps/{slug}/tables*`, so granting
+someone (or `Everyone`) access to *open* an app does not also hand them every
+respondent's raw submissions the way it hands them the app's rendered output.
+Wider sharing goes through the ordinary table path instead: an admin adds the
+table (registered `server_only`, `source_type=data_app`) to a data package
+and grants that package to a group, same as any other table — a caller who
+can query it that way then shows up in `get_accessible_tables` regardless of
+whether they can open the app itself.
+
 ### Auto-share for admin uploads (opt-in)
 
 Collections are private to their creator by default — without a grant, only

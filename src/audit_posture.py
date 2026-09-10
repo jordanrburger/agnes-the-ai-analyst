@@ -425,6 +425,15 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
+    # -- app.api.data_apps_tables (app-owned tables, task C) --------------------
+    # `POST /api/data-apps/compact-tables` (task G): nightly (or manually
+    # triggered) compaction sweep over EVERY declared app-owned table across
+    # every app — `require_admin`-gated, called by the scheduler whose bearer
+    # resolves to a synthetic Admin, same shape as `data_app.reap_idle` above.
+    "POST /api/data-apps/compact-tables": "data_app.tables_compact",
+    "DELETE /api/data-apps/{slug}/tables/{table}": "data_app.table_delete",
+    "POST /api/data-apps/{slug}/tables/{table}/rows": "data_app.table_rows_append",
+    "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
     # -- app.api.data_apps_git -------------------------------------------------
     # Same fetch-vs-push shape as app.marketplace_server.git_router above,
     # applied to one app's own repo instead of the aggregated marketplace.
@@ -1091,6 +1100,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/readiness": "exempt:health",
+    # -- app.api.data_apps_tables (app-owned tables, task C) --
+    # Declaration + running stats (row/size/part counts) only — no row
+    # content ever comes back from either GET.
+    "GET /api/data-apps/{slug}/tables": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     # -- app.api.data_apps_proxy --
@@ -1884,6 +1898,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # it gets its own cataloged action rather than piggybacking on
     # `data_app.set_description`.
     "data_app_set_data_identity": "data_app.data_identity_changed",
+    # App-owned tables (data-apps write-back path, task C).
+    "data_app_tables_list": "exempt:ui_support",
+    "data_app_table_declare": "data_app.table_declare",
+    "data_app_table_append": "data_app.table_rows_append",
+    "data_app_table_delete": "data_app.table_delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.
     "agnes_data_app_preview": "data_app.preview_grant",

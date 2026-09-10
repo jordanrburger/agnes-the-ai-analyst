@@ -742,6 +742,13 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # the viewer currently loading it) — PG-only (A3 ratchet). Triple-surface
     # with PATCH /api/data-apps/{slug} + `agnes app set-identity`.
     "data_app_set_data_identity",
+    # App-owned tables (data-apps write-back path, task C) — triple-surface
+    # with /api/data-apps/{slug}/tables* + `agnes app tables list/show/
+    # declare/append/delete` (show has no MCP tool — see DATA_APP_TOOL_NAMES).
+    "data_app_tables_list",
+    "data_app_table_declare",
+    "data_app_table_append",
+    "data_app_table_delete",
     # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-ONLY render
     # directives for the split-pane preview iframe (spec §7/§9): no REST/CLI
     # analogue exists or is planned (the fixed render-directive JSON these
@@ -780,6 +787,10 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_share_get",
     "data_app_share",
     "data_app_set_data_identity",
+    "data_app_tables_list",
+    "data_app_table_declare",
+    "data_app_table_append",
+    "data_app_table_delete",
     "agnes_data_app_preview",
     "agnes_data_app_refresh",
     "agnes_data_app_close",
@@ -2622,7 +2633,9 @@ def register_foundation_tools(
         "version", "visibility_status", …}``.
         """
         payload: dict = {"type": type, "name": name, "skill_md": skill_md}
-        if description:
+        # `None` = omitted (keep the stored description); an explicit "" clears it —
+        # the same absent-vs-empty contract as the REST body and the service.
+        if description is not None:
             payload["description"] = description
         if category:
             payload["category"] = category
@@ -3341,7 +3354,7 @@ def register_foundation_tools(
             query_mode: ``local`` | ``remote`` | ``materialized``. Defaults to ``materialized`` for
                 Databricks/Snowflake, ``remote`` for BigQuery, and ``local`` for Keboola/Jira/Local.
             source_query: Optional SQL/materialize query. Omit for full-table auto-generation.
-            description: Optional table description.
+            description: Optional table description; pass "" to clear a stored one, omit to keep it.
             dry_run: If true, call ``/api/admin/register-table/precheck`` instead (validation only).
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
@@ -5256,6 +5269,123 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def data_app_tables_list(slug: str) -> dict:
+        """List an app-owned table's declarations (row/size/part counts, no row content).
+
+        Owner/Admin, or the app's own ``data-app:<slug>`` service token.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"tables": [...]}``. Mirrors ``GET /api/data-apps/{slug}/tables``
+        and ``agnes app tables list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/data-apps/{slug}/tables", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_table_declare(
+        slug: str,
+        table: str,
+        columns: list[dict],
+        primary_key: list[str] | None = None,
+        description: str | None = None,
+    ) -> dict:
+        """Declare a new app-owned table, or additively evolve an existing one.
+
+        Evolution is additive-only — a type change or a column removal fails
+        with ``schema_incompatible`` rather than being silently applied. Owner/
+        Admin, or the app's own ``data-app:<slug>`` service token.
+
+        Args:
+            slug:        The app's slug.
+            table:       Table name (``[a-z][a-z0-9_]*``, starts with a letter).
+            columns:     ``[{"name": "q1", "type": "VARCHAR"}, ...]``.
+            primary_key: Optional list of column names.
+            description: Optional table description; pass "" to clear a stored one, omit to keep it.
+
+        Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+        Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
+        ``agnes app tables declare``.
+        """
+        payload: dict = {"columns": columns}
+        if primary_key is not None:
+            payload["primary_key"] = primary_key
+        if description:
+            payload["description"] = description
+        async with httpx.AsyncClient() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{slug}/tables/{table}",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def data_app_table_append(
+        slug: str, table: str, rows: list[dict], idempotency_key: str | None = None
+    ) -> dict:
+        """Append a batch of rows to a declared app-owned table.
+
+        Every value must be a scalar (string, number, boolean, or null) —
+        never a nested object/array. Owner/Admin, or the app's own
+        ``data-app:<slug>`` service token.
+
+        Args:
+            slug:  The app's slug.
+            table: The declared table's name.
+            rows:  ``[{"col": "value", ...}, ...]``.
+            idempotency_key: Optional client-chosen key (per table) that makes
+                the call safe to retry — the same key replays the earlier
+                write (``"replayed": true``) instead of appending again.
+
+        Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
+        ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
+        ``agnes app tables append``.
+        """
+        body: dict = {"rows": rows}
+        if idempotency_key is not None:
+            body["idempotency_key"] = idempotency_key
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{slug}/tables/{table}/rows",
+                json=body,
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def data_app_table_delete(slug: str, table: str) -> dict:
+        """Delete a declared app-owned table — parquet, registry row, and declaration all removed.
+
+        Owner/Admin only — the app's own service token is refused
+        (``403 service_token_cannot_delete``).
+
+        Args:
+            slug:  The app's slug.
+            table: The declared table's name.
+
+        Returns ``{"status": "deleted"}``. Mirrors
+        ``DELETE /api/data-apps/{slug}/tables/{table}`` and
+        ``agnes app tables delete``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.request(
+                "DELETE",
+                f"{base_url}/api/data-apps/{slug}/tables/{table}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"status": "deleted"}
 
     def _data_apps_disabled_payload() -> dict:
         return {
