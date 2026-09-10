@@ -50,3 +50,11 @@
   a running one short; on the docker provider the host-wide
   `chat.docker_max_total_sandboxes` ceiling applies on top. See
   `docs/cloud-chat.md` → *Cost & limits*.
+
+### Internal
+- `scripts/dev/chat_history_e2e_check.py` — the manual end-to-end check for the
+  defect above: two Chromium tabs against a real server (kai-agent provider
+  against the stub engine), so the create/live-session race travels the whole
+  path the in-process tests cannot see. Its five behavioural checks fail on the
+  commit before this one and pass on it; the docstring says how to run both
+  sides, since a scenario that passes on both proves nothing.
