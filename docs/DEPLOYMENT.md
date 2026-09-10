@@ -1058,14 +1058,32 @@ tables land directly in the target database's `public` schema and would
 otherwise mix with app-state tables), created via
 `deploy/postgres/init-ducklake-db.sql` on first boot.
 
-**Postgres catalog sizing.** Every DuckLake ATTACH from a Postgres-catalog
-target opens exactly one libpq connection (verified directly against DuckDB
-1.5.2 — no per-query connection churn). Each `api`/`gateway` replica holds
-one long-lived reader connection; each `worker` process holds one writer
-connection (opened lazily on first rebuild or maintenance run). Size the
-catalog Postgres instance's `max_connections` for **N api/gateway replicas +
-M worker processes**, plus normal headroom — not per-request, and not
-per-uvicorn-worker beyond the one connection each role process itself opens.
+**Postgres catalog sizing.** The count is **per attach, not per process**,
+and it is a pool, not a single connection (verified against DuckDB 1.5.2):
+
+- The ATTACH itself opens exactly one libpq connection.
+  `src/ducklake_session.py::_attach_ducklake` disables the postgres
+  extension's per-thread connection cache to make that deterministic — with
+  the cache on, an attach opened a second backend whenever DuckDB's worker
+  thread ran the nested catalog attach, and a closed session's cached
+  connection outlived it.
+- Every further backend is a pooled connection borrowed by a transaction on
+  the metadata catalog. A statement that enumerates catalogs
+  (`duckdb_tables()`, `information_schema` — routine on the read path) runs a
+  second transaction on the metadata catalog beside DuckLake's own and
+  borrows a second backend; statements running concurrently on one attach
+  each borrow one for their duration. Pooled connections stay open once
+  opened, until the session closes.
+- So each `api`/`gateway` replica's long-lived reader attach settles at two
+  and grows with its peak request concurrency, capped by the extension's
+  `pg_pool_max_connections` (default `max(8, CPU count)`). Each `worker`
+  process holds one writer attach (opened lazily on first rebuild or
+  maintenance run), which rebuilds serially.
+
+Size the catalog Postgres instance's `max_connections` for **N api/gateway
+replicas × that pool cap + M worker processes**, plus normal headroom — not
+per-request, and not per-uvicorn-worker beyond the one attach each role
+process itself opens.
 
 **Maintenance job.** A daily `ducklake-maintenance` job (`app/worker/kinds.py`,
 LIGHT lane; see [`jobs-classification.md`](jobs-classification.md)) runs
@@ -1244,6 +1262,16 @@ for the Caddy snippet to append to your reverse proxy.
   whatever data the app fetches under the owner's rights, even where their
   own grants are narrower (spec §10). Deactivating the owner revokes the
   app's token until an admin reassigns ownership.
+- Every proxied request also carries a **viewer identity assertion**
+  (`X-Agnes-Viewer`, always on, a signed short-lived header the app can read
+  via the scaffold's `agnesViewer.ts`) so an app can personalize or gate a
+  section by who is actually looking, independent of data access. Owners can
+  additionally opt an app into `data_identity: viewer`
+  (`PATCH /api/data-apps/{slug}`, `agnes app set-identity`, Postgres-backed
+  instances only — `501` on DuckDB) so its REST calls run as **owner ∩
+  viewer** instead of the owner alone, narrowing rather than widening
+  access. Full design:
+  [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
 **Draft iteration.** A draft is a registry sibling of a prod app pinned to an
 iteration branch on the *same* git repo (no second repo, no copy) — create one

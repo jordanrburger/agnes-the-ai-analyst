@@ -606,6 +606,37 @@ client, via an owner-scoped token injected as `AGNES_TOKEN` — never through a
 mounted parquet. See spec §8 for the full rationale and the owner-inherited
 access model this implies for sharing.
 
+**Viewer identity assertion** (always on): every proxied HTTP request and WS
+handshake also carries `X-Agnes-Viewer` — a compact HS256 JWT signed with a
+per-app secret (`AGNES_VIEWER_SECRET`, derived from the server's signing key
+plus the current deploy's service-token id, so it rotates in lockstep with
+`AGNES_TOKEN` without being separately stored), claims `sub`/`email`/`name?`/
+`groups` (capped at 200, `groups_truncated` when capped)/`aud`
+(`data-app:<slug>`)/`iat`/`exp` (5 min)/`via`. Any inbound `X-Agnes-Viewer*`
+header from the browser is stripped first, so the header is trustworthy only
+because the signature verifies — the apps share one docker network, so an
+unsigned header would be forgeable by a sibling app. The baked scaffold's
+`server/agnesViewer.ts` (`getViewer`/`requireViewer`/`viewerTokenFrom`) is
+the sanctioned way to read it; new container env `AGNES_APP_SLUG` carries the
+`aud` value it checks against.
+
+**Opt-in viewer data identity** (`data_identity: viewer`, a Postgres-only
+column per the A3 PG-first ratchet — `501 requires_postgres_backend` on a
+DuckDB-backed instance): when set, the proxy additionally adds
+`X-Agnes-Viewer-Token`, a short-lived (10 min) server-signed bearer token the
+app may forward as `Authorization: Bearer …` in place of `AGNES_TOKEN`.
+Agnes then evaluates RBAC as **owner ∩ viewer**, live per request — never a
+straight swap to the viewer's own grants, and no admin god-mode on either
+side — and binds a table access policy's `$user_email`/`$user_id`/
+`$user_groups` (see [`docs/table-access-policies.md`](table-access-policies.md))
+to the viewer rather than the owner. Default mode (`owner`) is unchanged from
+today's behavior: no such header is ever sent. Switching modes redeploys the
+app (the new
+`AGNES_DATA_IDENTITY` env is baked into the container spec, same as
+`AGNES_TOKEN`) via `PATCH /api/data-apps/{slug}`, `agnes app set-identity`,
+or MCP `data_app_set_data_identity`. Full rationale:
+[`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
+
 That token's `data-app:<slug>` scope is enforced fail-closed in
 `app/auth/pat_resolver.py`: it is admitted only on the app data surface —
 `/api/query`, `/api/data`, the `/api/catalog` read routes, `/api/metrics`,
@@ -673,9 +704,10 @@ Python `StaticFiles`/`send_from_directory`/`app.static_folder`); <a
 id="da003"></a>`DA003` an nginx `root`/`alias` serving `/`, `/app`, or a
 bare top-level mount, or `autoindex on`; <a id="da004"></a>`DA004` the whole
 process environment serialized into a response; <a id="da005"></a>`DA005`
-the injected `AGNES_TOKEN` echoed back on a response line (v1 checks that
-name only — arbitrary per-app secret names are noisier to match safely and
-are tracked for a v2); and <a id="da006"></a>`DA006` (informational) debug
+the injected `AGNES_TOKEN`, `AGNES_VIEWER_SECRET`, or the
+`X-Agnes-Viewer-Token` header value echoed back on a response line (beyond
+these three named credentials, arbitrary per-app secret names are noisier to
+match safely and are tracked for a v2); and <a id="da006"></a>`DA006` (informational) debug
 mode left on. `agnes app deploy` prints any findings under the `State:`
 line; `POST .../deploy`'s response carries them as an additive
 `deploy_check` key whenever the scan ran. An externally-hosted repo
@@ -790,7 +822,15 @@ both app-state backends, and polled by the crawl at the SAME two points the
 timeout already checks (unconditionally between delta pages, every 10
 completed items between files), recording `interrupted_reason: "stopped"`.
 A stale flag left over from a previous run is cleared at the START of the
-next one, so a stop can never reach forward past the run it was meant for.
+next one — by comparing the job the flag names (`stop_job_id`) against the
+job that is triggering, so a stop can never reach forward past the run it was
+meant for, and one aimed at a trigger that was merely still queued is never
+mistaken for stale. A separate, monotonic per-connection **run generation**
+(claimed atomically by every trigger, re-checked by the inline crawl, the
+shard planner and every shard child before their own side effects) is what
+stops a handler that outlived its own force-cancelled job: unlike the stop
+flag, which a legitimate retrigger deliberately clears, a generation cannot
+be cleared out from under a zombie.
 Those three reasons, and only those three, mean the persisted state
 describes exactly what was ingested, so a reader may promise that the next
 run resumes. The live checkpoint also carries an `activity` block (current
@@ -983,7 +1023,8 @@ load-bearing.
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |
 | Run observability | `extraction_runs` (PG), `app/api/admin_extraction.py` | keyed by `connection_id` only — any connector's runs land here |
-| Cooperative stop | `config.extraction.stop_requested_at` on `source_connections` | generic column, generic endpoint mechanics |
+| Cooperative stop | `config.extraction.stop_requested_at`/`stop_job_id` on `source_connections` | generic column, generic endpoint mechanics |
+| Run ownership | `config.extraction.run_generation` on `source_connections` | generic **storage** (any connector's row already has the column, no schema work), but only the SharePoint crawl claims and checks it today — another connector inherits the counter, not the protection, until its own trigger claims a generation and its own checkpoints re-check it |
 | Configuration | instance-wide `extraction.*` (timeouts, concurrency, LLM stages) | not namespaced per source |
 | Cost accounting | stage-keyed `usage` (`ner`/`ocr`/`facts`), `src/llm_pricing.py` | per run, source-blind |
 | UI | the data-sources card's Run / Run history / activity / preview panels | render the generic endpoints above |
