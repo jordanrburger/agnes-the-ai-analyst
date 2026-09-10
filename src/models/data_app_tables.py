@@ -6,7 +6,7 @@ this table landed after the DuckDB app-state backend was frozen, so there is
 no ``src/db.py`` ladder step and no DuckDB repository sibling. See
 ``docs/migrations.md`` -> "Adding a PG-only feature (post-A3)".
 
-See ``migrations/versions/0119_data_app_tables.py`` for the full design
+See ``migrations/versions/0120_data_app_tables.py`` for the full design
 rationale (why a hosted data app needs an owned, catalog-visible table at
 all, why ``columns``/``primary_key`` are JSONB rather than normalized rows,
 and why ``view_name`` carries its own UNIQUE constraint alongside

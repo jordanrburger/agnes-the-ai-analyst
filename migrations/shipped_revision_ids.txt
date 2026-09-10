@@ -34,7 +34,6 @@
 # Comment lines (like this one) and blank lines are ignored. One revision id
 # per line otherwise. Order is chain order (oldest first) for readability
 # only — the tests treat this as a set.
-
 0001_baseline
 0002_audit_log
 0003_rbac
@@ -166,8 +165,4 @@
 0117_llm_observability
 0118_export_watermarks
 0119_issue_reports
-0113_data_app_tables
-0114_data_app_tables
-0115_data_app_tables
-0116_data_app_tables
-0119_data_app_tables
+0120_data_app_tables
