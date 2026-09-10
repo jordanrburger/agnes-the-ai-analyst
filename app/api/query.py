@@ -1747,7 +1747,10 @@ def _assert_select_only(sql_lower: str) -> None:
         if _reserved in masked_body:
             raise HTTPException(
                 status_code=400,
-                detail=(f"{_reserved}() is reserved for access-policy bodies and cannot be called from a query"),
+                detail=(
+                    f"{_reserved}() is reserved for access-policy bodies and cannot be "
+                    "called from a query"
+                ),
             )
     # SQL-as-a-string table functions (query/query_table/…): their target never
     # appears as a matchable token, so the RBAC name denylist cannot see it.
@@ -3706,13 +3709,15 @@ def _rewrite_bq_table_refs_to_native(
     2. ``bq."<ds>"."<tbl>"`` (and the unquoted variant) → ``\\`<project>.<ds>.<tbl>\\````.
        Distinct pattern from Pass 1, no overlap, separate re.sub.
 
-    The rewrite is regex-only (no SQL parser): a registered name appearing
-    inside a string literal (e.g. an `IN (...)` value or a `LIKE` pattern)
-    will also be rewritten. This is acceptable because (a) it's vanishingly
-    rare to have a string literal exactly matching a registered table name,
-    and (b) when it does happen the caller's error path covers the case
-    (dry-run falls back to per-table SELECT * estimate; execution falls
-    through to the ATTACH-catalog path).
+    The rewrite is regex-only (no SQL parser), but string literals and
+    comments are handled LEXICALLY: `rewrite_bare_names`
+    (`src/remote_engines.py`) matches Pass 1 against a copy of the SQL masked
+    by BigQuery's own lexical rules (`src.sql_masking.mask_engine_sql` —
+    backslash escapes, triple-quoted and `r`/`b`-prefixed literals, `"…"` as a
+    string, `--` / `#` / `/* */` comments) and splices replacements into the
+    ORIGINAL text by span. A registered name that is only a string's VALUE
+    (`SELECT 'unit_economics' AS tag`) or sits in a comment is therefore never
+    mistaken for a table reference.
 
     CTE shadowing: a `WITH unit_economics AS (...)` followed by `FROM
     unit_economics` would also rewrite the `FROM` reference. BQ then treats
@@ -3720,20 +3725,26 @@ def _rewrite_bq_table_refs_to_native(
     the consequence — over-estimation for dry-run, fall-through-to-ATTACH
     via BQ parse error for execution.
 
-    TODO(durable fix): the residual cases above — string literals, CTE
-    shadowing, and a non-keyword name that collides with a *column* name
-    (`SELECT revenue FROM revenue` rewrites all three occurrences) — all
-    come from the same root cause: this is a regex over unparsed SQL, so it
-    cannot tell an identifier's role apart. `_sql_referenced_names` already
-    asks DuckDB's own parser (`json_serialize_sql`) which names are
-    `BASE_TABLE` references and is the right oracle here too, but it hands
-    back a *set of names*, not source positions, so position-accurate
-    rewriting needs more than a call swap: either a placeholder
-    substitution round-tripped through `json_deserialize_sql` (which
-    reformats the statement and drops comments) or a real tokenizer. It
-    also declines on backtick-quoted BQ paths — first-class input on this
-    path — so the regex must survive as the fallback either way. Left as a
-    design task rather than smuggled into the keyword fix below.
+    TODO(durable fix): the residual cases — CTE shadowing and a non-keyword
+    name that collides with a *column* name (`SELECT revenue FROM revenue`
+    rewrites all three occurrences) — come from the same root cause: this is
+    a regex over unparsed SQL, so it cannot tell an identifier's SYNTACTIC
+    ROLE apart (a lexer, which the literal/comment fix above added, can only
+    tell DATA from CODE — it says nothing about which parsed node a bare name
+    occupies). `_sql_referenced_names` already asks DuckDB's own parser
+    (`json_serialize_sql`) which names are `BASE_TABLE` references and is the
+    right oracle here too, but it hands back a *set of names*, not source
+    positions, so position-accurate rewriting needs more than a call swap:
+    either a placeholder substitution round-tripped through
+    `json_deserialize_sql` (which reformats the statement and drops
+    comments) or a real tokenizer. It also declines on backtick-quoted BQ
+    paths — first-class input on this path — so the regex must survive as
+    the fallback either way. Left as a design task rather than smuggled into
+    the keyword fix below.
+
+    TODO: Pass 2 (`bq."ds"."tbl"`) — and the Databricks `dbx.` path pass in
+    `connectors/databricks/remote.py::rewrite_to_native` — still run on
+    UNMASKED SQL, so a path-shaped string literal is rewritten too.
     """
     out = sql
 
@@ -3773,7 +3784,7 @@ def _rewrite_bq_table_refs_to_native(
         # when Databricks needed the identical rewrite against a different
         # target syntax; every hazard it guards against (and the issue that
         # found each one) is documented at the definition.
-        out = rewrite_bare_names(out, name_to_target)
+        out = rewrite_bare_names(out, name_to_target, dialect="bigquery")
 
     # Pass 2: bq."ds"."tbl" / bq.ds.tbl → `<project>.<ds>.<tbl>`.
     def _bq_path_repl(m: re.Match) -> str:
