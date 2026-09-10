@@ -3002,6 +3002,19 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
                     install_snowflake_adbc_driver()
                 conn.execute(f"LOAD {extension};")
                 token = resolve_remote_attach_token(token_env)
+                if token_env and not token and extension == SF_EXTENSION:
+                    # The generic resolver reads env + the instance-wide
+                    # named secret only; a wizard-created connection keeps
+                    # its credential in its OWN vault slot, so without this
+                    # the ATTACH below went out with no token at all and
+                    # every remote Snowflake row returned nothing (Devin
+                    # Review on #2438's PR). Mirrors the rebuild path in
+                    # src/orchestrator.py. Gated on the extension: a
+                    # connector must not be handed another connector's
+                    # connection credential.
+                    from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
+
+                    token = resolve_snowflake_token_for_token_env(token_env)
                 safe_url = escape_sql_string_literal(url)
 
                 # BQ-specific: refresh token from GCE metadata, create session-scoped

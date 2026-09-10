@@ -228,3 +228,148 @@ class TestTheRemoteAttachPathSeesTheSlot:
         from connectors.snowflake.settings import resolve_snowflake_passphrase_for_token
 
         assert resolve_snowflake_passphrase_for_token("") is None
+
+
+class TestTheAttachPathResolvesAWizardStoredCredential:
+    """``resolve_snowflake_token_for_token_env`` — the other half of what the
+    replay path needs, and the reason the passphrase fix above was previously
+    unreachable in practice (Devin Review on the PR).
+
+    ``src.orchestrator_security.resolve_remote_attach_token`` reads only the
+    process environment and the instance-wide named-secret vault. A
+    wizard-created connection keeps its credential in its OWN slot, so that
+    resolver returned "" and the replay path's ``token_env … not resolvable,
+    skipping`` guard dropped the ATTACH entirely — remote Snowflake rows
+    returned nothing for password and key-pair alike, whatever the passphrase
+    resolved to.
+    """
+
+    def test_the_generic_resolver_cannot_see_the_slot(self, sf_env):
+        """The premise, pinned: if this ever starts working, the
+        connector-side fallback below is redundant and should go."""
+        from src.orchestrator_security import resolve_remote_attach_token
+
+        _key_pair_row("sf-attach", is_default=True)
+
+        assert resolve_remote_attach_token("SNOWFLAKE_PRIVATE_KEY") == ""
+
+    def test_the_key_pair_private_key_resolves_from_the_slot(self, sf_env):
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_token_for_token_env,
+        )
+
+        _key_pair_row("sf-attach", is_default=True)
+
+        assert "BEGIN PRIVATE KEY" in resolve_snowflake_token_for_token_env(SF_PRIVATE_KEY_ENV)
+
+    def test_the_password_resolves_from_the_slot_too(self, sf_env):
+        """Not a key-pair-only bug: a wizard-stored password was equally
+        invisible to the replay path."""
+        from connectors.snowflake.settings import SF_TOKEN_ENV, resolve_snowflake_token_for_token_env
+        from src.repositories import connection_secrets_repo, source_connections_repo
+
+        source_connections_repo().create(
+            id="sf-pw",
+            name="sf-pw",
+            source_type="snowflake",
+            config={"account": "a", "user": "u", "database": "d", "warehouse": "w"},
+            is_default=True,
+        )
+        connection_secrets_repo().upsert("sf-pw", "row-password")
+
+        assert resolve_snowflake_token_for_token_env(SF_TOKEN_ENV) == "row-password"
+
+    def test_a_key_pair_row_does_not_answer_the_password_env(self, sf_env):
+        """The token_env must still gate: a key-pair connection asked for
+        SNOWFLAKE_PASSWORD has no password to give, and handing back the
+        private key would ship the wrong credential."""
+        from connectors.snowflake.settings import SF_TOKEN_ENV, resolve_snowflake_token_for_token_env
+
+        _key_pair_row("sf-attach", is_default=True)
+
+        assert resolve_snowflake_token_for_token_env(SF_TOKEN_ENV) == ""
+
+    def test_an_unknown_token_env_gets_nothing(self, sf_env):
+        from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
+
+        _key_pair_row("sf-attach", is_default=True)
+
+        assert resolve_snowflake_token_for_token_env("SOME_OTHER_ENV") == ""
+
+    def test_no_row_at_all_gets_nothing(self, sf_env):
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_token_for_token_env,
+        )
+
+        assert resolve_snowflake_token_for_token_env(SF_PRIVATE_KEY_ENV) == ""
+
+    def test_no_token_env_gets_nothing(self, sf_env):
+        from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
+
+        assert resolve_snowflake_token_for_token_env("") == ""
+
+    def test_both_attach_call_sites_use_the_fallback(self):
+        """Source-text pin: the rebuild path (src/orchestrator.py) and the
+        query-time re-attach (src/db.py) must BOTH have it, or remote
+        Snowflake works after a rebuild and breaks on the next fresh
+        read-only connection."""
+        import pathlib as _p
+
+        for path in ("src/orchestrator.py", "src/db.py"):
+            src = _p.Path(path).read_text()
+            assert "resolve_snowflake_token_for_token_env" in src, f"{path} misses the fallback"
+            # …and gated on the extension, so no other connector can be
+            # handed a Snowflake connection's credential.
+            idx = src.index("resolve_snowflake_token_for_token_env")
+            guard = src.rindex("extension == SF_EXTENSION", 0, idx)
+            assert src.index("resolve_remote_attach_token(token_env)") < guard < idx
+
+
+class TestTheEmptyPassphraseState:
+    """The slot's third state: present-but-empty = "this key is not
+    encrypted", which does NOT fall back to the instance-wide secret.
+
+    Without it, "unencrypted key" and "no per-connection setting" are the
+    same absence, so rotating to an unencrypted key on an instance that
+    still has the legacy global passphrase set handed that stale value to
+    the new key and failed to load it (Devin Review on the PR).
+    """
+
+    def test_an_empty_slot_beats_the_global_fallback(self, sf_env, monkeypatch):
+        from app.secrets_vault import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        _key_pair_row("sf-rotated", is_default=True)
+        connection_secrets_repo().upsert(passphrase_secret_key("sf-rotated"), "")
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
+
+        assert _resolve("sf-rotated")["private_key_passphrase"] == ""
+
+    def test_the_attach_path_agrees(self, sf_env, monkeypatch):
+        from app.secrets_vault import passphrase_secret_key
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_passphrase_for_token,
+        )
+        from src.repositories import connection_secrets_repo
+
+        _key_pair_row("sf-rotated", is_default=True)
+        connection_secrets_repo().upsert(passphrase_secret_key("sf-rotated"), "")
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
+
+        assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) is None
+
+    def test_deleting_the_slot_restores_the_fallback(self, sf_env, monkeypatch):
+        """DELETE keeps its own meaning — "this connection has no opinion" —
+        which is how an operator hands the decision back to the instance."""
+        from app.secrets_vault import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        _key_pair_row("sf-rotated", is_default=True)
+        connection_secrets_repo().upsert(passphrase_secret_key("sf-rotated"), "")
+        connection_secrets_repo().delete(passphrase_secret_key("sf-rotated"))
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
+
+        assert _resolve("sf-rotated")["private_key_passphrase"] == "legacy-pass"

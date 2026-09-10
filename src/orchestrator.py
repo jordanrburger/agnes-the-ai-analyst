@@ -1585,6 +1585,16 @@ class SyncOrchestrator:
                 continue
 
             token = resolve_remote_attach_token(token_env)
+            if token_env and not token and extension == SF_EXTENSION:
+                # The generic resolver reads env + the instance-wide named
+                # secret only; a wizard-created connection keeps its
+                # credential in its OWN vault slot, so without this the
+                # guard below dropped every such ATTACH (Devin Review on
+                # #2438's PR). Gated on the extension: a connector must not
+                # be handed another connector's connection credential.
+                from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
+
+                token = resolve_snowflake_token_for_token_env(token_env)
             if token_env and not token:
                 logger.warning("Remote attach %s: token_env %s not resolvable, skipping", alias, token_env)
                 continue

@@ -31,10 +31,20 @@
   resolving from the old name, which stays as the fallback. This covers the
   remote-ATTACH path too (`rebuild` / re-attach), which resolves the passphrase
   by `token_env` rather than by connection.
-- **Rotating a Snowflake key to an unencrypted one clears its passphrase.** The
+- **Remote Snowflake tables work with a wizard-created connection.** The
+  remote-ATTACH replay path resolved a `_remote_attach` row's `token_env` only
+  from the environment and the instance-wide secret vault, never from the
+  connection's own slot — so a connection whose credential the wizard stored
+  resolved to no token and the ATTACH was skipped, for password and key-pair
+  alike, and every `query_mode='remote'` Snowflake row returned nothing.
+- **Rotating a Snowflake key to an unencrypted one drops its passphrase.** The
   wizard left the old passphrase behind, so the next attach handed a passphrase
-  to an unencrypted PEM and failed. The passphrase is now saved or cleared with
-  the key it belongs to; a coordinate-only edit leaves it untouched.
+  to an unencrypted PEM and failed. The passphrase is now written with the key
+  it belongs to; a coordinate-only edit leaves it untouched. A blank passphrase
+  is stored as an explicit "this key is not encrypted" rather than as an absent
+  setting — absence still means "fall back to `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`",
+  which on an instance that has one set would otherwise reintroduce the failure.
+  `agnes admin connection secret <id> --kind passphrase` accepts a bare Enter.
 - **`GET /api/admin/source-connections` reports the passphrase slot.** The list
   endpoint's batched annotator omitted `has_passphrase_secret`, so a collection
   response hid a slot the single-connection response reported.

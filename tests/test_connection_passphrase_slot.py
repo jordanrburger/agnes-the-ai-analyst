@@ -122,6 +122,58 @@ class TestStorePassphrase:
         assert resp.status_code == 400
         assert "passphrase_only_for_snowflake" in resp.text
 
+    def test_an_empty_passphrase_is_accepted_and_stored(self, seeded_app):
+        """The slot's third state: "this key is not encrypted". It has to be
+        writable, or that is indistinguishable from "no per-connection
+        setting" and the legacy instance-wide passphrase applies to a
+        freshly-rotated unencrypted key (Devin Review on the PR)."""
+        from app.secrets_vault import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "", "kind": "passphrase"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 204, resp.text
+        # Present-and-empty, NOT absent — the whole point.
+        assert connection_secrets_repo().get(passphrase_secret_key(conn_id)) == ""
+        assert connection_secrets_repo().has(passphrase_secret_key(conn_id)) is True
+
+    def test_an_empty_value_is_still_refused_for_every_other_kind(self, seeded_app):
+        """For a storage token or a master token an empty write is a
+        mistake, not a statement — the carve-out is passphrase-only."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "", "kind": "storage"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "secret value required" in resp.text
+
+    def test_an_empty_write_is_refused_before_the_snowflake_check(self, seeded_app):
+        """Order matters only in what it reports: a non-snowflake connection
+        asked for an empty passphrase should hear about the TYPE, which is
+        the actual problem."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _create(
+            c, token, "databricks", {"host": "https://dbx.example.com", "warehouse_id": "wh1"}, "dbx-empty"
+        )
+
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "", "kind": "passphrase"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "passphrase_only_for_snowflake" in resp.text
+
     def test_unknown_kind_still_refused(self, seeded_app):
         c, token = seeded_app["client"], seeded_app["admin_token"]
         conn_id = _snowflake(c, token)
@@ -330,44 +382,66 @@ class TestTheWizardWritesToTheSlot:
         assert "/api/admin/datasource-secrets/${encodeURIComponent(_SF_PASSPHRASE_ENV_DEFAULT)}" not in src
         assert "_SF_PASSPHRASE_ENV_DEFAULT" not in src
 
-    def _passphrase_block(self) -> str:
-        """The passphrase half of the Snowflake save.
+    _ELSE_IF = 'else if (authType === "key_pair" && passphrase) {'
+    _GUARD = 'if (authType === "key_pair" && privateKey) {'
 
-        Anchored on ``const rpp = passphrase`` — NOT on the
-        ``authType === "key_pair" && privateKey`` guard, which the
-        private-key store block above it shares verbatim, so an ``index()``
-        on that lands in the wrong block and reads past it by luck.
+    def _passphrase_block(self) -> str:
+        """The passphrase half of the Snowflake save — both branches.
+
+        Anchored by walking BACK from the ``else if`` (which is unique) to
+        the ``privateKey`` guard that opens the passphrase branch. Not by
+        ``index()`` on that guard: the private-key STORE block above shares
+        it verbatim, so a forward search lands in the wrong block and only
+        reads the right one by luck of the window size.
         """
         from tests._admin_data_sources_source import read_admin_data_sources_source
 
         src = read_admin_data_sources_source()
-        start = src.index("const rpp = passphrase")
-        return src[start : src.index("_setWizStep(2)", start)]
+        else_if = src.index(self._ELSE_IF)
+        start = src.rindex(self._GUARD, 0, else_if)
+        return src[start : src.index("_setWizStep(2)", else_if)]
 
     def test_it_puts_the_passphrase_kind_on_the_connection(self):
         block = self._passphrase_block()
         assert 'kind: "passphrase"' in block
         assert "${API_CONNECTIONS}/${_sfConnId}/secret" in block
 
-    def test_saving_a_new_key_without_a_passphrase_clears_the_slot(self):
+    def test_saving_a_new_key_writes_the_passphrase_field_verbatim(self):
         """Rotation hazard the per-connection slot introduced (Copilot on the
         PR): the passphrase belongs to one specific key, so replacing the key
-        with an unencrypted one and leaving the optional field blank has to
-        CLEAR the slot. Left behind, `_resolve_row_passphrase` keeps returning
-        it and the next attach hands a passphrase to an unencrypted PEM."""
-        block = self._passphrase_block()
-        assert "?kind=passphrase" in block
-        assert 'method: "DELETE"' in block
+        with an unencrypted one and leaving the optional field blank must not
+        leave the old passphrase in place — the next attach would hand it to
+        an unencrypted PEM.
 
-    def test_the_clear_is_gated_on_a_new_key_being_saved(self):
+        Blank writes an EMPTY passphrase rather than DELETEing the slot: the
+        two are different states, and absence lets the legacy instance-wide
+        passphrase apply, which on an instance that still has one set
+        reintroduces the same failure (Devin Review on the PR)."""
+        block = self._passphrase_block()
+        assert 'kind: "passphrase"' in block
+        assert "value: passphrase" in block
+        # An actual HTTP DELETE, not the word — it appears in the comment
+        # right there explaining why this branch no longer issues one.
+        assert 'method: "DELETE"' not in block
+        assert "?kind=passphrase" not in block
+
+    def test_the_empty_write_is_gated_on_a_new_key_being_saved(self):
         """Not on the passphrase field alone: an admin who re-opens the
         wizard to fix a coordinate types neither field, and must not lose the
-        stored passphrase for the key still in place."""
+        stored passphrase for the key still in place. So the unconditional
+        write lives under the `privateKey` guard, and the branch that fires
+        without a new key is itself gated on a typed passphrase."""
         from tests._admin_data_sources_source import read_admin_data_sources_source
 
         src = read_admin_data_sources_source()
-        guard = src.rindex('if (authType === "key_pair" && privateKey) {', 0, src.index("const rpp = passphrase"))
-        assert guard < src.index("const rpp = passphrase")
+        else_if = src.index(self._ELSE_IF)
+        guard = src.rindex(self._GUARD, 0, else_if)
+        # The verbatim write sits between the guard and the else-if…
+        write = src.index('kind: "passphrase"', guard)
+        assert guard < write < else_if
+        # …and the only other passphrase write is inside the else-if, which
+        # requires a typed value.
+        assert src.index('kind: "passphrase"', else_if) > else_if
 
     def test_a_passphrase_typed_alone_still_saves(self):
         """The complement: an admin fixing a wrong passphrase for the key

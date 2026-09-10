@@ -390,11 +390,20 @@ def set_secret(
             except OSError as exc:
                 typer.echo(f"Error: could not read {from_file}: {exc}", err=True)
                 raise typer.Exit(1) from exc
-        if not token:
+        if not token and kind != "passphrase":
             typer.echo(f"Error: {from_file} is empty", err=True)
             raise typer.Exit(1)
     else:
-        token = typer.prompt("Passphrase" if kind == "passphrase" else "Token", hide_input=True)
+        token = typer.prompt(
+            "Passphrase" if kind == "passphrase" else "Token",
+            hide_input=True,
+            # An empty passphrase is a real value for this kind — "this
+            # connection's key is not encrypted" — so the prompt must accept
+            # a bare Enter instead of re-asking. Every other kind keeps the
+            # default (non-empty required).
+            default="" if kind == "passphrase" else None,
+            show_default=False,
+        )
     resp = api_put(f"/api/admin/source-connections/{connection_id}/secret", json={"value": token, "kind": kind})
     if resp.status_code not in (200, 204):
         _fail(resp)

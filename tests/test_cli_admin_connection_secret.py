@@ -137,6 +137,51 @@ class TestSetSecret:
         assert "bad kind" in result.output
 
 
+class TestEmptyPassphrase:
+    """A blank passphrase is a real value for this kind: "this connection's
+    key is not encrypted", which is a different state from having no
+    per-connection setting at all (the latter falls back to the legacy
+    instance-wide secret). So the prompt has to accept a bare Enter — see
+    `app.secrets_vault.passphrase_secret_key` for the three states."""
+
+    def test_a_bare_enter_stores_an_empty_passphrase(self):
+        with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase"],
+                input="\n",
+            )
+        assert result.exit_code == 0, result.output
+        put.assert_called_once_with(
+            "/api/admin/source-connections/CONN/secret",
+            json={"value": "", "kind": "passphrase"},
+        )
+
+    def test_an_empty_file_is_accepted_for_a_passphrase(self, tmp_path):
+        f = tmp_path / "none.txt"
+        f.write_text("   \n")
+        with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase", "--from-file", str(f)],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"] == {"value": "", "kind": "passphrase"}
+
+    def test_an_empty_file_is_still_refused_for_a_token(self, tmp_path):
+        """The carve-out is passphrase-only — an empty storage token is a
+        mistake, not a statement."""
+        f = tmp_path / "empty.pem"
+        f.write_text("   \n")
+        with patch("cli.commands.admin_connection.api_put") as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--from-file", str(f)],
+            )
+        assert result.exit_code != 0
+        put.assert_not_called()
+
+
 class TestWarnsWhenTheTypeIgnoresItsSlot:
     """`--kind storage` on a type with no credential of its own.
 

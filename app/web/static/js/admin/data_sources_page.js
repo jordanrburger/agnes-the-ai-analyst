@@ -4154,20 +4154,25 @@ async function _saveSnowflakeAndContinue() {
          key being saved, not on the passphrase field alone: an admin who
          re-opens the wizard to fix a coordinate types neither, and must not
          lose the stored passphrase for the key that is still in place. */
-      const rpp = passphrase
-        ? await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
-            method: "PUT", credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
-          })
-        : await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret?kind=passphrase`, {
-            method: "DELETE", credentials: "include",
-          });
+      /* Blank writes an EMPTY passphrase, it does not DELETE the slot. The
+         two are different states: empty says "this key is not encrypted",
+         while absent says "this connection has no opinion" and lets the
+         legacy instance-wide SNOWFLAKE_PRIVATE_KEY_PASSPHRASE apply — which
+         on an instance that still has one set would hand the stale global
+         value to the new unencrypted key (Devin Review on the PR). */
+      const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
+        method: "PUT", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
+      });
       if (!rpp.ok) throw new Error("passphrase secret save failed");
       document.getElementById("ds-sf-key-passphrase").value = "";
     } else if (authType === "key_pair" && passphrase) {
       /* No new key, but a passphrase typed on its own — the admin is fixing
-         a wrong passphrase for the key already stored. */
+         a wrong passphrase for the key already stored. Guarded on a typed
+         value, unlike the branch above: with no new key AND no passphrase
+         there is nothing to say, and writing an empty one here would clear
+         the passphrase of a key that is still in place. */
       const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },

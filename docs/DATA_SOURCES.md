@@ -83,10 +83,33 @@ for such a type rather than reporting a false success.
 `passphrase` is per connection. Before it existed the only store was the
 instance-global `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` secret, so a second
 key-pair connection with a differently-encrypted key overwrote the first
-one's passphrase and broke its next attach with a PEM error (#2438). That
-named secret stays readable as the fallback — a connection saved before the
-slot existed, and an instance that sets the passphrase in the ENVIRONMENT,
+one's passphrase and broke its next attach with a PEM error (#2438). It has
+three meaningful states:
+
+| Slot | Means | Resolves to |
+|---|---|---|
+| absent | this connection has no opinion | `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` (env, then vault) |
+| set, non-empty | that passphrase | itself; the fallback is not consulted |
+| set, **empty** | this connection's key is not encrypted | nothing; the fallback is not consulted |
+
+The empty state is what makes rotation safe: without it, "unencrypted key"
+and "no per-connection setting" are the same absence, so rotating to an
+unencrypted key on an instance that still has the legacy global passphrase
+set would hand that stale value to the new key. `agnes admin connection
+secret <id> --kind passphrase` accepts a bare Enter to write it; a `DELETE`
+of the slot restores the fallback.
+
+That named secret stays readable — a connection saved before the slot
+existed, and an instance that sets the passphrase in the ENVIRONMENT,
 resolve unchanged.
+
+The credential in the `storage` slot is also what the remote-ATTACH replay
+path uses: a `_remote_attach` row carries only a `token_env` NAME, and the
+generic resolver behind it reads the process environment and the
+instance-wide named-secret vault, so `connectors/snowflake/settings.py`
+supplies the connection-slot value for both the credential
+(`resolve_snowflake_token_for_token_env`) and the passphrase
+(`resolve_snowflake_passphrase_for_token`).
 
 ### Creating a connection from the CLI
 

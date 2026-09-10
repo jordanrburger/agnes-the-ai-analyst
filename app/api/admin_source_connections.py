@@ -104,7 +104,12 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
-from app.secrets_vault import VaultKeyNotConfiguredError, can_store_secrets
+from app.secrets_vault import (
+    VaultKeyNotConfiguredError,
+    can_store_secrets,
+    master_secret_key,
+    passphrase_secret_key,
+)
 from connectors.keboola.semantic_layer import MasterTokenRequiredError, require_master_token
 from connectors.keboola.storage_api import KeboolaStorageClient, StorageApiError, is_upstream_client_error
 from src.keboola_chat_tools import (
@@ -234,35 +239,39 @@ class SecretBody(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def master_secret_key(connection_id: str) -> str:
-    """Vault key for a connection's Keboola master (owner) Storage API token —
-    a separate slot from the plain storage token (see ``SecretBody.kind``).
-    Shared with the semantic-layer sync (which requires a master token)."""
-    return f"{connection_id}:master"
-
-
-def passphrase_secret_key(connection_id: str) -> str:
-    """Vault key for a Snowflake connection's key-pair passphrase — a third
-    slot, alongside ``storage`` (the private key itself) and ``master``.
-
-    Same synthetic-key trick as :func:`master_secret_key`: the
-    ``connection_secrets`` store is keyed on one opaque string, so a second
-    (and now third) per-connection secret needs no schema change.
-
-    Why a slot and not a named secret: the passphrase used to go to the ONE
-    instance-global ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource secret
-    while the private key itself went to the connection's own slot, so a
-    second key-pair connection with a differently-encrypted key silently
-    overwrote the first one's passphrase and broke its next attach with a PEM
-    error (#2438). A per-connection ENV NAME cannot fix that — the name would
-    have to clear `is_config_secret_env_allowed`, `_reject_disallowed_config_
-    token_envs` AND `DATA_SOURCE_SECRET_NAMES`, all exact-membership sets by
-    design — whereas a connection's own vault slot is per-connection by
-    construction and is not selected by an admin-writable name at all (see
-    ``connectors.snowflake.settings._resolve_row_secret``'s note on exactly
-    that distinction).
-    """
-    return f"{connection_id}:passphrase"
+# The vault-key derivations live in ``app.secrets_vault`` — the storage
+# layout belongs beside the store, and ``connectors/{keboola,snowflake}/``
+# resolve these keys too (a connector importing ``app.api.*`` for a string
+# format points the dependency the wrong way — Devin Review on #2438's PR).
+# Re-exported here because this module was their original home and is still
+# where most callers import them from.
+#
+# ``passphrase_secret_key`` names a slot with THREE meaningful states, and
+# :func:`_store_connection_secret` is what enforces them:
+#
+# * **absent** — this connection says nothing; the instance-wide
+#   ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` fallback applies. What a row saved
+#   before this slot existed, or an env-configured instance, looks like.
+# * **present, non-empty** — that passphrase; the fallback is not consulted.
+# * **present, EMPTY** — this connection's key is not encrypted; the fallback
+#   is not consulted either.
+#
+# The third state is what makes rotation safe. Without it "unencrypted key"
+# and "no per-connection setting" are the same absence, so an instance that
+# still has the legacy global passphrase set would hand it to a
+# freshly-rotated unencrypted key and fail to load it — which is why an empty
+# value is accepted for this kind alone.
+#
+# Why a slot and not a named secret at all: the passphrase used to go to the
+# ONE instance-global ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource secret
+# while the private key itself went to the connection's own slot, so a second
+# key-pair connection with a differently-encrypted key silently overwrote the
+# first one's passphrase and broke its next attach with a PEM error (#2438).
+# A per-connection ENV NAME cannot fix that — the name would have to clear
+# `is_config_secret_env_allowed`, `_reject_disallowed_config_token_envs` AND
+# `DATA_SOURCE_SECRET_NAMES`, all exact-membership sets by design — whereas a
+# connection's own vault slot is per-connection by construction and is not
+# selected by an admin-writable name at all.
 
 
 def _log_host(stack_url: str) -> str:
@@ -1574,10 +1583,15 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
     preflight/identity-recording behavior lands in exactly one place instead
     of two copies drifting apart.
     """
-    if not value:
-        raise HTTPException(status_code=400, detail="secret value required")
     if kind not in ("storage", "master", "passphrase"):
         raise HTTPException(status_code=400, detail="invalid_kind")
+    if not value and kind != "passphrase":
+        raise HTTPException(status_code=400, detail="secret value required")
+    # An EMPTY passphrase is a real value, and the only way to say "this
+    # connection's key is not encrypted" — see `passphrase_secret_key` for
+    # the three states and why absence cannot mean it (Devin Review on
+    # #2438's PR). Every other kind keeps refusing an empty write: for those
+    # it is a mistake, not a statement.
 
     # Refuse a doomed write before asking Keboola anything. Both branches below
     # now preflight the token upstream, and a round-trip to validate a secret

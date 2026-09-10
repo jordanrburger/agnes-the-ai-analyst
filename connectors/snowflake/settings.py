@@ -114,26 +114,35 @@ def _resolve_row_passphrase(connection: Dict[str, Any], env_name: str) -> str:
     (#2438) — while the private key itself was already per-connection in the
     row's own ``storage`` slot.
 
+    The slot has THREE states and this reads all three (see
+    ``app.api.admin_source_connections.passphrase_secret_key``): absent falls
+    back, non-empty wins, and **present-but-empty means "this key is not
+    encrypted" and also does not fall back**. That last one is why the check
+    below is ``is not None`` rather than truthiness: an admin who rotates to
+    an unencrypted key needs a way to say so, and on an instance that still
+    has the legacy global passphrase set, treating that as absence would hand
+    the stale global value to the new key and fail to load it (Devin Review
+    on #2438's PR).
+
     The fallback is not deprecated and is not a migration step: a row saved
     before the slot existed keeps resolving from the named secret, and an
     instance that sets the passphrase through the ENVIRONMENT (never through
     Agnes) keeps working unchanged. It is only ever reached when this
-    connection has no slot of its own, so a filled slot can never be
-    silently shadowed by the shared name.
+    connection has no slot at all, so a slot can never be silently shadowed
+    by the shared name.
 
     Unlike :func:`_resolve_row_secret` this does NOT fall back to the row's
     ``storage`` slot — that one holds the private key, and handing it back as
     the passphrase would feed a PEM to the decrypt step.
     """
     try:
+        from app.secrets_vault import passphrase_secret_key
         from src.repositories import connection_secrets_repo
-
-        from app.api.admin_source_connections import passphrase_secret_key
 
         slot_value = connection_secrets_repo().get(passphrase_secret_key(connection["id"]))
     except Exception:
         slot_value = None
-    if slot_value:
+    if slot_value is not None:
         return slot_value
     return _resolve_secret(env_name)
 
@@ -273,6 +282,43 @@ def resolve_snowflake_settings(connection: Optional[Dict[str, Any]] = None) -> O
     if connection is not None:
         return _resolve_from_connection_row(connection)
     return _resolve_from_instance_config()
+
+
+def resolve_snowflake_token_for_token_env(token_env: str) -> str:
+    """The Snowflake credential named by a ``_remote_attach`` row's
+    ``token_env``, including the one stored in a CONNECTION's own vault slot.
+
+    ``src.orchestrator_security.resolve_remote_attach_token`` — the generic
+    resolver the replay path reaches for first — reads only the process
+    environment and the instance-wide named-secret vault. Neither holds a
+    credential the wizard saved: that lands in the connection's own slot,
+    keyed by connection id. So a wizard-created Snowflake connection resolved
+    to no token at all and the replay path's ``token_env … not resolvable,
+    skipping`` guard dropped the ATTACH — remote Snowflake rows returned
+    nothing, for password and key-pair alike (Devin Review on #2438's PR).
+
+    This is the same row-first resolution
+    :func:`resolve_snowflake_settings` performs, expressed for a caller that
+    has only the NAME to go on. Connector-side on purpose: the generic
+    resolver sits in a security module that must not learn per-connector
+    storage layouts, and the token_env allowlist has already been enforced by
+    the time either call site gets here.
+
+    Returns ``""`` (never None) to match the generic resolver's contract, so
+    the guard's ``if token_env and not token`` reads identically for both.
+    """
+    if not token_env:
+        return ""
+    settings = resolve_snowflake_settings()
+    if not settings:
+        return ""
+    if settings.get("auth_type") == "key_pair":
+        if token_env == settings.get("private_key_env", SF_PRIVATE_KEY_ENV):
+            return settings.get("private_key") or ""
+        return ""
+    if token_env == settings.get("token_env", SF_TOKEN_ENV):
+        return settings.get("password") or ""
+    return ""
 
 
 def resolve_snowflake_passphrase_for_token(token_env: str) -> Optional[str]:
