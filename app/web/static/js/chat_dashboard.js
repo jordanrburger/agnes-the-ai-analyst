@@ -319,31 +319,47 @@ function buildSuggestedActions(_sessions) {
 
 // ---- Suggested next actions — renderer --------------------------------------
 
+/** A starter with a `{{placeholder}}` in it — the one case a click must NOT
+ *  send. The author of the question decides, per question, by writing the
+ *  braces; nothing here guesses. Returns `{text, from, to}` with the braces
+ *  stripped and the span the composer should select, or `null` for the
+ *  ordinary case. */
+export function resolvePlaceholder(raw) {
+  const m = /\{\{\s*([^}]+?)\s*\}\}/.exec(raw || "");
+  if (!m) return null;
+  const hint = m[1].trim();
+  if (!hint) return null;
+  const text = raw.slice(0, m.index) + hint + raw.slice(m.index + m[0].length);
+  return { text, from: m.index, to: m.index + hint.length };
+}
+
 function _runAction(action) {
   if (!action.available) return;
-  // PREFILL, never send.
+  // SEND, unless the question has a blank in it.
   //
-  // A starter used to submit on click, which made it a promise the slot could
-  // not keep: the reader had not seen the text, could not edit it, and paid a
-  // sandbox spawn plus a model turn for a question they had not written. With
-  // a specific question in the box instead, the card becomes a first draft —
-  // click "What was net revenue retention last quarter?", change "quarter" to
-  // "month", send. That is the whole value of a starter, and sending removed
-  // it.
+  // These prefilled for a release, on the argument that a starter should be a
+  // first draft the reader can edit. In practice it made every suggestion a
+  // two-step: click, then look back up at the composer, then find the send
+  // button — for a question that was already complete and already answerable.
+  // The reader had asked for that question by clicking it. Making them
+  // confirm it twice is not consent, it is friction.
   //
-  // It is also what makes the composer the page's centre of gravity rather
-  // than a thing the cards bypass: every question still leaves through the
-  // input the reader is looking at — and it is what makes these countable at
-  // all without new plumbing. There is no client analytics pipeline in Agnes
-  // (no posthog, no event endpoint), so a click cannot be reported anywhere;
-  // but a prefilled question leaves the SAME TEXT as the session's first user
-  // message, which is already persisted. Exact-matching that against the
-  // authored starter set is a lower bound on usage — it undercounts anyone who
-  // edited before sending, which is the honest direction to be wrong in.
+  // The exception is a question the author left a blank in — "…in
+  // {{period}}" — where sending would ask a question nobody wrote. Those
+  // prefill with the blank selected, so the next keystroke replaces it. That
+  // is the only case, it is declared in the content rather than inferred
+  // here, and every plain question is unaffected.
   const text = action.prompt || action.task?.opener;
   if (!text) return;
-  if (_fillComposer) _fillComposer(text);
-  else if (_submitPrompt) _submitPrompt(text); // no prefill wired (topnav) — old behaviour
+
+  const slot = action.kind === "prompt" ? resolvePlaceholder(text) : null;
+  if (slot) {
+    if (_fillComposer) _fillComposer(slot.text, { select: [slot.from, slot.to] });
+    else if (_submitPrompt) _submitPrompt(slot.text);
+    return;
+  }
+  if (_submitPrompt) _submitPrompt(text);
+  else if (_fillComposer) _fillComposer(text); // no submit wired — old behaviour
 }
 
 /** One guided-task row: pale-mint icon tile + bold title, centred under the
@@ -366,9 +382,12 @@ function _renderActionCard(action) {
   btn.className = action.kind === "prompt" ? "rdb-action rdb-action--prompt" : "rdb-action";
   btn.dataset.action = action.id;
   btn.disabled = !action.available;
+  const spoken = action.kind === "prompt" ? (resolvePlaceholder(action.title) || {}).text || action.title : action.title;
   btn.setAttribute(
     "aria-label",
-    `${action.title} — ${action.available ? action.reason : "not available on this instance"}`,
+    action.available
+      ? (spoken === action.title ? spoken : `${spoken} — fill in the highlighted word before sending`)
+      : `${spoken} — not available on this instance`,
   );
 
   const icon = document.createElement("span");
@@ -382,7 +401,24 @@ function _renderActionCard(action) {
   txt.className = "rdb-action-txt";
   const title = document.createElement("span");
   title.className = "rdb-action-title";
-  title.textContent = action.title;
+  // A declared blank is shown as a BLANK, never as `{{quarter}}`. Template
+  // syntax on the face of a card is authoring machinery leaking into the
+  // product, and the reader cannot be expected to know that braces are the
+  // one thing on this page that will not send when clicked. Marked instead —
+  // the word, underlined — so the card looks like the sentence it will put in
+  // the composer, and looks different from the three that just send.
+  const slot = action.kind === "prompt" ? resolvePlaceholder(action.title) : null;
+  if (slot) {
+    title.append(
+      document.createTextNode(slot.text.slice(0, slot.from)),
+    );
+    const blank = document.createElement("span");
+    blank.className = "rdb-action-blank";
+    blank.textContent = slot.text.slice(slot.from, slot.to);
+    title.append(blank, document.createTextNode(slot.text.slice(slot.to)));
+  } else {
+    title.textContent = action.title;
+  }
   const reason = document.createElement("span");
   reason.className = "rdb-action-reason";
   reason.textContent = action.available ? action.reason : "Not available on this instance";
@@ -413,8 +449,9 @@ function _renderActionCard(action) {
  *  An agent with no named scope passes none and falls back to the generic set,
  *  which is the honest answer for it — it reaches whatever its owner does. */
 let _lastStarters = null;
+let _lastScoped = false;
 
-export function updateDashboardSuggestions(sessions, agentStarters) {
+export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // STICKY. Two other callers repaint this row without knowing anything about
   // agents — `initChatDashboard` on boot and chat.js once the sidebar loads —
   // and either one landing after the hero resolved would wipe the selected
@@ -422,14 +459,40 @@ export function updateDashboardSuggestions(sessions, agentStarters) {
   // whatever is current"; passing an explicit array (including `[]`) sets it.
   if (agentStarters === undefined) agentStarters = _lastStarters;
   else _lastStarters = agentStarters;
+  // Whether the SELECTED agent declares a scope, sticky alongside the
+  // starters for the same reason. It is not derivable from the starters: an
+  // agent scoped to a package that has no readable data and an agent scoped
+  // to nothing at all both arrive here as an empty array, and so does the
+  // plain chat, which must still get the generic set.
+  if (opts && "scoped" in opts) _lastScoped = !!opts.scoped;
+  else if (agentStarters !== _lastStarters) _lastScoped = false;
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");
   if (!section || !list) return; // topnav, or dashboard markup not on this page
   const loading = $("rdb-actions-loading");
-  const empty = $("rdb-actions-empty");
   if (loading) loading.hidden = true;
 
-  const actions = (agentStarters && agentStarters.length)
+  // P1. An agent's starters used to win outright, which walked straight past
+  // the `total === 0` guard inside buildSuggestedActions — so an instance with
+  // nothing connected rendered "Nothing is connected yet" directly above four
+  // confident questions about revenue. `tables_total` is RBAC-filtered per
+  // caller, so this catches the case the server-side readiness gate cannot
+  // see: data exists, but not for THIS reader.
+  const reachable = _capabilities ? (_capabilities.tables_total || 0) : null;
+  const useAgentStarters = !!(agentStarters && agentStarters.length) && reachable !== 0;
+
+  // A scoped agent with nothing to offer offers NOTHING. It used to fall
+  // through to buildSuggestedActions, which for an admin meant the governance
+  // question "Who can see what?" appearing under the name of an agent that
+  // has nothing to do with access control — the page answering a question
+  // about this agent with a task belonging to the instance. The reach line
+  // above already says why the list is empty, and that reason is specific to
+  // the agent in a way a generic card cannot be.
+  const scopedWithNothing = _lastScoped && !useAgentStarters && reachable !== 0;
+
+  const actions = scopedWithNothing
+    ? []
+    : useAgentStarters
     ? agentStarters.map((q, i) => ({
         id: `agent-starter-${i}`,
         kind: "prompt",
@@ -446,8 +509,10 @@ export function updateDashboardSuggestions(sessions, agentStarters) {
     : buildSuggestedActions(sessions);
 
   list.innerHTML = "";
-  if (empty) empty.hidden = actions.length > 0;
   for (const action of actions) list.appendChild(_renderActionCard(action));
+  // Nothing to suggest collapses the whole section rather than swapping in a
+  // panel that announces the absence. The hero's reach line says why.
+  section.hidden = actions.length === 0;
 }
 
 // ---- init ---------------------------------------------------------------------

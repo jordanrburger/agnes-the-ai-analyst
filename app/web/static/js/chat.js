@@ -2899,6 +2899,111 @@ function _reachFor(slug) {
  *
  *  Everything is written with textContent: names, roles and package names are
  *  user- and admin-authored. */
+/** The capability snapshot, parsed once. `readCapabilitySnapshot` is called
+ *  from boot and hands its result to the dashboard; the hero needs the same
+ *  blob on every agent switch, and re-parsing it per switch is work with no
+ *  new information in it — the blob is rendered with the page and never
+ *  changes. */
+let _capSnapshot;
+function _capabilitySnapshot() {
+  if (_capSnapshot === undefined) _capSnapshot = readCapabilitySnapshot();
+  return _capSnapshot;
+}
+
+/** The reach line: what this agent can see, or why it can see nothing.
+ *
+ *  Four outcomes, and they are not interchangeable — an agent nobody finished
+ *  setting up and an agent whose credential expired both show no suggestions,
+ *  and the reader can only tell which from this line.
+ *
+ *  A blocked package is an infrastructure fact. An admin gets the count and
+ *  the names, because they can go and fix it. A member does not: they cannot
+ *  act on it, and a landing page is not where someone learns that a source
+ *  they have never heard of lost its token. They still get told the agent
+ *  cannot answer, because the alternative — a named agent, a description and
+ *  a silent empty page — reads as broken rather than as temporarily
+ *  unavailable. */
+function _paintReach(reach, reachData) {
+  reach.textContent = "";
+  reach.classList.remove("is-note");
+  const isAdmin = !!(_capabilitySnapshot() || {}).is_admin;
+  const items = (reachData && reachData.items) || [];
+  const ready = items.filter((i) => !i.blocked);
+  const blocked = items.filter((i) => i.blocked);
+
+  const note = (text, link) => {
+    reach.classList.add("is-note");
+    const s = document.createElement("span");
+    s.className = "cld-reach-note";
+    s.textContent = text;
+    reach.appendChild(s);
+    if (link) {
+      const a = document.createElement("a");
+      a.className = "cld-reach-act";
+      a.href = link.href;
+      a.textContent = link.label;
+      reach.appendChild(a);
+    }
+  };
+
+  // Declares no scope — the plain chat, or an agent pointed at nothing in
+  // particular. Both reach whatever their owner reaches, and saying so beats
+  // a silent gap where the other agents list two package names.
+  if (!reachData || !reachData.scoped) {
+    const s = document.createElement("span");
+    s.className = "cld-reach-all";
+    // "Everything you can reach" is a claim about a set, and on an instance
+    // where that set is EMPTY it is the page's most confident lie — it reads
+    // as unrestricted access to data that is not there. The number is the
+    // caller's own RBAC-filtered count, so this is also right for a member on
+    // a loaded instance nobody has granted them anything on.
+    const reachable = (_capabilitySnapshot() || {}).tables_total;
+    s.textContent = reachable === 0 ? "Nothing connected yet" : "Everything you can reach";
+    reach.appendChild(s);
+    return;
+  }
+
+  // Scoped, but there is nothing in the scope. Agents are owner-only today
+  // (agents_repo().list_for_user is WHERE owner_user_id = ?), so the person
+  // reading this is the person who built it and the fix is one click away.
+  if (!items.length) {
+    note("No data assigned to this agent yet.", { href: "/agents", label: "Add data" });
+    return;
+  }
+
+  // Everything it has is unreadable.
+  if (!ready.length) {
+    if (isAdmin) {
+      note(`Its data is unavailable — ${_listNames(blocked)} can't be read right now.`);
+    } else {
+      note("Its data isn't available right now.");
+    }
+    return;
+  }
+
+  for (const it of ready) {
+    const s = document.createElement("span");
+    s.className = "cld-reach-item";
+    s.textContent = it.name;
+    reach.appendChild(s);
+  }
+  if (blocked.length && isAdmin) {
+    const s = document.createElement("span");
+    s.className = "cld-reach-item is-blocked";
+    s.textContent = `${blocked.length} unavailable`;
+    s.title = `${_listNames(blocked)} can't be read right now`;
+    reach.appendChild(s);
+  }
+}
+
+/** "A", "A and B", "A, B and C" — a sentence, not a CSV, because this lands
+ *  inside prose rather than in a chip row. */
+function _listNames(items) {
+  const names = items.map((i) => i.name).filter(Boolean);
+  if (names.length <= 1) return names[0] || "it";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 function _renderAgentHero({ animate = false } = {}) {
   const hero = $("chat-hero");
   const desc = $("chat-agent-desc");
@@ -2922,28 +3027,14 @@ function _renderAgentHero({ animate = false } = {}) {
       else if (desc.dataset.fallback) desc.textContent = desc.dataset.fallback;
     }
     if (reach) {
-      reach.textContent = "";
-      const items = (reachData && reachData.items) || [];
-      if (items.length) {
-        for (const it of items) {
-          const s = document.createElement("span");
-          s.className = "cld-reach-item";
-          s.textContent = it.name;
-          reach.appendChild(s);
-        }
-      } else {
-        // No named scope — either the plain chat, or an agent whose scope mode
-        // is `all`. Both reach whatever their owner reaches, and that is worth
-        // SAYING: this line is half of what makes an answer trustworthy, and a
-        // silent gap where the other agents show two package names reads as
-        // missing data rather than as "no restriction".
-        const s = document.createElement("span");
-        s.className = "cld-reach-all";
-        s.textContent = "Everything you can reach";
-        reach.appendChild(s);
-      }
+      _paintReach(reach, reachData);
     }
-    updateDashboardSuggestions(null, starters);
+    // The product line belongs under a NAMED agent's description, which talks
+    // about the agent, and not under the default one's, which is already the
+    // product sentence. Only rendered at all on a first visit.
+    const lede = $("chat-lede");
+    if (lede) lede.hidden = !agent;
+    updateDashboardSuggestions(null, starters, { scoped: !!(reachData && reachData.scoped) });
   };
 
   // Paint FIRST and always, synchronously. An earlier version deferred the
@@ -7186,14 +7277,21 @@ function renderDataAppCredentials(directive) {
  *  clause near the end ("last quarter" → "last month"), and a selection would
  *  mean the first keystroke silently wipes the question.
  */
-export function fillComposer(text) {
+export function fillComposer(text, opts) {
   const el = $("chat-input");
   if (!el) return;
   el.value = text;
   autosizeComposer();
   el.focus();
+  // `select` is the span of a starter's blank — "…in [period]" — so the next
+  // keystroke replaces the placeholder instead of appending to it. Everything
+  // else lands the caret at the end, which is where someone continuing a
+  // prefilled draft expects it.
+  const sel = opts && opts.select;
+  const from = sel ? sel[0] : el.value.length;
+  const to = sel ? sel[1] : el.value.length;
   try {
-    el.setSelectionRange(el.value.length, el.value.length);
+    el.setSelectionRange(from, to);
   } catch (_) { /* a browser that dislikes setSelectionRange still gets focus */ }
 }
 
