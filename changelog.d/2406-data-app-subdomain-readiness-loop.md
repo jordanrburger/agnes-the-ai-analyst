@@ -1,0 +1,2 @@
+### Fixed
+- **A hosted data app's holding page could spin on "Still starting…" forever on a subdomain deployment, even though the app was already up.** With no `server.public_url` configured, the holding page's readiness poll used a relative URL that `DataAppSubdomainMiddleware` rewrote back into the same proxy route it came from, so the poll never reached the real readiness check. The proxy now recognizes that one path and answers it directly, regardless of whether `public_url` is set. See `docs/architecture.md#hosted-data-apps`.
