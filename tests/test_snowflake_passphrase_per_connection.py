@@ -129,3 +129,102 @@ class TestPerConnectionSlot:
         from connectors.snowflake.settings import resolve_snowflake_settings
 
         assert resolve_snowflake_settings(row)["private_key_passphrase"] == ""
+
+
+class TestTheRemoteAttachPathSeesTheSlot:
+    """``resolve_snowflake_passphrase_for_token`` is the OTHER consumer, and
+    the one this fix originally missed (Devin Review + Copilot on the PR).
+
+    The remote-ATTACH replay path has only a ``_remote_attach`` row's
+    ``token_env`` to go on — ``src/orchestrator.py``'s ``rebuild`` and
+    ``src/db.py``'s re-attach both call it by name — and it used to
+    re-resolve the passphrase through ``_resolve_secret``, which reads only
+    the instance-global named secret. So a connection whose passphrase lives
+    in its own slot got ``None`` on every re-attach and its encrypted key
+    failed to decrypt: the exact #2438 breakage, moved to the ATTACH path.
+    """
+
+    def test_it_returns_the_slot_passphrase(self, sf_env):
+        from app.api.admin_source_connections import passphrase_secret_key
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_passphrase_for_token,
+        )
+        from src.repositories import connection_secrets_repo
+
+        _key_pair_row("sf-attach", is_default=True)
+        connection_secrets_repo().upsert(passphrase_secret_key("sf-attach"), "slot-pass")
+
+        assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) == "slot-pass"
+
+    def test_the_slot_wins_over_the_named_secret_here_too(self, sf_env, monkeypatch):
+        from app.api.admin_source_connections import passphrase_secret_key
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_passphrase_for_token,
+        )
+        from src.repositories import connection_secrets_repo
+
+        _key_pair_row("sf-attach", is_default=True)
+        connection_secrets_repo().upsert(passphrase_secret_key("sf-attach"), "slot-pass")
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "instance-wide")
+
+        assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) == "slot-pass"
+
+    def test_the_named_secret_still_answers_a_row_with_no_slot(self, sf_env, monkeypatch):
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_passphrase_for_token,
+        )
+
+        _key_pair_row("sf-attach", is_default=True)
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "shh")
+
+        assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) == "shh"
+
+    def test_it_answers_none_with_no_passphrase_anywhere(self, sf_env):
+        """An unencrypted key must get ``None``, not the empty string — that
+        is what ``attach_snowflake`` reads as "no passphrase"."""
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_passphrase_for_token,
+        )
+
+        _key_pair_row("sf-attach", is_default=True)
+
+        assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) is None
+
+    def test_a_custom_private_key_env_still_gates_the_lookup(self, sf_env):
+        """The token_env match is what ties the passphrase to THIS key; a
+        token_env naming some other key must not get this one's passphrase."""
+        from app.api.admin_source_connections import passphrase_secret_key
+        from connectors.snowflake.settings import resolve_snowflake_passphrase_for_token
+        from src.repositories import connection_secrets_repo
+
+        _key_pair_row("sf-attach", is_default=True)
+        connection_secrets_repo().upsert(passphrase_secret_key("sf-attach"), "slot-pass")
+
+        assert resolve_snowflake_passphrase_for_token("SOME_OTHER_KEY_ENV") is None
+
+    def test_a_password_row_has_no_passphrase(self, sf_env, monkeypatch):
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_passphrase_for_token,
+        )
+        from src.repositories import connection_secrets_repo, source_connections_repo
+
+        source_connections_repo().create(
+            id="sf-pw",
+            name="sf-pw",
+            source_type="snowflake",
+            config={"account": "a", "user": "u", "database": "d", "warehouse": "w"},
+            is_default=True,
+        )
+        connection_secrets_repo().upsert("sf-pw", "pw")
+
+        assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) is None
+
+    def test_no_token_env_is_none(self, sf_env):
+        from connectors.snowflake.settings import resolve_snowflake_passphrase_for_token
+
+        assert resolve_snowflake_passphrase_for_token("") is None

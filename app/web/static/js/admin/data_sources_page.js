@@ -4144,7 +4144,30 @@ async function _saveSnowflakeAndContinue() {
       document.getElementById("ds-sf-private-key").value = "";
       _renderSfCredStatus(null, "key");
     }
-    if (authType === "key_pair" && passphrase) {
+    if (authType === "key_pair" && privateKey) {
+      /* The passphrase belongs to THIS key, so it is saved (or cleared)
+         with it. Clearing matters: rotating to an unencrypted key and
+         leaving the optional passphrase blank used to leave the old
+         `{id}:passphrase` slot behind, and `_resolve_row_passphrase` kept
+         returning it — so the next attach handed a passphrase to an
+         unencrypted PEM and failed (Copilot on #2438's PR). Keyed on a NEW
+         key being saved, not on the passphrase field alone: an admin who
+         re-opens the wizard to fix a coordinate types neither, and must not
+         lose the stored passphrase for the key that is still in place. */
+      const rpp = passphrase
+        ? await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
+            method: "PUT", credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
+          })
+        : await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret?kind=passphrase`, {
+            method: "DELETE", credentials: "include",
+          });
+      if (!rpp.ok) throw new Error("passphrase secret save failed");
+      document.getElementById("ds-sf-key-passphrase").value = "";
+    } else if (authType === "key_pair" && passphrase) {
+      /* No new key, but a passphrase typed on its own — the admin is fixing
+         a wrong passphrase for the key already stored. */
       const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },

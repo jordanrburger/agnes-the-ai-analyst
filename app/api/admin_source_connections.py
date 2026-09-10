@@ -323,19 +323,28 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     connection, so its own query count scaled with the number of connections
     (`app.web.router._sharepoint_pipeline_cell` had the identical shape of
     bug for the page's pipeline strip). Here every row is annotated from
-    THREE bulk reads total, regardless of ``len(rows)``: one
-    ``has_many`` covering both the plain and master secret slots (their key
-    sets are disjoint — a master key is always suffixed ``:master`` — so one
-    query answers both), and one ``mcp_sources_repo().list_all()`` — a table
-    with as many rows as there are chat-tools-enabled sources, not one query
-    per connection.
+    TWO bulk reads total, regardless of ``len(rows)``: one
+    ``has_many`` covering all three secret slots (their key sets are disjoint
+    — a master key is always suffixed ``:master``, a passphrase key
+    ``:passphrase`` — so one query answers all of them), and one
+    ``mcp_sources_repo().list_all()`` — a table with as many rows as there
+    are chat-tools-enabled sources, not one query per connection.
+
+    It must annotate the SAME field set as :func:`_with_secret_status`, or a
+    client sees one response shape for ``GET /{id}`` and another for
+    ``GET ``. ``has_passphrase_secret`` was missing here on the first cut of
+    #2438 (Devin Review + Copilot on the PR);
+    ``tests/test_connection_passphrase_slot.py`` now derives the expected
+    field set from the single-row response instead of restating it, so a
+    fourth slot cannot be added to one helper alone.
     """
     if not rows:
         return rows
     ids = [str(r["id"]) for r in rows]
     master_keys = {cid: master_secret_key(cid) for cid in ids}
+    passphrase_keys = {cid: passphrase_secret_key(cid) for cid in ids}
     try:
-        present = connection_secrets_repo().has_many([*ids, *master_keys.values()])
+        present = connection_secrets_repo().has_many([*ids, *master_keys.values(), *passphrase_keys.values()])
     except Exception:
         present = set()
     try:
@@ -346,6 +355,7 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         cid = str(row["id"])
         row["has_secret"] = cid in present
         row["has_master_secret"] = master_keys[cid] in present
+        row["has_passphrase_secret"] = passphrase_keys[cid] in present
         derived = derived_by_id.get(derived_source_id(cid))
         row["has_chat_tools"] = bool(derived) and derived.get("enabled", True) is not False
         row["chat_tools_source_id"] = derived["id"] if derived else None

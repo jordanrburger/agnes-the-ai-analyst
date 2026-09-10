@@ -144,6 +144,58 @@ class TestStorePassphrase:
         assert after["has_passphrase_secret"] is True
 
 
+class TestListAndDetailAgree:
+    """``GET `` and ``GET /{id}`` must carry the same secret-status fields.
+
+    They are annotated by two different helpers — ``_with_secret_status_many``
+    (batched, list) and ``_with_secret_status`` (per row, create/detail/
+    update) — and the first cut of #2438 added ``has_passphrase_secret`` to
+    only the second, so the wizard and CLI (both list callers) could not see
+    the slot at all (Devin Review + Copilot on the PR).
+
+    The field set is DERIVED from the detail response rather than restated
+    here, so a fourth slot added to one helper alone fails this without
+    anyone remembering to update a literal list.
+    """
+
+    def test_the_two_responses_carry_the_same_secret_fields(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        detail = c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()
+        listed = [r for r in c.get(BASE, headers=_auth(token)).json() if r["id"] == conn_id]
+        assert listed, "the connection must appear in the list"
+
+        secret_fields = {k for k in detail if k.startswith("has_") or k.startswith("chat_tools_")}
+        assert secret_fields <= set(listed[0]), (
+            "the list endpoint is missing secret-status fields the detail endpoint reports: "
+            f"{sorted(secret_fields - set(listed[0]))}"
+        )
+
+    def test_the_list_reports_a_stored_passphrase(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        before = [r for r in c.get(BASE, headers=_auth(token)).json() if r["id"] == conn_id][0]
+        assert before["has_passphrase_secret"] is False
+
+        c.put(f"{BASE}/{conn_id}/secret", json={"value": "shh", "kind": "passphrase"}, headers=_auth(token))
+        after = [r for r in c.get(BASE, headers=_auth(token)).json() if r["id"] == conn_id][0]
+        assert after["has_passphrase_secret"] is True
+
+    def test_the_slots_are_reported_independently(self, seeded_app):
+        """One `has_many` answers all three slots, so a bug in the key sets
+        would show up as one slot's status bleeding into another's."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+        c.put(f"{BASE}/{conn_id}/secret", json={"value": "pem", "kind": "storage"}, headers=_auth(token))
+
+        row = [r for r in c.get(BASE, headers=_auth(token)).json() if r["id"] == conn_id][0]
+        assert row["has_secret"] is True
+        assert row["has_passphrase_secret"] is False
+        assert row["has_master_secret"] is False
+
+
 class TestClearPassphrase:
     def test_delete_clears_only_the_passphrase(self, seeded_app):
         from app.api.admin_source_connections import passphrase_secret_key
@@ -278,11 +330,49 @@ class TestTheWizardWritesToTheSlot:
         assert "/api/admin/datasource-secrets/${encodeURIComponent(_SF_PASSPHRASE_ENV_DEFAULT)}" not in src
         assert "_SF_PASSPHRASE_ENV_DEFAULT" not in src
 
-    def test_it_puts_the_passphrase_kind_on_the_connection(self):
+    def _passphrase_block(self) -> str:
+        """The passphrase half of the Snowflake save.
+
+        Anchored on ``const rpp = passphrase`` — NOT on the
+        ``authType === "key_pair" && privateKey`` guard, which the
+        private-key store block above it shares verbatim, so an ``index()``
+        on that lands in the wrong block and reads past it by luck.
+        """
         from tests._admin_data_sources_source import read_admin_data_sources_source
 
         src = read_admin_data_sources_source()
-        start = src.index('if (authType === "key_pair" && passphrase) {')
-        block = src[start : start + 600]
+        start = src.index("const rpp = passphrase")
+        return src[start : src.index("_setWizStep(2)", start)]
+
+    def test_it_puts_the_passphrase_kind_on_the_connection(self):
+        block = self._passphrase_block()
         assert 'kind: "passphrase"' in block
         assert "${API_CONNECTIONS}/${_sfConnId}/secret" in block
+
+    def test_saving_a_new_key_without_a_passphrase_clears_the_slot(self):
+        """Rotation hazard the per-connection slot introduced (Copilot on the
+        PR): the passphrase belongs to one specific key, so replacing the key
+        with an unencrypted one and leaving the optional field blank has to
+        CLEAR the slot. Left behind, `_resolve_row_passphrase` keeps returning
+        it and the next attach hands a passphrase to an unencrypted PEM."""
+        block = self._passphrase_block()
+        assert "?kind=passphrase" in block
+        assert 'method: "DELETE"' in block
+
+    def test_the_clear_is_gated_on_a_new_key_being_saved(self):
+        """Not on the passphrase field alone: an admin who re-opens the
+        wizard to fix a coordinate types neither field, and must not lose the
+        stored passphrase for the key still in place."""
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        src = read_admin_data_sources_source()
+        guard = src.rindex('if (authType === "key_pair" && privateKey) {', 0, src.index("const rpp = passphrase"))
+        assert guard < src.index("const rpp = passphrase")
+
+    def test_a_passphrase_typed_alone_still_saves(self):
+        """The complement: an admin fixing a wrong passphrase for the key
+        already stored types no key, and that must still write the slot."""
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        src = read_admin_data_sources_source()
+        assert 'else if (authType === "key_pair" && passphrase) {' in src

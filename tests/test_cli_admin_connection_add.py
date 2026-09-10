@@ -373,6 +373,96 @@ class TestTokenIsOptional:
         assert "--kind passphrase" in result.output
 
 
+class TestATypeWithNoCredentialOfItsOwn:
+    """``--token`` must not write a slot the source never reads.
+
+    A BigQuery connection authenticates instance-wide — ADC, then the
+    ``BIGQUERY_SERVICE_ACCOUNT_JSON`` datasource secret — and nothing under
+    ``connectors/bigquery/`` ever reads a connection's vault slot. The admin
+    API does not type-restrict ``kind="storage"``, so the write is accepted,
+    the connection badges as having a credential, and it authenticates
+    nothing: a false success (Devin Review on the PR). The spec declares
+    this (``uses_connection_secret``), so a new connector says so once
+    instead of every client re-deriving it.
+    """
+
+    def test_token_is_refused_for_bigquery(self):
+        with (
+            patch("cli.commands.admin_connection.api_post") as post,
+            patch("cli.commands.admin_connection.api_put") as put,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "bq",
+                    "--source-type",
+                    "bigquery",
+                    "--config",
+                    json.dumps({"project": "my-project"}),
+                    "--token",
+                    "sa-json",
+                ],
+            )
+        assert result.exit_code == 1
+        # Refused BEFORE creating the row — a connection created and then
+        # refused would leave the operator to clean up after a failure.
+        post.assert_not_called()
+        put.assert_not_called()
+        assert "no credential of its own" in result.output
+        assert "BIGQUERY_SERVICE_ACCOUNT_JSON" in result.output
+
+    def test_without_a_token_it_says_the_credential_is_instance_wide(self):
+        """ "No credential stored yet" would be the wrong sentence — there is
+        nothing to store on this connection, ever."""
+        with patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "bq",
+                    "--source-type",
+                    "bigquery",
+                    "--config",
+                    json.dumps({"project": "my-project"}),
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert "No credential stored yet" not in result.output
+        assert "carries no credential of its own" in result.output
+        assert "BIGQUERY_SERVICE_ACCOUNT_JSON" in result.output
+
+    def test_a_type_that_does_use_its_slot_is_unaffected(self):
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "sf",
+                    "--source-type",
+                    "snowflake",
+                    "--config",
+                    json.dumps(_SF_CONFIG),
+                    "--token",
+                    "pem",
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        put.assert_called_once()
+
+
 class TestSpecsCommand:
     def test_lists_every_registered_type(self):
         from src.connection_specs import connection_source_types

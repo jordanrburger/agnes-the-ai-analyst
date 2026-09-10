@@ -135,7 +135,11 @@ def _resolve_add_config(
     server still validates — this never replaces that — it just means a typo
     costs no round-trip and the error can print the whole shape.
     """
-    if config and config_file:
+    # Presence, not truthiness: `--config "" --config-file x.json` passed both
+    # flags, and truthiness let the empty one through and silently read the
+    # file instead of refusing (Copilot on #2438's PR). An empty --config on
+    # its own then falls through to the JSON parser, which names it.
+    if config is not None and config_file is not None:
         typer.echo("Error: pass --config or --config-file, not both", err=True)
         raise typer.Exit(1)
     raw = config
@@ -254,6 +258,19 @@ def add_connection(
     when no token is passed.
     """
     resolved = _resolve_add_config(source_type, config, config_file, stack_url)
+    if token and not connection_spec(source_type).uses_connection_secret:
+        # Refusing beats a false success: the admin API does not type-restrict
+        # `kind="storage"`, so this write would be accepted, badge the
+        # connection as having a credential, and authenticate nothing — the
+        # source reads an instance-wide credential instead (Devin Review on
+        # #2438's PR).
+        typer.echo(
+            f"Error: a {source_type} connection has no credential of its own — --token would store a "
+            "secret nothing reads.",
+            err=True,
+        )
+        typer.echo(f"  {connection_spec(source_type).secret_help}", err=True)
+        raise typer.Exit(1)
     payload = {
         "name": name,
         "source_type": source_type,
@@ -279,11 +296,15 @@ def add_connection(
     # A connection with no credential registers fine and cannot query
     # anything — say so, and say what to run, rather than reporting success
     # for a half-built connection.
-    spec_secret = connection_spec(source_type).secret_help
-    typer.echo(
+    spec = connection_spec(source_type)
+    lead = (
         "No credential stored yet — this connection cannot reach the source until one is."
-        + (f"\n  {spec_secret}" if spec_secret else "")
+        if spec.uses_connection_secret
+        # This type authenticates instance-wide, so there is nothing to store
+        # ON the connection and "not stored yet" would be the wrong sentence.
+        else f"A {source_type} connection carries no credential of its own."
     )
+    typer.echo(lead + (f"\n  {spec.secret_help}" if spec.secret_help else ""))
 
 
 @admin_connection_app.command("rename")
@@ -378,6 +399,37 @@ def set_secret(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Stored {kind} secret for {connection_id}")
+    if kind == "storage":
+        # Same false-success trap `add --token` refuses outright, but this
+        # command takes an id rather than a source type, so the type comes
+        # from the row — and a warning, not a refusal: the write is already
+        # accepted today and a script may well be doing it.
+        _warn_if_type_ignores_its_connection_secret(connection_id)
+
+
+def _warn_if_type_ignores_its_connection_secret(connection_id: str) -> None:
+    """Say so when the row's source type never reads its own vault slot.
+
+    Best-effort and never fatal: the secret is already stored by the time
+    this runs, so a failed lookup must not turn a successful write into an
+    error. Silent when the type does use the slot, or when the row cannot be
+    read at all.
+    """
+    try:
+        resp = api_get(f"/api/admin/source-connections/{connection_id}")
+        if resp.status_code != 200:
+            return
+        spec = connection_spec(str((resp.json() or {}).get("source_type") or ""))
+    except Exception:
+        return
+    if spec.uses_connection_secret:
+        return
+    typer.echo(
+        f"Warning: a {spec.source_type} connection has no credential of its own — nothing reads this slot.",
+        err=True,
+    )
+    if spec.secret_help:
+        typer.echo(f"  {spec.secret_help}", err=True)
 
 
 @admin_connection_app.command("chat-tools")

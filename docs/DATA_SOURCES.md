@@ -68,9 +68,17 @@ against an allowlist). Each connection has up to three slots, selected by
 
 | `kind` | Holds | Types |
 |---|---|---|
-| `storage` (default) | the credential the source authenticates with — a Keboola Storage API token, a Databricks PAT, a SharePoint cert+key PEM, a Snowflake password *or* private key (whichever `auth_type` is active) | all |
+| `storage` (default) | the credential the source authenticates with — a Keboola Storage API token, a Databricks PAT, a SharePoint cert+key PEM, a Snowflake password *or* private key (whichever `auth_type` is active) | all but `bigquery` |
 | `master` | a Keboola master (owner) token, required by the semantic-layer sync | `keboola` |
 | `passphrase` | the passphrase that decrypts a key-pair private key | `snowflake` |
+
+Not every type has a credential of its own: a BigQuery connection
+authenticates instance-wide (ADC, then the `BIGQUERY_SERVICE_ACCOUNT_JSON`
+datasource secret), and nothing under `connectors/bigquery/` reads a
+connection slot — so a secret written there is dead storage that badges as SET
+and authenticates nothing. The spec declares this
+(`ConnectionSpec.uses_connection_secret`), and the CLI refuses `add --token`
+for such a type rather than reporting a false success.
 
 `passphrase` is per connection. Before it existed the only store was the
 instance-global `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` secret, so a second

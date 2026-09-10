@@ -278,19 +278,31 @@ def resolve_snowflake_settings(connection: Optional[Dict[str, Any]] = None) -> O
 def resolve_snowflake_passphrase_for_token(token_env: str) -> Optional[str]:
     """Return the passphrase that unlocks the private key named by ``token_env``.
 
-    Honors operator-configured ``private_key_env`` / ``private_key_passphrase_env``
-    (row-first, same as :func:`resolve_snowflake_settings`). Falls back to the
-    default ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` env/vault lookup when the
-    settings cannot be resolved or the token env does not match the
-    configured private key env.
+    The remote-ATTACH replay path (``src/orchestrator.py``'s ``rebuild`` and
+    ``src/db.py``'s re-attach) has only a ``_remote_attach`` row's
+    ``token_env`` to go on, so it asks by NAME rather than threading a
+    connection through. Row-first all the same: it resolves the settings and
+    takes the passphrase THOSE resolved.
+
+    Taking it from the resolved settings is the whole point (#2438, Devin
+    Review + Copilot on the PR). It used to re-resolve
+    ``_resolve_secret(private_key_passphrase_env)`` here, which reads only the
+    instance-global named secret — so a connection whose passphrase lives in
+    its own ``kind="passphrase"`` vault slot got ``None`` on every re-attach
+    and its encrypted key failed to decrypt, exactly the breakage the slot
+    exists to fix, just on the ATTACH path instead of the direct one.
+    :func:`_resolve_row_passphrase` already applies the slot-then-named-secret
+    precedence, so there is nothing left to look up a second time.
     """
     if not token_env:
         return None
     settings = resolve_snowflake_settings()
     if settings and settings.get("auth_type") == "key_pair":
         if token_env == settings.get("private_key_env", SF_PRIVATE_KEY_ENV):
-            passphrase_env = settings.get("private_key_passphrase_env", SF_PRIVATE_KEY_PASSPHRASE_ENV)
-            return _resolve_secret(passphrase_env) or None
+            return settings.get("private_key_passphrase") or None
     if token_env == SF_PRIVATE_KEY_ENV:
+        # No key_pair settings resolved at all (an un-migrated instance whose
+        # yaml path returned nothing), so there is no row and no slot to read
+        # — the named secret is the only store left.
         return _resolve_secret(SF_PRIVATE_KEY_PASSPHRASE_ENV) or None
     return None

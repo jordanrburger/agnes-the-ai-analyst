@@ -137,6 +137,67 @@ class TestSetSecret:
         assert "bad kind" in result.output
 
 
+class TestWarnsWhenTheTypeIgnoresItsSlot:
+    """`--kind storage` on a type with no credential of its own.
+
+    `add --token` refuses this outright, but `secret` takes an id rather
+    than a source type, and the write is already accepted today — so this
+    warns instead of refusing, which would break a script that does it.
+    """
+
+    def test_bigquery_gets_a_warning_after_the_store(self):
+        with (
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(200)),
+            patch(
+                "cli.commands.admin_connection.api_get",
+                return_value=_resp(200, {"id": "CONN", "source_type": "bigquery"}),
+            ),
+        ):
+            result = runner.invoke(app, ["admin", "connection", "secret", "CONN"], input="tok\n")
+        assert result.exit_code == 0, result.output
+        assert "Stored storage secret" in result.output
+        assert "no credential of its own" in result.output
+        assert "BIGQUERY_SERVICE_ACCOUNT_JSON" in result.output
+
+    def test_snowflake_gets_no_warning(self):
+        with (
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(200)),
+            patch(
+                "cli.commands.admin_connection.api_get",
+                return_value=_resp(200, {"id": "CONN", "source_type": "snowflake"}),
+            ),
+        ):
+            result = runner.invoke(app, ["admin", "connection", "secret", "CONN"], input="tok\n")
+        assert result.exit_code == 0, result.output
+        assert "no credential of its own" not in result.output
+
+    def test_a_passphrase_write_is_never_warned_about(self):
+        """The warning is about the STORAGE slot; a passphrase slot is read
+        by the resolver regardless."""
+        with (
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(200)),
+            patch("cli.commands.admin_connection.api_get") as get,
+        ):
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase"],
+                input="shh\n",
+            )
+        assert result.exit_code == 0, result.output
+        get.assert_not_called()
+
+    def test_an_unreadable_row_never_breaks_a_successful_store(self):
+        """The secret is already stored by the time the lookup runs, so a
+        failing lookup must not turn a success into an error."""
+        with (
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(200)),
+            patch("cli.commands.admin_connection.api_get", side_effect=RuntimeError("network down")),
+        ):
+            result = runner.invoke(app, ["admin", "connection", "secret", "CONN"], input="tok\n")
+        assert result.exit_code == 0, result.output
+        assert "Stored storage secret" in result.output
+
+
 class TestRemoveSecret:
     def test_remove_master_secret(self):
         with patch(

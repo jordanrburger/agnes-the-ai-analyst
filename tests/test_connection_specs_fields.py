@@ -47,6 +47,21 @@ def test_every_registered_type_has_a_sample():
 
 
 @pytest.mark.parametrize("source_type", connection_source_types())
+def test_the_sample_is_exactly_the_declared_required_set(source_type):
+    """The drift the per-key test below cannot see (Copilot on #2438's PR).
+
+    That test removes each DECLARED required key and asserts the validator
+    refuses. If a validator gains a NEW required key, the natural repair is
+    to add it to ``COMPLETE_CONFIGS`` so the sample keeps validating — and
+    every assertion there still passes while ``spec.required`` silently omits
+    it, which is exactly the stale ``--help`` shape these declarations exist
+    to prevent. Since the sample is minimal by construction, requiring the two
+    sets to be EQUAL closes that direction.
+    """
+    assert set(COMPLETE_CONFIGS[source_type]) == set(connection_spec(source_type).required)
+
+
+@pytest.mark.parametrize("source_type", connection_source_types())
 def test_the_sample_config_validates(source_type):
     """i.e. the declared required set is SUFFICIENT — a caller who supplies
     exactly what `specs` lists gets a connection, not a 400."""
@@ -83,6 +98,33 @@ def test_every_type_says_how_to_store_its_credential(source_type):
     """Creating a connection is half the job; a connection with no
     credential cannot reach anything."""
     assert connection_spec(source_type).secret_help.strip()
+
+
+@pytest.mark.parametrize("source_type", connection_source_types())
+def test_a_type_with_no_slot_of_its_own_says_where_the_credential_lives(source_type):
+    """``uses_connection_secret=False`` means ``PUT .../{id}/secret`` writes
+    dead storage for this type, so its ``secret_help`` must point somewhere
+    other than that command — otherwise the "here is what to run next" line
+    sends the operator straight back into the false success the flag exists
+    to prevent."""
+    spec = connection_spec(source_type)
+    if spec.uses_connection_secret:
+        return
+    assert "agnes admin connection secret" not in spec.secret_help
+
+
+def test_bigquery_is_the_type_authenticated_instance_wide():
+    """A pin, not a tautology: nothing under `connectors/bigquery/` reads a
+    connection's vault slot (it resolves ADC, then the
+    BIGQUERY_SERVICE_ACCOUNT_JSON datasource secret), which is what makes a
+    write there dead storage. If that ever changes, flip the flag — and this
+    is where the reader finds out it is a claim about the connector."""
+    assert connection_spec("bigquery").uses_connection_secret is False
+    for other in set(connection_source_types()) - {"bigquery"}:
+        assert connection_spec(other).uses_connection_secret is True, (
+            f"{other} now declares no connection credential of its own — if that is right, "
+            "add it to this test; if not, the flag is wrong"
+        )
 
 
 def test_optional_keys_are_accepted():
