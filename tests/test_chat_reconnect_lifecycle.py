@@ -157,6 +157,26 @@ def test_a_reset_refills_the_budget():
     assert res["delays"] == [1000, 2000, 4000, 1000], "a reset must restore the first-attempt delay"
 
 
+def test_open_session_drops_the_replay_watermark_for_every_caller():
+    """History and replay are one source or the other, never both.
+
+    `openSession` always reloads the transcript, and a REST row carries no seq
+    to advance the watermark with — so a leftover `last_seq` asks the server to
+    replay a turn that COMPLETED while we were away, and those frames stream
+    into a new bubble on top of the reloaded copy. The reconnect path used to
+    drop the watermark for itself; the callers that did not (`ensureWsReady`
+    after a drop, switching chats and back) are where the duplicated answer
+    came from, so the drop belongs to `openSession`.
+    """
+    body = _open_session_body()
+    assert "lastSeenSeqByChat.delete(chatId);" in body
+    # Only correct BECAUSE the reload below it is unconditional.
+    assert "await loadAndRenderHistory(chatId);" in body
+    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index(
+        "await loadAndRenderHistory(chatId);"
+    ), "drop the watermark before the reload, not after"
+
+
 def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
     res = _node(
         """
@@ -167,15 +187,15 @@ def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
         process.stdout.write(JSON.stringify({
           opened,
           statuses,
-          watermark: lastSeenSeqByChat.has('c1'),
         }));
         """
     )
     assert res["opened"] == [["c1", "/ws?ticket=fresh", {"reconnecting": True, "turnInFlight": True}]]
     assert res["statuses"] == [], "a recovery that worked says nothing"
-    # History and replay are one source or the other — see the full_refresh
-    # handler for the same reconciliation.
-    assert res["watermark"] is False, "the replay watermark must be dropped before a transcript reload"
+    # The replay watermark is not checked here any more: `openSession` is
+    # stubbed in this harness, and dropping the watermark is now its job rather
+    # than this caller's — see the test below. Asserting it here only ever
+    # proved what the stub did.
 
 
 def test_a_mint_the_server_refuses_outright_fails_fast():
@@ -336,7 +356,7 @@ def test_a_completed_answer_refills_the_budget_and_a_bare_socket_does_not():
 
 def test_sending_a_message_refills_the_budget_before_the_socket_wait():
     js = _read()
-    submit = js[js.index("async function submitUserMessage(text)") :]
+    submit = js[js.index("async function submitUserMessage(") :]
     reset = submit.index("_resetWsReconnect();")
     assert reset < submit.index("await ensureWsReady();"), "the refill must precede the reconnect it enables"
 

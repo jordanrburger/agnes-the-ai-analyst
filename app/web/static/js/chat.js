@@ -413,18 +413,8 @@ function _scheduleWsReconnect(chatId) {
       const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
       if (gen !== _wsReconnectGen) return;
       if (currentChatId !== chatId) return;
-      // History and replay are one source or the other, never both. The
-      // reload below re-renders every PERSISTED message, and a REST row
-      // carries no seq to advance the watermark with — so asking for a
-      // gap replay from the pre-drop watermark hands us the same
-      // ``assistant_message`` a second time for any turn that completed
-      // during the outage, and ``finalizeAssistantMessage`` (no streaming
-      // bubble to finalize after the reload) appends a duplicate answer.
-      // Dropping the watermark is what the ``full_refresh`` handler already
-      // does for the identical reason. Nothing is lost: an in-flight turn is
-      // re-sent from ``attach``'s own turn buffer regardless of last_seq,
-      // and unanswered approval cards are replayed explicitly.
-      lastSeenSeqByChat.delete(chatId);
+      // The watermark is dropped by `openSession` itself now, for every caller
+      // rather than only this one — see the comment at the top of it.
       await openSession(chatId, t.ws_url, {
         reconnecting: true,
         // #1973's working state, which the ticket alone knows before the
@@ -3387,6 +3377,20 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // transcript, `currentChatId` or `ws`.
   const openGen = ++_openGeneration;
   if (ws) { ws.close(); ws = null; }
+  // History and replay are one source or the other, never both — and this
+  // function ALWAYS reloads history (`loadAndRenderHistory` below, which wipes
+  // and re-renders every persisted message). A REST row carries no seq, so the
+  // watermark left over from the previous socket still points at whatever we
+  // last saw live; sending it as `last_seq` asks the server to replay every
+  // frame of a turn that COMPLETED while we were away, and those tokens stream
+  // into a brand-new bubble on top of the copy the reload just drew. Dropping
+  // it here rather than at each call site is what makes that impossible: the
+  // reconnect path used to do this for itself, and the paths that did not —
+  // `ensureWsReady` after a drop, and switching to another chat and back —
+  // are where the duplicated answer came from. Nothing is lost: an in-flight
+  // turn is re-sent from `attach`'s own turn buffer regardless of `last_seq`,
+  // and unanswered approval cards are replayed explicitly.
+  lastSeenSeqByChat.delete(chatId);
   // The streaming pointers belong to the conversation being left: without
   // this, a pending 150 ms tick paints into a node the wipe below detaches,
   // and a token arriving on the new socket (no submit in between) appends
@@ -4223,7 +4227,25 @@ function _isInterruptedRow(m) {
  *  the only honest one — the ordering those rows lost is not in the data, and
  *  placing cards by guess would show tool calls where they never ran.
  */
+/** Quote a value for use inside a `[attr="…"]` CSS selector. Row ids are
+ *  server-minted (`msg_<hex>`) and would need no escaping today; doing it
+ *  anyway costs one line and means a future id shape cannot turn a lookup
+ *  into a selector-syntax error. */
+function _attrValue(v) {
+  return String(v).replace(/["\\]/g, "\\$&");
+}
+
 function renderMessage(m) {
+  // One persisted row, one bubble. The transcript is drawn from two sources
+  // that can overlap — the REST history reload and whatever the socket
+  // replays — and every append path below is unconditional, so a row that
+  // arrives twice was simply drawn twice. The server has always sent the row
+  // id (`app/api/chat.py`'s history payload); nothing read it.
+  //
+  // This is a backstop, not the fix for any one bug: a bubble with NO id (the
+  // optimistic echo of a submit, a streaming answer) cannot be recognised
+  // here and still must not be drawn twice in the first place.
+  if (m.id && $("chat-messages").querySelector(`[data-message-id="${_attrValue(m.id)}"]`)) return;
   const parts = Array.isArray(m.parts) && m.parts.length ? m.parts : null;
   //: DOM nodes in the order they will be appended. Built first, appended
   //: after, so the collapse cap can measure a node that is already in the
@@ -4341,6 +4363,11 @@ function renderMessage(m) {
   // than the wall it was built from. Applied AFTER the interrupted-turn note
   // is pushed, so the note lands where it belongs — outside the run, under it,
   // which is also what its position in `nodes` already says.
+  // Stamp the row id on the bubble that carries it, so a second delivery of
+  // the same row is recognisable at the top of this function. Grouping wraps
+  // nodes rather than replacing them, so the marker survives into the DOM.
+  const idCarrier = primary || nodes[0] || null;
+  if (m.id && idCarrier && idCarrier.dataset) idCarrier.dataset.messageId = String(m.id);
   for (const node of _groupConsecutiveToolCards(nodes)) $("chat-messages").appendChild(node);
   if (m.role === "assistant") _markLatestAssistant(tailArticle);
   // Measured after insertion, and against the tail article only: the cards
@@ -7369,7 +7396,7 @@ function _newSubmitId() {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function submitUserMessage(text) {
+async function submitUserMessage(text, { echo = true } = {}) {
   const submitId = _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
@@ -7481,7 +7508,14 @@ async function submitUserMessage(text) {
   // the previous turn gets put back on the stream by their own submit, not left
   // watching a transcript that has moved on without them.
   resumeFollowingStream();
-  renderMessage({ role: "user", content: text });
+  // `echo` is false on exactly one caller: the onboarding gap-resolver's
+  // `resubmit`. That path already drew this bubble on the first pass — the
+  // draw below happens BEFORE the onboarding takeover check further down, and
+  // has to, or the resolver's card would appear above the message it is
+  // answering — so re-running the whole function to send the message for real
+  // drew the user's own text twice. One `user_msg` on the wire and one row
+  // persisted, two bubbles on screen, and a reload made the second vanish.
+  if (echo) renderMessage({ role: "user", content: text });
   lastUserText = text;
   // History stores what the user TYPED. Recalling a prompt must not re-attach
   // a path to a file this turn already consumed.
@@ -9935,7 +9969,7 @@ const ChatAttachments = (() => {
       const host = $("chat-messages");
       if (host) host.appendChild(el);
     },
-    resubmit: (text) => submitUserMessage(text),
+    resubmit: (text) => submitUserMessage(text, { echo: false }),
     scrollToBottom: () => maybeScrollToBottom(),
     // Unconditionally bring the newest message into view — used as a fallback
     // when maybeScrollToBottom() no-ops (user scrolled up, or the thread was
