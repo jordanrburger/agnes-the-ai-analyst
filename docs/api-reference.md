@@ -1436,6 +1436,12 @@ connection is a status code (404).
 - /api/admin/source-connections/{connection_id}/tables
 - /api/admin/source-connections/{connection_id}/chat-tools
 
+`PUT/DELETE …/{connection_id}/secret` selects a slot with `kind`: `storage`
+(default, the credential the source authenticates with), `master` (a Keboola
+owner token, `keboola` only), or `passphrase` (a Snowflake key-pair private
+key's passphrase, `snowflake` only). Each is per connection; see
+`docs/DATA_SOURCES.md` → "Credential slots on a connection".
+
 `POST …/{connection_id}/chat-tools` lends the chat agent the connected project's
 own upstream MCP tools (SQL, buckets/tables, search, semantic context): it derives
 an `mcp_sources` stdio row from the connection, copies the connection's storage

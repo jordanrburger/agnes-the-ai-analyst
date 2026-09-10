@@ -1,16 +1,28 @@
-"""`agnes admin connection` — manage named source connections (multi-project Keboola).
+"""`agnes admin connection` — manage named source connections.
 
 CLI counterpart to the ``/api/admin/source-connections`` surface.
 Each subcommand maps 1:1 to one HTTP endpoint:
 
   - ``list``    → ``GET /api/admin/source-connections``
   - ``add``     → ``POST /api/admin/source-connections`` + ``PUT /{id}/secret``
+  - ``specs``   → local: what each source type's ``config`` needs
   - ``rename``  → ``PUT /api/admin/source-connections/{id}`` (``{name}`` only)
   - ``remove``  → ``DELETE /api/admin/source-connections/{id}``
   - ``test``    → ``POST /api/admin/source-connections/{id}/test``
   - ``secret``  → ``PUT /{id}/secret`` (or ``DELETE /{id}/secret?kind=``
-                  with ``--remove``); ``--kind storage|master`` selects which
-                  vault secret (``master`` = semantic-layer owner token)
+                  with ``--remove``); ``--kind storage|master|passphrase``
+                  selects which vault secret (``master`` = semantic-layer
+                  owner token, ``passphrase`` = a Snowflake key-pair private
+                  key's passphrase)
+
+``add`` covers every source type that has a spec in
+``src/connection_specs.py``, not just Keboola: ``--config '<json>'`` (or
+``--config-file``) carries the type's own shape. Keboola keeps its
+``--stack-url``/``--token`` shorthand — existing scripts are unaffected —
+and that shorthand is simply how the keboola config gets built. The generic
+flag is what keeps a NEW connector additive: it registers a spec and the CLI
+covers it with no per-type flag churn, which is the REST × CLI parity row in
+CONTRIBUTING.md's sync map (#2438).
 """
 
 from __future__ import annotations
@@ -23,6 +35,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
+from src.connection_specs import connection_source_types, connection_spec
 
 admin_connection_app = typer.Typer(help="Admin: named source-connection CRUD")
 
@@ -82,19 +95,169 @@ def list_connections(
         )
 
 
+def _spec_help(source_type: str) -> str:
+    """The multi-line "here is what this type needs" block, used both by
+    ``specs`` and by every local ``add`` rejection — one wording, so a failed
+    add and a deliberate lookup never disagree."""
+    try:
+        spec = connection_spec(source_type)
+    except ValueError:
+        known = ", ".join(connection_source_types())
+        return f"  unknown source type {source_type!r} — known types: {known}"
+    lines = []
+
+    def _fields(label: str, keys) -> None:
+        if not keys:
+            return
+        lines.append(f"  {label}:")
+        for key in keys:
+            hint = spec.hints.get(key)
+            lines.append(f"    {key}" + (f" — {hint}" if hint else ""))
+
+    _fields("required", spec.required)
+    _fields("optional", spec.optional)
+    if spec.secret_help:
+        lines.append(f"  credential: {spec.secret_help}")
+    return "\n".join(lines)
+
+
+def _resolve_add_config(
+    source_type: str,
+    config: Optional[str],
+    config_file: Optional[str],
+    stack_url: Optional[str],
+) -> dict:
+    """Build and locally pre-validate the ``config`` an ``add`` will POST.
+
+    Pre-validating with the server's OWN validator (``connection_spec``) is
+    the point: without it the only feedback on a missing key was the server's
+    one-line 400, which names the first missing key and nothing else. The
+    server still validates — this never replaces that — it just means a typo
+    costs no round-trip and the error can print the whole shape.
+    """
+    if config and config_file:
+        typer.echo("Error: pass --config or --config-file, not both", err=True)
+        raise typer.Exit(1)
+    raw = config
+    if config_file:
+        try:
+            raw = sys.stdin.read() if config_file == "-" else Path(config_file).read_text()
+        except OSError as exc:
+            typer.echo(f"Error: could not read {config_file}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+    if raw is not None:
+        if stack_url:
+            typer.echo("Error: --stack-url is the keboola shorthand; it cannot be combined with --config", err=True)
+            raise typer.Exit(1)
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            typer.echo(f"Error: --config is not valid JSON: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        if not isinstance(parsed, dict):
+            typer.echo("Error: --config must be a JSON object", err=True)
+            raise typer.Exit(1)
+        cfg = parsed
+    elif stack_url:
+        cfg = {"stack_url": stack_url}
+    else:
+        typer.echo(
+            f"Error: {source_type} connection config is required — pass --config '<json>' "
+            "or --config-file <path>"
+            + ("  (keboola: --stack-url is the shorthand)" if source_type == "keboola" else ""),
+            err=True,
+        )
+        typer.echo(_spec_help(source_type), err=True)
+        raise typer.Exit(1)
+
+    try:
+        return connection_spec(source_type).validate(cfg)
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        typer.echo(_spec_help(source_type), err=True)
+        raise typer.Exit(1) from exc
+
+
+@admin_connection_app.command("specs")
+def list_specs(
+    source_type: Optional[str] = typer.Option(None, "--source-type", help="Show only this source type"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """What each source type's ``--config`` needs, straight off the specs the
+    admin API validates against (``src/connection_specs.py``) — so a new
+    connector documents itself here the moment it registers one."""
+    types = connection_source_types() if source_type is None else (source_type,)
+    if as_json:
+        out = {}
+        for name in types:
+            try:
+                spec = connection_spec(name)
+            except ValueError as exc:
+                typer.echo(f"Error: {exc}", err=True)
+                raise typer.Exit(1) from exc
+            out[name] = {
+                "required": list(spec.required),
+                "optional": list(spec.optional),
+                "hints": dict(spec.hints),
+                "credential": spec.secret_help,
+            }
+        typer.echo(json.dumps(out, indent=2))
+        return
+    if source_type is not None and source_type not in connection_source_types():
+        typer.echo(f"Error: unknown source_type: {source_type!r}", err=True)
+        typer.echo(f"Known types: {', '.join(connection_source_types())}", err=True)
+        raise typer.Exit(1)
+    for name in types:
+        typer.echo(name)
+        typer.echo(_spec_help(name))
+
+
 @admin_connection_app.command("add")
 def add_connection(
     name: str = typer.Option(..., "--name", help="Human-readable name"),
-    stack_url: str = typer.Option(..., "--stack-url", help="Keboola stack URL"),
-    token: str = typer.Option(..., "--token", help="Keboola Storage API token"),
-    source_type: str = typer.Option("keboola", "--source-type", help="Source type"),
+    source_type: str = typer.Option(
+        "keboola", "--source-type", help="Source type (see `agnes admin connection specs`)"
+    ),
+    config: Optional[str] = typer.Option(
+        None,
+        "--config",
+        help="Connection config as a JSON object — the shape this source type's spec requires "
+        "(`agnes admin connection specs --source-type <type>`)",
+    ),
+    config_file: Optional[str] = typer.Option(
+        None, "--config-file", help="Read the JSON config from this file ('-' = stdin)"
+    ),
+    stack_url: Optional[str] = typer.Option(
+        None, "--stack-url", help="Keboola shorthand for --config '{\"stack_url\": ...}'"
+    ),
+    token: Optional[str] = typer.Option(
+        None,
+        "--token",
+        help="Store this value as the connection's storage credential. Prefer "
+        "`agnes admin connection secret <id>` (hidden prompt) — a token on argv is "
+        "visible to every process on the host",
+    ),
     default: bool = typer.Option(False, "--default/--no-default", help="Set as default connection"),
 ):
-    """Add a named source connection and store its token in the vault."""
+    """Add a named source connection, for any source type that has a spec.
+
+    The config comes from ``--config '<json>'`` (or ``--config-file``), which
+    is the one shape that works for every current and future source type;
+    ``--stack-url`` stays as Keboola's shorthand. It is pre-validated
+    locally against the same spec the admin API runs, so a missing key names
+    the whole shape instead of costing a round-trip for one sentence.
+
+    ``--token`` is optional now. It was required, which forced a token onto
+    argv — where every process on the host can read it — for what is really
+    a second step; ``agnes admin connection secret <id>`` reads it from a
+    hidden prompt or a file instead, and is what the closing line points at
+    when no token is passed.
+    """
+    resolved = _resolve_add_config(source_type, config, config_file, stack_url)
     payload = {
         "name": name,
         "source_type": source_type,
-        "config": {"stack_url": stack_url},
+        "config": resolved,
         "is_default": default,
     }
     resp = api_post("/api/admin/source-connections", json=payload)
@@ -104,13 +267,23 @@ def add_connection(
     conn_id = body.get("id")
     typer.echo(f"Created connection id={conn_id}")
 
-    secret_resp = api_put(
-        f"/api/admin/source-connections/{conn_id}/secret",
-        json={"value": token},
+    if token:
+        secret_resp = api_put(
+            f"/api/admin/source-connections/{conn_id}/secret",
+            json={"value": token},
+        )
+        if secret_resp.status_code not in (200, 204):
+            _fail(secret_resp)
+        typer.echo(f"Token stored in vault for connection {conn_id}")
+        return
+    # A connection with no credential registers fine and cannot query
+    # anything — say so, and say what to run, rather than reporting success
+    # for a half-built connection.
+    spec_secret = connection_spec(source_type).secret_help
+    typer.echo(
+        "No credential stored yet — this connection cannot reach the source until one is."
+        + (f"\n  {spec_secret}" if spec_secret else "")
     )
-    if secret_resp.status_code not in (200, 204):
-        _fail(secret_resp)
-    typer.echo(f"Token stored in vault for connection {conn_id}")
 
 
 @admin_connection_app.command("rename")
@@ -151,7 +324,12 @@ def remove_connection(
 @admin_connection_app.command("secret")
 def set_secret(
     connection_id: str = typer.Argument(..., help="Connection id"),
-    kind: str = typer.Option("storage", "--kind", help="storage | master (master = semantic-layer owner token)"),
+    kind: str = typer.Option(
+        "storage",
+        "--kind",
+        help="storage | master | passphrase (master = Keboola semantic-layer owner token; "
+        "passphrase = a Snowflake key-pair private key's passphrase, stored per connection)",
+    ),
     remove: bool = typer.Option(False, "--remove", help="Clear the secret instead of setting it"),
     from_file: Optional[str] = typer.Option(
         None,
@@ -163,9 +341,15 @@ def set_secret(
     """Set or clear a connection's vault secret. The value is read from a
     hidden prompt, or — for multiline material like a combined cert+key
     PEM — from a file via ``--from-file`` (the path is argv, the secret
-    never is)."""
-    if kind not in ("storage", "master"):
-        typer.echo("Error: --kind must be storage or master", err=True)
+    never is).
+
+    ``--kind passphrase`` (Snowflake only) stores the passphrase that
+    decrypts this connection's key-pair private key. Per connection, not per
+    instance: it used to be the one instance-global
+    ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` secret, so a second key-pair
+    connection overwrote the first one's passphrase (#2438)."""
+    if kind not in ("storage", "master", "passphrase"):
+        typer.echo("Error: --kind must be storage, master or passphrase", err=True)
         raise typer.Exit(1)
     if remove:
         if from_file:
@@ -189,7 +373,7 @@ def set_secret(
             typer.echo(f"Error: {from_file} is empty", err=True)
             raise typer.Exit(1)
     else:
-        token = typer.prompt("Token", hide_input=True)
+        token = typer.prompt("Passphrase" if kind == "passphrase" else "Token", hide_input=True)
     resp = api_put(f"/api/admin/source-connections/{connection_id}/secret", json={"value": token, "kind": kind})
     if resp.status_code not in (200, 204):
         _fail(resp)

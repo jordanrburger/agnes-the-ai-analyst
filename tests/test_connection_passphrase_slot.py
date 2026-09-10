@@ -1,0 +1,288 @@
+"""#2438: ``PUT/DELETE /api/admin/source-connections/{id}/secret?kind=passphrase``
+— the third per-connection vault slot, holding a Snowflake key-pair private
+key's passphrase.
+
+Why a slot at all (and not the instance-global datasource secret it replaces)
+is argued in ``tests/test_snowflake_passphrase_per_connection.py``, which
+covers the resolver half. This file covers the HTTP contract: who may write
+one, where it lands, and — the part with real blast radius — that a
+``passphrase`` write or clear does NOT touch the storage-token machinery that
+both branches used to key on ``kind != "master"``.
+"""
+
+from __future__ import annotations
+
+import pytest
+from cryptography.fernet import Fernet
+
+from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+BASE = "/api/admin/source-connections"
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def _stable_vault_key(monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    yield
+    _reset_ephemeral_key_for_tests()
+
+
+def _create(client, token, source_type: str, config: dict, name: str) -> str:
+    resp = client.post(
+        BASE,
+        json={"name": name, "source_type": source_type, "config": config},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+_SF_CONFIG = {
+    "account": "xy12345",
+    "user": "svc_agnes",
+    "database": "ANALYTICS",
+    "warehouse": "WH_S",
+    "auth_type": "key_pair",
+}
+
+
+def _snowflake(client, token, name="sf-kp") -> str:
+    return _create(client, token, "snowflake", dict(_SF_CONFIG), name)
+
+
+class TestStorePassphrase:
+    def test_stored_under_the_connections_own_passphrase_key(self, seeded_app):
+        from app.api.admin_source_connections import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "shh", "kind": "passphrase"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 204, resp.text
+        assert connection_secrets_repo().get(passphrase_secret_key(conn_id)) == "shh"
+
+    def test_does_not_land_in_the_storage_slot(self, seeded_app):
+        """The storage slot holds the private key. A passphrase written there
+        would overwrite the key with its own passphrase."""
+        from src.repositories import connection_secrets_repo
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+        pem = "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----"
+        assert (
+            c.put(f"{BASE}/{conn_id}/secret", json={"value": pem, "kind": "storage"}, headers=_auth(token))
+        ).status_code == 204
+        assert (
+            c.put(f"{BASE}/{conn_id}/secret", json={"value": "shh", "kind": "passphrase"}, headers=_auth(token))
+        ).status_code == 204
+
+        assert connection_secrets_repo().get(conn_id) == pem
+
+    def test_two_connections_get_two_slots(self, seeded_app):
+        from app.api.admin_source_connections import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        first = _snowflake(c, token, name="sf-one")
+        second = _snowflake(c, token, name="sf-two")
+        c.put(f"{BASE}/{first}/secret", json={"value": "pass-one", "kind": "passphrase"}, headers=_auth(token))
+        c.put(f"{BASE}/{second}/secret", json={"value": "pass-two", "kind": "passphrase"}, headers=_auth(token))
+
+        assert connection_secrets_repo().get(passphrase_secret_key(first)) == "pass-one"
+        assert connection_secrets_repo().get(passphrase_secret_key(second)) == "pass-two"
+
+    def test_refused_for_a_non_snowflake_connection(self, seeded_app):
+        """Same shape as ``master_token_only_for_keboola``: no other source
+        type has a resolver that would ever read this slot, so accepting one
+        would store a secret nothing can use."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _create(
+            c,
+            token,
+            "databricks",
+            {"host": "https://dbx.example.com", "warehouse_id": "wh1"},
+            "dbx-pp",
+        )
+
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "shh", "kind": "passphrase"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "passphrase_only_for_snowflake" in resp.text
+
+    def test_unknown_kind_still_refused(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "x", "kind": "keyfile"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "invalid_kind" in resp.text
+
+    def test_status_reports_the_slot(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+        before = c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()
+        assert before["has_passphrase_secret"] is False
+
+        c.put(f"{BASE}/{conn_id}/secret", json={"value": "shh", "kind": "passphrase"}, headers=_auth(token))
+        after = c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()
+        assert after["has_passphrase_secret"] is True
+
+
+class TestClearPassphrase:
+    def test_delete_clears_only_the_passphrase(self, seeded_app):
+        from app.api.admin_source_connections import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+        c.put(f"{BASE}/{conn_id}/secret", json={"value": "pem", "kind": "storage"}, headers=_auth(token))
+        c.put(f"{BASE}/{conn_id}/secret", json={"value": "shh", "kind": "passphrase"}, headers=_auth(token))
+
+        resp = c.delete(f"{BASE}/{conn_id}/secret?kind=passphrase", headers=_auth(token))
+        assert resp.status_code == 204, resp.text
+        assert connection_secrets_repo().get(passphrase_secret_key(conn_id)) is None
+        assert connection_secrets_repo().get(conn_id) == "pem"
+
+    def test_delete_is_idempotent(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+        assert c.delete(f"{BASE}/{conn_id}/secret?kind=passphrase", headers=_auth(token)).status_code == 204
+
+    def test_removing_the_connection_removes_the_slot(self, seeded_app):
+        """A vault entry keyed on a connection that no longer exists is
+        unreachable and never collected — the same reason the ``master`` slot
+        is cleaned up on delete."""
+        from app.api.admin_source_connections import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+        c.put(f"{BASE}/{conn_id}/secret", json={"value": "shh", "kind": "passphrase"}, headers=_auth(token))
+
+        assert c.delete(f"{BASE}/{conn_id}", headers=_auth(token)).status_code in (200, 204)
+        assert connection_secrets_repo().get(passphrase_secret_key(conn_id)) is None
+
+
+class TestChatToolsCopyIsUntouched:
+    """Both secret branches used to key their chat-tools propagation on
+    ``kind != "master"``, which a third kind silently joined: storing a
+    passphrase would have overwritten the agent's storage-token copy with it,
+    and clearing one would have cut that project's chat tools off. The gate
+    is ``kind == "storage"`` now, and these pin it.
+
+    The store half only bites when a derived chat-tools source EXISTS (the
+    old code guarded the copy on that), so these stub one in — without it the
+    test would pass against the old code too and prove nothing.
+    """
+
+    @pytest.fixture
+    def chat_tools_spy(self, monkeypatch):
+        class _Spy:
+            def __init__(self):
+                self.writes: list[tuple] = []
+                self.deletes: list[str] = []
+
+            def upsert(self, source_id, value):
+                self.writes.append((source_id, value))
+
+            def delete(self, source_id):
+                self.deletes.append(source_id)
+
+        spy = _Spy()
+        monkeypatch.setattr("app.api.admin_source_connections.shared_secrets_repo", lambda: spy)
+        # A derived source that exists and is enabled — the state in which the
+        # old `kind != "master"` gate would have propagated.
+        monkeypatch.setattr(
+            "app.api.admin_source_connections.mcp_sources_repo",
+            lambda: type(
+                "_Sources",
+                (),
+                {
+                    "get": staticmethod(lambda sid: {"id": sid, "enabled": True}),
+                    "update": staticmethod(lambda *a, **kw: None),
+                },
+            )(),
+        )
+        return spy
+
+    def test_store_does_not_resync_the_chat_tools_copy(self, seeded_app, chat_tools_spy):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "shh", "kind": "passphrase"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 204, resp.text
+        assert chat_tools_spy.writes == []
+
+    def test_store_of_a_storage_secret_still_resyncs(self, seeded_app, chat_tools_spy):
+        """The complement: narrowing the gate to ``storage`` must not have
+        broken the propagation it exists for."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "pem", "kind": "storage"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 204, resp.text
+        assert [value for _sid, value in chat_tools_spy.writes] == ["pem"]
+
+    def test_clear_does_not_disable_chat_tools(self, seeded_app, chat_tools_spy):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        resp = c.delete(f"{BASE}/{conn_id}/secret?kind=passphrase", headers=_auth(token))
+        assert resp.status_code == 204, resp.text
+        assert chat_tools_spy.deletes == []
+
+    def test_clear_of_a_storage_secret_still_cuts_the_copy(self, seeded_app, chat_tools_spy):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        resp = c.delete(f"{BASE}/{conn_id}/secret?kind=storage", headers=_auth(token))
+        assert resp.status_code == 204, resp.text
+        assert chat_tools_spy.deletes != []
+
+
+class TestTheWizardWritesToTheSlot:
+    """The only caller that mattered for #2438: the "Add data source" wizard
+    PUT the passphrase to ``/api/admin/datasource-secrets/SNOWFLAKE_PRIVATE_
+    KEY_PASSPHRASE`` — one instance-global name — while sending the private
+    key itself to the connection's own slot. Source-text assertions, the
+    style this repo uses for wizard JS (no JS test runner)."""
+
+    def test_it_no_longer_targets_the_instance_global_datasource_secret(self):
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        src = read_admin_data_sources_source()
+        assert "/api/admin/datasource-secrets/${encodeURIComponent(_SF_PASSPHRASE_ENV_DEFAULT)}" not in src
+        assert "_SF_PASSPHRASE_ENV_DEFAULT" not in src
+
+    def test_it_puts_the_passphrase_kind_on_the_connection(self):
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        src = read_admin_data_sources_source()
+        start = src.index('if (authType === "key_pair" && passphrase) {')
+        block = src[start : start + 600]
+        assert 'kind: "passphrase"' in block
+        assert "${API_CONNECTIONS}/${_sfConnId}/secret" in block

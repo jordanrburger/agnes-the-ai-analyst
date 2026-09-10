@@ -5,8 +5,9 @@ The token is NEVER accepted as an argv option — it must come from a hidden
 interactive prompt (`typer.prompt("Token", hide_input=True)`), mirroring the
 security rule enforced elsewhere in the CLI (`.claude/skills/agnes-conventions/
 references/security.md`: never put secrets on argv). `--remove` clears the
-secret instead, with `--kind` selecting which vault secret (`storage` or
-`master`) the PUT/DELETE targets — see Task 3's server-side contract
+secret instead, with `--kind` selecting which vault secret (`storage`,
+`master`, or — since #2438 — `passphrase`) the PUT/DELETE targets — see
+Task 3's server-side contract
 (`PUT/DELETE /api/admin/source-connections/{id}/secret`).
 """
 
@@ -80,6 +81,38 @@ class TestSetSecret:
             )
         assert result.exit_code != 0
 
+    def test_set_passphrase_kind(self):
+        """#2438: a Snowflake key-pair passphrase is per connection, so it
+        goes to this connection's own slot — not to the one instance-global
+        SNOWFLAKE_PRIVATE_KEY_PASSPHRASE secret a second connection would
+        overwrite."""
+        with patch(
+            "cli.commands.admin_connection.api_put",
+            return_value=_resp(200),
+        ) as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase"],
+                input="shh\n",
+            )
+        assert result.exit_code == 0, result.output
+        put.assert_called_once_with(
+            "/api/admin/source-connections/CONN/secret",
+            json={"value": "shh", "kind": "passphrase"},
+        )
+
+    def test_the_passphrase_prompt_says_passphrase(self):
+        """The prompt is the only label the operator sees; "Token" for a
+        passphrase is how the wrong secret gets pasted."""
+        with patch("cli.commands.admin_connection.api_put", return_value=_resp(200)):
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase"],
+                input="shh\n",
+            )
+        assert result.exit_code == 0, result.output
+        assert "Passphrase" in result.output
+
     def test_invalid_kind_rejected(self):
         with patch("cli.commands.admin_connection.api_put") as put:
             result = runner.invoke(
@@ -120,6 +153,21 @@ class TestRemoveSecret:
             params={"kind": "master"},
         )
         assert "master" in result.output
+
+    def test_remove_passphrase_secret(self):
+        with patch(
+            "cli.commands.admin_connection.api_delete",
+            return_value=_resp(204),
+        ) as delete:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--remove", "--kind", "passphrase"],
+            )
+        assert result.exit_code == 0, result.output
+        delete.assert_called_once_with(
+            "/api/admin/source-connections/CONN/secret",
+            params={"kind": "passphrase"},
+        )
 
     def test_remove_defaults_to_storage_kind(self):
         with patch(

@@ -53,17 +53,21 @@ Surface (all gated by ``Depends(require_admin)``):
                                                        ``_guard_default_repoint``). Success (204) carries an
                                                        ``X-Agnes-Semantic-References`` header — informational
                                                        only, never blocks the delete (Block 5 of #1707).
-  PUT    /api/admin/source-connections/{id}/secret  — store vault secret (kind=storage|master
+  PUT    /api/admin/source-connections/{id}/secret  — store vault secret (kind=storage|master|passphrase
                                                        in body); 409 if AGNES_VAULT_KEY missing;
                                                        kind=master is keboola-only and validated
-                                                       live via a verify_token preflight. A token
+                                                       live via a verify_token preflight;
+                                                       kind=passphrase is snowflake-only (the
+                                                       key-pair private key's passphrase) and has
+                                                       no preflight — nothing upstream can be
+                                                       asked about it. A token
                                                        the stack REFUSES answers 400 with a
                                                        structured detail — ``{error, message,
                                                        upstream}``, the wire text confined to
                                                        ``upstream`` (see ``_preflight_error``);
                                                        every other detail on this route is a
                                                        plain string
-  DELETE /api/admin/source-connections/{id}/secret  — clear vault secret (?kind=storage|master)
+  DELETE /api/admin/source-connections/{id}/secret  — clear vault secret (?kind=storage|master|passphrase)
   POST   /api/admin/source-connections/{id}/test    — verify connectivity, per source type:
                                                        ``keboola`` verifies the storage token against
                                                        ``{stack_url}/v2/storage/tokens/verify`` (10s);
@@ -237,14 +241,39 @@ def master_secret_key(connection_id: str) -> str:
     return f"{connection_id}:master"
 
 
+def passphrase_secret_key(connection_id: str) -> str:
+    """Vault key for a Snowflake connection's key-pair passphrase — a third
+    slot, alongside ``storage`` (the private key itself) and ``master``.
+
+    Same synthetic-key trick as :func:`master_secret_key`: the
+    ``connection_secrets`` store is keyed on one opaque string, so a second
+    (and now third) per-connection secret needs no schema change.
+
+    Why a slot and not a named secret: the passphrase used to go to the ONE
+    instance-global ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource secret
+    while the private key itself went to the connection's own slot, so a
+    second key-pair connection with a differently-encrypted key silently
+    overwrote the first one's passphrase and broke its next attach with a PEM
+    error (#2438). A per-connection ENV NAME cannot fix that — the name would
+    have to clear `is_config_secret_env_allowed`, `_reject_disallowed_config_
+    token_envs` AND `DATA_SOURCE_SECRET_NAMES`, all exact-membership sets by
+    design — whereas a connection's own vault slot is per-connection by
+    construction and is not selected by an admin-writable name at all (see
+    ``connectors.snowflake.settings._resolve_row_secret``'s note on exactly
+    that distinction).
+    """
+    return f"{connection_id}:passphrase"
+
+
 def _log_host(stack_url: str) -> str:
     """Hostname of a connection's stack_url for log lines (never the token)."""
     return urlsplit(stack_url).hostname or stack_url
 
 
 def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Annotate a connection row with ``has_secret``/``has_master_secret``
-    (whether a vault secret is stored under each slot).
+    """Annotate a connection row with ``has_secret``/``has_master_secret``/
+    ``has_passphrase_secret`` (whether a vault secret is stored under each
+    slot).
 
     The token's storage location isn't derivable from ``token_env`` alone —
     vault secrets live in the separate ``connection_secrets`` store. The UI
@@ -260,6 +289,10 @@ def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
         row["has_master_secret"] = bool(connection_secrets_repo().has(master_secret_key(row["id"])))
     except Exception:
         row["has_master_secret"] = False
+    try:
+        row["has_passphrase_secret"] = bool(connection_secrets_repo().has(passphrase_secret_key(row["id"])))
+    except Exception:
+        row["has_passphrase_secret"] = False
     try:
         # The switch must read what the source DOES, not merely that a row
         # exists. Both `enable_chat_tools` and `_resync_derived_chat_tools`
@@ -1503,6 +1536,10 @@ async def delete_connection(
         connection_secrets_repo().delete(master_secret_key(connection_id))
     except Exception:
         logger.debug("no master vault secret for connection %s (expected)", connection_id)
+    try:
+        connection_secrets_repo().delete(passphrase_secret_key(connection_id))
+    except Exception:
+        logger.debug("no passphrase vault secret for connection %s (expected)", connection_id)
     # Informational only (Block 5 of #1707) — a broken read here must not
     # turn an otherwise-successful delete into a 500; the row is already
     # gone by this point, and there is nothing left to retry.
@@ -1529,7 +1566,7 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
     """
     if not value:
         raise HTTPException(status_code=400, detail="secret value required")
-    if kind not in ("storage", "master"):
+    if kind not in ("storage", "master", "passphrase"):
         raise HTTPException(status_code=400, detail="invalid_kind")
 
     # Refuse a doomed write before asking Keboola anything. Both branches below
@@ -1546,7 +1583,17 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
     # is what the identity-recording step below keys off.
     info: Optional[Dict[str, Any]] = None
 
-    if kind == "master":
+    if kind == "passphrase":
+        # No preflight: a passphrase is not a credential any upstream can be
+        # asked about — it only decrypts SNOWFLAKE_PRIVATE_KEY locally, right
+        # before the ATTACH. Snowflake-only for the same reason
+        # ``master`` is Keboola-only: no other source type has a resolver
+        # that would ever read this slot, and accepting one there would store
+        # a secret nothing can use.
+        if row.get("source_type") != "snowflake":
+            raise HTTPException(status_code=400, detail="passphrase_only_for_snowflake")
+        key = passphrase_secret_key(connection_id)
+    elif kind == "master":
         if row.get("source_type") != "keboola":
             raise HTTPException(status_code=400, detail="master_token_only_for_keboola")
         config = row.get("config") or {}
@@ -1656,9 +1703,12 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
-    if kind != "master":
+    if kind == "storage":
         # Rotation propagates to the agent's copy, symmetrically with the
-        # clear above. Copy-not-reference is a deliberate design, but it made
+        # clear above. Gated on ``storage`` specifically, not on
+        # "not master": the chat-tools copy holds the STORAGE token, so a
+        # ``passphrase`` write reaching here would overwrite the agent's
+        # credential with a Snowflake key passphrase. Copy-not-reference is a deliberate design, but it made
         # the two halves of the same admin intent behave differently: clearing
         # cut the agent off while rotating left the OLD value live in the MCP
         # vault — so rotating a leaked token left the leak working, and the
@@ -1785,6 +1835,16 @@ async def set_connection_secret(
     when the Storage API is unreachable or answers 5xx for a reason that is
     not a refusal.
 
+    ``kind="passphrase"``: a *third* slot, holding the passphrase that
+    decrypts a Snowflake key-pair connection's private key. 400 if the
+    connection isn't ``source_type="snowflake"``. No preflight — the
+    passphrase never leaves the server as a credential; it only decrypts
+    ``private_key`` locally before the ATTACH. Per connection, which is the
+    point: the instance-global ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource
+    secret it replaces meant a second key-pair connection overwrote the
+    first one's passphrase (#2438). That named secret stays readable as the
+    fallback for rows saved before this slot existed.
+
     ``detail`` is a plain string on every branch EXCEPT that refusal, which
     answers the structured ``{error, message, upstream}`` shape: ``message``
     is the sentence to show a human, ``upstream`` the raw wire text kept for
@@ -1817,13 +1877,19 @@ async def delete_connection_secret(
 ):
     """Clear the vault secret for a connection (idempotent).
 
-    ``kind`` is a query param: ``storage`` (default) or ``master``.
+    ``kind`` is a query param: ``storage`` (default), ``master``, or
+    ``passphrase`` (a Snowflake key-pair passphrase).
     """
     if source_connections_repo().get(connection_id) is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
-    if kind not in ("storage", "master"):
+    if kind not in ("storage", "master", "passphrase"):
         raise HTTPException(status_code=400, detail="invalid_kind")
-    key = master_secret_key(connection_id) if kind == "master" else connection_id
+    if kind == "master":
+        key = master_secret_key(connection_id)
+    elif kind == "passphrase":
+        key = passphrase_secret_key(connection_id)
+    else:
+        key = connection_id
     connection_secrets_repo().delete(key)
     log_safe(
         user_id=_user.get("id"),
@@ -1831,9 +1897,11 @@ async def delete_connection_secret(
         resource=f"source_connection:{connection_id}",
         params={"kind": kind},
     )
-    if kind != "master":
+    if kind == "storage":
         # The chat-tools source holds a COPY of the storage token, taken at
-        # enable time. Clearing the connection's token is how an admin cuts a
+        # enable time. Gated on ``storage`` specifically, not on
+        # "not master": clearing a Snowflake key passphrase must not cut a
+        # Keboola project's chat tools off. Clearing the connection's token is how an admin cuts a
         # project off, and leaving the copy behind meant the agent kept
         # querying that project with a credential the admin believed they had
         # removed — until they separately noticed the chat-tools switch. The

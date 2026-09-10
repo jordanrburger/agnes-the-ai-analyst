@@ -3936,7 +3936,14 @@ async function _loadSfConfigAndStatus() {
       document.getElementById("ds-sf-database").value = sf.database || "";
       document.getElementById("ds-sf-warehouse").value = sf.warehouse || "";
       document.getElementById("ds-sf-role").value = sf.role || "";
-      document.getElementById("ds-sf-auth-type").value = sf.auth_type || "password";
+      /* An EXISTING row keeps whatever it actually says, and an absent
+         `auth_type` on one IS password — that is how every resolver reads it
+         (connectors/snowflake/settings.py, src/connection_specs.py), so
+         defaulting it to key_pair here would misreport a live password
+         connection and rotate its credential into the wrong slot. With no row
+         at all this is a NEW connection, which defaults to key_pair with the
+         template (#2438). */
+      document.getElementById("ds-sf-auth-type").value = row ? sf.auth_type || "password" : "key_pair";
       _updateSfAuthUI();
       const hasSecret = !!(row && row.has_secret);
       _sfCredStatus = {
@@ -3969,13 +3976,26 @@ function _renderSfCredStatus(host, kind) {
   }
 }
 
-/* D2.3: the passphrase (key-pair auth only) has no slot on the connection
-   row's own vault — that slot holds ONE secret (the password OR the private
-   key, whichever `auth_type` is active) — so it keeps going through the
-   generic named-secret vault under its well-known default name, the same
-   fallback `connectors.snowflake.settings._resolve_secret` reads when the
-   row's `config` does not carry a custom `private_key_passphrase_env`. */
-const _SF_PASSPHRASE_ENV_DEFAULT = "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE";
+/* The passphrase (key-pair auth only) goes to this connection's OWN
+   `kind="passphrase"` vault slot — a third slot alongside `storage` (which
+   holds ONE secret: the password OR the private key, whichever `auth_type`
+   is active) and `master`, keyed `"{id}:passphrase"` the same way
+   `kind="master"` is.
+
+   It used to go to the single instance-global
+   `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` datasource secret. That is the bug
+   #2438 names: the private key was already per-connection, so adding a
+   second key-pair connection with a differently-encrypted key overwrote the
+   first one's passphrase, and the first connection then failed to decrypt
+   its key at attach time with nothing warning anyone — the symptom arrived
+   later as a sync/query PEM error. A per-connection ENV NAME could not fix
+   it (the name would have to clear three separate exact-membership
+   allowlists); a per-connection vault slot needs none of them.
+
+   `connectors.snowflake.settings._resolve_row_passphrase` reads the slot
+   first and still falls back to that named secret, so a connection saved
+   before this slot existed — or an instance that sets the passphrase in the
+   environment — keeps resolving unchanged. */
 
 /* Shared by the Snowflake and Databricks "also sync semantic views" opt-ins
    — the same shape as Keboola's own opt-in above, generalized to any
@@ -4125,10 +4145,10 @@ async function _saveSnowflakeAndContinue() {
       _renderSfCredStatus(null, "key");
     }
     if (authType === "key_pair" && passphrase) {
-      const rpp = await fetch(`/api/admin/datasource-secrets/${encodeURIComponent(_SF_PASSPHRASE_ENV_DEFAULT)}`, {
+      const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value: passphrase }),
+        body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
       });
       if (!rpp.ok) throw new Error("passphrase secret save failed");
       document.getElementById("ds-sf-key-passphrase").value = "";
@@ -4337,7 +4357,8 @@ function openWizard(connector) {
   document.getElementById("ds-new-semantic-databricks").checked = false;
   document.getElementById("ds-sf-account").value = "";
   document.getElementById("ds-sf-user").value = "";
-  document.getElementById("ds-sf-auth-type").value = "password";
+  // New-connection default, same as the template's own `selected` (#2438).
+  document.getElementById("ds-sf-auth-type").value = "key_pair";
   _updateSfAuthUI();
   document.getElementById("ds-sf-password").value = "";
   document.getElementById("ds-sf-private-key").value = "";

@@ -59,6 +59,51 @@ warning names the field. Multi-connection-per-type (more than one Snowflake/
 Databricks/BigQuery connection per instance) is an explicit follow-up — see
 `docs/superpowers/plans/2026-08-26-derived-connection-model.md`.
 
+### Credential slots on a connection
+
+A row's credentials live in the vault, never in `config` — `config` holds only
+coordinates and, optionally, secret-ref NAMES (which the admin API gates
+against an allowlist). Each connection has up to three slots, selected by
+`kind` on `PUT/DELETE /api/admin/source-connections/{id}/secret`:
+
+| `kind` | Holds | Types |
+|---|---|---|
+| `storage` (default) | the credential the source authenticates with — a Keboola Storage API token, a Databricks PAT, a SharePoint cert+key PEM, a Snowflake password *or* private key (whichever `auth_type` is active) | all |
+| `master` | a Keboola master (owner) token, required by the semantic-layer sync | `keboola` |
+| `passphrase` | the passphrase that decrypts a key-pair private key | `snowflake` |
+
+`passphrase` is per connection. Before it existed the only store was the
+instance-global `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` secret, so a second
+key-pair connection with a differently-encrypted key overwrote the first
+one's passphrase and broke its next attach with a PEM error (#2438). That
+named secret stays readable as the fallback — a connection saved before the
+slot existed, and an instance that sets the passphrase in the ENVIRONMENT,
+resolve unchanged.
+
+### Creating a connection from the CLI
+
+`agnes admin connection add` covers every source type that has a spec.
+`--config` takes the type's own shape as JSON (`--config-file <path>`, or `-`
+for stdin, for anything awkward to quote), pre-validated locally against the
+same spec the admin API runs:
+
+```bash
+agnes admin connection specs --source-type snowflake   # what this type needs
+
+agnes admin connection add --name sf-prod --source-type snowflake \
+    --config '{"account":"xy12345","user":"AGNES_SVC","database":"ANALYTICS",
+               "warehouse":"WH_S","auth_type":"key_pair"}'
+
+# then the credential — never on argv:
+agnes admin connection secret <id> --from-file key.pem
+agnes admin connection secret <id> --kind passphrase      # hidden prompt
+```
+
+`--stack-url` remains Keboola's shorthand for
+`--config '{"stack_url": ...}'`. `--token` is optional: it puts a secret on
+argv, where every process on the host can read it, so prefer the `secret`
+subcommand above.
+
 ## Query Modes
 
 Each table has a `query_mode` that determines how data is accessed:

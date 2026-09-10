@@ -199,13 +199,23 @@
           </div>
           <div class="ds-field">
             <label for="ds-sf-auth-type">Authentication <span style="color:var(--ds-accent-danger-ink)">*</span></label>
+            {# Key-pair is the default for a NEW connection: the User field
+               above is a service account, and Snowflake is removing
+               single-factor password auth for that class of user, so
+               defaulting to password steered every new connection into the
+               method that is going away (#2438). This is a new-connection
+               default only — the RESOLVERS still read an absent `auth_type`
+               as password, because an existing row that omits it IS a
+               password row (connectors/snowflake/settings.py,
+               src/connection_specs.py), and the load path below re-selects
+               whatever an existing row actually says. #}
             <select id="ds-sf-auth-type" class="ds-dropdown-native">
-              <option value="password" selected>Password</option>
-              <option value="key_pair">Key-pair</option>
+              <option value="password">Password</option>
+              <option value="key_pair" selected>Key-pair</option>
             </select>
             {{ ds.dropdown(
               id='ds-sf-auth-type-dd', target='ds-sf-auth-type',
-              aria_label='Authentication', selected='password',
+              aria_label='Authentication', selected='key_pair',
               options=[
                 {'value': 'password', 'label': 'Password'},
                 {'value': 'key_pair', 'label': 'Key-pair'},
@@ -213,15 +223,17 @@
             ) }}
             <div class="field-hint">Choose how the wizard stores the Snowflake credential.</div>
           </div>
-          <div id="ds-sf-auth-password">
+          <div id="ds-sf-auth-password" hidden>
             <div class="ds-field">
               <label for="ds-sf-password">Password <span style="color:var(--ds-accent-danger-ink)">*</span></label>
               <input type="password" id="ds-sf-password" placeholder="paste password" autocomplete="off">
               <div class="ds-sfcred" id="ds-sfcred-password"><span class="ds-loading" style="padding:4px 0;">Checking credential…</span></div>
               <div class="field-hint">Stored write-only in the server vault as <code>SNOWFLAKE_PASSWORD</code>.</div>
+              <div class="field-hint" style="color:var(--ds-accent-warn-ink);">Snowflake is phasing out single-factor
+                password authentication for service users — prefer <strong>Key-pair</strong> for a new connection.</div>
             </div>
           </div>
-          <div id="ds-sf-auth-key" hidden>
+          <div id="ds-sf-auth-key">
             <div class="ds-field">
               <label for="ds-sf-private-key">Private key (PEM) <span style="color:var(--ds-accent-danger-ink)">*</span></label>
               <textarea id="ds-sf-private-key" rows="5" placeholder="-----BEGIN PRIVATE KEY-----..." autocomplete="off" spellcheck="false"></textarea>
@@ -231,7 +243,8 @@
             <div class="ds-field">
               <label for="ds-sf-key-passphrase">Key passphrase <span class="optional">(optional)</span></label>
               <input type="password" id="ds-sf-key-passphrase" placeholder="passphrase for encrypted key" autocomplete="off">
-              <div class="field-hint">Stored separately as <code>SNOWFLAKE_PRIVATE_KEY_PASSPHRASE</code> when provided.</div>
+              <div class="field-hint">Stored write-only in <em>this connection's own</em> vault slot, separate from the
+                key itself. Each connection keeps its own passphrase.</div>
             </div>
           </div>
           <div class="ds-field">

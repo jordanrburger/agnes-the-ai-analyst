@@ -100,6 +100,44 @@ def _resolve_row_secret(connection: Dict[str, Any], env_name: str) -> str:
     return _resolve_secret(env_name)
 
 
+def _resolve_row_passphrase(connection: Dict[str, Any], env_name: str) -> str:
+    """The key-pair passphrase for ONE connection: its own ``passphrase``
+    vault slot first, then the named-secret fallback.
+
+    The slot (vault key ``"{connection_id}:passphrase"``, written by
+    ``PUT .../secret`` with ``kind="passphrase"`` — the same synthetic-key
+    trick ``kind="master"`` uses) is what makes the passphrase per-connection.
+    Before it existed the only store was the instance-global
+    ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource secret, so a second
+    key-pair connection with a differently-encrypted private key overwrote
+    the first one's passphrase and broke its next attach with a PEM error
+    (#2438) — while the private key itself was already per-connection in the
+    row's own ``storage`` slot.
+
+    The fallback is not deprecated and is not a migration step: a row saved
+    before the slot existed keeps resolving from the named secret, and an
+    instance that sets the passphrase through the ENVIRONMENT (never through
+    Agnes) keeps working unchanged. It is only ever reached when this
+    connection has no slot of its own, so a filled slot can never be
+    silently shadowed by the shared name.
+
+    Unlike :func:`_resolve_row_secret` this does NOT fall back to the row's
+    ``storage`` slot — that one holds the private key, and handing it back as
+    the passphrase would feed a PEM to the decrypt step.
+    """
+    try:
+        from src.repositories import connection_secrets_repo
+
+        from app.api.admin_source_connections import passphrase_secret_key
+
+        slot_value = connection_secrets_repo().get(passphrase_secret_key(connection["id"]))
+    except Exception:
+        slot_value = None
+    if slot_value:
+        return slot_value
+    return _resolve_secret(env_name)
+
+
 def _resolve_from_connection_row(connection: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Settings from a ``source_connections`` row (``source_type='snowflake'``).
 
@@ -127,7 +165,7 @@ def _resolve_from_connection_row(connection: Dict[str, Any]) -> Optional[Dict[st
             str(config.get("private_key_passphrase_env") or "").strip() or SF_PRIVATE_KEY_PASSPHRASE_ENV
         )
         private_key = _resolve_row_secret(connection, private_key_env)
-        private_key_passphrase = _resolve_secret(private_key_passphrase_env)
+        private_key_passphrase = _resolve_row_passphrase(connection, private_key_passphrase_env)
         if not (account and user and private_key and database and warehouse):
             return None
         return {

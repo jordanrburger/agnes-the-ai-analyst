@@ -8,14 +8,40 @@ see a denormalized config (e.g. a trailing-slash stack URL).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Callable, Dict
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Mapping, Tuple
 
 
 @dataclass(frozen=True)
 class ConnectionSpec:
+    """One source type's ``config`` contract.
+
+    ``validate`` is the authority — it is what the admin API runs, and it
+    returns the normalized config. The three descriptive fields beside it
+    exist so a client can say what a type needs WITHOUT re-deriving it from
+    the validator body: ``agnes admin connection add --source-type X
+    --config '<json>'`` pre-validates locally and, on a miss, prints these
+    (see ``agnes admin connection specs``). They are kept honest rather than
+    decorative by ``tests/test_connection_specs_fields.py``, which drops each
+    declared ``required`` key from an otherwise-complete config and asserts
+    ``validate`` actually rejects it — so a required key added to a validator
+    without being declared here fails CI.
+    """
+
     source_type: str
     validate: Callable[[Dict[str, Any]], Dict[str, Any]]  # returns normalized config
+    #: Keys ``validate`` refuses to run without.
+    required: Tuple[str, ...] = ()
+    #: Keys ``validate`` accepts and defaults; not exhaustive for
+    #: server-written shapes (e.g. sharepoint ``scopes``) or secret-ref NAME
+    #: fields, which the admin API's own allowlist guard owns.
+    optional: Tuple[str, ...] = ()
+    #: Per-key one-liner for ``--help``-style output. Sparse by design: a key
+    #: whose name says it all needs no entry.
+    hints: Mapping[str, str] = field(default_factory=dict)
+    #: What to store with ``agnes admin connection secret`` afterwards — the
+    #: "not done yet" half of creating a connection.
+    secret_help: str = ""
 
 
 def _validate_keboola(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -109,16 +135,74 @@ def _validate_sharepoint(config: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _SPECS: Dict[str, ConnectionSpec] = {
-    "keboola": ConnectionSpec("keboola", _validate_keboola),
-    "bigquery": ConnectionSpec("bigquery", _validate_bigquery),
-    "databricks": ConnectionSpec("databricks", _validate_databricks),
-    "snowflake": ConnectionSpec("snowflake", _validate_snowflake),
-    "sharepoint": ConnectionSpec("sharepoint", _validate_sharepoint),
+    "keboola": ConnectionSpec(
+        "keboola",
+        _validate_keboola,
+        required=("stack_url",),
+        hints={"stack_url": "https:// URL of the Keboola stack"},
+        secret_help="agnes admin connection secret <id>  (the Storage API token; "
+        "--kind master for the semantic-layer owner token)",
+    ),
+    "bigquery": ConnectionSpec(
+        "bigquery",
+        _validate_bigquery,
+        required=("project",),
+        optional=("location",),
+        hints={"location": "BigQuery location, defaults to 'us'"},
+        secret_help="set BIGQUERY_SERVICE_ACCOUNT_JSON under /admin/datasource-credentials",
+    ),
+    "databricks": ConnectionSpec(
+        "databricks",
+        _validate_databricks,
+        required=("host", "warehouse_id"),
+        optional=("catalog",),
+        hints={"host": "https:// workspace URL", "warehouse_id": "SQL warehouse id"},
+        secret_help="agnes admin connection secret <id>  (the workspace PAT)",
+    ),
+    "snowflake": ConnectionSpec(
+        "snowflake",
+        _validate_snowflake,
+        required=("account", "user", "database", "warehouse"),
+        optional=("role", "auth_type"),
+        hints={
+            "account": "account identifier, no .snowflakecomputing.com suffix",
+            "user": "service user name",
+            "auth_type": "password | key_pair (default password; prefer key_pair "
+            "— Snowflake is removing single-factor password auth for service users)",
+        },
+        secret_help="agnes admin connection secret <id> --from-file key.pem  (the private key, "
+        "or the password for auth_type=password); --kind passphrase for an encrypted key's passphrase",
+    ),
+    "sharepoint": ConnectionSpec(
+        "sharepoint",
+        _validate_sharepoint,
+        required=("tenant_id", "client_id"),
+        optional=("auth_method",),
+        hints={"auth_method": "certificate | client_secret (default certificate)"},
+        secret_help="agnes admin connection secret <id> --from-file cert.pem  "
+        "(the certificate AND its private key in one PEM), or the Entra client secret "
+        "for auth_method=client_secret",
+    ),
 }
 
 
-def validate_connection_config(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
+def connection_source_types() -> Tuple[str, ...]:
+    """Every source type that has a spec, i.e. every type the admin API will
+    create a connection for. Sorted, so a client's ``--help`` text is stable.
+    """
+    return tuple(sorted(_SPECS))
+
+
+def connection_spec(source_type: str) -> ConnectionSpec:
+    """The spec for ``source_type``. Raises ``ValueError`` with the same
+    message :func:`validate_connection_config` uses for an unknown type, so
+    a client can surface one sentence for both.
+    """
     spec = _SPECS.get(source_type)
     if spec is None:
         raise ValueError(f"unknown source_type: {source_type!r}")
-    return spec.validate(config)
+    return spec
+
+
+def validate_connection_config(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
+    return connection_spec(source_type).validate(config)
