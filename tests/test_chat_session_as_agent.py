@@ -597,13 +597,18 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
             "without a round-trip — which is exactly the blink it must avoid"
         )
         js = self._js()
-        assert "updateDashboardSuggestions(null, starters)" in js
+        # The scope bit rides along with the starters. An agent scoped to
+        # nothing readable and the plain chat both arrive with an empty list,
+        # and only one of them may fall back to the instance-wide set: under a
+        # scoped agent's name that fallback produced the admin's "Who can see
+        # what?" governance card, which has nothing to do with the agent.
+        assert "updateDashboardSuggestions(null, starters, { scoped:" in js
         from pathlib import Path
 
         dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
-        assert "export function updateDashboardSuggestions(sessions, agentStarters)" in dash
-        assert "(agentStarters && agentStarters.length)" in dash, (
-            "an agent with no authored questions must fall back, not show none"
+        assert "export function updateDashboardSuggestions(sessions, agentStarters, opts)" in dash
+        assert "const scopedWithNothing = _lastScoped" in dash, (
+            "a scoped agent with nothing offerable falls back to the instance set"
         )
         css = self._css()
         assert ".cloud-chat-main.has-agent-intro > #chat-suggested" not in css, (
@@ -772,30 +777,33 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         helper = helper[: helper.index("\n}")]
         assert "setThreadTitle(" in helper, "the header no longer follows the turns flag"
 
-    def test_a_starter_PREFILLS_the_composer_and_never_sends(self):
-        """Clicking a suggestion puts the question in the input. It does not
-        send it.
+    def test_a_starter_SENDS_unless_the_question_has_a_blank_in_it(self):
+        """Clicking a suggestion asks it. Only a question with a declared
+        blank prefills instead.
 
-        Sending made the slot a promise it could not keep: the reader had not
-        seen the text, could not edit it, and paid a sandbox spawn plus a model
-        turn for a question they had not written. Prefilled, the card is a
-        first draft — click "What was net revenue retention last quarter?",
-        change "quarter" to "month", send. That editability is the whole value
-        of a starter, and sending removed it.
+        These prefilled for a release, on the argument that a starter is a
+        first draft the reader can edit. In practice it made every suggestion
+        a two-step — click, look back up at the composer, find send — for a
+        question that was already complete and already answerable. The reader
+        asked for it by clicking it; making them confirm twice is friction,
+        not consent.
 
-        The `/chat?q=…` deep link already worked this way (a GET must stay
-        side-effect free), so this is one shared helper, not a second
-        mechanism.
+        The exception is authored, not inferred: a question containing
+        ``{{period}}`` would otherwise send a question nobody wrote, so it
+        lands in the composer with the placeholder SELECTED and the next
+        keystroke replaces it. The author decides per question by writing the
+        braces, which is what stops the exception drifting back into being the
+        rule.
         """
         js = self._js()
-        assert "export function fillComposer(text)" in js, "no shared prefill helper"
-        block = js[js.index("export function fillComposer(text)") :]
+        assert "export function fillComposer(text, opts)" in js, "no shared prefill helper"
+        block = js[js.index("export function fillComposer(text, opts)") :]
         block = block[: block.index("\n}\n")]
         assert "el.value = text;" in block and "el.focus()" in block
-        assert "setSelectionRange(el.value.length, el.value.length)" in block, (
-            "a selection means the first keystroke wipes the question"
-        )
         assert "submitUserMessage" not in block, "the prefill helper sends"
+        # A caret at the end for an ordinary prefill; a SELECTION only when the
+        # caller names the span of a placeholder.
+        assert "opts && opts.select" in block, "the placeholder span is ignored"
 
         from pathlib import Path
 
@@ -803,9 +811,30 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         run = dash[dash.index("function _runAction(action)") :]
         run = run[: run.index("\n}\n")]
         code = "\n".join(ln for ln in run.splitlines() if not ln.lstrip().startswith("//"))
-        assert "_fillComposer(text)" in code, "a starter click no longer prefills"
-        # The old auto-send survives only where no prefill is wired.
-        assert code.index("_fillComposer") < code.index("_submitPrompt")
+        # Send is the default path: the plain-question branch reaches
+        # `_submitPrompt` before it would ever reach `_fillComposer`.
+        assert "_submitPrompt(text)" in code, "a starter click no longer sends"
+        assert code.rindex("_submitPrompt") > code.rindex("_fillComposer(slot.text"), (
+            "the send path is not the fall-through — prefill is still the default"
+        )
+
+    def test_only_an_authored_blank_defeats_send(self):
+        """The exception is detected in the CONTENT, not guessed from it.
+
+        Anything that inferred "this looks like it needs editing" would put
+        the two-step back on questions nobody marked, which is the behaviour
+        this replaced. The rule is one regex over the authored text, and every
+        plain question is untouched by it.
+        """
+        from pathlib import Path
+
+        dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
+        assert "export function resolvePlaceholder(raw)" in dash
+        block = dash[dash.index("export function resolvePlaceholder(raw)") :]
+        block = block[: block.index("\n}\n")]
+        # Braces, and nothing else. No word lists, no length heuristics.
+        assert "{{" not in block.replace("\\{\\{", ""), "the rule guesses beyond the braces"
+        assert "return null" in block, "a plain question must fall through to send"
 
     def test_the_prefilled_text_reads_as_something_a_person_would_type(self):
         """Prefill changes what an opener may BE.

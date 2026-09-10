@@ -258,12 +258,6 @@
          the contextual tools offer below, so a first-time reader clicking it
          out of curiosity permanently burned an offer they had not yet
          qualified to see. #}
-      {% set _trust_line %}
-        <p class="cld-trust">
-          <svg class="cld-trust-lock" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="1.7"/></svg>
-          Your data and these conversations stay inside your own {{ instance_brand_short or 'Agnes' }}.
-        </p>
-      {% endset %}
       {{ _greeting_line }}
       {# ── The hero: the orb, then WHO you are talking to ──────────────────
          One focal point and one identity, in that order, centred on the
@@ -415,6 +409,21 @@
           {{ _go.label if _go else 'Add your first data' }}
         </a>
       </p>
+      {% elif home_no_reach %}
+      {# The member's version of the same emptiness.
+         No heading — the hero above already says who is answering, and a
+         second h1 saying "nothing is connected" would outrank the identity
+         for a state that is temporary. No button either: a member has no
+         route to connecting a source, and pointing them at one they cannot
+         open is worse than the sentence on its own.
+         What they get is the FACT, which is the thing the ordinary landing
+         withheld from them — they were the one reader who could see thin
+         answers and not find out why. #}
+      <p class="cld-lede">
+        Nothing has been connected for you yet, so {{ instance_brand_short or 'Agnes' }} answers from
+        general knowledge rather than your company's data. Ask your admin for access to
+        the data you need.
+      </p>
       {% else %}
       {# No heading and no lede here any more — the hero above carries both.
          This branch used to open with "Ask {brand} anything" over the same
@@ -428,12 +437,29 @@
          the what. So the two are separate elements rather than one element
          shown or hidden — the returning reader is not handed a hole where an
          explanation used to be, they are handed the agent's own description. #}
+      {# ONE line on a first visit, and only when the description above is not
+         already saying it. The default agent's description IS the product
+         sentence — "what {brand} is for" — so a second paragraph under it
+         repeats the page to itself. A NAMED agent's description is about the
+         agent, so a newcomer reading it still has not been told what the
+         product does, and gets this.
+
+         `hidden` by default and toggled in chat.js rather than rendered per
+         agent: which agent is selected changes without a page load, and a
+         line that only appears on the next navigation is a line that appears
+         at the wrong time.
+
+         The trust line that stood under this is GONE. "Your data and these
+         conversations stay inside your own {brand}" was the fourth text block
+         in a row on the state that can least afford one, and it asked the
+         reader to take an infrastructure claim on faith at the exact moment
+         they have no way to check it. A self-hosted product demonstrates that
+         by being self-hosted. #}
       {% if not home_returning %}
-      <p class="cld-lede">
+      <p class="cld-lede" id="chat-lede" hidden>
         Ask in plain language. {{ instance_brand_short or 'Agnes' }} reads only what you can
         already reach, runs the query itself, and shows its working.
       </p>
-      {{ _trust_line }}
       {% endif %}
       {% endif %}
     </aside>
@@ -626,32 +652,27 @@
            submitUserMessage (the one conversation flow). The renderer toggles
            the state elements below so loading / empty degrade section-locally.
 
-           The label reads "Suggested for you", and the word that earns it is
-           "for you": these are not four static examples, they are derived from
-           what this caller can actually reach.
+           NO HEADING, and no empty panel.
 
-           It was hidden for a release, on the argument that four
-           question-shaped buttons directly above a question field need no
-           header. That argument belonged to the old position. The group sits
-           BELOW the composer now, past the page's one section break, where four
-           unlabelled boxes float attached to nothing — and where a label is
-           also what lets a returning reader SKIP the block in one word instead
-           of parsing four questions to discover it is not the field.
+           The heading was "Suggested for you", argued for on the grounds that
+           four unlabelled boxes below the composer float attached to nothing.
+           What actually sits above them now is the composer — the thing they
+           are drafts for — and four question-shaped cards under a question
+           field do not need a word telling the reader they are questions. The
+           group keeps its `aria-label` so a screen reader still gets the name
+           a sighted reader gets from the shape.
 
-           Not "Suggested questions": that exact phrase is the retired hero's
-           heading and a guard bans it returning anywhere in the body
-           (test_renders_dashboard_and_context_line). #}
-        <section class="rdb-actions" id="rdb-actions" aria-label="Suggested for you">
-          <h2 class="rdb-actions-hd" id="rdb-actions-hd">Suggested for you</h2>
+           The empty panel that used to live here said "No suggested actions
+           yet — add more relevant sources and capabilities to your Stack".
+           For a member that is a dead end: they cannot add anything, and the
+           link takes them somewhere they cannot act. For everyone it is a box
+           announcing an absence. When there is nothing to suggest the section
+           now collapses to nothing and the hero's reach line carries the
+           explanation, because the reason is a fact about the AGENT, not
+           about this list. #}
+        <section class="rdb-actions" id="rdb-actions" aria-label="Starter questions">
           <ul id="rdb-actions-list" class="rdb-actions-list" role="list"></ul>
           <p id="rdb-actions-loading" class="rdb-panel-note">Loading suggestions&hellip;</p>
-          <div id="rdb-actions-empty" class="rdb-actions-empty" hidden>
-            <p class="rdb-actions-empty-title">No suggested actions yet</p>
-            <p class="rdb-panel-note">
-              Ask {{ instance_brand_short or 'Agnes' }} anything below, or add more relevant sources and
-              capabilities to <a href="/library?stack=in_stack">your Stack</a>.
-            </p>
-          </div>
         </section>
       </div>
     </div>

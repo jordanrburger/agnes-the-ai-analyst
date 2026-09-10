@@ -136,12 +136,18 @@ class TestChatEmptyStatePill:
         assert resp.status_code == 200, resp.text
         body = resp.text
         # The page introduces itself in TEXT, not in a banner: greeting, then
-        # the "Ask Agnes anything" heading. The Knowledge Layer hero that used
-        # to lead here is retired — it asserted a category rather than a
-        # capability, and its "Connect your tools" CTA read as sending data INTO
-        # Agnes.
+        # the orb and the name of whoever is answering. The Knowledge Layer
+        # hero that used to lead here is retired — it asserted a category
+        # rather than a capability, and its "Connect your tools" CTA read as
+        # sending data INTO Agnes.
+        #
+        # The heading is the AGENT's name, not "Ask Agnes anything". That
+        # phrase survived here only inside the hidden empty-suggestions panel,
+        # which is deleted: it was a generic invitation competing with the
+        # specific identity directly above it.
         assert 'class="cld-greet"' in body
-        assert "Ask Agnes anything" in body
+        assert 'class="cld-identity"' in body
+        assert "Ask Agnes anything" not in body
         # The two permanent CARDS are gone — element, class family and all. Each
         # restated a row the rail carries on every page: "Set up Agnes" down to
         # the same progress ring and the same fraction (and the rail's retires
@@ -173,9 +179,12 @@ class TestChatEmptyStatePill:
         # belonged to the old position. Past the page's one section break, four
         # unlabelled boxes float attached to nothing, and the label is also what
         # lets a returning reader skip the block in one word.
-        assert 'aria-label="Suggested for you"' in body
-        assert 'class="rdb-actions-hd"' in body
-        assert "cld-sr" not in body, "the suggestions label is drawn, not hidden"
+        # NAMED for a screen reader, not headed for a sighted one. Four
+        # question-shaped cards directly under a question field do not need a
+        # word telling the reader they are questions; the aria-label gives a
+        # non-visual reader the name the shape gives everyone else.
+        assert 'aria-label="Starter questions"' in body
+        assert 'class="rdb-actions-hd"' not in body
         # The composer FOCUSES itself on load (chat.js), so its own helpers
         # cannot sit above it: a page that puts the cursor in a field and stacks
         # that field's suggestions before it is pointing two ways at once. Moved
@@ -226,9 +235,13 @@ class TestChatEmptyStatePill:
         monkeypatch.setattr(repos, "user_journey_repo", lambda: _Journey())
 
         first = c.get("/chat", headers=_auth(seeded_app["admin_token"])).text
-        assert 'class="cld-lede"' in first
+        # The lede is RENDERED on a first visit but starts hidden: it belongs
+        # under a named agent's description (which is about the agent) and not
+        # under the default one's (which is already the product sentence), and
+        # which agent is selected changes without a page load. chat.js owns
+        # the toggle.
+        assert 'class="cld-lede" id="chat-lede" hidden' in first
         assert "shows you where each answer came from" in first
-        assert 'class="cld-trust"' in first
         # ONE specific claim, no link. "Secure. Private. Always in sync." went
         # because the third adjective is a promise this product cannot keep —
         # the rail's own conversation list carried "Why did Tuesday's sync
@@ -236,7 +249,12 @@ class TestChatEmptyStatePill:
         # because arriving at /how-it-works sets `use_anywhere`, which retires
         # the tools offer below: a curious first-time reader burned an offer
         # they had not yet qualified to see.
-        assert "stay inside your own Agnes" in first
+        # The trust line is gone entirely. "Your data and these conversations
+        # stay inside your own Agnes" was the fourth text block in a row on
+        # the state that can least afford one, and it asked the reader to take
+        # an infrastructure claim on faith at the moment they can least check
+        # it. A self-hosted product demonstrates that by being self-hosted.
+        assert "stay inside your own Agnes" not in first
         assert "Always in sync" not in first
         assert _uid, "the landing must read the CALLER's journey row, not a global"
 
@@ -245,9 +263,16 @@ class TestChatEmptyStatePill:
         assert 'class="cld-lede"' not in again, (
             "a returning reader is shown the introduction again"
         )
-        assert 'class="cld-trust"' not in again
-        # …and the heading and greeting stay. The page gets quieter, not blank.
-        assert "Ask Agnes anything" in again
+        # …and the identity and greeting stay. The page gets quieter, not blank.
+        #
+        # This used to assert "Ask Agnes anything" was still present, and it
+        # passed for the wrong reason: that phrase lived only inside the
+        # hidden "No suggested actions yet" panel, so the test was reading
+        # dead-end copy for a member and calling it the page's heading. There
+        # is no ask-heading in this state by design — the hero's h1 says which
+        # agent is answering, which is the more specific version of the same
+        # thing.
+        assert 'class="cld-identity"' in again
         assert 'class="cld-greet"' in again
 
     def test_the_tools_offer_is_one_line_shown_once(self, seeded_app, monkeypatch):

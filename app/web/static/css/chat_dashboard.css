@@ -330,78 +330,14 @@ html[data-ui-layout="rail"] .rdb {
     line-height: 1.35;
 }
 
-.rdb-actions-empty {
-    padding: 6px 0 10px;
-}
-
-.rdb-actions-empty-title {
-    margin: 6px 0 2px;
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--ds-text-primary);
-}
-
-/* ── Task dialog (built by js/chat_dashboard.js on the shared
- *    .modal-backdrop / .modal-card scaffold from style-custom.css —
- *    only the form-field layout inside the card is page-specific). ── */
-
-.rdb-dialog-fields {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    margin: 14px 0 4px;
-    text-align: left;
-}
-
-.rdb-field {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.rdb-field[hidden] {
-    display: none;
-}
-
-.rdb-field-label {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--ds-text-secondary);
-}
-
-.rdb-field-hint {
-    font-size: 12px;
-    color: var(--ds-text-muted);
-}
-
-.rdb-field input,
-.rdb-field select,
-.rdb-field textarea {
-    font: inherit;
-    font-size: 14px;
-    color: var(--ds-text-primary);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: 8px;
-    padding: 8px 10px;
-}
-
-.rdb-field textarea {
-    resize: vertical;
-    min-height: 60px;
-}
-
-.rdb-field input:focus-visible,
-.rdb-field select:focus-visible,
-.rdb-field textarea:focus-visible {
-    outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
-}
-
-.rdb-dialog-error {
-    margin: 8px 0 0;
-    font-size: 13px;
-    color: var(--ds-accent-danger-ink);
+/* The one word a starter will not send without. Underlined rather than
+   coloured or boxed: it has to read as part of the sentence — the card is
+   still a question — while telling the reader before they click that this one
+   lands in the composer instead of going straight out. */
+.rdb-action-blank {
+    text-decoration: underline dotted currentColor;
+    text-underline-offset: 3px;
+    opacity: 0.75;
 }
 
 /* ── Responsive ──────────────────────────────────────────────────── */

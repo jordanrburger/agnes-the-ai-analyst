@@ -2288,8 +2288,12 @@ class TestRailDashboard:
         assert resp.status_code == 200
         text = resp.text
         assert 'id="rdb-actions-loading"' in text
-        assert 'id="rdb-actions-empty"' in text
-        assert "No suggested actions yet" in text
+        # No empty panel. "No suggested actions yet — add more relevant sources
+        # to your Stack" was a dead end for a member, who cannot add any; when
+        # there is nothing to suggest the section collapses and the hero's
+        # reach line carries the reason.
+        assert 'id="rdb-actions-empty"' not in text
+        assert "No suggested actions yet" not in text
         # js/chat_dashboard.js drives the list through chat.js's one flow.
         assert "js/chat_dashboard.js" not in text  # loaded via chat.js import, not a script tag
 
