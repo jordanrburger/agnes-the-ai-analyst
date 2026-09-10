@@ -4142,9 +4142,16 @@ async function _saveSnowflakeAndContinue() {
          (Devin Review on #2438's PR). Key-first left the new key in the
          storage slot beside the OLD passphrase whenever the second write
          failed, which cannot decrypt and needs a repair the wizard never
-         reported. Passphrase-first turns that same failure into a clean
-         no-op: nothing has changed, the connection keeps working on the key
-         it already had, and the message says so.
+         reported. Passphrase-first leaves both CREDENTIAL slots untouched
+         instead, so the connection still authenticates with the key and
+         passphrase it already had.
+
+         Note what that does NOT cover: the config PUT above has already
+         landed, so a coordinate the operator changed in the same submit is
+         saved. The message says exactly that rather than "nothing was
+         changed", which was wrong for that case (Devin Review, later round
+         — an error message that overstates the rollback is worse than
+         none).
 
          The remaining exposure — the KEY write failing after the passphrase
          landed — is the pre-existing one, and the catch below names the
@@ -4166,7 +4173,9 @@ async function _saveSnowflakeAndContinue() {
       });
       if (!rpp.ok) {
         throw new Error(
-          "passphrase save failed — nothing was changed, the connection is still using its previous key"
+          "passphrase save failed — the credential was not touched, so the connection still " +
+          "authenticates with its previous key and passphrase. Any coordinate you changed in " +
+          "this submit was already saved."
         );
       }
       document.getElementById("ds-sf-key-passphrase").value = "";

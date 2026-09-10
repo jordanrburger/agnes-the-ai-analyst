@@ -65,6 +65,11 @@
   failure changes nothing and the connection keeps working on the key it had;
   if the key write is the one that fails, the error names that state instead of
   reporting a bare "save failed".
+- **A passphrase read from a file keeps its surrounding spaces.**
+  `agnes admin connection secret <id> --kind passphrase --from-file` trimmed
+  them, so a key encrypted with `" secret "` was stored as `"secret"` and then
+  failed to load. Only the file's terminal line ending comes off now; a token or
+  PEM keeps the full trim.
 - **A vault read error no longer selects the instance-wide passphrase.** A
   failed slot lookup was treated as "this connection has no passphrase", which
   enabled the legacy fallback — so a transient error handed a connection's key a

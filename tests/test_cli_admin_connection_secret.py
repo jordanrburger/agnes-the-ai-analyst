@@ -158,8 +158,12 @@ class TestEmptyPassphrase:
         )
 
     def test_an_empty_file_is_accepted_for_a_passphrase(self, tmp_path):
+        """A genuinely empty file (or one holding just a newline) writes the
+        empty passphrase. NOT a whitespace-only file — spaces are part of a
+        passphrase, so " " means the passphrase is a space; see
+        `TestPassphraseWhitespaceIsPreserved`."""
         f = tmp_path / "none.txt"
-        f.write_text("   \n")
+        f.write_text("\n")
         with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
             result = runner.invoke(
                 app,
@@ -431,3 +435,74 @@ class TestFromFile:
             )
         assert result.exit_code != 0
         delete.assert_not_called()
+
+
+class TestPassphraseWhitespaceIsPreserved:
+    """A passphrase is an exact byte sequence, so a leading or trailing
+    SPACE is part of it (Devin Review on the PR).
+
+    `--from-file` used to `.strip()` every kind, which silently stored a
+    different passphrase than the key was encrypted with — and the key then
+    failed to load with nothing pointing at the cause. Only the file's
+    terminal line ending comes off now.
+    """
+
+    def test_surrounding_spaces_survive(self, tmp_path):
+        f = tmp_path / "pp.txt"
+        f.write_text(" secret \n")
+        with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase", "--from-file", str(f)],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"] == {"value": " secret ", "kind": "passphrase"}
+
+    def test_a_crlf_ending_also_comes_off(self, tmp_path):
+        f = tmp_path / "pp.txt"
+        f.write_bytes(b" secret \r\n")
+        with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase", "--from-file", str(f)],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"]["value"] == " secret "
+
+    def test_a_file_with_no_trailing_newline_is_verbatim(self, tmp_path):
+        f = tmp_path / "pp.txt"
+        f.write_text(" secret ")
+        with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase", "--from-file", str(f)],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"]["value"] == " secret "
+
+    def test_a_token_still_gets_the_full_trim(self, tmp_path):
+        """The carve-out is passphrase-only: a token or PEM has no
+        significant surrounding whitespace and is routinely pasted with
+        some."""
+        f = tmp_path / "tok.txt"
+        f.write_text("  tok  \n")
+        with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--from-file", str(f)],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"]["value"] == "tok"
+
+    def test_a_whitespace_only_passphrase_file_is_kept_not_refused(self, tmp_path):
+        """ " " is a legitimate passphrase; the empty-file refusal must not
+        eat it (it applies to the other kinds)."""
+        f = tmp_path / "pp.txt"
+        f.write_text(" \n")
+        with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
+            result = runner.invoke(
+                app,
+                ["admin", "connection", "secret", "CONN", "--kind", "passphrase", "--from-file", str(f)],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"]["value"] == " "

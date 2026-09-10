@@ -469,9 +469,14 @@ class TestTheWizardWritesToTheSlot:
         block = src[src.rindex(self._GUARD, 0, else_if) : else_if]
         throw = block.index("passphrase save failed")
         assert throw < block.index('kind: "storage"')
-        # …and the message says the connection is untouched, which is the
-        # whole point of paying for the reorder.
-        assert "nothing was changed" in block
+        # …and the message says precisely WHAT is untouched. It used to say
+        # "nothing was changed", which is false: the config PUT lands before
+        # either secret write, so a coordinate changed in the same submit is
+        # already saved (Devin Review, later round). An error message that
+        # overstates the rollback is worse than none.
+        assert "the credential was not touched" in block
+        assert "already saved" in block
+        assert "nothing was changed" not in block
 
     def test_the_remaining_failure_branch_names_the_state(self):
         """The key write failing after the passphrase landed is the

@@ -465,14 +465,23 @@ def set_secret(
         typer.echo(f"Cleared {kind} secret for {connection_id}")
         return
     if from_file:
-        if from_file == "-":
-            token = sys.stdin.read().strip()
+        try:
+            raw = sys.stdin.read() if from_file == "-" else Path(from_file).read_text()
+        except OSError as exc:
+            typer.echo(f"Error: could not read {from_file}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        if kind == "passphrase":
+            # A passphrase is an exact byte sequence, so a leading or
+            # trailing SPACE is part of it — `.strip()` here silently stored
+            # a different passphrase than the one the key was encrypted
+            # with, and the key then failed to load (Devin Review on #2438's
+            # PR). Only the file's terminal line ending comes off, which is
+            # an artifact of writing the file rather than part of the value.
+            token = raw.removesuffix("\n").removesuffix("\r")
         else:
-            try:
-                token = Path(from_file).read_text().strip()
-            except OSError as exc:
-                typer.echo(f"Error: could not read {from_file}: {exc}", err=True)
-                raise typer.Exit(1) from exc
+            # A token or a PEM has no significant surrounding whitespace and
+            # is routinely pasted with some, so those keep the full trim.
+            token = raw.strip()
         if not token and kind != "passphrase":
             typer.echo(f"Error: {from_file} is empty", err=True)
             raise typer.Exit(1)

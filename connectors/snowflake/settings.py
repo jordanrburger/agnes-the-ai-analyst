@@ -149,10 +149,31 @@ def _resolve_row_passphrase(connection: Dict[str, Any], env_name: str) -> str:
         # a different key. Both outcomes fail the decrypt, but only this one
         # fails it while saying nothing, so the warning is the point: it
         # names the connection whose slot could not be read.
+        # This returns the same value as a confirmed "key is not encrypted",
+        # so downstream cannot tell the two apart and only this log names the
+        # difference (Devin Review, later round). That is a deliberate choice
+        # between three imperfect options, and the least bad one:
+        #
+        # * fall back to the shared secret — the bug above, silently uses a
+        #   credential that may belong to a different key;
+        # * return "" — an ENCRYPTED key then fails its decrypt loudly (a PEM
+        #   error naming this connection, alongside this warning), and an
+        #   UNENCRYPTED key is unaffected because "" is the right answer for
+        #   it;
+        # * resolve the whole row to None — fails a connection whose key is
+        #   not encrypted at all, i.e. breaks the case option 2 gets right,
+        #   and cannot be narrowed to encrypted keys because knowing which is
+        #   which requires the passphrase we just failed to read.
+        #
+        # So the observable outcome is: encrypted key → loud failure, not a
+        # wrong credential; unencrypted key → correct behavior. Neither
+        # silently authenticates as something else, which is the property
+        # that matters here.
         logger.warning(
             "snowflake: could not read the key-pair passphrase slot for connection %s; "
             "NOT falling back to %s, because a failed read does not prove this connection "
-            "has no passphrase of its own",
+            "has no passphrase of its own. An encrypted key will now fail to decrypt "
+            "(rather than be handed a credential that may belong to another key)",
             connection.get("id"),
             env_name or SF_PRIVATE_KEY_PASSPHRASE_ENV,
             exc_info=True,
