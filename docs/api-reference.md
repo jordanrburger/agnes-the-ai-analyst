@@ -1442,6 +1442,13 @@ owner token, `keboola` only), or `passphrase` (a Snowflake key-pair private
 key's passphrase, `snowflake` only). Each is per connection; see
 `docs/DATA_SOURCES.md` → "Credential slots on a connection".
 
+The type restriction is enforced on `PUT` only — storing a secret nothing will
+ever read is a mistake worth a 400, while a `DELETE` of a slot that cannot
+exist is a no-op, and refusing it would make idempotent cleanup something every
+caller has to special-case by source type. `kind=passphrase` also accepts an
+empty value on `PUT`, which is how a connection records "this key is not
+encrypted" (the three slot states are in `docs/DATA_SOURCES.md`).
+
 `POST …/{connection_id}/chat-tools` lends the chat agent the connected project's
 own upstream MCP tools (SQL, buckets/tables, search, semantic context): it derives
 an `mcp_sources` stdio row from the connection, copies the connection's storage

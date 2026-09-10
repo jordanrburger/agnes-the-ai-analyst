@@ -283,6 +283,51 @@ class TestClearPassphrase:
         assert connection_secrets_repo().get(passphrase_secret_key(conn_id)) is None
 
 
+class TestTheTypeGateIsAsymmetricOnPurpose:
+    """PUT refuses `kind=passphrase` off a non-Snowflake connection; DELETE
+    accepts it. Devin Review flagged the asymmetry, and it is deliberate.
+
+    Storing a secret nothing will ever read is a mistake worth naming.
+    Deleting a slot that cannot exist is a no-op — refusing it would turn
+    idempotent cleanup into an error every caller has to special-case by
+    source type, for nothing. `master` has behaved this way since it was
+    added, so `passphrase` follows it instead of introducing a second rule.
+
+    Pinned so the next reader finds it decided rather than accidental.
+    """
+
+    def test_put_refuses_the_wrong_type(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _create(
+            c, token, "databricks", {"host": "https://dbx.example.com", "warehouse_id": "wh1"}, "dbx-gate"
+        )
+        resp = c.put(
+            f"{BASE}/{conn_id}/secret",
+            json={"value": "shh", "kind": "passphrase"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+
+    def test_delete_accepts_it_as_a_no_op(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _create(
+            c, token, "databricks", {"host": "https://dbx.example.com", "warehouse_id": "wh1"}, "dbx-gate2"
+        )
+        resp = c.delete(f"{BASE}/{conn_id}/secret?kind=passphrase", headers=_auth(token))
+        assert resp.status_code == 204, resp.text
+
+    def test_delete_treats_master_the_same_way(self, seeded_app):
+        """The precedent `passphrase` is following — asserted here so a later
+        change that tightens one has to confront the other."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token, name="sf-master-gate")
+
+        assert (
+            c.put(f"{BASE}/{conn_id}/secret", json={"value": "x", "kind": "master"}, headers=_auth(token))
+        ).status_code == 400
+        assert (c.delete(f"{BASE}/{conn_id}/secret?kind=master", headers=_auth(token))).status_code == 204
+
+
 class TestChatToolsCopyIsUntouched:
     """Both secret branches used to key their chat-tools propagation on
     ``kind != "master"``, which a third kind silently joined: storing a

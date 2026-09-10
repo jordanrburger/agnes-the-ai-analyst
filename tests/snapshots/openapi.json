@@ -38046,7 +38046,7 @@
     },
     "/api/admin/source-connections/{connection_id}/secret": {
       "delete": {
-        "description": "Clear the vault secret for a connection (idempotent).\n\n``kind`` is a query param: ``storage`` (default), ``master``, or\n``passphrase`` (a Snowflake key-pair passphrase).",
+        "description": "Clear the vault secret for a connection (idempotent).\n\n``kind`` is a query param: ``storage`` (default), ``master``, or\n``passphrase`` (a Snowflake key-pair passphrase).\n\nDeliberately more permissive than the PUT about the connection's TYPE\n(Devin Review on #2438's PR noted the asymmetry): PUT refuses\n``master`` off a Keboola row and ``passphrase`` off a Snowflake one,\nbecause storing a secret nothing will ever read is a mistake worth\nnaming. A DELETE of a slot that cannot exist is a no-op \u2014 refusing it\nwould turn idempotent cleanup into an error the caller has to\nspecial-case by source type, and grant nothing in exchange. ``master``\nhas worked this way since it was added; ``passphrase`` follows it rather\nthan introducing a second rule.",
         "operationId": "delete_connection_secret_api_admin_source_connections__connection_id__secret_delete",
         "parameters": [
           {

@@ -1918,6 +1918,16 @@ async def delete_connection_secret(
 
     ``kind`` is a query param: ``storage`` (default), ``master``, or
     ``passphrase`` (a Snowflake key-pair passphrase).
+
+    Deliberately more permissive than the PUT about the connection's TYPE
+    (Devin Review on #2438's PR noted the asymmetry): PUT refuses
+    ``master`` off a Keboola row and ``passphrase`` off a Snowflake one,
+    because storing a secret nothing will ever read is a mistake worth
+    naming. A DELETE of a slot that cannot exist is a no-op — refusing it
+    would turn idempotent cleanup into an error the caller has to
+    special-case by source type, and grant nothing in exchange. ``master``
+    has worked this way since it was added; ``passphrase`` follows it rather
+    than introducing a second rule.
     """
     if source_connections_repo().get(connection_id) is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
@@ -1940,7 +1950,9 @@ async def delete_connection_secret(
         # The chat-tools source holds a COPY of the storage token, taken at
         # enable time. Gated on ``storage`` specifically, not on
         # "not master": clearing a Snowflake key passphrase must not cut a
-        # Keboola project's chat tools off. Clearing the connection's token is how an admin cuts a
+        # Keboola project's chat tools off.
+        #
+        # Clearing the connection's token is how an admin cuts a
         # project off, and leaving the copy behind meant the agent kept
         # querying that project with a credential the admin believed they had
         # removed — until they separately noticed the chat-tools switch. The
