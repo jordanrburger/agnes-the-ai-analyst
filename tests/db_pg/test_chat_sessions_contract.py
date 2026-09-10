@@ -140,6 +140,64 @@ def test_archiving_an_unpinned_session_is_unremarkable(repo):
     assert got.archived is True and got.pinned_at is None
 
 
+def test_restore_if_archived_reports_whether_it_did_anything(repo):
+    """The self-heal the user-message path calls: True ONLY when this call
+    un-archived something, because the caller logs a warning on a True — that
+    log line is how we hear the empty-session GC lost a race, so a backend
+    that answered True for an already-live row would report the race
+    constantly and a backend that answered False for a real one would hide
+    it."""
+    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    assert repo.restore_session_if_archived(s.id) is False
+
+    repo.archive_session(s.id)
+    assert repo.restore_session_if_archived(s.id) is True
+    assert repo.get_session(s.id).archived is False
+    assert repo.restore_session_if_archived(s.id) is False
+
+
+def test_restore_if_archived_never_invents_a_row(repo):
+    """Same rule as ``set_title_if_unset``: it runs on the message path, so a
+    session hard-deleted between the write and this check must be a quiet
+    False, not a raise."""
+    assert repo.restore_session_if_archived("chat_does_not_exist") is False
+    assert repo.get_session("chat_does_not_exist") is None
+
+
+# ── the empty-session GC ──────────────────────────────────────────────────
+
+
+def test_empty_session_gc_spares_every_excluded_id(repo):
+    """``exclude_ids`` is the whole set the caller says is in use — the row it
+    just created AND every session somebody has open — and the sweep still
+    collects the rest. One invariant, an ``id NOT IN (…)`` in two dialects
+    with two different placeholder styles: exactly the drift this file
+    exists to catch."""
+    created = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    open_elsewhere = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    abandoned = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+
+    n = repo.archive_empty_user_sessions(
+        "u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id}
+    )
+    assert n == 1
+    assert repo.get_session(created.id).archived is False
+    assert repo.get_session(open_elsewhere.id).archived is False
+    assert repo.get_session(abandoned.id).archived is True
+
+
+def test_empty_session_gc_with_no_exclusions_archives_every_empty(repo):
+    """No exclusions is not an empty ``IN`` list — the clause has to be
+    dropped entirely, or one dialect archives everything and the other
+    nothing."""
+    a = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    b = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+
+    assert repo.archive_empty_user_sessions("u@x.com", surface=Surface.WEB) == 2
+    assert repo.get_session(a.id).archived is True
+    assert repo.get_session(b.id).archived is True
+
+
 # ── list_completed_between ────────────────────────────────────────────────
 
 

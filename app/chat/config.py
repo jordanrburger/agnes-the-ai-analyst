@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from app.instance_config import coerce_flag_value
+from app.instance_config import coerce_flag_value, get_value
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +331,69 @@ def _resolve_chat_approvals(raw: dict) -> bool:
     if env is not None:
         return coerce_flag_value(env, default=True)
     return coerce_flag_value(raw.get("approvals_enabled"), default=True)
+
+
+def concurrency_cap(config: ChatConfig) -> int:
+    """How many live chat sessions ONE user may hold — resolved NOW, not at boot.
+
+    ``ChatConfig`` is built once per process (``app/main.py`` calls
+    :func:`load_chat_config` on the writable server-config overlay), which is
+    why every other ``chat.*`` limit needs a restart before a save applies.
+    This one is the limit an operator reaches for reactively — somebody is
+    being refused a conversation right this minute — and restarting the app to
+    raise it kills every conversation currently running. So the enforcement
+    sites resolve it per session-create instead:
+
+    1. ``chat.concurrency_per_user`` in the MERGED instance config
+       (``config/instance.yaml`` base + the ``/admin/server-config`` overlay).
+       ``load_instance_config`` re-checks the overlay's fingerprint on every
+       call, so an admin save applies on the next create in every process —
+       the gateway included, without bouncing it.
+    2. ``config.concurrency_per_user`` — what THIS process booted with.
+
+    The boot value stays the fallback rather than being replaced by the
+    dataclass default: an instance (or a test) that hands a ChatConfig in
+    directly keeps exactly the cap it asked for, and step 1 can only ever
+    override it with a value an operator actually wrote.
+
+    A value that is absent, blank, unparseable or below 1 falls through to the
+    next source instead of being honoured — a cap of 0 would refuse every
+    conversation on the instance with a 429 that reads like a quota bug, and
+    turning chat off is what ``chat.enabled`` is for. The boot fallback is
+    deliberately NOT clamped the same way, so this function cannot change what
+    an already-running instance enforces.
+    """
+    try:
+        raw = get_value("chat", "concurrency_per_user", default=None)
+    except Exception:
+        # This runs on the session-create path: a config read that fails must
+        # cost the operator's newest setting, never the conversation.
+        logger.warning(
+            "could not read chat.concurrency_per_user — keeping the cap this process booted with (%d)",
+            config.concurrency_per_user,
+            exc_info=True,
+        )
+        return config.concurrency_per_user
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return config.concurrency_per_user
+    try:
+        cap = int(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "invalid chat.concurrency_per_user %r — keeping the cap this process booted with (%d)",
+            raw,
+            config.concurrency_per_user,
+        )
+        return config.concurrency_per_user
+    if cap < 1:
+        logger.warning(
+            "chat.concurrency_per_user=%d would refuse every conversation — keeping %d "
+            "(set chat.enabled: false to turn chat off)",
+            cap,
+            config.concurrency_per_user,
+        )
+        return config.concurrency_per_user
+    return cap
 
 
 def _resolve_chat_enabled(raw: dict) -> bool:

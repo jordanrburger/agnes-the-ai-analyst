@@ -508,6 +508,43 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+#: ``chat.concurrency_per_user`` is a live-resolved cap
+#: (``app/chat/config.py::concurrency_cap``) that IGNORES a value below 1 —
+#: refusing every conversation on the instance is what ``chat.enabled: false``
+#: is for. A save the runtime would then ignore is worse than a refusal: the
+#: panel would show the stored 0 while the enforcement kept the old number and
+#: nothing on screen would explain the difference, so the write is rejected
+#: here instead of being silently dropped at read time.
+_CHAT_CONCURRENCY_MIN = 1
+
+
+def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Validate the chat section patch when present.
+
+    Only the leaf whose out-of-range value the runtime silently discards; the
+    other ``chat.*`` limits document ``0`` as "disabled" and need no floor.
+    """
+    chat = sections.get("chat")
+    if not isinstance(chat, dict):
+        return
+    cap = chat.get("concurrency_per_user")
+    if cap is None:
+        return
+    if not isinstance(cap, int) or isinstance(cap, bool):
+        raise HTTPException(
+            status_code=422,
+            detail="chat.concurrency_per_user must be an integer",
+        )
+    if cap < _CHAT_CONCURRENCY_MIN:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"chat.concurrency_per_user must be at least {_CHAT_CONCURRENCY_MIN} (got {cap}) — "
+                "set chat.enabled to false to turn chat off instead"
+            ),
+        )
+
+
 # --- extraction.* admin-editable config ------------------------------------
 #
 # The connector's on/off state lives on the `sharepoint` switch; the external
@@ -1209,6 +1246,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "across all of their conversations; an attempt made while over "
                 "the cap still counts against the window. Read once at startup "
                 "— restart the app process after saving."
+            ),
+        },
+        # The one chat limit that is NOT boot-only: it is resolved per
+        # session-create from the merged config (app/chat/config.py::
+        # concurrency_cap), because the operator who needs to raise it has
+        # somebody being refused a conversation right now and a restart to
+        # apply it would kill every conversation already running. The
+        # section's `restart` verdict in _SECTION_BASELINE_EFFECT is a
+        # per-SECTION statement and stays as it is — conservative, never
+        # under-claiming — so the honest per-KEY answer lives in the hint the
+        # operator reads next to the input.
+        "concurrency_per_user": {
+            "kind": "int",
+            "default": _chat_config_default("concurrency_per_user"),
+            "hint": (
+                "How many chat conversations ONE person may have live at the "
+                "same time, across every surface (web, Slack, agent API). "
+                "Reaching it refuses the NEXT new conversation with a 429 "
+                "until one is closed or goes idle (chat.idle_ttl_seconds); "
+                "conversations already running are never cut short. Live "
+                "sessions of one person share one workspace directory, so "
+                "raising this also raises the chance two agents write the same "
+                "files. Takes effect on the next new conversation — no restart "
+                "— and a value below 1 is refused here (turning chat off is "
+                "chat.enabled). On the docker provider the host-wide "
+                "chat.docker_max_total_sandboxes ceiling still applies on top."
             ),
         },
     },
@@ -3481,11 +3544,41 @@ def _known_fields_resolved() -> dict:
     fields["auth"]["keboola"]["fields"]["project_id"]["required"] = (
         switch_value("keboola_multi_project_mode") == "disabled"
     )
+    # `chat.concurrency_per_user` resolves LIVE from the MERGED config
+    # (app/chat/config.py::concurrency_cap), so the runtime honours a value
+    # that sits in the static `config/instance.yaml` base — a file this panel
+    # never renders, since it only lists the writable overlay's keys. Rendering
+    # the dataclass default there would offer 3 for an instance actually
+    # enforcing 5, and `collectSection` posts every rendered leaf: one routine
+    # chat-section save would silently lower the cap. Same failure mode as the
+    # preset-coupled leaves above, so the same fix — render what is in force.
+    fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
     _apply_extraction_env_locks(fields)
     return fields
+
+
+def _chat_concurrency_in_force() -> int:
+    """The per-user session cap the chat runtime would enforce right now.
+
+    Same overlay-only ChatConfig source `_chat_flag_runtime_view` uses for the
+    chat flags, handed to the runtime's own resolver so the panel and the
+    enforcement can never disagree. Never raises: an unreadable overlay falls
+    back to the dataclass default, which is what `load_chat_config` applies to
+    an absent file anyway.
+    """
+    try:
+        from app.chat.config import concurrency_cap, load_chat_config
+        from app.secrets import _state_dir
+
+        return concurrency_cap(load_chat_config(_state_dir() / "instance.yaml"))
+    except Exception:
+        logger.exception("could not resolve the chat concurrency cap in force; rendering the built-in default")
+        from app.chat.config import ChatConfig
+
+        return ChatConfig().concurrency_per_user
 
 
 def _feature_flags_inventory() -> list[dict[str, Any]]:
@@ -3868,6 +3961,11 @@ async def update_server_config(
     # extraction.*: field-level constraints AND the env-lock refusal (409
     # field_locked_by_deployment) for a leaf a deploy-time env var pins.
     _validate_extraction_section(request.sections)
+
+    # chat.concurrency_per_user: floor of 1 — the runtime ignores anything
+    # lower, so storing it would leave the panel and the enforcement
+    # disagreeing with nothing on screen to explain it.
+    _validate_chat_section(request.sections)
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.

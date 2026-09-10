@@ -553,6 +553,72 @@ class TestPostServerConfigAPI:
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
 
+class TestPostServerConfigChatSection:
+    """`chat.concurrency_per_user` — the one chat limit an admin can now set
+    from the panel, and the one whose out-of-range value the runtime discards
+    rather than honours."""
+
+    def test_admin_can_raise_the_chat_concurrency_cap(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"chat": {"concurrency_per_user": 6}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["chat"]["concurrency_per_user"] == 6
+
+        # And the runtime resolves the saved value, with no restart in between
+        # — that is the whole point of putting this knob in the panel.
+        import app.instance_config as ic
+        from app.chat.config import ChatConfig, concurrency_cap
+
+        ic.reset_cache()
+        try:
+            assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 6
+        finally:
+            ic.reset_cache()
+
+    @pytest.mark.parametrize("bad", [0, -1])
+    def test_a_cap_below_one_is_refused_rather_than_stored(self, seeded_app, tmp_path, monkeypatch, bad):
+        """The runtime ignores anything below 1 (it would 429 every new
+        conversation on the instance). Storing it anyway would leave the panel
+        showing a number the enforcement does not use, with nothing on screen
+        to explain the difference."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"chat": {"concurrency_per_user": bad}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert "chat.enabled" in resp.json()["detail"], "the refusal does not name what to use instead"
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+    def test_a_non_integer_cap_is_refused(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"chat": {"concurrency_per_user": "lots"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+
+
 class TestPostServerConfigAuditLog:
     def test_save_writes_audit_entry_with_sanitized_diff(self, seeded_app, tmp_path, monkeypatch):
         """Each save = one audit_log row tagged instance_config.update with

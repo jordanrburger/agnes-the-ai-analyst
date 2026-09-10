@@ -2657,6 +2657,22 @@ let _currentAgentId = null;
  * exist", because a session row exists the moment you click "+ New chat". */
 let _sessionHasTurns = false;
 
+/** Whether we have actually SEEN this conversation's history and it was
+ * empty — not merely "we have not seen a turn yet".
+ *
+ * `_sessionHasTurns` conflates two different states, and one of the two
+ * places that reads it must not: `_releaseEmptyCurrentSession` archives the
+ * conversation we are leaving, and a conversation whose history request
+ * FAILED (offline, a 500, a superseded open) looks exactly like an empty one
+ * through that flag. It archived real conversations for that reason — they
+ * left the history rail while their transcript kept growing, recoverable
+ * only via /chats → Archived → Restore, if you knew to look.
+ *
+ * So: `false` means "empty, unknown, or unreadable" and only a successful
+ * history fetch of zero messages sets it. Archiving needs proof, not the
+ * absence of contrary evidence. */
+let _sessionEmptyConfirmed = false;
+
 /** The conversation has started: settle the agent AND raise the thread
  * header.
  *
@@ -2675,6 +2691,7 @@ let _sessionHasTurns = false;
  * empty-state layout it had before the switch. */
 function _markConversationStarted() {
   _sessionHasTurns = true;
+  _sessionEmptyConfirmed = false;
   _syncAgentIdentity();
   const meta = _sessionsCache.find(s => s.id === currentChatId);
   setThreadTitle(meta && meta.title ? meta.title : "Untitled chat");
@@ -3087,9 +3104,18 @@ function _agentStartMessage(err) {
  * Only ever an EMPTY session, and only the one we are leaving: a conversation
  * with a single turn in it is somebody's work. Best-effort — a failure here
  * must never be the reason a new chat cannot start, so the create runs either
- * way and the cap simply behaves as it did before. */
+ * way and the cap simply behaves as it did before.
+ *
+ * "Empty" means CONFIRMED empty (`_sessionEmptyConfirmed`): a successful
+ * history fetch that came back with nothing. `!_sessionHasTurns` alone was not
+ * that — a history request that failed or was superseded leaves the same
+ * absence of turns, and this function then archived a real conversation out of
+ * its owner's history rail (the transcript kept growing; the way back was
+ * /chats → Archived → Restore, if you knew to look). A slot we fail to release
+ * costs one refused "+ New chat" until it goes idle; a conversation we archive
+ * by mistake costs the conversation. */
 async function _releaseEmptyCurrentSession() {
-  if (!currentChatId || _sessionHasTurns) return;
+  if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
   const leaving = currentChatId;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
@@ -3176,6 +3202,10 @@ async function loadAndRenderHistory(chatId) {
     return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };
   }
   if (history.length === 0) {
+    // Proof, not assumption: the fetch above came back and this conversation
+    // genuinely has nothing in it, which is the only state
+    // `_releaseEmptyCurrentSession` may archive.
+    _sessionEmptyConfirmed = true;
     // A conversation with an agent opens with that agent introducing itself —
     // the `greeting` its owner authored in the builder (agents.greeting, v110),
     // which until now was only ever shown in the builder's preview bubble.
@@ -3445,6 +3475,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // Only a genuinely different conversation starts out "no turns yet";
   // loadAndRenderHistory raises the flag again if this one has messages.
   if (_switchingSession) _sessionHasTurns = false;
+  // ...and nothing is known about the new conversation's emptiness until its
+  // history request answers. Cleared on EVERY open, switch or not: a
+  // `full_refresh` re-opens the same conversation and its fetch can fail too.
+  _sessionEmptyConfirmed = false;
   // #1914: mirror `_sessionHasTurns` into the URL right away rather than
   // waiting on loadAndRenderHistory below — a history/sidebar/palette/
   // deep-link open of an ALREADY-started conversation (the common case,

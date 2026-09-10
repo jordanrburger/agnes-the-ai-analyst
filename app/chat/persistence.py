@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import json
 import secrets
+from collections.abc import Collection
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -287,6 +288,32 @@ class ChatRepository:
             return
         self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
 
+    def restore_session_if_archived(self, chat_id: str) -> bool:
+        """Un-archive ``chat_id`` only if it IS archived. Returns whether this
+        call changed anything.
+
+        The self-healing half of the empty-session GC fix: archiving is
+        decided from "this conversation has no messages *right now*", and
+        every such decision races the message that is about to arrive. When
+        it loses, the row is archived AND has turns — a conversation missing
+        from its owner's history with nothing that ever puts it back, which
+        is how one disappeared for good. A user message arriving for an
+        archived session says the race was lost, so the session comes back.
+
+        Conditional rather than a plain ``restore_session`` so the normal
+        path (a live conversation, not archived) is a read and no write at
+        all, and so the caller can log the one case that means something.
+        A deliberate archive is unaffected: it kills the sandbox, so no
+        further user message can arrive on it.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.restore_session_if_archived(chat_id)
+        row = self._conn.execute("SELECT archived FROM chat_sessions WHERE id = ?", [chat_id]).fetchone()
+        if row is None or not row[0]:
+            return False
+        self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
+        return True
+
     def hard_delete_session(self, chat_id: str) -> bool:
         """Permanently delete ONE session and its messages. Returns whether a
         row was there to delete.
@@ -532,10 +559,10 @@ class ChatRepository:
         user_email: str,
         *,
         surface: Optional[Surface] = None,
-        exclude_id: Optional[str] = None,
+        exclude_ids: Optional[Collection[str]] = None,
     ) -> int:
         """Soft-archive every empty (zero-message) session owned by
-        ``user_email``. Returns the number of rows archived.
+        ``user_email``, except ``exclude_ids``. Returns the number archived.
 
         Called from ``POST /api/chat/sessions`` so clicking "+ New
         chat" repeatedly never accumulates Untitled-chat orphans in
@@ -547,8 +574,15 @@ class ChatRepository:
         keyed by channel/thread id for re-attach. ``None`` (default)
         archives across every surface.
 
-        ``exclude_id`` lets the caller protect the session it just
-        created — otherwise we'd race-archive the brand-new one.
+        ``exclude_ids`` is every session this sweep must not touch: the
+        one the caller just created, plus the ones the caller knows
+        somebody currently has OPEN. "Empty" is a property
+        of this instant, not of the conversation: a second browser tab
+        holds a live session that has not been typed into yet, and
+        archiving it stranded a conversation that then filled up with
+        real turns and never appeared in its owner's history again
+        (nothing un-archives on its own). A caller with no way to know
+        what is live may pass just the new id, as before.
 
         Implementation: a single UPDATE filtered by the same LEFT JOIN
         used in ``_SESSION_SELECT`` so we only touch sessions with
@@ -556,7 +590,7 @@ class ChatRepository:
         count accurate (don't re-archive what's already archived).
         """
         if self._sessions_pg is not None:
-            return self._sessions_pg.archive_empty_user_sessions(user_email, surface=surface, exclude_id=exclude_id)
+            return self._sessions_pg.archive_empty_user_sessions(user_email, surface=surface, exclude_ids=exclude_ids)
         params: list = [user_email]
         surface_clause = ""
         if surface is not None:
@@ -576,9 +610,10 @@ class ChatRepository:
         params.append(user_email)
         if surface is not None:
             params.append(surface.value)
-        if exclude_id is not None:
-            sql += " AND id != ?"
-            params.append(exclude_id)
+        keep = list(dict.fromkeys(exclude_ids or ()))
+        if keep:
+            sql += " AND id NOT IN (" + ", ".join("?" for _ in keep) + ")"
+            params.extend(keep)
         before = self._conn.execute(
             "SELECT COUNT(*) FROM chat_sessions WHERE user_email = ? AND archived = FALSE",
             [user_email],
