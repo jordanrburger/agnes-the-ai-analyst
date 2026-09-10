@@ -4500,16 +4500,20 @@ function maybeMakeCollapsible(article) {
     toggle.type = "button";
     toggle.className = "msg-toggle-collapse";
     toggle.textContent = "Show more";
+    toggle.setAttribute("aria-expanded", "false");
     toggle.onclick = (e) => {
       e.stopPropagation();
       const expanded = bubble.classList.toggle("is-expanded");
       toggle.textContent = expanded ? "Show less" : "Show more";
+      toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
     };
-    // Insert the toggle before the actions row so the actions sit
-    // beneath it visually.
-    const actions = bubble.querySelector(".msg-actions");
-    if (actions) bubble.insertBefore(toggle, actions);
-    else bubble.appendChild(toggle);
+    // The toggle sits DIRECTLY under the clipped body, not in the tail. It
+    // used to go before the actions row, which put it under the sources and
+    // assumptions rows — two rows and ~150px below the fade it undoes, where
+    // it read as a control of the assumptions list, and a reader reported the
+    // clipped answer as having "no way to expand". A control belongs next to
+    // the thing it controls: the cut is here, so the button is here.
+    body.insertAdjacentElement("afterend", toggle);
   });
 }
 
