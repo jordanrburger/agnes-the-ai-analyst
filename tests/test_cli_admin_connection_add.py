@@ -616,6 +616,45 @@ class TestATypeWithNoCredentialOfItsOwn:
         put.assert_called_once()
 
 
+class TestAFailedCredentialWriteIsRecoverable:
+    """`add` creates the row and then stores the credential — two calls,
+    because the API has no endpoint doing both, so it cannot be atomic
+    (Devin Review on the PR).
+
+    What it can be is recoverable: the connection is left in the same
+    credential-less state that omitting the credential produces, which is
+    supported. So the failure has to name the id and the command that
+    finishes the job, not just report a secret error.
+    """
+
+    def test_the_failure_names_the_connection_and_the_next_step(self, monkeypatch):
+        monkeypatch.setenv("SF_KEY", "pem")
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "CONN9"})),
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(500, text="boom")),
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "sf",
+                    "--source-type",
+                    "snowflake",
+                    "--config",
+                    json.dumps(_SF_CONFIG),
+                    "--token-env",
+                    "SF_KEY",
+                ],
+            )
+        assert result.exit_code == 1
+        assert "CONN9 was created" in result.output
+        assert "agnes admin connection secret CONN9" in result.output
+        assert "agnes admin connection remove CONN9" in result.output
+
+
 class TestSpecsCommand:
     def test_lists_every_registered_type(self):
         from src.connection_specs import connection_source_types

@@ -418,3 +418,47 @@ class TestTheEmptyPassphraseState:
         monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
 
         assert _resolve("sf-rotated")["private_key_passphrase"] == "legacy-pass"
+
+
+class TestTheReadFailurePath:
+    """A failed slot read must not enable the shared fallback.
+
+    Absence deliberately does (a legacy/env-configured instance), but a
+    vault or DB error does not PROVE absence — and mapping both to "absent"
+    meant a transient blip handed a connection's key the instance-wide
+    passphrase, which plausibly belongs to a different key (Devin Review on
+    the PR). Both outcomes fail the decrypt; only that one fails it silently.
+    """
+
+    def test_a_read_error_does_not_fall_back(self, sf_env, monkeypatch, caplog):
+        import logging
+
+        _key_pair_row("sf-broken", is_default=True)
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
+
+        # Break the PASSPHRASE lookup only. Breaking
+        # `connection_secrets_repo` outright would also fail the private-key
+        # read, and the row would then resolve to None — a different code
+        # path, and not the one under test.
+        import app.secrets_vault as vault
+
+        def _boom(_connection_id):
+            raise RuntimeError("vault unavailable")
+
+        monkeypatch.setattr(vault, "passphrase_secret_key", _boom)
+
+        with caplog.at_level(logging.WARNING, logger="connectors.snowflake.settings"):
+            settings = _resolve("sf-broken")
+
+        assert settings is not None, "the private key must still resolve"
+        assert "BEGIN PRIVATE KEY" in settings["private_key"]
+        assert settings["private_key_passphrase"] == ""
+        assert "could not read the key-pair passphrase slot" in caplog.text
+
+    def test_a_confirmed_absence_still_falls_back(self, sf_env, monkeypatch):
+        """The complement — the fallback is not disabled, only narrowed to
+        the case that actually implies it."""
+        _key_pair_row("sf-none", is_default=True)
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
+
+        assert _resolve("sf-none")["private_key_passphrase"] == "legacy-pass"

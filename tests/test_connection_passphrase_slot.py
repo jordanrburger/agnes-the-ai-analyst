@@ -443,6 +443,47 @@ class TestTheWizardWritesToTheSlot:
         # requires a typed value.
         assert src.index('kind: "passphrase"', else_if) > else_if
 
+    def test_the_passphrase_is_written_before_the_key(self):
+        """Key rotation is two writes with no transaction across them, so
+        the order decides what a half-done rotation looks like (Devin Review
+        on the PR).
+
+        Key-first left the NEW key beside the OLD passphrase whenever the
+        second write failed — undecryptable, and needing a repair the wizard
+        never named. Passphrase-first makes that same failure a clean no-op:
+        nothing changed, the connection keeps working on the key it had.
+        """
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        src = read_admin_data_sources_source()
+        else_if = src.index(self._ELSE_IF)
+        block = src[src.rindex(self._GUARD, 0, else_if) : else_if]
+        assert block.index('kind: "passphrase"') < block.index('kind: "storage"')
+
+    def test_a_failed_passphrase_save_aborts_before_touching_the_key(self):
+        """…which only holds if the failure actually stops there."""
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        src = read_admin_data_sources_source()
+        else_if = src.index(self._ELSE_IF)
+        block = src[src.rindex(self._GUARD, 0, else_if) : else_if]
+        throw = block.index("passphrase save failed")
+        assert throw < block.index('kind: "storage"')
+        # …and the message says the connection is untouched, which is the
+        # whole point of paying for the reorder.
+        assert "nothing was changed" in block
+
+    def test_the_remaining_failure_branch_names_the_state(self):
+        """The key write failing after the passphrase landed is the
+        pre-existing exposure; the operator has to be told which state they
+        are in, not left to infer it from "save failed"."""
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        src = read_admin_data_sources_source()
+        else_if = src.index(self._ELSE_IF)
+        block = src[src.rindex(self._GUARD, 0, else_if) : else_if]
+        assert "cannot decrypt it" in block
+
     def test_a_passphrase_typed_alone_still_saves(self):
         """The complement: an admin fixing a wrong passphrase for the key
         already stored types no key, and that must still write the slot."""

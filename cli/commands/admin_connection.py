@@ -358,6 +358,21 @@ def add_connection(
             json={"value": credential},
         )
         if secret_resp.status_code not in (200, 204):
+            # The row is already created — the API has no endpoint that does
+            # both in one call, so this cannot be atomic (Devin Review on
+            # #2438's PR). What it can be is RECOVERABLE: the connection is
+            # left in the same credential-less state that omitting the
+            # credential produces, which is supported and named below, so
+            # say the id and the one command that finishes the job rather
+            # than reporting a bare secret error the reader has to map back
+            # to a half-built connection. Printed before `_fail` because
+            # that exits.
+            typer.echo(
+                f"Connection {conn_id} was created; storing its credential failed. "
+                f"Finish it with `agnes admin connection secret {conn_id}`, "
+                f"or remove it with `agnes admin connection remove {conn_id}`.",
+                err=True,
+            )
             _fail(secret_resp)
         typer.echo(f"Credential stored in vault for connection {conn_id}")
         return

@@ -141,7 +141,23 @@ def _resolve_row_passphrase(connection: Dict[str, Any], env_name: str) -> str:
 
         slot_value = connection_secrets_repo().get(passphrase_secret_key(connection["id"]))
     except Exception:
-        slot_value = None
+        # A failed read is NOT a confirmed absence, and only a confirmed
+        # absence may enable the shared fallback (Devin Review on #2438's
+        # PR). Mapping both to None meant a transient vault/DB error on a
+        # connection that has its own passphrase handed the key the
+        # INSTANCE-WIDE one instead — a credential that plausibly belongs to
+        # a different key. Both outcomes fail the decrypt, but only this one
+        # fails it while saying nothing, so the warning is the point: it
+        # names the connection whose slot could not be read.
+        logger.warning(
+            "snowflake: could not read the key-pair passphrase slot for connection %s; "
+            "NOT falling back to %s, because a failed read does not prove this connection "
+            "has no passphrase of its own",
+            connection.get("id"),
+            env_name or SF_PRIVATE_KEY_PASSPHRASE_ENV,
+            exc_info=True,
+        )
+        return ""
     if slot_value is not None:
         return slot_value
     return _resolve_secret(env_name)
@@ -306,6 +322,23 @@ def resolve_snowflake_token_for_token_env(token_env: str) -> str:
 
     Returns ``""`` (never None) to match the generic resolver's contract, so
     the guard's ``if token_env and not token`` reads identically for both.
+
+    SCOPE — this and :func:`resolve_snowflake_passphrase_for_token` resolve
+    the instance's DEFAULT Snowflake connection, not "the connection this
+    ATTACH belongs to". A ``_remote_attach`` row carries ``alias``,
+    ``extension``, ``url`` and ``token_env`` and no connection id, so by the
+    time the replay path asks, the row it came from is not recoverable
+    (Devin Review on #2438's PR). That is exact today — the wizard creates
+    one Snowflake connection per instance and says so — but it is a real
+    constraint on multi-connection-per-type: a second Snowflake connection
+    with ``query_mode='remote'`` rows would have both aliases resolving the
+    default row's credential. Fixing it means putting the connection id ON
+    the ``_remote_attach`` row (an extract-contract change, every connector's
+    ``extract_init``) so the replay can resolve per row; the credential
+    plumbing here is then a one-line change from
+    ``resolve_snowflake_settings()`` to
+    ``resolve_snowflake_settings(connection)``. Design context:
+    ``docs/superpowers/plans/2026-08-26-derived-connection-model.md``.
     """
     if not token_env:
         return ""

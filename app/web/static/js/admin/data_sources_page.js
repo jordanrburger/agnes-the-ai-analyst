@@ -4134,39 +4134,57 @@ async function _saveSnowflakeAndContinue() {
       _renderSfCredStatus(null, "password");
     }
     if (authType === "key_pair" && privateKey) {
-      const rk = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
-        method: "PUT", credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value: privateKey, kind: "storage" }),
-      });
-      if (!rk.ok) throw new Error("private key secret save failed");
-      _sfCredStatus.key = { source: "vault", has_value: true };
-      document.getElementById("ds-sf-private-key").value = "";
-      _renderSfCredStatus(null, "key");
-    }
-    if (authType === "key_pair" && privateKey) {
-      /* The passphrase belongs to THIS key, so it is saved (or cleared)
-         with it. Clearing matters: rotating to an unencrypted key and
-         leaving the optional passphrase blank used to leave the old
-         `{id}:passphrase` slot behind, and `_resolve_row_passphrase` kept
-         returning it — so the next attach handed a passphrase to an
-         unencrypted PEM and failed (Copilot on #2438's PR). Keyed on a NEW
-         key being saved, not on the passphrase field alone: an admin who
-         re-opens the wizard to fix a coordinate types neither, and must not
-         lose the stored passphrase for the key that is still in place. */
-      /* Blank writes an EMPTY passphrase, it does not DELETE the slot. The
-         two are different states: empty says "this key is not encrypted",
-         while absent says "this connection has no opinion" and lets the
-         legacy instance-wide SNOWFLAKE_PRIVATE_KEY_PASSPHRASE apply — which
-         on an instance that still has one set would hand the stale global
-         value to the new unencrypted key (Devin Review on the PR). */
+      /* Key rotation is two writes — the passphrase and the key itself —
+         and the vault has no transaction spanning them, so the ORDER is
+         what decides how a half-done rotation looks.
+
+         Passphrase FIRST, and abort before touching the key if it fails
+         (Devin Review on #2438's PR). Key-first left the new key in the
+         storage slot beside the OLD passphrase whenever the second write
+         failed, which cannot decrypt and needs a repair the wizard never
+         reported. Passphrase-first turns that same failure into a clean
+         no-op: nothing has changed, the connection keeps working on the key
+         it already had, and the message says so.
+
+         The remaining exposure — the KEY write failing after the passphrase
+         landed — is the pre-existing one, and the catch below names the
+         state instead of leaving the operator to infer it.
+
+         The passphrase belongs to THIS key, which is why it is written
+         whenever a new key is: an admin who re-opens the wizard to fix a
+         coordinate types neither field, and must not lose the passphrase of
+         the key still in place. A blank writes an EMPTY passphrase rather
+         than DELETEing the slot — empty says "this key is not encrypted",
+         absent says "this connection has no opinion" and lets the legacy
+         instance-wide SNOWFLAKE_PRIVATE_KEY_PASSPHRASE apply, which on an
+         instance that has one set would hand the stale global value to the
+         new unencrypted key (Copilot + Devin Review on the PR). */
       const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
       });
-      if (!rpp.ok) throw new Error("passphrase secret save failed");
+      if (!rpp.ok) {
+        throw new Error(
+          "passphrase save failed — nothing was changed, the connection is still using its previous key"
+        );
+      }
       document.getElementById("ds-sf-key-passphrase").value = "";
+      const rk = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
+        method: "PUT", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: privateKey, kind: "storage" }),
+      });
+      if (!rk.ok) {
+        throw new Error(
+          "private key save failed AFTER its passphrase was stored — the connection now holds " +
+          "the previous key with the new passphrase and cannot decrypt it. Re-save the key, " +
+          "or re-enter the previous key with its own passphrase."
+        );
+      }
+      _sfCredStatus.key = { source: "vault", has_value: true };
+      document.getElementById("ds-sf-private-key").value = "";
+      _renderSfCredStatus(null, "key");
     } else if (authType === "key_pair" && passphrase) {
       /* No new key, but a passphrase typed on its own — the admin is fixing
          a wrong passphrase for the key already stored. Guarded on a typed

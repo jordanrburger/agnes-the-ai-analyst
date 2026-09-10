@@ -60,6 +60,16 @@
   setting — absence still means "fall back to `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`",
   which on an instance that has one set would otherwise reintroduce the failure.
   `agnes admin connection secret <id> --kind passphrase` accepts a bare Enter.
+- **A failed key rotation in the wizard no longer leaves an undecryptable
+  connection.** The passphrase is written before the key, so a passphrase
+  failure changes nothing and the connection keeps working on the key it had;
+  if the key write is the one that fails, the error names that state instead of
+  reporting a bare "save failed".
+- **A vault read error no longer selects the instance-wide passphrase.** A
+  failed slot lookup was treated as "this connection has no passphrase", which
+  enabled the legacy fallback — so a transient error handed a connection's key a
+  passphrase that plausibly belongs to another one. Only a confirmed absence
+  falls back now; a read failure is logged and resolves to no passphrase.
 - **`GET /api/admin/source-connections` reports the passphrase slot.** The list
   endpoint's batched annotator omitted `has_passphrase_secret`, so a collection
   response hid a slot the single-connection response reported.
