@@ -281,6 +281,45 @@ def _plural(n: int, one: str, many: str) -> str:
 # --- Areas: the three reads the six steps are composed from ----------------
 
 
+def connection_is_readable(row: dict, secrets=None) -> bool:
+    """Can this source connection actually be read?
+
+    A connection with neither a vault secret nor a ``token_env`` naming one
+    cannot read a single table. Failing to reach the vault counts as "cannot
+    prove it works" rather than as healthy — every caller uses this only to
+    suppress something (a green tick, a suggestion), so erring toward the
+    warning is the safe direction.
+
+    Module-level, and shared, on purpose. The chat landing gates suggestions
+    on whether the sources behind a data package are readable; if it carried
+    its own copy of this rule the landing and /admin could disagree about
+    whether the same connection works.
+    """
+    if (row.get("token_env") or "").strip():
+        return True
+    if secrets is None:
+        from src.repositories import connection_secrets_repo
+
+        secrets = connection_secrets_repo()
+    try:
+        return bool(secrets.has(row["id"]))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def readable_connection_ids() -> set[str]:
+    """Ids of every source connection that passes ``connection_is_readable``."""
+    from src.repositories import connection_secrets_repo, source_connections_repo
+
+    secrets = connection_secrets_repo()
+    try:
+        rows = source_connections_repo().list() or []
+    except Exception:  # noqa: BLE001
+        logger.exception("readable connection ids: connection listing failed")
+        return set()
+    return {c["id"] for c in rows if connection_is_readable(c, secrets)}
+
+
 def _area_data() -> dict:
     """Sources, registered tables, packages, and the tables that reach nobody."""
     from src.repositories import (
@@ -315,17 +354,9 @@ def _area_data() -> dict:
     connections = source_connections_repo().list()
     secrets = connection_secrets_repo()
 
-    def _can_read(row: dict) -> bool:
-        if (row.get("token_env") or "").strip():
-            return True
-        try:
-            return bool(secrets.has(row["id"]))
-        except Exception:  # noqa: BLE001
-            return False
-
     return {
         "sources": len(connections),
-        "sources_unhealthy": sum(1 for c in connections if not _can_read(c)),
+        "sources_unhealthy": sum(1 for c in connections if not connection_is_readable(c, secrets)),
         "tables": len(tables),
         "packages": len(packages_repo.list()),
         "packages_with_tables": sum(1 for ids in member_ids.values() if ids),

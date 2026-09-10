@@ -13033,6 +13033,44 @@ async def chat_page(
     _seen_tools = bool(_journey.get("use_anywhere")) and "tools" not in _forced
     home_offer_tools = bool(home_returning and not _seen_tools and not admin_notice)
 
+    # The same emptiness, seen from the other side of the permission line.
+    #
+    # `admin_notice` is derived from the admin-only journey and so is None for
+    # a member no matter what the instance holds — which meant a member on an
+    # instance with nothing connected got the ORDINARY landing: an invitation
+    # to ask, over a composer that could only answer from general knowledge,
+    # with no indication that anything was missing. They were the one reader
+    # who could not find out why the answers were thin.
+    #
+    # Their signal is not the admin's. `_nothing_registered` counts what the
+    # INSTANCE holds; a member's ceiling is what they can REACH, which can be
+    # zero on a fully-loaded instance nobody has granted them. That is the
+    # more useful fact for them and it is already computed for the capability
+    # snapshot, so this reads the same number rather than a second one.
+    #
+    # No call to action. An admin gets a button because there is a move they
+    # can make; a member has no route to connecting a source, and a button
+    # that lands them somewhere they lack permission is worse than the
+    # sentence alone.
+    # Resolved HERE rather than at the context assembly below, because the
+    # lifecycle needs the number too and computing it twice would let the
+    # heading and the suggestions disagree about whether this reader can
+    # reach anything.
+    _caps = _chat_capability_snapshot(conn, user)
+    # MEMBERS only. An admin looking at an instance with nothing in it gets
+    # `admin_notice` and a button; an admin who somehow has zero reach without
+    # it still must not be told to "ask your admin", which is the one sentence
+    # that cannot be true for them. `is_admin` here is the snapshot's own —
+    # `is_user_admin`, which already reads False for a view-as subject and for
+    # an admin whose elevation is paused, so those see what they are
+    # previewing rather than what they could do.
+    _as_member = "member" in _forced or not _caps.get("is_admin")
+    home_no_reach = bool(
+        not admin_notice
+        and _as_member
+        and ((_caps.get("tables_total") or 0) == 0 or "empty" in _forced)
+    )
+
     # The first move an admin can actually make, named after the connector this
     # instance is configured for. `openWizard(connector)` in
     # admin_data_sources.html already pre-selects its source from an argument,
@@ -13112,7 +13150,8 @@ async def chat_page(
         # itself, so a member never saw the switch through either route. One
         # definition, in chrome, where the switch is chrome.
     )
-    ctx["chat_capabilities"] = _chat_capability_snapshot(conn, user)
+    ctx["chat_capabilities"] = _caps
+    ctx["home_no_reach"] = home_no_reach
     # What each of the caller's agents reaches, and the starters that follow
     # from it — embedded rather than fetched so switching agents recomposes the
     # landing without a round-trip. See `_chat_agent_reach`.
@@ -13178,6 +13217,58 @@ def _chat_instance_org() -> str:
 CHAT_DEFAULT_REACH_KEY = "__default__"
 
 
+def _chat_ready_packages() -> set[str] | None:
+    """Ids of the data packages whose questions are worth offering.
+
+    A package's ``example_questions`` are admin-authored and specific, which
+    is what makes them better than the categories they replaced — and exactly
+    what makes them worse than nothing when the data behind them is not
+    there. "What was net revenue retention last quarter?" over a package whose
+    source lost its token is a confident question with no answer, and a reader
+    who clicks it learns that Agnes is broken rather than that a credential
+    expired.
+
+    Two conditions, per package, both cheap:
+
+      * it holds at least one table — an authored-but-empty package is a plan,
+        not a dataset;
+      * every source connection PINNED behind those tables can be read.
+
+    Unpinned tables do not block. A NULL ``table_registry.connection_id`` is
+    the internal / BigQuery / webhook case — local parquet or ambient auth,
+    readable with no connection secret — and the column arrived in v79 with
+    no backfill, so treating "unknown" as "broken" here would silently
+    suppress those packages forever. The health question is only asked of
+    tables that named a connection to ask it of.
+
+    Returns ``None`` when readiness cannot be established at all (a repo read
+    raised). ``None`` means "do not gate", not "nothing is ready": a landing
+    page that answers a registry blip by withholding every suggestion has
+    turned a monitoring problem into a product one. The narrower failures —
+    an unreadable connection, an empty package — are still caught, because
+    those are answers, not outages.
+    """
+    try:
+        from app.services.admin_dashboard import readable_connection_ids
+        from src.repositories import data_packages_repo
+
+        repo = data_packages_repo()
+        members = repo.list_member_ids_bulk()
+        pinned = repo.list_connection_ids_bulk()
+        readable = readable_connection_ids()
+    except Exception:
+        logger.exception("chat empty state: package readiness lookup failed")
+        return None
+
+    ready: set[str] = set()
+    for pkg_id, table_ids in members.items():
+        if not table_ids:
+            continue
+        if all(cid in readable for cid in pinned.get(pkg_id, ())):
+            ready.add(pkg_id)
+    return ready
+
+
 def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
     """Starters for the plain chat: questions this caller's own data supports.
 
@@ -13224,6 +13315,14 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
     # `None` is admin god-mode — every package, no filter.
     reachable = [p for p in packages if allowed is None or p.get("id") in allowed]
 
+    # Reach is not readiness. A package can be granted, named and authored and
+    # still have nothing behind it, and its questions are the most confident
+    # unanswerable ones on the page. `None` from the gate means it could not
+    # tell, in which case nothing is withheld.
+    ready = _chat_ready_packages()
+    if ready is not None:
+        reachable = [p for p in reachable if p.get("id") in ready]
+
     # Stack first. Best-effort: an ordering aid, never a gate — if the resolver
     # blips the questions are the same ones in a different order.
     in_stack: set = set()
@@ -13261,9 +13360,7 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
 
     if not out["starters"]:
         try:
-            from src.repositories import metrics_repo
-
-            for m in (metrics_repo().list() or [])[:4]:
+            for m in (metric_repo().list() or [])[:4]:
                 name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
                 if name:
                     out["starters"].append(f"How is {name} defined here, and how is it calculated?")
@@ -13323,6 +13420,11 @@ def _chat_agent_reach(user: dict) -> dict:
         logger.exception("chat empty state: agent reach lookup failed")
         return out
 
+    # Same gate as the generic set. An agent scoped to a package whose source
+    # is unreadable must not offer that package's questions under its name —
+    # the agent's name makes the claim more specific, not less.
+    ready = _chat_ready_packages()
+
     # One cache per render: several agents commonly share a package, and each
     # miss is a repo read.
     _seen: dict = {}
@@ -13366,14 +13468,31 @@ def _chat_agent_reach(user: dict) -> dict:
                 continue
             kind, obj = hit
             name = (obj.get("name") or obj.get("title") or "").strip()
+            blocked = kind == "data_package" and ready is not None and obj.get("id") not in ready
             if name:
-                items.append({"kind": kind, "name": name})
-            if kind == "data_package":
+                items.append({"kind": kind, "name": name, "blocked": blocked})
+            if kind == "data_package" and not blocked:
                 for q in (obj.get("example_questions") or [])[:4]:
                     q = (q or "").strip()
                     if q and q not in starters:
                         starters.append(q)
-        out[slug] = {"items": items, "starters": starters[:4]}
+        out[slug] = {
+            "items": items,
+            "starters": starters[:4],
+            # The reach line needs to distinguish "this agent has nothing
+            # assigned" from "what it has cannot be read right now". They look
+            # identical from the starter list alone — both are empty — and
+            # they are opposite messages: one is unfinished setup, the other
+            # is a broken credential.
+            "blocked": sum(1 for i in items if i.get("blocked")),
+            # Declared scope, not RESOLVED scope. `knowledge` is a plain id
+            # list with no mode column, so an empty list means "reaches
+            # whatever its owner reaches" and a non-empty one means the agent
+            # was pointed at something. Reading this off `items` instead would
+            # collapse the two: an agent scoped to three packages that have
+            # all been deleted would claim to reach everything.
+            "scoped": bool(raw),
+        }
     return out
 
 
