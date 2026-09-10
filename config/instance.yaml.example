@@ -727,7 +727,8 @@ notifications:
   alert_webhook_url: ""
 
 # --- Issue reporting (optional) ---
-# Where "Report a problem" (web), `agnes issue report` and the report_issue
+# Where "Report a problem" (web, when no operator widget is injected — see
+# instance.custom_scripts above), `agnes issue report` and the report_issue
 # MCP tool mirror a one-message summary: an incoming webhook that accepts
 # {"text": "..."} (Slack, Mattermost, Google Chat, Discord). The report is
 # always stored in the instance; this is the copy for the team's channel.

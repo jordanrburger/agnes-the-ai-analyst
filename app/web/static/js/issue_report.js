@@ -11,6 +11,16 @@
  * /api/issues/{id}/screenshot. A screenshot failure is reported as a toast
  * but never fails the already-filed report.
  *
+ * Operator widget: when the instance injects a Marker.io widget through
+ * `instance.custom_scripts` (window.Marker), the same button opens THAT
+ * widget instead of the dialog — the reporter fills one form, the widget's,
+ * and the widget files it wherever the operator wired it (Linear, Jira,
+ * Slack, …). Everything the dialog attached automatically travels along as
+ * the widget's custom data (Marker.setCustomData) and the signed-in user as
+ * its reporter (Marker.setReporter); the widget takes the screenshot
+ * itself. The dialog + POST /api/issues path stays as the fallback on an
+ * instance with no widget, and whenever handing off to the widget throws.
+ *
  * Exposes window.AgnesIssueReport.open() and window.AgnesDiag (from
  * client_diag.js) as the envelope's error source. See docs/issue-reporting.md.
  */
@@ -98,8 +108,65 @@
     if (trigger) trigger.setAttribute("aria-expanded", "false");
   }
 
+  // ── Operator widget (Marker.io) ─────────────────────────────────────────
+  // Marker's loader snippet installs window.Marker synchronously as a command
+  // queue (setReporter/setCustomData/capture are all queued until the real
+  // widget script arrives), so the presence check is safe at click time even
+  // on a page the widget has not finished loading on — the calls replay
+  // once it has, exactly as the widget's own floating button behaves.
+  function widget() {
+    var m = window.Marker;
+    if (!m || typeof m.capture !== "function") return null;
+    return m;
+  }
+
+  var WIDGET_ERRORS_MAX = 5;
+  var WIDGET_ERRORS_CHARS = 2000;
+
+  // Marker custom data is a flat map of primitives shown on the filed issue
+  // (and mapped into the tracker the operator connected), so the envelope is
+  // flattened: one key per chip the dialog used to show, prefixed so it
+  // cannot collide with custom data the operator's own snippet already sets.
+  function widgetCustomData(env) {
+    var errs = env.recent_errors || [];
+    return {
+      agnes_page: pageUrl(),
+      agnes_app_version: env.app_version || "",
+      agnes_browser: _browserLabel(),
+      agnes_viewport: env.viewport,
+      agnes_language: env.language,
+      agnes_chat_session_id: env.chat_session_id || "",
+      agnes_recent_errors_count: errs.length,
+      agnes_recent_errors: JSON.stringify(errs.slice(-WIDGET_ERRORS_MAX)).slice(0, WIDGET_ERRORS_CHARS),
+      agnes_captured_at: env.captured_at,
+    };
+  }
+
+  function openWidget(m) {
+    return version().then(function (v) {
+      var email = dlg.getAttribute("data-reporter-email") || "";
+      var name = dlg.getAttribute("data-reporter-name") || email;
+      if (email && typeof m.setReporter === "function") m.setReporter({ email: email, fullName: name });
+      if (typeof m.setCustomData === "function") m.setCustomData(widgetCustomData(envelope(v)));
+      return m.capture("fullscreen");
+    });
+  }
+
   function open() {
     _closeUserMenu();
+    var m = widget();
+    if (m) {
+      openWidget(m).catch(function () {
+        // The hand-off failed (a widget method threw) — fall back to the
+        // native dialog so the click still leads somewhere.
+        openDialog();
+      });
+      return;
+    }
+    openDialog();
+  }
+
+  function openDialog() {
     version().then(function (v) {
       renderChips(envelope(v));
       dlg.style.removeProperty("display"); // clear a leftover Esc-close inline style

@@ -176,3 +176,69 @@ class TestTheDialogIsExcludedFromTheCaptureNotHidden:
         src = self._source()
         assert src.count('classList.add("is-open")') == 1
         assert src.count('classList.remove("is-open")') == 1
+
+
+class TestOperatorWidgetHandOff:
+    """When the instance injects a Marker.io widget (`instance.custom_scripts`),
+    the rail's "Report a problem" hands the report to THAT widget — one form,
+    the widget's, filed wherever the operator wired it — and carries every
+    context chip the native dialog used to show along as custom data. The
+    dialog + POST /api/issues path is the fallback for an instance without a
+    widget, and for a hand-off whose widget method throws.
+    """
+
+    def _source(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "issue_report.js").read_text(
+            encoding="utf-8"
+        )
+
+    def test_open_prefers_the_widget_and_falls_back_to_the_dialog(self):
+        src = self._source()
+        assert "window.Marker" in src
+        open_body = src[src.index("function open() {") : src.index("function openDialog() {")]
+        assert "widget()" in open_body
+        assert "openWidget(m)" in open_body
+        # Both branches end in the dialog when there is no widget or the hand-off fails.
+        assert open_body.count("openDialog()") == 2
+        assert ".catch(" in open_body
+
+    def test_hand_off_sets_reporter_custom_data_then_captures(self):
+        src = self._source()
+        body = src[src.index("function openWidget(m) {") : src.index("function open() {")]
+        assert body.index("setReporter") < body.index("setCustomData") < body.index('capture("fullscreen")')
+        assert 'getAttribute("data-reporter-email")' in body
+
+    def test_custom_data_carries_every_dialog_chip(self):
+        """The chips the native dialog rendered — page, version, browser, chat
+        session, recent errors — must all reach the widget, under a prefix
+        that cannot collide with the operator's own snippet."""
+        src = self._source()
+        body = src[src.index("function widgetCustomData(env) {") : src.index("function openWidget(m) {")]
+        for key in (
+            "agnes_page",
+            "agnes_app_version",
+            "agnes_browser",
+            "agnes_chat_session_id",
+            "agnes_recent_errors_count",
+            "agnes_recent_errors",
+        ):
+            assert key in body, key
+        # Recent errors are bounded before they become a custom-data string.
+        assert "WIDGET_ERRORS_MAX" in body and "WIDGET_ERRORS_CHARS" in body
+
+    def test_dialog_root_stamps_the_reporter(self, seeded_app, monkeypatch):
+        """The widget path needs the reporter client-side; the dialog root
+        carries the signed-in user's own email and name, nothing else."""
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        client = _auth_client(seeded_app, seeded_app["analyst_token"])
+        try:
+            resp = client.get("/library")
+        finally:
+            client.cookies.clear()
+        assert resp.status_code == 200, resp.text
+        html = resp.text
+        assert 'id="issue-dialog"' in html
+        assert 'data-reporter-email="' in html
+        assert 'data-reporter-name="' in html
