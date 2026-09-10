@@ -564,6 +564,11 @@ esac
 # here would stop the sandbox runner on the next tick and 503 every chat
 # session on a VM whose chat was fine a moment earlier.
 [ "$CHAT_PROVIDER" = "docker" ] && APPS_PROFILE_WANTED=1
+# Third consumer: the kai-agent engine's local Docker sandbox backend. Its
+# E2B-compatible gateway lives in the same sidecar, and the startup script
+# writes the gateway key into .env only for that backend — so the key's
+# presence is the enablement signal, exactly like AGNES_DATA_APPS_ENABLED.
+[ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1
 # Guard the append: COMPOSE_PROFILES in .env is already folded into flags
 # above, so a VM carrying `apps` there would otherwise get it twice.
 if [ "$APPS_PROFILE_WANTED" = "1" ] && [[ " ${PROFILE_ARGS[*]-} " != *" apps "* ]]; then

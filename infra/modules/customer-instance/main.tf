@@ -833,13 +833,19 @@ resource "google_compute_instance" "vm" {
     kai_agent_pg_mem_limit        = each.value.kai_agent_pg_mem_limit
     kai_agent_broker_mcp_enabled  = each.value.kai_agent_broker_mcp_enabled
     kai_agent_broker_otlp_enabled = each.value.kai_agent_broker_otlp_enabled
+    # Per-VM sandbox backend for the engine ("e2b" | "docker") + the image the
+    # docker backend runs; validated together in the precondition below.
+    kai_sandbox_backend = each.value.kai_sandbox_backend
+    kai_sandbox_image   = var.kai_sandbox_image
     # Opt-in OTLP export (per-VM) + the deployment label. Only the SECRET
     # NAME reaches the template; the startup script fetches the value.
-    otlp_endpoint               = each.value.otlp_endpoint
-    otlp_headers_secret         = each.value.otlp_headers_secret
-    otlp_capture_content        = each.value.otlp_capture_content ? "1" : "0"
-    deployment_env              = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
-    kai_agent_image             = var.kai_agent_image
+    otlp_endpoint        = each.value.otlp_endpoint
+    otlp_headers_secret  = each.value.otlp_headers_secret
+    otlp_capture_content = each.value.otlp_capture_content ? "1" : "0"
+    deployment_env       = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
+    # Per-VM override first, module-wide pin otherwise (see the instance
+    # object's kai_agent_image field).
+    kai_agent_image             = each.value.kai_agent_image != "" ? each.value.kai_agent_image : var.kai_agent_image
     kai_agent_jwt_secret        = var.kai_agent_jwt_secret
     kai_agent_e2b_key_secret    = var.kai_agent_e2b_key_secret
     extraction_worker_enabled   = each.value.extraction_worker_enabled
@@ -930,6 +936,21 @@ resource "google_compute_instance" "vm" {
         ))
       )
       error_message = "kai_agent_enabled=true on instance ${each.value.name} requires kai_agent_image, kai_agent_jwt_secret and kai_agent_e2b_key_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
+    }
+
+    # The docker sandbox backend has two halves that only work together: the
+    # engine env that selects it and the sidecar that serves it. Both are
+    # rendered by the startup script off these values, so catch a VM that
+    # selects the backend with nothing to run (no engine, or no image) at
+    # plan time rather than as a 503 on the first chat.
+    precondition {
+      condition     = contains(["e2b", "docker"], each.value.kai_sandbox_backend)
+      error_message = "kai_sandbox_backend on instance ${each.value.name} must be \"e2b\" or \"docker\"."
+    }
+
+    precondition {
+      condition     = each.value.kai_sandbox_backend != "docker" || (each.value.kai_agent_enabled && var.kai_sandbox_image != "")
+      error_message = "kai_sandbox_backend = \"docker\" on instance ${each.value.name} requires kai_agent_enabled = true on the same VM and kai_sandbox_image on the module — the sidecar gateway would have no image to run and the engine nothing to point at."
     }
   }
 
