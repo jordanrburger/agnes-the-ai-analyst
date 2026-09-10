@@ -100,12 +100,14 @@ def test_next_action_buttons_render_and_are_singular():
     assert js.count("_clearNextActions()") >= 2, "cleared on new turn AND before re-render"
 
 
-def test_next_action_click_reuses_the_suggestion_flow():
+def test_next_action_click_pre_fills_the_composer_and_stops():
+    """A chip hands the suggestion to the reader; it does not speak for them.
+    Full reasoning and the two live incidents behind the rule:
+    `tests/test_chat_next_actions_never_autosend.py`."""
     js = _read(CHAT_JS)
     body = js[js.index("function renderNextActions") : js.index("function _clearNextActions")]
-    assert 'dispatchEvent(new SubmitEvent("submit"' in body, (
-        "clicking a chip submits like the existing suggested-prompt buttons"
-    )
+    assert "ta.value = action" in body, "one click still fills the composer"
+    assert "SubmitEvent" not in body, "...and never sends it"
 
 
 def test_history_reload_restores_chips_only_when_the_answer_is_the_tail():
