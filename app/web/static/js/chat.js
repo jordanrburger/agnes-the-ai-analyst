@@ -1708,41 +1708,31 @@ const _NEXT_ACTIONS_OPEN_RE = /```next_actions[ \t]*\r?\n/i;
 const _NEXT_ACTIONS_CLOSE = "```";
 const _NEXT_ACTIONS_MAX = 3;
 
-//: A fill-in-the-blank marker the model left in a suggested follow-up
-//: instead of a concrete value — `[client name]`, `<title>`, `{{amount}}`,
-//: or a bare `TBD`. Sending one of these verbatim is a guaranteed dead
-//: turn: the reader clicks expecting a real answer, the model receives its
-//: own template back, and (per the render-time bracket refusal on documents)
-//: often cannot even act on it. Measured on a live instance: three lost
-//: round-trips in one session, the model's own reply naming the mechanism
-//: ("those one-click suggestions send verbatim, and I keep writing them
-//: with fill-in-the-blank brackets"). Deliberately NOT applied to
-//: `extractNextActions` below — dropping the action here would silently
-//: remove a genuinely useful suggestion; `renderNextActions`'s click
-//: handler is the one place that needs to know, since pre-filling the
-//: composer without auto-submitting still gives the reader the shortcut.
+//: Every chip PRE-FILLS the composer and stops there — it never sends. Two
+//: live incidents in two days, both from the same one-click submit:
 //:
-//: The `[...]`/`<...>` branches require letters-only content (letters,
-//: spaces, hyphens, underscores — no digits, no operators). That is what
-//: separates a slot from the bracket/angle usage this product sees
-//: constantly: a citation marker (`[1]`) and comparison phrasing
-//: (`revenue <10 and >10`, which the old permissive `<[^<>]+>` matched
-//: clear across as one fake placeholder) both carry digits and are out.
+//: 1. (2026-09-09) The model wrote a suggestion with fill-in-the-blank
+//:    brackets left in — `Client is [name], [industry], <engagement type>` —
+//:    and the chip sent the template back to the model verbatim. Three lost
+//:    round-trips in one session, the model's own reply naming the mechanism
+//:    ("those one-click suggestions send verbatim").
+//: 2. (2026-09-10) A reader clicked a chip under an answer they had left open
+//:    for two hours. The suggestion went out as THEIR message — persisted as a
+//:    plain `user` row under their address, indistinguishable in the transcript
+//:    from a sentence they typed — and started an eight-minute agentic turn
+//:    they had to stop twice. The report: "Agnes made up a query from me. This
+//:    was not my query."
 //:
-//: Case is deliberately NOT part of the test. A slot is as likely to be
-//: written `[Client name]` or `<Start date>` as lowercase, so keying on
-//: capitalization only moves the hole rather than closing it. The cost of
-//: that choice is a filled proper name in brackets — `[Acme Corp]` — being
-//: read as a slot: the chip pre-fills the composer instead of sending, and
-//: the reader presses Enter. That asymmetry is the point. Guessing "filled"
-//: wrongly costs a wasted turn and a refused render; guessing "unfilled"
-//: wrongly costs one keystroke. `{{...}}` and `TBD` stay permissive/literal
-//: since neither collides with anything this chat legitimately produces.
-const _PLACEHOLDER_RE = /\[[A-Za-z][A-Za-z _-]*\]|<[A-Za-z][A-Za-z _-]*>|\{\{[^}]*\}\}|\bTBD\b/;
-
-function _hasUnfilledPlaceholder(text) {
-  return _PLACEHOLDER_RE.test(text || "");
-}
+//: The first was patched by detecting placeholders and pre-filling only those.
+//: The second says the distinction was never the point: what the reader is
+//: owed is not a better guess at which suggestions are safe to send, but the
+//: chance to SEE the sentence in the composer before it becomes theirs. So the
+//: guarded branch is now the only branch, and the placeholder regex it needed
+//: is gone with the send it guarded.
+//:
+//: The chip still does its job in one click: the text is in the composer, the
+//: cursor is in it, and Enter sends. That keystroke is the whole cost, and it
+//: buys back authorship of every message in the thread.
 
 function extractNextActions(markdown) {
   let out = markdown || "";
@@ -1880,40 +1870,32 @@ function renderNextActions(bubble, actions, pending = false) {
     btn.appendChild(text);
     // `pending` is the mid-stream draw: the trailer has closed but the turn
     // has not. Showing the row there is the point — the reader learns the
-    // follow-ups exist while the tail is still arriving — but CLICKING it
-    // must not be possible yet. The click submits, submitUserMessage has no
-    // in-flight guard (typing into the composer mid-turn is already allowed
-    // and the runner buffers the second user_msg), and it calls
-    // _resetStreamingState(), which drops the stream pointers: the old
-    // turn's remaining frames — the sources verdict, the final
-    // assistant_message — would then land in a fresh bubble BELOW the new
-    // user message. Finalize re-renders this same row enabled a moment
-    // later. (Copilot review on this PR.)
+    // follow-ups exist while the tail is still arriving — but it must not be
+    // usable yet: the suggestions belong to an answer that has not finished
+    // saying what it wanted to suggest, and finalize re-renders this same row
+    // enabled a moment later. (It also used to be a correctness gate, back
+    // when the click submitted: submitUserMessage calls _resetStreamingState(),
+    // which drops the stream pointers, so the old turn's remaining frames
+    // landed in a fresh bubble below the new user message. Pre-filling the
+    // composer cannot do that — this is now UX only.)
     btn.disabled = pending;
     btn.addEventListener("click", () => {
       if (btn.disabled) return;
       const ta = $("chat-input");
       if (!ta) return;
+      // Pre-fill and stop. NEVER submit from here — see the note above
+      // `extractNextActions` for the two live incidents that bought this rule.
+      // The reader sees the sentence in their own composer and presses Enter,
+      // which is what makes the resulting message theirs.
       ta.value = action;
       ta.focus();
-      if (_hasUnfilledPlaceholder(action)) {
-        // A template, not an answer — hand it to the reader to complete
-        // rather than sending the model's own placeholder back to it (a
-        // guaranteed dead turn, see `_PLACEHOLDER_RE`). The chip still did
-        // its job: the composer is pre-filled, cursor focused, one edit
-        // away from send.
-        //
-        // The assignment above is programmatic and does not fire the
-        // textarea's own "input" listener — the one that owns autosizing,
-        // prompt-history reset, and slash-menu sync — so a placeholder chip
-        // clicked while e.g. the slash menu was open left the menu open and
-        // the box at its old height. Dispatch it ourselves so that one
-        // synchronisation path runs instead of a second, duplicated one here.
-        ta.dispatchEvent(new Event("input", { bubbles: true }));
-        return;
-      }
-      const form = $("chat-form");
-      if (form) form.dispatchEvent(new SubmitEvent("submit", { cancelable: true }));
+      // The assignment above is programmatic and does not fire the textarea's
+      // own "input" listener — the one that owns autosizing, prompt-history
+      // reset, and slash-menu sync — so a chip clicked while e.g. the slash
+      // menu was open left the menu open and the box at its old height.
+      // Dispatch it ourselves so that one synchronisation path runs instead of
+      // a second, duplicated one here.
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
     });
     row.appendChild(btn);
   }
