@@ -147,7 +147,7 @@ class RemoteQueryError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _strip_leading_sql_comments(sql: str) -> str:
+def _strip_leading_sql_comments(sql: str, *, hash_comments: bool = False) -> str:
     """Return *sql* with leading SQL comments removed so a ``^(select|with)``
     check sees the first real statement keyword.
 
@@ -157,12 +157,22 @@ def _strip_leading_sql_comments(sql: str) -> str:
     with the local ``agnes query`` path. Used ONLY for the starts-with-a-keyword
     check — callers keep scanning the original SQL with the blocklist, so a
     comment can never be used to smuggle a blocked keyword through.
+
+    ``hash_comments`` also strips a leading ``#`` line comment — BigQuery's
+    third comment style, which DuckDB does NOT recognize. Opt-in and unset by
+    default so the DuckDB call sites (this module's own ``_validate_sql`` and
+    ``app/api/query.py``) are unaffected; only the BigQuery call sites
+    (``_validate_bq_sql``) pass ``hash_comments=True``.
     """
     s = sql
     while True:
         stripped = s.lstrip()
         if stripped.startswith("--"):
             # Line comment runs to the next newline (or end of string).
+            newline = stripped.find("\n")
+            s = "" if newline == -1 else stripped[newline + 1 :]
+            continue
+        if hash_comments and stripped.startswith("#"):
             newline = stripped.find("\n")
             s = "" if newline == -1 else stripped[newline + 1 :]
             continue
@@ -183,7 +193,7 @@ def _strip_leading_sql_comments(sql: str) -> str:
 _STATEMENT_SEPARATOR_TOKEN = ";"
 
 
-def _semicolon_outside_comments(body: str, *, mask_literals: bool) -> bool:
+def _semicolon_outside_comments(body: str, *, mask_literals: bool, hash_comments: bool = False) -> bool:
     """True if *body* still contains a `;` once comments are blanked.
 
     A `;` inside a `--` or `/* */` comment is inert punctuation, not a second
@@ -204,6 +214,10 @@ def _semicolon_outside_comments(body: str, *, mask_literals: bool) -> bool:
     syntax is not DuckDB's, so a mis-parsed literal must not be able to HIDE a
     real terminator).
 
+    ``hash_comments`` also masks a ``#`` line comment (BigQuery's third
+    comment style, which DuckDB does not have) — set only by
+    ``_validate_bq_sql``, never by the DuckDB-path ``_validate_sql``.
+
     Raises ``RemoteQueryError`` on an unterminated literal / identifier /
     comment: whatever follows the opener must never be silently treated as
     commented out.
@@ -211,7 +225,9 @@ def _semicolon_outside_comments(body: str, *, mask_literals: bool) -> bool:
     from app.api.query import _scan_and_mask_sql, _UnterminatedSqlLiteralError
 
     try:
-        masked = _scan_and_mask_sql(body, mask_comments=True, strict=True, mask_literals=mask_literals)
+        masked = _scan_and_mask_sql(
+            body, mask_comments=True, strict=True, mask_literals=mask_literals, hash_comments=hash_comments
+        )
     except _UnterminatedSqlLiteralError as exc:
         raise RemoteQueryError(
             f"Malformed SQL: {exc}",
@@ -308,15 +324,18 @@ def _validate_bq_sql(sql: str) -> None:
     # literals stay VISIBLE here (`mask_literals=False`) — BigQuery's literal
     # forms (triple-quoted, raw strings) are not DuckDB's, so a `;` in one is
     # still refused rather than risk the masker mis-reading a span and hiding a
-    # real terminator.
-    if _STATEMENT_SEPARATOR_TOKEN in body and _semicolon_outside_comments(body, mask_literals=False):
+    # real terminator. `hash_comments=True` — BigQuery also treats `#` as a
+    # line comment, which DuckDB does not, so this path (only) masks it too.
+    if _STATEMENT_SEPARATOR_TOKEN in body and _semicolon_outside_comments(
+        body, mask_literals=False, hash_comments=True
+    ):
         raise RemoteQueryError(
             f"Blocked BQ SQL keyword: {_STATEMENT_SEPARATOR_TOKEN}",
             error_type="query_error",
         )
     import re as _re
 
-    if not _re.match(r"^(select|with)\s", _strip_leading_sql_comments(body)):
+    if not _re.match(r"^(select|with)\s", _strip_leading_sql_comments(body, hash_comments=True)):
         raise RemoteQueryError(
             "BQ query must start with SELECT or WITH",
             error_type="query_error",
