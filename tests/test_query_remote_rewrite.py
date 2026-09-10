@@ -536,6 +536,23 @@ class TestLiteralAndCommentMaskingInBareNameRewrite:
         )
         assert out == "SELECT '-- not a comment /* also not */ # nor this' AS tag FROM `p.d.orders`"
 
+    def test_line_comment_ends_at_carriage_return(self):
+        """GoogleSQL's line-comment grammar is ``[^\r\n]*`` -- a bare ``\r``
+        ends it too, not just ``\n``. A scanner that only stops at ``\n``
+        keeps swallowing and leaves the real ``FROM orders`` commented out."""
+        out = _bq_rewrite(
+            "SELECT 1 -- c\rFROM orders",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT 1 -- c\rFROM `p.d.orders`"
+
+    def test_hash_comment_ends_at_carriage_return(self):
+        out = _bq_rewrite(
+            "SELECT 1 # c\rFROM orders",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT 1 # c\rFROM `p.d.orders`"
+
     def test_unterminated_span_falls_back_to_backtick_only_masking(self):
         """Fail safe: masking an unclosed span "to end of string" would
         silently rewrite LESS. The rewriter falls back to masking backticked
@@ -582,6 +599,21 @@ class TestEngineDialectMasker:
         assert len(masked) == len(sql)
         assert masked.index("JOIN orders ON TRUE") == sql.index("JOIN orders ON TRUE")
         assert masked.strip().split() == ["SELECT", "AS", "x,", "AS", "z", "FROM", "JOIN", "orders", "ON", "TRUE"]
+
+    @pytest.mark.parametrize("dialect", ["bigquery", "databricks"])
+    def test_line_comment_ends_at_bare_carriage_return(self, dialect):
+        """Both GoogleSQL and Spark SQL end a ``--`` line comment at the
+        first ``\r`` OR ``\n`` (``[^\r\n]*`` / ``~[\r\n]``)."""
+        from src.sql_masking import mask_engine_sql
+
+        masked = mask_engine_sql("SELECT 1 -- c\rFROM orders", dialect=dialect)
+        assert "FROM orders" in masked
+
+    def test_hash_comment_ends_at_bare_carriage_return_bigquery(self):
+        from src.sql_masking import mask_engine_sql
+
+        masked = mask_engine_sql("SELECT 1 # c\rFROM orders", dialect="bigquery")
+        assert "FROM orders" in masked
 
     @pytest.mark.parametrize("sql", ["SELECT 'a", 'SELECT "a', "SELECT `a", "SELECT /* a", "SELECT '''a''"])
     def test_unterminated_span_raises(self, sql):

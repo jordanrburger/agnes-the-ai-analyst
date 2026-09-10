@@ -203,11 +203,11 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str], *, dialect: str
     GoogleSQL / Spark SQL, where ``\\'`` escapes a quote and ``"…"`` is a string.
 
     Fail safe: when the engine lexer hits an unterminated span, or ``dialect``
-    is ``None``, only backticked segments are masked — the pre-lexer
-    behaviour. Masking "to end of string" would silently rewrite LESS and leave
-    a real reference bare for the engine to resolve against its default
-    dataset. In that mode the anchor reads the raw SQL and does not step over
-    comments.
+    is ``None``, only backticked segments are masked — matches origin/main's
+    backtick-only masking. Masking "to end of string" would silently rewrite
+    LESS and leave a real reference bare for the engine to resolve against
+    its default dataset. In that mode the anchor reads the raw SQL and does
+    not step over comments.
 
     ``name_to_target`` maps lower-cased registered name → replacement text
     (already quoted in the engine's own flavor).

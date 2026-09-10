@@ -88,9 +88,14 @@ def mask_engine_sql(
       Spark SQL does not (it doubles the backtick, which scans identically).
     * ``--`` line comments in both. ``#`` line comments in ``bigquery`` only:
       Spark SQL's grammar has no ``#`` comment, so treating one as a comment
-      there could only blank text the warehouse actually executes.
+      there could only blank text the warehouse actually executes. Both
+      dialects end a line comment at the first ``\\r`` OR ``\\n``. Spark SQL
+      additionally continues the comment past a ``\\`` immediately followed
+      by ``\\n`` (not ``\\r\\n``) onto the next line, per its grammar.
     * ``/* */`` block comments: BigQuery closes at the first ``*/`` (no
-      nesting); Spark SQL nests them.
+      nesting); Spark SQL nests them. Spark lexes ``/*+ … */`` as a hint
+      token, not a comment, so ``databricks`` never enters comment mode on
+      one — its contents (including a table name) stay ordinary SQL.
 
     Every opened span must close. An unterminated literal, identifier or
     block comment raises :class:`UnterminatedSqlLiteralError` instead of
@@ -138,11 +143,28 @@ def mask_engine_sql(
                 _blank(i - len(prefix), end)
             i = end
         elif (ch == "-" and sql.startswith("--", i)) or (bigquery and ch == "#"):
-            j = sql.find("\n", i)
-            j = n if j == -1 else j
+            j = i + (1 if ch == "#" else 2)
+            if bigquery:
+                while j < n and sql[j] not in ("\r", "\n"):
+                    j += 1
+            else:
+                # Spark SIMPLE_COMMENT: '--' ('\\\n' | ~[\r\n])* '\r'? '\n'?
+                # — a backslash immediately followed by '\n' (not '\r\n')
+                # continues the comment onto the next line.
+                while j < n and sql[j] not in ("\r", "\n"):
+                    if sql[j] == "\\" and j + 1 < n and sql[j + 1] == "\n":
+                        j += 2
+                    else:
+                        j += 1
             if mask_comments:
                 _blank(i, j)
             i = j
+        elif not bigquery and sql.startswith("/*+", i):
+            # Spark lexes '/*+ ... */' as a hint token (HENT_START), not a
+            # comment: its contents are ordinary tokens (a quote inside
+            # opens a real string literal), so just skip past the marker
+            # and let the normal scan continue — never enter comment mode.
+            i += 3
         elif ch == "/" and sql.startswith("/*", i):
             if bigquery:
                 close = sql.find("*/", i + 2)

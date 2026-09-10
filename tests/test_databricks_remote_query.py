@@ -162,6 +162,31 @@ class TestRewrite:
         )
         assert out == r"SELECT r'C:\', 'orders' AS tag FROM `main`.`sales`.`orders_raw`"
 
+    def test_backslash_newline_continues_line_comment(self):
+        """Spark's SIMPLE_COMMENT is ``'--' ('\' '\n' | ~[\r\n])* '\r'? '\n'?`` --
+        a backslash immediately followed by ``\n`` continues the comment onto
+        the next line."""
+        out = rewrite_to_native(
+            "SELECT name -- TODO fix \\ncustomer's filter\nFROM orders WHERE name = 'O\'Brien'",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == (
+            "SELECT name -- TODO fix \\ncustomer's filter\n"
+            "FROM `main`.`sales`.`orders_raw` WHERE name = 'O\'Brien'"
+        )
+
+    def test_hint_is_not_a_comment_and_table_inside_it_is_rewritten(self):
+        """Spark lexes ``/*+ ... */`` as a hint token (HENT_START), not a
+        comment -- contents are ordinary tokens, so a table name inside one
+        is rewritten like anywhere else."""
+        out = rewrite_to_native(
+            "SELECT /*+ BROADCAST(orders) */ * FROM orders",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == "SELECT /*+ BROADCAST(`main`.`sales`.`orders_raw`) */ * FROM `main`.`sales`.`orders_raw`"
+
     def test_keyword_after_backtick_path_is_not_anchored(self):
         """The keyword-table anchor reads backticked paths as text, so
         ``FROM `c`.`s`.`t` LEFT`` is not ``FROM left``."""
