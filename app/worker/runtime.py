@@ -413,6 +413,80 @@ def _notify_agent_response_webhooks(job: dict, status: str) -> None:
         logger.warning("worker: agent_response webhook notify failed for job %s (non-fatal)", job["id"], exc_info=True)
 
 
+#: Worker terminal vocabulary -> ``agent_runs`` status vocabulary. The two
+#: differ deliberately: a job is ``completed`` (it ran to the end) while a run
+#: ``succeeded`` (it produced an answer), and later waves add run statuses
+#: (``needs_input``, ``expired``) that have no job counterpart at all.
+_RUN_STATUS_FOR_JOB_STATUS = {"completed": "succeeded", "failed": "failed"}
+
+
+def _close_agent_run_for_job(
+    job: dict, status: str, *, result: dict | None = None, error: str | None = None
+) -> None:
+    """Close the ``agent_runs`` row for a terminal ``agent_response`` job.
+
+    Called beside :func:`_notify_agent_response_webhooks` at every site that
+    reaches a terminal ``agent_response`` outcome, and gated identically
+    (wrong kind -> no-op). That co-location is deliberate: those four sites
+    are already the one funnel every terminal outcome passes through, and
+    the repo's own close is guarded on the row being non-terminal, so a
+    late shutdown-drain notify cannot overwrite a result already committed.
+
+    ``result`` is the handler's own return value (``{answer, session_id,
+    usage, timed_out}``) rather than something re-read from the job row: at
+    the success site the worker has it in hand and the local ``job`` dict
+    predates ``complete()`` merging it into ``payload_json``.
+
+    Best-effort for the same two reasons as the webhook fan-out beside it —
+    ``agent_runs`` is Postgres-only (A3 ratchet) so the factory raises on a
+    DuckDB-backed instance, and a bookkeeping failure must never be able to
+    un-finalize a job whose outcome is already durably persisted.
+    """
+    if job.get("kind") != "agent_response":
+        return
+    run_status = _RUN_STATUS_FOR_JOB_STATUS.get(status)
+    if run_status is None:
+        return
+    try:
+        from src.agent_runs import summarize_answer
+        from src.repositories import agent_runs_repo
+
+        result = result or {}
+        usage = result.get("usage") or {}
+        cost = None
+        agent_id = (job.get("payload_json") or {}).get("agent_id")
+        if usage and agent_id:
+            # Cost needs the pinned model, which only the agent row knows.
+            # One extra read per terminal agent job, and it goes through the
+            # same single price table every other surface uses.
+            from src.llm_pricing import cost_usd
+            from src.repositories import agents_repo
+
+            agent_row = agents_repo().get_by_id(agent_id) or {}
+            cost = cost_usd(
+                model=agent_row.get("model"),
+                input_tokens=int(usage.get("input") or 0),
+                output_tokens=int(usage.get("output") or 0),
+                cache_read_tokens=int(usage.get("cache_read") or 0),
+                cache_creation_tokens=int(usage.get("cache_creation") or 0),
+            )
+        agent_runs_repo().close_by_job_id(
+            job["id"],
+            run_status,
+            summary=summarize_answer(result.get("answer")),
+            session_id=result.get("session_id") or result.get("chat_id"),
+            error_code="job_failed" if run_status == "failed" else None,
+            error_message=(error or job.get("error") or None) if run_status == "failed" else None,
+            tokens_input=usage.get("input"),
+            tokens_output=usage.get("output"),
+            tokens_cache_read=usage.get("cache_read"),
+            tokens_cache_creation=usage.get("cache_creation"),
+            cost_usd=cost,
+        )
+    except Exception:
+        logger.warning("worker: could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
+
+
 #: Job kinds that open an ``extraction_runs`` row (``connectors.sharepoint.
 #: crawler._RunRecorder``) — mirrors ``app/worker/kinds.py::
 #: _INJECT_JOB_ID_KINDS``, which is what makes that row's ``job_id``
@@ -734,6 +808,7 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
                 # a *retrying* kind's attempts are actually exhausted — see
                 # `JobsRepository.fail`'s docstring.
                 _notify_agent_response_webhooks(job, "failed")
+                _close_agent_run_for_job(job, "failed", error=str(exc))
                 # Same `finalized` gate as the webhook notify above: only a
                 # job that ACTUALLY reached `'failed'` (not a requeue, not a
                 # stale-lease no-op) should close out its own run row — see
@@ -754,6 +829,7 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
                 # `complete()` must not fire a notification for an outcome
                 # another slot already owns.
                 _notify_agent_response_webhooks(job, "completed")
+                _close_agent_run_for_job(job, "completed", result=handler_result)
                 # Same `mutated` gate — a stale-lease no-op must not chain
                 # a duplicate facts-extraction continuation onto a job
                 # another slot already owns.
@@ -884,6 +960,7 @@ async def _reap_loop(poll_interval_s: float) -> None:
                 logger.info("worker: reaped %d stuck job(s) (lease expired at max attempts)", len(reaped))
                 for job in reaped:
                     _notify_agent_response_webhooks(job, "failed")
+                    _close_agent_run_for_job(job, "failed")
                     _finalize_extraction_run_for_job(
                         job["id"], job["kind"], job.get("error") or "lease expired after max attempts"
                     )
@@ -908,6 +985,9 @@ async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
         job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
         if job_row is not None:
             _notify_agent_response_webhooks(job_row, status)
+            _close_agent_run_for_job(
+                job_row, status, result=(job_row.get("payload_json") or {}).get("result")
+            )
     except Exception:
         logger.warning(
             "worker: agent_response webhook notify (shutdown drain) failed for job %s", job_id, exc_info=True

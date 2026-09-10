@@ -4510,6 +4510,29 @@ CLI: `agnes agent schedule list|add|remove|enable|disable <slug> ...` (`add` tak
 - /api/v1/agents/{slug}/schedules/{schedule_id}
 - /api/v1/agents/run-due
 
+### `/api/v1/agents/{slug}/runs` and `/api/v1/agent-runs/attention` — agent run history
+
+One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md`). Before this, a scheduled run's only record was `agent_schedules.last_status` — a *dispatch* status overwritten on every tick — while the outcome sat unjoined across `jobs.payload_json["result"]`, the resulting `chat_sessions` row and `llm_usage`. The row is opened at DISPATCH (so a queued run is visible, not a gap) and closed by the worker at the single terminal seam every `agent_response` outcome funnels through; a synchronous `/responses` turn closes its own run, since the worker never sees it. `agent_schedules.last_status`/`last_job_id` are kept, demoted to a cache of the newest run.
+
+**Postgres-only** (A3 PG-first ratchet): on a DuckDB-backed instance these routes answer `501 {"error": "requires_postgres_backend"}`, and every write path swallows the same error — recording a run must never be able to break the run.
+
+`GET /api/v1/agents/{slug}/runs?status=&trigger_kind=&limit=&cursor=` — `200 {data: [...], has_more, next_cursor}`, newest first. One list for every trigger, because "how did it go" is the same question whatever started the run; `trigger_kind` (`manual|schedule|webhook|delegation|api`) is a filter, not a separate surface. `status` is one of `queued|running|succeeded|failed|needs_input|cancelled|expired`. Keyset-paginated on `(started_at, id)` rather than OFFSET, so a run opened mid-scroll cannot shift the page boundary and hide a row — pass a previous response's `next_cursor` back as `cursor`. An unknown `status`/`trigger_kind` is `400 {"code": "invalid_status"|"invalid_trigger_kind"}` (with the accepted values as a hint) rather than a silently empty page. A malformed cursor is `400 {"code": "invalid_cursor"}`. Each row carries `{id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, status, needs_attention, attention_reason, summary, session_id, job_id, error_code, error_message, usage: {input, output, cache_read, cache_creation}, cost_usd, started_at, finished_at, duration_ms, acknowledged_at}`. `needs_attention` is DERIVED (`status` in `needs_input|failed` and not yet acknowledged), never stored — a boolean column would be a second source of truth for what those two already decide. `cost_usd` comes from `src/llm_pricing.py`, the one model- and cache-aware price table.
+
+`GET /api/v1/agents/{slug}/runs/{run_id}` — the same shape plus `prompt` and `outcome`. Those two are on the detail read only: repeating every prompt inline would make a run history both wide and expensive. `404 {"code": "run_not_found"}` for an unknown id or one belonging to a different agent — 404 not 403, the same not-leaking-existence posture `GET /api/v1/jobs/{job_id}` documents.
+
+`POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` — `200` (the updated run). Marks that a human has seen this run's question or failure. Deliberately does NOT change `status`: acknowledging is about the reader, not about rewriting what the run did, so a failed run stays failed and simply stops asking. Idempotent — a second call is not a second event.
+
+`GET /api/v1/agent-runs/attention?limit=` — `200 {count, data: [...]}`: unacknowledged questions and failures across every agent the caller OWNS. The one query behind the rail's attention badge. It is deliberately NOT at `/api/v1/agents/attention`: `agents_admin` owns that prefix, declares `GET /{agent_id}`, and registers first, so `/agents/attention` would resolve as `agent_id="attention"` and 404 — and the path it has reads better anyway, since "what needs me" spans an owner's agents rather than belonging to any one of them.
+
+Auth on the per-agent routes is `require_agent_runtime_principal` — the same owner-or-runnable-grantee chain every other `/api/v1/agents/{slug}/...` runtime route uses. `/agent-runs/attention` is scoped to `owner_user_id` and requires a real session (an agent PAT is refused with `403 {"code": "session_required"}`): an agent shared TO you surfaces its runs on the agent's own page, but its owner is who gets asked about them.
+
+CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent run <slug> <run-id>`. MCP: `agent_runs`, `agent_run_get`, `agent_attention`. `acknowledge` is REST + UI only by design — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_RUN_ACK_REASON`.
+
+- /api/v1/agents/{slug}/runs
+- /api/v1/agents/{slug}/runs/{run_id}
+- /api/v1/agents/{slug}/runs/{run_id}/acknowledge
+- /api/v1/agent-runs/attention
+
 ### `/api/v2` — v2 catalog and query APIs
 
 - /api/v2/catalog

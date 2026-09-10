@@ -247,10 +247,18 @@ swept out from under its owner.
 ```
 GET  /api/v1/agents/{slug}/runs      ?status=&trigger_kind=&limit=&cursor=
 GET  /api/v1/agents/{slug}/runs/{id}
-GET  /api/v1/agents/attention                    -- across all my agents
+GET  /api/v1/agent-runs/attention                -- across all my agents
 POST /api/v1/agents/{slug}/runs/{id}/acknowledge
 POST /api/v1/agents/{slug}/runs/{id}/answer      -- see §4
 ```
+
+The attention path is deliberately NOT `/api/v1/agents/attention`, which
+this section originally proposed: `agents_admin` owns the `/api/v1/agents`
+prefix, declares `GET /{agent_id}`, and is registered first in
+`app/main.py`, so that path resolves as `agent_id="attention"` and 404s.
+Corrected during wave 1's implementation — and the path it has reads better
+anyway, since "what needs me" spans an owner's agents rather than belonging
+to any one of them.
 
 Owner-scoped with the established posture: `404`, not `403`, when a run
 exists but belongs to someone else (matching `GET /api/v1/jobs/{job_id}`),
@@ -670,6 +678,7 @@ nothing to render until the run record exists. After that it moves quickly.
 | Wave | Content | Visible? |
 |---|---|---|
 | **1** | `agent_runs` + repo + worker close path + read endpoints + backfill | no |
+|  | *Landed. One gap left open deliberately: a `delegation`-triggered run gets no row yet — `ChatManager.handle_delegation` spawns a child session directly rather than through the `agent_response` job queue, so it has no dispatch or close seam to hook. The `delegation` trigger kind is reserved and the read surfaces already accept it. Retention (`agents.runs.retention_days`) is also not yet wired; §3 specifies it and there is no sweep behind it.* | |
 | **2** | `/agents/<slug>` agent home with the runs table; rail pinned agents; per-agent chat embed | **yes — this is the requested UI** |
 | **3** | Persist the discarded question; `needs_input`; answer-and-reseed; notification push; TTL + one-question guard | yes |
 | **4** | `agent_triggers` + HMAC fire endpoint + triggers section + CLI | yes |

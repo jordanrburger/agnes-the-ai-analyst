@@ -265,6 +265,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Agent-as-API monthly usage (agent-api V1b, Task 8). CLI
     # `agnes agent usage` + MCP `agent_usage` both map to this GET.
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
+    # Agent run history (agent-operations-surface design, wave 1).
+    "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
+    "/api/v1/agents/{slug}/runs/{run_id}": ("agent run", "agent_run_get"),
+    "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -608,6 +612,20 @@ _AGENT_SCHEDULES_REASON = (
     "that could give itself new autonomous cadences is the same "
     "self-service-authority-widening class _AGENT_TOKENS_REASON and "
     "_AGENT_SCOPE_REASON already exempt."
+)
+_AGENT_RUN_ACK_REASON = (
+    "marking an agent run's question or failure as SEEN (agent-operations-"
+    "surface design, wave 1). The run READS are triple-surface — "
+    "`agnes agent runs`/`agent runs --attention`/`agent run`, and the "
+    "`agent_runs`/`agent_run_get`/`agent_attention` MCP tools — so this is "
+    "not a landed-later gap; only the acknowledge write is exempt, and "
+    "permanently. Acknowledging is a READER's gesture ('I have seen this'), "
+    "which makes it a UI affordance rather than an operation: its whole "
+    "value is that a human looked. Handing an agent a tool to clear its own "
+    "failure notice would let it silence the signal that it needs "
+    "attention — the same self-service-authority-widening class "
+    "_AGENT_SCHEDULES_REASON and _AGENT_TOKENS_REASON already exempt, and "
+    "here the thing widened is the owner's own visibility."
 )
 _AGENT_SCHEDULES_RUN_DUE_REASON = (
     "scheduled agent runs — the admin/scheduler-driven sweep (agent-schedules "
@@ -1090,6 +1108,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,

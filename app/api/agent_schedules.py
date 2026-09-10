@@ -40,7 +40,14 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
-from src.repositories import agent_schedules_repo, agents_repo, audit_repo, jobs_repo, users_repo
+from src.repositories import (
+    agent_runs_repo,
+    agent_schedules_repo,
+    agents_repo,
+    audit_repo,
+    jobs_repo,
+    users_repo,
+)
 from src.scheduler import is_table_due, is_valid_schedule
 
 logger = logging.getLogger(__name__)
@@ -265,6 +272,39 @@ async def delete_schedule(
 # ---------------------------------------------------------------------------
 
 
+def _open_run_for_schedule(row: Dict[str, Any], agent: Dict[str, Any], job_id: str, now: datetime) -> None:
+    """Record an ``agent_runs`` row for a schedule tick that just enqueued.
+
+    Opened at DISPATCH, not at completion, so a queued run is a visible run
+    rather than a gap that only becomes real once a worker finishes it
+    (``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``
+    §3(a)). The worker closes it at the single terminal seam in
+    ``app/worker/runtime.py``, addressed by this job id.
+
+    BEST-EFFORT, which is what the broad ``except`` is for: ``agent_runs``
+    is Postgres-only (A3 ratchet), so on a DuckDB-backed instance the
+    factory raises ``RequiresPostgresBackend``. Recording a run must never
+    be able to stop the run — the schedule has already claimed its tick and
+    enqueued its job above, and ``last_status``/``last_job_id`` still carry
+    the dispatch outcome exactly as they did before this table existed.
+    """
+    try:
+        agent_runs_repo().open_run(
+            id=f"run_{uuid.uuid4().hex[:16]}",
+            agent_id=agent["id"],
+            owner_user_id=agent["owner_user_id"],
+            trigger_kind="schedule",
+            prompt=row["prompt"],
+            trigger_ref=row["id"],
+            job_id=job_id,
+            started_at=now,
+        )
+    except Exception:
+        logger.warning(
+            "agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True
+        )
+
+
 def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
     """Evaluate one ``agent_schedules`` row and, if due, claim + dispatch it.
 
@@ -346,6 +386,7 @@ def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:
         return True
 
     repo.record_dispatch_result(row["id"], "enqueued", job_id=job["id"])
+    _open_run_for_schedule(row, agent, job["id"], now)
     return True
 
 
