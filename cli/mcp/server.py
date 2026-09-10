@@ -32,9 +32,8 @@ tool sandbox, which blocks outbound HTTP. Credentials are read from
 
 from __future__ import annotations
 
-from typing import Literal
-
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -206,8 +205,10 @@ def collections_search(query: str, k: int = 10, collection_id: str = "") -> dict
     failing the call. When the response carries ``truncated: true``, each hit
     whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
     ``…``) — never summarise a prefix as the whole passage. Read the document
-    in full with ``collection_file_read(collection_id=<corpus_id>,
-    file_id=<file_id>)`` (a chunk hit carries both), or narrow the query /
+    with ``collection_file_read(collection_id=<corpus_id>,
+    file_id=<file_id>)`` (a chunk hit carries both) — that returns the
+    document's FIRST page; follow its ``next_offset`` with ``offset=``
+    until it is null, as its own docstring says — or narrow the query /
     lower ``k``; ``truncated_note`` says exactly what was cut.
 
     A large collection set (#2151) can ALSO set ``truncated: true`` for a
@@ -261,8 +262,10 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     failing the call. When the response carries ``truncated: true``, each hit
     whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
     ``…``) — never summarise a prefix as the whole passage. Read the document
-    in full with ``collection_file_read(collection_id=<corpus_id>,
-    file_id=<file_id>)`` (a chunk hit carries both), or narrow the query /
+    with ``collection_file_read(collection_id=<corpus_id>,
+    file_id=<file_id>)`` (a chunk hit carries both) — that returns the
+    document's FIRST page; follow its ``next_offset`` with ``offset=``
+    until it is null, as its own docstring says — or narrow the query /
     lower ``k``; ``truncated_note`` says exactly what was cut.
     """
     try:
@@ -302,33 +305,45 @@ def knowledge_search(query: str, k: int = 10) -> dict:
 
 
 @tool(read_only=True)
-def collection_file_read(collection_id: str, file_id: str) -> dict:
+def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> dict:
     """Read one file's text straight, without guessing search terms.
 
     Use this when you know WHICH file you want — "what is in this
-    document?", "summarise this upload". ``collections_search`` is for when
-    you do not: it needs words that appear in the body, and it cannot
-    enumerate a collection (see its own note).
+    document?", "summarise this upload". `collections_search` is for
+    when you do not: it needs words that appear in the body, and it
+    cannot enumerate a collection (see its own note).
 
-    Returns ``kind`` plus, for readable files, ``text`` and ``truncated``.
-    The server caps the text (~20k characters), so ``truncated: true`` means
-    you are holding a PREFIX — do not summarise it as the whole document;
-    fall back to ``collections_search`` with a distinctive term to reach the
-    rest. Read ``text`` regardless of ``kind``: ``kind`` describes how a
-    BROWSER would show the file (``text`` / ``pdf`` / ``image``), and a PDF
-    comes back ``kind="pdf"`` while still carrying its ingested text. When
-    ``text`` is empty, ``reason`` says why (still ingesting, rejected, or
-    nothing extractable) — relay that rather than reporting an access error.
+    Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
+    ``offset``, ``next_offset`` and ``total_chars``. One call returns
+    at most ~20k characters — a page, so a single read can never flood
+    the context window. ``truncated: true`` means you are holding a
+    PREFIX: do not summarise it as the whole document. To continue,
+    call again with ``offset=next_offset`` and keep going until
+    ``next_offset`` is null; ``total_chars`` says up front how many
+    pages that is, so decide whether the whole file is worth reading
+    before you page (a 200k-character file is ten calls). ``truncated:
+    true`` with ``next_offset: null`` means a very large plain-text
+    file continues past what the server reads of it — the rest is
+    reachable only through ``collections_search`` with a distinctive
+    term. Read ``text`` regardless of ``kind``: ``kind`` describes how
+    a BROWSER would show the file (``text`` / ``pdf`` / ``image``), and
+    a PDF comes back ``kind="pdf"`` while still carrying its ingested
+    text. When ``text`` is empty, ``reason`` says why (still ingesting,
+    rejected, or nothing extractable) — relay that rather than
+    reporting an access error.
 
-    Do not loop this over a whole collection: reading many files to answer
-    one question is what retrieval is for.
+    Do not loop this over a whole collection: reading many files to
+    answer one question is what retrieval is for. Paging through the
+    ONE file you were asked about is what ``offset`` exists for.
 
     Args:
         collection_id: Collection id from ``collections_list`` (``col_...``).
         file_id: File id from ``collection_get`` (``cf_...``).
+        offset: Character offset to read from — ``0`` (the default) for
+            the start, the previous response's ``next_offset`` to continue.
     """
     try:
-        return api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview")
+        return api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", offset=offset)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_file_read", exc)) from exc
 
@@ -663,6 +678,93 @@ def pull(skip_materialize: bool = False) -> dict:
     }
 
 
+# ── issue reports ────────────────────────────────────────────────────────────
+#
+# Same four tools as the HTTP foundation surface (app/api/mcp/
+# foundation_tools.py) — a caller connected through the sandboxed stdio
+# `agnes mcp` server can still file and follow a report without leaving
+# chat. The admin-only trio (issue_queue_list/issue_reply/issue_resolve)
+# stays HTTP-only: the admin queue is not something the sandboxed chat
+# agent needs, and #1707 Block 6 already closed this tool set to what
+# genuinely needs a local process. `cli.v2_client.api_post_json`/
+# `api_get_json` now carry a `headers=` kwarg (merged over the default
+# Authorization header, never replacing it), so every call below sends
+# `X-Agnes-Client: mcp` — the same signal the HTTP transport sends — and a
+# report filed this way lands with `source_surface="mcp"` server-side.
+_ISSUE_HEADERS = {"X-Agnes-Client": "mcp"}
+
+
+def _issue_ref(issue_id: str) -> str:
+    """Normalize `#42` / `42` / `iss_…` into a safe URL path segment — the
+    `#` these tools document starts a URI fragment and would truncate the
+    path (#2402)."""
+    from urllib.parse import quote
+
+    return quote(str(issue_id).strip().lstrip("#"), safe="")
+
+
+@tool(read_only=False, idempotent=False)
+def report_issue(
+    title: str,
+    body: str | None = None,
+    kind: str = "bug",
+    page_url: str | None = None,
+    context: dict | None = None,
+) -> dict:
+    """Report a problem to this Agnes instance (bug | wrong_answer | request | question | other).
+
+    Same tool as the server's `report_issue`; the report goes to the same queue.
+    """
+    payload = {
+        k: v
+        for k, v in {"title": title, "body": body, "kind": kind, "page_url": page_url, "context": context}.items()
+        if v is not None
+    }
+    try:
+        return api_post_json("/api/issues", payload, headers=_ISSUE_HEADERS)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("report_issue", exc)) from exc
+
+
+@tool(read_only=True)
+def list_my_issues(status: str = "open", limit: int = 50) -> dict:
+    """List your own issue reports (status: open | resolved | all).
+
+    Same tool as the server's `list_my_issues`.
+    """
+    try:
+        return api_get_json("/api/issues/mine", status=status, limit=limit, headers=_ISSUE_HEADERS)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("list_my_issues", exc)) from exc
+
+
+@tool(read_only=True)
+def get_issue(issue_id: str) -> dict:
+    """One issue report and its comments (own report, or any report if admin).
+
+    Args:
+        issue_id: The issue id (``iss_…``), or its number (``42``/``#42``).
+
+    Same tool as the server's `get_issue`.
+    """
+    try:
+        return api_get_json(f"/api/issues/{_issue_ref(issue_id)}", headers=_ISSUE_HEADERS)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("get_issue", exc)) from exc
+
+
+@tool(read_only=False)
+def issue_comment(issue_id: str, body: str) -> dict:
+    """Add a comment to an issue report you filed (or, as admin, any report).
+
+    Same tool as the server's `issue_comment`.
+    """
+    try:
+        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", {"body": body}, headers=_ISSUE_HEADERS)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("issue_comment", exc)) from exc
+
+
 # ── hosted data apps ─────────────────────────────────────────────────────────
 #
 # The in-chat authoring agent connects through THIS stdio server (spawned as
@@ -706,10 +808,14 @@ def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
               lists both.
 
     Mirrors ``GET /api/data-apps[?kind=]`` and ``agnes app list [--linked]``.
+    Returns a friendly ``data_apps_disabled`` payload (not an error) if data
+    apps are disabled on this instance, like the render-directive tools below.
     """
     try:
         return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}))
     except V2ClientError as exc:
+        if _is_data_apps_disabled(exc):
+            return _data_apps_disabled_payload()
         raise ValueError(_mcp_error("data_apps_list", exc)) from exc
 
 

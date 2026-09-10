@@ -368,6 +368,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}": "chat.session.archive",
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
+    "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "PUT /api/chat/journey": "chat.journey_update",
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
@@ -755,6 +756,11 @@ POSTURE: dict[str, str] = {
     # not the emitter.
     "POST /admin/view-as": "view_as.start",
     "POST /admin/view-as/exit": "view_as.end",
+    # -- app.api.issues (issue reporting, step 1) -------------------------
+    "POST /api/issues": "issue.report",
+    "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
+    "POST /api/issues/{issue_id}/comments": "issue.comment",
+    "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
 }
 
 
@@ -984,6 +990,12 @@ READ_POSTURE: dict[str, str] = {
     # action rather than exempt:ui_support per the read-posture policy.
     "GET /api/admin/telemetry/chat-cost": "usage.chat_cost",
     "GET /api/admin/telemetry/export": "usage.export",
+    # Cross-workload cost/detail/feedback reads (LLM observability design
+    # 2026-09-08 §3.4/§3.5) — same cross-user disclosure class as chat-cost
+    # right above, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/llm-cost": "usage.llm_cost",
+    "GET /api/admin/telemetry/llm-calls": "usage.llm_calls",
+    "GET /api/admin/telemetry/feedback": "usage.feedback_list",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
@@ -1072,6 +1084,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/connectors/manifest": "exempt:ui_support",
     "GET /api/connectors/params": "exempt:ui_support",
     "GET /api/connectors/{slug}/prompt": "exempt:ui_support",
+    # -- app.api.conversations_export (design 2026-09-08 §3.12) --
+    # The evaluation-corpus pull. Real content (messages, tool calls), so a
+    # cataloged action rather than exempt -- same reasoning as
+    # `catalog.sample` / `collection.file_preview` above.
+    "GET /api/admin/conversations/corpus": "conversations.export",
     # -- app.api.cowork_bundle --
     "GET /api/user/setup-tokens": "exempt:self",
     # -- app.api.data --
@@ -1385,6 +1402,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
     "GET /admin/initial-workspace": "exempt:ui_support",
+    # Renders a static shell; list/detail/reply/resolve all run client-side
+    # against the ALREADY-declared /api/issues* and /api/admin/issues* routes
+    # above, which carry their own posture.
+    "GET /admin/issues": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
@@ -1477,6 +1498,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
+    # Renders a static shell; list/detail/comment all run client-side against
+    # the ALREADY-declared /api/issues* routes above, which carry their own
+    # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
+    "GET /me/issues": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
@@ -1500,6 +1525,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",
+    # -- app.api.issues (issue reporting, step 1) -------------------------
+    "GET /api/admin/issues": "issue.queue_read",
+    "GET /api/issues/mine": "exempt:ui_support",
+    "GET /api/issues/{issue_id}": "issue.read",
+    "GET /api/issues/{issue_id}/screenshot": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -1683,6 +1713,7 @@ JOB_POSTURE: dict[str, str] = {
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
     "knowledge-packaging": "job.run",
+    "conversation-export": "conversations.export",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
@@ -1704,6 +1735,12 @@ JOB_POSTURE: dict[str, str] = {
     # -- see register_all_kinds()'s docstring) but still a real, enumerable
     # kind name when it IS registered, so it still needs an entry here.
     "agent_response": "job.run",
+    # The conversation-corpus export push sink (design 2026-09-08 §3.12,
+    # Task 11) writes its OWN more-specific row -- `conversations.export`,
+    # `delivery="push"` -- via `log_safe` on every run (success, partial,
+    # or a caught mid-walk failure), same shape as the pull endpoint's own
+    # `conversations.export` row. Per the "Names a more specific action"
+    # bullet above, the generic `job.run` row still fires too.
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -1871,6 +1908,16 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agnes_data_app_refresh": "mcp.tool_call",
     "agnes_data_app_close": "mcp.tool_call",
     "agnes_data_app_credentials": "exempt:ui_support",
+    # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
+    # reporting-step1-design.md) -- same actions as the REST routes each
+    # tool self-calls (app/api/issues.py, catalog entries added by Task 2).
+    "report_issue": "issue.report",
+    "list_my_issues": "exempt:ui_support",
+    "get_issue": "issue.read",
+    "issue_comment": "issue.comment",
+    "issue_queue_list": "issue.queue_read",
+    "issue_reply": "issue.comment",
+    "issue_resolve": "issue.resolved",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

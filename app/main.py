@@ -591,12 +591,14 @@ from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_la
 from app.api.semantic_sources_refresh import router as semantic_sources_refresh_router
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
+from app.api.issues import router as issues_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
+from app.api.conversations_export import router as conversations_export_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_adoption import router as admin_adoption_router
@@ -972,6 +974,10 @@ async def lifespan(app):
     from src.observability.otel import configure_otel
 
     configure_otel(role=os.environ.get("AGNES_ROLE") or "app")
+
+    from src.observability.content_policy import announce_content_export_policy
+
+    announce_content_export_policy()
 
     # Surface an unsafe/no-op data-apps posture at startup: enabled, but
     # same-origin serving off and no isolated origin configured, so no hosted
@@ -3148,6 +3154,7 @@ def create_app() -> FastAPI:
     # Feedback (F4.5) — its own router because its RBAC shape differs: submit
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
+    app.include_router(issues_router)
     # Block 3 of #1707: the ONE scheduled refresh over registered
     # `semantic_sources` (git/upload/connection kinds). The Keboola and
     # Databricks refresh endpoints it replaced are gone; their sources are
@@ -3159,6 +3166,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sessions_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_usage_summary_router)
+    app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)
     app.include_router(admin_dashboard_router)
     app.include_router(admin_adoption_router)

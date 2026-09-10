@@ -1,6 +1,6 @@
 """Reconstruct ``agent_runs`` history from the ``jobs`` table.
 
-``agent_runs`` (migration ``0115_agent_runs``, wave 1 of
+``agent_runs`` (migration ``0120_agent_runs``, wave 1 of
 ``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``) is
 written going forward by the dispatch and worker paths. This script fills in
 what happened BEFORE it existed, so an instance's runs page does not open

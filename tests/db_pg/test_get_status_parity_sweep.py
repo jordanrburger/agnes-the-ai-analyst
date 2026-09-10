@@ -73,7 +73,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/v1/agent-runs/attention": (
         "the attention feed reads `agent_runs`, a PG-only table "
-        "(0115_agent_runs, agent-operations-surface wave 1)"
+        "(0120_agent_runs, agent-operations-surface wave 1)"
     ),
     "GET /api/facts/corrections": (
         "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
@@ -140,7 +140,75 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "memory_detection_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/memory_detection_runs_pg.py"
     ),
+    # Issue reporting (step 1) — both parameter-free and reach
+    # issue_reports_repo() before any other validation: DuckDB -> typed 501,
+    # Postgres -> 200 (empty envelope, nothing filed).
+    "GET /api/issues/mine": ("a reporter's own issues read `issue_reports`, a PG-only table (issue reporting step 1)"),
+    "GET /api/admin/issues": ("the issue queue reads `issue_reports`, a PG-only table (issue reporting step 1)"),
+    # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) —
+    # parameter-free (every query param has a default) and each resolves a
+    # PG-only repo as a FastAPI dependency before its own body runs.
+    "GET /api/admin/telemetry/llm-cost": (
+        "cost_summary() reads `llm_calls`, a PG-only table (LLM observability design 2026-09-08)"
+    ),
+    "GET /api/admin/telemetry/llm-calls": (
+        "list_calls() reads `llm_calls`, a PG-only table (LLM observability design 2026-09-08)"
+    ),
+    "GET /api/admin/telemetry/feedback": (
+        "list_feedback() reads `chat_message_feedback`, a PG-only table (LLM observability design 2026-09-08)"
+    ),
+    # Conversation corpus export (design 2026-09-08 §3.12) -- genuinely
+    # parameter-free (every query param has a default; a bare call is
+    # missing `since` too, but the PG-only repo dependency resolves BEFORE
+    # that check runs) -- DuckDB -> typed 501, Postgres -> 400
+    # `since_required` (nothing seeded, and `since` is required regardless).
+    "GET /api/admin/conversations/corpus": (
+        "llm_calls_repo() / chat_message_feedback_repo() are PG-only (A3 ratchet) "
+        "-- DuckDB has no implementation to resolve; see src/repositories/llm_calls_pg.py"
+    ),
 }
+
+# A different shape of the same A3 divergence: `/me/issues` and `/admin/issues`
+# (issue reporting, step 3 of the design, pulled forward) are PAGE routes, not
+# JSON API routes — they gate on the SAME flag as their JSON siblings above
+# (`_issue_reporting_available()` == `use_pg()`), but a page that redirects
+# home rather than 501s reads better than one whose every client-side fetch
+# fails after the shell has already rendered (same reasoning `/news` and
+# `/admin/news` already apply to their own off-by-default flags). So their
+# clean-failure shape on DuckDB is "redirects to /" (302), not the typed 501
+# `_PG_ONLY_ROUTE_EXEMPTIONS` / `assert_pg_only_exemptions_fail_clean` prove —
+# hence a second, purpose-built exemption dict with its own proof just below,
+# rather than stretching that mechanism to cover a status it was not built for.
+_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS: dict[str, str] = {
+    "GET /me/issues": (
+        "gated on _issue_reporting_available() (A3 ratchet, issue_reports is "
+        "Postgres-only) -- redirects home on DuckDB rather than rendering a "
+        "shell whose fetches would all 501"
+    ),
+    "GET /admin/issues": (
+        "gated on _issue_reporting_available() (A3 ratchet, issue_reports is "
+        "Postgres-only) -- redirects home on DuckDB rather than rendering a "
+        "shell whose fetches would all 501"
+    ),
+}
+
+
+def _assert_page_redirect_exemptions_fail_clean(duck: dict[str, int], exempt: dict[str, str]) -> None:
+    """Sibling of ``assert_pg_only_exemptions_fail_clean`` for the redirect
+    shape: every exempted page must actually redirect (302) on DuckDB, not
+    silently 200 (which would mean the gate regressed) or crash."""
+    bad = {}
+    for key, reason in exempt.items():
+        if not reason or not reason.strip():
+            bad[key] = "exemption has no reason recorded"
+            continue
+        got = duck.get(key)
+        if got != 302:
+            bad[key] = f"expected a clean 302 redirect on DuckDB, got {got}"
+    assert not bad, (
+        "PG-only page-redirect exemption(s) did not fail clean on DuckDB "
+        "(expected a 302 redirect home):\n" + "\n".join(f"  {k}: {v}" for k, v in sorted(bad.items()))
+    )
 
 
 def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
@@ -157,6 +225,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # so re-querying `duck_client` after that point would silently exercise
     # Postgres repos through DuckDB-configured routes.
     assert_pg_only_exemptions_fail_clean(duck_client, duck_token, _PG_ONLY_ROUTE_EXEMPTIONS)
+    _assert_page_redirect_exemptions_fail_clean(duck, _PG_ONLY_PAGE_REDIRECT_EXEMPTIONS)
 
     # The fail-clean check MUST run before the pg client is built:
     # build_seeded_client("pg", ...) sets AGNES_DB_URL, and use_pg() reads it
@@ -170,7 +239,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     pg_client, pg_token = build_seeded_client("pg", tmp_path / "pg", monkeypatch, pg_engine)
     pg = collect_statuses(pg_client, pg_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)
 
-    divergences = diff_statuses(duck, pg, exempt=_PG_ONLY_ROUTE_EXEMPTIONS)
+    divergences = diff_statuses(duck, pg, exempt={**_PG_ONLY_ROUTE_EXEMPTIONS, **_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS})
     assert not divergences, "GET status diverges between DuckDB and Postgres (backend-split):\n" + "\n".join(
         f"  {k}: duck={d} pg={g}" for k, (d, g) in sorted(divergences.items())
     )
