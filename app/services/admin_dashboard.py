@@ -308,16 +308,33 @@ def connection_is_readable(row: dict, secrets=None) -> bool:
 
 
 def readable_connection_ids() -> set[str]:
-    """Ids of every source connection that passes ``connection_is_readable``."""
+    """Ids of every source connection that can actually be read.
+
+    RAISES rather than degrading. The caller — the chat landing's suggestion
+    gate — distinguishes "these connections are broken" from "I could not
+    find out", and only the first may withhold a reader's suggestions. An
+    earlier version swallowed both failures into an empty set, which made
+    them indistinguishable: a vault that was briefly unreachable returned
+    "nothing is readable", the gate dropped every package, and an instance
+    where nothing was wrong told its admins that named sources "can't be read
+    right now". The exception is the signal that keeps the gate's fail-open
+    reachable.
+
+    One bulk vault query, not one per connection. Instances that provision a
+    source connection per project at login (see
+    ``app/auth/keboola_provisioning.py``) can carry a lot of rows, and this
+    runs on the landing page.
+    """
     from src.repositories import connection_secrets_repo, source_connections_repo
 
-    secrets = connection_secrets_repo()
-    try:
-        rows = source_connections_repo().list() or []
-    except Exception:  # noqa: BLE001
-        logger.exception("readable connection ids: connection listing failed")
+    rows = source_connections_repo().list() or []
+    if not rows:
         return set()
-    return {c["id"] for c in rows if connection_is_readable(c, secrets)}
+    # A `token_env` names an environment variable holding the token, so those
+    # rows need no vault lookup at all.
+    by_env = {r["id"] for r in rows if (r.get("token_env") or "").strip()}
+    rest = [r["id"] for r in rows if r["id"] not in by_env]
+    return by_env | connection_secrets_repo().has_many(rest)
 
 
 def _area_data() -> dict:

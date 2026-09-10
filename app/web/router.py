@@ -13155,10 +13155,15 @@ async def chat_page(
     # What each of the caller's agents reaches, and the starters that follow
     # from it — embedded rather than fetched so switching agents recomposes the
     # landing without a round-trip. See `_chat_agent_reach`.
-    ctx["chat_agent_reach"] = _chat_agent_reach(user)
+    # ONE readiness resolution per render. Both resolvers below need it, and
+    # each call is a full member scan plus a three-way join plus a vault
+    # query — paying that twice for an identical answer is the landing page's
+    # own N+1.
+    _ready = _chat_ready_packages()
+    ctx["chat_agent_reach"] = _chat_agent_reach(user, _ready)
     # The plain chat's own entry, under a reserved key — its reach is the
     # caller's reach, so it takes the same shape as a named agent's.
-    ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(conn, user)
+    ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(conn, user, _ready)
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
@@ -13269,7 +13274,7 @@ def _chat_ready_packages() -> set[str] | None:
     return ready
 
 
-def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
+def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict, ready: set[str] | None) -> dict:
     """Starters for the plain chat: questions this caller's own data supports.
 
     The four that stood here were CATEGORIES — "Summarize a document",
@@ -13319,7 +13324,6 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
     # still have nothing behind it, and its questions are the most confident
     # unanswerable ones on the page. `None` from the gate means it could not
     # tell, in which case nothing is withheld.
-    ready = _chat_ready_packages()
     if ready is not None:
         reachable = [p for p in reachable if p.get("id") in ready]
 
@@ -13373,7 +13377,7 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:
     return out
 
 
-def _chat_agent_reach(user: dict) -> dict:
+def _chat_agent_reach(user: dict, ready: set[str] | None) -> dict:
     """What each of the caller's agents REACHES, and the starters that follow.
 
     The chat landing recomposes around whichever agent is selected, and two of
@@ -13420,11 +13424,6 @@ def _chat_agent_reach(user: dict) -> dict:
         logger.exception("chat empty state: agent reach lookup failed")
         return out
 
-    # Same gate as the generic set. An agent scoped to a package whose source
-    # is unreadable must not offer that package's questions under its name —
-    # the agent's name makes the claim more specific, not less.
-    ready = _chat_ready_packages()
-
     # One cache per render: several agents commonly share a package, and each
     # miss is a repo read.
     _seen: dict = {}
@@ -13453,7 +13452,7 @@ def _chat_agent_reach(user: dict) -> dict:
         if not slug:
             continue
         items: list = []
-        starters: list = []
+        pools: list[list[str]] = []
         # `knowledge` is stored as JSON text by the builder; the list endpoint
         # decodes it, this one may see either shape.
         raw = row.get("knowledge") or []
@@ -13472,10 +13471,26 @@ def _chat_agent_reach(user: dict) -> dict:
             if name:
                 items.append({"kind": kind, "name": name, "blocked": blocked})
             if kind == "data_package" and not blocked:
-                for q in (obj.get("example_questions") or [])[:4]:
-                    q = (q or "").strip()
-                    if q and q not in starters:
-                        starters.append(q)
+                pools.append([(q or "").strip() for q in (obj.get("example_questions") or [])])
+        # ROUND-ROBIN across the agent's packages, like the generic set. This
+        # drained each package in turn, so an agent scoped to a well-authored
+        # package and a sparse one showed four questions from the first and
+        # none from the second — the row advertising one dataset instead of
+        # the agent's reach, which is the more useful thing for four slots to
+        # say about an agent whose whole point is what it is pointed at.
+        starters: list[str] = []
+        depth = 0
+        while len(starters) < 4 and any(len(pool) > depth for pool in pools):
+            for pool in pools:
+                if len(starters) >= 4:
+                    break
+                if len(pool) <= depth:
+                    continue
+                q = pool[depth]
+                if q and q not in starters:
+                    starters.append(q)
+            depth += 1
+
         out[slug] = {
             "items": items,
             "starters": starters[:4],
