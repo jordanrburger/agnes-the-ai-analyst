@@ -11,7 +11,6 @@ rewrites. Edge cases (CTE shadowing, double-wrap, mixed-source JOIN)
 are intentionally explicit so a future refactor doesn't quietly
 loosen the guard.
 """
-
 from __future__ import annotations
 
 import pytest
@@ -46,7 +45,6 @@ def seeded_registry(tmp_path, monkeypatch):
 
 def _register_bq_remote(conn, *, table_id, name, bucket, source_table):
     from src.repositories.table_registry import TableRegistryRepository
-
     TableRegistryRepository(conn).register(
         id=table_id,
         name=name,
@@ -59,7 +57,6 @@ def _register_bq_remote(conn, *, table_id, name, bucket, source_table):
 
 def _register_local(conn, *, table_id, name, source_type="keboola"):
     from src.repositories.table_registry import TableRegistryRepository
-
     TableRegistryRepository(conn).register(
         id=table_id,
         name=name,
@@ -78,7 +75,6 @@ def _set_bq_project(monkeypatch, project="test-prj", billing=None):
     cross-project deployments can be exercised; defaults to `project`
     for the single-project case."""
     from connectors.bigquery.access import BqAccess, BqProjects, get_bq_access
-
     bq = BqAccess(
         BqProjects(billing=billing or project, data=project),
         client_factory=lambda projects: object(),
@@ -101,8 +97,8 @@ def test_simple_select_where_against_one_bq_table_rewrites(seeded_registry, monk
     full SQL wrapped in ``bigquery_query('project', '<rewritten>')``.
     The bare-name reference gets translated to BQ-native backtick form."""
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue", bucket="fin", source_table="ue")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue",
+                        bucket="fin", source_table="ue")
     _set_bq_project(monkeypatch, "test-prj")
 
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
@@ -129,8 +125,8 @@ def test_direct_bq_path_rewrites(seeded_registry, monkeypatch):
     """User wrote the direct ``bq."ds"."tbl"`` form. The rewriter must
     still translate to BQ-native backtick form before wrapping."""
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue", bucket="fin", source_table="ue")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue",
+                        bucket="fin", source_table="ue")
     _set_bq_project(monkeypatch, "test-prj")
 
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
@@ -150,8 +146,8 @@ def test_cte_referencing_bq_table_rewrites_inside_cte(seeded_registry, monkeypat
     inner reference; the wrapping happens at the top level so BQ sees a
     valid BQ-flavor CTE."""
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.orders", name="orders", bucket="fin", source_table="orders")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.orders", name="orders",
+                        bucket="fin", source_table="orders")
     _set_bq_project(monkeypatch, "test-prj")
 
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
@@ -169,8 +165,8 @@ def test_subquery_referencing_bq_table_rewrites(seeded_registry, monkeypatch):
     """Subquery in FROM position — same handling as a CTE: rewrite the
     inner table reference, wrap the whole at the top."""
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue", bucket="fin", source_table="ue")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue",
+                        bucket="fin", source_table="ue")
     _set_bq_project(monkeypatch, "test-prj")
 
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
@@ -187,13 +183,16 @@ def test_multiple_bq_tables_one_project_combine(seeded_registry, monkeypatch):
     ``bigquery_query()`` wraps the whole SQL with both refs rewritten
     inline. No separate parallel calls."""
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.orders", name="orders", bucket="fin", source_table="orders")
-    _register_bq_remote(seeded_registry, table_id="bq.fin.users", name="users", bucket="fin", source_table="users")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.orders", name="orders",
+                        bucket="fin", source_table="orders")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.users", name="users",
+                        bucket="fin", source_table="users")
     _set_bq_project(monkeypatch, "test-prj")
 
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
-        "SELECT u.id, count(o.id) FROM users u JOIN orders o ON u.id = o.user_id GROUP BY u.id",
+        "SELECT u.id, count(o.id) "
+        "FROM users u JOIN orders o ON u.id = o.user_id "
+        "GROUP BY u.id",
         seeded_registry,
     )
     assert did_rewrite is True
@@ -216,23 +215,25 @@ def test_join_bq_to_local_skips_rewrite(seeded_registry, monkeypatch):
     path (slow but correct).
     """
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue", bucket="fin", source_table="ue")
-    _register_local(seeded_registry, table_id="kbc.in.local_orders", name="local_orders")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue",
+                        bucket="fin", source_table="ue")
+    _register_local(seeded_registry, table_id="kbc.in.local_orders",
+                    name="local_orders")
     _set_bq_project(monkeypatch, "test-prj")
 
-    user_sql = "SELECT u.id, lo.total FROM ue u JOIN local_orders lo ON u.id = lo.user_id"
+    user_sql = (
+        "SELECT u.id, lo.total "
+        "FROM ue u JOIN local_orders lo ON u.id = lo.user_id"
+    )
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
-        user_sql,
-        seeded_registry,
+        user_sql, seeded_registry,
     )
     assert did_rewrite is False
     assert rewritten == user_sql  # untouched
 
 
 def test_local_name_inside_backtick_path_does_not_trip_cross_source(
-    seeded_registry,
-    monkeypatch,
+    seeded_registry, monkeypatch,
 ):
     """Devin Review on PR #208 (issue #201 follow-up): a registered
     LOCAL-mode table name appearing as a segment of a user-supplied full
@@ -245,15 +246,19 @@ def test_local_name_inside_backtick_path_does_not_trip_cross_source(
     correctly sees only BQ refs, and the wrap proceeds.
     """
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue", bucket="fin", source_table="ue")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue",
+                        bucket="fin", source_table="ue")
     _register_local(seeded_registry, table_id="kbc.in.orders", name="orders")
     _set_bq_project(monkeypatch, "test-prj")
 
-    user_sql = "SELECT u.id FROM ue u JOIN `test-prj.dataset.orders` o ON u.x = o.x WHERE o.value > 0"
+    user_sql = (
+        "SELECT u.id "
+        "FROM ue u "
+        "JOIN `test-prj.dataset.orders` o ON u.x = o.x "
+        "WHERE o.value > 0"
+    )
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
-        user_sql,
-        seeded_registry,
+        user_sql, seeded_registry,
     )
     # Must wrap — both refs are BQ; the local `orders` registration is
     # irrelevant to a query that touches only BQ paths.
@@ -275,14 +280,15 @@ def test_full_backtick_path_only_wraps_in_bigquery_query(seeded_registry, monkey
     → SQL is wrapped in bigquery_query() and BQ executes it natively.
     """
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue", bucket="fin", source_table="ue")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue",
+                        bucket="fin", source_table="ue")
     _set_bq_project(monkeypatch, "test-prj")
 
-    user_sql = "SELECT COUNT(*) FROM `test-prj.fin.ue` WHERE event_date = DATE '2026-05-15'"
+    user_sql = (
+        "SELECT COUNT(*) FROM `test-prj.fin.ue` WHERE event_date = DATE '2026-05-15'"
+    )
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
-        user_sql,
-        seeded_registry,
+        user_sql, seeded_registry,
     )
 
     assert did_rewrite is True
@@ -294,8 +300,7 @@ def test_full_backtick_path_only_wraps_in_bigquery_query(seeded_registry, monkey
 
 
 def test_full_backtick_path_only_unregistered_table_still_wraps(
-    seeded_registry,
-    monkeypatch,
+    seeded_registry, monkeypatch,
 ):
     """Backtick-only SQL whose path happens NOT to be registered still gets
     wrapped — the guardrail upstream (_bq_guardrail_inputs pass 3) is the
@@ -304,13 +309,11 @@ def test_full_backtick_path_only_unregistered_table_still_wraps(
     rather than a local "syntax error at or near `"".
     """
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
     _set_bq_project(monkeypatch, "test-prj")
 
     user_sql = "SELECT * FROM `test-prj.some_ds.some_tbl` LIMIT 5"
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
-        user_sql,
-        seeded_registry,
+        user_sql, seeded_registry,
     )
 
     assert did_rewrite is True
@@ -322,14 +325,12 @@ def test_no_bq_tables_passes_through(seeded_registry, monkeypatch):
     """User SQL referencing only local-source tables → no rewrite,
     no log spam, original SQL returned."""
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
     _register_local(seeded_registry, table_id="kbc.in.orders", name="orders")
     _set_bq_project(monkeypatch, "test-prj")
 
     user_sql = "SELECT * FROM orders WHERE id = 1"
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
-        user_sql,
-        seeded_registry,
+        user_sql, seeded_registry,
     )
     assert did_rewrite is False
     assert rewritten == user_sql
@@ -343,14 +344,15 @@ def test_already_contains_bigquery_query_passes_through(seeded_registry, monkeyp
     in production today. Defensive guard for callers from other paths.
     """
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue", bucket="fin", source_table="ue")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue",
+                        bucket="fin", source_table="ue")
     _set_bq_project(monkeypatch, "test-prj")
 
-    user_sql = "SELECT * FROM bigquery_query('test-prj', 'SELECT * FROM `test-prj.fin.ue`')"
+    user_sql = (
+        "SELECT * FROM bigquery_query('test-prj', 'SELECT * FROM `test-prj.fin.ue`')"
+    )
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
-        user_sql,
-        seeded_registry,
+        user_sql, seeded_registry,
     )
     assert did_rewrite is False
     assert rewritten == user_sql
@@ -360,12 +362,11 @@ def test_unconfigured_bq_project_skips(seeded_registry, monkeypatch):
     """If get_bq_access() is the not-configured sentinel (data=''),
     don't rewrite — there's no project to fill into bigquery_query()."""
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
-    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue", bucket="fin", source_table="ue")
+    _register_bq_remote(seeded_registry, table_id="bq.fin.ue", name="ue",
+                        bucket="fin", source_table="ue")
 
     # Override to sentinel (empty data project).
     from connectors.bigquery.access import BqAccess, BqProjects, get_bq_access
-
     monkeypatch.setattr(
         "app.api.query.get_bq_access",
         lambda: BqAccess(BqProjects(billing="", data="")),
@@ -375,8 +376,7 @@ def test_unconfigured_bq_project_skips(seeded_registry, monkeypatch):
 
     user_sql = "SELECT * FROM ue"
     rewritten, did_rewrite = _rewrite_user_sql_for_bigquery_query(
-        user_sql,
-        seeded_registry,
+        user_sql, seeded_registry,
     )
     assert did_rewrite is False
     assert rewritten == user_sql
@@ -406,11 +406,19 @@ def test_existing_dry_run_helper_still_callable():
 
 
 # ---------------------------------------------------------------------------
-# String literals and comments must not be mistaken for a bare
-# table-name reference. ``rewrite_bare_names`` is exercised directly (the
-# unit under test) plus a couple of cases through the BQ dry-run helper to
-# pin the same behaviour at the call site this bug was actually reported on.
+# String literals and comments must not be mistaken for a bare table-name
+# reference. The SQL reaching ``rewrite_bare_names`` is ENGINE dialect —
+# BigQuery GoogleSQL on this path, not DuckDB — so masking follows BigQuery's
+# lexical rules: backslash escapes (also inside ``r'…'``), triple-quoted and
+# r/b-prefixed literals, ``"…"`` as a string, and ``--`` / ``#`` /
+# non-nesting ``/* */`` comments.
 # ---------------------------------------------------------------------------
+
+
+def _bq_rewrite(sql: str, name_to_target: dict) -> str:
+    from src.remote_engines import rewrite_bare_names
+
+    return rewrite_bare_names(sql, name_to_target, dialect="bigquery")
 
 
 class TestLiteralAndCommentMaskingInBareNameRewrite:
@@ -418,97 +426,134 @@ class TestLiteralAndCommentMaskingInBareNameRewrite:
         """Exact repro: a string literal whose VALUE equals a registered
         table name must stay a literal; only the real `FROM` reference is
         rewritten."""
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
+        out = _bq_rewrite(
             "SELECT 'unit_economics' AS tag FROM unit_economics",
             {"unit_economics": "`p.d.unit_economics`"},
         )
         assert out == "SELECT 'unit_economics' AS tag FROM `p.d.unit_economics`"
 
     def test_literal_in_where_equality_not_rewritten(self):
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
+        out = _bq_rewrite(
             "SELECT * FROM t WHERE x = 'orders'",
             {"orders": "`p.d.orders`", "t": "`p.d.t`"},
         )
         assert out == "SELECT * FROM `p.d.t` WHERE x = 'orders'"
 
     def test_literal_in_in_list_not_rewritten(self):
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
+        out = _bq_rewrite(
             "SELECT * FROM t WHERE x IN ('orders','other')",
             {"orders": "`p.d.orders`", "t": "`p.d.t`"},
         )
         assert out == "SELECT * FROM `p.d.t` WHERE x IN ('orders','other')"
 
     def test_literal_in_like_pattern_not_rewritten(self):
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
+        out = _bq_rewrite(
             "SELECT * FROM t WHERE x LIKE '%orders%'",
             {"orders": "`p.d.orders`", "t": "`p.d.t`"},
         )
         assert out == "SELECT * FROM `p.d.t` WHERE x LIKE '%orders%'"
 
-    def test_doubled_quote_escape_inside_literal_not_rewritten(self):
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
-            "SELECT 'it''s orders day' AS tag FROM orders",
-            {"orders": "`p.d.orders`"},
+    def test_backslash_escaped_quotes_do_not_desync_the_scan(self):
+        """BigQuery reads ``\\'`` inside ``'…'`` as an escaped quote. A
+        DuckDB-rules lexer closes each literal early, blanks the real
+        ``FROM orders`` between them, and leaves that reference bare."""
+        out = _bq_rewrite(
+            r"SELECT * FROM unit_economics WHERE a = 'it\'s' AND b IN (SELECT id FROM orders WHERE n = 'don\'t')",
+            {"orders": "`p.d.orders`", "unit_economics": "`p.d.ue`"},
         )
-        assert out == "SELECT 'it''s orders day' AS tag FROM `p.d.orders`"
-
-    def test_e_string_literal_not_rewritten(self):
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
-            r"SELECT E'orders\'s tag' AS tag FROM orders",
-            {"orders": "`p.d.orders`"},
+        assert out == (
+            r"SELECT * FROM `p.d.ue` WHERE a = 'it\'s' AND b IN (SELECT id FROM `p.d.orders` WHERE n = 'don\'t')"
         )
-        assert out == r"SELECT E'orders\'s tag' AS tag FROM `p.d.orders`"
 
-    def test_dollar_quoted_literal_containing_unescaped_quote_not_rewritten(self):
-        from src.remote_engines import rewrite_bare_names
+    def test_backslash_escape_inside_raw_literal_does_not_terminate_it(self):
+        """A BigQuery raw string turns off escape PROCESSING, but ``\\'``
+        still cannot end it: ``r'orders\\'s tag'`` is one literal."""
+        out = _bq_rewrite(r"SELECT r'orders\'s tag' AS tag FROM orders", {"orders": "`p.d.orders`"})
+        assert out == r"SELECT r'orders\'s tag' AS tag FROM `p.d.orders`"
 
-        out = rewrite_bare_names(
-            "SELECT $$orders' aren't rewritten$$ AS tag FROM orders",
-            {"orders": "`p.d.orders`"},
+    def test_triple_quoted_literal_with_name_and_quote_not_rewritten(self):
+        out = _bq_rewrite("SELECT '''orders aren't here''' AS tag FROM orders", {"orders": "`p.d.orders`"})
+        assert out == "SELECT '''orders aren't here''' AS tag FROM `p.d.orders`"
+
+    def test_triple_double_quoted_literal_not_rewritten(self):
+        out = _bq_rewrite('SELECT """the "orders" table""" AS tag FROM orders', {"orders": "`p.d.orders`"})
+        assert out == 'SELECT """the "orders" table""" AS tag FROM `p.d.orders`'
+
+    def test_double_quoted_string_not_rewritten(self):
+        """``"…"`` is a string literal in BigQuery, not an identifier."""
+        out = _bq_rewrite(
+            'SELECT * FROM unit_economics WHERE source = "unit_economics"',
+            {"unit_economics": "`p.d.unit_economics`"},
         )
-        assert out == "SELECT $$orders' aren't rewritten$$ AS tag FROM `p.d.orders`"
+        assert out == 'SELECT * FROM `p.d.unit_economics` WHERE source = "unit_economics"'
+
+    def test_prefixed_literals_not_rewritten_and_prefix_is_not_a_name(self):
+        """``b'…'`` / ``RB"…"`` are literals, and the prefix letter itself is
+        not a reference to a table that happens to be named ``b``."""
+        out = _bq_rewrite(
+            "SELECT b'orders' AS x, RB\"orders\" AS y FROM b JOIN orders ON TRUE",
+            {"orders": "`p.d.orders`", "b": "`p.d.b`"},
+        )
+        assert out == "SELECT b'orders' AS x, RB\"orders\" AS y FROM `p.d.b` JOIN `p.d.orders` ON TRUE"
 
     def test_name_inside_line_comment_not_rewritten(self):
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
+        out = _bq_rewrite(
             "SELECT * FROM t -- references orders somewhere\n",
             {"orders": "`p.d.orders`", "t": "`p.d.t`"},
         )
         assert out == "SELECT * FROM `p.d.t` -- references orders somewhere\n"
 
-    def test_name_inside_nested_block_comment_not_rewritten(self):
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
-            "SELECT * FROM t /* outer /* orders inner */ still comment */",
+    def test_name_inside_hash_comment_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT * FROM t # references orders somewhere\nWHERE 1 = 1",
             {"orders": "`p.d.orders`", "t": "`p.d.t`"},
         )
-        assert out == "SELECT * FROM `p.d.t` /* outer /* orders inner */ still comment */"
+        assert out == "SELECT * FROM `p.d.t` # references orders somewhere\nWHERE 1 = 1"
 
-    def test_comment_marker_inside_literal_does_not_desync_scan(self):
-        """A `--`/`/*` sequence that is DATA (inside a literal) must not be
-        read as opening a real comment and swallowing the rest of the
-        statement."""
-        from src.remote_engines import rewrite_bare_names
+    def test_name_inside_block_comment_not_rewritten(self):
+        out = _bq_rewrite(
+            "SELECT * FROM t /* references orders */",
+            {"orders": "`p.d.orders`", "t": "`p.d.t`"},
+        )
+        assert out == "SELECT * FROM `p.d.t` /* references orders */"
 
-        out = rewrite_bare_names(
-            "SELECT '-- not a comment /* also not */' AS tag FROM orders",
+    def test_block_comments_do_not_nest(self):
+        """BigQuery closes a block comment at the FIRST ``*/``. A nesting
+        scanner would read this statement as one unterminated comment."""
+        out = _bq_rewrite(
+            "SELECT * /* a /* b */ FROM orders WHERE tag = 'orders'",
             {"orders": "`p.d.orders`"},
         )
-        assert out == "SELECT '-- not a comment /* also not */' AS tag FROM `p.d.orders`"
+        assert out == "SELECT * /* a /* b */ FROM `p.d.orders` WHERE tag = 'orders'"
+
+    def test_comment_marker_inside_literal_does_not_desync_scan(self):
+        """A `--`/`/*`/`#` sequence that is DATA (inside a literal) must not
+        be read as opening a real comment and swallowing the rest of the
+        statement."""
+        out = _bq_rewrite(
+            "SELECT '-- not a comment /* also not */ # nor this' AS tag FROM orders",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT '-- not a comment /* also not */ # nor this' AS tag FROM `p.d.orders`"
+
+    def test_unterminated_span_falls_back_to_backtick_only_masking(self):
+        """Fail safe: masking an unclosed span "to end of string" would
+        silently rewrite LESS. The rewriter falls back to masking backticked
+        segments only, so every real reference is still rewritten and a
+        user-supplied path stays untouched (#201)."""
+        out = _bq_rewrite(
+            "SELECT 'oops FROM orders JOIN `p.d.orders` ON TRUE",
+            {"orders": "`p.d.orders`"},
+        )
+        assert out == "SELECT 'oops FROM `p.d.orders` JOIN `p.d.orders` ON TRUE"
+
+    def test_bq_rewriter_masks_with_the_bigquery_dialect(self):
+        """`_rewrite_bq_table_refs_to_native` must select the BigQuery rules:
+        ``"…"`` and ``#`` are only a string and a comment in that dialect."""
+        from app.api.query import _rewrite_bq_table_refs_to_native
+
+        out = _rewrite_bq_table_refs_to_native('SELECT "ue" AS tag FROM ue # ue', [("ue", "fin", "ue_tbl")], "prj")
+        assert out == 'SELECT "ue" AS tag FROM `prj.fin.ue_tbl` # ue'
 
     def test_ticket_repro_through_bq_dry_run_helper(self, seeded_registry, monkeypatch):
         from app.api.query import _rewrite_user_sql_for_bigquery_query
@@ -527,6 +572,57 @@ class TestLiteralAndCommentMaskingInBareNameRewrite:
         assert "`test-prj.fin.ue`" in rewritten
 
 
+class TestEngineDialectMasker:
+    @pytest.mark.parametrize("dialect", ["bigquery", "databricks"])
+    def test_masking_preserves_length_and_offsets(self, dialect):
+        from src.sql_masking import mask_engine_sql
+
+        sql = "SELECT 'a\\'b' AS x, \"y\" AS z FROM `p.d.t` /* c */ -- d\nJOIN orders ON TRUE"
+        masked = mask_engine_sql(sql, dialect=dialect)
+        assert len(masked) == len(sql)
+        assert masked.index("JOIN orders ON TRUE") == sql.index("JOIN orders ON TRUE")
+        assert masked.strip().split() == ["SELECT", "AS", "x,", "AS", "z", "FROM", "JOIN", "orders", "ON", "TRUE"]
+
+    @pytest.mark.parametrize("sql", ["SELECT 'a", 'SELECT "a', "SELECT `a", "SELECT /* a", "SELECT '''a''"])
+    def test_unterminated_span_raises(self, sql):
+        from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
+
+        with pytest.raises(UnterminatedSqlLiteralError):
+            mask_engine_sql(sql, dialect="bigquery")
+
+
+# ---------------------------------------------------------------------------
+# The keyword-named-table anchor must see literals and backticked paths.
+# Only COMMENTS may be blanked on the copy it reads: with ``FROM `p.d.t```
+# blanked, ``FROM `p.d.t` LEFT`` reads as ``FROM <spaces> left`` and anchors.
+# ---------------------------------------------------------------------------
+
+
+class TestKeywordAnchorSeesLiteralsAndBackticks:
+    @pytest.mark.parametrize(
+        "name,sql",
+        [
+            ("left", "SELECT * FROM `p.d.t` LEFT JOIN `p.d.u` USING(id)"),
+            ("limit", "SELECT * FROM `p.d.t` LIMIT 10"),
+            ("sample", "SELECT id, 'n/a' sample FROM t"),
+        ],
+    )
+    def test_keyword_after_backtick_path_or_literal_is_not_anchored(self, name, sql):
+        from app.api.query import _rewrite_bq_table_refs_to_native
+
+        assert _rewrite_bq_table_refs_to_native(sql, [(name, "sales", f"{name}_tbl")], "proj") == sql
+
+    def test_keyword_named_tables_still_anchor_across_comments(self):
+        from app.api.query import _rewrite_bq_table_refs_to_native
+
+        out = _rewrite_bq_table_refs_to_native(
+            "SELECT * FROM # note\norder JOIN /* c */ limit ON TRUE ORDER BY 1 LIMIT 5",
+            [("order", "s", "order_t"), ("limit", "s", "limit_t")],
+            "proj",
+        )
+        assert out == "SELECT * FROM # note\n`proj.s.order_t` JOIN /* c */ `proj.s.limit_t` ON TRUE ORDER BY 1 LIMIT 5"
+
+
 # ---------------------------------------------------------------------------
 # Regression pins that must keep passing after the masking change.
 # ---------------------------------------------------------------------------
@@ -535,19 +631,14 @@ class TestLiteralAndCommentMaskingInBareNameRewrite:
 class TestExistingHazardsStillGuardedAfterMaskingChange:
     def test_backtick_full_path_segment_not_rewritten(self):
         """Issue #201: a bare name equal to the final segment of a
-        user-supplied backtick-quoted path must not be rewritten — masking
-        backticks (now via the shared lexer) must still cover this."""
-        from src.remote_engines import rewrite_bare_names
-
+        user-supplied backtick-quoted path must not be rewritten."""
         sql = "SELECT * FROM `my-project.dataset.unit_economics`"
-        out = rewrite_bare_names(sql, {"unit_economics": "`p.d.unit_economics`"})
+        out = _bq_rewrite(sql, {"unit_economics": "`p.d.unit_economics`"})
         assert out == sql
 
     def test_keyword_named_table_with_order_by_still_works(self):
         """Issue #1322."""
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
+        out = _bq_rewrite(
             "SELECT x FROM order ORDER BY x",
             {"order": "`p.d.orders_raw`"},
         )
@@ -557,18 +648,14 @@ class TestExistingHazardsStillGuardedAfterMaskingChange:
         """Repro: project `my-ue-project`, registered names `orders` + `ue` —
         rewriting `orders` must not let the next match fire INSIDE the
         freshly-inserted backticked text."""
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names(
+        out = _bq_rewrite(
             "SELECT * FROM orders JOIN ue ON TRUE",
             {"orders": "`my-ue-project.fin.orders`", "ue": "`my-ue-project.fin.ue`"},
         )
         assert out == "SELECT * FROM `my-ue-project.fin.orders` JOIN `my-ue-project.fin.ue` ON TRUE"
 
     def test_bare_names_are_case_insensitive(self):
-        from src.remote_engines import rewrite_bare_names
-
-        out = rewrite_bare_names("SELECT * FROM ORDERS", {"orders": "`p.d.orders`"})
+        out = _bq_rewrite("SELECT * FROM ORDERS", {"orders": "`p.d.orders`"})
         assert out == "SELECT * FROM `p.d.orders`"
 
 
@@ -585,7 +672,6 @@ def _auth(token: str) -> dict:
 def _register_bq_remote_row(name: str, bucket: str, source_table: str) -> None:
     from src.db import get_system_db
     from src.repositories.table_registry import TableRegistryRepository
-
     sys_conn = get_system_db()
     try:
         TableRegistryRepository(sys_conn).register(
@@ -626,9 +712,7 @@ def stub_bq_for_endpoint(monkeypatch):
 
 
 def test_endpoint_executes_rewritten_sql_against_analytics(
-    seeded_app,
-    stub_bq_for_endpoint,
-    monkeypatch,
+    seeded_app, stub_bq_for_endpoint, monkeypatch,
 ):
     """The /api/query handler must call ``analytics.execute(rewritten_sql)``
     — NOT the user's original SQL — when a BQ-remote table is referenced.
@@ -644,16 +728,12 @@ def test_endpoint_executes_rewritten_sql_against_analytics(
 
     class _StubAnalytics:
         description = [("c0",)]
-
         def execute(self, sql, *args, **kwargs):
             captured["sql"] = sql
-
             class _R:
                 def fetchmany(self, _n):
                     return []
-
             return _R()
-
         def close(self):
             pass
 
@@ -673,15 +753,15 @@ def test_endpoint_executes_rewritten_sql_against_analytics(
     assert r.status_code == 200, r.json()
     sent = captured["sql"]
     assert sent is not None, "analytics.execute was never called"
-    assert "bigquery_query(" in sent, f"endpoint did not wrap user SQL in bigquery_query(); sent: {sent!r}"
+    assert "bigquery_query(" in sent, (
+        f"endpoint did not wrap user SQL in bigquery_query(); sent: {sent!r}"
+    )
     assert "test-data-prj" in sent
     assert "`test-data-prj.fin.ue`" in sent
 
 
 def test_endpoint_passes_original_sql_when_no_bq_table(
-    seeded_app,
-    stub_bq_for_endpoint,
-    monkeypatch,
+    seeded_app, stub_bq_for_endpoint, monkeypatch,
 ):
     """For queries that don't touch any BQ-remote registered name, the
     handler must pass the original SQL through unchanged — the
@@ -691,16 +771,12 @@ def test_endpoint_passes_original_sql_when_no_bq_table(
 
     class _StubAnalytics:
         description = [("c0",)]
-
         def execute(self, sql, *args, **kwargs):
             captured["sql"] = sql
-
             class _R:
                 def fetchmany(self, _n):
                     return []
-
             return _R()
-
         def close(self):
             pass
 
@@ -720,9 +796,7 @@ def test_endpoint_passes_original_sql_when_no_bq_table(
 
 
 def test_endpoint_wraps_rewritten_sql_with_outer_limit(
-    seeded_app,
-    stub_bq_for_endpoint,
-    monkeypatch,
+    seeded_app, stub_bq_for_endpoint, monkeypatch,
 ):
     """Memory-safety regression — when the rewriter fires, the handler
     MUST wrap the bigquery_query() call in an outer ``LIMIT N+1`` so a
@@ -736,16 +810,12 @@ def test_endpoint_wraps_rewritten_sql_with_outer_limit(
 
     class _StubAnalytics:
         description = [("c0",)]
-
         def execute(self, sql, *args, **kwargs):
             captured["sql"] = sql
-
             class _R:
                 def fetchmany(self, _n):
                     return []
-
             return _R()
-
         def close(self):
             pass
 
@@ -773,9 +843,7 @@ def test_endpoint_wraps_rewritten_sql_with_outer_limit(
 
 
 def test_endpoint_falls_back_to_original_sql_on_bq_parse_error(
-    seeded_app,
-    stub_bq_for_endpoint,
-    monkeypatch,
+    seeded_app, stub_bq_for_endpoint, monkeypatch,
 ):
     """When the rewritten ``bigquery_query()`` path fails with a parse-
     level error (e.g. user SQL contained DuckDB-only syntax that BQ
@@ -789,20 +857,19 @@ def test_endpoint_falls_back_to_original_sql_on_bq_parse_error(
 
     class _StubAnalytics:
         description = [("c0",)]
-
         def execute(self, sql, *args, **kwargs):
             calls["sqls"].append(sql)
             # First call (rewritten) raises a BQ-style parse error;
             # second call (original SQL fallback) returns rows.
             if "bigquery_query(" in sql:
-                raise RuntimeError("BinderException: Query execution failed: Syntax error: Unexpected token at [1:42]")
-
+                raise RuntimeError(
+                    "BinderException: Query execution failed: "
+                    "Syntax error: Unexpected token at [1:42]"
+                )
             class _R:
                 def fetchmany(self, _n):
                     return [(1,)]
-
             return _R()
-
         def close(self):
             pass
 
@@ -828,8 +895,7 @@ def test_endpoint_falls_back_to_original_sql_on_bq_parse_error(
 
 
 def test_rewriter_uses_billing_project_for_bigquery_query_first_arg(
-    seeded_registry,
-    monkeypatch,
+    seeded_registry, monkeypatch,
 ):
     """Devin-review BUG #1: `bigquery_query()` first arg is the
     **billing** project (where BQ jobs are billed + executed), backtick
@@ -841,13 +907,9 @@ def test_rewriter_uses_billing_project_for_bigquery_query_first_arg(
     extractor.
     """
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
     _register_bq_remote(
-        seeded_registry,
-        table_id="bq.fin.ue",
-        name="ue",
-        bucket="fin",
-        source_table="ue",
+        seeded_registry, table_id="bq.fin.ue", name="ue",
+        bucket="fin", source_table="ue",
     )
     _set_bq_project(monkeypatch, project="data-prj", billing="billing-prj")
 
@@ -865,8 +927,7 @@ def test_rewriter_uses_billing_project_for_bigquery_query_first_arg(
 
 
 def test_rewriter_skips_when_bq_row_bucket_contains_dot(
-    seeded_registry,
-    monkeypatch,
+    seeded_registry, monkeypatch,
 ):
     """Devil's-advocate R1 finding #5: a BQ row whose `bucket` contains
     `.` suggests the operator encoded a project prefix in the bucket
@@ -876,7 +937,6 @@ def test_rewriter_skips_when_bq_row_bucket_contains_dot(
     `_remote_attach` configuration).
     """
     from app.api.query import _rewrite_user_sql_for_bigquery_query
-
     _register_bq_remote(
         seeded_registry,
         table_id="bq.other-prj.dataset.ue",
@@ -897,9 +957,7 @@ def test_rewriter_skips_when_bq_row_bucket_contains_dot(
 
 
 def test_fallback_does_not_trigger_on_user_column_typo(
-    seeded_app,
-    stub_bq_for_endpoint,
-    monkeypatch,
+    seeded_app, stub_bq_for_endpoint, monkeypatch,
 ):
     """Devil's-advocate R1 finding #2: previously the fallback
     heuristic matched `Unrecognized name`, which BQ surfaces for both
@@ -917,11 +975,12 @@ def test_fallback_does_not_trigger_on_user_column_typo(
 
     class _StubAnalytics:
         description = [("c0",)]
-
         def execute(self, sql, *args, **kwargs):
             calls["sqls"].append(sql)
-            raise RuntimeError("BinderException: Query execution failed: Unrecognized name: bad_col at [1:8]")
-
+            raise RuntimeError(
+                "BinderException: Query execution failed: "
+                "Unrecognized name: bad_col at [1:8]"
+            )
         def close(self):
             pass
 
@@ -940,14 +999,14 @@ def test_fallback_does_not_trigger_on_user_column_typo(
     )
     # Error propagates; fallback NOT triggered (only one execute call).
     assert r.status_code in (400, 500, 502)
-    assert len(calls["sqls"]) == 1, "user column typo must NOT trigger fallback retry"
+    assert len(calls["sqls"]) == 1, (
+        "user column typo must NOT trigger fallback retry"
+    )
     assert "bigquery_query(" in calls["sqls"][0]
 
 
 def test_endpoint_does_not_fall_back_on_non_parse_errors(
-    seeded_app,
-    stub_bq_for_endpoint,
-    monkeypatch,
+    seeded_app, stub_bq_for_endpoint, monkeypatch,
 ):
     """Non-parse-error exceptions from the rewritten path (network,
     quota, forbidden, generic runtime) must propagate, NOT silently
@@ -960,11 +1019,9 @@ def test_endpoint_does_not_fall_back_on_non_parse_errors(
 
     class _StubAnalytics:
         description = [("c0",)]
-
         def execute(self, sql, *args, **kwargs):
             calls["sqls"].append(sql)
             raise RuntimeError("Network unreachable: BQ endpoint timed out")
-
         def close(self):
             pass
 
@@ -988,9 +1045,7 @@ def test_endpoint_does_not_fall_back_on_non_parse_errors(
 
 
 def test_endpoint_backtick_only_path_wraps_not_local_parse(
-    seeded_app,
-    stub_bq_for_endpoint,
-    monkeypatch,
+    seeded_app, stub_bq_for_endpoint, monkeypatch,
 ):
     """Issue #363 regression: SQL using only a full backtick BQ path must
     be wrapped in bigquery_query() before reaching analytics.execute() —
@@ -1003,16 +1058,12 @@ def test_endpoint_backtick_only_path_wraps_not_local_parse(
 
     class _StubAnalytics:
         description = [("cnt",)]
-
         def execute(self, sql, *args, **kwargs):
             captured["sql"] = sql
-
             class _R:
                 def fetchmany(self, _n):
                     return [(42,)]
-
             return _R()
-
         def close(self):
             pass
 
@@ -1032,7 +1083,9 @@ def test_endpoint_backtick_only_path_wraps_not_local_parse(
     assert r.status_code == 200, r.json()
     sent = captured["sql"]
     assert sent is not None
-    assert "bigquery_query(" in sent, f"backtick-path SQL must be wrapped in bigquery_query(); got: {sent!r}"
+    assert "bigquery_query(" in sent, (
+        f"backtick-path SQL must be wrapped in bigquery_query(); got: {sent!r}"
+    )
     # The backtick path survives verbatim inside the wrapper.
     assert "test-data-prj.fin.ue" in sent
 
@@ -1047,9 +1100,7 @@ def test_endpoint_backtick_only_path_wraps_not_local_parse(
 
 
 def test_endpoint_accepts_leading_comment_and_wraps_bq_remote(
-    seeded_app,
-    stub_bq_for_endpoint,
-    monkeypatch,
+    seeded_app, stub_bq_for_endpoint, monkeypatch,
 ):
     """`agnes query --remote` posts to /api/query. A stored metric whose SQL
     opens with a `-- header` comment used to 400 (`Query must start with SELECT

@@ -40,7 +40,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
-from src.sql_masking import scan_and_mask_sql
+from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
 
 logger = logging.getLogger(__name__)
 
@@ -136,13 +136,40 @@ SQL_RESERVED_NAMES = frozenset(
 # with single-character `\s` (not `\s+`) inside the outer `*` so the alternation
 # has no nested quantifier to backtrack over — the SQL here is analyst-supplied,
 # and the security playbook requires linear-time regexes.
+#
+# `rewrite_bare_names` asks the same question through `_in_table_ref_position`,
+# a constant-time backward walk: searching each candidate's whole prefix with
+# this regex made that loop O(len(sql) x matches).
 TABLE_REF_PREFIX_RE = re.compile(
     r"(?:\bfrom\b|\bjoin\b|,)(?:\s|/\*(?:[^*]|\*(?!/))*\*/|--[^\n]*\n)*\Z",
     re.IGNORECASE,
 )
 
 
-def rewrite_bare_names(sql: str, name_to_target: Dict[str, str]) -> str:
+def _in_table_ref_position(text: str, pos: int) -> bool:
+    """``TABLE_REF_PREFIX_RE.search(text[:pos])`` without searching the prefix.
+
+    ``text`` must already have its comments blanked to spaces — the regex
+    steps over comments, this walk only over whitespace. Each walk covers the
+    whitespace gap back to the previous token, and a candidate name is never
+    whitespace, so successive gaps never overlap: a full pass stays linear.
+    """
+    i = pos - 1
+    while i >= 0 and text[i].isspace():
+        i -= 1
+    if i < 0:
+        return False
+    if text[i] == ",":
+        return True
+    start = i - 3
+    return (
+        start >= 0
+        and text[start : i + 1].lower() in ("from", "join")
+        and (start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_"))
+    )
+
+
+def rewrite_bare_names(sql: str, name_to_target: Dict[str, str], *, dialect: str | None = None) -> str:
     """Substitute registered bare table names with engine-native paths.
 
     Shared by every engine's rewriter because the hazards are identical and
@@ -158,25 +185,29 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str]) -> str:
       inside a `` `…` `` segment, so a user-supplied fully-qualified path
       whose final segment equals a registered bare name (issue #201) is left
       alone.
-    - **Outside string literals and comments.** A registered bare name inside
-      a ``'...'``/``E'...'``/dollar-quoted literal or a ``--``/``/* */``
-      comment is data or noise, never a real table reference: a literal
-      like ``SELECT 'unit_economics' AS tag`` used to get rewritten to the
-      engine-native path, silently changing the value.
+    - **Outside string literals and comments** (when ``dialect`` is given). A
+      registered name that is a literal's VALUE (``SELECT 'unit_economics' AS
+      tag``) or sits in a comment is data or noise, never a table reference —
+      rewriting it silently changed the value.
     - **Keyword-named tables anchor to a table-reference position.** A table
       named ``order`` otherwise matches the keyword half of ``ORDER BY`` and
-      re.sub corrupts the statement (issue #1322). The check runs inside the
-      replacement callback so the pass stays single.
+      corrupts the statement (issue #1322). The anchor reads a copy with only
+      COMMENTS blanked: with literals and backticked paths blanked as well,
+      ``FROM `p.d.t` LEFT`` would read as ``FROM left``.
 
-    Matching is driven off a MASKED copy of ``sql`` — backticked segments,
-    string/dollar-quoted literals, and comments blanked to spaces, same
-    length, same offsets (``src.sql_masking.scan_and_mask_sql``) — while every
-    replacement is spliced into the ORIGINAL ``sql`` by match span. Because the
-    lexer preserves offsets, positions found on the masked copy are exact
-    positions in the original. ``strict=False``: this is a rewriter, not a
-    security guard (those already run their own strict guard upstream), so an
-    unterminated literal/comment degrades to "mask to end of string" —
-    rewriting less, the safe direction here — rather than raising.
+    ``dialect`` names the engine that parses the rewritten SQL (``"bigquery"``
+    / ``"databricks"``). Matching runs on a copy masked by THAT engine's lexer
+    (``src.sql_masking.mask_engine_sql``) — literals, comments and backticked
+    segments blanked at the same offsets — and every replacement is spliced
+    into the ORIGINAL ``sql`` by span. Not DuckDB's lexer: this SQL is
+    GoogleSQL / Spark SQL, where ``\\'`` escapes a quote and ``"…"`` is a string.
+
+    Fail safe: when the engine lexer hits an unterminated span, or ``dialect``
+    is ``None``, only backticked segments are masked — the pre-lexer
+    behaviour. Masking "to end of string" would silently rewrite LESS and leave
+    a real reference bare for the engine to resolve against its default
+    dataset. In that mode the anchor reads the raw SQL and does not step over
+    comments.
 
     ``name_to_target`` maps lower-cased registered name → replacement text
     (already quoted in the engine's own flavor).
@@ -184,7 +215,15 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str]) -> str:
     if not name_to_target:
         return sql
 
-    masked = mask_backticks(scan_and_mask_sql(sql, mask_comments=True, strict=False, mask_literals=True))
+    masked, anchor_text = mask_backticks(sql), sql
+    if dialect is not None:
+        try:
+            masked, anchor_text = (
+                mask_engine_sql(sql, dialect=dialect),
+                mask_engine_sql(sql, dialect=dialect, mask_literals=False, mask_identifiers=False),
+            )
+        except UnterminatedSqlLiteralError:
+            pass  # fail safe: keep the backtick-only copies above
 
     sorted_names = sorted(name_to_target.keys(), key=len, reverse=True)
     pattern = r"\b(" + "|".join(re.escape(n) for n in sorted_names) + r")\b(?!\s+by\b)"
@@ -193,7 +232,7 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str]) -> str:
     cursor = 0
     for m in re.finditer(pattern, masked, flags=re.IGNORECASE):
         matched = m.group(1)
-        if matched.lower() in SQL_RESERVED_NAMES and not TABLE_REF_PREFIX_RE.search(masked[: m.start(1)]):
+        if matched.lower() in SQL_RESERVED_NAMES and not _in_table_ref_position(anchor_text, m.start(1)):
             continue
         pieces.append(sql[cursor : m.start(1)])
         pieces.append(name_to_target[matched.lower()])
@@ -352,6 +391,9 @@ def referenced_remote_rows(sql: str, sql_lower: str) -> Dict[str, List[dict]]:
     if not by_source:
         return {}
 
+    # TODO: detection still matches a registered name inside a literal or
+    # comment, on purpose. Over-matching fails loud (a 400); a dialect lexer
+    # here would turn any lexer desync into UNDER-detection on a gating decision.
     masked = mask_backticks(sql_lower)
     out: Dict[str, List[dict]] = {}
     for spec in registered_engines():

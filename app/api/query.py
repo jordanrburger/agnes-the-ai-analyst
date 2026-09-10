@@ -972,12 +972,11 @@ _SQL_IDENT_PATH = re.compile(
 )
 
 
-# The lexer (`_scan_and_mask_sql` / `_UnterminatedSqlLiteralError` /
-# `_DOLLAR_QUOTE_OPEN_RE`) moved to `src/sql_masking.py` so
-# `src/remote_engines.rewrite_bare_names` can reuse it without importing from
-# `app/` (a circular import, since `app/api/query.py` already imports from
-# `src/remote_engines`). Imported near the top of this file; these names are
-# aliased there to keep every existing call site in this module unchanged.
+# The DuckDB lexer (`_scan_and_mask_sql` / `_UnterminatedSqlLiteralError`)
+# moved to `src/sql_masking.py`, beside the engine-dialect lexer that
+# `src/remote_engines.rewrite_bare_names` uses (`src/` cannot import from
+# `app/` without a cycle). Both names are imported back under these private
+# aliases near the top of this file, so every call site here is unchanged.
 
 
 def _mask_sql_noise(sql: str) -> str:
@@ -1575,7 +1574,10 @@ def _assert_select_only(sql_lower: str) -> None:
         if _reserved in masked_body:
             raise HTTPException(
                 status_code=400,
-                detail=(f"{_reserved}() is reserved for access-policy bodies and cannot be called from a query"),
+                detail=(
+                    f"{_reserved}() is reserved for access-policy bodies and cannot be "
+                    "called from a query"
+                ),
             )
     # SQL-as-a-string table functions (query/query_table/…): their target never
     # appears as a matchable token, so the RBAC name denylist cannot see it.
@@ -3535,14 +3537,14 @@ def _rewrite_bq_table_refs_to_native(
        Distinct pattern from Pass 1, no overlap, separate re.sub.
 
     The rewrite is regex-only (no SQL parser), but string literals and
-    comments are handled LEXICALLY, not left to chance: `rewrite_bare_names`
-    (`src/remote_engines.py`) matches against a masked copy of the SQL —
-    string/dollar-quoted literals, comments, and backticked segments blanked
-    to spaces at the same offsets (`src.sql_masking.scan_and_mask_sql`) — and
-    splices replacements into the ORIGINAL text by span. A registered name
-    that is only a string's VALUE (`SELECT 'unit_economics' AS tag`) or sits
-    inside a `--`/`/* */` comment is therefore never mistaken for a table
-    reference.
+    comments are handled LEXICALLY: `rewrite_bare_names`
+    (`src/remote_engines.py`) matches Pass 1 against a copy of the SQL masked
+    by BigQuery's own lexical rules (`src.sql_masking.mask_engine_sql` —
+    backslash escapes, triple-quoted and `r`/`b`-prefixed literals, `"…"` as a
+    string, `--` / `#` / `/* */` comments) and splices replacements into the
+    ORIGINAL text by span. A registered name that is only a string's VALUE
+    (`SELECT 'unit_economics' AS tag`) or sits in a comment is therefore never
+    mistaken for a table reference.
 
     CTE shadowing: a `WITH unit_economics AS (...)` followed by `FROM
     unit_economics` would also rewrite the `FROM` reference. BQ then treats
@@ -3566,6 +3568,10 @@ def _rewrite_bq_table_refs_to_native(
     paths — first-class input on this path — so the regex must survive as
     the fallback either way. Left as a design task rather than smuggled into
     the keyword fix below.
+
+    TODO: Pass 2 (`bq."ds"."tbl"`) — and the Databricks `dbx.` path pass in
+    `connectors/databricks/remote.py::rewrite_to_native` — still run on
+    UNMASKED SQL, so a path-shaped string literal is rewritten too.
     """
     out = sql
 
@@ -3605,7 +3611,7 @@ def _rewrite_bq_table_refs_to_native(
         # when Databricks needed the identical rewrite against a different
         # target syntax; every hazard it guards against (and the issue that
         # found each one) is documented at the definition.
-        out = rewrite_bare_names(out, name_to_target)
+        out = rewrite_bare_names(out, name_to_target, dialect="bigquery")
 
     # Pass 2: bq."ds"."tbl" / bq.ds.tbl → `<project>.<ds>.<tbl>`.
     def _bq_path_repl(m: re.Match) -> str:

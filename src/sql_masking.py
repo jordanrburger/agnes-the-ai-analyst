@@ -1,24 +1,34 @@
-"""Shared SQL lexical masking — the linear-time, offset-preserving scanner
-that recognizes every span DuckDB itself treats as opaque (string literals,
-quoted identifiers, dollar-quoted strings, comments) without needing a real
-SQL parser.
+"""Shared SQL lexical masking — linear-time, offset-preserving scanners that
+blank opaque spans (string literals, quoted identifiers, comments) without
+needing a real SQL parser.
 
-Moved out of ``app/api/query.py`` (its original home) so ``src/remote_engines
-.rewrite_bare_names`` can drive its own literal/comment-aware masking without
-importing from ``app/`` — that would be a circular import, since
-``app/api/query.py`` already imports from ``src/remote_engines``. This module
-has no dependency on either side, so both can import it.
+Two lexers live here, because two SQL dialects reach them:
 
-``app/api/query.py`` keeps its original private aliases
-(``_scan_and_mask_sql``, ``_UnterminatedSqlLiteralError``,
-``_DOLLAR_QUOTE_OPEN_RE``) pointing at the public names here, so every
-existing call site and test keeps working unchanged.
+* ``scan_and_mask_sql`` follows DuckDB's lexical rules. It backs the strict
+  ``/api/query`` SQL guards and moved here verbatim from ``app/api/query.py``,
+  which imports it back under its original private names
+  (``_scan_and_mask_sql``, ``_UnterminatedSqlLiteralError``), so every
+  existing call site and test there keeps working unchanged.
+* ``mask_engine_sql`` follows a remote ENGINE's rules (BigQuery GoogleSQL,
+  Databricks Spark SQL). It backs ``src/remote_engines.rewrite_bare_names``,
+  whose input is SQL the engine — not DuckDB — parses: there ``\\'`` escapes a
+  quote and ``"…"`` is a string, so DuckDB's rules desync on it.
+
+This module imports nothing from ``app/`` or ``src/remote_engines``, so both
+can import it (``app/api/query.py`` already imports ``src/remote_engines``).
 """
 
 from __future__ import annotations
 
 import re
 
+# DuckDB dollar-quoted string literal opener: `$$` or `$tag$`, where a tag
+# must start with a letter/underscore (matching DuckDB's own rule — verified
+# empirically: `$1$…$1$` is a parser error, `$tag1$…$tag1$` is not). Anchored
+# via `.match(sql, i)` (never `.search`), so this is one bounded attempt per
+# `$` encountered, not a scan — no catastrophic backtracking (security
+# playbook rule #5: the body has no nested/overlapping quantifiers, so a
+# failed match backtracks the trailing `\w*` at most once, linearly).
 DOLLAR_QUOTE_OPEN_RE = re.compile(r"\$([A-Za-z_]\w*)?\$")
 
 
@@ -195,3 +205,148 @@ def scan_and_mask_sql(sql: str, *, mask_comments: bool, strict: bool, mask_liter
             i += 1
     return "".join(out)
 
+
+# ---------------------------------------------------------------------------
+# Engine-dialect masking (BigQuery GoogleSQL / Databricks Spark SQL)
+# ---------------------------------------------------------------------------
+
+ENGINE_DIALECTS = frozenset({"bigquery", "databricks"})
+
+# String-literal prefixes each engine accepts, lower-cased. BigQuery: raw
+# (`r`), bytes (`b`), raw bytes (`rb`/`br`). Spark SQL: raw (`r`), hex (`x`).
+_STRING_PREFIXES = {
+    "bigquery": frozenset({"r", "b", "rb", "br"}),
+    "databricks": frozenset({"r", "x"}),
+}
+
+
+def _is_word_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _string_prefix(sql: str, quote_at: int, prefixes: frozenset[str]) -> str:
+    """The literal prefix (lower-cased) directly before ``sql[quote_at]``, or
+    ``""``. A prefix is a whole word: the ``r`` of ``color'x'`` is not one."""
+    for length in (2, 1):
+        start = quote_at - length
+        if start < 0:
+            continue
+        candidate = sql[start:quote_at].lower()
+        if candidate in prefixes and (start == 0 or not _is_word_char(sql[start - 1])):
+            return candidate
+    return ""
+
+
+def mask_engine_sql(
+    sql: str,
+    *,
+    dialect: str,
+    mask_literals: bool = True,
+    mask_identifiers: bool = True,
+    mask_comments: bool = True,
+) -> str:
+    """Blank string literals, backticked identifiers and comments as a remote
+    ENGINE lexes them, in one linear pass that preserves length and offsets
+    (one character blanked per character).
+
+    ``scan_and_mask_sql`` is the wrong lexer for SQL an engine will parse:
+    DuckDB ends ``'it\\'s'`` at the backslash-escaped quote and reads ``"…"``
+    as an identifier, so on GoogleSQL / Spark SQL it closes literals early and
+    blanks the real SQL between them. Rules per ``dialect``:
+
+    * ``'…'`` and ``"…"`` are string literals in both. A backslash escapes the
+      next character, so ``\\'`` never closes one. Doubled quotes
+      (``'it''s'``) need no special case: closing and reopening at the pair
+      blanks exactly the same characters.
+    * ``bigquery``: ``'''…'''`` / ``\"\"\"…\"\"\"`` triple-quoted literals, and
+      ``r``/``b``/``rb``/``br`` prefixes (any case). A raw literal turns off
+      escape PROCESSING, not escaping of the delimiter — ``r'\\'`` is still
+      unterminated.
+    * ``databricks``: ``r`` (raw) and ``x`` (hex) prefixes. A Spark raw
+      literal takes no escapes at all; it ends at the first matching quote.
+    * A prefix is blanked with its literal, so it never reads as a bare name.
+    * `` `…` `` identifiers: BigQuery honours backslash escapes inside them;
+      Spark SQL does not (it doubles the backtick, which scans identically).
+    * ``--`` line comments in both. ``#`` line comments in ``bigquery`` only:
+      Spark SQL's grammar has no ``#`` comment, so treating one as a comment
+      there could only blank text the warehouse actually executes.
+    * ``/* */`` block comments: BigQuery closes at the first ``*/`` (no
+      nesting); Spark SQL nests them.
+
+    Every opened span must close. An unterminated literal, identifier or
+    block comment raises :class:`UnterminatedSqlLiteralError` instead of
+    masking to end of string: a lexer that has lost sync would blank real
+    SQL, and the caller has a better fallback than that guess.
+    """
+    if dialect not in ENGINE_DIALECTS:
+        raise ValueError(f"unknown engine SQL dialect: {dialect!r}")
+    bigquery = dialect == "bigquery"
+    prefixes = _STRING_PREFIXES[dialect]
+    out = list(sql)
+    i, n = 0, len(sql)
+
+    def _blank(start: int, end: int) -> None:
+        for k in range(start, end):
+            out[k] = " "
+
+    while i < n:
+        ch = sql[i]
+        if ch == "`":
+            j = i + 1
+            while j < n and sql[j] != "`":
+                j += 2 if bigquery and sql[j] == "\\" else 1
+            if j >= n:
+                raise UnterminatedSqlLiteralError("unterminated quoted identifier")
+            if mask_identifiers:
+                _blank(i, j + 1)
+            i = j + 1
+        elif ch in ("'", '"'):
+            prefix = _string_prefix(sql, i, prefixes)
+            delim = ch * 3 if bigquery and sql.startswith(ch * 3, i) else ch
+            escapes = bigquery or "r" not in prefix
+            j = i + len(delim)
+            while True:
+                if j >= n:
+                    raise UnterminatedSqlLiteralError("unterminated string literal")
+                if escapes and sql[j] == "\\":
+                    j += 2
+                elif sql[j] == ch and sql.startswith(delim, j):
+                    break
+                else:
+                    j += 1
+            end = j + len(delim)
+            if mask_literals:
+                _blank(i - len(prefix), end)
+            i = end
+        elif (ch == "-" and sql.startswith("--", i)) or (bigquery and ch == "#"):
+            j = sql.find("\n", i)
+            j = n if j == -1 else j
+            if mask_comments:
+                _blank(i, j)
+            i = j
+        elif ch == "/" and sql.startswith("/*", i):
+            if bigquery:
+                close = sql.find("*/", i + 2)
+                if close == -1:
+                    raise UnterminatedSqlLiteralError("unterminated block comment")
+                end = close + 2
+            else:
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if sql.startswith("/*", j):
+                        depth += 1
+                        j += 2
+                    elif sql.startswith("*/", j):
+                        depth -= 1
+                        j += 2
+                    else:
+                        j += 1
+                if depth:
+                    raise UnterminatedSqlLiteralError("unterminated block comment")
+                end = j
+            if mask_comments:
+                _blank(i, end)
+            i = end
+        else:
+            i += 1
+    return "".join(out)
