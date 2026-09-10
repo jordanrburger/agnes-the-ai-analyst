@@ -282,7 +282,7 @@
          reaches nothing yet, and "who is answering" is not the question — the
          branch below states the job and offers the move. Two identity blocks on
          one screen is the duplication this redesign exists to remove. #}
-      <div class="cld-hero{% if admin_notice %} is-setup{% endif %}" id="chat-hero">
+      <div class="cld-hero{% if admin_notice %} is-setup{% elif home_no_reach %} is-bare{% endif %}" id="chat-hero">
         {# The orb, with a halo built from the two tokens whose arc matches its
            own gradient — violet through sky, which is what the raster orb runs
            (sampled: indigo #001860 → #4860c0 → teal #189090). The halo is the

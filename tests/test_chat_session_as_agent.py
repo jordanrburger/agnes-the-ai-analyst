@@ -602,13 +602,14 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         # and only one of them may fall back to the instance-wide set: under a
         # scoped agent's name that fallback produced the admin's "Who can see
         # what?" governance card, which has nothing to do with the agent.
-        assert "updateDashboardSuggestions(null, starters, { scoped:" in js
+        assert "updateDashboardSuggestions(null, starters, { named:" in js
         from pathlib import Path
 
         dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
         assert "export function updateDashboardSuggestions(sessions, agentStarters, opts)" in dash
-        assert "const scopedWithNothing = _lastScoped" in dash, (
-            "a scoped agent with nothing offerable falls back to the instance set"
+        assert "const namedWithNothing = _lastNamed" in dash, (
+            "a named agent with nothing offerable can still fall back to the "
+            "instance-wide task set, which is where the governance card came from"
         )
         css = self._css()
         assert ".cloud-chat-main.has-agent-intro > #chat-suggested" not in css, (
@@ -804,6 +805,12 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         # A caret at the end for an ordinary prefill; a SELECTION only when the
         # caller names the span of a placeholder.
         assert "opts && opts.select" in block, "the placeholder span is ignored"
+        # And with no span, the caret goes to the END. Dropping this let a
+        # regression through where the /chat?q=… deep link would select the
+        # whole seeded question and the reader's first keystroke wiped it.
+        assert "el.value.length" in block, (
+            "an ordinary prefill no longer parks the caret at the end"
+        )
 
         from pathlib import Path
 
@@ -813,38 +820,34 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         code = "\n".join(ln for ln in run.splitlines() if not ln.lstrip().startswith("//"))
         # Send is the default path: the plain-question branch reaches
         # `_submitPrompt` before it would ever reach `_fillComposer`.
+        # The plain-question path reaches submit, and reaches it FIRST: the
+        # prefill call that precedes it is inside the placeholder branch,
+        # which returns. An ordering assertion alone cannot fail here (the
+        # early return guarantees it), so pin the branch instead.
         assert "_submitPrompt(text)" in code, "a starter click no longer sends"
-        assert code.rindex("_submitPrompt") > code.rindex("_fillComposer(slot.text"), (
-            "the send path is not the fall-through — prefill is still the default"
+        head = code[: code.index("_submitPrompt(text)")]
+        assert "resolvePlaceholders" in head and "return;" in head, (
+            "the prefill exception is no longer a guarded branch in front of send"
         )
 
-    def test_only_an_authored_blank_defeats_send(self):
-        """The exception is detected in the CONTENT, not guessed from it.
+    # The placeholder rule itself is covered by
+    # tests/test_chat_starter_placeholders.py, which RUNS the parser under
+    # node. A scan of this file used to stand here and asserted only that the
+    # function existed and contained no stray braces — which is exactly why
+    # the pattern's catastrophic backtracking (76s of frozen UI on an
+    # unterminated `{{`) and its silent leak of a second `{{placeholder}}`
+    # onto the face of a card both got past it.
 
-        Anything that inferred "this looks like it needs editing" would put
-        the two-step back on questions nobody marked, which is the behaviour
-        this replaced. The rule is one regex over the authored text, and every
-        plain question is untouched by it.
-        """
-        from pathlib import Path
+    def test_an_opener_reads_as_something_a_person_would_type(self):
+        """A card's opener becomes the reader's OWN message.
 
-        dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
-        assert "export function resolvePlaceholder(raw)" in dash
-        block = dash[dash.index("export function resolvePlaceholder(raw)") :]
-        block = block[: block.index("\n}\n")]
-        # Braces, and nothing else. No word lists, no length heuristics.
-        assert "{{" not in block.replace("\\{\\{", ""), "the rule guesses beyond the braces"
-        assert "return null" in block, "a plain question must fall through to send"
-
-    def test_the_prefilled_text_reads_as_something_a_person_would_type(self):
-        """Prefill changes what an opener may BE.
-
-        While the card auto-sent, nobody saw the text, so openers were written
-        at the model: 40-word instructions ending in hedges like "Check the
-        real state rather than guessing, and tell me plainly if you cannot read
-        some of it". In the composer that is unreadable — and telling the
-        reader in their own words that the assistant invents things unless
-        nagged is an expensive thing to put in their input box.
+        This mattered under prefill, because the text landed in their input
+        box. It matters more now that a click sends: the opener is rendered
+        in the user's bubble, in their voice. A 60-word instruction telling
+        the assistant how to behave ("Be concrete about the order", "Do not
+        guess at a person's name") is not something anyone types, and reading
+        it back as your own words is worse than reading it in a field you
+        could still edit.
         """
         from pathlib import Path
 
@@ -854,7 +857,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         openers = re.findall(r'opener:\s*"([^"]+)"', dash)
         assert openers, "no openers found — the shape of this test is stale"
         for o in openers:
-            assert len(o.split()) <= 30, f"an opener is still model-facing prose: {o[:60]}…"
+            assert len(o.split()) <= 25, f"an opener is still model-facing prose: {o[:60]}…"
             assert "Ask me" not in o, (
                 f"an opener still opens an interview instead of asking: {o[:60]}…"
             )

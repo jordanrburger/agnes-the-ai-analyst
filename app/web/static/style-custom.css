@@ -6601,7 +6601,7 @@ details.section-card > summary {
    dot rather than by a warning colour: this is the reach line, not an alert,
    and it sits under an agent's name where red would read as the AGENT being
    broken. */
-.cld-reach-item.is-blocked { color: var(--ds-text-disabled); }
+.cld-reach-item.is-blocked { color: var(--ds-text-muted); font-weight: 500; }
 .cld-reach-item.is-blocked::before {
     background: transparent;
     box-shadow: inset 0 0 0 1px currentColor;
@@ -6652,6 +6652,16 @@ details.section-card > summary {
 .cld-hero.is-setup .cld-desc,
 .cld-hero.is-setup .cld-reach { display: none; }
 .cld-hero.is-setup { margin-bottom: var(--cld-gap-block, 26px); }
+
+/* A reader with nothing shared with them gets the same treatment one tier
+   down. The description — "Agnes answers from your company's own data" — is
+   a promise the state contradicts, and the reach line and the paragraph
+   below it were saying the same absence a third and second time. The agent
+   switcher STAYS, unlike `is-setup`: this reader may well have agents, they
+   just have no data yet, and taking the control away would suggest
+   otherwise. */
+.cld-hero.is-bare .cld-desc,
+.cld-hero.is-bare .cld-reach { display: none; }
 
 /* The greeting locates the reader; it must not compete with the heading. */
 .cld-greet {

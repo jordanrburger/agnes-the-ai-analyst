@@ -2957,8 +2957,18 @@ function _paintReach(reach, reachData) {
     // as unrestricted access to data that is not there. The number is the
     // caller's own RBAC-filtered count, so this is also right for a member on
     // a loaded instance nobody has granted them anything on.
-    const reachable = (_capabilitySnapshot() || {}).tables_total;
-    s.textContent = reachable === 0 ? "Nothing connected yet" : "Everything you can reach";
+    const caps = _capabilitySnapshot() || {};
+    if (caps.tables_total !== 0) {
+      s.textContent = "Everything you can reach";
+    } else if (caps.is_admin) {
+      s.textContent = "Nothing connected yet";
+    } else {
+      // Not "nothing connected" — that is a claim about the INSTANCE, and a
+      // member with no grants may be looking at a full one. The lede two
+      // lines up already says "connected for you"; this said the opposite of
+      // it in the same breath.
+      s.textContent = "Nothing shared with you yet";
+    }
     reach.appendChild(s);
     return;
   }
@@ -2967,7 +2977,15 @@ function _paintReach(reach, reachData) {
   // (agents_repo().list_for_user is WHERE owner_user_id = ?), so the person
   // reading this is the person who built it and the fix is one click away.
   if (!items.length) {
-    note("No data assigned to this agent yet.", { href: "/agents", label: "Add data" });
+    // `scoped` is the DECLARED scope and `items` is what still resolves, so
+    // this branch is "it was pointed at something, and that something is no
+    // longer there" — a deleted package, not an unfinished agent. Telling
+    // the owner nothing was ever assigned would send them looking for a step
+    // they already did.
+    note("The data this agent was given is no longer available.", {
+      href: "/agents",
+      label: "Choose data",
+    });
     return;
   }
 
@@ -2988,10 +3006,14 @@ function _paintReach(reach, reachData) {
     reach.appendChild(s);
   }
   if (blocked.length && isAdmin) {
+    // The NAME, not a count with the name hidden in a `title`. A tooltip on
+    // a non-interactive span is unreachable by keyboard, absent on touch and
+    // unreliably announced, so "1 unavailable" was the whole message for
+    // most admins — a number with no referent, about a source they are the
+    // only person who can fix.
     const s = document.createElement("span");
     s.className = "cld-reach-item is-blocked";
-    s.textContent = `${blocked.length} unavailable`;
-    s.title = `${_listNames(blocked)} can't be read right now`;
+    s.textContent = `${_listNames(blocked)} unavailable`;
     reach.appendChild(s);
   }
 }
@@ -3016,7 +3038,15 @@ function _renderAgentHero({ animate = false } = {}) {
   // caller's own reach, so it takes the same shape as a named agent's and
   // needs no second code path.
   const reachData = _reachFor(agent ? agent.slug : "__default__");
-  const starters = (reachData && reachData.starters) || [];
+  // An agent that declares no scope reaches whatever its owner reaches, so
+  // the honest set under its name is the owner's own — not an empty list.
+  // Falling through to the dashboard's instance-wide fallback instead put the
+  // admin governance card "Who can see what?" under the name of an agent that
+  // has nothing to do with access control, and left a member with a silently
+  // empty slot under a reach line saying "Everything you can reach".
+  const unscoped = !!agent && !(reachData && reachData.scoped);
+  const source = unscoped ? _reachFor("__default__") : reachData;
+  const starters = (source && source.starters) || [];
 
   const paint = () => {
     _syncAgentSelect();
@@ -3034,7 +3064,7 @@ function _renderAgentHero({ animate = false } = {}) {
     // product sentence. Only rendered at all on a first visit.
     const lede = $("chat-lede");
     if (lede) lede.hidden = !agent;
-    updateDashboardSuggestions(null, starters, { scoped: !!(reachData && reachData.scoped) });
+    updateDashboardSuggestions(null, starters, { named: !!agent });
   };
 
   // Paint FIRST and always, synchronously. An earlier version deferred the
@@ -9811,6 +9841,10 @@ const ChatAttachments = (() => {
     fillComposer,
     openSession,
     capabilities: readCapabilitySnapshot(),
+    // The plain chat's own questions, embedded with the page. Without this
+    // the first paint is the fallback set and the row visibly re-lays out
+    // once the agent list lands.
+    starters: (_reachFor("__default__") || {}).starters,
   });
   // Pre-seeded question (/chat?q=… — the detail pages' "Ask Agnes" links):
   // prefill the composer and focus, but never auto-send — a GET must stay
