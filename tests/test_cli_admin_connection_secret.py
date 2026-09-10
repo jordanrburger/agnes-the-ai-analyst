@@ -480,19 +480,20 @@ class TestPassphraseWhitespaceIsPreserved:
         assert result.exit_code == 0, result.output
         assert put.call_args.kwargs["json"]["value"] == " secret "
 
-    def test_a_token_still_gets_the_full_trim(self, tmp_path):
-        """The carve-out is passphrase-only: a token or PEM has no
-        significant surrounding whitespace and is routinely pasted with
-        some."""
-        f = tmp_path / "tok.txt"
-        f.write_text("  tok  \n")
+    def test_a_storage_credential_follows_the_same_rule(self, tmp_path):
+        """No carve-out any more: the `storage` slot also holds a Snowflake
+        PASSWORD, whose surrounding space is data, so full-trimming
+        everything-but-passphrase was the wrong shape (Devin Review, second
+        round on this). One rule — only the terminal line ending."""
+        f = tmp_path / "pw.txt"
+        f.write_text("  secret  \n")
         with patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put:
             result = runner.invoke(
                 app,
                 ["admin", "connection", "secret", "CONN", "--from-file", str(f)],
             )
         assert result.exit_code == 0, result.output
-        assert put.call_args.kwargs["json"]["value"] == "tok"
+        assert put.call_args.kwargs["json"]["value"] == "  secret  "
 
     def test_a_whitespace_only_passphrase_file_is_kept_not_refused(self, tmp_path):
         """ " " is a legitimate passphrase; the empty-file refusal must not

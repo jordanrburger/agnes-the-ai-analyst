@@ -640,6 +640,177 @@ class TestATypeWithNoCredentialOfItsOwn:
         put.assert_called_once()
 
 
+class TestCredentialNormalization:
+    """The `storage` slot holds a Keboola token, a Databricks PAT, a
+    SharePoint PEM — and a Snowflake PASSWORD, whose leading or trailing
+    space is data. A full `.strip()` stored a different credential than the
+    operator supplied and the connection failed its first query with nothing
+    pointing at the cause (Devin Review on the PR).
+
+    One rule, correct for every type: an env var is used verbatim (there is
+    no trailing-newline artifact to clean), and a file loses only its
+    terminal line ending.
+    """
+
+    def test_an_env_value_is_used_verbatim(self, monkeypatch):
+        monkeypatch.setenv("SF_PASSWORD", " secret ")
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "sf",
+                    "--source-type",
+                    "snowflake",
+                    "--config",
+                    json.dumps(_SF_CONFIG),
+                    "--token-env",
+                    "SF_PASSWORD",
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"] == {"value": " secret "}
+
+    def test_a_file_loses_only_its_terminal_newline(self, tmp_path):
+        f = tmp_path / "pw.txt"
+        f.write_text(" secret \n")
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "sf",
+                    "--source-type",
+                    "snowflake",
+                    "--config",
+                    json.dumps(_SF_CONFIG),
+                    "--token-file",
+                    str(f),
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"] == {"value": " secret "}
+
+    def test_a_pem_keeps_its_interior_newlines(self, tmp_path):
+        pem = "-----BEGIN PRIVATE KEY-----\nabc\ndef\n-----END PRIVATE KEY-----\n"
+        f = tmp_path / "key.pem"
+        f.write_text(pem)
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "sf",
+                    "--source-type",
+                    "snowflake",
+                    "--config",
+                    json.dumps(_SF_CONFIG),
+                    "--token-file",
+                    str(f),
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"]["value"] == pem.removesuffix("\n")
+
+    def test_a_whitespace_only_env_var_still_counts_as_unset(self, monkeypatch):
+        """Verbatim is about the VALUE, not about whether the variable was
+        set — " " almost certainly means the operator got the wrong name."""
+        monkeypatch.setenv("SF_PASSWORD", "   ")
+        with patch("cli.commands.admin_connection.api_post") as post:
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "sf",
+                    "--source-type",
+                    "snowflake",
+                    "--config",
+                    json.dumps(_SF_CONFIG),
+                    "--token-env",
+                    "SF_PASSWORD",
+                ],
+            )
+        assert result.exit_code == 1
+        post.assert_not_called()
+
+
+class TestStdinCanOnlyBeReadOnce:
+    """`--config-file -` and `--token-file -` both advertise stdin, but a
+    process has one undelimited input stream: the config read consumed all
+    of it and the credential read then found nothing, so the connection was
+    never created and the error blamed an empty "-" (Devin Review on the
+    PR)."""
+
+    def test_both_reading_stdin_is_refused_before_either_read(self):
+        with patch("cli.commands.admin_connection.api_post") as post:
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "kbc",
+                    "--config-file",
+                    "-",
+                    "--token-file",
+                    "-",
+                ],
+                input='{"stack_url":"https://connection.example.com"}\n',
+            )
+        assert result.exit_code == 1
+        post.assert_not_called()
+        assert "cannot both read stdin" in result.output
+        # …and it says how to proceed, rather than only what is wrong.
+        assert "--token-env" in result.output
+
+    def test_one_of_them_on_stdin_is_fine(self, tmp_path):
+        f = tmp_path / "tok.txt"
+        f.write_text("tok\n")
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "kbc",
+                    "--config-file",
+                    "-",
+                    "--token-file",
+                    str(f),
+                ],
+                input='{"stack_url":"https://connection.example.com"}\n',
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"] == {"value": "tok"}
+
+
 class TestAFailedCredentialWriteIsRecoverable:
     """`add` creates the row and then stores the credential — two calls,
     because the API has no endpoint doing both, so it cannot be atomic

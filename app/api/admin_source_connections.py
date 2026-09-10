@@ -290,17 +290,27 @@ def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
     """
     if row is None:
         return None
+    # Each field is "known present", never "known absent": a vault or DB
+    # fault reads as False, so during an outage a stored secret is presented
+    # as unset and a client may invite the operator to replace it (Devin
+    # Review on #2438's PR). Kept — a status read must not 500 a page or a
+    # `connection list` over a transient fault, and re-storing a secret the
+    # operator has is recoverable — but no longer SILENT: the log is what
+    # tells an operator the badge is a fault, not a fact.
     try:
         row["has_secret"] = bool(connection_secrets_repo().has(row["id"]))
     except Exception:
+        logger.warning("could not read the storage secret status for connection %s", row["id"], exc_info=True)
         row["has_secret"] = False
     try:
         row["has_master_secret"] = bool(connection_secrets_repo().has(master_secret_key(row["id"])))
     except Exception:
+        logger.warning("could not read the master secret status for connection %s", row["id"], exc_info=True)
         row["has_master_secret"] = False
     try:
         row["has_passphrase_secret"] = bool(connection_secrets_repo().has(passphrase_secret_key(row["id"])))
     except Exception:
+        logger.warning("could not read the passphrase secret status for connection %s", row["id"], exc_info=True)
         row["has_passphrase_secret"] = False
     try:
         # The switch must read what the source DOES, not merely that a row
@@ -355,6 +365,11 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     try:
         present = connection_secrets_repo().has_many([*ids, *master_keys.values(), *passphrase_keys.values()])
     except Exception:
+        # Same "known present, never known absent" contract as
+        # `_with_secret_status`, and the same reason it is not raised — but
+        # here ONE fault blanks every row's status at once, so it is the
+        # more important of the two to see in a log.
+        logger.warning("could not read secret status for %d connection(s)", len(ids), exc_info=True)
         present = set()
     try:
         derived_by_id = {d["id"]: d for d in mcp_sources_repo().list_all()}

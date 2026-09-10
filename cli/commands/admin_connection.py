@@ -187,6 +187,29 @@ def _resolve_add_config(
         raise typer.Exit(1) from exc
 
 
+def _strip_terminal_newline(raw: str) -> str:
+    """A file's contents as the credential it holds.
+
+    Only the terminal line ending comes off — that is an artifact of writing
+    the file, not part of the value. A full ``.strip()`` is NOT safe here
+    even for the ``storage`` slot: it holds a Keboola token or a Databricks
+    PAT, yes, but also a SharePoint PEM and a Snowflake PASSWORD, and a
+    password's leading or trailing space is data. Trimming it stored a
+    different credential than the operator supplied and the connection
+    failed its first query with nothing pointing at the cause (Devin Review
+    on #2438's PR).
+
+    The alternative Devin suggested — resolve the source type and its
+    ``auth_type`` first, and normalize per mode — puts per-connector logic
+    back in this command, which is exactly what the generic ``--config``
+    shape exists to avoid, and it would still have to guess for a type whose
+    slot can hold either kind. "The file contains exactly the credential" is
+    one rule, correct for every type, and it is the contract a caller can
+    actually satisfy.
+    """
+    return raw.removesuffix("\n").removesuffix("\r")
+
+
 def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) -> Optional[str]:
     """The storage credential for ``add``, from a file or a named env var.
 
@@ -197,8 +220,13 @@ def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) ->
         if not token_env.strip():
             typer.echo("Error: --token-env needs a variable NAME", err=True)
             raise typer.Exit(1)
-        value = os.environ.get(token_env, "").strip()
-        if not value:
+        # VERBATIM. An environment variable holds exactly what the operator
+        # set — there is no trailing-newline artifact to clean up, so any
+        # surrounding whitespace was meant (a Snowflake password may contain
+        # it). Only the emptiness check normalizes, and only to decide
+        # whether the variable was set at all.
+        value = os.environ.get(token_env, "")
+        if not value.strip():
             typer.echo(f"Error: ${token_env} is unset or empty", err=True)
             raise typer.Exit(1)
         return value
@@ -209,8 +237,8 @@ def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) ->
     except OSError as exc:
         typer.echo(f"Error: could not read {token_file}: {exc}", err=True)
         raise typer.Exit(1) from exc
-    value = raw.strip()
-    if not value:
+    value = _strip_terminal_newline(raw)
+    if not value.strip():
         typer.echo(f"Error: {token_file} is empty", err=True)
         raise typer.Exit(1)
     return value
@@ -323,6 +351,20 @@ def add_connection(
         raise typer.Exit(1)
     if token_file is not None and token_env is not None:
         typer.echo("Error: pass --token-file or --token-env, not both", err=True)
+        raise typer.Exit(1)
+    if config_file == "-" and token_file == "-":
+        # Both flags advertise "-" for stdin, but a process has one
+        # undelimited input stream: the config read consumes all of it and
+        # the credential read then finds nothing, so the connection was
+        # never created and the error blamed an empty "-" (Devin Review on
+        # #2438's PR). Refused up front rather than given a stream
+        # delimiter, which neither a JSON config nor a PEM can carry
+        # unambiguously.
+        typer.echo(
+            "Error: --config-file and --token-file cannot both read stdin — a process has only one input stream.",
+            err=True,
+        )
+        typer.echo("  Put one of them in a real file, or pass the credential as --token-env <NAME>.", err=True)
         raise typer.Exit(1)
     resolved = _resolve_add_config(source_type, config, config_file, stack_url)
     credential = _read_add_credential(token_file, token_env)
@@ -470,19 +512,18 @@ def set_secret(
         except OSError as exc:
             typer.echo(f"Error: could not read {from_file}: {exc}", err=True)
             raise typer.Exit(1) from exc
-        if kind == "passphrase":
-            # A passphrase is an exact byte sequence, so a leading or
-            # trailing SPACE is part of it — `.strip()` here silently stored
-            # a different passphrase than the one the key was encrypted
-            # with, and the key then failed to load (Devin Review on #2438's
-            # PR). Only the file's terminal line ending comes off, which is
-            # an artifact of writing the file rather than part of the value.
-            token = raw.removesuffix("\n").removesuffix("\r")
-        else:
-            # A token or a PEM has no significant surrounding whitespace and
-            # is routinely pasted with some, so those keep the full trim.
-            token = raw.strip()
-        if not token and kind != "passphrase":
+        # One rule for every kind: only the file's terminal line ending
+        # comes off. A passphrase is an exact byte sequence and so is a
+        # Snowflake password, so a leading or trailing SPACE is part of the
+        # credential — `.strip()` silently stored a different one and the
+        # key or the login then failed with nothing pointing at the cause
+        # (Devin Review on #2438's PR, both rounds). This used to full-trim
+        # everything except a passphrase, on the reasoning that a token or a
+        # PEM has no significant surrounding whitespace; true for those, but
+        # the `storage` slot also holds passwords, so the exception was the
+        # wrong shape.
+        token = _strip_terminal_newline(raw)
+        if not token.strip() and kind != "passphrase":
             typer.echo(f"Error: {from_file} is empty", err=True)
             raise typer.Exit(1)
     else:
