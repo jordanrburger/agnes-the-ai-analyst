@@ -1747,7 +1747,10 @@ def _assert_select_only(sql_lower: str) -> None:
         if _reserved in masked_body:
             raise HTTPException(
                 status_code=400,
-                detail=(f"{_reserved}() is reserved for access-policy bodies and cannot be called from a query"),
+                detail=(
+                    f"{_reserved}() is reserved for access-policy bodies and cannot be "
+                    "called from a query"
+                ),
             )
     # SQL-as-a-string table functions (query/query_table/…): their target never
     # appears as a matchable token, so the RBAC name denylist cannot see it.
