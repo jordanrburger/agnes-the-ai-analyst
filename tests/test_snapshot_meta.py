@@ -80,10 +80,9 @@ class TestSnapshotLock:
         ImportError, so reloading the module under that condition proves
         import-time independence from ``fcntl`` and that the lock is still
         acquirable and releases cleanly without it. This does NOT exercise
-        the native Windows backend (``msvcrt`` via ``filelock``) — masking
-        `fcntl` on a POSIX host doesn't select that backend, only the
-        absence of `fcntl` at runtime does, and that only happens on actual
-        Windows. The Windows backend was verified manually on native
+        the native Windows backend (``msvcrt`` via ``filelock``): ``filelock``
+        picks its backend by platform, so masking ``fcntl`` on a POSIX host
+        never selects it. That backend was verified manually on native
         Windows; no CI job runs it.
         """
         import importlib
