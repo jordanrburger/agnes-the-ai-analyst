@@ -1,0 +1,996 @@
+"""apps-runner — E2B-wire-compatible sandbox gateway for the kai-agent engine (`/e2b/*`).
+
+Same posture as `/apps/*` and `/sandboxes/*` (``api.py``, ``sandbox_api.py``):
+this sidecar is the only process holding the Docker socket and holds no policy
+of its own. What differs is the caller. The kai-agent turn engine
+(docs/cloud-chat.md → "kai-agent provider") does not know this API exists: it
+drives every chat sandbox through the unmodified ``e2b`` SDK and, since
+keboola/ui#8516, lets a deployment point that SDK at ANY origin speaking E2B's
+control plane (``SANDBOX_KEBOOLA_API_URL`` / ``_SANDBOX_URL`` / ``_API_KEY`` on
+the engine). Keboola's own stack answers that wire with a Kubernetes operator
+gateway; this module answers it with plain Docker containers of the same
+sandbox image, so an Agnes VM runs its chat sandboxes next to the engine
+instead of renting an E2B microVM — no Kubernetes, no third-party cloud.
+
+The wire is small, and it is closed: the engine's own contract test pins the
+SDK calls it may make, so this is everything a backend has to serve.
+
+  control plane (``X-API-KEY`` = the shared gateway key)
+    POST   /sandboxes                 Sandbox.create      → 201
+    POST   /sandboxes/{id}/connect    Sandbox.connect     → 200 (201 if it was paused)
+    POST   /sandboxes/{id}/timeout    sandbox.setTimeout  → 204 (absolute overwrite)
+    GET    /sandboxes/{id}            Sandbox.getInfo     → 200
+    DELETE /sandboxes/{id}            Sandbox.kill        → 204 (404 = already gone)
+    anything else under /sandboxes, /v2, /templates, /snapshots, /volumes → 501
+  data plane (``E2b-Sandbox-Id`` + ``X-Access-Token``)
+    everything else is a streaming reverse proxy to envd inside that sandbox's
+    container: ``files.*``, ``commands.*`` (Connect-RPC streams) and
+    ``isRunning()``, which is envd's ``GET /health`` — a 502 is what the SDK
+    reads as "not running".
+
+Semantics follow the operator gateway (keboola-operator ``internal/gateway``)
+so an engine build that passes against one passes against the other:
+
+- The SDK access token is HMAC-SHA256 under the gateway key over the sandbox's
+  identity (id + container id): stable across sidecar restarts, invalid the
+  moment the container is replaced. The proxy swaps it for the container's own
+  random envd token, which the SDK never sees.
+- envd and the snapshot helper in the image are TLS-only: every container gets
+  its own ECDSA keypair and two random tokens at create (in its env, exactly
+  as the operator installs them), and the proxy trusts nothing but that one
+  certificate for that one container, verified before a byte is sent.
+- "Pause" is ``docker pause`` at the deadline the engine arms (``timeout``);
+  the container and its ``/home/kai`` stay on disk and ``connect`` unpauses.
+  No object-storage archive, so no snapshot machinery either: a paused sandbox
+  is a frozen container, reaped after ``KAI_SANDBOX_PAUSED_MAX_AGE_S``. A
+  container whose envd exited is treated as gone (404 on connect) — the ONE
+  answer the engine's keboola backend accepts as "build a fresh sandbox".
+- A sandbox that is not reachable answers 502 on every data-plane path, never
+  404 or 503: a 404 on a stream becomes ``Code.Unimplemented`` and a 503 on
+  ``/files`` is unmapped, both of which the engine misreads.
+
+State is the Docker daemon plus one small JSON per sandbox under
+``KAI_SANDBOX_STATE_DIR`` (deadline, state, metadata). The sidecar container
+is replaced on every auto-upgrade tick, so nothing that matters lives only in
+memory; ``reconcile()`` rebuilds the registry from labels + state files.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import ssl
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
+
+logger = logging.getLogger(__name__)
+
+gateway_app = FastAPI(title="agnes-kai-sandbox-gateway", docs_url=None, redoc_url=None, openapi_url=None)
+
+#: Sandbox ids are ``kai`` + 48 random bits, the operator's own shape. Also the
+#: container-name suffix, so it must stay a DNS-1123 label.
+SANDBOX_ID_RE = re.compile(r"^kai[0-9a-f]{12}$")
+#: The e2b SDK refuses any other key shape client-side before it makes a call.
+API_KEY_RE = re.compile(r"^e2b_[0-9a-f]+$")
+CONTAINER_NAME_PREFIX = "agnes-kaisbx-"
+OWNER_LABEL = "agnes.kai-sandbox"
+ID_LABEL = "agnes.kai-sandbox.id"
+#: Reported to the SDK; every value >= 0.6.4 selects identical client behaviour
+#: and the image really does run envd 0.7.0.
+ENVD_VERSION = "0.7.0"
+#: E2B's template concept has no counterpart here — the image is the gateway's
+#: configuration — so this stands in wherever the SDK needs a template/client id.
+DEFAULT_TEMPLATE_ID = "kai-sandbox"
+REPORTED_TTL_S = 3600
+#: SAN the image's per-container certificate carries; the proxy verifies it.
+TLS_SERVER_NAME = "kai-sandbox.internal"
+STATE_RUNNING = "running"
+STATE_PAUSED = "paused"
+_ACCESS_TOKEN_DOMAIN = b"kai-sandbox/envd-access/v1\x00docker\x00"
+
+_HOP_BY_HOP = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
+#: Request headers the proxy never forwards. ``accept-encoding`` so envd never
+#: compresses a stream we flush chunk by chunk; ``x-access-token`` is replaced
+#: by the container's own; ``host`` is the upstream's.
+_REQUEST_DROP = _HOP_BY_HOP | frozenset({"host", "accept-encoding", "x-access-token"})
+#: Response headers dropped; the body is passed through raw, so ``content-length``
+#: and ``content-encoding`` stay correct and are kept.
+_RESPONSE_DROP = _HOP_BY_HOP
+_ALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+_NETWORK_KEYS = frozenset({"allowPublicTraffic", "allowOut", "denyOut", "rules", "maskRequestHost"})
+_MAX_METADATA_BYTES = 4096
+
+
+# ---------------------------------------------------------------------------
+# Configuration — read at call time like the rest of the sidecar, so a test (or
+# an env-reconcile) never fights an import-time snapshot.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GatewayConfig:
+    api_key: str
+    image: str
+    network: str
+    state_dir: Path
+    mem_limit: str
+    cpus: float
+    pids_limit: int
+    default_timeout_s: int
+    ready_timeout_s: float
+    proxy_ready_timeout_s: float
+    paused_max_age_s: float
+    envd_port: int
+
+    @property
+    def api_key_valid(self) -> bool:
+        return bool(API_KEY_RE.match(self.api_key))
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def _cfg() -> GatewayConfig:
+    return GatewayConfig(
+        api_key=os.environ.get("KAI_SANDBOX_GATEWAY_KEY", "").strip(),
+        image=os.environ.get("KAI_SANDBOX_IMAGE", "").strip(),
+        network=os.environ.get("KAI_SANDBOX_NETWORK", "").strip() or "agnes-kai-sandbox",
+        state_dir=Path(os.environ.get("KAI_SANDBOX_STATE_DIR", "").strip() or "/data/kai-sandbox"),
+        mem_limit=os.environ.get("KAI_SANDBOX_MEM_LIMIT", "").strip() or "1g",
+        cpus=_env_float("KAI_SANDBOX_CPUS", 1.0),
+        pids_limit=int(_env_float("KAI_SANDBOX_PIDS_LIMIT", 512)),
+        default_timeout_s=int(_env_float("KAI_SANDBOX_DEFAULT_TIMEOUT_S", 300)),
+        ready_timeout_s=_env_float("KAI_SANDBOX_READY_TIMEOUT_S", 50),
+        proxy_ready_timeout_s=_env_float("KAI_SANDBOX_PROXY_READY_TIMEOUT_S", 120),
+        paused_max_age_s=_env_float("KAI_SANDBOX_PAUSED_MAX_AGE_S", 14 * 24 * 3600),
+        envd_port=int(_env_float("KAI_SANDBOX_ENVD_PORT", 49983)),
+    )
+
+
+def enabled() -> bool:
+    """Whether a deployment turned the gateway on (a key is configured)."""
+    return bool(os.environ.get("KAI_SANDBOX_GATEWAY_KEY", "").strip())
+
+
+# ---------------------------------------------------------------------------
+# Errors — E2B's control-plane shape, where ``code`` is a NUMBER (openapi-fetch's
+# handleApiError reads it as one; the SDK keys ``SandboxNotFoundError`` on 404).
+# ---------------------------------------------------------------------------
+
+
+class _ApiError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _api_error(status: int, message: str) -> JSONResponse:
+    return JSONResponse({"code": status, "message": message}, status_code=status)
+
+
+@gateway_app.exception_handler(_ApiError)
+async def _handle_api_error(_request: Request, exc: _ApiError) -> JSONResponse:
+    return _api_error(exc.status, exc.message)
+
+
+def _auth(x_api_key: str | None) -> GatewayConfig:
+    cfg = _cfg()
+    if not cfg.api_key_valid or not x_api_key or not hmac.compare_digest(x_api_key, cfg.api_key):
+        raise _ApiError(401, "invalid API key")
+    return cfg
+
+
+# ---------------------------------------------------------------------------
+# Registry — one record per sandbox, persisted as JSON so a sidecar restart
+# (every auto-upgrade tick) loses nothing; credentials live in the container.
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Sandbox:
+    id: str
+    container_id: str
+    container_name: str
+    created_at: float
+    expires_at: float | None
+    state: str
+    metadata: dict[str, str]
+    template_id: str
+    paused_at: float | None = None
+    # Loaded from the container's env on first use — never persisted here.
+    cert_pem: str = ""
+    envd_token: str = ""
+    ip: str = ""
+    client: httpx.AsyncClient | None = field(default=None, repr=False)
+    client_loop: asyncio.AbstractEventLoop | None = field(default=None, repr=False)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "container_id": self.container_id,
+            "container_name": self.container_name,
+            "created_at": self.created_at,
+            "expires_at": self.expires_at,
+            "state": self.state,
+            "paused_at": self.paused_at,
+            "metadata": self.metadata,
+            "template_id": self.template_id,
+        }
+
+
+_registry: dict[str, Sandbox] = {}
+
+
+def reset_state() -> None:
+    """Forget every in-memory record (tests; the files and containers stay)."""
+    _registry.clear()
+
+
+def _state_path(cfg: GatewayConfig, sandbox_id: str) -> Path:
+    return cfg.state_dir / f"{sandbox_id}.json"
+
+
+def _save(cfg: GatewayConfig, rec: Sandbox) -> None:
+    cfg.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = _state_path(cfg, rec.id).with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(rec.to_json()))
+    os.replace(tmp, _state_path(cfg, rec.id))
+
+
+def _forget(cfg: GatewayConfig, sandbox_id: str) -> None:
+    rec = _registry.pop(sandbox_id, None)
+    if rec is not None and rec.client is not None:
+        client, rec.client = rec.client, None
+        # Fire-and-forget close; the loop may be gone in a sync caller.
+        try:
+            asyncio.get_running_loop().create_task(client.aclose())
+        except RuntimeError:
+            pass
+    try:
+        _state_path(cfg, sandbox_id).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _docker():
+    """The shared Docker seam (``api._docker``), imported lazily: ``api``
+    mounts this module at its bottom, so a module-level import would cycle —
+    and going through the module object keeps the tests' monkeypatch point."""
+    from services.apps_runner import api as _mod
+
+    return _mod._docker()
+
+
+def _container_env(container) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for line in (container.attrs.get("Config") or {}).get("Env") or []:
+        key, sep, value = str(line).partition("=")
+        if sep:
+            env[key] = value
+    return env
+
+
+def _container_ip(container, network: str) -> str:
+    nets = (container.attrs.get("NetworkSettings") or {}).get("Networks") or {}
+    return str((nets.get(network) or {}).get("IPAddress") or "")
+
+
+def _hydrate(rec: Sandbox, container, cfg: GatewayConfig) -> None:
+    env = _container_env(container)
+    rec.cert_pem = env.get("KAI_POD_TLS_CERT", "")
+    rec.envd_token = env.get("KAI_ENVD_ACCESS_TOKEN", "")
+    rec.ip = _container_ip(container, cfg.network)
+
+
+def _remove_container(container) -> None:
+    import docker.errors  # type: ignore[import-untyped]
+
+    try:
+        container.remove(force=True)
+    except docker.errors.NotFound:
+        pass
+
+
+def _recover(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
+    """Rebuild one record from its state file + the live container, or clean up
+    what is left when either half is gone. Sync; call via ``to_thread``."""
+    import docker.errors  # type: ignore[import-untyped]
+
+    path = _state_path(cfg, sandbox_id)
+    try:
+        raw = json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+    rec = Sandbox(
+        id=str(raw["id"]),
+        container_id=str(raw["container_id"]),
+        container_name=str(raw.get("container_name") or CONTAINER_NAME_PREFIX + sandbox_id),
+        created_at=float(raw.get("created_at") or 0),
+        expires_at=(float(raw["expires_at"]) if raw.get("expires_at") is not None else None),
+        state=str(raw.get("state") or STATE_RUNNING),
+        metadata={str(k): str(v) for k, v in (raw.get("metadata") or {}).items()},
+        template_id=str(raw.get("template_id") or DEFAULT_TEMPLATE_ID),
+        paused_at=(float(raw["paused_at"]) if raw.get("paused_at") is not None else None),
+    )
+    try:
+        container = _docker().containers.get(rec.container_name)
+    except docker.errors.NotFound:
+        logger.info("kai-sandbox %s: container is gone; dropping its record", sandbox_id)
+        _forget(cfg, sandbox_id)
+        return None
+    if str(container.id) != rec.container_id:
+        # A same-named container that is not ours: never address it, never
+        # remove it. Drop the record so the id answers 404 / 502.
+        logger.warning("kai-sandbox %s: container id changed under its record; dropping the record", sandbox_id)
+        _forget(cfg, sandbox_id)
+        return None
+    status = str(container.status or "")
+    if status not in (STATE_RUNNING, STATE_PAUSED):
+        # envd exited (OOM, crash): the home is not recoverable through the
+        # SDK any more, so it IS gone — the engine's connect gets the 404 that
+        # tells it to build a fresh sandbox.
+        logger.info("kai-sandbox %s: container is %s; removing it", sandbox_id, status or "absent")
+        _remove_container(container)
+        _forget(cfg, sandbox_id)
+        return None
+    rec.state = STATE_PAUSED if status == STATE_PAUSED else STATE_RUNNING
+    _hydrate(rec, container, cfg)
+    return rec
+
+
+async def _get(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
+    rec = _registry.get(sandbox_id)
+    if rec is None:
+        rec = await asyncio.to_thread(_recover, cfg, sandbox_id)
+        if rec is not None:
+            _registry[sandbox_id] = rec
+    return rec
+
+
+async def _require(cfg: GatewayConfig, sandbox_id: str) -> Sandbox:
+    rec = await _get(cfg, sandbox_id) if SANDBOX_ID_RE.match(sandbox_id or "") else None
+    if rec is None:
+        raise _ApiError(404, "sandbox not found")
+    return rec
+
+
+def _list_state_ids(cfg: GatewayConfig) -> list[str]:
+    try:
+        return sorted(p.stem for p in cfg.state_dir.glob("kai*.json") if SANDBOX_ID_RE.match(p.stem))
+    except OSError:
+        return []
+
+
+def _list_labelled_containers():
+    return _docker().containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"})
+
+
+async def reconcile() -> None:
+    """Rebuild the registry after a restart: every state file is re-checked
+    against its container, and a labelled container with no state file (a
+    crash between ``run`` and ``_save``) is removed — nothing can address it."""
+    cfg = _cfg()
+    known: set[str] = set()
+    for sandbox_id in await asyncio.to_thread(_list_state_ids, cfg):
+        rec = await _get(cfg, sandbox_id)
+        if rec is not None:
+            known.add(rec.container_name)
+    try:
+        containers = await asyncio.to_thread(_list_labelled_containers)
+    except Exception:
+        logger.warning("kai-sandbox reconcile: could not list containers", exc_info=True)
+        return
+    for container in containers:
+        name = str(getattr(container, "name", "") or "")
+        if name.startswith(CONTAINER_NAME_PREFIX) and name not in known:
+            logger.info("kai-sandbox reconcile: removing unaddressable container %s", name)
+            await asyncio.to_thread(_remove_container, container)
+
+
+# ---------------------------------------------------------------------------
+# Credentials + the per-container TLS client
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Credentials:
+    cert_pem: str
+    key_pem: str
+    envd_token: str
+    helper_token: str
+
+
+def mint_credentials() -> Credentials:
+    """One ECDSA P-256 self-signed certificate (SAN ``kai-sandbox.internal``,
+    valid a year, CA:TRUE so a strict verifier accepts it as its own trust
+    anchor) plus two independent random tokens — what the image's entrypoint
+    requires, and exactly what the operator installs per Pod."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, TLS_SERVER_NAME)])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(days=365))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(TLS_SERVER_NAME)]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                key_cert_sign=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    return Credentials(
+        cert_pem=cert.public_bytes(serialization.Encoding.PEM).decode(),
+        key_pem=key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        ).decode(),
+        envd_token=secrets.token_hex(32),
+        helper_token=secrets.token_hex(32),
+    )
+
+
+def access_token(api_key: str, sandbox_id: str, container_id: str) -> str:
+    """The token the SDK carries on the data plane: bound to this sandbox's
+    container incarnation and to the gateway key, so a rotated key or a
+    replaced container invalidates it — and it is never the envd token."""
+    mac = hmac.new(
+        api_key.encode(), _ACCESS_TOKEN_DOMAIN + sandbox_id.encode() + b"\x00" + container_id.encode(), "sha256"
+    )
+    return mac.hexdigest()
+
+
+def _tls_context(cert_pem: str) -> ssl.SSLContext:
+    ctx = ssl.create_default_context(cadata=cert_pem)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.check_hostname = True
+    return ctx
+
+
+#: Between-chunk ceiling on an upstream stream. Above the SDK's negotiated
+#: keepalive (``Keepalive-Ping-Interval: 50``) and below undici's 300 s
+#: bodyTimeout, the real client-side ceiling — the operator's proxy uses the
+#: same 240 s as its idle timeout.
+_PROXY_READ_TIMEOUT_S = 240.0
+_PROXY_CONNECT_TIMEOUT_S = 10.0
+
+
+def _client(rec: Sandbox) -> httpx.AsyncClient:
+    # A pooled connection belongs to the loop that opened it; under uvicorn
+    # that is the process's one loop, but a loop change (tests drive the app
+    # through a fresh portal per request) must start a fresh pool rather than
+    # touch sockets a closed loop owns.
+    loop = asyncio.get_running_loop()
+    if rec.client is not None and rec.client_loop is not loop:
+        rec.client = None
+    if rec.client is None:
+        rec.client_loop = loop
+        rec.client = httpx.AsyncClient(
+            verify=_tls_context(rec.cert_pem),
+            timeout=httpx.Timeout(connect=_PROXY_CONNECT_TIMEOUT_S, read=_PROXY_READ_TIMEOUT_S, write=None, pool=None),
+            limits=httpx.Limits(
+                max_connections=64, max_keepalive_connections=16, keepalive_expiry=_PROXY_READ_TIMEOUT_S
+            ),
+            follow_redirects=False,
+        )
+    return rec.client
+
+
+def _envd_url(rec: Sandbox, cfg: GatewayConfig, path: str, query: str = "") -> str:
+    url = f"https://{rec.ip}:{cfg.envd_port}/{path.lstrip('/')}"
+    return f"{url}?{query}" if query else url
+
+
+async def _envd_healthy(rec: Sandbox, cfg: GatewayConfig) -> bool:
+    if not rec.ip:
+        return False
+    try:
+        resp = await _client(rec).get(
+            _envd_url(rec, cfg, "health"), extensions={"sni_hostname": TLS_SERVER_NAME}, timeout=2.0
+        )
+    except httpx.HTTPError:
+        return False
+    return resp.status_code < 400
+
+
+def _refresh_ip(cfg: GatewayConfig, rec: Sandbox) -> None:
+    import docker.errors  # type: ignore[import-untyped]
+
+    try:
+        container = _docker().containers.get(rec.container_name)
+    except docker.errors.NotFound:
+        return
+    if str(container.id) == rec.container_id:
+        _hydrate(rec, container, cfg)
+
+
+async def _await_ready(rec: Sandbox, cfg: GatewayConfig, timeout_s: float) -> bool:
+    """Poll envd's health until it answers or ``timeout_s`` passes: 200 ms for
+    the first five seconds (the create/resume critical path), then once a
+    second. ``False`` on timeout — create and connect still answer, and the
+    first data-plane call waits again."""
+    started = time.monotonic()
+    while True:
+        if rec.state != STATE_PAUSED:
+            if not rec.ip:
+                await asyncio.to_thread(_refresh_ip, cfg, rec)
+            if await _envd_healthy(rec, cfg):
+                return True
+        elapsed = time.monotonic() - started
+        if elapsed >= timeout_s:
+            return False
+        await asyncio.sleep(0.2 if elapsed < 5 else 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Docker operations (sync — always behind ``asyncio.to_thread``)
+# ---------------------------------------------------------------------------
+
+
+def _run_container(cfg: GatewayConfig, sandbox_id: str, creds: Credentials):
+    client = _docker()
+    nets = [n for n in client.networks.list(names=[cfg.network]) if getattr(n, "name", None) == cfg.network]
+    if not nets:
+        # The sidecar reaches containers by IP on a shared bridge; creating one
+        # here would leave the sidecar itself outside it. docker-compose.yml
+        # defines the network and attaches apps-runner to it.
+        raise _ApiError(503, f"sandbox network {cfg.network!r} does not exist; define it in docker-compose.yml")
+    name = CONTAINER_NAME_PREFIX + sandbox_id
+    container = client.containers.run(
+        cfg.image,
+        name=name,
+        detach=True,
+        # tini as PID 1 reaps what the agent's shells orphan; the image's own
+        # entrypoint keeps envd's exit status either way.
+        init=True,
+        environment={
+            "KAI_ENVD_ACCESS_TOKEN": creds.envd_token,
+            "KAI_SNAPSHOTD_ACCESS_TOKEN": creds.helper_token,
+            "KAI_POD_TLS_CERT": creds.cert_pem,
+            "KAI_POD_TLS_KEY": creds.key_pem,
+            "KAI_SANDBOX_ID": sandbox_id,
+        },
+        labels={OWNER_LABEL: "1", ID_LABEL: sandbox_id},
+        network=cfg.network,
+        mem_limit=cfg.mem_limit,
+        nano_cpus=int(cfg.cpus * 1e9),
+        pids_limit=cfg.pids_limit or None,
+        # The operator's Pod: allowPrivilegeEscalation=false, runtime-default
+        # seccomp, default capabilities (the entrypoint drops to `kai` via
+        # setpriv, the helper stays root), an emptyDir at /tmp.
+        security_opt=["no-new-privileges:true"],
+        tmpfs={"/tmp": ""},
+    )
+    container.reload()
+    return container
+
+
+def _pause_container(rec: Sandbox) -> bool:
+    """``docker pause``; False when the container is not there to pause."""
+    import docker.errors  # type: ignore[import-untyped]
+
+    try:
+        container = _docker().containers.get(rec.container_name)
+        if str(container.id) != rec.container_id:
+            return False
+        if container.status == STATE_PAUSED:
+            return True
+        container.pause()
+        return True
+    except docker.errors.NotFound:
+        return False
+    except docker.errors.APIError as exc:
+        # 409: already paused / not running — a status re-read decides.
+        logger.info("kai-sandbox %s: pause answered %s", rec.id, exc)
+        return False
+
+
+def _unpause_container(rec: Sandbox) -> None:
+    import docker.errors  # type: ignore[import-untyped]
+
+    container = _docker().containers.get(rec.container_name)
+    if str(container.id) != rec.container_id:
+        raise docker.errors.NotFound(f"{rec.container_name} was replaced")
+    if container.status == STATE_PAUSED:
+        try:
+            container.unpause()
+        except docker.errors.APIError as exc:
+            if exc.status_code != 409:  # 409 = a concurrent connect won the race
+                raise
+
+
+def _remove_by_record(rec: Sandbox) -> None:
+    import docker.errors  # type: ignore[import-untyped]
+
+    try:
+        container = _docker().containers.get(rec.container_name)
+    except docker.errors.NotFound:
+        return
+    if str(container.id) == rec.container_id:
+        _remove_container(container)
+
+
+# ---------------------------------------------------------------------------
+# Control plane
+# ---------------------------------------------------------------------------
+
+
+def _deadline(cfg: GatewayConfig, timeout_s: int | None) -> float | None:
+    seconds = cfg.default_timeout_s if not timeout_s or timeout_s <= 0 else int(timeout_s)
+    return time.time() + seconds if seconds > 0 else None
+
+
+def _rfc3339(ts: float) -> str:
+    return dt.datetime.fromtimestamp(ts, dt.UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _response(cfg: GatewayConfig, rec: Sandbox, template_id: str = "") -> dict[str, Any]:
+    started = rec.created_at
+    return {
+        "sandboxID": rec.id,
+        "templateID": template_id or rec.template_id or DEFAULT_TEMPLATE_ID,
+        "clientID": DEFAULT_TEMPLATE_ID,
+        "envdVersion": ENVD_VERSION,
+        "envdAccessToken": access_token(cfg.api_key, rec.id, rec.container_id),
+        "trafficAccessToken": None,
+        "domain": None,
+        "alias": None,
+        "name": None,
+        "state": rec.state,
+        "startedAt": _rfc3339(started),
+        "endAt": _rfc3339(rec.expires_at if rec.expires_at is not None else started + REPORTED_TTL_S),
+        "metadata": rec.metadata,
+    }
+
+
+async def _json_body(request: Request, *, optional: bool) -> dict[str, Any]:
+    raw = await request.body()
+    if not raw.strip():
+        if optional:
+            return {}
+        raise _ApiError(400, "malformed request body")
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise _ApiError(400, "malformed request body") from None
+    if not isinstance(body, dict):
+        raise _ApiError(400, "malformed request body")
+    return body
+
+
+def _int_field(body: dict[str, Any], key: str, *, required: bool) -> int | None:
+    value = body.get(key)
+    if value is None:
+        if required:
+            raise _ApiError(400, "malformed request body")
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise _ApiError(400, "malformed request body")
+    return int(value)
+
+
+def _validate_network(body: dict[str, Any]) -> None:
+    """Mirror of the operator's ``validateNetwork``: a network restriction the
+    Docker bridge cannot express is refused, never silently dropped."""
+    if body.get("allow_internet_access") is False or body.get("allowInternetAccess") is False:
+        raise _ApiError(400, "allow_internet_access:false is not supported")
+    if "allowOut" in body or "denyOut" in body:
+        raise _ApiError(400, "per-sandbox egress rules are not supported")
+    network = body.get("network")
+    if network is None:
+        return
+    if not isinstance(network, dict) or set(network) - _NETWORK_KEYS:
+        raise _ApiError(400, "malformed request body")
+    unsupported = any(k in network for k in ("allowOut", "denyOut", "rules", "maskRequestHost"))
+    if unsupported or network.get("allowPublicTraffic") is True:
+        raise _ApiError(400, "only network.allowPublicTraffic:false is supported")
+
+
+def _metadata(body: dict[str, Any]) -> dict[str, str]:
+    raw = body.get("metadata") or {}
+    if not isinstance(raw, dict):
+        raise _ApiError(400, "malformed request body")
+    metadata = {str(k): str(v) for k, v in raw.items()}
+    if len(json.dumps(metadata)) > _MAX_METADATA_BYTES:
+        raise _ApiError(400, "metadata too large")
+    return metadata
+
+
+@gateway_app.get("/healthz")
+async def healthz() -> Response:
+    # Own liveness, on a path the SDK never uses: ``/health`` belongs to envd
+    # and is proxied per sandbox (it is the SDK's isRunning discriminator).
+    return Response(status_code=200)
+
+
+@gateway_app.post("/sandboxes")
+async def create_sandbox(request: Request, x_api_key: str | None = Header(default=None)) -> JSONResponse:
+    cfg = _auth(x_api_key)
+    body = await _json_body(request, optional=False)
+    _validate_network(body)
+    metadata = _metadata(body)
+    timeout_s = _int_field(body, "timeout", required=False)
+    template_id = str(body.get("templateID") or "")
+    if not cfg.image:
+        raise _ApiError(503, "gateway has no KAI_SANDBOX_IMAGE configured")
+
+    sandbox_id = "kai" + secrets.token_hex(6)
+    creds = mint_credentials()
+    container = await asyncio.to_thread(_run_container, cfg, sandbox_id, creds)
+    rec = Sandbox(
+        id=sandbox_id,
+        container_id=str(container.id),
+        container_name=CONTAINER_NAME_PREFIX + sandbox_id,
+        created_at=time.time(),
+        expires_at=_deadline(cfg, timeout_s),
+        state=STATE_RUNNING,
+        metadata=metadata,
+        template_id=template_id or DEFAULT_TEMPLATE_ID,
+        cert_pem=creds.cert_pem,
+        envd_token=creds.envd_token,
+        ip=_container_ip(container, cfg.network),
+    )
+    _registry[sandbox_id] = rec
+    await asyncio.to_thread(_save, cfg, rec)
+    logger.info("kai-sandbox %s: created (container %s)", sandbox_id, rec.container_id[:12])
+    if not await _await_ready(rec, cfg, cfg.ready_timeout_s):
+        logger.warning("kai-sandbox %s: envd not ready after %.0fs; answering anyway", sandbox_id, cfg.ready_timeout_s)
+    return JSONResponse(_response(cfg, rec, template_id), status_code=201)
+
+
+@gateway_app.get("/sandboxes/{sandbox_id}")
+async def get_sandbox(sandbox_id: str, x_api_key: str | None = Header(default=None)) -> JSONResponse:
+    cfg = _auth(x_api_key)
+    rec = await _require(cfg, sandbox_id)
+    return JSONResponse(_response(cfg, rec))
+
+
+@gateway_app.delete("/sandboxes/{sandbox_id}")
+async def delete_sandbox(sandbox_id: str, x_api_key: str | None = Header(default=None)) -> Response:
+    cfg = _auth(x_api_key)
+    # A gone sandbox answers 404, which the SDK turns into ``false`` — what the
+    # engine's fire-and-forget teardown expects. Never an error.
+    rec = await _require(cfg, sandbox_id)
+    await asyncio.to_thread(_remove_by_record, rec)
+    _forget(cfg, sandbox_id)
+    logger.info("kai-sandbox %s: deleted", sandbox_id)
+    return Response(status_code=204)
+
+
+@gateway_app.post("/sandboxes/{sandbox_id}/connect")
+async def connect_sandbox(
+    sandbox_id: str, request: Request, x_api_key: str | None = Header(default=None)
+) -> JSONResponse:
+    import docker.errors  # type: ignore[import-untyped]
+
+    cfg = _auth(x_api_key)
+    # An absent body is legal (E2B's own callers omit it); a malformed one is 400.
+    body = await _json_body(request, optional=True)
+    timeout_s = _int_field(body, "timeout", required=False)
+    rec = await _require(cfg, sandbox_id)
+    was_paused = rec.state == STATE_PAUSED
+    if was_paused:
+        try:
+            await asyncio.to_thread(_unpause_container, rec)
+        except docker.errors.NotFound:
+            _forget(cfg, sandbox_id)
+            raise _ApiError(404, "sandbox not found") from None
+        rec.state, rec.paused_at = STATE_RUNNING, None
+    # Outwards only: connect must never shorten a deadline setTimeout armed;
+    # the engine re-arms its real TTL right afterwards anyway.
+    want = _deadline(cfg, timeout_s)
+    if want is not None and (rec.expires_at is None or want > rec.expires_at):
+        rec.expires_at = want
+    await asyncio.to_thread(_save, cfg, rec)
+    await _await_ready(rec, cfg, cfg.ready_timeout_s)
+    return JSONResponse(_response(cfg, rec), status_code=201 if was_paused else 200)
+
+
+@gateway_app.post("/sandboxes/{sandbox_id}/timeout")
+async def set_timeout(sandbox_id: str, request: Request, x_api_key: str | None = Header(default=None)) -> Response:
+    cfg = _auth(x_api_key)
+    body = await _json_body(request, optional=False)
+    timeout_s = _int_field(body, "timeout", required=True)
+    rec = await _require(cfg, sandbox_id)
+    # Absolute overwrite from now — what lets the engine SHORTEN a deadline it
+    # already armed (its 60 s end-of-turn grace is the only pause it knows).
+    rec.expires_at = _deadline(cfg, timeout_s)
+    await asyncio.to_thread(_save, cfg, rec)
+    return Response(status_code=204)
+
+
+_NOT_IMPLEMENTED = "this gateway serves only the sandbox lifecycle; template, snapshot, volume, list and webhook APIs are not implemented"
+
+
+async def _not_implemented(x_api_key: str | None = Header(default=None)) -> JSONResponse:
+    _auth(x_api_key)
+    return _api_error(501, _NOT_IMPLEMENTED)
+
+
+# Refuse the surfaces we do not serve, so a caller that needs them fails loudly
+# instead of being reverse-proxied into a sandbox — the data plane carries no
+# API key, so falling through would also drop the auth. Registered AFTER the
+# lifecycle routes above (FastAPI matches in registration order) and BEFORE the
+# catch-all proxy below.
+for _path in (
+    "/sandboxes",
+    "/sandboxes/{rest:path}",
+    "/v2/sandboxes",
+    "/v2/sandboxes/{rest:path}",
+    "/templates",
+    "/templates/{rest:path}",
+    "/v2/templates",
+    "/v2/templates/{rest:path}",
+    "/v3/templates",
+    "/v3/templates/{rest:path}",
+    "/snapshots",
+    "/snapshots/{rest:path}",
+    "/volumes",
+    "/volumes/{rest:path}",
+    "/events/webhooks",
+    "/events/webhooks/{rest:path}",
+):
+    gateway_app.add_api_route(_path, _not_implemented, methods=_ALL_METHODS, include_in_schema=False)
+
+
+# ---------------------------------------------------------------------------
+# Data plane — the envd reverse proxy
+# ---------------------------------------------------------------------------
+
+
+def _upstream_headers(request: Request, rec: Sandbox) -> list[tuple[str, str]]:
+    headers = [(k, v) for k, v in request.headers.items() if k.lower() not in _REQUEST_DROP]
+    headers.append(("x-access-token", rec.envd_token))
+    # Explicit, because httpx would otherwise offer its own gzip/deflate: a
+    # compressed stream cannot be flushed frame by frame.
+    headers.append(("accept-encoding", "identity"))
+    return headers
+
+
+def _has_body(request: Request) -> bool:
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return "content-length" in request.headers or "transfer-encoding" in request.headers
+    return True
+
+
+@gateway_app.api_route("/{path:path}", methods=_ALL_METHODS, include_in_schema=False)
+async def proxy_envd(path: str, request: Request) -> Response:
+    sandbox_id = request.headers.get("e2b-sandbox-id", "")
+    if not sandbox_id:
+        return _api_error(400, "missing E2b-Sandbox-Id header")
+    if not SANDBOX_ID_RE.match(sandbox_id):
+        # Refused before any lookup, in the data-plane dialect (502, never
+        # 400/404), and below WARNING: a caller can produce it at will.
+        logger.info("kai-sandbox proxy: malformed sandbox id %r", sandbox_id[:40])
+        return _api_error(502, "sandbox is not reachable")
+    cfg = _cfg()
+    token = request.headers.get("x-access-token", "")
+    if len(token) != 64 or not cfg.api_key_valid:
+        return _api_error(401, "invalid access token")
+    rec = await _get(cfg, sandbox_id)
+    if rec is None:
+        # Always 502 for "gone", on every data-plane path.
+        return _api_error(502, "sandbox is not reachable")
+    if not hmac.compare_digest(token, access_token(cfg.api_key, rec.id, rec.container_id)):
+        return _api_error(401, "invalid access token")
+    if rec.state == STATE_PAUSED:
+        # A frozen container would hang the request; the SDK reads 502 as
+        # "not running" and the engine connects (unpauses) first anyway.
+        return _api_error(502, "sandbox is not reachable")
+    if not await _await_ready(rec, cfg, cfg.proxy_ready_timeout_s):
+        return _api_error(502, "sandbox is not reachable")
+
+    client = _client(rec)
+    upstream_request = client.build_request(
+        request.method,
+        _envd_url(rec, cfg, path, request.url.query),
+        headers=_upstream_headers(request, rec),
+        content=request.stream() if _has_body(request) else None,
+        extensions={"sni_hostname": TLS_SERVER_NAME},
+    )
+    try:
+        upstream = await client.send(upstream_request, stream=True)
+    except httpx.HTTPError as exc:
+        logger.warning("kai-sandbox %s: proxy to envd failed: %s", rec.id, exc)
+        return _api_error(502, "sandbox is not reachable")
+    # No buffering: the engine's agent stream has no deadline and every chunk
+    # is a frame the host is waiting on. Headers are copied as a raw list so a
+    # repeated header survives (a dict would keep one value).
+    response = StreamingResponse(
+        upstream.aiter_raw(), status_code=upstream.status_code, background=BackgroundTask(upstream.aclose)
+    )
+    response.raw_headers = [
+        (k.lower().encode("latin-1"), v.encode("latin-1"))
+        for k, v in upstream.headers.multi_items()
+        if k.lower() not in _RESPONSE_DROP
+    ]
+    return response
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle — the deadline reaper
+# ---------------------------------------------------------------------------
+
+
+async def reap_once(now: float | None = None) -> None:
+    """One pass: pause every running sandbox past its deadline, remove every
+    paused one past ``KAI_SANDBOX_PAUSED_MAX_AGE_S``. Idempotent."""
+    cfg = _cfg()
+    now = time.time() if now is None else now
+    for rec in list(_registry.values()):
+        try:
+            if rec.state == STATE_RUNNING and rec.expires_at is not None and rec.expires_at <= now:
+                if await asyncio.to_thread(_pause_container, rec):
+                    rec.state, rec.paused_at = STATE_PAUSED, now
+                    await asyncio.to_thread(_save, cfg, rec)
+                    logger.info("kai-sandbox %s: paused at deadline", rec.id)
+                else:
+                    # Not there to pause: re-read through _recover on next use.
+                    _registry.pop(rec.id, None)
+            elif rec.state == STATE_PAUSED and rec.paused_at is not None and now - rec.paused_at > cfg.paused_max_age_s:
+                await asyncio.to_thread(_remove_by_record, rec)
+                _forget(cfg, rec.id)
+                logger.info("kai-sandbox %s: removed after %.0f days paused", rec.id, (now - rec.paused_at) / 86400)
+        except Exception:
+            logger.warning("kai-sandbox %s: reaper pass failed", rec.id, exc_info=True)
+
+
+async def background_loop(interval_s: float = 5.0) -> None:
+    """Reconcile once, then reap every ``interval_s`` until cancelled. Started
+    from the sidecar's lifespan when the gateway is enabled."""
+    try:
+        await reconcile()
+    except Exception:
+        logger.warning("kai-sandbox reconcile failed", exc_info=True)
+    while True:
+        await asyncio.sleep(interval_s)
+        await reap_once()

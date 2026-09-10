@@ -1,0 +1,655 @@
+"""apps-runner `/e2b/*` — the E2B-wire-compatible gateway the kai-agent engine's
+`keboola` sandbox backend talks to (services/apps_runner/kai_sandbox_gateway.py).
+
+Same seam as the other sidecar tests (`api._docker` swapped for a fake daemon),
+plus a REAL envd stand-in: an HTTPS server presenting the very certificate the
+gateway minted for the container, so the data-plane tests prove the TLS pin,
+the token swap and byte-exact streaming rather than a mocked transport.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import ssl
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
+
+import docker.errors
+import pytest
+from fastapi.testclient import TestClient
+
+from services.apps_runner import kai_sandbox_gateway as gw
+
+KEY = "e2b_" + "a" * 40
+IMAGE = "registry.example/kai-sandbox:1.0.0"
+NETWORK = "agnes-kai-sandbox"
+AUTH = {"X-API-KEY": KEY}
+
+
+# --- fake Docker daemon ------------------------------------------------------
+
+
+class FakeContainer:
+    def __init__(self, daemon, name: str, kwargs: dict):
+        self.daemon = daemon
+        self.id = secrets.token_hex(32)
+        self.name = name
+        self.status = "running"
+        self.kwargs = kwargs
+        self.removed = False
+        env = kwargs.get("environment") or {}
+        self.attrs = {
+            "Id": self.id,
+            "Created": "2026-09-10T10:00:00Z",
+            "Config": {"Env": [f"{k}={v}" for k, v in env.items()], "Labels": kwargs.get("labels") or {}},
+            "NetworkSettings": {"Networks": {kwargs.get("network") or "": {"IPAddress": "127.0.0.1"}}},
+        }
+        self.labels = kwargs.get("labels") or {}
+
+    def reload(self):
+        pass
+
+    def pause(self):
+        if self.status != "running":
+            raise docker.errors.APIError("not running", response=_Resp(409))
+        self.status = "paused"
+
+    def unpause(self):
+        if self.status != "paused":
+            raise docker.errors.APIError("not paused", response=_Resp(409))
+        self.status = "running"
+
+    def remove(self, force=False):
+        self.removed = True
+        self.daemon.containers.by_name.pop(self.name, None)
+
+
+class _Resp:
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+
+class _Net:
+    def __init__(self, name):
+        self.name = name
+
+
+class FakeContainers:
+    def __init__(self, daemon):
+        self.daemon = daemon
+        self.by_name: dict[str, FakeContainer] = {}
+        self.run_calls: list[dict] = []
+
+    def run(self, image, **kwargs):
+        self.run_calls.append({"image": image, **kwargs})
+        c = FakeContainer(self.daemon, kwargs["name"], kwargs)
+        self.by_name[c.name] = c
+        hook = self.daemon.on_run
+        if hook is not None:
+            hook(c)
+        return c
+
+    def get(self, name):
+        try:
+            return self.by_name[name]
+        except KeyError:
+            raise docker.errors.NotFound(name) from None
+
+    def list(self, all=False, filters=None):
+        label = (filters or {}).get("label")
+        out = []
+        for c in self.by_name.values():
+            if label is None:
+                out.append(c)
+            else:
+                k, _, v = label.partition("=")
+                if c.labels.get(k) == v:
+                    out.append(c)
+        return out
+
+
+class FakeNetworks:
+    def __init__(self, names):
+        self.names = set(names)
+
+    def list(self, names=None):
+        return [_Net(n) for n in self.names if not names or any(n.find(q) >= 0 for q in names)]
+
+
+class FakeDocker:
+    def __init__(self, networks=(NETWORK,)):
+        self.containers = FakeContainers(self)
+        self.networks = FakeNetworks(networks)
+        self.on_run = None
+
+
+# --- fake envd: a real TLS server wearing the container's certificate --------
+
+
+class EnvdHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    hits: ClassVar[list[str]] = []
+
+    def log_message(self, *_a):  # quiet
+        pass
+
+    def _headers_json(self) -> bytes:
+        return json.dumps({k.lower(): v for k, v in self.headers.items()}).encode()
+
+    def do_GET(self):
+        EnvdHandler.hits.append(f"GET {self.path}")
+        if self.path == "/health":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path.startswith("/echo"):
+            body = self._headers_json()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Envd-Marker", "one")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/stream":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/connect+json")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for chunk in (b"first|", b"second|", b"third"):
+                self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                self.wfile.flush()
+                time.sleep(0.05)
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        EnvdHandler.hits.append(f"POST {self.path}")
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        out = json.dumps(
+            {"len": len(body), "body": body.decode("latin-1"), "token": self.headers.get("X-Access-Token")}
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+
+class FakeEnvd:
+    """Bound first (so the port is known before the gateway reads its config),
+    TLS-wrapped with the container's credentials once ``containers.run`` hands
+    them over, then served in a thread."""
+
+    def __init__(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), EnvdHandler)
+        self.port = self.server.server_address[1]
+        self.thread = None
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def serve_with(self, cert_pem: str, key_pem: str):
+        cert = os.path.join(self.tmp.name, "cert.pem")
+        key = os.path.join(self.tmp.name, "key.pem")
+        with open(cert, "w") as f:
+            f.write(cert_pem)
+        with open(key, "w") as f:
+            f.write(key_pem)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        self.server.socket = ctx.wrap_socket(self.server.socket, server_side=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        if self.thread is not None:  # shutdown() blocks until serve_forever() notices; never started = nothing to stop
+            self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+
+def _serve_on_run(envd: FakeEnvd):
+    def hook(container: FakeContainer):
+        env = container.kwargs["environment"]
+        envd.serve_with(env["KAI_POD_TLS_CERT"], env["KAI_POD_TLS_KEY"])
+
+    return hook
+
+
+@pytest.fixture
+def gateway(monkeypatch, tmp_path):
+    envd = FakeEnvd()
+    monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", KEY)
+    monkeypatch.setenv("KAI_SANDBOX_IMAGE", IMAGE)
+    monkeypatch.setenv("KAI_SANDBOX_NETWORK", NETWORK)
+    monkeypatch.setenv("KAI_SANDBOX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("KAI_SANDBOX_READY_TIMEOUT_S", "3")
+    monkeypatch.setenv("KAI_SANDBOX_PROXY_READY_TIMEOUT_S", "3")
+    monkeypatch.setenv("KAI_SANDBOX_ENVD_PORT", str(envd.port))
+    from services.apps_runner import api
+
+    fake = FakeDocker()
+    fake.on_run = _serve_on_run(envd)
+    monkeypatch.setattr(api, "_docker", lambda: fake)
+    gw.reset_state()
+    EnvdHandler.hits = []
+    client = TestClient(api.app)
+    try:
+        yield client, fake, envd, tmp_path / "state"
+    finally:
+        gw.reset_state()
+        envd.close()
+
+
+def _create(client, **body):
+    payload = {
+        "templateID": "kai",
+        "timeout": 3600,
+        "metadata": {"chatId": "c1", "projectId": "p1", "userId": "u1"},
+        "secure": True,
+        "allow_internet_access": True,
+        "network": {"allowPublicTraffic": False},
+        "autoPause": True,
+        "autoResume": {"enabled": True},
+    }
+    payload.update(body)
+    return client.post("/e2b/sandboxes", json=payload, headers=AUTH)
+
+
+def _data_headers(sandbox: dict, **extra) -> dict:
+    return {"E2b-Sandbox-Id": sandbox["sandboxID"], "X-Access-Token": sandbox["envdAccessToken"], **extra}
+
+
+# --- control plane -------------------------------------------------------------
+
+
+def test_control_plane_requires_the_gateway_key(gateway, monkeypatch):
+    client, *_ = gateway
+    assert client.post("/e2b/sandboxes", json={"templateID": "kai"}).status_code == 401
+    r = client.post("/e2b/sandboxes", json={"templateID": "kai"}, headers={"X-API-KEY": "e2b_" + "b" * 40})
+    assert r.status_code == 401 and r.json() == {"code": 401, "message": "invalid API key"}
+    # A key that is not e2b-shaped is never accepted, even when it matches:
+    # the SDK would refuse it client-side, so a deployment carrying one is
+    # misconfigured and the gateway fails closed rather than half-works.
+    monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "not-a-key")
+    assert client.get("/e2b/sandboxes/kai000000000000", headers={"X-API-KEY": "not-a-key"}).status_code == 401
+
+
+def test_create_runs_the_image_with_credentials_limits_and_answers_the_sdk_shape(gateway):
+    client, fake, _envd, state_dir = gateway
+    r = _create(client)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert gw.SANDBOX_ID_RE.match(body["sandboxID"])
+    assert body["templateID"] == "kai" and body["clientID"] == "kai-sandbox" and body["envdVersion"] == "0.7.0"
+    assert body["state"] == "running" and body["metadata"] == {"chatId": "c1", "projectId": "p1", "userId": "u1"}
+    assert body["trafficAccessToken"] is None and body["domain"] is None
+    assert body["startedAt"].endswith("Z") and body["endAt"] > body["startedAt"]
+
+    (call,) = fake.containers.run_calls
+    assert call["image"] == IMAGE
+    assert call["name"] == "agnes-kaisbx-" + body["sandboxID"]
+    env = call["environment"]
+    assert set(env) == {
+        "KAI_ENVD_ACCESS_TOKEN",
+        "KAI_SNAPSHOTD_ACCESS_TOKEN",
+        "KAI_POD_TLS_CERT",
+        "KAI_POD_TLS_KEY",
+        "KAI_SANDBOX_ID",
+    }
+    assert env["KAI_ENVD_ACCESS_TOKEN"] != env["KAI_SNAPSHOTD_ACCESS_TOKEN"]
+    assert "BEGIN CERTIFICATE" in env["KAI_POD_TLS_CERT"] and "BEGIN PRIVATE KEY" in env["KAI_POD_TLS_KEY"]
+    assert call["labels"] == {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.id": body["sandboxID"]}
+    assert call["network"] == NETWORK
+    assert call["mem_limit"] == "1g" and call["nano_cpus"] == 1_000_000_000 and call["pids_limit"] == 512
+    assert call["security_opt"] == ["no-new-privileges:true"] and call["tmpfs"] == {"/tmp": ""} and call["init"] is True
+
+    # The SDK token is derived, never the container's envd token.
+    container = fake.containers.by_name[call["name"]]
+    assert body["envdAccessToken"] == gw.access_token(KEY, body["sandboxID"], container.id)
+    assert body["envdAccessToken"] != env["KAI_ENVD_ACCESS_TOKEN"]
+    # Readiness was probed against the real TLS envd, and the record persisted.
+    assert "GET /health" in EnvdHandler.hits
+    saved = json.loads((state_dir / f"{body['sandboxID']}.json").read_text())
+    assert saved["container_id"] == container.id and saved["state"] == "running"
+    assert "KAI_" not in json.dumps(saved)  # no credential at rest in the state file
+
+
+def test_create_refuses_network_options_the_bridge_cannot_express(gateway):
+    client, fake, *_ = gateway
+    for body, message in (
+        ({"network": {"allowPublicTraffic": True}}, "only network.allowPublicTraffic:false is supported"),
+        ({"network": {"allowOut": ["1.2.3.4/32"]}}, "only network.allowPublicTraffic:false is supported"),
+        ({"network": {"unknownField": 1}}, "malformed request body"),
+        ({"allowOut": ["1.2.3.4/32"]}, "per-sandbox egress rules are not supported"),
+        ({"allow_internet_access": False}, "allow_internet_access:false is not supported"),
+        ({"allowInternetAccess": False}, "allow_internet_access:false is not supported"),
+    ):
+        r = _create(client, **body)
+        assert r.status_code == 400, (body, r.text)
+        assert r.json() == {"code": 400, "message": message}
+    assert fake.containers.run_calls == []  # refused BEFORE anything was created
+    assert client.post("/e2b/sandboxes", content=b"{not json", headers=AUTH).status_code == 400
+
+
+def test_create_without_image_or_network_fails_closed(gateway, monkeypatch):
+    client, fake, *_ = gateway
+    monkeypatch.setenv("KAI_SANDBOX_IMAGE", "")
+    r = _create(client)
+    assert r.status_code == 503 and "KAI_SANDBOX_IMAGE" in r.json()["message"]
+    monkeypatch.setenv("KAI_SANDBOX_IMAGE", IMAGE)
+    fake.networks.names.clear()
+    r = _create(client)
+    assert r.status_code == 503 and NETWORK in r.json()["message"]
+    assert fake.containers.run_calls == []
+
+
+def test_get_connect_timeout_and_delete_lifecycle(gateway):
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+
+    r = client.get(f"/e2b/sandboxes/{sid}", headers=AUTH)
+    assert r.status_code == 200 and r.json()["state"] == "running"
+    assert r.json()["envdAccessToken"] == sb["envdAccessToken"]
+
+    before = time.time()
+    assert client.post(f"/e2b/sandboxes/{sid}/timeout", json={"timeout": 60}, headers=AUTH).status_code == 204
+    saved = json.loads((state_dir / f"{sid}.json").read_text())
+    assert before + 55 <= saved["expires_at"] <= time.time() + 61  # absolute overwrite from now
+    assert client.post(f"/e2b/sandboxes/{sid}/timeout", json={}, headers=AUTH).status_code == 400
+    assert client.post(f"/e2b/sandboxes/{sid}/timeout", json={"timeout": "x"}, headers=AUTH).status_code == 400
+
+    # connect on a running sandbox: 200, deadline only ever moves outwards
+    r = client.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 30}, headers=AUTH)
+    assert r.status_code == 200 and r.json()["sandboxID"] == sid
+    assert json.loads((state_dir / f"{sid}.json").read_text())["expires_at"] == saved["expires_at"]
+    r = client.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+    assert r.status_code == 200
+    assert json.loads((state_dir / f"{sid}.json").read_text())["expires_at"] > saved["expires_at"]
+    # an absent body is legal on connect
+    assert client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH).status_code == 200
+
+    assert client.delete(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 204
+    assert fake.containers.by_name == {}
+    assert not (state_dir / f"{sid}.json").exists()
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert client.delete(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404  # SDK reads: already gone
+    assert client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH).status_code == 404  # SandboxNotFoundError
+    assert client.get("/e2b/sandboxes/not-an-id", headers=AUTH).status_code == 404
+
+
+def test_deadline_pauses_the_container_and_connect_resumes_it(gateway):
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client, timeout=1).json()
+    sid = sb["sandboxID"]
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+
+    # Nothing happens before the deadline; at the deadline docker pause.
+    _run(gw.reap_once(time.time() + 5))
+    assert container.status == "paused"
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).json()["state"] == "paused"
+    assert json.loads((state_dir / f"{sid}.json").read_text())["state"] == "paused"
+    # A frozen envd must not be dialled: the data plane says "not reachable"
+    # (502 is what isRunning() reads as false) instead of hanging.
+    r = client.get("/e2b/health", headers=_data_headers(sb))
+    assert r.status_code == 502
+
+    # connect resumes: 201 (the SDK's "it was paused" signal), running again.
+    r = client.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+    assert r.status_code == 201, r.text
+    assert container.status == "running" and r.json()["state"] == "running"
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 204
+    # Idempotent: a second reap pass with the far-future deadline does nothing.
+    _run(gw.reap_once())
+    assert container.status == "running"
+
+
+def test_paused_sandbox_is_removed_after_max_age(gateway, monkeypatch):
+    client, fake, _envd, state_dir = gateway
+    monkeypatch.setenv("KAI_SANDBOX_PAUSED_MAX_AGE_S", "100")
+    sb = _create(client, timeout=1).json()
+    sid = sb["sandboxID"]
+    now = time.time() + 5
+    _run(gw.reap_once(now))
+    assert fake.containers.by_name["agnes-kaisbx-" + sid].status == "paused"
+    _run(gw.reap_once(now + 50))
+    assert "agnes-kaisbx-" + sid in fake.containers.by_name  # not yet
+    _run(gw.reap_once(now + 200))
+    assert "agnes-kaisbx-" + sid not in fake.containers.by_name
+    assert not (state_dir / f"{sid}.json").exists()
+    assert client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH).status_code == 404
+
+
+def test_not_implemented_surfaces_answer_501_behind_auth(gateway):
+    client, *_ = gateway
+    sid = "kai" + "0" * 12
+    for method, path in (
+        ("POST", f"/e2b/sandboxes/{sid}/pause"),
+        ("POST", f"/e2b/sandboxes/{sid}/snapshots"),
+        ("GET", f"/e2b/sandboxes/{sid}/metrics"),
+        ("GET", "/e2b/sandboxes"),
+        ("GET", "/e2b/v2/sandboxes"),
+        ("POST", "/e2b/templates"),
+        ("GET", "/e2b/v3/templates"),
+        ("POST", "/e2b/snapshots/abc"),
+        ("GET", "/e2b/volumes"),
+        ("POST", "/e2b/events/webhooks"),
+    ):
+        r = client.request(method, path, headers=AUTH)
+        assert r.status_code == 501, (method, path, r.status_code)
+        assert r.json()["code"] == 501
+        # ...and never proxied without the key: the data plane carries no API key.
+        assert client.request(method, path).status_code == 401, (method, path)
+    assert client.get("/e2b/healthz").status_code == 200
+
+
+# --- data plane ----------------------------------------------------------------
+
+
+def test_proxy_forwards_to_envd_with_the_container_token_and_streams(gateway):
+    client, fake, _envd, _ = gateway
+    sb = _create(client).json()
+    container = fake.containers.by_name["agnes-kaisbx-" + sb["sandboxID"]]
+    envd_token = container.kwargs["environment"]["KAI_ENVD_ACCESS_TOKEN"]
+
+    r = client.get(
+        "/e2b/echo?x=1",
+        headers=_data_headers(
+            sb, **{"Accept-Encoding": "gzip", "E2b-Sandbox-Port": "49983", "Keepalive-Ping-Interval": "50"}
+        ),
+    )
+    assert r.status_code == 200, r.text
+    seen = r.json()
+    assert seen["x-access-token"] == envd_token  # swapped: the SDK's derived token never reaches envd
+    assert seen["e2b-sandbox-id"] == sb["sandboxID"] and seen["keepalive-ping-interval"] == "50"
+    assert seen["accept-encoding"] == "identity"  # the SDK's gzip offer never reaches envd
+    assert r.headers["x-envd-marker"] == "one"
+    assert EnvdHandler.hits[-1] == "GET /echo?x=1"
+
+    payload = b"\x00\x01binary body \xff" * 100
+    r = client.post(
+        "/e2b/process.Process/Start",
+        content=payload,
+        headers=_data_headers(sb, **{"Content-Type": "application/connect+proto"}),
+    )
+    assert r.status_code == 200
+    assert r.json()["len"] == len(payload) and r.json()["token"] == envd_token
+
+    with client.stream("GET", "/e2b/stream", headers=_data_headers(sb)) as r:
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "application/connect+json"
+        chunks = list(r.iter_raw())
+    # Byte-exact passthrough of a chunked Connect stream. (The TestClient's
+    # in-memory transport reassembles the body, so chunk boundaries cannot be
+    # asserted here; the gateway hands `aiter_raw()` to a StreamingResponse,
+    # which uvicorn flushes per chunk.)
+    assert b"".join(chunks) == b"first|second|third"
+
+
+def test_proxy_authenticates_in_the_data_plane_dialect(gateway):
+    client, _fake, _envd, _ = gateway
+    sb = _create(client).json()
+    ok = _data_headers(sb)
+    assert client.get("/e2b/health").status_code == 400  # no sandbox header
+    assert (
+        client.get("/e2b/health", headers={"E2b-Sandbox-Id": "../etc", "X-Access-Token": "a" * 64}).status_code == 502
+    )
+    assert client.get("/e2b/health", headers={**ok, "X-Access-Token": "short"}).status_code == 401
+    assert client.get("/e2b/health", headers={**ok, "X-Access-Token": "b" * 64}).status_code == 401
+    unknown = {"E2b-Sandbox-Id": "kai" + "f" * 12, "X-Access-Token": "b" * 64}
+    assert client.get("/e2b/health", headers=unknown).status_code == 502  # gone = 502, never 404
+    assert client.get("/e2b/health", headers=ok).status_code == 204
+
+
+def test_proxy_refuses_a_server_with_another_certificate(gateway, monkeypatch):
+    client, _fake, _envd, _ = gateway
+    sb = _create(client).json()
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 204
+    # Same address, a different certificate (an IP reused by someone else).
+    other = FakeEnvd()
+    creds = gw.mint_credentials()
+    other.serve_with(creds.cert_pem, creds.key_pem)
+    try:
+        monkeypatch.setenv("KAI_SANDBOX_ENVD_PORT", str(other.port))
+        monkeypatch.setenv("KAI_SANDBOX_PROXY_READY_TIMEOUT_S", "0.5")
+        rec = gw._registry[sb["sandboxID"]]
+        rec.client = None  # drop the pooled connection to the genuine server
+        r = client.get("/e2b/echo", headers=_data_headers(sb))
+        assert r.status_code == 502
+        assert not any(h == "GET /echo" for h in EnvdHandler.hits[-3:])  # nothing was sent past the handshake
+    finally:
+        other.close()
+
+
+# --- restart durability ----------------------------------------------------------
+
+
+def test_registry_recovers_from_state_file_and_container_after_restart(gateway):
+    client, _fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    gw.reset_state()  # the sidecar was replaced (auto-upgrade tick)
+    r = client.get(f"/e2b/sandboxes/{sb['sandboxID']}", headers=AUTH)
+    assert r.status_code == 200 and r.json()["envdAccessToken"] == sb["envdAccessToken"]
+    # Credentials came back from the container's env: the pinned TLS client works.
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 204
+
+
+def test_recovery_treats_an_exited_container_as_gone(gateway):
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    fake.containers.by_name["agnes-kaisbx-" + sid].status = "exited"
+    gw.reset_state()
+    # 404 on connect is the one signal the engine's keboola backend accepts as
+    # "build a fresh sandbox"; the dead container and its record are cleaned up.
+    assert client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH).status_code == 404
+    assert "agnes-kaisbx-" + sid not in fake.containers.by_name
+    assert not (state_dir / f"{sid}.json").exists()
+
+
+def test_recovery_never_addresses_a_replaced_container(gateway):
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    name = "agnes-kaisbx-" + sid
+    imposter = FakeContainer(fake, name, {"environment": {}, "network": NETWORK})
+    fake.containers.by_name[name] = imposter
+    gw.reset_state()
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert imposter.removed is False  # not ours to remove
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 502
+
+
+def test_reconcile_removes_labelled_containers_nothing_can_address(gateway):
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    orphan = FakeContainer(
+        fake,
+        "agnes-kaisbx-kai" + "9" * 12,
+        {"environment": {}, "network": NETWORK, "labels": {"agnes.kai-sandbox": "1"}},
+    )
+    fake.containers.by_name[orphan.name] = orphan
+    gw.reset_state()
+    _run(gw.reconcile())
+    assert orphan.removed is True
+    assert "agnes-kaisbx-" + sb["sandboxID"] in fake.containers.by_name
+    assert sb["sandboxID"] in gw._registry
+
+
+# --- primitives ----------------------------------------------------------------
+
+
+def test_access_token_is_stable_and_bound_to_key_sandbox_and_container():
+    t = gw.access_token(KEY, "kai000000000001", "c" * 64)
+    assert len(t) == 64 and t == gw.access_token(KEY, "kai000000000001", "c" * 64)
+    assert t != gw.access_token(KEY, "kai000000000002", "c" * 64)
+    assert t != gw.access_token(KEY, "kai000000000001", "d" * 64)
+    assert t != gw.access_token("e2b_" + "b" * 40, "kai000000000001", "c" * 64)
+
+
+def test_mint_credentials_shape():
+    from cryptography import x509
+
+    creds = gw.mint_credentials()
+    cert = x509.load_pem_x509_certificate(creds.cert_pem.encode())
+    san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert san.get_values_for_type(x509.DNSName) == ["kai-sandbox.internal"]
+    assert cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is True
+    assert creds.key_pem.startswith("-----BEGIN PRIVATE KEY-----")
+    assert len(creds.envd_token) == 64 and len(creds.helper_token) == 64 and creds.envd_token != creds.helper_token
+
+
+def test_enabled_follows_the_key(monkeypatch):
+    monkeypatch.delenv("KAI_SANDBOX_GATEWAY_KEY", raising=False)
+    assert gw.enabled() is False
+    monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", KEY)
+    assert gw.enabled() is True
+
+
+def _run(coro):
+    import asyncio
+
+    return asyncio.run(coro)
+
+
+def test_sidecar_lifespan_runs_the_gateway_loop_only_when_enabled(monkeypatch, tmp_path):
+    """The reconcile + reaper loop is the sidecar's only background work and
+    must not run on a deployment that never configured the gateway."""
+    from services.apps_runner import api
+
+    fake = FakeDocker()
+    monkeypatch.setattr(api, "_docker", lambda: fake)
+    monkeypatch.setenv("KAI_SANDBOX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("KAI_SANDBOX_IMAGE", IMAGE)
+    listed: list[dict] = []
+    original = fake.containers.list
+
+    def spy(*a, **kw):
+        listed.append(kw)
+        return original(*a, **kw)
+
+    fake.containers.list = spy
+    gw.reset_state()
+
+    monkeypatch.delenv("KAI_SANDBOX_GATEWAY_KEY", raising=False)
+    with TestClient(api.app) as client:
+        assert client.get("/e2b/healthz").status_code == 200
+    assert listed == []  # disabled: no reconcile, no Docker traffic
+
+    monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", KEY)
+    with TestClient(api.app) as client:
+        assert client.get("/e2b/healthz").status_code == 200
+        deadline = time.time() + 5
+        while not listed and time.time() < deadline:
+            time.sleep(0.05)
+    assert listed and listed[0].get("filters") == {"label": "agnes.kai-sandbox=1"}  # reconcile ran once enabled

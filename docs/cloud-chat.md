@@ -802,6 +802,106 @@ docstring):
   deliverables to the workspace root or an `outputs/` directory to make
   them downloadable.
 
+### Sandbox backend: E2B or local Docker
+
+The engine runs every chat in a sandbox, and since keboola/ui#8516 it lets the
+deployment choose **where** that sandbox lives without touching the engine's
+code: its `e2b` SDK is pointed at any origin that speaks E2B's control plane.
+Agnes ships such an origin inside the apps-runner sidecar
+(`services/apps_runner/kai_sandbox_gateway.py`, mounted at
+`http://apps-runner:8600/e2b`), backed by plain Docker containers of the kai
+sandbox image on the Agnes host. Two backends, one engine:
+
+| Backend | Where the sandbox runs | Needs |
+|---|---|---|
+| `e2b` (engine default) | an E2B microVM, rented per chat | `E2B_API_KEY`, a public origin the sandbox can reach |
+| `docker` (this section) | a container of `KAI_SANDBOX_IMAGE` on this host, driven through `apps-runner` | `--profile apps`, the sandbox image, a shared gateway key |
+
+Why bother: no third-party cloud in the loop (single-tenant deployments), no
+per-call internet hop between engine and sandbox, and a container start
+instead of a microVM boot. It is the same design Keboola's own stack runs on
+Kubernetes; this is the single-host version of it, on the sidecar that already
+holds the Docker socket for data apps and the docker chat provider.
+
+**Enabling it — `customer-instance` module (the normal way).** Set per VM:
+
+```hcl
+kai_agent_enabled   = true
+kai_sandbox_backend = "docker"          # default "e2b"
+kai_agent_image     = "<registry>/kai-agent:<a build at or after ui#8516>"  # per-VM override, optional
+```
+
+and on the module `kai_sandbox_image = "<registry>/kai-sandbox:<tag>"` (the
+image built from the operator's `kai-sandbox-image` repository, mirrored into
+a registry the VM can pull). The startup script then mints one gateway key
+(`e2b_<40 hex>`, persisted in `/opt/agnes/.env` like `APPS_RUNNER_TOKEN`),
+writes it to both halves, enables `--profile apps`, and pre-pulls the image;
+`agnes-auto-upgrade` keeps the profile on because the key is in `.env`.
+
+**Enabling it by hand (compose).** The engine env gets:
+
+```bash
+SANDBOX_BACKEND_DEFAULT=keboola          # the engine's name for "the gateway backend"
+SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b
+SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b
+SANDBOX_KEBOOLA_API_KEY=e2b_<40 hex>     # any value matching ^e2b_[0-9a-f]+$
+SANDBOX_KEBOOLA_TEMPLATE=kai             # a label; never selects an image
+```
+
+and the Agnes `.env` gets `KAI_SANDBOX_GATEWAY_KEY` (the same value) and
+`KAI_SANDBOX_IMAGE`; run compose with `--profile apps`. `E2B_API_KEY` stays
+required by the engine's own env validation even when no chat uses it.
+
+**What the gateway does.** Five control-plane routes (`POST /sandboxes`,
+`connect`, `timeout`, `GET`, `DELETE`, all under `X-API-KEY`) plus a streaming
+reverse proxy for everything else — `files.*`, `commands.*` and `isRunning()`
+— routed by `E2b-Sandbox-Id` and an HMAC-derived `X-Access-Token` that is
+swapped for the container's own envd token. Each container gets its own TLS
+keypair and random tokens at create (the image refuses to start without
+them), and the proxy trusts nothing but that certificate for that container.
+Containers are named `agnes-kaisbx-<id>` on the `agnes-kai-sandbox` bridge;
+per-sandbox ceilings come from `KAI_SANDBOX_MEM_LIMIT` (1g), `KAI_SANDBOX_CPUS`
+(1.0) and `KAI_SANDBOX_PIDS_LIMIT` (512).
+
+**Lifecycle.** The engine arms a deadline after every turn (its 60 s idle
+grace) and re-arms the full TTL when a turn starts; at the deadline the
+gateway runs `docker pause`, and the next `connect` unpauses — the container
+and its `/home/kai` stay on disk, so there is no snapshot/restore step and no
+object storage. A paused sandbox older than `KAI_SANDBOX_PAUSED_MAX_AGE_S`
+(14 days) is removed; a container whose envd exited is removed on sight. Both
+answer the engine's next `connect` with 404, the one signal its gateway
+backend accepts as "build a fresh sandbox" (the conversation's files are gone;
+the transcript, in the engine's Postgres, is not). State survives sidecar
+restarts: one JSON per sandbox under `KAI_SANDBOX_STATE_DIR`
+(`/data/kai-sandbox`) plus the container labels; credentials live only in the
+container.
+
+**Network.** The bridge is not `internal`: the sandbox reaches the LLM broker
+over the deployment's public origin exactly as an E2B sandbox does, and
+in-sandbox package installs need the internet. Per-sandbox egress rules the
+SDK could request (`allowOut`, `denyOut`, `allowPublicTraffic: true`) are
+refused with 400, never silently dropped, mirroring the operator gateway.
+
+**Existing chats keep their backend.** A chat that already has an E2B
+sandbox stays on E2B for life; only chats created after the switch use the
+local backend. That is the engine's rule (a chat's persisted backend wins),
+not a gateway limitation. `SANDBOX_BACKEND_FORCE=keboola` on the engine
+overrides it for every chat at the cost of each chat's current sandbox.
+
+**Checking it works.**
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8600/e2b/healthz   # from the app container: 200
+docker ps --filter label=agnes.kai-sandbox=1                                  # one agnes-kaisbx-* per live chat
+```
+
+The engine log line `Created new sandbox` carries `backend: "keboola"` for a
+chat on the local backend and `"e2b"` otherwise.
+
+**Not in this version:** a warm pool of pre-started containers, and any
+persistence beyond the container's own filesystem (a host rebuild loses paused
+sandboxes; the engine recreates them empty).
+
 ### Session files — engine wire contract
 
 What Agnes calls (`app/chat/kai_engine_files.py`; the stub in
