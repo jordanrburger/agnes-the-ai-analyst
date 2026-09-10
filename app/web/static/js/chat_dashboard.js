@@ -123,6 +123,19 @@ const TASKS = [];
 // route is asking whoever can. Both sets stay answerable with no data at all:
 // they ask Agnes about itself and about this workspace, not about numbers.
 
+// The openers here are what the READER appears to have typed.
+//
+// They were written while a card auto-sent nothing the reader could see: 45-
+// to 70-word instructions addressed at the model ("I am an admin setting this
+// instance up and nothing is connected yet. Walk me through… Be concrete
+// about the order."). A click now sends, so that paragraph renders in the
+// user's own bubble, in their own voice, telling the assistant how to behave.
+// Nobody types that. The governance card was rewritten to a short human
+// question for exactly this reason; the zero-state four had been left behind.
+//
+// Short, and the same sentence the card shows wherever the card's title is
+// already a whole question — a bubble that matches the button you pressed is
+// the least surprising thing the page can do.
 const ADMIN_ZERO_TASKS = [
   {
     id: "zero-how-to-connect",
@@ -130,11 +143,7 @@ const ADMIN_ZERO_TASKS = [
     description: "What Agnes needs from your warehouse, and in what order",
     icon: ICONS.doc,
     available: true,
-    opener:
-      "I am an admin setting this instance up and nothing is connected yet. Walk me through "
-      + "connecting our data: ask which system it lives in, then tell me what you need from me, "
-      + "what happens after the connection exists, and what I still have to do before anyone on "
-      + "my team can ask a question. Be concrete about the order.",
+    opener: "How do I connect our data, and what happens after that before my team can ask anything?",
   },
   {
     id: "zero-what-possible",
@@ -142,10 +151,7 @@ const ADMIN_ZERO_TASKS = [
     description: "What Agnes can answer once data is connected",
     icon: ICONS.chat,
     available: true,
-    opener:
-      "Nothing is connected here yet. Explain what my team will be able to ask you once our data "
-      + "is connected and shared — the kinds of questions you can answer well, and the kinds you "
-      + "cannot. Be honest about the limits.",
+    opener: "Once our data is connected, what will my team be able to ask you — and what will you still not be able to answer?",
   },
 ];
 
@@ -156,10 +162,7 @@ const MEMBER_ZERO_TASKS = [
     description: "What exists here, and what you can reach",
     icon: ICONS.search,
     available: true,
-    opener:
-      "I cannot reach any company data here yet. Tell me what this workspace contains, what I "
-      + "personally have access to, and what I would need access to before I can ask real "
-      + "questions about our numbers.",
+    opener: "What is in this workspace, and what can I reach myself?",
   },
   {
     id: "zero-get-access",
@@ -167,10 +170,7 @@ const MEMBER_ZERO_TASKS = [
     description: "Who grants it, and what to ask them for",
     icon: ICONS.person,
     available: true,
-    opener:
-      "I do not have access to any data here. Explain how access works in Agnes — who grants it, "
-      + "what the unit of access is called, and exactly what I should ask my admin for. Do not "
-      + "guess at a person's name unless you can find one.",
+    opener: "How does access work here, and what exactly should I ask my admin for?",
   },
 ];
 
@@ -319,18 +319,41 @@ function buildSuggestedActions(_sessions) {
 
 // ---- Suggested next actions — renderer --------------------------------------
 
-/** A starter with a `{{placeholder}}` in it — the one case a click must NOT
- *  send. The author of the question decides, per question, by writing the
- *  braces; nothing here guesses. Returns `{text, from, to}` with the braces
- *  stripped and the span the composer should select, or `null` for the
- *  ordinary case. */
-export function resolvePlaceholder(raw) {
-  const m = /\{\{\s*([^}]+?)\s*\}\}/.exec(raw || "");
-  if (!m) return null;
-  const hint = m[1].trim();
-  if (!hint) return null;
-  const text = raw.slice(0, m.index) + hint + raw.slice(m.index + m[0].length);
-  return { text, from: m.index, to: m.index + hint.length };
+/** The blanks an author left in a starter — every one of them, in order.
+ *
+ *  Returns `{text, spans}` with the braces stripped and each span the range
+ *  the blank now occupies in `text`, or `null` when there are none.
+ *
+ *  The pattern is `[^{}]+` between literal braces, and that is load-bearing
+ *  twice over. It cannot backtrack: the earlier `\s*([^}]+?)\s*` had two
+ *  quantifiers competing for the same whitespace, so a question containing
+ *  `{{` with no closing braces — a pasted multi-line draft is the realistic
+ *  route — took 1.2s at 2 000 trailing spaces and 76s at 8 000. Every reader
+ *  of that instance would have had the landing page freeze, because this runs
+ *  twice per card on render. Excluding `{` as well as `}` also makes
+ *  `{{{a}}}` and `{{a{b}}` parse as the malformed text they are instead of
+ *  silently eating a brace.
+ *
+ *  ALL of them, not just the first: "Compare {{metric}} in {{period}}"
+ *  rendered as "Compare metric in {{period}}", leaking the very authoring
+ *  syntax the marking exists to hide. */
+export function resolvePlaceholders(raw) {
+  const src = raw || "";
+  const re = /\{\{([^{}]+)\}\}/g;
+  let out = "";
+  let last = 0;
+  const spans = [];
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    const hint = m[1].trim();
+    if (!hint) continue; // `{{   }}` names nothing — leave it as written
+    out += src.slice(last, m.index);
+    spans.push([out.length, out.length + hint.length]);
+    out += hint;
+    last = m.index + m[0].length;
+  }
+  if (!spans.length) return null;
+  return { text: out + src.slice(last), spans };
 }
 
 function _runAction(action) {
@@ -352,9 +375,11 @@ function _runAction(action) {
   const text = action.prompt || action.task?.opener;
   if (!text) return;
 
-  const slot = action.kind === "prompt" ? resolvePlaceholder(text) : null;
+  const slot = action.kind === "prompt" ? resolvePlaceholders(text) : null;
   if (slot) {
-    if (_fillComposer) _fillComposer(slot.text, { select: [slot.from, slot.to] });
+    // The first blank is where the cursor goes; the rest stay marked in the
+    // card and visible in the composer for the reader to work through.
+    if (_fillComposer) _fillComposer(slot.text, { select: slot.spans[0] });
     else if (_submitPrompt) _submitPrompt(slot.text);
     return;
   }
@@ -382,11 +407,12 @@ function _renderActionCard(action) {
   btn.className = action.kind === "prompt" ? "rdb-action rdb-action--prompt" : "rdb-action";
   btn.dataset.action = action.id;
   btn.disabled = !action.available;
-  const spoken = action.kind === "prompt" ? (resolvePlaceholder(action.title) || {}).text || action.title : action.title;
+  const slotCount = ((action.kind === "prompt" && resolvePlaceholders(action.title)) || { spans: [] }).spans.length;
+  const spoken = action.kind === "prompt" ? (resolvePlaceholders(action.title) || {}).text || action.title : action.title;
   btn.setAttribute(
     "aria-label",
     action.available
-      ? (spoken === action.title ? spoken : `${spoken} — fill in the highlighted word before sending`)
+      ? (spoken === action.title ? spoken : `${spoken} — fill in the highlighted ${slotCount === 1 ? "word" : "words"} before sending`)
       : `${spoken} — not available on this instance`,
   );
 
@@ -407,15 +433,18 @@ function _renderActionCard(action) {
   // one thing on this page that will not send when clicked. Marked instead —
   // the word, underlined — so the card looks like the sentence it will put in
   // the composer, and looks different from the three that just send.
-  const slot = action.kind === "prompt" ? resolvePlaceholder(action.title) : null;
+  const slot = action.kind === "prompt" ? resolvePlaceholders(action.title) : null;
   if (slot) {
-    title.append(
-      document.createTextNode(slot.text.slice(0, slot.from)),
-    );
-    const blank = document.createElement("span");
-    blank.className = "rdb-action-blank";
-    blank.textContent = slot.text.slice(slot.from, slot.to);
-    title.append(blank, document.createTextNode(slot.text.slice(slot.to)));
+    let at = 0;
+    for (const [from, to] of slot.spans) {
+      if (from > at) title.append(document.createTextNode(slot.text.slice(at, from)));
+      const blank = document.createElement("span");
+      blank.className = "rdb-action-blank";
+      blank.textContent = slot.text.slice(from, to);
+      title.append(blank);
+      at = to;
+    }
+    if (at < slot.text.length) title.append(document.createTextNode(slot.text.slice(at)));
   } else {
     title.textContent = action.title;
   }
@@ -449,7 +478,7 @@ function _renderActionCard(action) {
  *  An agent with no named scope passes none and falls back to the generic set,
  *  which is the honest answer for it — it reaches whatever its owner does. */
 let _lastStarters = null;
-let _lastScoped = false;
+let _lastNamed = false;
 
 export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // STICKY. Two other callers repaint this row without knowing anything about
@@ -459,13 +488,12 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // whatever is current"; passing an explicit array (including `[]`) sets it.
   if (agentStarters === undefined) agentStarters = _lastStarters;
   else _lastStarters = agentStarters;
-  // Whether the SELECTED agent declares a scope, sticky alongside the
-  // starters for the same reason. It is not derivable from the starters: an
-  // agent scoped to a package that has no readable data and an agent scoped
-  // to nothing at all both arrive here as an empty array, and so does the
-  // plain chat, which must still get the generic set.
-  if (opts && "scoped" in opts) _lastScoped = !!opts.scoped;
-  else if (agentStarters !== _lastStarters) _lastScoped = false;
+  // Whether a NAMED agent is selected, sticky alongside the starters for the
+  // same reason. Not derivable from the starters: an agent whose data cannot
+  // be read, an agent nobody finished, and the plain chat on a bare instance
+  // all arrive here as an empty array, and only the last of them may fall
+  // back to the instance-wide task set.
+  if (opts && "named" in opts) _lastNamed = !!opts.named;
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");
   if (!section || !list) return; // topnav, or dashboard markup not on this page
@@ -481,16 +509,16 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   const reachable = _capabilities ? (_capabilities.tables_total || 0) : null;
   const useAgentStarters = !!(agentStarters && agentStarters.length) && reachable !== 0;
 
-  // A scoped agent with nothing to offer offers NOTHING. It used to fall
-  // through to buildSuggestedActions, which for an admin meant the governance
-  // question "Who can see what?" appearing under the name of an agent that
-  // has nothing to do with access control — the page answering a question
-  // about this agent with a task belonging to the instance. The reach line
-  // above already says why the list is empty, and that reason is specific to
-  // the agent in a way a generic card cannot be.
-  const scopedWithNothing = _lastScoped && !useAgentStarters && reachable !== 0;
+  // A NAMED agent with nothing to offer offers nothing. The fallback below
+  // belongs to the plain chat alone: under an agent's name it produced the
+  // admin governance card "Who can see what?" for an agent that has nothing
+  // to do with access control — the page answering a question about this
+  // agent with a task belonging to the instance. The reach line above
+  // already says why the list is empty, and it can be specific about this
+  // agent in a way a generic card cannot.
+  const namedWithNothing = _lastNamed && !useAgentStarters && reachable !== 0;
 
-  const actions = scopedWithNothing
+  const actions = namedWithNothing
     ? []
     : useAgentStarters
     ? agentStarters.map((q, i) => ({
@@ -522,11 +550,19 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
  *  guided-action cards immediately so they paint with the page (no loading
  *  flash); chat.js may call updateDashboardSuggestions() again — it's
  *  idempotent. `openSession` is accepted for call-site compatibility. */
-export function initChatDashboard({ submitPrompt, fillComposer, capabilities }) {
+export function initChatDashboard({ submitPrompt, fillComposer, capabilities, starters }) {
   if (!$("rdb-actions")) return;
   _submitPrompt = submitPrompt;
   _fillComposer = fillComposer || null;
   _capabilities = capabilities || null;
   fixGreeting();
-  updateDashboardSuggestions(null);
+  // Seed from the embedded default set, not from nothing.
+  //
+  // This painted `buildSuggestedActions()` first — one governance card for an
+  // admin, none for a member — and swapped to the four real questions once
+  // /api/v1/agents resolved. On localhost that is 12ms; on a deployment it is
+  // a network round trip, and the reader watches the block under the composer
+  // jump from one card to four. The right answer is already in the DOM when
+  // the page arrives, so there is nothing to wait for.
+  updateDashboardSuggestions(null, starters || undefined, starters ? { named: false } : undefined);
 }
