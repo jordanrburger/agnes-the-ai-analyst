@@ -997,6 +997,26 @@ def test_collapse_cap_clears_an_ordinary_long_answer():
     assert threshold >= 2000, f"COLLAPSE_THRESHOLD_PX={threshold}px collapses ordinary answers; the cap is for extremes"
 
 
+def test_collapse_toggle_sits_directly_under_the_clipped_body():
+    """The "Show more" button undoes the clamp on .msg-body, so it must sit
+    right under that body — at the fade it undoes. It used to be inserted
+    before the actions row, which on a real answer put it under the sources
+    and assumptions rows, ~150px below the cut, where it read as a control of
+    the assumptions list; an early-adopter reported the clipped answer as
+    having "no way to expand" while the button was on screen. Pin the
+    placement to the body, and pin that it is NOT placed relative to the
+    tail rows."""
+    js = _read(CHAT_JS)
+    body = js[js.index("function maybeMakeCollapsible") : js.index("function enhanceCodeBlocks")]
+    assert 'body.insertAdjacentElement("afterend", toggle)' in body, (
+        "the collapse toggle must be inserted immediately after .msg-body"
+    )
+    assert ".msg-actions" not in body, "the toggle is not a tail row and must not be placed relative to one"
+    assert "bubble.appendChild(toggle)" not in body, "appending the toggle lands it under the whole tail"
+    # A disclosure control announces its state.
+    assert 'toggle.setAttribute("aria-expanded"' in body
+
+
 # ── tool cards: header line by default, one click to the JSON ───────────────
 # A tool card is a <details> collapsed to its header line (status, name,
 # args-or-error, timing); expanding shows the formatted-JSON args and result.
