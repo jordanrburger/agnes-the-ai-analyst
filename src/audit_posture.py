@@ -1833,6 +1833,15 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
     "agent_usage": "exempt:self",
+    # A caller reading their OWN agents' run history / attention feed —
+    # `self` for the same reason the REST siblings are (see the
+    # app.api.agent_runtime block in READ_POSTURE above). There is
+    # deliberately no acknowledge tool to declare: that write is REST+UI
+    # only (tests/test_documentation_api_triple_surface.py's
+    # _AGENT_RUN_ACK_REASON).
+    "agent_runs": "exempt:self",
+    "agent_run_get": "exempt:self",
+    "agent_attention": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

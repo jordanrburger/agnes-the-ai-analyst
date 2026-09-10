@@ -389,6 +389,8 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
     "catalog": "List Available Tables",
+    "agent_runs": "List An Agent's Runs",
+    "agent_attention": "List Runs Waiting On You",
     "fact_type_map": "List Fact Types With Counts",
     "fact_facets": "List Filterable Entity Values",
     "schema": "Get Table Schema",
