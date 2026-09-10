@@ -399,10 +399,15 @@ in your `agnes query` calls — there's no `--where` on local since fetch is imp
   statement are pushed down together as a single BQ job
   (`_bq_remote_execution_plan` wraps them in one `bigquery_query()`), still
   subject to the `remote_scan_too_large` cap — narrow the `WHERE` or pivot to
-  `agnes snapshot create` if the cap is hit. Snapshot one side first ONLY
-  when the JOIN crosses engines (BigQuery + Databricks →
-  `remote_cross_engine_unsupported`) or mixes a remote table with a `local`
-  one, which falls back to the slow ATTACH path instead of pushing down.
+  `agnes snapshot create` if the cap is hit. A JOIN that crosses engines
+  (BigQuery + Databricks) is flatly refused server-side
+  (`remote_cross_engine_unsupported`) — there is no push-down or ATTACH
+  fallback for it, so `agnes snapshot create` EVERY remote input first (each
+  with a filtered `--select`/`--where`, whichever engine it's on — snapshot
+  create supports both BigQuery and Databricks `remote` rows), then run the
+  JOIN as a plain `agnes query` over the local snapshots. A JOIN mixing one
+  remote table with a `local` one: snapshot the remote side, then `agnes
+  query` the JOIN locally over the snapshot + the local table.
 
 ## Hybrid Queries (BigQuery + Local)
 

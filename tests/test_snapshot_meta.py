@@ -74,12 +74,17 @@ class TestSnapshotLock:
         ), f"expected serialized acquisition; got {labels}"
 
     def test_lock_works_without_fcntl_module(self, snap_dir, monkeypatch):
-        """The lock must not depend on POSIX ``fcntl`` (Windows has none).
+        """``cli.snapshot_meta`` must not hard-depend on POSIX ``fcntl``.
 
         ``sys.modules["fcntl"] = None`` makes any ``import fcntl`` raise
-        ImportError; reloading the module under that condition simulates a
-        Windows interpreter on every platform. After the reload the lock
-        must still be acquirable and release cleanly.
+        ImportError, so reloading the module under that condition proves
+        import-time independence from ``fcntl`` and that the lock is still
+        acquirable and releases cleanly without it. This does NOT exercise
+        the native Windows backend (``msvcrt`` via ``filelock``) — masking
+        `fcntl` on a POSIX host doesn't select that backend, only the
+        absence of `fcntl` at runtime does, and that only happens on actual
+        Windows. The Windows backend was verified manually on native
+        Windows; no CI job runs it.
         """
         import importlib
         import sys
