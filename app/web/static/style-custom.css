@@ -6601,7 +6601,7 @@ details.section-card > summary {
    dot rather than by a warning colour: this is the reach line, not an alert,
    and it sits under an agent's name where red would read as the AGENT being
    broken. */
-.cld-reach-item.is-blocked { color: var(--ds-text-subtle, var(--ds-text-muted)); }
+.cld-reach-item.is-blocked { color: var(--ds-text-disabled); }
 .cld-reach-item.is-blocked::before {
     background: transparent;
     box-shadow: inset 0 0 0 1px currentColor;
