@@ -12,10 +12,18 @@
   [--json]` lists what each type needs. Keboola's `--stack-url` shorthand is
   unchanged, and `--token` is now optional — prefer `agnes admin connection
   secret <id>`, which reads the credential from a hidden prompt instead of argv.
-  `--token` is refused for a source type that has no credential of its own (a
+  A credential is refused for a source type that has no slot of its own (a
   BigQuery connection authenticates instance-wide), and storing one anyway with
   `agnes admin connection secret` warns instead of reporting a success that
   authenticates nothing.
+- **BREAKING** `agnes admin connection add --token <value>` is removed. A secret
+  on argv is readable by every process on the host (`ps`, `/proc/<pid>/cmdline`,
+  shell history, CI logs), which the security playbook bans outright. Pass
+  `--token-env <NAME>` to read it from an environment variable or
+  `--token-file <PATH>` (`-` = stdin) to read it from a file — only the name or
+  the path goes on argv — or omit it and run `agnes admin connection secret <id>`,
+  which takes it from a hidden prompt. A script still passing `--token` fails
+  with those three options named. `--stack-url` is unchanged.
 
 ### Fixed
 - **A Snowflake key-pair passphrase is stored per connection.** It used to go to
@@ -31,6 +39,13 @@
   resolving from the old name, which stays as the fallback. This covers the
   remote-ATTACH path too (`rebuild` / re-attach), which resolves the passphrase
   by `token_env` rather than by connection.
+- **A Snowflake connection's own credential wins over the instance-wide one.**
+  The remote-ATTACH path resolved the shared `SNOWFLAKE_PASSWORD` /
+  `SNOWFLAKE_PRIVATE_KEY` secret first, so on an instance that has one, a
+  connection carrying its own credential attached with the shared one — it could
+  authenticate as something other than itself, and rotating its credential
+  changed nothing until the shared secret was cleared too. The connection's slot
+  is now consulted first, matching every other consumer.
 - **Remote Snowflake tables work with a wizard-created connection.** The
   remote-ATTACH replay path resolved a `_remote_attach` row's `token_env` only
   from the environment and the instance-wide secret vault, never from the

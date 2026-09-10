@@ -1584,17 +1584,30 @@ class SyncOrchestrator:
                 )
                 continue
 
-            token = resolve_remote_attach_token(token_env)
-            if token_env and not token and extension == SF_EXTENSION:
-                # The generic resolver reads env + the instance-wide named
-                # secret only; a wizard-created connection keeps its
-                # credential in its OWN vault slot, so without this the
-                # guard below dropped every such ATTACH (Devin Review on
-                # #2438's PR). Gated on the extension: a connector must not
-                # be handed another connector's connection credential.
+            token = ""
+            if token_env and extension == SF_EXTENSION:
+                # The connection's OWN vault slot FIRST, then the generic
+                # resolver (process env + the instance-wide named secret,
+                # neither scoped to a connection).
+                #
+                # Order is the security property (Devin Review on #2438's PR,
+                # CWE-668): resolving the shared secret first meant a
+                # connection with its own credential ATTACHed with the SHARED
+                # one on any instance that has one, so it could authenticate
+                # as something other than itself and rotating its slot
+                # changed nothing. It also disagreed with every other
+                # consumer — `_resolve_row_secret` and
+                # `_resolve_row_passphrase` are both slot-first.
+                #
+                # Without any of this the guard below dropped every ATTACH
+                # for a wizard-created connection. Gated on the extension: a
+                # connector must not be handed another connector's connection
+                # credential.
                 from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
 
                 token = resolve_snowflake_token_for_token_env(token_env)
+            if not token:
+                token = resolve_remote_attach_token(token_env)
             if token_env and not token:
                 logger.warning("Remote attach %s: token_env %s not resolvable, skipping", alias, token_env)
                 continue

@@ -128,12 +128,21 @@ agnes admin connection add --name sf-prod --source-type snowflake \
 # then the credential — never on argv:
 agnes admin connection secret <id> --from-file key.pem
 agnes admin connection secret <id> --kind passphrase      # hidden prompt
+
+# …or hand `add` the credential by reference, in one step:
+agnes admin connection add --name kbc-prod --stack-url https://connection.example.com \
+    --token-env KBC_TOKEN
 ```
 
 `--stack-url` remains Keboola's shorthand for
-`--config '{"stack_url": ...}'`. `--token` is optional: it puts a secret on
-argv, where every process on the host can read it, so prefer the `secret`
-subcommand above.
+`--config '{"stack_url": ...}'`.
+
+The credential never travels on argv — `ps`, `/proc/<pid>/cmdline`, shell
+history and CI logs all retain it. `add` takes only the NAME of an
+environment variable (`--token-env KBC_TOKEN`) or the PATH of a file
+(`--token-file key.pem`, `-` for stdin); omit both and store it afterwards
+with `agnes admin connection secret <id>`, which reads a hidden prompt. The
+old `--token <value>` form is removed and fails with those options named.
 
 ## Query Modes
 

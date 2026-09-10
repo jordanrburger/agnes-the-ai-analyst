@@ -245,46 +245,18 @@ class TestLocalPreValidation:
         assert "snowflake" in result.output
 
 
-class TestKeboolaShorthandStillWorks:
-    def test_stack_url_and_token(self):
-        with (
-            patch(
-                "cli.commands.admin_connection.api_post",
-                return_value=_resp(201, {"id": "CONN1"}),
-            ) as post,
-            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
-        ):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "connection",
-                    "add",
-                    "--name",
-                    "kbc-prod",
-                    "--stack-url",
-                    "https://connection.example.com",
-                    "--token",
-                    "tok",
-                ],
-            )
-        assert result.exit_code == 0, result.output
-        assert post.call_args.kwargs["json"] == {
-            "name": "kbc-prod",
-            "source_type": "keboola",
-            "config": {"stack_url": "https://connection.example.com"},
-            "is_default": False,
-        }
-        put.assert_called_once_with(
-            "/api/admin/source-connections/CONN1/secret",
-            json={"value": "tok"},
-        )
+class TestTheCredentialNeverTravelsOnArgv:
+    """Security playbook §7: "Passwords for a CLI: read from env or
+    `typer.prompt(hide_input=True)`, never a `typer.Option`."
 
-    def test_default_flag(self):
-        with (
-            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})) as post,
-            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)),
-        ):
+    `add --token <value>` violated that outright — the value lands in
+    `/proc/<pid>/cmdline`, `ps`, the shell history and CI logs (Devin Review
+    on the PR, CWE-214). It is removed, and only the NAME of an env var or
+    the PATH of a file goes on argv now.
+    """
+
+    def test_token_is_refused_with_the_replacements_named(self):
+        with patch("cli.commands.admin_connection.api_post") as post:
             result = runner.invoke(
                 app,
                 [
@@ -297,6 +269,185 @@ class TestKeboolaShorthandStillWorks:
                     "https://connection.example.com",
                     "--token",
                     "tok",
+                ],
+            )
+        assert result.exit_code == 1
+        # Refused before anything is created, and it says what to do instead
+        # — an unknown-option error would not.
+        post.assert_not_called()
+        assert "--token is removed" in result.output
+        assert "--token-env" in result.output
+        assert "--token-file" in result.output
+        assert "agnes admin connection secret" in result.output
+
+    def test_token_env_reads_the_variable(self, monkeypatch):
+        monkeypatch.setenv("KBC_TOKEN", "tok-from-env")
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "CONN1"})) as post,
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "kbc-prod",
+                    "--stack-url",
+                    "https://connection.example.com",
+                    "--token-env",
+                    "KBC_TOKEN",
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert post.call_args.kwargs["json"] == {
+            "name": "kbc-prod",
+            "source_type": "keboola",
+            "config": {"stack_url": "https://connection.example.com"},
+            "is_default": False,
+        }
+        put.assert_called_once_with(
+            "/api/admin/source-connections/CONN1/secret",
+            json={"value": "tok-from-env"},
+        )
+
+    def test_token_file_reads_the_file(self, tmp_path):
+        f = tmp_path / "tok.txt"
+        f.write_text("tok-from-file\n")
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "kbc",
+                    "--stack-url",
+                    "https://connection.example.com",
+                    "--token-file",
+                    str(f),
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert put.call_args.kwargs["json"] == {"value": "tok-from-file"}
+
+    def test_an_unset_variable_fails_before_creating_anything(self, monkeypatch):
+        monkeypatch.delenv("NOPE_UNSET", raising=False)
+        with patch("cli.commands.admin_connection.api_post") as post:
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "kbc",
+                    "--stack-url",
+                    "https://connection.example.com",
+                    "--token-env",
+                    "NOPE_UNSET",
+                ],
+            )
+        assert result.exit_code == 1
+        post.assert_not_called()
+        assert "NOPE_UNSET" in result.output
+
+    def test_an_empty_file_fails_before_creating_anything(self, tmp_path):
+        f = tmp_path / "empty.txt"
+        f.write_text("  \n")
+        with patch("cli.commands.admin_connection.api_post") as post:
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "kbc",
+                    "--stack-url",
+                    "https://connection.example.com",
+                    "--token-file",
+                    str(f),
+                ],
+            )
+        assert result.exit_code == 1
+        post.assert_not_called()
+
+    def test_both_credential_flags_together_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("KBC_TOKEN", "x")
+        f = tmp_path / "tok.txt"
+        f.write_text("y")
+        result = runner.invoke(
+            app,
+            [
+                "admin",
+                "connection",
+                "add",
+                "--name",
+                "kbc",
+                "--stack-url",
+                "https://connection.example.com",
+                "--token-file",
+                str(f),
+                "--token-env",
+                "KBC_TOKEN",
+            ],
+        )
+        assert result.exit_code == 1
+        assert "not both" in result.output
+
+    def test_the_flag_carries_no_secret_in_help(self):
+        """`--token` stays declared so the error above can fire, but hidden
+        so `--help` does not advertise a removed, unsafe flag."""
+        result = runner.invoke(app, ["admin", "connection", "add", "--help"])
+        assert result.exit_code == 0, result.output
+        assert "--token-env" in result.output
+        assert "--token-file" in result.output
+
+
+class TestKeboolaShorthandStillWorks:
+    def test_stack_url_builds_the_config(self):
+        with patch(
+            "cli.commands.admin_connection.api_post",
+            return_value=_resp(201, {"id": "CONN1"}),
+        ) as post:
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "kbc-prod",
+                    "--stack-url",
+                    "https://connection.example.com",
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert post.call_args.kwargs["json"] == {
+            "name": "kbc-prod",
+            "source_type": "keboola",
+            "config": {"stack_url": "https://connection.example.com"},
+            "is_default": False,
+        }
+
+    def test_default_flag(self):
+        with patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})) as post:
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "kbc",
+                    "--stack-url",
+                    "https://connection.example.com",
                     "--default",
                 ],
             )
@@ -386,7 +537,8 @@ class TestATypeWithNoCredentialOfItsOwn:
     instead of every client re-deriving it.
     """
 
-    def test_token_is_refused_for_bigquery(self):
+    def test_a_credential_is_refused_for_bigquery(self, monkeypatch):
+        monkeypatch.setenv("BQ_SA", "sa-json")
         with (
             patch("cli.commands.admin_connection.api_post") as post,
             patch("cli.commands.admin_connection.api_put") as put,
@@ -403,8 +555,8 @@ class TestATypeWithNoCredentialOfItsOwn:
                     "bigquery",
                     "--config",
                     json.dumps({"project": "my-project"}),
-                    "--token",
-                    "sa-json",
+                    "--token-env",
+                    "BQ_SA",
                 ],
             )
         assert result.exit_code == 1
@@ -438,7 +590,8 @@ class TestATypeWithNoCredentialOfItsOwn:
         assert "carries no credential of its own" in result.output
         assert "BIGQUERY_SERVICE_ACCOUNT_JSON" in result.output
 
-    def test_a_type_that_does_use_its_slot_is_unaffected(self):
+    def test_a_type_that_does_use_its_slot_is_unaffected(self, monkeypatch):
+        monkeypatch.setenv("SF_KEY", "pem")
         with (
             patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
             patch("cli.commands.admin_connection.api_put", return_value=_resp(204)) as put,
@@ -455,8 +608,8 @@ class TestATypeWithNoCredentialOfItsOwn:
                     "snowflake",
                     "--config",
                     json.dumps(_SF_CONFIG),
-                    "--token",
-                    "pem",
+                    "--token-env",
+                    "SF_KEY",
                 ],
             )
         assert result.exit_code == 0, result.output

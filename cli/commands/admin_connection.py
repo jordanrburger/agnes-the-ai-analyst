@@ -18,16 +18,21 @@ Each subcommand maps 1:1 to one HTTP endpoint:
 ``add`` covers every source type that has a spec in
 ``src/connection_specs.py``, not just Keboola: ``--config '<json>'`` (or
 ``--config-file``) carries the type's own shape. Keboola keeps its
-``--stack-url``/``--token`` shorthand — existing scripts are unaffected —
-and that shorthand is simply how the keboola config gets built. The generic
-flag is what keeps a NEW connector additive: it registers a spec and the CLI
-covers it with no per-type flag churn, which is the REST × CLI parity row in
-CONTRIBUTING.md's sync map (#2438).
+``--stack-url`` shorthand, which is simply how the keboola config gets
+built. The generic flag is what keeps a NEW connector additive: it registers
+a spec and the CLI covers it with no per-type flag churn, which is the
+REST × CLI parity row in CONTRIBUTING.md's sync map (#2438).
+
+``add``'s ``--token`` is REMOVED (see :func:`add_connection`): a secret on
+argv is readable by every process on the host, which the security playbook
+bans. ``--token-env NAME`` / ``--token-file PATH`` put only the name or the
+path there, and ``secret`` reads from a hidden prompt.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -182,6 +187,35 @@ def _resolve_add_config(
         raise typer.Exit(1) from exc
 
 
+def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) -> Optional[str]:
+    """The storage credential for ``add``, from a file or a named env var.
+
+    Never from argv — that is the whole point (security playbook §7). The
+    PATH or the variable NAME is on argv; the value is read here.
+    """
+    if token_env is not None:
+        if not token_env.strip():
+            typer.echo("Error: --token-env needs a variable NAME", err=True)
+            raise typer.Exit(1)
+        value = os.environ.get(token_env, "").strip()
+        if not value:
+            typer.echo(f"Error: ${token_env} is unset or empty", err=True)
+            raise typer.Exit(1)
+        return value
+    if token_file is None:
+        return None
+    try:
+        raw = sys.stdin.read() if token_file == "-" else Path(token_file).read_text()
+    except OSError as exc:
+        typer.echo(f"Error: could not read {token_file}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    value = raw.strip()
+    if not value:
+        typer.echo(f"Error: {token_file} is empty", err=True)
+        raise typer.Exit(1)
+    return value
+
+
 @admin_connection_app.command("specs")
 def list_specs(
     source_type: Optional[str] = typer.Option(None, "--source-type", help="Show only this source type"),
@@ -234,12 +268,23 @@ def add_connection(
     stack_url: Optional[str] = typer.Option(
         None, "--stack-url", help="Keboola shorthand for --config '{\"stack_url\": ...}'"
     ),
+    token_file: Optional[str] = typer.Option(
+        None,
+        "--token-file",
+        help="Read the connection's storage credential from this file ('-' = stdin) "
+        "and store it. The PATH is on argv; the secret never is",
+    ),
+    token_env: Optional[str] = typer.Option(
+        None,
+        "--token-env",
+        help="NAME of an environment variable holding the connection's storage "
+        "credential (e.g. --token-env KBC_TOKEN). The NAME is on argv; the value never is",
+    ),
     token: Optional[str] = typer.Option(
         None,
         "--token",
-        help="Store this value as the connection's storage credential. Prefer "
-        "`agnes admin connection secret <id>` (hidden prompt) — a token on argv is "
-        "visible to every process on the host",
+        hidden=True,
+        help="Removed — a secret on argv is readable by every process on the host",
     ),
     default: bool = typer.Option(False, "--default/--no-default", help="Set as default connection"),
 ):
@@ -251,14 +296,37 @@ def add_connection(
     locally against the same spec the admin API runs, so a missing key names
     the whole shape instead of costing a round-trip for one sentence.
 
-    ``--token`` is optional now. It was required, which forced a token onto
-    argv — where every process on the host can read it — for what is really
-    a second step; ``agnes admin connection secret <id>`` reads it from a
-    hidden prompt or a file instead, and is what the closing line points at
-    when no token is passed.
+    The credential is optional here and never travels on argv.
+    ``--token-file`` reads it from a file (``-`` = stdin) and ``--token-env``
+    from a named environment variable; omit both and
+    ``agnes admin connection secret <id>`` takes it from a hidden prompt
+    afterwards, which is what the closing line points at.
+
+    ``--token`` itself is **removed**: it put the value in
+    ``/proc/<pid>/cmdline`` and the shell history, which the security
+    playbook bans outright ("Passwords for a CLI: read from env or
+    ``typer.prompt(hide_input=True)``, never a ``typer.Option``" —
+    ``.claude/skills/agnes-conventions/references/security.md`` §7, and Devin
+    Review on #2438's PR, CWE-214). It stays declared but hidden so a script
+    still passing it fails with that sentence instead of an unknown-option
+    error that does not say what to do.
     """
+    if token is not None:
+        typer.echo(
+            "Error: --token is removed — a secret on argv is readable by every process "
+            "on the host (`ps`, /proc/<pid>/cmdline, shell history, CI logs).",
+            err=True,
+        )
+        typer.echo("  --token-env <NAME>   read it from that environment variable", err=True)
+        typer.echo("  --token-file <PATH>  read it from that file ('-' = stdin)", err=True)
+        typer.echo("  …or omit it and run `agnes admin connection secret <id>` (hidden prompt).", err=True)
+        raise typer.Exit(1)
+    if token_file is not None and token_env is not None:
+        typer.echo("Error: pass --token-file or --token-env, not both", err=True)
+        raise typer.Exit(1)
     resolved = _resolve_add_config(source_type, config, config_file, stack_url)
-    if token and not connection_spec(source_type).uses_connection_secret:
+    credential = _read_add_credential(token_file, token_env)
+    if credential and not connection_spec(source_type).uses_connection_secret:
         # Refusing beats a false success: the admin API does not type-restrict
         # `kind="storage"`, so this write would be accepted, badge the
         # connection as having a credential, and authenticate nothing — the
@@ -284,14 +352,14 @@ def add_connection(
     conn_id = body.get("id")
     typer.echo(f"Created connection id={conn_id}")
 
-    if token:
+    if credential:
         secret_resp = api_put(
             f"/api/admin/source-connections/{conn_id}/secret",
-            json={"value": token},
+            json={"value": credential},
         )
         if secret_resp.status_code not in (200, 204):
             _fail(secret_resp)
-        typer.echo(f"Token stored in vault for connection {conn_id}")
+        typer.echo(f"Credential stored in vault for connection {conn_id}")
         return
     # A connection with no credential registers fine and cannot query
     # anything — say so, and say what to run, rather than reporting success

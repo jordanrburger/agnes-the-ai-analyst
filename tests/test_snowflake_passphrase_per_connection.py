@@ -310,6 +310,49 @@ class TestTheAttachPathResolvesAWizardStoredCredential:
 
         assert resolve_snowflake_token_for_token_env("") == ""
 
+    def test_the_connection_slot_beats_the_shared_secret(self, sf_env, monkeypatch):
+        """Precedence is a security property, not a preference (Devin Review
+        on the PR, CWE-668).
+
+        Resolving the shared secret first meant that on any instance which
+        has one, a connection with its OWN credential ATTACHed with the
+        SHARED one — so a connection could authenticate as something other
+        than itself, and rotating its slot changed nothing until the shared
+        secret was also cleared. It also made the ATTACH path the one
+        consumer that disagreed: `_resolve_row_secret` and
+        `_resolve_row_passphrase` are both slot-first.
+        """
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_token_for_token_env,
+        )
+
+        _key_pair_row("sf-attach", is_default=True)
+        monkeypatch.setenv(SF_PRIVATE_KEY_ENV, "-----BEGIN PRIVATE KEY-----\nSHARED\n-----END PRIVATE KEY-----")
+
+        # The connector-side resolver reads the row, which is slot-first…
+        assert "sf-attach" in resolve_snowflake_token_for_token_env(SF_PRIVATE_KEY_ENV)
+        assert "SHARED" not in resolve_snowflake_token_for_token_env(SF_PRIVATE_KEY_ENV)
+        # …while the generic one sees only the shared value, which is exactly
+        # why the call sites must consult the connector first.
+        from src.orchestrator_security import resolve_remote_attach_token
+
+        assert "SHARED" in resolve_remote_attach_token(SF_PRIVATE_KEY_ENV)
+
+    def test_both_attach_call_sites_try_the_slot_first(self):
+        """The ordering pin. A slot-first resolver is worthless if a call
+        site asks the shared secret first and takes a non-empty answer."""
+        import pathlib as _p
+
+        for path in ("src/orchestrator.py", "src/db.py"):
+            src = _p.Path(path).read_text()
+            connector = src.index("resolve_snowflake_token_for_token_env(token_env)")
+            generic = src.index("resolve_remote_attach_token(token_env)")
+            assert connector < generic, (
+                f"{path} resolves the shared secret before the connection slot — a connection "
+                "with its own credential would attach with the shared one"
+            )
+
     def test_both_attach_call_sites_use_the_fallback(self):
         """Source-text pin: the rebuild path (src/orchestrator.py) and the
         query-time re-attach (src/db.py) must BOTH have it, or remote
@@ -321,10 +364,12 @@ class TestTheAttachPathResolvesAWizardStoredCredential:
             src = _p.Path(path).read_text()
             assert "resolve_snowflake_token_for_token_env" in src, f"{path} misses the fallback"
             # …and gated on the extension, so no other connector can be
-            # handed a Snowflake connection's credential.
+            # handed a Snowflake connection's credential. (Ordering relative
+            # to the generic resolver is owned by
+            # `test_both_attach_call_sites_try_the_slot_first`.)
             idx = src.index("resolve_snowflake_token_for_token_env")
             guard = src.rindex("extension == SF_EXTENSION", 0, idx)
-            assert src.index("resolve_remote_attach_token(token_env)") < guard < idx
+            assert guard < idx
 
 
 class TestTheEmptyPassphraseState:
