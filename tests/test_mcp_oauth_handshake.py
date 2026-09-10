@@ -203,6 +203,7 @@ def test_dynamic_client_registration_with_url_metadata(seeded_app):
             "logo_uri": "https://client.example.com/logo.png",
             "policy_uri": "https://client.example.com/privacy",
             "tos_uri": "https://client.example.com/terms",
+            "jwks_uri": "https://client.example.com/.well-known/jwks.json",
         },
     )
     assert r.status_code in (200, 201), r.text
@@ -216,8 +217,19 @@ def test_dynamic_client_registration_with_url_metadata(seeded_app):
     row = oauth_clients_repo().get_client(reg["client_id"])
     assert row is not None
     meta = row["client_metadata"]
-    assert meta["client_uri"] == "https://client.example.com/"
-    assert meta["logo_uri"] == "https://client.example.com/logo.png"
+    assert {
+        "client_uri": meta["client_uri"],
+        "logo_uri": meta["logo_uri"],
+        "policy_uri": meta["policy_uri"],
+        "tos_uri": meta["tos_uri"],
+        "jwks_uri": meta["jwks_uri"],
+    } == {
+        "client_uri": "https://client.example.com/",
+        "logo_uri": "https://client.example.com/logo.png",
+        "policy_uri": "https://client.example.com/privacy",
+        "tos_uri": "https://client.example.com/terms",
+        "jwks_uri": "https://client.example.com/.well-known/jwks.json",
+    }
 
 
 def test_full_authorization_code_flow(seeded_app_fresh):
