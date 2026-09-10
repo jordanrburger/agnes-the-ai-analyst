@@ -402,6 +402,62 @@ auth:
 #   sampling:
 #     chat.tool_call: 0.1   # keep 1 in 10 chat tool-call rows
 
+# --- Observability: content export policy (LLM observability design, 2026-09-08) ---
+# Prompt and completion TEXT leaves this instance (on OTLP spans, and through
+# the embedded engine's telemetry relay) only under a recorded decision. Sizes
+# and token counts are always exported; text never is unless `mode` is set AND
+# the consent fields below are filled in — a mode without a basis is treated as
+# `off` and logged at startup. `AGNES_OTEL_CAPTURE_CONTENT` is deprecated and
+# no longer enables content on its own. The effective policy is written to the
+# audit trail once per start (`observability.content_export`).
+# observability:
+#   content_export:
+#     mode: off             # off | pseudonymized | full
+#                           # pseudonymized = every exported text goes through
+#                           # this instance's anonymizer first (stable
+#                           # EMAIL_<hmac>/PERSON_<hmac> tokens, never the value)
+#     placement: operator   # operator | third_party — who runs the collector
+#                           # (T1 vs T2 in docs/observability.md)
+#     basis: ""             # the contract clause / DPA reference / "internal dev instance" that permits it
+#     approved_by: ""       # a person, never blank unless mode is off
+#     approved_at: ""       # ISO date — required; an undated approval is off
+#     workloads: []         # allowlist of workloads whose content may leave;
+#                           # empty = every workload once mode is not off. An
+#                           # operator may open builder/corporate-memory
+#                           # content for quality work while keeping chat at
+#                           # off — content classes differ by workload:
+#                           #   chat / agent_api      — prompt: the customer's own conversation and data;
+#                           #                           completion: the customer's own conversation
+#                           #   extraction (facts,    — prompt: the customer's document;
+#                           #   OCR, vision, NER)       completion: a derived artifact (facts, proposals)
+#                           #   builder               — prompt: an admin-authored draft plus candidate ids;
+#                           #                           completion: a config patch
+#                           #   corporate_memory /    — prompt: employee notes, catalog text;
+#                           #   knowledge /             completion: derived notes
+#                           #   semantic_layer
+#                           # An unknown workload name is dropped and warned
+#                           # about at startup rather than silently kept.
+#   conversation_export:    # optional push sink for the conversation-corpus
+#                           # export (design 2026-09-08 §3.12) — a
+#                           # `conversation-export` worker job POSTs
+#                           # newline-delimited JSON batches of completed
+#                           # conversations to `endpoint` on a schedule.
+#                           # Unset (the default) = the scheduler never
+#                           # enqueues the job. Same content-export policy
+#                           # gate as the pull endpoint above (`GET
+#                           # /api/admin/conversations/corpus`): refuses
+#                           # with no outbound request at all, and never
+#                           # moves the watermark, when `content_export`
+#                           # above is off or excludes workload `chat`.
+#     endpoint: ""          # https URL the batches are POSTed to; blank = off
+#     headers_secret_env: "" # name of an env var holding
+#                           # OTEL_EXPORTER_OTLP_HEADERS-shaped
+#                           # "k1=v1,k2=v2" auth headers — never the header
+#                           # value itself in this file
+#     interval_minutes: 60  # how often the scheduler enqueues the job
+#     surfaces: []          # optional allowlist (web, slack_dm, api, ...);
+#                           # empty = every surface
+
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
 # key below defaults to 0 = keep forever = the daily retention-prune
@@ -414,6 +470,7 @@ auth:
 #                                      # touches sync_state (current per-table
 #                                      # state, not a trail).
 #   llm_usage_days: 0                 # llm_usage rows (per-call token ledger), by created_at.
+#   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
 #   usage_events_days: 0              # usage_events rows, by occurred_at. The
@@ -472,6 +529,20 @@ auth:
 #                                    # UI only — the store APIs and
 #                                    # /api/admin/share-requests* keep serving, so a
 #                                    # queued agent share is still decidable by API.
+#
+#   onboarding_enabled: false        # Kill switch for the ANALYST onboarding layer:
+#                                    # the four guided coach-mark tours (welcome on
+#                                    # /chat, /agents, Connect, skill-builder) and the
+#                                    # analyst checklist card in the rail foot, with
+#                                    # its popover, replay and the profile menu's
+#                                    # "Start over onboarding" entry. Defaults to TRUE
+#                                    # (onboarding on) — set false for an instance
+#                                    # whose users already know the product. The ADMIN
+#                                    # setup chain is a separate card and stays. UI
+#                                    # only: /api/chat/journey keeps recording steps,
+#                                    # so turning it back on resumes each user where
+#                                    # they were. Env override:
+#                                    # AGNES_ONBOARDING_ENABLED.
 
 # --- Library & Store trust vocabulary (optional, opt-in) ---
 # Both default to false so a routine upgrade never changes what existing
@@ -654,6 +725,16 @@ telegram:
 # AGNES_ALERT_WEBHOOK_URL.
 notifications:
   alert_webhook_url: ""
+
+# --- Issue reporting (optional) ---
+# Where "Report a problem" (web), `agnes issue report` and the report_issue
+# MCP tool mirror a one-message summary: an incoming webhook that accepts
+# {"text": "..."} (Slack, Mattermost, Google Chat, Discord). The report is
+# always stored in the instance; this is the copy for the team's channel.
+# Env override: AGNES_ISSUES_WEBHOOK_URL. Requires the Postgres app-state
+# backend.
+issues:
+  webhook_url: ""
 
 # --- Jira integration (optional) ---
 # NOT configured here. connectors/jira/service.py reads JIRA_* environment
@@ -1118,6 +1199,12 @@ chat:
   #        connection re-checked post-DNS against link-local/metadata/private
   #        ranges (DNS-rebinding protection). Ignoring the proxy is not a
   #        bypass — the internal network has no other route out.
+  #        This mode REQUIRES that sidecar to be running: without it sandboxes
+  #        have no egress at all, so Agnes refuses to start chat (503 on every
+  #        /chat route) and logs the `docker compose --profile
+  #        chat-docker-egress up -d egress-proxy` command. A provisioned VM
+  #        activates that profile from this very key, so setting it here is
+  #        enough there.
   # docker_egress_mode: none
   # Hostnames reachable in allowlist mode (exact or *.suffix wildcards).
   # Cloud metadata endpoints stay blocked even if listed.

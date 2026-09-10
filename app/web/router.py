@@ -53,6 +53,7 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_news_enabled,
+    get_onboarding_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -319,6 +320,23 @@ def _data_apps_nav_enabled() -> bool:
         return False
 
 
+def _issue_reporting_available() -> bool:
+    """Whether the "Report a problem" rail/user-menu entry and dialog should
+    render. Issue reports (``issue_reports``/``issue_comments``) are a
+    Postgres-only table pair (A3 PG-first ratchet) — a DuckDB-backed instance
+    shows no button rather than one that 501s. Read live (never cached at
+    import time), same reasoning as ``_data_apps_nav_enabled`` above: an
+    instance's app-state backend does not flip mid-process today, but the
+    live read costs nothing and keeps this in step with the source of truth
+    rather than a snapshot of it."""
+    try:
+        from src.repositories import use_pg
+
+        return bool(use_pg())
+    except Exception:
+        return False
+
+
 def _admin_setup_rail() -> object:
     """The admin's setup chain for the rail, or None.
 
@@ -371,6 +389,45 @@ def _journey_rail(user_id: object) -> object:
 
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
+
+
+def _onboarding_enabled() -> bool:
+    """Whether the unattended onboarding layer renders at all
+    (``features.onboarding_enabled``, the ``onboarding`` switch).
+
+    A Jinja global for the same reason `data_apps_enabled` above is: the three
+    surfaces it gates live in `_app_rail.html` and `_app_scripts.html`, shared
+    by both context builders (`_build_context` for `base.html`, `_chrome_ctx`
+    for `base_ds.html`/`base_page.html`), so threading it per-route would gate
+    one layout and miss the other.
+
+    Off hides the checklist card, its popover, the profile menu's "Start over
+    onboarding" entry, and stamps `window._agOnboardingEnabled = false` — which
+    is what stops `tour.js` launching or resuming a tour and
+    `chat_onboarding.js` painting the checklist. Nothing server-side is
+    disabled: `/api/chat/journey` keeps recording steps, so flipping the switch
+    back on resumes each user where they were.
+
+    Delegates to `instance_config.get_onboarding_enabled` rather than reading
+    the switch itself: `/api/admin/config-surface` resolves the same knob
+    through that function, and a second read path here is how the pages and
+    the operator-facing inventory come to disagree.
+
+    Re-read per call (not cached at import) so an admin flipping it in
+    /admin/server-config takes effect without a process restart — and so the
+    env-var override the tests set applies immediately.
+
+    True on any failure: onboarding is the pre-switch behaviour, and a config
+    read that throws must not silently retire a surface every instance has.
+    """
+    try:
+        return get_onboarding_enabled()
+    except Exception:
+        logger.warning("rail: onboarding switch unreadable — leaving onboarding on", exc_info=True)
+        return True
+
+
+templates.env.globals["onboarding_enabled"] = _onboarding_enabled
 
 
 def _is_paper_theme() -> bool:
@@ -1650,7 +1707,16 @@ async def me_connections_page(
         connected_source=connected,
         connected_name=connected_name,
         connect_error=CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
-        retry_source=retry,
+        # `retry` (the authorize URL) is useless for this one code — the
+        # authorize call would just 303 right back with the same error, since
+        # nothing about retrying changes whether a client is registered. An
+        # admin gets a link to the fix instead; a non-admin already has the
+        # fixed "contact your admin" message and no action of their own to
+        # take, so no link renders for them.
+        connect_error_admin_fix_source=(
+            retry if error_code == "client_registration_missing" and caller_is_admin else ""
+        ),
+        retry_source=retry if error_code != "client_registration_missing" else "",
     )
     return templates.TemplateResponse(request, "me_connections.html", ctx)
 
@@ -4708,7 +4774,7 @@ def _definition_is_rich(html: str) -> bool:
     """
     import re as _re
 
-    body = _re.sub(r"</?(?:p|br)\s*/?>", "", html or "", flags=_re.I)
+    body = _re.sub(r"</?(?:p|br)\s*/?>", "", html or "", flags=_re.IGNORECASE)
     return "<" in body
 
 
@@ -7091,6 +7157,10 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
+        # "Report a problem" rail/user-menu entry + dialog — issue reports
+        # are a Postgres-only table pair (A3 PG-first ratchet), so a
+        # DuckDB-backed instance shows no button rather than one that 501s.
+        "can_report_issue": _issue_reporting_available(),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -7251,6 +7321,8 @@ async def data_app_detail_page(
     hiding it for a viewer avoids a page-load fetch that would 403).
     """
     from app.api.data_apps import _can_view, _serialize
+    from app.resource_types import ResourceType
+    from app.services.library_sharing import visibility_for
     from src.repositories import data_apps_repo, users_repo
 
     row = data_apps_repo().get_by_slug(slug)
@@ -7265,6 +7337,11 @@ async def data_app_detail_page(
     is_admin = is_user_admin(user["id"])
     is_owner = user["id"] == row["owner_user_id"]
     can_manage = is_owner or is_admin
+    # A linked app's owner_user_id is a synthetic `system` row that never
+    # matches a real visitor, so only Admin (never a "linked app owner")
+    # gets the sharing control there — the same predicate `can_manage`
+    # already encodes.
+    can_share = can_manage
 
     owner = users_repo().get_by_id(row["owner_user_id"])
     serialized = _serialize(row)
@@ -7280,6 +7357,8 @@ async def data_app_detail_page(
             "is_owner": is_owner,
             "is_admin": is_admin,
             "can_manage": can_manage,
+            "can_share": can_share,
+            "visibility": visibility_for(ResourceType.DATA_APP.value, slug),
         },
     )
 
@@ -7292,6 +7371,29 @@ async def me_memory_mining(
     """User-facing privacy control: opt in/out of having one's own session
     transcripts mined into shared corporate memory (design spec §4.4)."""
     return templates.TemplateResponse(request, "me_memory_mining.html", _chrome_ctx(request, user))
+
+
+@router.get("/me/issues", response_class=HTMLResponse)
+async def me_issues_page(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """A reporter's own "Report a problem" filings — step 3 of the issue-
+    reporting design, pulled forward on its own (see
+    docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
+
+    The page itself is a static shell: list, filter and detail are all
+    fetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,
+    ``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by
+    ``issue_pages.js`` — no new REST surface. Gated the same way the rail's
+    "Report a problem" button and dialog are: issue reports are a
+    Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
+    instance redirects home rather than rendering a page that fetches a
+    501 on load.
+    """
+    if not _issue_reporting_available():
+        return RedirectResponse("/", status_code=302)
+    return templates.TemplateResponse(request, "me_issues.html", _chrome_ctx(request, user))
 
 
 @router.get("/admin/store/lint", response_class=HTMLResponse)
@@ -7335,6 +7437,28 @@ async def store_lint_admin_page(
             "include_dismissed": include_dismissed,
         },
     )
+
+
+@router.get("/admin/issues", response_class=HTMLResponse)
+async def admin_issues_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    """The issue-report queue across every reporter — step 3 of the issue-
+    reporting design, pulled forward on its own (see ``/me/issues`` above and
+    docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
+
+    Same static-shell shape as ``/me/issues``: list, filter, detail, reply
+    and resolve all run against the EXISTING JSON API (``GET
+    /api/admin/issues``, ``GET /api/issues/{id}``, ``POST
+    /api/issues/{id}/comments``, ``POST /api/admin/issues/{id}/resolve``) via
+    ``issue_pages.js`` in its admin mode — no new REST surface. Same
+    Postgres-only gate as ``/me/issues``: a DuckDB-backed instance redirects
+    home rather than rendering a queue that would 501 on load.
+    """
+    if not _issue_reporting_available():
+        return RedirectResponse("/", status_code=302)
+    return templates.TemplateResponse(request, "admin_issues.html", _chrome_ctx(request, user))
 
 
 @router.get("/admin/studio", response_class=HTMLResponse)
