@@ -293,13 +293,33 @@
          that produced it. #}
       <div class="cld-hero{% if admin_notice %} is-setup{% elif home_no_reach %} is-bare{% endif %}" id="chat-hero"
            data-landing-state="{{ landing_state }}" data-landing-role="{{ landing_role }}">
-        {# The orb, with a halo built from the two tokens whose arc matches its
-           own gradient — violet through sky, which is what the raster orb runs
-           (sampled: indigo #001860 → #4860c0 → teal #189090). The halo is the
-           gradient's presence at page scale; the orb itself stays the mark. #}
+        {# The focal mark. On a white-labelled instance it is the OPERATOR's,
+           not ours: the rail already swaps its orb for `config.LOGO_SVG`, so an
+           instance that had put its own logo in the nav still met Agnes's orb
+           at 76px in the middle of the screen every user opens first.
+
+           Their MARK, not their lockup — a wide wordmark centred above a
+           heading reads as a second header rather than as the subject of the
+           page — and never the rail's derived initial: a single letter in a
+           box works at 30px in a nav strip and reads as a missing asset at
+           76px. A lockup with no mark therefore keeps the orb, which is at
+           least a drawn thing. `LOGO_SVG` gates the whole branch so "this
+           instance is branded" means the same here as it does in the rail.
+
+           No halo on theirs. Ours is built from the two tokens whose arc
+           matches the raster orb's own gradient — violet through sky (sampled:
+           indigo #001860 → #4860c0 → teal #189090) — so it reads as the orb's
+           light. Under someone else's mark it would be our gradient tinting
+           their brand. #}
+        {% if config.LOGO_SVG and config.LOGO_MARK_SVG %}
+        <span class="cld-orb is-brand" aria-hidden="true">
+          <span class="cld-brand-mark">{{ config.LOGO_MARK_SVG | safe }}</span>
+        </span>
+        {% else %}
         <span class="cld-orb" aria-hidden="true">
           {{ agnes_orb.orb(css_class='cld-orb-img', size=76) }}
         </span>
+        {% endif %}
         <div id="chat-agent-select" class="cloud-chat-agent-select" hidden
              data-brand="{{ instance_brand_short or 'Agnes' }}">
           {# An `h1` AROUND the button, not instead of it. The identity is both

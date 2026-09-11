@@ -842,3 +842,68 @@ class TestChatEmptyStatePill:
         assert resp.status_code == 200
         assert "rdb-semantic-links" not in resp.text
         assert "Browse metrics" not in resp.text
+
+
+class TestTheFocalMarkOnAWhiteLabelledInstance:
+    """Whose mark sits at the centre of the screen every user opens first.
+
+    The rail has honoured `instance.logo_svg` for a while; the hero did not,
+    so an operator who had replaced the nav logo with their own still met
+    Agnes's orb at 76px in the middle of the page. These pin the three
+    outcomes, including the one that deliberately does NOT use their config:
+    a lockup with no mark keeps the orb rather than falling through to the
+    rail's derived initial, which is a letter in a box and reads as a missing
+    asset at hero size.
+
+    Driven through the env vars rather than by patching the resolvers, because
+    that is the path an operator actually uses (`AGNES_INSTANCE_LOGO_*` >
+    `instance.yaml` > empty) and it exercises the same `config` proxy the
+    template reads.
+    """
+
+    LOCKUP = '<svg id="op-lockup" viewBox="0 0 120 24"><path d="M0 0h10v10H0z"/></svg>'
+    MARK = '<svg id="op-mark" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15"/></svg>'
+
+    def _hero(self, seeded_app, monkeypatch) -> str:
+        _enable_rail_chat(seeded_app, monkeypatch)
+        body = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        landing = _landing(body)
+        return landing[landing.index('id="chat-hero"') : landing.index('id="chat-agent-select"')]
+
+    def test_an_unbranded_instance_keeps_the_orb_and_its_halo(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_INSTANCE_LOGO_SVG", raising=False)
+        monkeypatch.delenv("AGNES_INSTANCE_LOGO_MARK_SVG", raising=False)
+        hero = self._hero(seeded_app, monkeypatch)
+        assert "cld-orb-img" in hero
+        assert "is-brand" not in hero, "the halo was dropped on an instance that has no mark"
+
+    def test_their_mark_replaces_the_orb_and_takes_no_halo(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_INSTANCE_LOGO_SVG", self.LOCKUP)
+        monkeypatch.setenv("AGNES_INSTANCE_LOGO_MARK_SVG", self.MARK)
+        hero = self._hero(seeded_app, monkeypatch)
+        assert 'id="op-mark"' in hero, "the operator's own mark never reached the hero"
+        assert "cld-orb-img" not in hero, "both marks rendered — two brands, one slot"
+        # `is-brand` is the whole of "no halo, no drop shadow in our accent"
+        # (style-custom.css). Asserted here because the alternative is a
+        # screenshot diff, and the failure mode is our gradient tinting
+        # somebody else's logo.
+        assert "cld-orb is-brand" in hero
+
+    def test_their_lockup_is_not_stretched_across_the_hero(self, seeded_app, monkeypatch):
+        """A lockup is a wordmark; centred above the heading it reads as a
+        second header. Only the MARK is eligible for this slot."""
+        monkeypatch.setenv("AGNES_INSTANCE_LOGO_SVG", self.LOCKUP)
+        monkeypatch.setenv("AGNES_INSTANCE_LOGO_MARK_SVG", self.MARK)
+        hero = self._hero(seeded_app, monkeypatch)
+        assert 'id="op-lockup"' not in hero
+
+    def test_a_lockup_with_no_mark_keeps_the_orb(self, seeded_app, monkeypatch):
+        """Not the rail's derived initial: `.rail-logo-mono` is a character in
+        a 30px strip, and the same treatment at 76px is the page's focal
+        element reading as a placeholder. The orb is at least a drawn thing."""
+        monkeypatch.setenv("AGNES_INSTANCE_LOGO_SVG", self.LOCKUP)
+        monkeypatch.delenv("AGNES_INSTANCE_LOGO_MARK_SVG", raising=False)
+        hero = self._hero(seeded_app, monkeypatch)
+        assert "cld-orb-img" in hero
+        assert "rail-logo-mono" not in hero
+        assert "is-brand" not in hero

@@ -6552,6 +6552,36 @@ details.section-card > summary {
     filter: drop-shadow(0 6px 18px color-mix(in srgb, var(--ds-kind-agent) 26%, transparent));
 }
 
+/* ---- Someone else's mark in that slot ----
+   A white-labelled instance puts its own mark here (chat.html gates this on
+   `LOGO_SVG` + `LOGO_MARK_SVG`, the same pair the rail reads). Nothing of ours
+   is applied to it: no halo, no drop shadow in our accent, no recolouring. An
+   operator's SVG carries its own fills, and one drawn in `currentColor`
+   inherits the hero's ink — the single case where following the theme is the
+   right answer rather than an override.
+
+   Sized by HEIGHT with the width free, because a mark is only USUALLY square
+   and a wordmark-ish one must not be squashed into a box we picked. The cap is
+   what stops a near-lockup from spanning the reading column. */
+.cld-orb.is-brand {
+    /* Mirrors the `size=76` chat.html passes the orb macro, so the two marks
+       occupy the same slot. */
+    --cld-mark-size: 76px;
+}
+.cld-orb.is-brand::before {
+    display: none;
+}
+.cld-brand-mark {
+    display: block;
+}
+.cld-brand-mark svg,
+.cld-brand-mark img {
+    display: block;
+    height: var(--cld-mark-size);
+    width: auto;
+    max-width: calc(var(--cld-mark-size) * 1.6);
+}
+
 /* ---- The description ----
    Who is answering, for EVERYONE. Held to a reading measure and centred under
    the identity it belongs to. */
