@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import UTC
 
 import httpx
 import pytest
@@ -84,7 +85,7 @@ def proxy_env(e2e_env, monkeypatch, shared_app):
     # refuse (see `_same_origin_serving_refused`). The gate itself is covered by
     # the dedicated tests below, which flip it off explicitly.
     (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True, "allow_same_origin": True}}))
-    import app.instance_config as instance_config
+    from app import instance_config
 
     instance_config._instance_config = None
 
@@ -127,7 +128,7 @@ def proxy_env(e2e_env, monkeypatch, shared_app):
 def _set_data_apps_config(data_dir, **overrides) -> None:
     """Overlay `instance.yaml`'s `data_apps:` block (merged with `enabled: True`)
     and drop the cached instance_config singleton so the next read picks it up."""
-    import app.instance_config as instance_config
+    from app import instance_config
 
     state = data_dir / "state"
     # `allow_same_origin` defaults on (path-prefix mechanics); a test exercising
@@ -382,7 +383,7 @@ def test_holding_page_hands_a_late_viewer_only_the_remaining_grace(client_grante
     A deploy already most of the way through its window now hands over only
     what is left of it.
     """
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     import app.api.data_apps_proxy as proxy_api
     from src.db import get_system_db
@@ -394,7 +395,7 @@ def test_holding_page_hands_a_late_viewer_only_the_remaining_grace(client_grante
         repo = DataAppsRepository(conn)
         app_id = repo.create(slug="late", name="LATE", owner_user_id="owner1")
         repo.set_state(app_id, "deploying")
-        stale = datetime.now(timezone.utc) - timedelta(seconds=360)
+        stale = datetime.now(UTC) - timedelta(seconds=360)
         conn.execute(
             "UPDATE data_apps SET updated_at = ?, last_deploy_at = ? WHERE id = ?",
             [stale, stale, app_id],
@@ -413,7 +414,7 @@ def test_holding_page_gives_a_freshly_woken_app_the_whole_grace(client_granted, 
     booting now, so a stale row must not shorten its window — only a deploy
     already under way gets the remainder.
     """
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     import app.api.data_apps_proxy as proxy_api
     from src.db import get_system_db
@@ -425,7 +426,7 @@ def test_holding_page_gives_a_freshly_woken_app_the_whole_grace(client_granted, 
         repo = DataAppsRepository(conn)
         app_id = repo.create(slug="woken", name="WOKEN", owner_user_id="owner1", sleep_mode="recreate")
         repo.set_state(app_id, "sleeping")
-        stale = datetime.now(timezone.utc) - timedelta(seconds=390)
+        stale = datetime.now(UTC) - timedelta(seconds=390)
         conn.execute(
             "UPDATE data_apps SET updated_at = ?, last_deploy_at = ? WHERE id = ?",
             [stale, stale, app_id],
@@ -475,9 +476,7 @@ def test_holding_page_carries_the_servers_reachable_states(client_granted, fake_
     assert f"const REACHABLE_STATES = {_json.dumps(sorted(REACHABLE_STATES))};" in r.text
 
 
-def test_holding_page_bounds_each_readiness_request_and_counts_http_errors(
-    client_granted, fake_runner, sleeping_app
-):
+def test_holding_page_bounds_each_readiness_request_and_counts_http_errors(client_granted, fake_runner, sleeping_app):
     """Two ways the bound could be escaped, both closed in the page itself:
     a request that never settles (nothing after the ``await`` ever runs, so
     neither the error count nor the deadline is reached) and an HTTP error
@@ -799,23 +798,20 @@ def test_readiness_stays_deploying_when_not_ready(client_granted, fake_runner):
 
 
 def test_ws_stranger_rejected_with_4403(client_stranger, running_app):
-    with pytest.raises(WebSocketDisconnect) as excinfo:
-        with client_stranger.websocket_connect("/apps/s/ws"):
-            pass
+    with pytest.raises(WebSocketDisconnect) as excinfo, client_stranger.websocket_connect("/apps/s/ws"):
+        pass
     assert excinfo.value.code == 4403
 
 
 def test_ws_missing_app_rejected_with_4404(client_granted):
-    with pytest.raises(WebSocketDisconnect) as excinfo:
-        with client_granted.websocket_connect("/apps/does-not-exist/ws"):
-            pass
+    with pytest.raises(WebSocketDisconnect) as excinfo, client_granted.websocket_connect("/apps/does-not-exist/ws"):
+        pass
     assert excinfo.value.code == 4404
 
 
 def test_ws_sleeping_app_rejected_with_4404(client_granted, sleeping_app):
-    with pytest.raises(WebSocketDisconnect) as excinfo:
-        with client_granted.websocket_connect("/apps/s/ws"):
-            pass
+    with pytest.raises(WebSocketDisconnect) as excinfo, client_granted.websocket_connect("/apps/s/ws"):
+        pass
     assert excinfo.value.code == 4404
 
 
@@ -880,9 +876,8 @@ def test_ws_same_origin_refused_by_default(client_granted, running_app, proxy_en
     """The WS bridge mirrors the HTTP gate — owner passes RBAC, so the only
     reason for the 4403 close here is the same-origin refusal."""
     _set_data_apps_config(proxy_env["data_dir"], allow_same_origin=False)
-    with pytest.raises(WebSocketDisconnect) as excinfo:
-        with client_granted.websocket_connect("/apps/s/ws"):
-            pass
+    with pytest.raises(WebSocketDisconnect) as excinfo, client_granted.websocket_connect("/apps/s/ws"):
+        pass
     assert excinfo.value.code == 4403
 
 
@@ -897,11 +892,13 @@ def test_ws_preview_token_passes_the_same_origin_gate(proxy_env, running_app, mi
     PR)."""
     _set_data_apps_config(proxy_env["data_dir"], allow_same_origin=False)
     tok = mint_preview("s", ttl_s=1800)
-    with proxy_env["client"].websocket_connect(
-        "/apps/s/ws", headers={"cookie": f"{_session_cookie()}; {tok.cookie}"}
-    ) as ws:
-        with pytest.raises(WebSocketDisconnect) as excinfo:
-            ws.receive_text()
+    with (
+        proxy_env["client"].websocket_connect(
+            "/apps/s/ws", headers={"cookie": f"{_session_cookie()}; {tok.cookie}"}
+        ) as ws,
+        pytest.raises(WebSocketDisconnect) as excinfo,
+    ):
+        ws.receive_text()
     assert excinfo.value.code == 1011
 
 
@@ -972,7 +969,7 @@ def test_session_cookie_gets_parent_domain_when_subdomain_base_set(proxy_env):
 
 
 def test_get_data_apps_config_hardened_against_none(monkeypatch):
-    import app.instance_config as instance_config
+    from app import instance_config
 
     monkeypatch.setattr(instance_config, "get_value", lambda *a, **k: None)
     assert instance_config.get_data_apps_config() == {}
@@ -983,7 +980,7 @@ def test_subdomain_middleware_survives_none_config(monkeypatch):
     import asyncio
 
     import app.data_apps_subdomain as subdomain_mod
-    import app.instance_config as instance_config
+    from app import instance_config
 
     monkeypatch.setattr(instance_config, "get_value", lambda *a, **k: None)
 
@@ -1215,19 +1212,19 @@ def test_a_paused_container_wakes_instead_of_latching(client_granted, fake_runne
 
 def test_the_grace_window_reads_the_deploy_timestamp():
     """Measured from when the boot began, not from now-ish defaults."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from app.api.data_apps_proxy import _within_start_grace
 
-    fresh = datetime.now(timezone.utc) - timedelta(seconds=5)
-    stale = datetime.now(timezone.utc) - timedelta(hours=3)
+    fresh = datetime.now(UTC) - timedelta(seconds=5)
+    stale = datetime.now(UTC) - timedelta(hours=3)
     assert _within_start_grace({"last_deploy_at": fresh}) is True
     assert _within_start_grace({"last_deploy_at": stale}) is False
     assert _within_start_grace({"last_deploy_at": None, "updated_at": fresh}) is True
     # A naive stamp from a DB session ahead of UTC lands in the "future";
     # the window is symmetric so a clock offset either way still reads as
     # recent rather than instantly expired (Devin Review on this PR).
-    future = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=2)
+    future = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=2)
     assert _within_start_grace({"last_deploy_at": future}) is True
     # No clock at all → not provably still starting.
     assert _within_start_grace({}) is False
@@ -1239,12 +1236,12 @@ def test_the_grace_window_follows_a_wake_not_only_a_deploy():
     path never refreshes it. Measuring from it alone would give a woken app a
     grace computed from a deploy days old, so the first refused connection
     after a wake would latch instead of holding (Devin Review on this PR)."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from app.api.data_apps_proxy import _within_start_grace
 
-    old_deploy = datetime.now(timezone.utc) - timedelta(days=3)
-    just_woken = datetime.now(timezone.utc) - timedelta(seconds=10)
+    old_deploy = datetime.now(UTC) - timedelta(days=3)
+    just_woken = datetime.now(UTC) - timedelta(seconds=10)
     assert _within_start_grace({"last_deploy_at": old_deploy, "updated_at": just_woken}) is True
     # ...and a stale row on both clocks is still out of grace.
     assert _within_start_grace({"last_deploy_at": old_deploy, "updated_at": old_deploy}) is False
@@ -1543,17 +1540,62 @@ def test_the_waking_page_polls_an_absolute_url_on_a_subdomain(monkeypatch):
 
 
 def test_the_subdomain_poll_falls_back_rather_than_guessing_a_host(monkeypatch):
-    """With no configured public URL there is nothing to point at — keep the
-    previous (relative) behaviour instead of inventing an origin."""
+    """With no `server.public_url` AND no pinned deployment origin
+    (`SERVER_URL`/`AGNES_BASE_URL`) configured, there is nothing to point
+    at — keep the previous (relative) behaviour instead of inventing an
+    origin. Safe because `proxy_app`'s own subdomain-readiness bypass
+    answers this same relative poll correctly regardless (see its test in
+    this file), rather than this function alone having to prevent the loop."""
     import app.instance_config as public_url_mod
     from app.api.data_apps_proxy import _readiness_poll_url
 
     monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "", raising=True)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
 
     class _Req:
         scope = {"agnes_data_app_subdomain": "s"}
 
     assert _readiness_poll_url(_Req(), "s") == "/api/data-apps/s/readiness"
+
+
+@pytest.mark.parametrize("key", ["SERVER_URL", "AGNES_BASE_URL"])
+def test_the_subdomain_poll_uses_the_pinned_deployment_origin_when_public_url_is_unset(monkeypatch, key):
+    """`app.auth.public_url.pinned_public_base_url()` (Terraform's `SERVER_URL`,
+    or `AGNES_BASE_URL`) is a fallback source for the absolute poll URL, so a
+    deployment that already sets one of these for OAuth/login redirects gets a
+    working absolute readiness poll without also having to set
+    `server.public_url` separately."""
+    import app.instance_config as public_url_mod
+    from app.api.data_apps_proxy import _readiness_poll_url
+
+    monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "", raising=True)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.setenv(key, "https://agnes.example.com/")
+
+    class _Req:
+        scope = {"agnes_data_app_subdomain": "s"}
+
+    assert _readiness_poll_url(_Req(), "s") == "https://agnes.example.com/api/data-apps/s/readiness"
+
+
+def test_relative_readiness_poll_still_resolves_on_the_apps_own_subdomain(client_granted, fake_runner, proxy_env):
+    """Regression: with no `server.public_url` configured, `_readiness_poll_url`
+    falls back to a relative URL (previous test) — and `DataAppSubdomainMiddleware`
+    rewrites that relative poll right back into THIS SAME proxy route, since it
+    has no `/api` carve-out. Before this fix, the catch-all route re-evaluated
+    the app's not-yet-ready state and handed back another holding page instead
+    of the real readiness JSON — so the poll could never observe a flip to
+    ready, even once the app genuinely was, because the one request meant to
+    tell it never reached `get_data_app_readiness`."""
+    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
+    _create_app_row(slug="s", state="deploying")
+    fake_runner._status = {"container": "running", "ready": True}
+
+    r = client_granted.get("/api/data-apps/s/readiness", headers={"host": "s.apps.example.com"})
+    assert r.status_code == 200
+    assert r.json() == {"state": "running", "ready": True}
 
 
 def test_logged_out_on_subdomain_redirects_to_the_main_host(proxy_client, running_app, proxy_env):
