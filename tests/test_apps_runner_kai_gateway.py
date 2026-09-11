@@ -10,6 +10,7 @@ the token swap and byte-exact streaming rather than a mocked transport.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import ssl
@@ -973,3 +974,94 @@ def test_forget_closes_the_envd_client_on_its_own_loop_from_a_worker_thread():
         assert rec.client is None and rec.id not in gw._registry
 
     _run(scenario())
+
+
+# --- the sidecar's own logs ------------------------------------------------------
+
+
+@pytest.fixture
+def _fresh_logging(monkeypatch, capsys):
+    """Let a test run the entrypoint's real logging setup and read back what
+    landed on the process's stderr — the stream `docker logs` shows.
+
+    `setup_logging` is process-global and idempotent, and pytest's own startup
+    has already called it, so the flag has to be reset for a second call to do
+    anything. The root logger is then put back exactly as it was: the handler
+    this installs holds a reference to pytest's capture object, which no other
+    test in this worker may inherit.
+
+    Yields a reader for the JSON lines written so far. Not a StringIO swapped
+    in for `sys.stderr`: pytest re-assigns that name when it resumes capturing
+    between the setup and call phases, so a handler built in the test body
+    would bind to pytest's object anyway and the swap would only hide where
+    the line really went.
+    """
+    import app.logging_config as lc
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    saved_access = logging.getLogger("uvicorn.access").level
+    monkeypatch.setattr(lc, "_CONFIGURED", False)
+    monkeypatch.delenv("DEBUG", raising=False)
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    try:
+        yield lambda: [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    finally:
+        lc._CONFIGURED = True
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+        logging.getLogger("uvicorn.access").setLevel(saved_access)
+
+
+def test_the_gateways_log_lines_reach_the_stream(gateway, _fresh_logging):
+    """The regression this exists for: `python -m services.apps_runner` used to
+    call `uvicorn.run` with no logging configured at all, and uvicorn's own
+    dictConfig only ever touches its `uvicorn*` loggers. The root logger kept
+    its bare default, so every INFO line the gateway writes — the whole
+    create/pause/reap trail — was dropped and `docker logs` showed the access
+    log and nothing else.
+    """
+    from services.apps_runner import __main__ as entrypoint
+
+    client, *_ = gateway
+    entrypoint.configure_logging()
+    body = _create(client).json()
+
+    lines = _fresh_logging()
+    created = [line for line in lines if line["message"].startswith(f"kai-sandbox {body['sandboxID']}: created")]
+    assert created, lines
+    assert created[0]["severity"] == "INFO"
+    assert created[0]["logger"] == "services.apps_runner.kai_sandbox_gateway"
+    # Named the way the rest of the fleet's lines are, so one log view covers
+    # the sidecar too (`_derive_slug` resolves to this whether the module runs
+    # as `__main__` under `-m` or is imported under its dotted name).
+    assert created[0]["service"] == "apps_runner"
+
+
+def test_the_sidecar_answers_to_log_level(gateway, _fresh_logging, monkeypatch):
+    """LOG_LEVEL, the same var as every other Agnes process — not a level
+    hardcoded at the entrypoint."""
+    from services.apps_runner import __main__ as entrypoint
+
+    client, *_ = gateway
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    entrypoint.configure_logging()
+    _create(client)
+    assert not [line for line in _fresh_logging() if ": created" in line["message"]]
+    assert logging.getLogger().level == logging.WARNING
+
+
+def test_the_entrypoint_keeps_uvicorn_from_reconfiguring_logging(monkeypatch):
+    """`uvicorn.run` must be called with `log_config=None`. Uvicorn otherwise
+    runs its own dictConfig from inside `run()` — after ours — and takes its
+    loggers back off the root handler, undoing the level and the JSON format
+    the entrypoint just installed. That undo is invisible in any test that
+    calls `configure_logging` directly, hence this one.
+    """
+    from services.apps_runner import __main__ as entrypoint
+
+    calls: list[dict] = []
+    monkeypatch.setattr(entrypoint, "configure_logging", lambda: None)
+    monkeypatch.setattr(entrypoint.uvicorn, "run", lambda app, **kw: calls.append(kw))
+    entrypoint.main()
+    assert calls == [{"host": "0.0.0.0", "port": 8600, "log_config": None}]

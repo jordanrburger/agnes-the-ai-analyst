@@ -258,6 +258,19 @@ def test_host_mount_overlay_covers_every_base_service_that_mounts_data():
     )
 
 
+#: Env vars the sidecar reads that are NOT deployment knobs, and must not be
+#: listed in its compose `environment:` block.
+#:
+#: - ``HOSTNAME`` is set by the Docker runtime per container; listing it would
+#:   overwrite the container id the code looks up itself.
+#: - ``AGNES_URL`` is read with a two-arg ``os.environ.get(name, default)``, so
+#:   a compose line passing it through empty (the `${VAR:-}` shape every knob
+#:   below uses) would hand the code ``""`` rather than fall back to its
+#:   default control-plane URL, and break the audit report-back. Make the read
+#:   empty-safe first if this ever needs to become a knob.
+_APPS_RUNNER_NON_KNOBS = frozenset({"HOSTNAME", "AGNES_URL"})
+
+
 def test_apps_runner_env_knobs_are_actually_reachable():
     """apps-runner has no `env_file: .env`, so it sees ONLY the variables named
     in its compose `environment:` block.
@@ -266,13 +279,22 @@ def test_apps_runner_env_knobs_are_actually_reachable():
     the setting is a dead knob: documented, unit-tested against os.environ, and
     silently unreachable on a real deployment. (`app` is the opposite case — it
     does carry `env_file: .env`, so its own knobs need no listing.)
+
+    Scanned by shape, not by prefix: the first version of this guard matched
+    ``APPS_RUNNER_*`` only, and the whole ``KAI_SANDBOX_*`` family the
+    kai-sandbox gateway added later — ceilings, timeouts, the state directory —
+    slipped past it and shipped unreachable, documented in docs/cloud-chat.md
+    as knobs an operator could set.
     """
 
     src = Path(__file__).resolve().parents[1] / "services" / "apps_runner"
     read_by_code = set()
     for py in src.glob("*.py"):
-        read_by_code |= set(re.findall(r'os\.environ\.get\(\s*"(APPS_RUNNER_[A-Z_]+)"', py.read_text()))
-        read_by_code |= set(re.findall(r'_ENV\s*=\s*"(APPS_RUNNER_[A-Z_]+)"', py.read_text()))
+        text = py.read_text()
+        read_by_code |= set(re.findall(r'os\.environ\.get\(\s*"([A-Z][A-Z0-9_]*)"', text))
+        read_by_code |= set(re.findall(r'_env_float\(\s*"([A-Z][A-Z0-9_]*)"', text))
+        read_by_code |= set(re.findall(r'_ENV\s*=\s*"([A-Z][A-Z0-9_]*)"', text))
+    read_by_code -= _APPS_RUNNER_NON_KNOBS
 
     svc = _service("apps-runner")
     assert not svc.get("env_file"), "premise moved — apps-runner now has an env_file, relax this guard"
@@ -283,6 +305,19 @@ def test_apps_runner_env_knobs_are_actually_reachable():
         f"apps-runner reads {missing} but compose never passes them in — with no env_file, "
         "a value set in .env never reaches the process and the knob does nothing"
     )
+
+
+def test_apps_runner_logging_env_is_passed_through():
+    """The sidecar configures its own logging (services/apps_runner/__main__.py)
+    and must answer to the same two vars as every other Agnes process.
+
+    Covered by the reachability guard above only as long as the entrypoint
+    lives in this package; pinned separately because the failure is silent —
+    the sidecar would keep logging at INFO in the JSON format on a deployment
+    that set LOG_LEVEL=debug everywhere else.
+    """
+    declared = {e.split("=", 1)[0] for e in _service("apps-runner").get("environment", [])}
+    assert {"LOG_LEVEL", "DEBUG"} <= declared
 
 
 def test_egress_proxy_declares_a_liveness_probe():
