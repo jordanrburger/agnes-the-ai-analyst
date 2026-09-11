@@ -198,24 +198,37 @@ class TestOperatorWidgetHandOff:
         src = self._source()
         assert "window.Marker" in src
         open_body = src[src.index("function open() {") : src.index("function openDialog() {")]
-        assert "widget()" in open_body
-        assert "openWidget(m)" in open_body
+        assert "if (!widget())" in open_body
+        assert "openWidget()" in open_body
         # Both branches end in the dialog when there is no widget or the hand-off fails.
         assert open_body.count("openDialog()") == 2
         assert ".catch(" in open_body
 
     def test_hand_off_sets_reporter_custom_data_then_captures(self):
         src = self._source()
-        body = src[src.index("function openWidget(m) {") : src.index("function open() {")]
+        body = src[src.index("function openWidget() {") : src.index("function open() {")]
         assert body.index("setReporter") < body.index("setCustomData") < body.index('capture("fullscreen")')
         assert 'getAttribute("data-reporter-email")' in body
+
+    def test_widget_is_re_read_after_the_version_fetch(self):
+        """The loader may swap its queue for the SDK — draining the queue —
+        while the version fetch is in flight; calls sent to the abandoned
+        queue afterwards never replay (third Devin round). So the widget
+        object is taken AFTER the await, immediately before the calls, and a
+        widget that vanished meanwhile rejects into the dialog fallback."""
+        src = self._source()
+        body = src[src.index("function openWidget() {") : src.index("function open() {")]
+        assert body.index("version().then(") < body.index("var m = widget();") < body.index("setReporter")
+        assert 'if (!m) throw new Error("widget gone");' in body
+        # No click-time object is passed in — the signature takes nothing.
+        assert "function openWidget(m)" not in src
 
     def test_custom_data_carries_every_dialog_chip(self):
         """The chips the native dialog rendered — page, version, browser, chat
         session, recent errors — must all reach the widget, under a prefix
         that cannot collide with the operator's own snippet."""
         src = self._source()
-        body = src[src.index("function widgetCustomData(env) {") : src.index("function openWidget(m) {")]
+        body = src[src.index("function widgetCustomData(env) {") : src.index("function openWidget() {")]
         for key in (
             "agnes_page",
             "agnes_app_version",
@@ -272,7 +285,7 @@ class TestOperatorWidgetHandOff:
         review on #2444). A queued capture now waits for the widget's own
         `load` event, bounded, and the native dialog opens past the deadline."""
         src = self._source()
-        body = src[src.index("function openWidget(m) {") : src.index("function open() {")]
+        body = src[src.index("function openWidget() {") : src.index("function open() {")]
         # Queue vs loaded SDK is decided by the loader's `__cs` queue BEFORE
         # the call — `capture`'s return value is void in both states, so it
         # can never be the signal (second Devin round).

@@ -202,8 +202,16 @@
   // cancelled — so it cannot pop up later, over the dialog, if the script
   // finally arrives — before the native dialog opens. A call made against
   // the loaded SDK needs no wait: the editor is already opening.
-  function openWidget(m) {
+  //
+  // window.Marker is read AFTER the version fetch resolves, not at click
+  // time: the loader may swap the queue for the SDK (draining the queue as
+  // it goes) while that fetch is in flight, and calls sent to the abandoned
+  // queue afterwards would never replay. Between the read below and the
+  // capture call there is no await, so the object cannot change under us.
+  function openWidget() {
     return version().then(function (v) {
+      var m = widget();
+      if (!m) throw new Error("widget gone");
       var email = dlg.getAttribute("data-reporter-email") || "";
       var name = dlg.getAttribute("data-reporter-name") || email;
       if (email && typeof m.setReporter === "function") m.setReporter({ email: email, fullName: name });
@@ -237,17 +245,16 @@
 
   function open() {
     _closeUserMenu();
-    var m = widget();
-    if (m) {
-      openWidget(m).catch(function () {
-        // The hand-off failed (a widget method threw, or the widget script
-        // never loaded) — fall back to the native dialog so the click still
-        // leads somewhere.
-        openDialog();
-      });
+    if (!widget()) {
+      openDialog();
       return;
     }
-    openDialog();
+    openWidget().catch(function () {
+      // The hand-off failed (a widget method threw, the widget vanished, or
+      // its script never loaded) — fall back to the native dialog so the
+      // click still leads somewhere.
+      openDialog();
+    });
   }
 
   function openDialog() {
