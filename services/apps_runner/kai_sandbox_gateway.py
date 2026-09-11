@@ -63,6 +63,7 @@ import datetime as dt
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -89,6 +90,11 @@ API_KEY_RE = re.compile(r"^e2b_[0-9a-f]+$")
 CONTAINER_NAME_PREFIX = "agnes-kaisbx-"
 OWNER_LABEL = "agnes.kai-sandbox"
 ID_LABEL = "agnes.kai-sandbox.id"
+#: Which gateway a container belongs to. Docker labels are daemon-wide while
+#: each compose stack has its own state directory and its own gateway key, so
+#: reconcile scopes its "remove what nothing can address" sweep to containers
+#: carrying THIS gateway's scope — a fingerprint of the key, never the key.
+SCOPE_LABEL = "agnes.kai-sandbox.scope"
 #: Reported to the SDK; every value >= 0.6.4 selects identical client behaviour
 #: and the image really does run envd 0.7.0.
 ENVD_VERSION = "0.7.0"
@@ -151,12 +157,26 @@ class GatewayConfig:
     def api_key_valid(self) -> bool:
         return bool(API_KEY_RE.match(self.api_key))
 
+    @property
+    def scope(self) -> str:
+        import hashlib
 
-def _env_float(name: str, default: float) -> float:
+        return hashlib.sha256(b"kai-sandbox/scope/v1\x00" + self.api_key.encode()).hexdigest()[:16]
+
+
+def _env_float(name: str, default: float, *, minimum: float, maximum: float | None = None) -> float:
+    """A finite number within bounds, or ``default``. A negative CPU share,
+    ``nan`` timeout or port 0 would otherwise reach Docker or a sleep loop."""
+    raw = os.environ.get(name, "").strip()
     try:
-        return float(os.environ.get(name, "") or default)
+        value = float(raw) if raw else default
     except ValueError:
         return default
+    if math.isnan(value) or math.isinf(value):
+        return default
+    if value < minimum or (maximum is not None and value > maximum):
+        return default
+    return value
 
 
 def _cfg() -> GatewayConfig:
@@ -166,13 +186,13 @@ def _cfg() -> GatewayConfig:
         network=os.environ.get("KAI_SANDBOX_NETWORK", "").strip() or "agnes-kai-sandbox",
         state_dir=Path(os.environ.get("KAI_SANDBOX_STATE_DIR", "").strip() or "/data/kai-sandbox"),
         mem_limit=os.environ.get("KAI_SANDBOX_MEM_LIMIT", "").strip() or "1g",
-        cpus=_env_float("KAI_SANDBOX_CPUS", 1.0),
-        pids_limit=int(_env_float("KAI_SANDBOX_PIDS_LIMIT", 512)),
-        default_timeout_s=int(_env_float("KAI_SANDBOX_DEFAULT_TIMEOUT_S", 300)),
-        ready_timeout_s=_env_float("KAI_SANDBOX_READY_TIMEOUT_S", 50),
-        proxy_ready_timeout_s=_env_float("KAI_SANDBOX_PROXY_READY_TIMEOUT_S", 120),
-        paused_max_age_s=_env_float("KAI_SANDBOX_PAUSED_MAX_AGE_S", 14 * 24 * 3600),
-        envd_port=int(_env_float("KAI_SANDBOX_ENVD_PORT", 49983)),
+        cpus=_env_float("KAI_SANDBOX_CPUS", 1.0, minimum=0.1, maximum=1024),
+        pids_limit=int(_env_float("KAI_SANDBOX_PIDS_LIMIT", 512, minimum=0, maximum=1_000_000)),
+        default_timeout_s=int(_env_float("KAI_SANDBOX_DEFAULT_TIMEOUT_S", 300, minimum=1, maximum=7 * 86400)),
+        ready_timeout_s=_env_float("KAI_SANDBOX_READY_TIMEOUT_S", 50, minimum=0, maximum=600),
+        proxy_ready_timeout_s=_env_float("KAI_SANDBOX_PROXY_READY_TIMEOUT_S", 120, minimum=0, maximum=600),
+        paused_max_age_s=_env_float("KAI_SANDBOX_PAUSED_MAX_AGE_S", 14 * 24 * 3600, minimum=60),
+        envd_port=int(_env_float("KAI_SANDBOX_ENVD_PORT", 49983, minimum=1, maximum=65535)),
     )
 
 
@@ -375,12 +395,18 @@ def _inspect(cfg: GatewayConfig, rec: Sandbox) -> str | None:
     return status
 
 
-def _adopt_status(rec: Sandbox, status: str) -> None:
+def _adopt_status(rec: Sandbox, status: str, *, authoritative: bool) -> None:
     """Make the record agree with what the daemon says (a pause or unpause
-    that happened outside this process — an operator's hand, a restart)."""
+    that happened outside this process — an operator's hand, a restart).
+
+    Only a holder of the record's lock may move it towards ``running``: an
+    inspection that raced the reaper (read "running" a moment before the
+    pause, applied after it) would otherwise flip a paused record back and
+    connect would skip the unpause. Moving towards ``paused`` is always safe —
+    an unpause of a running container is a no-op the code tolerates."""
     if status == STATE_PAUSED and rec.state != STATE_PAUSED:
         rec.state, rec.paused_at = STATE_PAUSED, rec.paused_at or time.time()
-    elif status == STATE_RUNNING and rec.state != STATE_RUNNING:
+    elif authoritative and status == STATE_RUNNING and rec.state != STATE_RUNNING:
         rec.state, rec.paused_at = STATE_RUNNING, None
 
 
@@ -422,7 +448,7 @@ async def _get(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
     status = await asyncio.to_thread(_inspect, cfg, rec)
     if status is None:
         return None
-    _adopt_status(rec, status)
+    _adopt_status(rec, status, authoritative=False)
     return rec
 
 
@@ -434,36 +460,49 @@ async def _require(cfg: GatewayConfig, sandbox_id: str) -> Sandbox:
 
 
 def _list_state_ids(cfg: GatewayConfig) -> list[str]:
-    try:
-        return sorted(p.stem for p in cfg.state_dir.glob("kai*.json") if SANDBOX_ID_RE.match(p.stem))
-    except OSError:
+    """Every persisted sandbox id. An unreadable directory RAISES: "no records"
+    and "cannot tell which records exist" must never look the same to the
+    sweep below, which removes what it cannot find a record for."""
+    if not cfg.state_dir.exists():
         return []
+    return sorted(p.stem for p in cfg.state_dir.iterdir() if p.suffix == ".json" and SANDBOX_ID_RE.match(p.stem))
 
 
-def _list_labelled_containers():
-    return _docker().containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"})
+def _list_labelled_containers(cfg: GatewayConfig):
+    return _docker().containers.list(all=True, filters={"label": [f"{OWNER_LABEL}=1", f"{SCOPE_LABEL}={cfg.scope}"]})
 
 
-async def reconcile() -> None:
+async def reconcile() -> bool:
     """Rebuild the registry after a restart: every state file is re-checked
-    against its container, and a labelled container with no state file (a
-    crash between ``run`` and ``_save``) is removed — nothing can address it."""
+    against its container, and a container of THIS gateway (scope label) with
+    no state file — a crash between ``run`` and ``_save`` — is removed, since
+    nothing can address it. ``False`` when either side could not be read; the
+    caller retries, and nothing is removed on a pass that could not see the
+    records."""
     cfg = _cfg()
+    try:
+        ids = await asyncio.to_thread(_list_state_ids, cfg)
+    except OSError:
+        logger.warning(
+            "kai-sandbox reconcile: state directory %s unreadable; retrying later", cfg.state_dir, exc_info=True
+        )
+        return False
     known: set[str] = set()
-    for sandbox_id in await asyncio.to_thread(_list_state_ids, cfg):
+    for sandbox_id in ids:
         rec = await _get(cfg, sandbox_id)
         if rec is not None:
             known.add(rec.container_name)
     try:
-        containers = await asyncio.to_thread(_list_labelled_containers)
+        containers = await asyncio.to_thread(_list_labelled_containers, cfg)
     except Exception:
-        logger.warning("kai-sandbox reconcile: could not list containers", exc_info=True)
-        return
+        logger.warning("kai-sandbox reconcile: could not list containers; retrying later", exc_info=True)
+        return False
     for container in containers:
         name = str(getattr(container, "name", "") or "")
         if name.startswith(CONTAINER_NAME_PREFIX) and name not in known:
             logger.info("kai-sandbox reconcile: removing unaddressable container %s", name)
             await asyncio.to_thread(_remove_container, container)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -561,7 +600,12 @@ def _client(rec: Sandbox) -> httpx.AsyncClient:
     # touch sockets a closed loop owns.
     loop = asyncio.get_running_loop()
     if rec.client is not None and rec.client_loop is not loop:
+        stale, stale_loop = rec.client, rec.client_loop
         rec.client = None
+        if stale_loop is not None and not stale_loop.is_closed():
+            # Its sockets belong to that loop; close them there, not here.
+            with contextlib.suppress(RuntimeError):
+                asyncio.run_coroutine_threadsafe(stale.aclose(), stale_loop)
     if rec.client is None:
         rec.client_loop = loop
         rec.client = httpx.AsyncClient(
@@ -649,7 +693,7 @@ def _run_container(cfg: GatewayConfig, sandbox_id: str, creds: Credentials):
             "KAI_POD_TLS_KEY": creds.key_pem,
             "KAI_SANDBOX_ID": sandbox_id,
         },
-        labels={OWNER_LABEL: "1", ID_LABEL: sandbox_id},
+        labels={OWNER_LABEL: "1", ID_LABEL: sandbox_id, SCOPE_LABEL: cfg.scope},
         network=cfg.network,
         mem_limit=cfg.mem_limit,
         nano_cpus=int(cfg.cpus * 1e9),
@@ -879,7 +923,12 @@ async def connect_sandbox(
     async with _lock(rec):
         # Under the lock: a reaper pass that was pausing this sandbox has
         # finished (and left it paused for us to resume) or has not started
-        # (and will see the extended lease).
+        # (and will see the extended lease). Then read the daemon once more,
+        # authoritatively — the unlocked lookup above may have raced a pause.
+        status = await asyncio.to_thread(_inspect, cfg, rec)
+        if status is None:
+            raise _ApiError(404, "sandbox not found")
+        _adopt_status(rec, status, authoritative=True)
         was_paused = rec.state == STATE_PAUSED
         if was_paused:
             try:
@@ -1058,12 +1107,18 @@ async def reap_once(now: float | None = None) -> None:
 
 
 async def background_loop(interval_s: float = 5.0) -> None:
-    """Reconcile once, then reap every ``interval_s`` until cancelled. Started
-    from the sidecar's lifespan when the gateway is enabled."""
-    try:
-        await reconcile()
-    except Exception:
-        logger.warning("kai-sandbox reconcile failed", exc_info=True)
+    """Reconcile until it succeeds (the daemon or the state volume may still be
+    coming up when the sidecar starts), then reap every ``interval_s`` until
+    cancelled. Started from the sidecar's lifespan when the gateway is enabled.
+    The reaper only sees what reconcile restored, so a single failed attempt
+    would leave every persisted sandbox without a deadline until the next
+    restart — hence the retry."""
+    reconciled = False
     while True:
-        await asyncio.sleep(interval_s)
+        if not reconciled:
+            try:
+                reconciled = await reconcile()
+            except Exception:
+                logger.warning("kai-sandbox reconcile failed; retrying", exc_info=True)
         await reap_once()
+        await asyncio.sleep(interval_s)

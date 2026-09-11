@@ -837,6 +837,10 @@ resource "google_compute_instance" "vm" {
     # docker backend runs; validated together in the precondition below.
     kai_sandbox_backend = each.value.kai_sandbox_backend
     kai_sandbox_image   = var.kai_sandbox_image
+    # The gateway follows the backend unless pinned explicitly — a VM rolling
+    # its DEFAULT back to e2b keeps the gateway (and every chat already on it)
+    # by setting kai_sandbox_gateway_enabled = true alongside.
+    kai_sandbox_gateway_enabled = each.value.kai_sandbox_gateway_enabled == null ? each.value.kai_sandbox_backend == "docker" : each.value.kai_sandbox_gateway_enabled
     # Opt-in OTLP export (per-VM) + the deployment label. Only the SECRET
     # NAME reaches the template; the startup script fetches the value.
     otlp_endpoint        = each.value.otlp_endpoint
@@ -949,8 +953,15 @@ resource "google_compute_instance" "vm" {
     }
 
     precondition {
-      condition     = each.value.kai_sandbox_backend != "docker" || (each.value.kai_agent_enabled && var.kai_sandbox_image != "")
-      error_message = "kai_sandbox_backend = \"docker\" on instance ${each.value.name} requires kai_agent_enabled = true on the same VM and kai_sandbox_image on the module — the sidecar gateway would have no image to run and the engine nothing to point at."
+      condition = !coalesce(each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == "docker") || (
+        each.value.kai_agent_enabled && var.kai_sandbox_image != ""
+      )
+      error_message = "the kai sandbox gateway on instance ${each.value.name} (kai_sandbox_backend = \"docker\", or kai_sandbox_gateway_enabled = true) requires kai_agent_enabled = true on the same VM and kai_sandbox_image on the module — the sidecar gateway would have no image to run and the engine nothing to point at."
+    }
+
+    precondition {
+      condition     = !(each.value.kai_sandbox_backend == "docker" && each.value.kai_sandbox_gateway_enabled == false)
+      error_message = "kai_sandbox_backend = \"docker\" on instance ${each.value.name} cannot be combined with kai_sandbox_gateway_enabled = false — new chats would be sent to a gateway this VM does not run."
     }
   }
 

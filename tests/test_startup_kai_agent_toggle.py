@@ -553,6 +553,9 @@ def test_sandbox_backend_is_a_per_vm_field_with_a_module_image():
     # override sits beside it so one VM can run a build that has the selector.
     assert len(re.findall(r'kai_sandbox_backend\s*=\s*optional\(string,\s*"e2b"\)', body)) == 2
     assert len(re.findall(r'kai_agent_image\s*=\s*optional\(string,\s*""\)', body)) == 2
+    # The gateway flag is tri-state (null = follows the backend) so a VM can
+    # roll its DEFAULT back to e2b while keeping the gateway for chats on it.
+    assert len(re.findall(r"kai_sandbox_gateway_enabled\s*=\s*optional\(bool\)", body)) == 2
     assert not re.search(r'variable\s+"kai_sandbox_backend"\s*\{', body)
     # The sandbox image is module-wide, like kai_agent_image.
     assert re.search(r'variable\s+"kai_sandbox_image"\s*\{', body)
@@ -562,10 +565,16 @@ def test_main_tf_forwards_and_validates_the_sandbox_backend():
     body = (MODULE / "main.tf").read_text()
     assert re.search(r"kai_sandbox_backend\s*=\s*each\.value\.kai_sandbox_backend", body)
     assert re.search(r"kai_sandbox_image\s*=\s*var\.kai_sandbox_image", body)
-    # Plan-time: only the two known values, and docker needs an engine + an image.
+    # Plan-time: only the two known values; a gateway (explicit, or implied by
+    # the docker backend) needs an engine + an image; docker + gateway=false is
+    # a contradiction.
     assert 'contains(["e2b", "docker"], each.value.kai_sandbox_backend)' in body
+    assert "coalesce(each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == \"docker\")" in body
+    assert 'each.value.kai_agent_enabled && var.kai_sandbox_image != ""' in body
+    assert '!(each.value.kai_sandbox_backend == "docker" && each.value.kai_sandbox_gateway_enabled == false)' in body
+    # The template receives the RESOLVED gateway flag.
     assert (
-        'each.value.kai_sandbox_backend != "docker" || (each.value.kai_agent_enabled && var.kai_sandbox_image != "")'
+        'kai_sandbox_gateway_enabled = each.value.kai_sandbox_gateway_enabled == null ? each.value.kai_sandbox_backend == "docker" : each.value.kai_sandbox_gateway_enabled'
         in body
     )
 
@@ -592,10 +601,14 @@ def test_tpl_docker_backend_wires_both_halves_off_one_key():
     # preserved across reboots like APPS_RUNNER_TOKEN.
     assert body.count('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl rand -hex 20)"') == 1
     assert "grep -E '^KAI_SANDBOX_GATEWAY_KEY=' \"$APP_DIR/.env\"" in body
-    # Everything docker-backend-specific is gated on that backend, never on
-    # kai_agent_enabled alone (whose block count another test pins).
-    assert body.count('%{ if kai_sandbox_backend == "docker" ~}') == 4
-    assert '!kai_sandbox_backend' not in body
+    # The GATEWAY (sidecar key default, mint + pre-pull, engine URLs/key, app
+    # .env, metadata hardening) is gated on the resolved gateway flag; only the
+    # DEFAULT for new chats follows the backend. Never on kai_agent_enabled
+    # alone (whose block count another test pins).
+    assert body.count("%{ if kai_sandbox_gateway_enabled ~}") == 5
+    assert body.count('%{ if kai_sandbox_backend == "docker" ~}') == 1
+    assert "SANDBOX_BACKEND_DEFAULT=keboola\n%{ endif ~}" in body
+    assert '!kai_sandbox_backend' not in body and "!kai_sandbox_gateway_enabled" not in body
     # set -u: the shell var exists before the .env heredoc names it, even on a
     # boot that skips the engine (no public origin) and never mints it.
     assert body.index('KAI_SANDBOX_GATEWAY_KEY=""') < body.index('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl')
@@ -638,13 +651,18 @@ def _render_engine(**overrides) -> str:
         kai_agent_e2b_key_secret="e2b-api-key",
     )
     variables.update(overrides)
+    # main.tf resolves the gateway flag from the backend unless pinned.
+    if "kai_sandbox_gateway_enabled" not in overrides:
+        variables["kai_sandbox_gateway_enabled"] = variables["kai_sandbox_backend"] == "docker"
     return render_template(TPL.read_text(), variables)
 
 
+# The GATEWAY half — rendered whenever the gateway is on, whichever backend
+# new chats get (SANDBOX_BACKEND_DEFAULT is asserted separately).
 DOCKER_BACKEND_LINES = (
-    "SANDBOX_BACKEND_DEFAULT=keboola",
     "SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b",
     "SANDBOX_KEBOOLA_API_KEY=$KAI_SANDBOX_GATEWAY_KEY",
+    "SANDBOX_KEBOOLA_TEMPLATE=kai",
     "KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY",
     "KAI_SANDBOX_IMAGE=example.registry/kai-sandbox:1",
     'docker pull "example.registry/kai-sandbox:1"',
@@ -657,6 +675,9 @@ def test_rendered_docker_backend_boot_wires_engine_sidecar_and_profile():
     rendered = _render_engine(kai_sandbox_backend="docker", kai_sandbox_image="example.registry/kai-sandbox:1")
     for line in DOCKER_BACKEND_LINES:
         assert line in rendered, line
+    assert "SANDBOX_BACKEND_DEFAULT=keboola" in rendered
+    # The sandbox bridge is cut off from the cloud metadata server at boot.
+    assert '"$APP_DIR/scripts/ops/agnes-metadata-harden.sh" agnes-kai-sandbox "kai sandbox"' in rendered
     # The engine still speaks to E2B's key format and keeps E2B_API_KEY (its
     # env validation requires it) — the backend switch is additive.
     assert "E2B_API_KEY=$KAI_E2B_API_KEY" in rendered
@@ -671,7 +692,19 @@ def test_rendered_docker_backend_boot_wires_engine_sidecar_and_profile():
 
 def test_rendered_e2b_backend_boot_carries_nothing_of_the_docker_backend():
     rendered = _render_engine(kai_sandbox_backend="e2b", kai_sandbox_image="")
-    for token in ("SANDBOX_KEBOOLA", "SANDBOX_BACKEND_DEFAULT", "KAI_SANDBOX_", "--profile apps"):
+    for token in ("SANDBOX_KEBOOLA", "SANDBOX_BACKEND_DEFAULT", "KAI_SANDBOX_", "--profile apps", "agnes-metadata-harden"):
         assert token not in rendered, token
     # An engine VM without the sidecar mints no runner token.
     assert "APPS_RUNNER_TOKEN=$(openssl" not in rendered
+
+
+def test_rendered_rollback_keeps_the_gateway_for_chats_already_on_it():
+    """kai_sandbox_backend back to e2b, gateway kept: new chats go to E2B, the
+    engine can still reach every chat whose sandbox is a local container."""
+    rendered = _render_engine(
+        kai_sandbox_backend="e2b", kai_sandbox_gateway_enabled=True, kai_sandbox_image="example.registry/kai-sandbox:1"
+    )
+    for line in DOCKER_BACKEND_LINES:
+        assert line in rendered, line
+    assert "SANDBOX_BACKEND_DEFAULT=keboola" not in rendered
+    assert 'agnes-metadata-harden.sh" agnes-kai-sandbox' in rendered

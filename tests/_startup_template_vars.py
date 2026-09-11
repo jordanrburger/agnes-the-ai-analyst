@@ -77,4 +77,6 @@ BASE_VARS: dict = {
     # Engine sandbox backend (per-VM) + the image its docker backend runs.
     "kai_sandbox_backend": "e2b",
     "kai_sandbox_image": "",
+    # Resolved in main.tf: follows the backend unless pinned.
+    "kai_sandbox_gateway_enabled": False,
 }

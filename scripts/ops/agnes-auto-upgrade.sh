@@ -653,6 +653,16 @@ if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; 
       || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
 fi
 
+# Keep the kai sandbox bridge cut off from the cloud metadata server. The
+# startup script installs the DOCKER-USER rule at boot; the rule is bound to
+# the network's subnet, so a network recreated since (prune + compose up)
+# would sit unprotected until the next boot — re-applying the idempotent
+# helper here closes that window within one tick. Same gate as the pull.
+if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/agnes-metadata-harden.sh ]; then
+    /opt/agnes/scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
+fi
+
 # Retry the optional kai-agent engine on EVERY tick it is found down, not
 # only when drift is detected: an engine that failed at boot (bad image,
 # failed migrate) would otherwise stay down until something unrelated about

@@ -107,10 +107,10 @@ def test_docker_provider_provisions_its_own_sandbox_runner():
     # APPS_RUNNER_TOKEN + DOCKER_GID prep and the `apps` compose profile are
     # shared with data apps and with the kai-agent engine's docker sandbox
     # backend — any one feature alone must render them.
-    assert body.count('%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_backend == "docker" ~}') == 2
+    assert body.count('%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}') == 2
     # ... but NOT the app-level data-apps switch: enabling one feature must not
     # surface the other. A docker-chat VM writes the two sidecar keys only.
-    docker_env = body.index('%{ if chat_provider == "docker" || kai_sandbox_backend == "docker" ~}', body.index("%{ if !data_apps_enabled ~}"))
+    docker_env = body.index('%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}', body.index("%{ if !data_apps_enabled ~}"))
     endif = body.index("%{ endif ~}", docker_env)
     block = body[docker_env:endif]
     assert "APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN" in block

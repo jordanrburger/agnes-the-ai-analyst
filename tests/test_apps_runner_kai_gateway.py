@@ -102,15 +102,17 @@ class FakeContainers:
             raise docker.errors.NotFound(name) from None
 
     def list(self, all=False, filters=None):
-        label = (filters or {}).get("label")
+        # docker-py: `label` is one "k=v" or a list of them, ANDed.
+        labels = (filters or {}).get("label") or []
+        wanted = [labels] if isinstance(labels, str) else list(labels)
         out = []
         for c in self.by_name.values():
-            if label is None:
+            matches = True  # (`all` here is docker-py's kwarg, not the builtin)
+            for want in wanted:
+                k, _, v = want.partition("=")
+                matches = matches and c.labels.get(k) == v
+            if matches:
                 out.append(c)
-            else:
-                k, _, v = label.partition("=")
-                if c.labels.get(k) == v:
-                    out.append(c)
         return out
 
 
@@ -309,7 +311,11 @@ def test_create_runs_the_image_with_credentials_limits_and_answers_the_sdk_shape
     }
     assert env["KAI_ENVD_ACCESS_TOKEN"] != env["KAI_SNAPSHOTD_ACCESS_TOKEN"]
     assert "BEGIN CERTIFICATE" in env["KAI_POD_TLS_CERT"] and "BEGIN PRIVATE KEY" in env["KAI_POD_TLS_KEY"]
-    assert call["labels"] == {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.id": body["sandboxID"]}
+    assert call["labels"] == {
+        "agnes.kai-sandbox": "1",
+        "agnes.kai-sandbox.id": body["sandboxID"],
+        "agnes.kai-sandbox.scope": gw._cfg().scope,  # this gateway's, so parallel stacks never sweep each other
+    }
     assert call["network"] == NETWORK
     assert call["mem_limit"] == "1g" and call["nano_cpus"] == 1_000_000_000 and call["pids_limit"] == 512
     assert call["security_opt"] == ["no-new-privileges:true"] and call["tmpfs"] == {"/tmp": ""} and call["init"] is True
@@ -577,7 +583,11 @@ def test_reconcile_removes_labelled_containers_nothing_can_address(gateway):
     orphan = FakeContainer(
         fake,
         "agnes-kaisbx-kai" + "9" * 12,
-        {"environment": {}, "network": NETWORK, "labels": {"agnes.kai-sandbox": "1"}},
+        {
+            "environment": {},
+            "network": NETWORK,
+            "labels": {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.scope": gw._cfg().scope},
+        },
     )
     fake.containers.by_name[orphan.name] = orphan
     gw.reset_state()
@@ -653,7 +663,7 @@ def test_sidecar_lifespan_runs_the_gateway_loop_only_when_enabled(monkeypatch, t
         deadline = time.time() + 5
         while not listed and time.time() < deadline:
             time.sleep(0.05)
-    assert listed and listed[0].get("filters") == {"label": "agnes.kai-sandbox=1"}  # reconcile ran once enabled
+    assert listed and "agnes.kai-sandbox=1" in listed[0]["filters"]["label"]  # reconcile ran once enabled
 
 
 # --- review follow-ups (Devin on #2449) -----------------------------------------
@@ -734,3 +744,99 @@ def test_connect_racing_the_deadline_reaper_ends_running(gateway, monkeypatch):
     assert container.status == "running"
     assert gw._registry[sid].state == "running"
     assert gw._registry[sid].expires_at > time.time() + 3000
+
+
+# --- review follow-ups, round 2 --------------------------------------------------
+
+
+def test_reconcile_removes_nothing_when_the_state_directory_is_unreadable(gateway, monkeypatch):
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+
+    def unreadable(_cfg):
+        raise OSError(13, "Permission denied")
+
+    monkeypatch.setattr(gw, "_list_state_ids", unreadable)
+    gw.reset_state()
+    assert _run(gw.reconcile()) is False  # "cannot tell" is not "none"
+    assert "agnes-kaisbx-" + sb["sandboxID"] in fake.containers.by_name  # untouched
+
+
+def test_reconcile_leaves_another_gateways_containers_alone(gateway):
+    client, fake, _envd, _state_dir = gateway
+    _create(client)
+    other = FakeContainer(
+        fake,
+        "agnes-kaisbx-kai" + "8" * 12,
+        {
+            "environment": {},
+            "network": NETWORK,
+            "labels": {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.scope": "someone-else"},
+        },
+    )
+    fake.containers.by_name[other.name] = other
+    gw.reset_state()
+    assert _run(gw.reconcile()) is True
+    assert other.removed is False  # a parallel stack's sandbox is not ours to sweep
+    (call,) = fake.containers.run_calls
+    assert call["labels"]["agnes.kai-sandbox.scope"] == gw._cfg().scope
+
+
+def test_background_loop_retries_reconcile_until_it_succeeds(gateway, monkeypatch):
+    import asyncio
+
+    outcomes = iter([False, False, True])
+    calls: list[bool] = []
+
+    async def flaky_reconcile():
+        result = next(outcomes, True)
+        calls.append(result)
+        return result
+
+    monkeypatch.setattr(gw, "reconcile", flaky_reconcile)
+
+    async def scenario():
+        task = asyncio.create_task(gw.background_loop(interval_s=0.01))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    _run(scenario())
+    assert calls == [False, False, True]  # stopped retrying once it succeeded
+
+
+def test_connect_reads_the_daemon_under_the_lock(gateway):
+    """A record that thinks 'running' while the container is paused (an
+    inspection that raced the reaper) must still unpause on connect."""
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    container.status = "paused"
+    gw._registry[sid].state = "running"  # stale
+    r = client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH)
+    assert r.status_code == 201 and container.status == "running" and gw._registry[sid].state == "running"
+
+
+def test_unlocked_lookups_never_move_a_record_towards_running(gateway):
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    gw._registry[sid].state = "paused"  # the reaper's word
+    fake.containers.by_name["agnes-kaisbx-" + sid].status = "running"  # a stale-looking daemon answer
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).json()["state"] == "paused"
+    # ...and connect, under the lock, settles it: unpause is a no-op, 200.
+    assert client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH).status_code == 200
+    assert gw._registry[sid].state == "running"
+
+
+def test_numeric_settings_are_bounded(monkeypatch):
+    monkeypatch.setenv("KAI_SANDBOX_CPUS", "-4")
+    monkeypatch.setenv("KAI_SANDBOX_PIDS_LIMIT", "nan")
+    monkeypatch.setenv("KAI_SANDBOX_DEFAULT_TIMEOUT_S", "inf")
+    monkeypatch.setenv("KAI_SANDBOX_ENVD_PORT", "70000")
+    monkeypatch.setenv("KAI_SANDBOX_READY_TIMEOUT_S", "0")
+    cfg = gw._cfg()
+    assert cfg.cpus == 1.0 and cfg.pids_limit == 512 and cfg.default_timeout_s == 300 and cfg.envd_port == 49983
+    assert cfg.ready_timeout_s == 0  # zero is a legal "answer at once"

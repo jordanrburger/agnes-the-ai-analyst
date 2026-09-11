@@ -888,6 +888,35 @@ local backend. That is the engine's rule (a chat's persisted backend wins),
 not a gateway limitation. `SANDBOX_BACKEND_FORCE=keboola` on the engine
 overrides it for every chat at the cost of each chat's current sandbox.
 
+**Rolling back without stranding chats.** The same rule cuts the other way:
+a chat whose sandbox is a local container stays on the gateway for life. The
+module therefore separates the *gateway* from the *default*:
+`kai_sandbox_gateway_enabled` (tri-state, `null` = follows the backend) keeps
+the sidecar, the key and the engine's `SANDBOX_KEBOOLA_*` URLs configured,
+while `kai_sandbox_backend` only decides what NEW chats get. To roll back,
+set `kai_sandbox_backend = "e2b"` **and** `kai_sandbox_gateway_enabled =
+true`; drop the gateway only once no chat lives on it (`docker ps --filter
+label=agnes.kai-sandbox=1` is empty). `"docker"` with an explicit `false` is
+refused at plan time. By hand, the equivalent is removing
+`SANDBOX_BACKEND_DEFAULT=keboola` from the engine env and leaving the rest.
+
+**Cloud metadata is blocked.** The bridge is not internal, so a sandbox could
+otherwise reach the cloud metadata server (`169.254.169.254`) and read the
+VM's service-account token. The startup script installs a source-scoped
+`DOCKER-USER` DROP for the `agnes-kai-sandbox` subnet through
+`scripts/ops/agnes-metadata-harden.sh` (the hosted data apps' bridge gets the
+same treatment), and `agnes-auto-upgrade` re-applies it every tick, so a
+network recreated in between is covered again within minutes. On a bare
+compose host run the helper yourself after `compose up`:
+
+```bash
+sudo scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox"
+```
+
+Several compose stacks on one daemon each get their own gateway key, and
+every container carries a scope label derived from that key, so one stack's
+reconcile never removes another's sandboxes.
+
 **Checking it works.**
 
 ```bash

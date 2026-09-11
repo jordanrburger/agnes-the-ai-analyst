@@ -171,6 +171,15 @@ variable "prod_instance" {
     # the shared gateway key into both the engine env and the app .env. Chats
     # that already have an E2B sandbox keep it; only NEW chats follow this.
     kai_sandbox_backend = optional(string, "e2b")
+    # Whether this VM runs the local sandbox GATEWAY (sidecar, key, engine
+    # SANDBOX_KEBOOLA_* URLs) — separate from which backend NEW chats get.
+    # null (default) = follows kai_sandbox_backend. The engine pins every chat
+    # to the backend it started on, so to roll the default back to "e2b"
+    # without stranding chats whose sandbox is a local container, set
+    # kai_sandbox_backend = "e2b" AND kai_sandbox_gateway_enabled = true, and
+    # drop the gateway only once those chats are gone. "docker" with an
+    # explicit false is refused at plan time.
+    kai_sandbox_gateway_enabled = optional(bool)
     # Per-VM engine image override (full ref, immutable tag); "" = the
     # module-level kai_agent_image. Lets one VM run a newer engine build than
     # the rest — e.g. a build that has the sandbox-backend selector — without
@@ -555,8 +564,9 @@ variable "dev_instances" {
     # Engine sandbox backend + per-VM engine image override — see
     # prod_instance for the contract; same defaults, same "must be on the
     # type" rule.
-    kai_sandbox_backend = optional(string, "e2b")
-    kai_agent_image     = optional(string, "")
+    kai_sandbox_backend         = optional(string, "e2b")
+    kai_sandbox_gateway_enabled = optional(bool)
+    kai_agent_image             = optional(string, "")
     # Engine resource ceilings — see prod_instance; same defaults, same
     # "must be on the type" rule.
     kai_agent_mem_limit    = optional(string, "2g")
