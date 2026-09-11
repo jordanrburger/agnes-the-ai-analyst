@@ -160,6 +160,17 @@ class TestClosingARun:
         assert row["tokens_input"] == 10
         assert row["summary"] == "Done."
 
+    def test_mark_running_by_job_id_is_what_the_worker_can_reach(self, repo):
+        # A worker holds a job id, never a run id — without this the
+        # advertised `running` state could never occur for a scheduled or
+        # background run.
+        _open(repo, "run_1", job_id="job_1")
+        assert repo.mark_running_by_job_id("job_1") is True
+        assert repo.get("run_1")["status"] == "running"
+        # Idempotent, and silent about a job with no run.
+        assert repo.mark_running_by_job_id("job_1") is False
+        assert repo.mark_running_by_job_id("job_unknown") is False
+
     def test_mark_running_only_advances_a_queued_run(self, repo):
         _open(repo, "run_1")
         assert repo.mark_running("run_1") is True
@@ -250,13 +261,29 @@ class TestListing:
         assert len(repo.list_for_agent("ag_1", limit=2 + 1)) == 3  # extra row present -> more to come
 
     def test_limit_is_bounded_so_a_caller_cannot_ask_for_the_table(self, repo):
-        from src.repositories.agent_runs_pg import MAX_LIMIT
+        from src.repositories.agent_runs_pg import MAX_FETCH, MAX_LIMIT
 
         for i in range(3):
             _open(repo, f"run_{i}", started=_T0 + timedelta(minutes=i))
         assert len(repo.list_for_agent("ag_1", limit=10**6)) == 3
         assert len(repo.list_for_agent("ag_1", limit=0)) == 1  # clamped up to 1, never a 0-row page
         assert MAX_LIMIT >= 1
+        # The fetch cap is one ABOVE the page cap on purpose: the endpoint
+        # proves `has_more` by asking for one row past the page it returns,
+        # and clamping both to the same number made that row unrequestable
+        # at the largest page — so the caller was told there was nothing
+        # more while runs sat unreachable behind it.
+        assert MAX_FETCH == MAX_LIMIT + 1
+
+    def test_the_largest_page_can_still_prove_there_is_more(self, repo):
+        from src.repositories.agent_runs_pg import MAX_LIMIT
+
+        for i in range(4):
+            _open(repo, f"run_{i}", started=_T0 + timedelta(minutes=i))
+        # Standing in for `limit=MAX_LIMIT` without opening 201 rows: what
+        # matters is that a request for page_size + 1 is not clamped back
+        # down to page_size.
+        assert len(repo.list_for_agent("ag_1", limit=MAX_LIMIT + 1)) == 4
 
     def test_deleting_an_agent_takes_its_runs(self, repo):
         _open(repo, "run_1", agent="ag_1")

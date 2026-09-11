@@ -1,6 +1,12 @@
 # Agent operations surface — runs, attention, rail presence, inbound triggers, delegated authority
 
-Status: **design proposal**, not yet accepted. Date: 2026-09-09.
+Status: **wave 1 implemented and shipped**; waves 2-6 remain a proposal.
+Date: 2026-09-09 (wave 1 landed 2026-09-11).
+
+This document defines the shipped contract for what wave 1 built — the
+`agent_runs` record, its write paths and its read surfaces, including the
+corrections §3.1 and §10 record. Everything from wave 2 on is still a
+proposal and is not built.
 
 Visual companion: [`2026-09-09-agent-operations-surface-mock.html`](2026-09-09-agent-operations-surface-mock.html) — the rail zone at both widths and the
 `/agents/<slug>` page. Static mock, illustrative figures.

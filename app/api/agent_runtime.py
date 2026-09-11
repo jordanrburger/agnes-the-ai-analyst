@@ -59,9 +59,8 @@ from app.auth.access import can_access, is_user_admin, require_agent_profiles_en
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.agent_usage import agent_config_hash, cost_usd_for_session, usage_for_session
 from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer
-from src.llm_pricing import cost_usd
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
@@ -344,6 +343,43 @@ async def create_agent_response(
         raise
 
 
+#: Token types that mean "a person is driving this right now". Anything
+#: else presenting a valid credential is a program.
+_INTERACTIVE_TOKEN_TYPES = frozenset({"session", "co_session", "agent_session"})
+
+
+def _trigger_kind_for_request(request: Request) -> str:
+    """`manual` for an interactive session credential, `api` for any PAT."""
+    payload = getattr(request.state, "token_payload", None)
+    typ = (payload or {}).get("typ")
+    return "manual" if typ in _INTERACTIVE_TOKEN_TYPES else "api"
+
+
+def _abandon_run(run_id: Optional[str], error_code: str, message: str) -> None:
+    """Close a run whose request was refused before any work began.
+
+    The row is opened before dispatch on purpose (a turn that never returns
+    must still leave a trace), but a request refused at the door — chat
+    disabled, the concurrency cap, a failed enqueue — started no work at
+    all. Without this it would sit at `queued` forever with no job and no
+    session, and nothing downstream could ever repair it: a phantom
+    in-flight run on every surface.
+
+    `cancelled` rather than `failed`: the agent did not fail, the request
+    was turned away. `needs_attention` deliberately stays false for it.
+    """
+    if not run_id:
+        return
+    _run_repo_best_effort(
+        "close_run(abandoned)",
+        agent_runs_repo().close_run,
+        run_id,
+        "cancelled",
+        error_code=error_code,
+        error_message=message[:2000] or None,
+    )
+
+
 def _open_response_run(
     agent: Dict[str, Any],
     user: Dict[str, Any],
@@ -417,13 +453,11 @@ def _close_sync_run(
         tokens_output=usage.get("output"),
         tokens_cache_read=usage.get("cache_read"),
         tokens_cache_creation=usage.get("cache_creation"),
-        cost_usd=cost_usd(
-            model=agent.get("model"),
-            input_tokens=int(usage.get("input") or 0),
-            output_tokens=int(usage.get("output") or 0),
-            cache_read_tokens=int(usage.get("cache_read") or 0),
-            cache_creation_tokens=int(usage.get("cache_creation") or 0),
-        ),
+        # Priced per `llm_usage` row at the model each call actually used —
+        # see `cost_usd_for_session`. Summing the turn's tokens and pricing
+        # them at `agent["model"]` would reprice the whole run whenever an
+        # owner edits the agent mid-flight.
+        cost_usd=cost_usd_for_session(agent["id"], run_result.get("chat_id") or ""),
     )
 
 
@@ -495,11 +529,14 @@ async def _create_agent_response_impl(
     # `IdempotencyRepository.reserve`'s docstring), so a genuine retry under
     # the same key is never permanently blocked, just possibly rate-limited
     # to that window.
-    # A PAT-authenticated call is `api`; a real session is the owner (or a
-    # user the agent is shared with) pressing Run, i.e. `manual`. Opened
-    # BEFORE the work either way, so a turn that never returns still left a
-    # trace (design note §3(a)).
-    trigger_kind = "api" if agent_id_from_request(request) is not None else "manual"
+    # `manual` means a person pressed Run in an interactive session; every
+    # PAT-authenticated call is `api`. Read from the VERIFIED token type, not
+    # from `agent_id_from_request`: that helper only recognizes an agent PAT
+    # (`typ == "agent_pat"`), so an ordinary user PAT — which this runtime
+    # also accepts — would have been filed as if a human had been sitting
+    # there, quietly wrong in exactly the trigger filter this column exists
+    # to serve.
+    trigger_kind = _trigger_kind_for_request(request)
     run_id = _open_response_run(agent, user, effective_input, trigger_kind)
 
     if body.background:
@@ -522,6 +559,7 @@ async def _create_agent_response_impl(
     else:
         manager = get_current_chat_manager()
         if manager is None:
+            _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
             raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
         try:
@@ -534,6 +572,7 @@ async def _create_agent_response_impl(
                 owner_user_id=user["id"],
             )
         except ConcurrencyCapHit as exc:
+            _abandon_run(run_id, "concurrency_cap", str(exc))
             # Mirrors `app/api/chat.py::create_session`'s 429 for the same
             # underlying condition — this router's own `detail.code`
             # envelope shape (every other error here uses `code`, not
@@ -864,7 +903,7 @@ async def list_agent_runs(
         principal.agent["id"],
         status=status,
         trigger_kind=trigger_kind,
-        limit=min(page_size + 1, MAX_RUN_LIMIT),
+        limit=page_size + 1,
         before_started_at=before_started_at,
         before_id=before_id,
     )

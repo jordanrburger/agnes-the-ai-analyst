@@ -4142,22 +4142,39 @@ class TestAgentRunsSmoke:
 
     @staticmethod
     def _seed_agent(env) -> str:
-        """An agent owned by admin1, plus the chat grant the runtime
-        principal gates on. Returns the agent id."""
+        """An agent owned by **analyst1**, plus the chat grant the runtime
+        principal gates on. Returns the agent id.
+
+        Deliberately NOT admin1: Admin is a god-mode short-circuit on every
+        authorization check, so a visibility assertion made as an admin
+        proves only that god-mode works. The owner here is an ordinary user,
+        which is the case the run surfaces actually have to serve.
+        """
         import uuid as _uuid
 
-        from src.repositories import agents_repo, resource_grants_repo, user_groups_repo
+        from src.repositories import (
+            agents_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
 
         everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+        # The seeded fixture only puts admin1 in Admin, and this owner is
+        # deliberately NOT an admin, so the chat grant has to reach them
+        # through a group they are actually in.
+        with contextlib.suppress(Exception):
+            user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
         with contextlib.suppress(Exception):
             resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
         agent_id = str(_uuid.uuid4())
-        agents_repo().create(id=agent_id, owner_user_id="admin1", name="Run Smoke", slug="run-smoke")
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Run Smoke", slug="run-smoke")
         return agent_id
 
     @staticmethod
     def _headers(env) -> dict:
-        return {"Authorization": f"Bearer {env['admin_token']}"}
+        """The non-admin owner's own credential — see `_seed_agent`."""
+        return {"Authorization": f"Bearer {env['analyst_token']}"}
 
     def test_listing_runs_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
@@ -4186,7 +4203,7 @@ class TestAgentRunsSmoke:
         agent_runs_repo().open_run(
             id="run_smoke_1",
             agent_id=agent_id,
-            owner_user_id="admin1",
+            owner_user_id="analyst1",
             trigger_kind="schedule",
             prompt="Review the installed skills.",
             trigger_ref="sch_1",
@@ -4223,6 +4240,21 @@ class TestAgentRunsSmoke:
 
         after = env["client"].get("/api/v1/agent-runs/attention", headers=headers)
         assert after.json()["count"] == 0
+
+    def test_another_users_agent_is_not_readable(self, seeded_app_both):
+        # The other half of the visibility contract: being able to read your
+        # own runs must not mean reading anyone else's.
+        env = seeded_app_both
+        self._seed_agent(env)
+        import uuid as _uuid
+
+        from src.repositories import agents_repo
+
+        agents_repo().create(
+            id=str(_uuid.uuid4()), owner_user_id="admin1", name="Not Yours", slug="not-yours"
+        )
+        r = env["client"].get("/api/v1/agents/not-yours/runs", headers=self._headers(env))
+        assert r.status_code == 404, r.text
 
     def test_an_unknown_run_is_a_404_on_pg(self, seeded_app_both):
         env = seeded_app_both

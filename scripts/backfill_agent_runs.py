@@ -49,11 +49,17 @@ log = logging.getLogger(__name__)
 DEFAULT_BATCH_SIZE = 500
 _PROGRESS_EVERY_BATCHES = 10
 
-#: `jobs.status` -> `agent_runs.status`. A job still queued/running when the
-#: backfill runs is deliberately skipped rather than guessed at: the live
-#: worker path will close it if it is genuinely in flight, and inventing a
-#: terminal status for it would be a lie that outlives the run.
-_STATUS_MAP = {"completed": "succeeded", "failed": "failed"}
+#: `jobs.status` -> `agent_runs.status`. The success value is `done`: that
+#: is what `JobsRepository.complete()` writes, while `completed` exists only
+#: in the public job serialization — filtering on the API's word here meant
+#: every successful historical run was silently skipped and only failures
+#: were ever reconstructed.
+#:
+#: A job still queued/running when the backfill runs is deliberately skipped
+#: rather than guessed at: the live worker path will close it if it is
+#: genuinely in flight, and inventing a terminal status would be a lie that
+#: outlives the run.
+_STATUS_MAP = {"done": "succeeded", "failed": "failed"}
 
 _NEXT_BATCH_SQL = sa.text(
     """
@@ -61,7 +67,7 @@ _NEXT_BATCH_SQL = sa.text(
       FROM jobs j
      WHERE j.kind = 'agent_response'
        AND j.id > :after
-       AND j.status IN ('completed', 'failed')
+       AND j.status IN ('done', 'failed')
        AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.job_id = j.id)
      ORDER BY j.id
      LIMIT :batch_size

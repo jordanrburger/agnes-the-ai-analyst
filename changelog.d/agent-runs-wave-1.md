@@ -23,3 +23,30 @@
   instance that has been running agents for months. Idempotent, batched, with
   `--dry-run`; reconstructed rows are marked `backfilled` because per-run cost
   and true start time are not recoverable from a job row.
+
+### Fixed
+- **Backfilled run history now includes successes.** `scripts/backfill_agent_runs.py`
+  filtered on `jobs.status = 'completed'`, which only ever exists in the public
+  job serialization — the table itself stores `done` — so a first run
+  reconstructed failures and silently skipped every successful run.
+- **A timed-out agent run is no longer recorded as a success.** An
+  `agent_response` job bounds one wait leg, not the turn; a `timed_out` result
+  with no answer now leaves the run `running` for the continuation leg to close,
+  instead of filing a still-generating turn as succeeded with an empty answer.
+- **A schema-validation failure keeps its session, tokens and cost.** That
+  failure carries a finished, already-paid turn, and the run row was recording
+  the most expensive run shape as the emptiest one.
+- **Run cost is priced per call at the model that call used**, so editing an
+  agent's model mid-flight no longer reprices a finished run at a rate it never
+  ran on.
+- **The largest page of runs can prove there is more behind it.** The page cap
+  and the fetch cap were the same number, so a caller asking for the maximum
+  always saw `has_more: false` with runs unreachable behind it.
+- **A background run reports `running` while it runs**, rather than sitting at
+  `queued` until it jumps to a terminal status.
+- **A request refused before any work began no longer leaves a phantom run.**
+  Chat disabled, the concurrency cap or a failed enqueue now close the
+  provisional row as `cancelled` instead of leaving it `queued` forever.
+- **A run started with a user PAT is recorded as `api`, not `manual`** — the
+  classification now reads the verified token type rather than only detecting
+  an agent PAT.

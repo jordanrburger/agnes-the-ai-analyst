@@ -452,31 +452,61 @@ def _close_agent_run_for_job(
         from src.repositories import agent_runs_repo
 
         result = result or {}
+        error_code = "job_failed" if run_status == "failed" else None
+        error_message = (error or job.get("error") or None) if run_status == "failed" else None
+
+        # A schema-validation failure is the one failure that still holds a
+        # finished, PAID turn: `_run_agent_response` raises with a JSON body
+        # carrying the session, the usage and the raw answer. Passing only
+        # `str(exc)` through would file that run with null usage, null cost
+        # and no session — the most expensive run shape recorded as the
+        # emptiest one.
+        if run_status == "failed" and error:
+            parsed = _parse_schema_validation_error(error)
+            if parsed is not None:
+                result = {**parsed, **result}
+                error_code = "schema_validation_failed"
+                error_message = str(parsed.get("message") or error)
+
         usage = result.get("usage") or {}
+        session_id = result.get("session_id") or result.get("chat_id")
+
+        # A `timed_out` result does NOT mean the turn finished: the job
+        # bounds one WAIT leg and `_run_agent_response` documents that the
+        # turn keeps generating server-side. Closing it `succeeded` would
+        # file a still-running turn as a completed one, usually with an
+        # empty answer, and would make the row terminal so the continuation
+        # leg could never close it truthfully. Leave it `running` and let
+        # that leg finish the job.
+        if run_status == "succeeded" and result.get("timed_out") and not result.get("answer"):
+            agent_runs_repo().close_run(
+                _run_id_for_job(job["id"]) or "",
+                "running",
+                session_id=session_id,
+                tokens_input=usage.get("input"),
+                tokens_output=usage.get("output"),
+                tokens_cache_read=usage.get("cache_read"),
+                tokens_cache_creation=usage.get("cache_creation"),
+            )
+            return
+
         cost = None
         agent_id = (job.get("payload_json") or {}).get("agent_id")
-        if usage and agent_id:
-            # Cost needs the pinned model, which only the agent row knows.
-            # One extra read per terminal agent job, and it goes through the
-            # same single price table every other surface uses.
-            from src.llm_pricing import cost_usd
-            from src.repositories import agents_repo
+        if agent_id and session_id:
+            # Priced per `llm_usage` row at the model each call actually
+            # used. Pricing the summed tokens at the agent's CURRENT model
+            # instead would reprice a finished run whenever its owner edits
+            # the agent — recording a cost that never happened.
+            from app.chat.agent_usage import cost_usd_for_session
 
-            agent_row = agents_repo().get_by_id(agent_id) or {}
-            cost = cost_usd(
-                model=agent_row.get("model"),
-                input_tokens=int(usage.get("input") or 0),
-                output_tokens=int(usage.get("output") or 0),
-                cache_read_tokens=int(usage.get("cache_read") or 0),
-                cache_creation_tokens=int(usage.get("cache_creation") or 0),
-            )
+            cost = cost_usd_for_session(agent_id, session_id)
         agent_runs_repo().close_by_job_id(
             job["id"],
             run_status,
             summary=summarize_answer(result.get("answer")),
-            session_id=result.get("session_id") or result.get("chat_id"),
-            error_code="job_failed" if run_status == "failed" else None,
-            error_message=(error or job.get("error") or None) if run_status == "failed" else None,
+            session_id=session_id,
+            error_code=error_code,
+            error_message=error_message,
             tokens_input=usage.get("input"),
             tokens_output=usage.get("output"),
             tokens_cache_read=usage.get("cache_read"),
@@ -485,6 +515,58 @@ def _close_agent_run_for_job(
         )
     except Exception:
         logger.warning("worker: could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
+
+
+def _parse_schema_validation_error(error: str) -> dict | None:
+    """The structured body behind a `schema_validation_failed` job error.
+
+    `None` for any other error, or a malformed payload — the caller then
+    keeps the plain message rather than inventing fields.
+    """
+    from app.worker.kinds import SCHEMA_VALIDATION_ERROR_PREFIX
+
+    idx = error.find(SCHEMA_VALIDATION_ERROR_PREFIX)
+    if idx == -1:
+        return None
+    try:
+        import json as _json
+
+        payload = _json.loads(error[idx + len(SCHEMA_VALIDATION_ERROR_PREFIX) :])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "session_id": payload.get("session_id"),
+        "usage": payload.get("usage") or {},
+        "answer": payload.get("raw_answer"),
+        "message": payload.get("message"),
+    }
+
+
+def _run_id_for_job(job_id: str) -> str | None:
+    from src.repositories import agent_runs_repo
+
+    row = agent_runs_repo().get_by_job_id(job_id)
+    return row["id"] if row else None
+
+
+def _mark_agent_run_running(job: dict) -> None:
+    """Move a just-claimed `agent_response` job's run to `running`.
+
+    Without this the advertised `running` status could never occur for a
+    scheduled or background run: it would read `queued` for its entire
+    execution and then jump straight to a terminal status. Best-effort like
+    every other run write — bookkeeping must not break the job.
+    """
+    if job.get("kind") != "agent_response":
+        return
+    try:
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().mark_running_by_job_id(job["id"])
+    except Exception:
+        logger.warning("worker: could not mark agent_runs row running for job %s", job.get("id"), exc_info=True)
 
 
 #: Job kinds that open an ``extraction_runs`` row (``connectors.sharepoint.
@@ -726,6 +808,10 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
     # heartbeat task and the handler thread to see it. No-op (returns
     # `None`) when the payload has no (or a malformed) `_enqueued_by_request`
     # — never raises, so a missing/malformed key can't break job execution.
+    # The run this job carries is live from here on — see
+    # `_mark_agent_run_running`. Placed with the other per-claim setup, so
+    # every path that reaches a handler has already advertised it.
+    _mark_agent_run_running(job)
     rid_token = bind_request_id(job.get("payload_json"))
     from src.observability.llm_context import bind_llm_context, unbind_llm_context
 

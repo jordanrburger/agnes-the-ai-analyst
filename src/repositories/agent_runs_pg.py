@@ -45,8 +45,15 @@ _COLS = (
     "started_at, finished_at, duration_ms"
 )
 
-#: Bound on one page of runs, so a caller cannot ask for the whole table.
+#: Bound on one PAGE of runs a caller may ask for.
 MAX_LIMIT = 200
+
+#: Bound on what this repo will actually fetch. Deliberately one more than
+#: `MAX_LIMIT`: the endpoint proves `has_more` by asking for one row beyond
+#: the page it will return, and clamping both to the same number made that
+#: sentinel unrequestable at `limit=MAX_LIMIT` — so a caller on the largest
+#: page always saw `has_more: false` and could never reach run 201.
+MAX_FETCH = MAX_LIMIT + 1
 
 
 def _decode(row: Any | None) -> dict[str, Any] | None:
@@ -137,6 +144,22 @@ class AgentRunsPgRepository:
             res = conn.execute(
                 sa.text("UPDATE agent_runs SET status = 'running' WHERE id = :id AND status = 'queued'"),
                 {"id": id},
+            )
+        return bool(res.rowcount)
+
+    def mark_running_by_job_id(self, job_id: str) -> bool:
+        """Move the run bound to ``job_id`` from queued to running.
+
+        Addressed by job id because that is what a worker holds when it wins
+        a claim; without this the advertised ``running`` state could never
+        occur for a scheduled or background run, which would sit at
+        ``queued`` for its whole execution and then jump straight to a
+        terminal status.
+        """
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text("UPDATE agent_runs SET status = 'running' WHERE job_id = :j AND status = 'queued'"),
+                {"j": job_id},
             )
         return bool(res.rowcount)
 
