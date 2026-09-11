@@ -544,6 +544,21 @@
       history.pushState({ agOpen: null }, '', url.pathname + (qs ? '?' + qs : ''));
     } catch (e) { /* history unavailable — non-fatal */ }
   }
+  /* Leaving a builder that no longer EXISTS. Pushing a list entry would leave
+     the deleted agent's `?open=<id>` sitting in history underneath it, so Back
+     still walks onto a place that is gone — popstate finds no such agent,
+     returns, and whatever is on screen stays there under a URL naming a
+     deleted agent. Replacing the entry removes it instead: the builder was
+     never a place you can go back to once its agent is deleted. */
+  function replaceListUrl() {
+    try {
+      var url = new URL(window.location.href);
+      if (!url.searchParams.has('open')) return;
+      url.searchParams.delete('open');
+      var qs = url.searchParams.toString();
+      history.replaceState({ agOpen: null }, '', url.pathname + (qs ? '?' + qs : ''));
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
   window.addEventListener('popstate', function () {
     var openId = new URLSearchParams(window.location.search).get('open');
     if (openId) {
@@ -584,7 +599,11 @@
   function closeBuilder(opts) {
     resetBuilderPanes();
     currentId = null; baseline = null; isNewAgent = false;
-    if (!(opts && opts.fromHistory)) pushListUrl();
+    if (!(opts && opts.fromHistory)) {
+      // `replaceUrl` is the delete path: the agent is gone, so its entry goes
+      // with it rather than staying behind the new list entry.
+      if (opts && opts.replaceUrl) replaceListUrl(); else pushListUrl();
+    }
     renderList(); window.scrollTo(0, 0);
   }
 
@@ -1968,8 +1987,16 @@
       // Optimistic removal: the row disappears at once, and a failed DELETE
       // restores it rather than leaving the list lying about what exists.
       agents = agents.filter(function (x) { return x.id !== id; });
-      if (currentId === id) { currentId = null; baseline = null; isNewAgent = false; }
-      renderList();
+      if (currentId === id) {
+        // Deleting the agent whose builder is open IS leaving it, so go out
+        // through the same door. Clearing `currentId` by hand left the
+        // `?open=<id>` entry `pushBuilderUrl` created pointing at an agent
+        // that no longer exists. No unsaved-changes question here — the
+        // agent is going away, and the caller already confirmed.
+        closeBuilder({ replaceUrl: true });
+      } else {
+        renderList();
+      }
       fetch('/api/v1/agents/' + encodeURIComponent(id), {
         method: 'DELETE', credentials: 'same-origin'
       }).then(function (r) {

@@ -124,6 +124,9 @@
         </div>
       </div>
       {% endfor %}
+      {# A toggle, so it sits directly in the menu rather than behind a
+         category button — there is nothing to choose BETWEEN. #}
+      <label class="fbar-menu__opt"><input type="checkbox" data-facet="leaver" value="on"><span class="fbar-menu__opt-text">Left behind only</span></label>
       <div class="fbar-menu__foot">
         <button type="button" data-fbar-clear>Clear</button>
         <button type="button" data-fbar-done>Done</button>
@@ -159,6 +162,14 @@
       <tr class="adm-ag-row{% if r.owner_state == 'missing' %} is-gone{% endif %}" id="agent-{{ r.id }}"
           data-agent-id="{{ r.id }}" data-agent-name="{{ r.name }}" data-is-default="{{ 'yes' if r.is_default else 'no' }}"
           data-owner-id="{{ r.owner_id }}" data-live="{{ r.live_tokens }}"
+          {# The SAME predicate `admin_agents_inventory` counts the strip with
+             (`leaver_rows`): a departed owner, and either a non-default agent
+             or one still holding a live token. Carried on the row so the
+             strip's "Show only these" filters on the verdict itself rather
+             than re-deriving it — ticking the two Owner facets pulled in the
+             tokenless default agents the count deliberately leaves out, and
+             the table then showed more rows than the strip claimed. #}
+          data-leaver="{{ 'on' if r.owner_state in ('deactivated', 'missing') and (not r.is_default or r.live_tokens) else '' }}"
           data-search="{{ (r.name ~ ' ' ~ r.role ~ ' ' ~ (r.owner_name or '') ~ ' ' ~ (r.owner_email or '') ~ ' ' ~ (r.slug or '')) | lower }}"
           data-owner="{{ owner_facet }}"
           data-status="{{ 'Ready' if r.status == 'ready' else 'Draft' }}"
@@ -247,6 +258,11 @@
         { key: 'shared', attr: 'data-shared', label: 'Who can use it' },
         { key: 'tokens', attr: 'data-tokens', label: 'Tokens' },
         { key: 'reach', attr: 'data-reach', label: 'Reach' },
+        /* A binary condition over the other facets, not an alternative to
+           them: on = only what a departed owner left that an admin can act
+           on. Its value is the server's own `leaver_rows` verdict, carried
+           per row, so the strip's count and this filter cannot disagree. */
+        { key: 'leaver', attr: 'data-leaver', label: 'Left behind only', toggle: true },
       ],
       filterBtn: '#adm-ag-filter-btn',
       menu: '#adm-ag-filter-menu',
@@ -256,15 +272,19 @@
     });
   }
 
-  /* `?owner=left` (the strip's link) pre-ticks the two non-active Owner
-     facets, so the strip's number and the table agree. Done by ticking the
-     real checkboxes and dispatching change, so the engine's own chips and
-     count follow — no second filter path. */
+  /* `?owner=left` (the strip's link) ticks the single "Left behind" facet,
+     whose value is the server's own `leaver_rows` verdict carried on each
+     row — so the strip's number and the table agree by construction. Done by
+     ticking the real checkbox and dispatching change, so the engine's own
+     chips and count follow — no second filter path.
+
+     It ticked the two non-active Owner facets before, which is a WIDER set:
+     a departed owner's tokenless default agent has an Owner of `Left` but is
+     not something the admin can act on, so the strip excludes it — and the
+     table listed it anyway. One agent claimed, two shown. */
   function applyLeaverFilter() {
-    ['Left', 'Account gone'].forEach(function (v) {
-      var box = document.querySelector('#adm-ag-filter-menu input[data-facet="owner"][value="' + v + '"]');
-      if (box && !box.checked) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); }
-    });
+    var box = document.querySelector('#adm-ag-filter-menu input[data-facet="leaver"][value="on"]');
+    if (box && !box.checked) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); }
   }
   if (new URLSearchParams(location.search).get('owner') === 'left') applyLeaverFilter();
   var strip = document.querySelector('[data-adm-ag-filter-leavers]');

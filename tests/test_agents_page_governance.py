@@ -66,10 +66,35 @@ def test_tone_chips_carry_aria_pressed(markup):
 
 def test_opening_the_builder_pushes_an_entry_and_leaving_pushes_the_list(markup):
     assert "if (!(opts && opts.fromHistory)) pushBuilderUrl(id);" in _fn(markup, "openBuilder")
-    assert "if (!(opts && opts.fromHistory)) pushListUrl();" in _fn(markup, "closeBuilder")
+    close = _fn(markup, "closeBuilder")
+    assert "if (!(opts && opts.fromHistory)) {" in close
+    assert "pushListUrl();" in close, "leaving the builder normally pushes the list entry"
     assert "history.pushState({ agOpen: id }" in markup
     assert "replaceState" not in _fn(markup, "pushBuilderUrl"), "a history entry the browser reached is never rewritten"
     assert "window.addEventListener('popstate'" in markup
+
+
+def test_deleting_the_open_agent_leaves_no_history_entry_naming_it(markup):
+    """`pushBuilderUrl` made the open builder part of browser state, but the
+    delete handler cleared `currentId` by hand and never touched the URL — so
+    the address kept naming a deleted agent, and Back could walk onto that
+    entry between two later builder entries. popstate finds no such agent and
+    returns, leaving whatever is on screen under the wrong URL.
+
+    Delete goes out through `closeBuilder` now, and REPLACES rather than
+    pushes: an agent that no longer exists is not a place to go back to."""
+    handler = markup.split("t.hasAttribute('data-ag-del')", 1)[1].split("} else if (", 1)[0]
+    assert "closeBuilder({ replaceUrl: true });" in handler, (
+        "deleting the open agent must leave the builder through the history-aware path"
+    )
+    assert "currentId = null; baseline = null; isNewAgent = false;" not in handler, (
+        "the hand-rolled state clear is what skipped the URL update"
+    )
+    replace = _fn(markup, "replaceListUrl")
+    assert "history.replaceState({ agOpen: null }" in replace
+    assert "url.searchParams.delete('open');" in replace
+    close = _fn(markup, "closeBuilder")
+    assert "if (opts && opts.replaceUrl) replaceListUrl(); else pushListUrl();" in close
 
 
 def test_back_from_the_builder_runs_the_same_exit_as_the_button(markup):
@@ -182,3 +207,37 @@ def test_on_an_api_replica_of_a_role_split_deployment_chat_is_not_declared_down(
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
     assert resp.status_code == 200
     assert "Chat is not running on this instance" not in resp.text
+
+
+def test_a_role_split_replica_cannot_see_a_remote_gateway_outage(seeded_app_fresh, monkeypatch):
+    """The known limit of the test above, pinned so it is a decision and not a
+    surprise.
+
+    `role_enabled` describes THIS process only. On a replica that does not
+    hold the gateway role there is no signal about the gateway's health — an
+    API-only deployment with no gateway anywhere, and one whose gateway failed
+    chat startup, are indistinguishable from a healthy role split. The page
+    stays optimistic in all three, and a chat attempt then answers 503
+    `chat_disabled`.
+
+    The alternative — treating "not the gateway" as unknown and warning — puts
+    a false outage notice on every healthy role-split deployment, which is the
+    common case. Closing this properly needs a cross-process readiness signal
+    (a gateway heartbeat, or a health probe), which is infrastructure this
+    page cannot invent on its own.
+    """
+    import app.roles as roles
+    from app.chat.config import ChatConfig
+
+    monkeypatch.setattr(roles, "role_enabled", lambda role: role != roles.Role.GATEWAY)
+    client = seeded_app_fresh["client"]
+    # The shape Devin named: chat configured, no manager anywhere, and this
+    # replica has no way to know it.
+    client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
+    client.app.state.chat_manager = None
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
+    assert resp.status_code == 200
+    assert "Chat is not running on this instance" not in resp.text, (
+        "changing this is a product decision about role-split deployments, not a bug fix — "
+        "see the docstring"
+    )

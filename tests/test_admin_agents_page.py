@@ -349,3 +349,43 @@ def test_an_agent_whose_owner_account_is_gone_is_shown_apart_from_a_leaver(world
     assert ">Account gone<" in row
     assert "ghost-user" in row  # the raw id is the only thing left to show
     assert "2 agents belong to people who have left" in body
+
+
+def test_show_only_these_filters_on_the_same_verdict_the_strip_counted(world):
+    """The strip's link used to tick the two non-active Owner facets, which is
+    a WIDER set than the strip counts: a leaver's tokenless default agent has
+    an Owner of `Left` but offers no action, so the strip excludes it — and
+    "Show only these" listed it anyway. One agent claimed, two shown.
+
+    Both now read the same per-row verdict, rendered by the server from the
+    predicate that produces `leaver_count`."""
+    from src.repositories import agents_repo
+
+    default = agents_repo().get_or_create_default("bo")
+    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+
+    def row_for(agent_id: str) -> str:
+        return body.split(f'data-agent-id="{agent_id}"', 1)[1].split("</tr>", 1)[0]
+
+    # Bo's tokenless default: a leaver's agent, but not one the strip counts.
+    bo_default = row_for(default["id"])
+    assert 'data-owner="Left"' in bo_default
+    assert 'data-leaver=""' in bo_default, "the tokenless default must not be in the filtered set"
+
+    # Bo's token-bearing agent: counted, and in the filtered set.
+    assert 'data-leaver="on"' in row_for("bo-reviewer")
+
+    # Ada is active — never a leaver whatever her tokens say.
+    assert 'data-leaver=""' in row_for("ada-analyst")
+
+    # The strip drives one facet, not two, and the engine owns the filtering.
+    assert 'input type="checkbox" data-facet="leaver" value="on"' in body
+    assert "{ key: 'leaver', attr: 'data-leaver', label: 'Left behind only', toggle: true }" in body
+    strip_filter = body.split("function applyLeaverFilter()", 1)[1].split("\n  }", 1)[0]
+    assert 'data-facet="leaver"' in strip_filter
+    assert "'Account gone'" not in strip_filter, (
+        "ticking the Owner facets is the wider set the strip does not count"
+    )
+
+    # And the number the strip states is still only the actionable one.
+    assert "1 agent belongs to people who have left" in body
