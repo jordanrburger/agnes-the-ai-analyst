@@ -4620,16 +4620,30 @@ def _unpinned_catalog_remedy() -> str:
     default one. Name that when it is the case, and keep the legacy config
     advice for an instance with no Databricks connection at all.
     """
+    def _names(rows: list) -> str:
+        return ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
+
     try:
         from src.repositories import source_connections_repo
 
         repo = source_connections_repo()
         rows = repo.list(source_type="databricks") or []
         if rows and repo.get_default("databricks") is None:
-            names = ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
+            # Marking a connection default only helps if that connection HAS a
+            # catalog — a Databricks connection is valid without one, so
+            # "pick a default" on its own can send the admin round the same
+            # 422. Name the ones that would actually resolve; when none would,
+            # say the catalog has to be set first.
+            with_catalog = [r for r in rows if ((r.get("config") or {}).get("catalog") or "").strip()]
+            if with_catalog:
+                return (
+                    f"one of the Databricks connections that carries a catalog as the default "
+                    f"({_names(with_catalog)}) — an unpinned table resolves its catalog from the "
+                    "default one, or "
+                )
             return (
-                f"a default Databricks connection ({len(rows)} registered, none marked default: "
-                f"{names}) — an unpinned table resolves its catalog from the default one, or "
+                f"a catalog on a registered Databricks connection ({_names(rows)}) and mark that one "
+                "the default — an unpinned table resolves its catalog from the default one, or "
             )
     except Exception:  # noqa: BLE001 — the remedy hint must never replace the real error
         logger.exception("databricks: could not inspect connections for the catalog remedy hint")

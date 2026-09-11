@@ -453,23 +453,39 @@ class TestTheUnpinnedCatalogErrorNamesTheRightLever:
             headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
         )
 
-    def test_a_non_default_connection_is_named_instead_of_instance_yaml(self, seeded_app):
+    def _connection(self, **overrides):
         from src.repositories import source_connections_repo
 
-        source_connections_repo().create(
-            id="dbx-not-default",
-            name="warehouse-eu",
-            source_type="databricks",
-            config={"host": "https://dbc.example.com", "warehouse_id": "w1"},
-            token_env="DATABRICKS_TOKEN",
-            is_default=False,
-        )
+        payload = {
+            "id": "dbx-not-default",
+            "name": "warehouse-eu",
+            "source_type": "databricks",
+            "config": {"host": "https://dbc.example.com", "warehouse_id": "w1"},
+            "token_env": "DATABRICKS_TOKEN",
+            "is_default": False,
+        }
+        payload.update(overrides)
+        source_connections_repo().create(**payload)
+
+    def test_a_non_default_connection_that_carries_a_catalog_is_the_one_to_promote(self, seeded_app):
+        self._connection(config={"host": "https://dbc.example.com", "warehouse_id": "w1", "catalog": "main"})
         r = self._register(seeded_app)
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
-        assert "none marked default" in detail, detail
+        assert "carries a catalog as the default" in detail, detail
         assert "'warehouse-eu'" in detail, detail
         assert "instance.yaml" not in detail, "the catalog is on a connection row, not in the config file"
+
+    def test_when_no_connection_carries_a_catalog_the_remedy_says_to_set_one(self, seeded_app):
+        """Promoting a connection that has no catalog resolves nothing, so
+        "pick a default" alone would send the admin back to the same 422."""
+        self._connection()  # host + warehouse_id, no catalog
+        r = self._register(seeded_app, name="unpinned_dbx_nocat")
+        assert r.status_code == 422, r.text
+        detail = r.json()["detail"]
+        assert "set a catalog on a registered Databricks connection" in detail, detail
+        assert "'warehouse-eu'" in detail, detail
+        assert "mark that one the default" in detail, detail
 
     def test_with_no_connection_at_all_the_legacy_config_is_still_the_advice(self, seeded_app):
         r = self._register(seeded_app, name="unpinned_dbx_noconn")
