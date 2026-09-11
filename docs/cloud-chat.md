@@ -920,12 +920,16 @@ reconcile never removes another's sandboxes.
 **Checking it works.**
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8600/e2b/healthz   # from the app container: 200
+curl -s http://apps-runner:8600/e2b/readyz    # from the app container: {"ready": true, "checks": {...}}
 docker ps --filter label=agnes.kai-sandbox=1                                  # one agnes-kaisbx-* per live chat
 ```
 
+`/readyz` answers 503 and names the failing check (key format, image,
+sandbox bridge) when a create could not succeed; `/healthz` is liveness only.
 The engine log line `Created new sandbox` carries `backend: "keboola"` for a
-chat on the local backend and `"e2b"` otherwise.
+chat on the local backend and `"e2b"` otherwise. Gateway settings are read
+from the sidecar's process environment: a `.env` change lands when the
+apps-runner container is recreated (the next auto-upgrade tick), not before.
 
 **Not in this version:** a warm pool of pre-started containers, and any
 persistence beyond the container's own filesystem (a host rebuild loses paused

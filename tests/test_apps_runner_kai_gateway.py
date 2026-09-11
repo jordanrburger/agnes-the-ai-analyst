@@ -840,3 +840,86 @@ def test_numeric_settings_are_bounded(monkeypatch):
     cfg = gw._cfg()
     assert cfg.cpus == 1.0 and cfg.pids_limit == 512 and cfg.default_timeout_s == 300 and cfg.envd_port == 49983
     assert cfg.ready_timeout_s == 0  # zero is a legal "answer at once"
+
+
+# --- review follow-ups, round 3 --------------------------------------------------
+
+
+def test_reconcile_spares_a_container_whose_create_is_in_flight(gateway):
+    """A create that raced reconcile: its container exists, its record is not
+    written yet. Young containers are never swept; old, recordless ones are."""
+    client, fake, _envd, _state_dir = gateway
+    _create(client)
+    labels = {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.scope": gw._cfg().scope}
+    young = FakeContainer(
+        fake, "agnes-kaisbx-kai" + "a" * 12, {"environment": {}, "network": NETWORK, "labels": labels}
+    )
+    young.attrs["Created"] = time.strftime("%Y-%m-%dT%H:%M:%S.000000000Z", time.gmtime())
+    old = FakeContainer(fake, "agnes-kaisbx-kai" + "b" * 12, {"environment": {}, "network": NETWORK, "labels": labels})
+    fake.containers.by_name[young.name] = young
+    fake.containers.by_name[old.name] = old
+    gw.reset_state()
+    assert _run(gw.reconcile()) is True
+    assert young.removed is False and old.removed is True
+
+
+def test_reconcile_spares_a_container_registered_since_the_listing(gateway):
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    # Simulate the race: the sweep sees the container while the record is only
+    # in memory (state file written a moment later) — in-memory is enough.
+    (_state_dir / f"{sb['sandboxID']}.json").unlink()
+    fake.containers.by_name["agnes-kaisbx-" + sb["sandboxID"]].attrs["Created"] = "2026-01-01T00:00:00Z"
+    assert _run(gw.reconcile()) is True
+    assert "agnes-kaisbx-" + sb["sandboxID"] in fake.containers.by_name
+
+
+def test_failed_pause_keeps_the_record_for_the_next_pass(gateway, monkeypatch):
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client, timeout=1).json()
+    sid = sb["sandboxID"]
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    real_pause = container.pause
+    attempts = {"n": 0}
+
+    def flaky_pause():
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise docker.errors.APIError("transient", response=_Resp(500))
+        real_pause()
+
+    container.pause = flaky_pause
+    now = time.time() + 5
+    _run(gw.reap_once(now))
+    assert container.status == "running" and sid in gw._registry  # kept, still expired
+    _run(gw.reap_once(now + 5))
+    assert container.status == "paused" and gw._registry[sid].state == "paused"
+
+
+def test_non_finite_timeouts_are_malformed_not_500(gateway):
+    client, *_ = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    for body in (b'{"timeout": NaN}', b'{"timeout": Infinity}', b'{"timeout": -Infinity}'):
+        r = client.post(
+            f"/e2b/sandboxes/{sid}/timeout", content=body, headers={**AUTH, "Content-Type": "application/json"}
+        )
+        assert r.status_code == 400, (body, r.status_code)
+        r = client.post(
+            f"/e2b/sandboxes/{sid}/connect", content=body, headers={**AUTH, "Content-Type": "application/json"}
+        )
+        assert r.status_code == 400, (body, r.status_code)
+
+
+def test_readyz_names_what_a_create_needs(gateway, monkeypatch):
+    client, fake, *_ = gateway
+    r = client.get("/e2b/readyz")
+    assert r.status_code == 200 and r.json() == {
+        "ready": True,
+        "checks": {"api_key": True, "image": True, "network": True},
+    }
+    fake.networks.names.clear()
+    monkeypatch.setenv("KAI_SANDBOX_IMAGE", "")
+    r = client.get("/e2b/readyz")
+    assert r.status_code == 503 and r.json()["checks"] == {"api_key": True, "image": False, "network": False}
+    assert client.get("/e2b/healthz").status_code == 200  # liveness stays liveness

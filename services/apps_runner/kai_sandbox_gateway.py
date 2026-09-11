@@ -133,8 +133,10 @@ _MAX_METADATA_BYTES = 4096
 
 
 # ---------------------------------------------------------------------------
-# Configuration — read at call time like the rest of the sidecar, so a test (or
-# an env-reconcile) never fights an import-time snapshot.
+# Configuration — read from the process environment at call time, like the rest
+# of the sidecar, so a test never fights an import-time snapshot. That is the
+# PROCESS environment: a `.env` edit reaches a running apps-runner only when the
+# container is recreated (the next auto-upgrade tick, or `compose up -d`).
 # ---------------------------------------------------------------------------
 
 
@@ -472,6 +474,39 @@ def _list_labelled_containers(cfg: GatewayConfig):
     return _docker().containers.list(all=True, filters={"label": [f"{OWNER_LABEL}=1", f"{SCOPE_LABEL}={cfg.scope}"]})
 
 
+#: A labelled container younger than this is never swept: a create in flight
+#: has started its container but may not have written its record yet.
+_SWEEP_GRACE_S = 120.0
+
+
+def _container_age_s(container, now: float) -> float | None:
+    raw = str((container.attrs or {}).get("Created") or "")
+    if not raw:
+        return None
+    try:
+        # Docker: RFC 3339 with nanoseconds ("2026-09-10T10:00:00.123456789Z").
+        head, _, _frac = raw.rstrip("Z").partition(".")
+        created = dt.datetime.fromisoformat(head).replace(tzinfo=dt.UTC)
+    except ValueError:
+        return None
+    return now - created.timestamp()
+
+
+def _sweepable(cfg: GatewayConfig, container, known: set[str], now: float) -> bool:
+    """Whether reconcile may remove this labelled container: ours by name, not
+    known to any record (persisted or in memory — re-read now, not from the
+    snapshot taken before the listing), and old enough that no create can
+    still be about to write its record."""
+    name = str(getattr(container, "name", "") or "")
+    if not name.startswith(CONTAINER_NAME_PREFIX) or name in known:
+        return False
+    sandbox_id = name[len(CONTAINER_NAME_PREFIX) :]
+    if sandbox_id in _registry or _state_path(cfg, sandbox_id).exists():
+        return False
+    age = _container_age_s(container, now)
+    return age is None or age >= _SWEEP_GRACE_S
+
+
 async def reconcile() -> bool:
     """Rebuild the registry after a restart: every state file is re-checked
     against its container, and a container of THIS gateway (scope label) with
@@ -497,10 +532,10 @@ async def reconcile() -> bool:
     except Exception:
         logger.warning("kai-sandbox reconcile: could not list containers; retrying later", exc_info=True)
         return False
+    now = time.time()
     for container in containers:
-        name = str(getattr(container, "name", "") or "")
-        if name.startswith(CONTAINER_NAME_PREFIX) and name not in known:
-            logger.info("kai-sandbox reconcile: removing unaddressable container %s", name)
+        if await asyncio.to_thread(_sweepable, cfg, container, known, now):
+            logger.info("kai-sandbox reconcile: removing unaddressable container %s", getattr(container, "name", "?"))
             await asyncio.to_thread(_remove_container, container)
     return True
 
@@ -807,7 +842,7 @@ def _int_field(body: dict[str, Any], key: str, *, required: bool) -> int | None:
         if required:
             raise _ApiError(400, "malformed request body")
         return None
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         raise _ApiError(400, "malformed request body")
     return int(value)
 
@@ -844,6 +879,28 @@ async def healthz() -> Response:
     # Own liveness, on a path the SDK never uses: ``/health`` belongs to envd
     # and is proxied per sandbox (it is the SDK's isRunning discriminator).
     return Response(status_code=200)
+
+
+def _network_exists(cfg: GatewayConfig) -> bool:
+    return any(getattr(n, "name", None) == cfg.network for n in _docker().networks.list(names=[cfg.network]))
+
+
+@gateway_app.get("/readyz")
+async def readyz() -> JSONResponse:
+    """Readiness: could a create succeed right now? Checks what ``/healthz``
+    deliberately does not — a well-formed key, an image, a reachable daemon
+    with the sandbox bridge present. 503 with the failing checks otherwise.
+    Unauthenticated like ``/healthz``: it names no secret, only which
+    preconditions hold."""
+    cfg = _cfg()
+    checks = {"api_key": cfg.api_key_valid, "image": bool(cfg.image)}
+    try:
+        checks["network"] = await asyncio.to_thread(_network_exists, cfg)
+    except Exception:
+        logger.warning("kai-sandbox readyz: the daemon did not answer a network listing", exc_info=True)
+        checks["network"] = False
+    ready = all(checks.values())
+    return JSONResponse({"ready": ready, "checks": checks}, status_code=200 if ready else 503)
 
 
 @gateway_app.post("/sandboxes")
@@ -1092,8 +1149,14 @@ async def reap_once(now: float | None = None) -> None:
                         await asyncio.to_thread(_save, cfg, rec)
                         logger.info("kai-sandbox %s: paused at deadline", rec.id)
                     else:
-                        # Not there to pause: re-read through _recover on next use.
-                        _registry.pop(rec.id, None)
+                        # Could not pause: gone (then _inspect has cleaned up
+                        # and dropped the record) or a transient daemon error
+                        # (then the record STAYS, expired, and the next pass
+                        # tries again — the reaper only ever sees the registry).
+                        status = await asyncio.to_thread(_inspect, cfg, rec)
+                        if status is not None:
+                            _adopt_status(rec, status, authoritative=True)
+                            logger.warning("kai-sandbox %s: pause at deadline failed; retrying next pass", rec.id)
                 elif (
                     rec.state == STATE_PAUSED
                     and rec.paused_at is not None
