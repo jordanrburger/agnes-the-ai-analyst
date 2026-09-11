@@ -1364,3 +1364,23 @@ class TestAsyncWorkNeverLandsOnTheWrongType:
     def test_the_chat_file_is_filed_under_the_type_it_was_dropped_on(self, page):
         body = page.split("function takeChatFile(file, droppedCount, otherNames) {")[1].split("\n  }\n")[0]
         assert "convFiles[readType] = {" in body, "the attachment is filed under the global type"
+
+    def test_the_trim_notice_belongs_to_its_own_conversation(self, page):
+        """Second Devin pass. `convTrimmed` was one flag for three transcripts,
+        so a skill's turn trimming its history raised "this conversation got
+        long" over whichever conversation was open when the reply landed — and
+        the skill's own pane lost the notice on the way back."""
+        assert "var convTrimmed = { skill: false, plugin: false, agent: false };" in page
+        assert "convTrimmed[sentType] = true;" in page, "the flag is set against the open type"
+        assert "convTrimmed[type] ?" in page, "the notice is not read per type"
+        assert "convTrimmed = false;" not in page, "a type switch still clears another transcript's notice"
+
+    def test_the_engine_notice_stays_instance_wide(self, page):
+        """Deliberately NOT per-type, and set before the guard: `engineNotice`
+        renders only for the stub and its words are about the instance having
+        no credential, which is equally true of every type. Pinned because it
+        reads like the flag above and is not one."""
+        block = page.split("}).then(function (body) {")[1].split("}).catch(function (err)")[0]
+        assert block.index("convEngine = body.engine") < block.index("if (sentType !== type) {"), (
+            "a turn that outlives its type no longer learns which engine answered"
+        )
