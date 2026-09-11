@@ -424,7 +424,14 @@ What can I help you with?
        renders again on next reload. Discrete by design — onboarded
        users land on /home expecting the nav hub, not a setup screen. #}
     <div class="offboard-strip">
-        <span>Workspace ready — wiped it and need the full setup view back?</span>
+        {# Setting up ANOTHER machine used to mean flipping yourself back to
+           not-onboarded just to see the login-token step again — the
+           second-machine dead end in #2328. The step now lives on
+           /how-it-works#cli too, which the rail and the user menu both
+           reach and which does not branch on `onboarded`, so point there
+           first and keep offboarding for what it is actually for (a wiped
+           workspace on THIS machine). #}
+        <span>Setting up another machine? <a href="/how-it-works#cli">The install guide</a> has the login step. Wiped this workspace and need the full setup view back?</span>
         {{ ds.button('Mark me as offboarded', variant='secondary', size='sm',
                      type='button', id='offboard-btn',
                      attrs='data-target-source="self_unmark"') }}

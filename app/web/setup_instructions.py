@@ -42,8 +42,9 @@ backward compatibility with existing callers, but are IGNORED:
 
 The analyst's access token is deliberately NOT a placeholder in this
 template. It is written to `~/.agnes/token` out-of-band, before this
-prompt is generated (see `{server_url}/how-it-works#connect`, the CLI tab's
-"Set up a new Claude Code" button) — so the raw token
+prompt is generated (the install guide's login-token step: the CLI tab's
+"Set up a new Claude Code" button on `{server_url}/how-it-works#connect`, or
+step 4 on `{server_url}/home` for a second machine) — so the raw token
 value never has to appear in the prompt text or a pasted chat transcript.
 (Scope of that guarantee: THIS payload. Step 4's own copied shell command
 does carry the token through the browser clipboard transiently — that is
@@ -368,6 +369,16 @@ def _install_cli_commands(*, has_ca: bool, server_url_placeholder: str = "{serve
     documentation-voiced `/llms.txt` body, so there is still exactly one
     place that knows how the CLI is downloaded and installed. Three-space
     indent matches the prompt's step layout; `/llms.txt` re-indents.
+
+    There used to be an un-numbered pre-check here too ("is `~/.agnes/token`
+    where the steps expect it?"), restored once already after being dropped
+    and then re-dropped for good: `agnes onboard` (`cli/commands/onboard.py::
+    _resolve_onboard_credential`) now resolves auth itself — a bootstrap
+    token file, a saved credential, or an interactive browser sign-in when
+    neither is found — so a prompt-level check answering "is the file there
+    yet" was a strictly weaker duplicate of what `onboard` already does one
+    step later, with a real fallback instead of a dead end. See
+    `_preamble_lines` for the reasoning in full.
     """
     cacert = " --cacert ~/.agnes/ca.pem" if has_ca else ""
     native_tls = " --native-tls" if has_ca else ""
