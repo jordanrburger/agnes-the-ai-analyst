@@ -597,6 +597,40 @@ def test_reconcile_removes_labelled_containers_nothing_can_address(gateway):
     assert sb["sandboxID"] in gw._registry
 
 
+# --- what the proxy must not carry, and what a state file may not claim ----------
+
+
+def test_the_gateway_key_is_never_proxied_into_a_sandbox(gateway):
+    """`X-API-KEY` creates and kills every sandbox on this gateway, and the far
+    end of the proxy is a container running the agent's own code. The SDK puts
+    it on control-plane calls only — which is why dropping it here has to be a
+    rule rather than an assumption about callers."""
+    client, *_ = gateway
+    sb = _create(client).json()
+    r = client.get("/e2b/echo", headers=_data_headers(sb, **AUTH))
+    assert r.status_code == 200
+    seen = r.json()  # the stand-in echoes the headers it was handed
+    assert "x-api-key" not in seen
+    assert seen["x-access-token"] != sb["envdAccessToken"]  # swapped, as always
+
+
+def test_a_state_file_naming_a_different_sandbox_is_ignored(gateway):
+    """`_forget` builds a filesystem path out of the record's id, so the id has
+    to be the filename and not whatever the file says. The state directory
+    lives in the `/data` volume several containers share, so this is enforced
+    rather than assumed."""
+    client, _fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    saved = json.loads((state_dir / f"{sid}.json").read_text())
+    saved["id"] = "../../../../tmp/kai000000000000"
+    (state_dir / f"{sid}.json").write_text(json.dumps(saved))
+    gw.reset_state()
+
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert sid not in gw._registry
+
+
 # --- primitives ----------------------------------------------------------------
 
 

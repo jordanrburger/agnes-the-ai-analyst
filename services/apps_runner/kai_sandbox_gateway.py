@@ -122,8 +122,14 @@ _HOP_BY_HOP = frozenset(
 )
 #: Request headers the proxy never forwards. ``accept-encoding`` so envd never
 #: compresses a stream we flush chunk by chunk; ``x-access-token`` is replaced
-#: by the container's own; ``host`` is the upstream's.
-_REQUEST_DROP = _HOP_BY_HOP | frozenset({"host", "accept-encoding", "x-access-token"})
+#: by the container's own; ``host`` is the upstream's; ``x-api-key`` is the
+#: SHARED GATEWAY KEY — it belongs to the control plane, and the far end of
+#: this proxy is a container running the agent's own code. Nothing sends it on
+#: a data-plane call today (the SDK puts it on control-plane calls only), which
+#: is exactly why it must be dropped here rather than relied upon not to
+#: arrive: a caller that set its headers uniformly would ship the key that
+#: creates and kills every sandbox into every sandbox.
+_REQUEST_DROP = _HOP_BY_HOP | frozenset({"host", "accept-encoding", "x-access-token", "x-api-key"})
 #: Response headers dropped; the body is passed through raw, so ``content-length``
 #: and ``content-encoding`` stay correct and are kept.
 _RESPONSE_DROP = _HOP_BY_HOP
@@ -428,8 +434,16 @@ def _recover(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
         raw = json.loads(path.read_text())
     except (FileNotFoundError, ValueError):
         return None
+    # The filename IS the id. Without this, ``rec.id`` would be whatever the
+    # file says, and ``_forget`` builds a path out of it — so a state file
+    # naming ``../../something`` would unlink outside the state directory. The
+    # directory sits in the `/data` volume several containers share, so "only
+    # we write here" is a property to enforce, not to assume.
+    if str(raw.get("id") or "") != sandbox_id:
+        logger.warning("kai-sandbox %s: state file names a different sandbox; ignoring it", sandbox_id)
+        return None
     rec = Sandbox(
-        id=str(raw["id"]),
+        id=sandbox_id,
         container_id=str(raw["container_id"]),
         container_name=str(raw.get("container_name") or CONTAINER_NAME_PREFIX + sandbox_id),
         created_at=float(raw.get("created_at") or 0),
