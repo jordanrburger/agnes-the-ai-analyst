@@ -318,11 +318,17 @@ def test_apps_runner_logging_env_is_passed_through():
     """
     declared = {e.split("=", 1)[0] for e in _service("apps-runner").get("environment", [])}
     assert {"LOG_LEVEL", "DEBUG"} <= declared
-    # And the two `app/logging_config.py` stamps every line's `env` from. The
-    # reachability guard above cannot see these: they are read by that module,
-    # not by anything under services/apps_runner/, so nothing else would notice
-    # the sidecar's lines landing in a different bucket from the app's.
-    assert {"AGNES_DEPLOYMENT_ENV", "RELEASE_CHANNEL"} <= declared
+    # And what `app/logging_config.py` stamps every line's `env` from. The
+    # reachability guard above cannot see it: it is read by that module, not by
+    # anything under services/apps_runner/, so nothing else would notice the
+    # sidecar's lines landing in a different bucket from the app's.
+    assert "AGNES_DEPLOYMENT_ENV" in declared
+    # Its fallback must NOT be listed. RELEASE_CHANNEL is baked into the image
+    # (Dockerfile `ENV RELEASE_CHANNEL`, per channel from release.yml) and a
+    # deployment leaves it out of `.env` on purpose; a `${RELEASE_CHANNEL:-}`
+    # line would hand the container an explicit empty string, erase the baked
+    # value, and produce the `unknown` this whole block exists to avoid.
+    assert "RELEASE_CHANNEL" not in declared
 
 
 def test_egress_proxy_declares_a_liveness_probe():

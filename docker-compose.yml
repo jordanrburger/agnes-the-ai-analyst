@@ -328,10 +328,17 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-}
       - DEBUG=${DEBUG:-}
       # What `app/logging_config.py` stamps every line with as `env`. Without
-      # them the sidecar's lines land in a different bucket from the app's on
-      # the same host — which would undo the point of making them visible.
+      # it the sidecar's lines land in a different bucket from the app's on the
+      # same host — which would undo the point of making them visible.
+      #
+      # Only this one. `_deployment_env` falls through to RELEASE_CHANNEL, and
+      # that one is BAKED INTO THE IMAGE (Dockerfile `ENV RELEASE_CHANNEL`,
+      # set per channel by release.yml), so a deployment deliberately leaves it
+      # out of `.env`. Listing it here would resolve `${RELEASE_CHANNEL:-}` to
+      # an empty string on the host and hand the container an explicit empty
+      # override — erasing the baked value and turning a working fallback into
+      # `unknown`, the very thing this block is here to prevent.
       - AGNES_DEPLOYMENT_ENV=${AGNES_DEPLOYMENT_ENV:-}
-      - RELEASE_CHANNEL=${RELEASE_CHANNEL:-}
     # The bind-mounted docker socket is owned by root:docker, and its gid
     # varies per host. The agnes image runs as the non-root uid 999 (USER
     # agnes in the Dockerfile), so the sidecar can only talk to the daemon if
