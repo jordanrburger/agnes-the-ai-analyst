@@ -25,6 +25,7 @@ aggregate query, not an inconsistency anyone can observe.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -324,6 +325,16 @@ def readable_connection_ids() -> set[str]:
     source connection per project at login (see
     ``app/auth/keboola_provisioning.py``) can carry a lot of rows, and this
     runs on the landing page.
+
+    WHAT IT DOES NOT PROVE: that authentication succeeds. This is credential
+    PRESENCE — a vault secret exists, or the named environment variable has a
+    value — so a present-but-expired token still reads as readable, and a
+    connector that keeps its credential reference elsewhere in `config`
+    (Snowflake's `private_key_env`, for instance) is not inspected at all.
+    Proving connectivity would mean a round-trip per source on a page render,
+    which is the wrong trade for this gate; it fails in the honest direction
+    (a question whose source is up but whose token expired) and the answer
+    then says so.
     """
     from src.repositories import connection_secrets_repo, source_connections_repo
 
@@ -331,8 +342,16 @@ def readable_connection_ids() -> set[str]:
     if not rows:
         return set()
     # A `token_env` names an environment variable holding the token, so those
-    # rows need no vault lookup at all.
-    by_env = {r["id"] for r in rows if (r.get("token_env") or "").strip()}
+    # rows need no vault lookup — but the NAME IS NOT THE CREDENTIAL. A
+    # connection naming `KEBOOLA_TOKEN` on a process that never had it set has
+    # nothing to authenticate with, and counting it readable put its packages'
+    # questions back on the landing under a rule that says a suggestion may
+    # only be shown if it can be completed (Devin Review on #2389). An empty
+    # name resolves to `None` here and falls through to the vault lookup
+    # below, which is the answer it got before.
+    by_env = {
+        r["id"] for r in rows if (os.environ.get((r.get("token_env") or "").strip()) or "").strip()
+    }
     rest = [r["id"] for r in rows if r["id"] not in by_env]
     return by_env | connection_secrets_repo().has_many(rest)
 

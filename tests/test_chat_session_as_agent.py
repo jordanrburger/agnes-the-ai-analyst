@@ -960,3 +960,63 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         js = self._js()
         idx_await = js.index("await _agentsLoaded;\n    const agent = _agentById(_currentAgentId);")
         assert idx_await > 0
+
+
+class TestAnUncommittedPickDoesNotOutliveItsLanding:
+    """Picking an agent on the empty state holds a slug and spends nothing —
+    that is the point of `choose()` above. What was missing is the other end:
+    nothing ever let it go.
+
+    `_selectedAgent` hides the pick while a session is open, so the stale
+    value was invisible right up to the moment the reader cleared or archived
+    that session — and then the landing came back showing an agent they had
+    picked some time ago, and the next message bound to it. Caught by Devin on
+    #2389.
+    """
+
+    def _js(self) -> str:
+        from pathlib import Path
+
+        return Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
+
+    def test_a_session_becoming_current_forgets_the_pick(self):
+        """In `openSession`, immediately after the assignment — the pick is
+        either the one this session was created from (spent) or belongs to a
+        conversation the reader has left (superseded)."""
+        js = self._js()
+        window = js[js.index("  if (_switchingSession) _resetWsReconnect();") :][:900]
+        assert "currentChatId = chatId;" in window
+        assert "_clearPendingAgent();" in window
+        assert window.index("currentChatId = chatId;") < window.index("_clearPendingAgent();")
+
+    def test_a_new_chat_gesture_forgets_it_even_when_the_create_fails(self):
+        js = self._js()
+        window = js[js.index("async function startNewChatFromGesture() {") :][:1400]
+        assert "_clearPendingAgent();" in window
+
+    def test_clearing_it_drops_both_halves(self):
+        """The slug is what `ensureWsReady` sends; the id is what the hero
+        renders. Leaving either behind shows one agent and starts another."""
+        import json
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:  # pragma: no cover - environment dependent
+            pytest.skip("node is not available")
+        js = self._js()
+        start = js.index("function _clearPendingAgent() {")
+        body = js[start : js.index("\n}\n", start) + 3]
+        script = "\n".join(
+            [
+                "let _pendingAgentSlug = 'revenue';",
+                "let _pendingAgentId = 'agt_1';",
+                body,
+                "_clearPendingAgent();",
+                "console.log(JSON.stringify([_pendingAgentSlug, _pendingAgentId]));",
+            ]
+        )
+        out = subprocess.run(
+            [node, "-e", script], capture_output=True, text=True, timeout=30, check=True
+        )
+        assert json.loads(out.stdout) == [None, None]

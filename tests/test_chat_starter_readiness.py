@@ -119,3 +119,62 @@ def test_none_is_not_the_same_as_the_empty_set(gate):
     could_not_tell = gate({"p1": ["t1"]}, {"p1": ["c1"]}, set(), readable_raises=True)
     assert determined_none_ready == set()
     assert could_not_tell is None
+
+
+class TestWhatCountsAsAReadableConnection:
+    """`readable_connection_ids` is the third gate's whole evidence, so what
+    it treats as a credential decides which questions reach the page.
+
+    A `token_env` names an environment variable rather than holding a token.
+    The helper counted every row with a NON-EMPTY NAME as readable, so a
+    connection pointing at a variable this process never had was "readable"
+    and its packages' questions were offered against a source that cannot
+    authenticate (Devin Review on #2389).
+    """
+
+    def _ids(self, monkeypatch, rows, *, vault=frozenset()):
+        import src.repositories as repos
+
+        class _Conns:
+            def list(self):
+                return list(rows)
+
+        class _Secrets:
+            def has_many(self, ids):
+                return {i for i in ids if i in vault}
+
+        monkeypatch.setattr(repos, "source_connections_repo", lambda: _Conns())
+        monkeypatch.setattr(repos, "connection_secrets_repo", lambda: _Secrets())
+        from app.services.admin_dashboard import readable_connection_ids
+
+        return readable_connection_ids()
+
+    def test_a_named_variable_with_a_value_is_readable(self, monkeypatch):
+        monkeypatch.setenv("AGNES_TEST_TOKEN", "t0ken")
+        assert self._ids(
+            monkeypatch, [{"id": "c1", "token_env": "AGNES_TEST_TOKEN"}]
+        ) == {"c1"}
+
+    def test_a_named_variable_that_is_unset_is_not(self, monkeypatch):
+        monkeypatch.delenv("AGNES_TEST_TOKEN", raising=False)
+        assert self._ids(monkeypatch, [{"id": "c1", "token_env": "AGNES_TEST_TOKEN"}]) == set()
+
+    def test_an_empty_value_is_not_a_credential(self, monkeypatch):
+        monkeypatch.setenv("AGNES_TEST_TOKEN", "   ")
+        assert self._ids(monkeypatch, [{"id": "c1", "token_env": "AGNES_TEST_TOKEN"}]) == set()
+
+    def test_a_row_with_no_token_env_still_falls_through_to_the_vault(self, monkeypatch):
+        """The behaviour that must not change: the vault is where most
+        connections keep their secret."""
+        assert self._ids(monkeypatch, [{"id": "c1", "token_env": ""}], vault={"c1"}) == {"c1"}
+
+    def test_an_unset_variable_can_still_be_rescued_by_the_vault(self, monkeypatch):
+        """A row is not written off for naming a variable that is absent —
+        it goes through the vault lookup like any other."""
+        monkeypatch.delenv("AGNES_TEST_TOKEN", raising=False)
+        assert self._ids(
+            monkeypatch, [{"id": "c1", "token_env": "AGNES_TEST_TOKEN"}], vault={"c1"}
+        ) == {"c1"}
+
+    def test_no_connections_is_not_an_error(self, monkeypatch):
+        assert self._ids(monkeypatch, []) == set()

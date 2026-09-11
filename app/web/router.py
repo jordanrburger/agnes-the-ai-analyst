@@ -14453,6 +14453,51 @@ def _chat_agent_reach(
     # resolved once by the route.
     _own_reach: dict = {"data_package": accessible}
 
+    def _granted_by_another(agent_id, item_id: str, owner_id: str) -> bool:
+        """Whether this scope row names a granter who is not the agent's owner.
+
+        The runtime resolves a `selected` scope row against its GRANTER, not
+        always against the owner: a row a distinct admin granted is accepted
+        unconditioned, and any other distinct granter's row is accepted when
+        the item is in THAT identity's reach (`_resolve_selected`). The
+        landing computed one owner-only set and applied it to every row, so a
+        package an admin had granted to somebody else's agent — which the
+        runtime accepts and a turn can query — was reported as data the agent
+        cannot reach (Devin Review on #2389).
+
+        Simplified deliberately: a distinct granter means "do not make a
+        negative claim here", without re-deriving whether that granter is an
+        admin or re-resolving their reach. This page is not the enforcement
+        point, the full rule belongs to `resolve_agent_authority` and copying
+        it here is how two copies of one rule drift. The residue is a distinct
+        NON-admin granter who has since lost the item: shown as reachable when
+        the runtime would refuse it. `writer_can_access_item` gates that at
+        write time, so it takes a revocation after the fact to reach — and the
+        page failing open on the rarer of the two is the better direction than
+        telling an owner their working agent is broken.
+
+        Read lazily and only for an item the gate is about to reject: the rows
+        are cached per render, and reading them for every agent would undo the
+        N+1 a previous review removed. `granted_by` is always `None` on the
+        DuckDB backend (the repo says so), where delegated grants cannot be
+        written either, so this is inert there.
+        """
+        rows = _scope_cache.get(agent_id)
+        if rows is None:
+            try:
+                from src.repositories import agents_repo
+
+                rows = agents_repo().get_scope(agent_id) or []
+            except Exception:
+                logger.debug("chat empty state: scope granter read unavailable", exc_info=True)
+                rows = []
+            _scope_cache[agent_id] = rows
+        for r in rows:
+            if r.get("item_id") == item_id:
+                granter = str(r.get("granted_by") or "")
+                return bool(granter) and granter != owner_id
+        return False
+
     def _own_reach_on(kind: str):
         if kind not in _own_reach:
             try:
@@ -14544,7 +14589,13 @@ def _chat_agent_reach(
             # have no readiness map (an empty collection is not a broken one),
             # so for them the grant is the whole gate.
             _allowed = _reach_on(kind)
-            if _allowed is not None and (obj.get("id") not in _allowed):
+            if (
+                _allowed is not None
+                and (obj.get("id") not in _allowed)
+                # …unless a DISTINCT granter put it in scope, whose authority
+                # the runtime honours rather than the owner's.
+                and not _granted_by_another(row.get("id"), item_id, str(row.get("owner_user_id") or ""))
+            ):
                 # WHY it is out of the agent's reach decides the sentence: a
                 # grant the reader has lost too, or one they still hold in a
                 # way an agent cannot inherit.

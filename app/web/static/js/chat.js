@@ -100,6 +100,25 @@ let currentChatId = null;
  *  — the plain chat — which posts no `agent_slug` at all. */
 let _pendingAgentSlug = null;
 let _pendingAgentId = null;
+
+/** Forget the empty state's uncommitted agent pick.
+ *
+ *  Called when a session becomes current (`openSession`) and when the reader
+ *  asks for a fresh default chat. The pair is an INTENTION held for one
+ *  landing: once a conversation exists it is either spent (this is the session
+ *  it created) or superseded (the reader went somewhere else).
+ *
+ *  Nothing let it go before. `_selectedAgent` only HIDES it while a session is
+ *  open, so the stale value was invisible right up to the moment the reader
+ *  cleared or archived that session — and then the landing came back showing
+ *  an agent picked some time ago, and `ensureWsReady` bound the next message
+ *  to it (Devin Review on #2389). Both halves go: the slug is what gets sent,
+ *  the id is what the hero renders, and leaving either shows one agent while
+ *  starting another. */
+function _clearPendingAgent() {
+  _pendingAgentSlug = null;
+  _pendingAgentId = null;
+}
 /** Bumped by every `openSession` call. A call whose generation is no longer
  *  the newest one has been superseded — the user clicked another conversation,
  *  or a submit re-opened this one — and must not paint into the transcript or
@@ -3896,6 +3915,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
+  // Spent or superseded either way — see `_clearPendingAgent`. (Kept short:
+  // `test_open_session_is_the_one_place_that_announces_a_conversation_change`
+  // windows 1200 characters from this assignment to the event below.)
+  _clearPendingAgent();
   markActiveSidebar(chatId);
   // The session-files drawer keeps per-conversation state — the count badge,
   // the rendered rows (whose download links carry a chat id), and the
@@ -8187,6 +8210,9 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    // "New chat" is an explicit ask for the default agent, so a pick from the
+    // previous landing must not survive the failed create either.
+    _clearPendingAgent();
     _syncSessionUrl(null);
     markActiveSidebar(null);
     $("chat-messages").innerHTML = "";

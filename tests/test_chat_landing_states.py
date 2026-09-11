@@ -1126,3 +1126,90 @@ class TestTheAgentCannotInheritWhatTheReaderHolds:
             accessible=None,
         )
         assert out["revenue"]["reach"][0]["status"] == "not_agent_granted"
+
+
+class TestADelegatedGrantIsNotCalledUnreachable:
+    """A scope row carries WHO granted it, and the runtime resolves the row
+    against that identity — a distinct admin's grant is accepted
+    unconditioned, and any other distinct granter's when the item is in their
+    reach (`_resolve_selected`).
+
+    The landing computed one owner-only set and applied it to every row, so a
+    package an admin had granted to somebody else's agent — which the runtime
+    accepts and a turn can query — was reported as data the agent cannot
+    reach. Caught by Devin on #2389; it is the mirror of the over-offering bug
+    the stricter gate fixed, and the cheaper direction to be wrong in, which
+    is why it survived the earlier round.
+    """
+
+    def _row(self, **over):
+        row = _agent(knowledge="[]", owner_user_id="u1")
+        row.update(over)
+        return row
+
+    def test_a_row_granted_by_someone_else_is_left_alone(self, reach):
+        out = reach(
+            [self._row()],
+            [PKG],
+            status={"p1": "ready"},
+            # The owner reaches nothing; the grant came from an admin.
+            grants={"data_package": frozenset()},
+            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": "admin-9"}]},
+        )
+        block = out["revenue"]
+        assert block["reach"][0]["status"] == "ready"
+        assert block["starters"], "a package the runtime accepts lost its questions"
+        assert block["state"] == "ready"
+
+    def test_a_self_granted_row_is_still_gated(self, reach):
+        """`granted_by` equal to the owner is not a distinct granter — it is
+        the same person the row is being narrowed against (SR-1)."""
+        out = reach(
+            [self._row()],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": frozenset()},
+            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": "u1"}]},
+        )
+        assert out["revenue"]["reach"][0]["status"] != "ready"
+
+    def test_a_row_with_no_granter_is_still_gated(self, reach):
+        """The DuckDB backend always reports `granted_by` as `None`, and a
+        builder-written scope has no granter either. Both must keep the gate."""
+        out = reach(
+            [self._row()],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": frozenset()},
+            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": None}]},
+        )
+        assert out["revenue"]["reach"][0]["status"] != "ready"
+
+    def test_the_granter_read_is_not_paid_for_a_reachable_item(self, reach):
+        """It answers only a question the gate is about to answer wrongly, so
+        an agent whose items are all fine must pay NO scope read — the N+1 a
+        previous review removed.
+
+        Both axes are declared here, which is what makes the assertion mean
+        something: with an empty axis the hydrator reads the rows anyway and
+        this would pass for the wrong reason."""
+        out = reach(
+            [_agent(owner_user_id="u1", plugins='["plg_1"]')],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": frozenset({"p1"})},
+        )
+        assert out["revenue"]["state"] == "ready"
+        assert reach.agents.scope_reads == [], "the scope rows were read for an agent that needed none"
+
+    def test_and_the_cached_rows_are_reused_when_it_IS_paid(self, reach):
+        """One read per agent, not one per blocked item."""
+        out = reach(
+            [self._row(knowledge=json.dumps(["p1", "p2"]))],
+            [PKG, {**PKG, "id": "p2", "name": "Customer 360"}],
+            status={"p1": "ready", "p2": "ready"},
+            grants={"data_package": frozenset()},
+            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": None}]},
+        )
+        assert out["revenue"]["reach"][0]["status"] != "ready"
+        assert reach.agents.scope_reads.count("a1") == 1
