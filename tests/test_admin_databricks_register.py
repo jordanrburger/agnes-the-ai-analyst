@@ -504,3 +504,15 @@ class TestTheUnpinnedCatalogErrorNamesTheRightLever:
         detail = r.json()["detail"]
         assert "'warehouse-eu'" in detail, detail
         assert "instance.yaml" not in detail, detail
+
+    def test_a_malformed_catalog_is_never_offered_as_the_one_to_promote(self, seeded_app):
+        """The other half of the same rule: promoting a connection whose
+        catalog is an object would produce SQL that cannot pass identifier
+        validation, so it is not a candidate either. With no usable catalog
+        anywhere, the remedy is to set one."""
+        self._connection(id="dbx-obj", name="broken-obj", config={"host": "h", "catalog": {"name": "main"}})
+        r = self._register(seeded_app, name="unpinned_dbx_obj")
+        assert r.status_code == 422, r.text
+        detail = r.json()["detail"]
+        assert "set a catalog on a registered Databricks connection" in detail, detail
+        assert "carries a catalog as the default" not in detail, detail

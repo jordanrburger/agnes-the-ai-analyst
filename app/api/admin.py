@@ -4634,12 +4634,23 @@ def _unpinned_catalog_remedy() -> str:
             # "pick a default" on its own can send the admin round the same
             # 422. Name the ones that would actually resolve; when none would,
             # say the catalog has to be set first.
-            # `str(...)` before trimming, as `_databricks_default_catalog` does:
-            # a connection config takes arbitrary JSON, so a non-string catalog
-            # would raise here and the except below would discard the whole
-            # remedy — sending the admin to instance.yaml while a perfectly
-            # usable connection sat next to the malformed one.
-            with_catalog = [r for r in rows if str((r.get("config") or {}).get("catalog") or "").strip()]
+            # A connection config takes arbitrary JSON, so `catalog` can be a
+            # number, a list, an object — anything. This list answers one
+            # question: which connections would actually resolve a usable
+            # catalog if promoted. So the test is a non-empty STRING, which
+            # settles both ways of getting it wrong: calling `.strip()` on a
+            # non-string raises and the catch-all below would then discard a
+            # remedy that was available (the usable connection beside the
+            # malformed one), while coercing with `str()` would offer a
+            # dict-valued catalog as a promotion candidate whose generated SQL
+            # cannot survive identifier validation. Neither is a candidate,
+            # and neither hides the ones that are.
+            with_catalog = [
+                r
+                for r in rows
+                if isinstance((r.get("config") or {}).get("catalog"), str)
+                and ((r.get("config") or {}).get("catalog") or "").strip()
+            ]
             if with_catalog:
                 return (
                     f"one of the Databricks connections that carries a catalog as the default "
