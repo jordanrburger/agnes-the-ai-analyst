@@ -318,6 +318,11 @@ def test_apps_runner_logging_env_is_passed_through():
     """
     declared = {e.split("=", 1)[0] for e in _service("apps-runner").get("environment", [])}
     assert {"LOG_LEVEL", "DEBUG"} <= declared
+    # And the two `app/logging_config.py` stamps every line's `env` from. The
+    # reachability guard above cannot see these: they are read by that module,
+    # not by anything under services/apps_runner/, so nothing else would notice
+    # the sidecar's lines landing in a different bucket from the app's.
+    assert {"AGNES_DEPLOYMENT_ENV", "RELEASE_CHANNEL"} <= declared
 
 
 def test_egress_proxy_declares_a_liveness_probe():
