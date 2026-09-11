@@ -921,3 +921,45 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
    See `accessReadOnlyBody` in skills.html. */
 .sk-access-ro { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
 
+
+/* ── One card per turn ──
+   What the turn did and what it proposes, in one object with one border.
+   They were three blocks in three registers, about different fields, with
+   "Undo — put the description back" sitting above "Keep mine" and nothing
+   saying the two were unrelated. */
+.ag-turn { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
+  background: var(--ds-surface); overflow: hidden; }
+/* Rows, separated by a hairline so two fields cannot read as one decision. */
+.ag-turn-row { display: flex; gap: 10px; padding: 11px 14px; }
+.ag-turn-row + .ag-turn-row { border-top: 1px solid var(--ds-border); }
+/* A glyph, not colour alone: done and open-question have to be tellable
+   apart without it. */
+.ag-turn-mark { flex-shrink: 0; width: 17px; height: 17px; margin-top: 1px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 10px; font-weight: 700; line-height: 1;
+  background: var(--ds-surface-sunken); color: var(--ds-text-muted); }
+.ag-turn-mark--done { background: var(--ds-accent-success-bg, var(--ds-primary-light)); color: var(--ds-accent-success-ink, var(--ds-primary)); }
+.ag-turn-mark--ask { background: var(--ds-primary-light); color: var(--ds-primary); }
+.ag-turn-main { flex: 1; min-width: 0; }
+.ag-turn-line { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ds-text-primary); }
+.ag-turn-sub { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--ds-text-muted); }
+/* The file that drove the row — the thing a reader scans for. */
+.ag-turn-src { font-weight: 600; }
+/* A measurement, in the one mono chip this pane uses for "how much". */
+.ag-turn-size { display: inline-block; font-family: var(--ds-font-mono); font-size: 11px;
+  font-weight: 600; color: var(--ds-text-secondary); background: var(--ds-surface-sunken);
+  border-radius: 5px; padding: 1px 6px; }
+.ag-turn-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px;
+  scroll-margin-bottom: 44px; }
+.ag-turn-link { padding: 0; border: none; background: none; font-family: inherit; font-size: 12.5px;
+  font-weight: 500; color: var(--ds-primary); cursor: pointer; text-decoration: underline;
+  text-underline-offset: 2px; }
+.ag-turn-link:hover { color: var(--ds-primary-dark, var(--ds-primary)); }
+.ag-turn-link:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+/* Reading is not a third option in the choice; it goes to the far end. */
+.ag-turn-link--end { margin-left: auto; color: var(--ds-text-secondary); }
+.ag-turn-link--end:hover { color: var(--ds-text-primary); }
+/* A proposal put down but not thrown away reads quieter than a live one. */
+.ag-turn-row--shut .ag-turn-line { color: var(--ds-text-muted); font-size: 12.5px; }
+/* What the buttons commit to, once, under everything. */
+.ag-turn-foot { margin: 0; padding: 9px 14px; border-top: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken); font-size: 11.5px; line-height: 1.5; color: var(--ds-text-muted); }

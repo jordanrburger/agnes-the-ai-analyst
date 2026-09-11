@@ -1665,6 +1665,16 @@
     var rows = conv().length
       ? conv()
       : (llmUnavailable ? [] : [{ role: 'assistant', text: isBlank() ? openingMessage(c) : resumedMessage(c) }]);
+    /* The note on the LAST reply is the same fact the turn card is showing
+       right now, so it would print twice, four lines apart. The note's job is
+       the historical record on OLDER messages — scroll back and every turn
+       still says what it did — so it stands down while the card is up. */
+    if (turnCardHtml() && rows.length) {
+      var last = rows[rows.length - 1];
+      if (last.role === 'assistant' && last.note) {
+        rows = rows.slice(0, -1).concat([{ role: last.role, text: last.text, page: last.page }]);
+      }
+    }
     return engineNoticeHtml() +
       /* Nothing "scrolled": the rows are deleted from the page's own array,
          so they are gone from the screen too. And the draft being untouched
@@ -1685,8 +1695,7 @@
          gets no signal that a decision is waiting on them. */
       '<div class="sk-turn-out" aria-live="polite">' +
         (convPatchNote && !convBusy ? '<p class="sk-patch-note">' + esc(convPatchNote) + '</p>' : '') +
-        undoHtml() +
-        offerHtml() +
+        turnCardHtml() +
       '</div>' +
       BuilderShell.composer({
         kind: 'create',
@@ -1877,75 +1886,6 @@
       : 'Changes the panel on the right. Nothing is published until you Save to Library.';
   }
 
-  function offerHtml() {
-    if (!convOffer || convBusy) return '';
-    var what = fieldWords(convOffer.names);
-    /* Kept, not deleted. "Keep mine" used to destroy the proposal outright —
-       a one-way door behind a label that reads like "not now" — and getting
-       back to it meant finding the file on disk and paying another turn for
-       a proposal that might come back different. */
-    if (convOffer.dismissed) {
-      /* Names the FILE, not the field: `fieldWords` returns "the
-         instructions" with its article, and a possessive in front of that
-         reads "ledger.md's the instructions". Reopening names the field
-         again anyway. */
-      /* Two ways out, not one. "Show it again" was the only control, so a
-         reader who had finished deciding had no way to clear the row and it
-         sat under the composer for the rest of the session — a reminder
-         about a question they had already answered. */
-      return '<div class="ag-offer ag-offer--shut">' +
-        '<span class="ag-offer-shut-txt">' + (convOffer.viaUndo ? 'Put back. ' : 'Kept yours. ') +
-          (convOffer.file ? 'The version from ' + esc(convOffer.file) : 'That version') +
-          ' is still here.</span>' +
-        '<button type="button" class="ag-offer-act" data-sk-offer="show">Show it again</button>' +
-        '<button type="button" class="ag-offer-x" data-sk-offer="drop" ' +
-          'aria-label="Discard that version">&times;</button>' +
-      '</div>';
-    }
-    var many = convOffer.names.length > 1;
-    /* "also" only when the same turn actually wrote something — otherwise the
-       sentence claims a change the panel did not make, directly under a
-       panel that did not change. */
-    /* One peek, for the BODY only. It is the field where Replace can cost an
-       afternoon; a name or a category is legible in the button's own
-       sentence and a second box for it would be noise. */
-    var proposed = convOffer.fields.body;
-    var peek = proposed ? offerPeek(proposed) : '';
-    /* THE CLAIM, then the reassurance, then one row of actions.
-       It used to be a single sentence carrying four different things — which
-       file, what it would do, how big it is, and that nothing had happened
-       yet — with "Read it first" stranded on its own line above the buttons,
-       underlined and phrased as an instruction rather than named for what it
-       does. The two facts a reader scans for (the file, the size) are pulled
-       out; the reassurance gets its own quiet line because it is a different
-       kind of statement; and the third control joins the row it belongs to
-       instead of sitting above the pair like a warning. */
-    return '<div class="ag-offer" role="group" aria-label="A proposal from the attached file">' +
-      '<p class="ag-offer-text">' +
-        '<span class="ag-offer-src">' + esc(convOffer.file || 'That file') + '</span> would ' +
-        (convOffer.also ? 'also ' : '') + 'rewrite ' + esc(what) + '.' +
-      '</p>' +
-      /* Size and reassurance share a line. The chip led the claim's sentence
-         at first and wrapped to a line of its own whenever the pane narrowed,
-         where it read as a stray tag; here it always has words beside it. */
-      '<p class="ag-offer-reassure">' +
-        (proposed ? '<span class="ag-offer-size">' + esc(sizeOf(proposed)) + '</span> ' : '') +
-        (many ? 'Yours are' : 'Yours is') + ' untouched until you choose.</p>' +
-      peek +
-      '<div class="ag-offer-acts">' +
-        '<button type="button" class="ag-offer-act ag-offer-act--go" data-sk-offer="take">' +
-          'Replace ' + esc(what) + '</button>' +
-        '<button type="button" class="ag-offer-act" data-sk-offer="keep">Keep mine</button>' +
-        (proposed && proposed.split('\n').length > OFFER_INLINE_LINES
-          ? '<button type="button" class="ag-offer-read" data-sk-peek ' +
-            'aria-expanded="' + (peekOpen ? 'true' : 'false') + '">' +
-            (peekOpen ? 'Hide the text' : 'Show the text') + '</button>'
-          : '') +
-      '</div>' +
-      '<p class="ag-offer-stakes">' + esc(offerStakes()) + '</p>' +
-    '</div>';
-  }
-
   /* ── What a turn actually did to the text ──
      A receipt naming the FIELD ("Wrote the instructions.") answers the wrong
      question. Measured on a real draft, one click on "Shorten the body" cut
@@ -2018,28 +1958,102 @@
      writes straight through to localStorage, and the browser\u2019s own undo
      cannot help — `draft[k] = \u2026` leaves no entry in the textarea\u2019s
      undo stack. So the page has to keep the way back itself. */
-  /* The receipt block: what the turn did, how big it was, a way to look at
-     it, and a way out. One row, in that order, because that is the order the
-     questions arrive in — what happened, how much, show me, undo it. */
-  function undoHtml() {
-    if (!convUndo || convBusy) return '';
+  /* ── ONE CARD PER TURN ──
+     What a turn did to the panel and what it proposes are the same kind of
+     event — it touched your work — and they were being reported in three
+     places, in three registers, about different fields: a grey sentence on
+     the message, a link row underneath it, and a bordered card below that.
+     "Undo — put the description back" sat directly above "Keep mine" with
+     nothing saying they were about different things.
+
+     One container now, with two kinds of row. Each row names its own field
+     and carries its own controls, so two rows about two fields cannot be
+     read as two buttons about one. The done row first, because it already
+     happened; the proposal under it, because it is still a question. */
+  function turnCardHtml() {
+    if (convBusy) return '';
+    var done = convUndo ? doneRowHtml() : '';
+    var open = (convOffer && !convOffer.dismissed) ? proposedRowHtml() : '';
+    var shut = (convOffer && convOffer.dismissed) ? shutRowHtml() : '';
+    if (!done && !open && !shut) return '';
+    return '<div class="ag-turn" role="group" aria-label="What this turn did">' +
+      done + open + shut +
+      /* The stakes belong to the open question only — for a row describing
+         something that already happened, "changes the panel" is past tense. */
+      (open ? '<p class="ag-turn-foot">' + esc(offerStakes()) + '</p>' : '') +
+    '</div>';
+  }
+
+  /* A field this turn WROTE, with the way back. */
+  function doneRowHtml() {
     var d = convUndo.names.indexOf('body') >= 0
       ? lineDiff(convUndo.fields.body, draft.body)
       : null;
     var shape = diffShape(d);
-    return '<div class="ag-receipt">' +
-      '<div class="ag-receipt-row">' +
-        (shape ? '<span class="ag-receipt-shape">' + esc(shape) + '</span>' : '') +
-        (d && (d.added || d.removed)
-          ? '<button type="button" class="ag-receipt-link" data-sk-diff aria-expanded="' +
-            (diffOpen ? 'true' : 'false') + '">' + (diffOpen ? 'Hide' : 'Show what changed') + '</button>'
-          : '') +
-        '<button type="button" class="ag-receipt-link ag-undo" data-sk-offer="undo">' +
-          'Undo \u2014 put ' + esc(fieldWords(convUndo.names)) + ' back</button>' +
+    var what = fieldWords(convUndo.names);
+    return '<div class="ag-turn-row">' +
+      '<span class="ag-turn-mark ag-turn-mark--done" aria-hidden="true">\u2713</span>' +
+      '<div class="ag-turn-main">' +
+        '<p class="ag-turn-line">Wrote ' + esc(what) +
+          (convUndo.file ? ' from <span class="ag-turn-src">' + esc(convUndo.file) + '</span>' : '') + '.' +
+          (shape ? ' <span class="ag-turn-size">' + esc(shape) + '</span>' : '') + '</p>' +
+        '<div class="ag-turn-acts">' +
+          (d && (d.added || d.removed)
+            ? '<button type="button" class="ag-turn-link" data-sk-diff aria-expanded="' +
+              (diffOpen ? 'true' : 'false') + '">' + (diffOpen ? 'Hide the changes' : 'Show what changed') + '</button>'
+            : '') +
+          '<button type="button" class="ag-turn-link" data-sk-offer="undo">Undo</button>' +
+        '</div>' +
+        (diffOpen && d ? diffHtml(d) : '') +
       '</div>' +
-      (diffOpen && d ? diffHtml(d) : '') +
     '</div>';
   }
+
+  /* A field this turn OFFERS to write, and did not. */
+  function proposedRowHtml() {
+    var what = fieldWords(convOffer.names);
+    var many = convOffer.names.length > 1;
+    var proposed = convOffer.fields.body;
+    var peek = proposed ? offerPeek(proposed) : '';
+    var long = proposed && proposed.split('\n').length > OFFER_INLINE_LINES;
+    return '<div class="ag-turn-row">' +
+      '<span class="ag-turn-mark ag-turn-mark--ask" aria-hidden="true">?</span>' +
+      '<div class="ag-turn-main">' +
+        '<p class="ag-turn-line"><span class="ag-turn-src">' + esc(convOffer.file || 'That file') +
+          '</span> would rewrite ' + esc(what) + '.' +
+          (proposed ? ' <span class="ag-turn-size">' + esc(sizeOf(proposed)) + '</span>' : '') + '</p>' +
+        '<p class="ag-turn-sub">' + (many ? 'Yours are' : 'Yours is') + ' untouched until you choose.</p>' +
+        peek +
+        '<div class="ag-turn-acts">' +
+          '<button type="button" class="ag-offer-act ag-offer-act--go" data-sk-offer="take">' +
+            'Replace ' + esc(what) + '</button>' +
+          '<button type="button" class="ag-offer-act" data-sk-offer="keep">Keep mine</button>' +
+          (long
+            ? '<button type="button" class="ag-turn-link ag-turn-link--end" data-sk-peek ' +
+              'aria-expanded="' + (peekOpen ? 'true' : 'false') + '">' +
+              (peekOpen ? 'Hide the text' : 'Show the text') + '</button>'
+            : '') +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  /* A proposal the author put down but did not throw away. */
+  function shutRowHtml() {
+    return '<div class="ag-turn-row ag-turn-row--shut">' +
+      '<span class="ag-turn-mark" aria-hidden="true">\u2014</span>' +
+      '<div class="ag-turn-main">' +
+        '<p class="ag-turn-line">' + (convOffer.viaUndo ? 'Put back. ' : 'Kept yours. ') +
+          (convOffer.file ? 'The version from <span class="ag-turn-src">' + esc(convOffer.file) + '</span>' : 'That version') +
+          ' is still here.</p>' +
+        '<div class="ag-turn-acts">' +
+          '<button type="button" class="ag-turn-link" data-sk-offer="show">Show it again</button>' +
+          '<button type="button" class="ag-turn-link" data-sk-offer="drop">Discard it</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
 
   /* Written by the page, not the model: it costs nothing, it never fails, and
      it is what tells a first-time author what kind of sentence this box

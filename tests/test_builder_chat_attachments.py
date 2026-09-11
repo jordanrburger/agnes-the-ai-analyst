@@ -519,7 +519,8 @@ class TestTheProposalCanBeReadAndTakenBack:
     # ── taking it back ───────────────────────────────────────────────────
     def test_accepting_keeps_the_way_back(self, page):
         assert "convUndo = { fields: previous" in page
-        assert "function undoHtml" in page
+        # The receipt is a ROW of the turn card now — see TestOneCardPerTurn.
+        assert "function doneRowHtml" in page
 
     def test_the_previous_value_is_captured_before_it_is_overwritten(self, page):
         """It is the only copy: `persist()` writes the new value straight to
@@ -556,7 +557,7 @@ class TestTheProposalCanBeReadAndTakenBack:
     def test_the_shut_line_names_the_file_not_the_field(self, page):
         """`fieldWords` returns "the instructions" with its article, and a
         possessive in front of that reads "ledger.md's the instructions"."""
-        shut = page.split("if (convOffer.dismissed) {")[1].split("var many")[0]
+        shut = page.split("function shutRowHtml()")[1].split("\n  }")[0]
         assert "The version from" in shut
 
     # ── surviving the conversation ───────────────────────────────────────
@@ -586,7 +587,7 @@ class TestTheProposalCanBeReadAndTakenBack:
     # ── what the button commits to ───────────────────────────────────────
     def test_the_stakes_are_stated_before_the_click(self, page):
         assert "function offerStakes" in page
-        assert "ag-offer-stakes" in page
+        assert "ag-turn-foot" in page
 
     def test_the_stakes_differ_for_a_published_item(self, page):
         """Editing a skill other people have installed, the reader needs to
@@ -737,7 +738,7 @@ class TestWalkingTheBuilderEndToEnd:
         who had finished deciding could not clear it and it sat under the
         composer for the rest of the session."""
         assert 'data-sk-offer="drop"' in page
-        assert "aria-label=\"Discard that version\"" in page
+        assert ">Discard it<" in page
 
     def test_any_turn_that_writes_can_be_taken_back(self, page):
         """A suggested chip is one click, its wording does not say which
@@ -999,25 +1000,27 @@ class TestTheOfferCardReadsAsACard:
 
     def test_the_two_scannable_facts_are_marked_up(self, page):
         """Which file and how much were buried mid-sentence."""
-        assert '<span class="ag-offer-src">' in page
-        assert '<span class="ag-offer-size">' in page
+        assert '<span class="ag-turn-src">' in page
+        assert '<span class="ag-turn-size">' in page
 
     def test_the_size_chip_always_has_words_beside_it(self, page):
         """Leading the claim's sentence, it wrapped to a line of its own on a
         narrow pane and read as a stray tag."""
-        block = page.split("function offerHtml()")[1].split("function undoHtml")[0]
-        assert "ag-offer-reassure" in block
-        i = block.index("ag-offer-reassure")
-        assert "ag-offer-size" in block[i:], "the chip belongs on the reassurance line"
+        block = page.split("function proposedRowHtml()")[1].split("\n  }")[0]
+        # The size rides the claim line, which now always has the filename and
+        # the field beside it, so it can never be orphaned on its own row.
+        assert "ag-turn-size" in block
+        assert "ag-turn-sub" in block
 
     def test_the_read_control_is_in_the_action_row(self, page):
         """It was an underlined link stranded above the buttons, phrased as an
         instruction rather than named for what it does."""
         # The row is built across several concatenated strings, so take it up
         # to the stakes line rather than to the first literal "</div>".
-        acts = page.split("'<div class=\"ag-offer-acts\">' +")[1].split("ag-offer-stakes")[0]
+        acts = page.split("function proposedRowHtml()")[1].split("\n  }")[0]
         assert "data-sk-peek" in acts
         assert "Show the text" in acts
+        assert "ag-turn-link--end" in acts, "reading goes to the far end of the row"
         # Only the comment explaining the change still says it.
         assert "'Read it first'" not in page and '>Read it first<' not in page
 
