@@ -178,6 +178,31 @@ def test_get_by_slug_include_deleted_still_finds_live_rows(repo):
     assert repo.get_by_slug("alive", include_deleted=True)["id"] == pkg_id
 
 
+def test_get_include_deleted_distinguishes_deleted_from_never_existed(repo):
+    """A dangling `resource_grants` row cannot tell a soft-deleted package
+    apart from an id that was never a real package without this: `get(id)`
+    is None for both, but `get(id, include_deleted=True)` finds only the
+    one that used to be real (TCRD-268 finding 2 — the "Points at nothing"
+    signal on both `/admin` and the `/admin/access` group lens)."""
+    pkg_id = repo.create(
+        name="X",
+        slug="ghost-by-id",
+        description=None,
+        icon=None,
+        color=None,
+        created_by="u",
+    )
+    repo.delete(pkg_id)
+
+    assert repo.get(pkg_id) is None, "the default lookup must still hide the soft-deleted row"
+
+    found = repo.get(pkg_id, include_deleted=True)
+    assert found is not None
+    assert found["id"] == pkg_id
+
+    assert repo.get("id-that-was-never-created", include_deleted=True) is None
+
+
 def test_delete_filters_out_of_default_list(repo):
     pkg_id = repo.create(
         name="X",
