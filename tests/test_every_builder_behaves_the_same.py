@@ -120,3 +120,13 @@ def test_stopping_is_not_reported_back_as_a_failure(name):
     assert ".kind === 'stopped') convErr = null;" in src, (
         f"{name}: a deliberate stop is rendered as an error"
     )
+
+
+@pytest.mark.parametrize("name", sorted(BUILDERS))
+def test_the_pane_says_what_the_thing_is(name):
+    """The greeting says what to TYPE. A first-time author's harder question is
+    what the thing they are making actually is, and the semantic-model builder
+    was the only pane that never answered it."""
+    src = BUILDERS[name].read_text(encoding="utf-8")
+    assert "about:" in src, f"{name}: the conversation never explains what it is building"
+    assert "BuilderShell.about({" in src, f"{name}: rolls its own explainer instead of the shared one"

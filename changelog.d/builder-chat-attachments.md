@@ -162,3 +162,7 @@
   Send into Stop while the assistant was working; on the other four a slow turn
   left a spinner and no way back. Stopping hands your message back into the box
   and changes nothing, and it is not reported to you as an error.
+- **The semantic-model builder says what a semantic model is.** Every other
+  builder opens with a card explaining the thing you are about to make; this
+  one had only the "tell me which tables" greeting, which answers the easier
+  of a first-time author's two questions.
