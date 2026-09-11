@@ -1493,6 +1493,7 @@
           },
           "total_chars": {
             "default": 0,
+            "maximum": 524288.0,
             "minimum": 0.0,
             "title": "Total Chars",
             "type": "integer"

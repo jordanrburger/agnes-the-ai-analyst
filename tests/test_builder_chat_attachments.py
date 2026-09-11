@@ -28,13 +28,14 @@ from fastapi.testclient import TestClient
 
 from app.api.builder_core import (
     ATTACHMENT_JOB,
+    BuilderMessage,
     MAX_ATTACHMENT_CHARS,
     MAX_ATTACHMENTS,
     BuilderAttachment,
     attachments_prompt_section,
     clamp_attachments,
 )
-from app.api.entity_builder import SYSTEM, _prompt, _system
+from app.api.entity_builder import FILE_ONLY_JOB, OPENING_JOB, SYSTEM, _prompt, _system
 from app.auth.jwt import create_access_token
 
 
@@ -136,6 +137,59 @@ class TestTheMaterialReachesThePromptSafely:
         # SYSTEM channel, not here — see the sibling test.
         assert "OFFERED" in _system([BuilderAttachment(**_file())])
 
+    def test_a_file_only_first_turn_is_not_told_to_introduce_itself(self):
+        """The commonest first use there is: land on the page, drop a
+        runbook, press send. It arrives shaped exactly like an opening turn
+        (empty message, empty history), so it took OPENING_JOB — a fenced
+        document followed by "the author has not said anything yet, open the
+        conversation yourself". The stub answers this correctly on its own
+        and cannot see the bug, which is why the assertion is on the prompt."""
+        prompt = _prompt(
+            entity_type="skill",
+            message="",
+            history=[],
+            draft={"name": "", "description": "", "category": "", "body": ""},
+            categories=["Data"],
+            attachments=[BuilderAttachment(**_file())],
+        )
+        assert OPENING_JOB not in prompt
+        assert FILE_ONLY_JOB in prompt
+
+    def test_a_file_only_LATER_turn_is_not_a_bare_author_line(self):
+        prompt = _prompt(
+            entity_type="skill",
+            message="",
+            history=[BuilderMessage(role="user", text="hi")],
+            draft={"name": "", "description": "", "category": "", "body": ""},
+            categories=["Data"],
+            attachments=[BuilderAttachment(**_file())],
+        )
+        assert FILE_ONLY_JOB in prompt
+        assert not prompt.rstrip().endswith("Author:")
+
+    def test_an_opening_turn_with_no_file_still_opens_the_conversation(self):
+        prompt = _prompt(
+            entity_type="skill",
+            message="",
+            history=[],
+            draft={"name": "", "description": "", "category": "", "body": ""},
+            categories=["Data"],
+        )
+        assert OPENING_JOB in prompt
+        assert FILE_ONLY_JOB not in prompt
+
+    def test_a_typed_message_with_a_file_is_still_the_authors_words(self):
+        prompt = _prompt(
+            entity_type="skill",
+            message="use this for the support team",
+            history=[],
+            draft={"name": "", "description": "", "category": "", "body": ""},
+            categories=["Data"],
+            attachments=[BuilderAttachment(**_file())],
+        )
+        assert "Author: use this for the support team" in prompt
+        assert OPENING_JOB not in prompt
+
     def test_the_rule_for_the_material_rides_the_system_channel(self):
         """A rule concatenated onto the same untrusted string it governs is a
         rule the document is allowed to argue with. `ATTACHMENT_JOB` is sent
@@ -185,6 +239,14 @@ class TestCaps:
     def test_a_whole_file_is_not_described_as_a_fragment(self):
         joined = "\n".join(attachments_prompt_section([BuilderAttachment(**_file())]))
         assert "the first" not in joined
+
+    def test_a_claimed_length_cannot_be_invented(self, client):
+        """`total_chars` is repeated to the model as fact. Unbounded, a
+        client could have the prompt assert "the first 20,000 characters of
+        9,999,999,999" and the turn would reason about a document that does
+        not exist."""
+        r = _turn(client, message="hi", attachments=[_file(total=9_999_999_999)])
+        assert r.status_code == 422
 
     def test_only_one_file_rides_a_turn(self):
         """Two sources in one turn produce an answer that is about neither."""
@@ -275,7 +337,16 @@ class TestThePageOffersRatherThanOverwrites:
     def test_a_failed_turn_hands_the_file_back(self, page):
         """The browser dropped the File object when it was read — 'attach it
         again' means finding it on disk again."""
-        assert "if (sentFile) convFiles[type] = sentFile;" in page
+        assert "if (sentFile) convFiles[sentType] = sentFile;" in page
+
+    def test_a_turn_files_its_result_under_the_type_it_was_sent_for(self, page):
+        """`type` is global and a switch mid-flight moves it. Reading it in
+        the callbacks filed a skill's reply — and, on failure, restored a
+        skill's attached file — under the agent draft."""
+        assert "var sentType = type;" in page
+        turn = page.split("function sendBuilderTurn")[1].split("function renderConfigPane")[0]
+        assert "convFiles[type]" not in turn
+        assert "convs[type] =" not in turn
 
     def test_a_drop_is_refused_while_a_turn_is_in_flight(self, page):
         """The paperclip and the textarea are both disabled mid-turn. A drop
@@ -329,4 +400,29 @@ class TestThePageOffersRatherThanOverwrites:
         """The proposal was made against the text that was there when the turn
         landed. Left standing, Replace becomes a button that discards a
         paragraph written since — silently, with no undo."""
-        assert "if (convOffer && convOffer.names.indexOf(f) >= 0) {" in page
+        assert "function withdrawOffer(keys)" in page
+        assert "withdrawOffer([f]);" in page
+
+    def test_a_programmatic_write_withdraws_the_offer_too(self, page):
+        """The panel's own .md upload writes `draft.body` directly and fires
+        no `input` event. Without this an author could upload a finished file
+        into the panel and have the stale offer overwrite it one click later
+        — the worst outcome this whole mechanic exists to prevent."""
+        assert "withdrawOffer(['body'].concat(filled));" in page
+        assert "withdrawOffer(['body']); }" in page
+
+    def test_withdrawing_an_offer_says_so(self, page):
+        """A block that vanishes from the corner of the eye while you are
+        looking at the panel is indistinguishable from a glitch."""
+        assert "'Withdrew the offer on '" in page
+
+    def test_an_empty_value_is_never_offered(self, page):
+        """A deletion dressed as an offer: 'runbook.md would rewrite the
+        instructions' over a button that empties them."""
+        assert "if (!(patch[k] || '').trim()) { kept.push(k); return; }" in page
+
+    def test_accepting_an_offer_invalidates_the_check_verdict(self, page):
+        """Replacing a whole body and leaving a green Check on screen keeps
+        Save enabled over text nothing has looked at."""
+        block = page.split("data-sk-offer")[2]
+        assert "check = null;" in block

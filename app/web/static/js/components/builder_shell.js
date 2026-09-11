@@ -242,7 +242,7 @@
     return '<div class="ag-attached">' +
       '<span class="ag-attached-ico">' + CLIP_SVG + '</span>' +
       '<span class="ag-attached-txt">' +
-        '<span class="ag-attached-name">' + esc(f.name) + '</span>' +
+        '<span class="ag-attached-name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
         (f.meta ? '<span class="ag-attached-meta">' + esc(f.meta) + '</span>' : '') +
       '</span>' +
       '<button type="button" class="ag-attached-rm" data-ag-attach-rm="' + esc(f.kind || '') + '" ' +
@@ -596,7 +596,6 @@
     conversation: conversation,
     conversationEmpty: conversationEmpty,
     composer: composer,
-    attachedChip: attachedChip,
     tabs: tabs,
     head: head,
     workspace: workspace,

@@ -336,8 +336,32 @@ def _prompt(
     # it rather than being separated from it by the whole conversation.
     lines += attachments_prompt_section(attachments or [])
     lines.append("")
-    lines.append(OPENING_JOB if is_opening_turn(message, history) else f"Author: {message}")
+    lines.append(_job_line(message, history, attachments))
     return "\n".join(lines)
+
+
+#: What a turn carrying a file and no typed message IS. Dropping a runbook in
+#: and pressing send is a complete request — the commonest first use there
+#: is — and it arrives shaped exactly like an opening turn (empty message,
+#: empty history). Without this it took ``OPENING_JOB``: a fenced document
+#: followed by "the author has not said anything yet, introduce yourself".
+FILE_ONLY_JOB = (
+    "The author has said nothing besides attaching the material above. That IS "
+    "the request: work from it."
+)
+
+
+def _job_line(message: str, history: List[BuilderMessage], attachments: Optional[List[BuilderAttachment]]) -> str:
+    """The last line of the prompt — what this particular turn is for."""
+    if message:
+        return f"Author: {message}"
+    if attachments:
+        return FILE_ONLY_JOB
+    if is_opening_turn(message, history):
+        return OPENING_JOB
+    # Unreachable from the endpoint (it 400s an empty, attachment-less later
+    # turn) but a bare "Author: " would be the worst possible fallback.
+    return OPENING_JOB
 
 
 def _system(attachments: Optional[List[BuilderAttachment]] = None) -> str:

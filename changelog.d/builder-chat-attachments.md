@@ -3,9 +3,9 @@
   agent template) now has a paperclip in its composer — plus drag-and-drop
   onto the conversation and paste — for handing the assistant the raw
   material a draft should come from: a runbook, an export, the `.sql` that
-  encodes how a team actually does the thing. Markdown, plain text, SQL,
-  CSV, JSON and YAML, up to 512 KB; a file longer than 20,000 characters is
-  truncated and the composer says how much was read. The material rides one
+  encodes how a team actually does the thing. Markdown, plain text, logs,
+  SQL, CSV, TSV, JSON and YAML, up to 512 KB; only the first 20,000
+  characters of a file are read, and the composer says so. The material rides one
   turn and is never stored — what survives is whatever the author accepted
   into the panel.
 - **An attachment offers; it never overwrites.** Fields the panel has not

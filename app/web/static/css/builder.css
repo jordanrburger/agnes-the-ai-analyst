@@ -579,7 +579,19 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 
 /* The chat pane while a file is over it. Mirrors `#sk-drop.is-dragover` on
    the panel side — one page, one drop treatment. */
-.ag-pane.is-dragover { outline: 2px dashed var(--ds-primary); outline-offset: -6px; border-radius: 12px; }
+.ag-pane.is-dragover { outline: 2px dashed var(--ds-primary); outline-offset: -6px; border-radius: 12px; position: relative; }
+/* The two zones on this screen mean OPPOSITE things — the panel's is "this
+   IS the skill" and replaces; this one is "read this and help me". An
+   identical dashed outline on both hid the distinction at the exact moment
+   the reader is choosing between them, so this one says which it is. The
+   panel zone carries its own standing words already (".md … up to 512 KB"). */
+.ag-pane.is-dragover::after {
+  content: "Read as source material";
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  background: var(--ds-primary); color: var(--ds-text-inverse);
+  font-size: 12.5px; font-weight: 600; padding: 7px 14px;
+  border-radius: var(--ds-radius-pill); pointer-events: none; white-space: nowrap;
+}
 
 /* An offer the author has not accepted yet: what an attachment turn WOULD
    write over work they already have. Sits under the reply, above the
@@ -588,6 +600,13 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-offer { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
   padding: 10px 12px; background: var(--ds-surface); }
 .ag-offer-text { font-size: 12.5px; line-height: 1.55; color: var(--ds-text-secondary); margin: 0 0 9px; }
+/* What Replace would actually write. Monospaced and clipped: this is a
+   look, not a reading — the panel beside it is where the text gets read. */
+.ag-offer-peek { margin: 0 0 9px; padding: 8px 10px; border-radius: 7px;
+  background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
+  font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.5;
+  color: var(--ds-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 132px; overflow: hidden; }
 .ag-offer-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .ag-offer-act { font-size: 12.5px; font-weight: 500; padding: 5px 12px; border-radius: var(--ds-radius-pill);
   border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);

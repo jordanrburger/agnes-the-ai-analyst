@@ -223,6 +223,11 @@ MAX_ATTACHMENTS = 1
 #: not content.
 MAX_ATTACHMENT_NAME_CHARS = 200
 
+#: Ceiling on the ORIGINAL length a client may claim for a file, which is
+#: only ever repeated back in one sentence of the prompt. The page refuses a
+#: file over 512 KB, so nothing honest exceeds this.
+MAX_ATTACHMENT_TOTAL_CHARS = 512 * 1024
+
 
 class BuilderAttachment(BaseModel):
     """One file the author attached to this turn, already read as text.
@@ -244,7 +249,11 @@ class BuilderAttachment(BaseModel):
 
     name: str = Field(default="")
     text: str = Field(default="")
-    total_chars: int = Field(default=0, ge=0)
+    #: Bounded, because it is repeated to the model as fact. Unbounded, a
+    #: client could have the prompt assert "the first 20,000 characters of
+    #: 9,999,999,999" and the turn would reason about a document that does
+    #: not exist. The ceiling is the page's own file cap in characters.
+    total_chars: int = Field(default=0, ge=0, le=MAX_ATTACHMENT_TOTAL_CHARS)
 
     @field_validator("name", mode="before")
     @classmethod
@@ -267,9 +276,13 @@ class BuilderAttachment(BaseModel):
 def clamp_attachments(raw: Sequence[BuilderAttachment]) -> List[BuilderAttachment]:
     """The attachments a turn will actually reason about.
 
-    Drops empties (a file that read as nothing is not material, and its
-    header alone would tell the model to draft from an empty fence) and
-    enforces :data:`MAX_ATTACHMENTS`.
+    Drops empties — a file that read as nothing is not material, and its
+    header alone would tell the model to draft from an empty fence.
+
+    The :data:`MAX_ATTACHMENTS` slice is a backstop, not the enforcement: the
+    request model caps the list itself, so an over-length one is refused
+    before it reaches here. This still bounds a caller that reaches
+    ``clamp_attachments`` by another road.
     """
     return [a for a in raw if (a.text or "").strip()][:MAX_ATTACHMENTS]
 
