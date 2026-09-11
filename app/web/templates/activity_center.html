@@ -390,9 +390,9 @@
     fillSelect(fResource, d.resource_prefixes || [], state.resource_prefix, p => ({
       value: p.value,
       label: p.value.replace(/:$/, '').replace(/_/g, ' ') + ' (' + p.count + ')',
-    }));
+    }), v => v.replace(/:$/, '').replace(/_/g, ' '));
   }
-  function fillSelect(sel, items, current, mk) {
+  function fillSelect(sel, items, current, mk, missingLabel) {
     while (sel.options.length > 1) sel.remove(1);
     items.forEach(it => {
       const m = typeof it === 'string' ? mk(it) : mk(it);
@@ -400,7 +400,23 @@
       o.value = m.value; o.textContent = m.label;
       sel.appendChild(o);
     });
-    if (current) sel.value = current;
+    if (current) {
+      // Every facet bucket honours the OTHER active filters, so the value
+      // this select is currently ON can be missing from the rebuilt list —
+      // pick `grant:`, then a user with no grant events. Assigning an absent
+      // value is a silent no-op: the <select> stays on "Any" while `state`
+      // keeps sending the filter on every request, so the control says a
+      // filter is off while it is on. Re-add it as a zero-count option
+      // instead. Clearing `state` here would be the other way out, but that
+      // changes results the reader never asked to change.
+      if (!Array.prototype.some.call(sel.options, o => o.value === current)) {
+        const o = document.createElement('option');
+        o.value = current;
+        o.textContent = (missingLabel ? missingLabel(current) : current) + ' (0)';
+        sel.appendChild(o);
+      }
+      sel.value = current;
+    }
     syncObsFacetDropdown(sel);
   }
 

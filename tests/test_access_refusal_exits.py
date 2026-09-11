@@ -972,7 +972,7 @@ class TestTheActivityResourceFilterKnowsRbacWrites:
         the options the page ends up with, not the source that makes them."""
         fns = self._template_fn(
             "async function loadFacets() {",
-            "function fillSelect(sel, items, current, mk) {",
+            "function fillSelect(sel, items, current, mk, missingLabel) {",
         )
         payload = {
             "users": [],
@@ -1008,7 +1008,7 @@ class TestTheActivityResourceFilterKnowsRbacWrites:
         filtered and the dropdown says Any."""
         fns = self._template_fn(
             "async function loadFacets() {",
-            "function fillSelect(sel, items, current, mk) {",
+            "function fillSelect(sel, items, current, mk, missingLabel) {",
         )
         payload = {"users": [], "actions": [], "sources": [], "resource_prefixes": [{"value": "grant:", "count": 3}]}
         script = (
@@ -1022,6 +1022,79 @@ class TestTheActivityResourceFilterKnowsRbacWrites:
             "loadFacets().then(() => console.log(JSON.stringify({ value: fResource.value })));"
         )
         assert _node(script)["value"] == "grant:"
+
+    def test_the_active_prefix_survives_a_rebuild_that_drops_it(self):
+        """Every facet bucket honours the OTHER active filters, so the prefix
+        the reader is filtering ON can be missing from the rebuilt list —
+        pick `grant:`, then a user with no grant events. A real <select>
+        refuses a value it has no option for, so the control fell back to
+        Any while `state.resource_prefix` kept filtering every request: the
+        dropdown said no filter, the table showed one."""
+        fns = self._template_fn(
+            "async function loadFacets() {",
+            "function fillSelect(sel, items, current, mk, missingLabel) {",
+        )
+        payload = {
+            "users": [],
+            "actions": [],
+            "sources": [],
+            # The bucket came back WITHOUT the selected prefix.
+            "resource_prefixes": [{"value": "table:", "count": 4}],
+        }
+        script = (
+            _SELECT_STUB + "const fUser = new Sel('f-user'), fAct = new Sel('f-action'),"
+            " fSrc = new Sel('f-source'), fResource = new Sel('f-resource');"
+            # The real select ships `<option value="">Any</option>` at index 0;
+            # fillSelect's reset loop keeps it and clears the rest.
+            "fResource.appendChild({ value: '', textContent: 'Any' });"
+            "const state = { resource_prefix: 'grant:' };"
+            "const filterParams = () => new URLSearchParams();"
+            f"const get = async () => ({json.dumps(payload)});"
+            "const syncObsFacetDropdown = () => {};"
+            f"{fns}\n"
+            "loadFacets().then(() => console.log(JSON.stringify({"
+            " value: fResource.value,"
+            " labels: fResource.options.map((o) => o.textContent) })));"
+        )
+        got = _node(script)
+        assert got["value"] == "grant:", (
+            f"the rebuilt select dropped the active filter and read Any: {got}"
+        )
+        # It is shown for what it is — on, and matching nothing in this view.
+        assert "grant (0)" in got["labels"], got
+
+    def test_a_rebuild_that_keeps_the_prefix_does_not_duplicate_it(self):
+        """The zero-count fallback must only fire when the bucket really
+        omits the value — otherwise every refresh grows the list."""
+        fns = self._template_fn(
+            "async function loadFacets() {",
+            "function fillSelect(sel, items, current, mk, missingLabel) {",
+        )
+        payload = {
+            "users": [],
+            "actions": [],
+            "sources": [],
+            "resource_prefixes": [{"value": "grant:", "count": 7}],
+        }
+        script = (
+            _SELECT_STUB + "const fUser = new Sel('f-user'), fAct = new Sel('f-action'),"
+            " fSrc = new Sel('f-source'), fResource = new Sel('f-resource');"
+            "fResource.appendChild({ value: '', textContent: 'Any' });"
+            "const state = { resource_prefix: 'grant:' };"
+            "const filterParams = () => new URLSearchParams();"
+            f"const get = async () => ({json.dumps(payload)});"
+            "const syncObsFacetDropdown = () => {};"
+            f"{fns}\n"
+            "loadFacets().then(() => loadFacets()).then(() => console.log(JSON.stringify({"
+            " value: fResource.value,"
+            " values: fResource.options.map((o) => o.value),"
+            " labels: fResource.options.map((o) => o.textContent) })));"
+        )
+        got = _node(script)
+        assert got["value"] == "grant:", got
+        assert got["values"].count("grant:") == 1, got
+        assert "grant (0)" not in got["labels"], got
+        assert "grant (7)" in got["labels"], got
 
     def _open_panel(self, resource: str, options: list[str]) -> dict:
         fn = self._template_fn("function openPanel(r) {", "function meta(label, value) {")
