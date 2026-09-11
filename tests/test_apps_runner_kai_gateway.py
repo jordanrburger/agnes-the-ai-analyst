@@ -1362,6 +1362,66 @@ def test_a_failed_retirement_does_not_end_the_background_loop(gateway, monkeypat
     assert spare.removed is True
 
 
+# --- warm pool, review follow-ups (Devin on #2462) -------------------------------
+
+
+def test_a_spare_that_could_not_be_removed_still_counts_against_the_pool(gateway, monkeypatch):
+    """A retirement that the daemon refuses leaves the container running and
+    holding its memory. Counting the pool by what it could offer would start a
+    replacement for it every pass — an operator's ceiling of N becoming N+1,
+    N+2, … for as long as the daemon keeps refusing."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    monkeypatch.setenv("KAI_SANDBOX_SPARE_MAX_AGE_S", "120")
+    (spare,) = _fill_pool(gateway, age_s=300.0)
+    spare.remove = lambda force=False: (_ for _ in ()).throw(
+        docker.errors.APIError("daemon said no", response=_Resp(500))
+    )
+
+    for _ in range(3):
+        _run(gw.maintain_pool())
+
+    live = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+    assert len(live) == 1 and live[0] is spare  # no replacements piled up behind it
+    # and it is not offered either — the reason it was being retired stands
+    assert gw._pool_cache["spares"] == []
+
+
+def test_lowering_the_pool_size_sheds_the_excess(gateway, monkeypatch):
+    """Otherwise the spares an operator just decided they did not want sit
+    there until age retirement, six hours over the ceiling they set."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "3")
+    spares = _fill_pool(gateway, 3)
+    assert len([c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]) == 3
+
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    _run(gw.maintain_pool())
+
+    left = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+    assert len(left) == 1
+    # Shed from the oldest end: what stays is the capacity that will last
+    # longest before age retirement takes it.
+    assert left[0] is spares[-1]
+    assert gw._pool_cache["spares"] == [left[0].name]
+
+
+def test_reconcile_cannot_sweep_between_the_rename_and_the_record(gateway, monkeypatch):
+    """The claim renames in a worker thread; the create's coroutine resumes
+    later, and the loop is free to run the reconcile task in between. So the
+    record has to be written in that same thread, not once it returns."""
+    _client, _fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway, age_s=600.0)
+    cfg = gw._cfg()
+
+    rec = gw._claim_spare(cfg)  # exactly what the thread does, nothing after it
+    assert rec is not None
+    assert gw._registry.get(rec.id) is rec  # registered before it returned
+    assert _run(gw.reconcile()) is True
+    assert spare.removed is False
+
+
 # --- the sidecar's own logs ------------------------------------------------------
 
 

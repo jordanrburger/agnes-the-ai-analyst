@@ -958,14 +958,23 @@ def _spare_is_ours(container, cfg: GatewayConfig, sandbox_id: str) -> bool:
     )
 
 
-def _claim_spare(cfg: GatewayConfig) -> tuple[str, Any] | None:
-    """Rename the oldest usable pool container into a sandbox and return it.
+def _claim_spare(cfg: GatewayConfig) -> Sandbox | None:
+    """Rename the oldest usable pool container into a sandbox, register it, and
+    return its record.
 
     The rename IS the claim, and it happens under the pool lock: two creates
     must never rename the same container, which Docker would happily let them
     do (docker-py renames by container id, so the loser would not even get a
     conflict — it would just win, and one of the two records would point at a
     container that is no longer named what the record says).
+
+    The record is built and registered HERE, in the same thread and before this
+    returns, because a container that has been renamed but is not yet in the
+    registry looks to ``reconcile`` like a sandbox whose record nobody wrote —
+    and the sweep's grace period cannot save it, since that reads the
+    container's AGE and a spare is old on purpose. Doing it in the caller once
+    the thread returns leaves a window: the loop is free to run the reconcile
+    task before this coroutine resumes.
 
     Anything unusable found on the way is removed rather than skipped: a
     container this function refuses is one nothing will ever address again.
@@ -1016,7 +1025,22 @@ def _claim_spare(cfg: GatewayConfig) -> tuple[str, Any] | None:
         # Claimed. Out of the cache under the same lock that put it there, so a
         # second create cannot pick it up between here and the next pass.
         _pool_cache["spares"].remove(name)
-        return sandbox_id, container
+        rec = Sandbox(
+            id=sandbox_id,
+            container_id=str(container.id),
+            container_name=CONTAINER_NAME_PREFIX + sandbox_id,
+            created_at=time.time(),  # the sandbox starts now, whatever the container's age
+            expires_at=None,
+            state=STATE_RUNNING,
+            metadata={},
+            template_id=DEFAULT_TEMPLATE_ID,
+        )
+        _hydrate(rec, container, cfg)
+        # Registered before this returns — see the docstring. Nothing can
+        # address the id yet either way: the engine only learns it from the 201
+        # that has not been sent.
+        _registry[sandbox_id] = rec
+        return rec
     return None
 
 
@@ -1039,37 +1063,36 @@ async def _adopt_spare(cfg: GatewayConfig) -> Sandbox | None:
     nothing listening."""
     for _ in range(_SPARE_CLAIM_ATTEMPTS):
         async with _pool_lock():
-            claimed = await asyncio.to_thread(_claim_spare, cfg)
-        if claimed is None:
+            rec = await asyncio.to_thread(_claim_spare, cfg)
+        if rec is None:
             return None
-        sandbox_id, container = claimed
-        rec = Sandbox(
-            id=sandbox_id,
-            container_id=str(container.id),
-            container_name=CONTAINER_NAME_PREFIX + sandbox_id,
-            created_at=time.time(),  # the sandbox starts now, whatever the container's age
-            expires_at=None,
-            state=STATE_RUNNING,
-            metadata={},
-            template_id=DEFAULT_TEMPLATE_ID,
-        )
-        _hydrate(rec, container, cfg)
-        # Registered BEFORE the health probe below, and before the create has
-        # written its state file. The moment the rename lands, the container
-        # looks to `reconcile` like a sandbox whose record nobody wrote — and
-        # the grace period that protects an in-flight COLD create cannot help
-        # here, because it reads the container's age and a spare is old on
-        # purpose. `_sweepable` re-reads the registry, so an entry made now is
-        # what keeps the sweep off a container this create is still preparing.
-        # Nothing can address the id yet; the engine only learns it from the
-        # 201 that has not been sent.
-        _registry[sandbox_id] = rec
         if await _envd_healthy(rec, cfg):
             return rec
-        logger.warning("kai-sandbox pool: spare %s has no working envd; removing it", sandbox_id)
-        _forget(cfg, sandbox_id)  # drops the record and closes its client
-        await asyncio.to_thread(_remove_container, container)
+        logger.warning("kai-sandbox pool: spare %s has no working envd; removing it", rec.id)
+        _forget(cfg, rec.id)  # drops the record and closes its client
+        await asyncio.to_thread(_remove_by_record, rec)
     return None
+
+
+def _remove_spare_by_name(name: str) -> bool:
+    """Remove one pool container by name. ``False`` when it is still there —
+    the daemon refused, and the caller has to account for what it still holds.
+    Sync; call via ``to_thread``."""
+    import docker.errors  # type: ignore[import-untyped]
+
+    try:
+        container = _docker().containers.get(name)
+    except docker.errors.NotFound:
+        return True  # already gone, which is what we wanted
+    except docker.errors.DockerException:
+        logger.warning("kai-sandbox pool: could not reach spare %s", name, exc_info=True)
+        return False
+    try:
+        _remove_container(container)
+    except docker.errors.DockerException:
+        logger.warning("kai-sandbox pool: could not remove spare %s", name, exc_info=True)
+        return False
+    return True
 
 
 def _start_spare(cfg: GatewayConfig) -> str:
@@ -1101,6 +1124,13 @@ async def maintain_pool() -> None:
             return
         wanted_image = await asyncio.to_thread(_wanted_image_id, cfg)
         alive: list[str] = []
+        # Containers this pass wanted gone and could not remove. They are not
+        # offered to a create — the reason they are being retired has not gone
+        # away — but they are still holding their memory and CPU share, so they
+        # count against the budget. Without that, a daemon refusing one removal
+        # would have the pool start a replacement every pass and grow without
+        # bound, each one over the ceiling an operator set.
+        occupying = 0
         for container in spares:
             name = str(getattr(container, "name", "") or "")
             age = _container_age_s(container, now)
@@ -1121,13 +1151,26 @@ async def maintain_pool() -> None:
                 # A transient daemon error on one retirement must not end the
                 # pass, let alone the loop this runs in. The spare stays, and
                 # the next pass tries again.
+                occupying += 1
                 logger.warning("kai-sandbox pool: could not remove spare %s", _spare_id(name) or name, exc_info=True)
+        # Over target — the knob was lowered. Shed from the oldest end: those
+        # are the ones closest to their max age, so the pool keeps the capacity
+        # that will last longest. Without this the excess would sit there until
+        # age retirement six hours later, well over the ceiling just set.
+        excess = len(alive) + occupying - cfg.warm_pool
+        for name in alive[:excess] if excess > 0 else []:
+            logger.info("kai-sandbox pool: removing spare %s — pool is over its target", _spare_id(name) or name)
+            if await asyncio.to_thread(_remove_spare_by_name, name):
+                alive.remove(name)
+            # If it could not be removed it simply stays in the pool: unlike a
+            # retirement, there is nothing wrong with this container — there
+            # are just too many of them, and the next pass tries again.
         # What a create will read instead of asking the daemon itself. Only ever
         # written here, under the lock, and only with what this pass just
         # verified — an unresolvable image leaves the id empty, which reads as
         # "do not adopt" rather than "adopt anything".
         _pool_cache.update({"image_id": wanted_image, "spares": alive, "at": now})
-        short = cfg.warm_pool - len(alive)
+        short = cfg.warm_pool - len(alive) - occupying
     if short <= 0:
         return
     # Outside the lock: starting a container takes about as long as the create
