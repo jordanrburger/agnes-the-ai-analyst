@@ -883,6 +883,30 @@ _SPARE_CLAIMABLE_AFTER_S = 5.0
 _SPARE_CLAIM_ATTEMPTS = 2
 
 
+def _wanted_image_id(cfg: GatewayConfig) -> str:
+    """The image id ``KAI_SANDBOX_IMAGE`` resolves to right now, or ``""`` when
+    the daemon cannot say.
+
+    Resolved, not compared by name: an image bump is delivered here as a new
+    `.env` value AND, on a mutable tag, as the same name pointing somewhere
+    else — ``agnes-auto-upgrade`` re-pulls the tag on every tick. Only the id
+    catches both."""
+    try:
+        return str(_docker().images.get(cfg.image).id or "")
+    except Exception:
+        # Never retire or refuse a pool on a lookup that failed: an unresolvable
+        # image is a problem for `containers.run`, not a reason to throw away
+        # working containers.
+        logger.warning(
+            "kai-sandbox pool: could not resolve image %r; skipping the image check", cfg.image, exc_info=True
+        )
+        return ""
+
+
+def _container_image_id(container) -> str:
+    return str((container.attrs or {}).get("Image") or "")
+
+
 def _list_spare_containers(cfg: GatewayConfig) -> list:
     """This gateway's pool containers, oldest first (so the pool drains in the
     order it filled and no spare quietly rots at the back). Sync."""
@@ -907,10 +931,19 @@ def _claim_spare(cfg: GatewayConfig) -> tuple[str, Any] | None:
     import docker.errors  # type: ignore[import-untyped]
 
     now = time.time()
+    wanted_image = _wanted_image_id(cfg)
     for container in _list_spare_containers(cfg):
         name = str(getattr(container, "name", "") or "")
         sandbox_id = _spare_id(name)
         age = _container_age_s(container, now)
+        if wanted_image and _container_image_id(container) != wanted_image:
+            # A deploy bumped the image. Cold creates would already be running
+            # the new one, so adopting this would serve the previous sandbox
+            # build to a chat for as long as the pool's max age — the
+            # deployment would look applied and not be.
+            logger.info("kai-sandbox pool: removing spare %s — it runs the previous image", sandbox_id or name)
+            _remove_container(container)
+            continue
         if not sandbox_id:
             logger.warning("kai-sandbox pool: removing spare %s — its name carries no usable id", name)
             _remove_container(container)
@@ -964,10 +997,20 @@ async def _adopt_spare(cfg: GatewayConfig) -> Sandbox | None:
             template_id=DEFAULT_TEMPLATE_ID,
         )
         _hydrate(rec, container, cfg)
+        # Registered BEFORE the health probe below, and before the create has
+        # written its state file. The moment the rename lands, the container
+        # looks to `reconcile` like a sandbox whose record nobody wrote — and
+        # the grace period that protects an in-flight COLD create cannot help
+        # here, because it reads the container's age and a spare is old on
+        # purpose. `_sweepable` re-reads the registry, so an entry made now is
+        # what keeps the sweep off a container this create is still preparing.
+        # Nothing can address the id yet; the engine only learns it from the
+        # 201 that has not been sent.
+        _registry[sandbox_id] = rec
         if await _envd_healthy(rec, cfg):
             return rec
         logger.warning("kai-sandbox pool: spare %s has no working envd; removing it", sandbox_id)
-        _close_client(rec)
+        _forget(cfg, sandbox_id)  # drops the record and closes its client
         await asyncio.to_thread(_remove_container, container)
     return None
 
@@ -998,12 +1041,15 @@ async def maintain_pool() -> None:
         except Exception:
             logger.warning("kai-sandbox pool: could not list spares; retrying next pass", exc_info=True)
             return
+        wanted_image = _wanted_image_id(cfg)
         alive = []
         for container in spares:
             name = str(getattr(container, "name", "") or "")
             age = _container_age_s(container, now)
             status = str(getattr(container, "status", "") or "")
-            if age is not None and age >= cfg.spare_max_age_s:
+            if wanted_image and _container_image_id(container) != wanted_image:
+                reason = "it runs the previous image"
+            elif age is not None and age >= cfg.spare_max_age_s:
                 reason = f"older than {cfg.spare_max_age_s:.0f}s"
             elif status and status != STATE_RUNNING:
                 reason = f"it is {status}"
@@ -1011,7 +1057,13 @@ async def maintain_pool() -> None:
                 alive.append(container)
                 continue
             logger.info("kai-sandbox pool: removing spare %s — %s", _spare_id(name) or name, reason)
-            await asyncio.to_thread(_remove_container, container)
+            try:
+                await asyncio.to_thread(_remove_container, container)
+            except Exception:
+                # A transient daemon error on one retirement must not end the
+                # pass, let alone the loop this runs in. The spare stays, and
+                # the next pass tries again.
+                logger.warning("kai-sandbox pool: could not remove spare %s", _spare_id(name) or name, exc_info=True)
         short = cfg.warm_pool - len(alive)
     if short <= 0:
         return
@@ -1197,6 +1249,9 @@ async def create_sandbox(request: Request, x_api_key: str | None = Header(defaul
         # running container per retry until the next restart's reconcile.
         logger.exception("kai-sandbox %s: could not persist its record; removing the container", sandbox_id)
         await asyncio.to_thread(_remove_by_record, rec)
+        # An adopted spare is already in the registry (see `_adopt_spare`);
+        # a cold one never was, and `_forget` tolerates both.
+        _forget(cfg, sandbox_id)
         raise _ApiError(500, "failed to create sandbox") from None
     _registry[sandbox_id] = rec
     # Logged before the readiness wait below, as it always was: a create that
@@ -1451,11 +1506,22 @@ async def background_loop(interval_s: float = 5.0) -> None:
     restart — hence the retry."""
     reconciled = False
     while True:
+        # Each step is boundaried on its own. This task is the ONLY thing that
+        # enforces a deadline or maintains a pool, so one unhandled error from
+        # any of them would silently leave every sandbox running forever until
+        # the sidecar is next recreated. `except Exception` lets
+        # `CancelledError` through, which is how the lifespan stops us.
         if not reconciled:
             try:
                 reconciled = await reconcile()
             except Exception:
                 logger.warning("kai-sandbox reconcile failed; retrying", exc_info=True)
-        await reap_once()
-        await maintain_pool()
+        try:
+            await reap_once()
+        except Exception:
+            logger.warning("kai-sandbox reaper pass failed; retrying", exc_info=True)
+        try:
+            await maintain_pool()
+        except Exception:
+            logger.warning("kai-sandbox pool pass failed; retrying", exc_info=True)
         await asyncio.sleep(interval_s)

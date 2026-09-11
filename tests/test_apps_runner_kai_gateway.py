@@ -49,6 +49,7 @@ class FakeContainer:
         env = kwargs.get("environment") or {}
         self.attrs = {
             "Id": self.id,
+            "Image": daemon.images.by_ref.get(kwargs.get("_image") or "", ""),
             "Created": "2026-09-10T10:00:00Z",
             "Config": {"Env": [f"{k}={v}" for k, v in env.items()], "Labels": kwargs.get("labels") or {}},
             "NetworkSettings": {"Networks": {kwargs.get("network") or "": {"IPAddress": "127.0.0.1"}}},
@@ -102,7 +103,7 @@ class FakeContainers:
 
     def run(self, image, **kwargs):
         self.run_calls.append({"image": image, **kwargs})
-        c = FakeContainer(self.daemon, kwargs["name"], kwargs)
+        c = FakeContainer(self.daemon, kwargs["name"], {**kwargs, "_image": image})
         # A container that was just run is new. FakeContainer's class default
         # stays in the past so a test can hand-build an old orphan; only this
         # path stamps the clock, which is what the age rules read.
@@ -142,10 +143,31 @@ class FakeNetworks:
         return [_Net(n) for n in self.names if not names or any(n.find(q) >= 0 for q in names)]
 
 
+class _Image:
+    def __init__(self, image_id):
+        self.id = image_id
+
+
+class FakeImages:
+    """`images.get(ref)` the way the daemon answers it: a reference resolves to
+    an image ID, and the same mutable tag can resolve somewhere else after a
+    pull."""
+
+    def __init__(self):
+        self.by_ref: dict[str, str] = {IMAGE: "sha256:" + "1" * 64}
+
+    def get(self, ref):
+        try:
+            return _Image(self.by_ref[ref])
+        except KeyError:
+            raise docker.errors.ImageNotFound(ref) from None
+
+
 class FakeDocker:
     def __init__(self, networks=(NETWORK,)):
         self.containers = FakeContainers(self)
         self.networks = FakeNetworks(networks)
+        self.images = FakeImages()
         self.on_run = None
 
 
@@ -1222,6 +1244,96 @@ def test_another_gateways_spares_are_never_touched(gateway, monkeypatch):
     assert len([c for c in fake.containers.run_calls]) == 1
     assert _run(gw.reconcile()) is True
     assert theirs.removed is False
+
+
+# --- warm pool, review follow-ups (Copilot on #2462) -----------------------------
+
+
+def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch):
+    """An image bump reaches this process as a recreate, and reconcile leaves
+    the pool alone — so without this the deployment would look applied while
+    chats kept getting sandboxes built from the previous image, for as long as
+    the pool's max age. Cold creates would already be on the new one."""
+    client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway)
+    # The same mutable tag, re-pulled: the name did not change, the id did.
+    fake.images.by_ref[IMAGE] = "sha256:" + "2" * 64
+
+    body = _create(client).json()
+    assert spare.removed is True
+    assert body["sandboxID"] != spare.name.removeprefix("agnes-kaisbx-spare-")
+    # and the pool replaces it with one of the image in force now
+    _run(gw.maintain_pool())
+    fresh = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+    assert len(fresh) == 1 and fresh[0].attrs["Image"] == "sha256:" + "2" * 64
+
+
+def test_an_unresolvable_image_never_throws_the_pool_away(gateway, monkeypatch):
+    """A lookup that failed is a reason to skip the check, not to destroy
+    working containers."""
+    client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway)
+    fake.images.by_ref.pop(IMAGE)
+
+    _run(gw.maintain_pool())
+    assert spare.removed is False
+    assert _create(client).json()["sandboxID"] == spare.name.removeprefix("agnes-kaisbx-")
+
+
+def test_reconcile_cannot_sweep_a_container_a_create_just_adopted(gateway, monkeypatch):
+    """The sweep's grace period protects an in-flight COLD create by the
+    container's age — and a spare is old on purpose, so an adopted one walks
+    straight into it. The record has to exist from the moment of the rename.
+
+    The window is real: `background_loop` runs reconcile while the app is
+    already serving, so a create can land inside the sidecar's first pass.
+    """
+    client, fake, _envd, state_dir = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway, age_s=600.0)
+
+    swept: list[bool] = []
+    real_healthy = gw._envd_healthy
+
+    async def reconcile_mid_adoption(rec, cfg):
+        # Exactly the gap: the rename has landed, the state file has not.
+        if not swept:
+            assert await gw.reconcile()
+            swept.append(spare.removed)
+        return await real_healthy(rec, cfg)
+
+    monkeypatch.setattr(gw, "_envd_healthy", reconcile_mid_adoption)
+    body = _create(client).json()
+
+    assert swept == [False]  # reconcile saw the adoption and left it alone
+    assert spare.removed is False
+    assert json.loads((state_dir / f"{body['sandboxID']}.json").read_text())["container_id"] == spare.id
+
+
+def test_a_failed_retirement_does_not_end_the_background_loop(gateway, monkeypatch):
+    """`maintain_pool` and `reap_once` are the only things enforcing a deadline
+    or maintaining a pool. One transient daemon error must not leave every
+    sandbox running until the sidecar is next recreated."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    monkeypatch.setenv("KAI_SANDBOX_SPARE_MAX_AGE_S", "120")
+    (spare,) = _fill_pool(gateway, age_s=300.0)
+
+    def angry_remove(force=False):
+        raise docker.errors.APIError("daemon said no", response=_Resp(500))
+
+    spare.remove = angry_remove
+    _run(gw.maintain_pool())  # must not raise
+    assert spare.removed is False  # still there, and the next pass will retry
+
+    spare.remove = lambda force=False: (
+        setattr(spare, "removed", True),
+        fake.containers.by_name.pop(spare.name, None),
+    )
+    _run(gw.maintain_pool())
+    assert spare.removed is True
 
 
 # --- the sidecar's own logs ------------------------------------------------------

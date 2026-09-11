@@ -979,7 +979,10 @@ one container per 5 s tick (an N-spare pool fills over N ticks rather than
 pulling N copies of a ~1.2 GB image into memory at once), replaces a spare
 older than `KAI_SANDBOX_SPARE_MAX_AGE_S` (6 h), and never hands out one whose
 envd does not answer — that one is removed and the create falls back to a cold
-start. To drain a pool, set the knob to 0: it reaches the process on the next
+start. A spare is also retired the moment it no longer matches the image
+`KAI_SANDBOX_IMAGE` resolves to, compared by image **id** so a re-pulled
+mutable tag counts: without that, a deploy would look applied while chats kept
+adopting sandboxes built from the previous image. To drain a pool, set the knob to 0: it reaches the process on the next
 container recreate, and the sidecar's reconcile removes the leftovers at that
 start.
 

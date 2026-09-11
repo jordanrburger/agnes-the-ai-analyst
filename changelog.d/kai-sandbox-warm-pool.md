@@ -8,9 +8,10 @@
   is minted with the sandbox id it will keep, so its `agnes.kai-sandbox.id`
   label and `KAI_SANDBOX_ID` need no rewriting. The pool starts at most one
   container per tick, replaces a spare older than
-  `KAI_SANDBOX_SPARE_MAX_AGE_S` (6 h), never hands out one whose envd stopped
-  answering, and drains itself when the knob goes back to 0. See
-  `docs/cloud-chat.md` → *Warm pool*.
+  `KAI_SANDBOX_SPARE_MAX_AGE_S` (6 h), retires one left over from the previous
+  `KAI_SANDBOX_IMAGE` so a deploy is never half-applied, never hands out one
+  whose envd stopped answering, and drains itself when the knob goes back to 0.
+  See `docs/cloud-chat.md` → *Warm pool*.
 - Each create now logs how it was served and how long it took —
   `created (adopted from the pool, … ms, container …)` or `created (cold
   start, …)`.
