@@ -269,6 +269,9 @@
     }).catch(function (e) {
       if (e.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = e.message || 'The assistant could not answer.';
+      /* The author's own doing, not a failure to report back at them — the
+         composer coming alive with their work in it says everything. */
+      if (e.kind === 'stopped') convErr = null;
       // Hand the message back — it was cleared optimistically and, on a
       // failure, existed nowhere the author could retrieve it.
       if (text) {
@@ -1158,6 +1161,9 @@
           : (editing ? 'Tell me what should change…' : 'Tell me what you are connecting…'),
         chips: (convBusy || llmUnavailable || !startersApply()) ? [] : STARTERS,
         prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
   }
 
@@ -1211,7 +1217,7 @@
     document.addEventListener('click', function (e) {
       var t = e.target.closest('[data-mcp-seg],[data-mcp-field],[data-mcp-check],[data-mcp-tool],' +
         '[data-mcp-openpick],[data-mcp-pick],[data-mcp-unpick],[data-ag-pick-close],' +
-        '[data-ag-toggle-sec],[data-ag-send],[data-ag-chip],[data-ag-back],#mcp-save,#mcp-done,' +
+        '[data-ag-toggle-sec],[data-ag-send],[data-ag-stop],[data-ag-chip],[data-ag-back],#mcp-save,#mcp-done,' +
         window.LinkedAppsPanel.SELECTOR);
       if (!t) {
         if (pickerOpen && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) closePicker();
@@ -1252,6 +1258,7 @@
         var text = box ? box.value.trim() : '';
         if (text) sendTurn(text);
       }
+      else if (t.hasAttribute('data-ag-stop')) { BuilderShell.abortTurn(); }
       else if (t.hasAttribute('data-ag-chip')) {
         /* Pre-fills, never sends — same as every other builder. */
         convDraft = BuilderShell.prefillComposer(mount, 'create', t.getAttribute('data-ag-chip'));

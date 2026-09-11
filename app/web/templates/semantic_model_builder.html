@@ -319,6 +319,9 @@
           : 'Tell me what this model should describe…',
         chips: (!convBusy && !llmUnavailable() && startersApply()) ? DEFAULT_CHIPS : [],
         prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
   }
 
@@ -400,6 +403,9 @@
     }).catch(function (err) {
       if (err.kind === 'llm_unavailable') _llmUnavailable = true;
       convErr = err.message;
+    /* The author's own doing, not a failure to report back at them — the
+       composer coming alive with their work in it says everything. */
+    if (err.kind === 'stopped') convErr = null;
       /* Hand the message back — it was cleared optimistically and, on a
          failure, existed nowhere the author could retrieve it. */
       if (text) {
@@ -762,6 +768,12 @@
     if (t.id === 'smb-pkglink-open') { loadPackagePicker(); return; }
     if (t.id === 'smb-pkglink-go') { linkToPackage(); return; }
 
+    if (t.closest('[data-ag-stop]')) {
+      /* The shell rejects the in-flight promise with kind `stopped`; the
+         catch hands the message back like any other failure. */
+      BuilderShell.abortTurn();
+      return;
+    }
     if (t.closest('[data-ag-chip]')) {
       /* Pre-fills, never sends — same as every other builder. The author
          reads what they are about to ask for before it is asked. */

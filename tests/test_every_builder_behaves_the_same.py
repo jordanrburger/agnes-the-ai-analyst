@@ -1,4 +1,4 @@
-"""One rule for suggestion chips, on every builder.
+"""One set of rules for the builder conversation, on every builder.
 
 A chip is a command whose effect cannot be known until after the click. Three
 of the five builders used to fire a turn on click, and all five replaced their
@@ -12,8 +12,11 @@ The rule now, everywhere:
   - clicking one FILLS the message box, it never sends;
   - the turn schema does not ask the model for suggestions at all.
 
+And a turn in flight can always be got out of: Send becomes Stop, and stopping
+is the author's own doing rather than an error reported back at them.
+
 This file is the ratchet. A new builder that skips any part of it fails here
-rather than shipping a fifth dialect.
+rather than shipping a sixth dialect.
 """
 
 from __future__ import annotations
@@ -94,3 +97,26 @@ def test_the_shell_promises_the_pre_fill_to_everyone(shell):
     only leaves room for the next one to forget."""
     assert "o.prefillChips ?" not in shell
     assert 'aria-label="Put \\u201c' in shell
+
+
+@pytest.mark.parametrize("name", sorted(BUILDERS))
+def test_a_turn_in_flight_can_be_got_out_of(name):
+    """While a turn runs, Send becomes Stop — one control in the corner the
+    author is already looking at. Every builder routes through
+    ``BuilderShell.turn``, so every one of them CAN abort; four of the five
+    simply never offered it, leaving a spinner and no way back."""
+    src = BUILDERS[name].read_text(encoding="utf-8")
+    assert "stoppable: true," in src, f"{name}: a turn in flight cannot be stopped"
+    assert "data-ag-stop" in src, f"{name}: nothing answers the Stop button"
+    assert "BuilderShell.abortTurn()" in src, f"{name}: Stop does not abort the turn"
+
+
+@pytest.mark.parametrize("name", sorted(BUILDERS))
+def test_stopping_is_not_reported_back_as_a_failure(name):
+    """The author pressed it. A red "Stopped. Nothing was changed." under the
+    transcript reads as something going wrong; the composer coming alive with
+    their message back in it already says everything."""
+    src = BUILDERS[name].read_text(encoding="utf-8")
+    assert ".kind === 'stopped') convErr = null;" in src, (
+        f"{name}: a deliberate stop is rendered as an error"
+    )

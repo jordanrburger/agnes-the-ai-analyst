@@ -158,3 +158,7 @@
   asked. The model's follow-up chips ("Make it stricter about numbers", aimed
   at work that already exists) are gone everywhere, and no turn asks for them.
   The MCP-source builder had no starters at all and now has three.
+- **Every builder lets you stop a turn.** Only the Skill/Plugin builder turned
+  Send into Stop while the assistant was working; on the other four a slow turn
+  left a spinner and no way back. Stopping hands your message back into the box
+  and changes nothing, and it is not reported to you as an error.

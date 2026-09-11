@@ -1531,6 +1531,9 @@
         chips: (convBusy || llmUnavailable || authorHasSpoken() || (st && st.mode === 'edit'))
           ? [] : STARTERS,
         prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
     var el = els.convHost.querySelector('#pdw-conv-scroll');
     if (el) el.scrollTop = el.scrollHeight;
@@ -1581,6 +1584,9 @@
       console.error('package drawer: turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = (err && err.message) || 'The assistant could not answer.';
+      /* The author's own doing, not a failure to report back at them — the
+         composer coming alive with their work in it says everything. */
+      if (err.kind === 'stopped') convErr = null;
       // Hand the message back — it was cleared optimistically and existed
       // nowhere the admin could retrieve it.
       if (text) {
@@ -1792,8 +1798,9 @@
         else close();
         return;
       }
-      var t = e.target.closest('[data-ag-send],[data-ag-chip]');
+      var t = e.target.closest('[data-ag-send],[data-ag-stop],[data-ag-chip]');
       if (!t) return;
+      if (t.hasAttribute('data-ag-stop')) { BuilderShell.abortTurn(); return; }
       if (t.hasAttribute('data-ag-chip')) {
         /* Pre-fills, never sends — same as every other builder. */
         convDraft = BuilderShell.prefillComposer(root, 'create', t.getAttribute('data-ag-chip'));

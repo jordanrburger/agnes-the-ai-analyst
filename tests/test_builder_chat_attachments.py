@@ -1157,7 +1157,7 @@ class TestTheReviewRoundsFindings:
         and the semantic-model builder still fired a turn on click — promising
         a screen-reader user there that the button fills a box was a lie. All
         five pre-fill now, so the promise is always true; see
-        TestEveryBuilderTreatsAChipTheSameWay."""
+        the cross-builder ratchet."""
         assert "o.prefillChips ?" not in shell
         assert "' aria-label=\"Put \\u201c' + esc(c)" in shell
         assert "prefillChips: true," in page
