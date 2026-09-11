@@ -491,3 +491,16 @@ class TestTheUnpinnedCatalogErrorNamesTheRightLever:
         r = self._register(seeded_app, name="unpinned_dbx_noconn")
         assert r.status_code == 422, r.text
         assert "data_source.databricks.catalog" in r.json()["detail"]
+
+    def test_a_malformed_catalog_on_one_connection_does_not_hide_a_usable_one(self, seeded_app):
+        """Connection configs take arbitrary JSON. A non-string `catalog` used
+        to raise inside the remedy helper, and the catch-all discarded every
+        registered-connection remedy — so the admin was sent to instance.yaml
+        while a perfectly usable connection sat right next to the broken one."""
+        self._connection(id="dbx-broken", name="broken", config={"host": "h", "catalog": 7})
+        self._connection(id="dbx-ok", name="warehouse-eu", config={"host": "h", "catalog": "main"})
+        r = self._register(seeded_app, name="unpinned_dbx_mixed")
+        assert r.status_code == 422, r.text
+        detail = r.json()["detail"]
+        assert "'warehouse-eu'" in detail, detail
+        assert "instance.yaml" not in detail, detail
