@@ -43,8 +43,11 @@ does not survive a plain *daemon restart* either (`docker pause` is a cgroup
 freezer state; Docker does not restore it, and these containers carry no
 restart policy — the gateway's `_inspect` would then see a non-running
 container and remove it, which is the correct behavior for a dead sandbox but
-means a `docker compose down`, a VM reboot or an OOM-killed daemon loses homes
-too, not just a recreate). I did not test this — it needs a throwaway host, not
+means a VM reboot or an OOM-killed daemon loses homes too, not just a
+recreate). Not `docker compose down`: sandbox containers are created through
+the Docker API, not as compose services, so `down` does not remove them — it
+cannot even remove the shared network while their endpoints are attached. I did
+not test the restart question — it needs a throwaway host, not
 the shared dev VM. **If it is true, the loss is far more frequent than "when we
 recreate a VM" and that is the strongest argument for building this at all.**
 Check it first; the rest of this design is downstream of the answer.
@@ -134,24 +137,38 @@ that has no archive to restore:
    `X-Kai-Sandbox-Id` is not this sandbox; discard the file if the `X-Tar-Exit`
    trailer is missing or non-zero. **A failed snapshot must not block the
    pause** — the deadline still has to be enforced; log and pause anyway.
-2. **`_inspect` / `_forget`.** The archive is part of the sandbox's state, so
-   it is removed with the state file. This is the only change that touches a
-   path used today, and it is one `unlink`.
+2. **Archive lifetime — and it must NOT be the record's.** The obvious rule
+   ("remove the archive with the state file") is self-defeating: after a VM
+   recreate, `_recover`/`_inspect` finds the container gone and calls
+   `_forget`, so reconcile would erase the archive before the engine's next
+   create could ever restore from it — on precisely the path this design exists
+   to cover. An archive therefore outlives its sandbox record and needs rules of
+   its own: a TTL, removal once a restore has consumed it, and an explicit
+   delete when the chat is gone. A restore must also claim its archive
+   atomically, or two creates for one chat race on it.
 3. **`create_sandbox`.** The engine asks for a *new* sandbox after a 404; it
    does not ask for "the one that was at id X". So a restore needs the create
    to carry the previous sandbox's id, and the only thing that does is the
    metadata the engine already sends (`chatId`). That means keying archives by
    **chat**, not by sandbox id: `homes/<chatId>.tar`, written at pause,
    restored into a fresh container when a create arrives with the same
-   `chatId`. This is the part of the design with the least certainty and the
-   most edges — metadata is caller-supplied, `chatId` needs validating as a
-   path component, and two sandboxes for one chat must not race on one
-   archive.
+   `chatId`. This is the weakest part of the design, and validation does not
+   rescue it: treating `chatId` as a safe *path component* is a different
+   problem from treating it as *proof of ownership*. A caller who can present
+   another chat's id — guessed, logged or leaked — would be handed that chat's
+   uploaded and generated files, and nothing on this wire binds a caller to a
+   chat. The key needs an unforgeable engine-issued binding before it is usable
+   at all, which is a change on the engine side rather than here — see §8.
 4. **The restore itself.** `POST /restore` to the fresh container, before the
    create answers 201. That puts a tar extract of an arbitrary-sized home on
    the create path — the path the warm pool (#2462) shortens from ~338 ms to
-   ~58 ms — so it needs its own timeout and a "restore failed, you get an
-   empty home" fallback rather than a failed create.
+   ~58 ms — so it needs its own timeout and a fallback rather than a failed
+   create. But the fallback **cannot be "you get an empty home"**: the helper
+   extracts straight into `/home/kai`, so a 422 or a timeout leaves a
+   *partially* restored one, and answering 201 over that hands the chat a
+   workspace that is neither the old one nor a clean one. The fallback has to
+   be a fresh container — restore into one the create can still throw away, or
+   stage the extract somewhere the helper does not offer today.
 
 ## 7. What it costs
 
@@ -179,9 +196,12 @@ in order:
 2. **The §6.3 keying problem is the real work, and it is not obviously right.**
    Archives keyed by `chatId` mean the gateway starts interpreting
    caller-supplied metadata as identity — something it deliberately does not do
-   today (metadata is stored and echoed, never acted on). That is a security
-   review's worth of thought for a feature whose payoff is "a chat that was
-   interrupted by a deploy keeps its scratch files".
+   today (metadata is stored and echoed, never acted on). Worse, it is
+   identity with nothing behind it: a `chatId` is not proof that its bearer
+   owns that chat, so the feature as keyed would hand one chat's files to
+   whoever can present its id. That is a security review's worth of thought for
+   a feature whose payoff is "a chat that was interrupted by a deploy keeps its
+   scratch files".
 3. **The cheap half of the value is free right now.** Say plainly in the docs
    what a recreate costs, and — one line in the deploy runbook — check
    `docker ps --filter label=agnes.kai-sandbox=1` before recreating a VM
@@ -189,10 +209,13 @@ in order:
    of the risk.
 
 **If §2 comes back "restarts lose homes too", build Option A + Option 1**, and
-treat §6.3 as its own decision: the alternative to keying by `chatId` is to let
-the engine ask for a sandbox by id, which is an upstream change (a `connect`
-that may recreate) rather than a gateway one, and is the cleaner design if
-upstream will take it.
+treat §6.3 as its own decision — and lean towards the upstream one. Letting
+the engine ask for a sandbox **by id** (a `connect` that may recreate) removes
+the keying problem outright: the engine already knows the id it lost, that id is
+already unguessable, and it is already the thing the gateway authenticates
+against — so no caller-supplied metadata becomes identity. It is a change on the
+engine side rather than here, which makes it slower to get and cheaper to be
+right about.
 
 ## 9. Open questions
 
