@@ -3834,6 +3834,16 @@
     var f = e.target.getAttribute && e.target.getAttribute('data-sk-field');
     if (!f || !draft) return;
     draft[f] = e.target.value;
+    /* Editing a field the assistant has an open offer on withdraws the
+       offer. It was a proposal against the text that was there when the turn
+       landed; leaving it up would turn "Replace the instructions" into a
+       button that discards a paragraph written since — silently, and with
+       no undo. */
+    if (convOffer && convOffer.names.indexOf(f) >= 0) {
+      convOffer = null;
+      convPatchNote = null;
+      renderLeftPane();
+    }
     if (f === 'category') {
       var staleRow = dropProblem('category');   // answered — stop faulting it, same as any field
       persist();
@@ -3932,7 +3942,13 @@
      (it never is, but the order states the intent). */
   function dropZoneAt(el) {
     if (!el || !el.closest) return null;
-    return el.closest('#sk-drop') || el.closest('.ag-work > .ag-pane');
+    /* `:not(.ag-pane--cfg)` matters: the configuration panel is the OTHER
+       `.ag-work > .ag-pane` (BuilderShell.workspace), so without it a file
+       dropped on Identity or Access — anywhere on the right that is not the
+       content section — would quietly attach itself to the conversation.
+       Two meanings from one gesture, chosen by a few pixels. Outside
+       `#sk-drop` the panel does nothing, exactly as before. */
+    return el.closest('#sk-drop') || el.closest('.ag-work > .ag-pane:not(.ag-pane--cfg)');
   }
   document.addEventListener('dragover', function (e) {
     var z = dropZoneAt(e.target);

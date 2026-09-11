@@ -259,3 +259,16 @@ class TestThePageOffersRatherThanOverwrites:
         it."""
         assert "var convFiles = { skill: null, plugin: null, agent: null };" in page
         assert "convFiles" not in page.split("function persist()")[1].split("function discardDraft")[0]
+
+    def test_the_config_panel_is_not_a_chat_drop_target(self, page):
+        """Both panes are `.ag-work > .ag-pane` (BuilderShell.workspace), so a
+        selector without the exclusion turns a drop on Identity or Access into
+        a chat attachment — two meanings from one gesture, chosen by a few
+        pixels. Outside `#sk-drop` the panel does nothing, as before."""
+        assert ".ag-work > .ag-pane:not(.ag-pane--cfg)" in page
+
+    def test_editing_an_offered_field_withdraws_the_offer(self, page):
+        """The proposal was made against the text that was there when the turn
+        landed. Left standing, Replace becomes a button that discards a
+        paragraph written since — silently, with no undo."""
+        assert "if (convOffer && convOffer.names.indexOf(f) >= 0) {" in page
