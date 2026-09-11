@@ -717,7 +717,7 @@
      (the draft is the work; the conversation is how you got there). */
   var builderTab = 'create';
   var convs = { skill: [], plugin: [], agent: [] };
-  var convBusy = false, convErr = null, convDraft = '', convChips = [];
+  var convBusy = false, convErr = null, convDraft = '';
   var justSaved = null;       // {id, label} — set once a save actually landed
   /* The in-flight review poll, as `{timer, type}`. Held at module level only
      so a type switch can cancel it; `showReviewPanel` owns everything else
@@ -934,6 +934,11 @@
   function touchDraft() {
     var wasSaved = justSaved;
     if (!wasSaved) return null;
+    /* Not a bundle. `PUT /entities/{id}/from-markdown` answers 409
+       `not_markdown_authored` for anything that is not a skill or an agent
+       template — `openEdit` already refuses to open one — so converting a
+       saved plugin would offer a Save changes that could only fail. */
+    if (cfg().source === 'bundle') return null;
     /* Two ways a just-saved item refuses an edit, and the page can predict
        both. `reviewInProgress` is the live one. `NO_REVIEW` is the standing
        one: with guardrails on and no model to run them, every save lands in a
@@ -950,7 +955,19 @@
       id: wasSaved.id, type: type, name: (draft.name || '').trim(), blockedReason: heldBack,
     };
     justSaved = null;
+    /* The success banner described a state that ended on this keystroke, and
+       `afterRender` re-inserts it after every render — so "✓ Saved to your
+       private Library", with "Open in Library →" as its primary action, sat
+       above a form the author was now mid-edit of, offering to abandon the
+       edit. */
+    _reviewBannerHtml = null;
+    var oldBanner = document.getElementById('sk-review-banner-wrap');
+    if (oldBanner) oldBanner.remove();
     syncHeadActions();
+    /* The line reads `justSaved` and `editing.blockedReason`, both of which
+       just moved. Resyncing only the buttons left "Saved · it is in your
+       Library" above a header that had already become an edit. */
+    syncProgress();
     toast('Now editing ' + ((draft.name || '').trim() || 'the ' + (wasSaved.label || 'item')) +
           ' — Save changes to update what you published.', 'info', 8000);
     return wasSaved;
@@ -1051,6 +1068,13 @@
   // Gate for Save to Library: a valid name plus this type's content.
   function canPublish() {
     if (!nameState().ok) return false;
+    /* The DESCRIPTION floor counts. The store's content guardrail refuses a
+       description under `MIN_DESC_CHARS`, the field says so under itself
+       ("15 of about 60 characters — shorter than this gets refused at save"),
+       and Save was live anyway — so the column read "ready to save" directly
+       above its own warning that saving would fail, and the round-trip came
+       back refused. Every gate the server applies belongs here. */
+    if ((draft.description || '').trim().length < MIN_DESC_CHARS) return false;
     if (cfg().source === 'bundle') {
       return pluginSource() === 'upload' ? !!bundle : componentIds().length > 0;
     }
@@ -1696,13 +1720,15 @@
            example of what to BUILD rather than an instruction to change
            something. On an empty screen that is self-evident. */
         chips: (convBusy || llmUnavailable || !startersApply()) ? [] : c.convStarters,
+        prefillChips: true,
         /* The paperclip. Offered even with no model configured — the button
            is disabled along with Send in that state (`readOnly`), and hiding
            it instead would make the composer change shape depending on an
            instance setting nobody looking at it can see. */
         attach: {
           label: 'Attach a file to the conversation',
-          file: pendingFile() ? { name: pendingFile().name, meta: attachMeta(pendingFile()) } : null,
+          file: pendingFile() ? { name: pendingFile().name, meta: attachMeta(pendingFile()),
+            note: 'Read as source material — it will not overwrite what you have written.' } : null,
         },
       });
   }
@@ -1719,13 +1745,13 @@
      .md upload writes `draft.body` programmatically and fires no `input`
      event, so an author could upload a finished file into the panel and then
      have the stale offer overwrite it one click later. */
-  function withdrawOffer(keys) {
+  function withdrawOffer(keys, skipUndo) {
     /* The undo describes a specific before-state. Once something else has
        written the field, putting the old value back would discard whatever
        arrived since — the same trap as a stale offer, in the other
        direction. Dropped silently: it is an escape hatch nobody was told
        about, not a thing on screen they are mid-decision over. */
-    if (convUndo && keys.some(function (k) { return convUndo.names.indexOf(k) >= 0; })) {
+    if (!skipUndo && convUndo && keys.some(function (k) { return convUndo.names.indexOf(k) >= 0; })) {
       convUndo = null;
     }
     if (!convOffer) return;
@@ -1851,7 +1877,7 @@
          sat under the composer for the rest of the session — a reminder
          about a question they had already answered. */
       return '<div class="ag-offer ag-offer--shut">' +
-        '<span class="ag-offer-shut-txt">Kept yours. ' +
+        '<span class="ag-offer-shut-txt">' + (convOffer.viaUndo ? 'Put back. ' : 'Kept yours. ') +
           (convOffer.file ? 'The version from ' + esc(convOffer.file) : 'That version') +
           ' is still here.</span>' +
         '<button type="button" class="ag-offer-act" data-sk-offer="show">Show it again</button>' +
@@ -2162,7 +2188,10 @@
     if (justSaved) {
       return '<div class="ag-prog ag-prog--done">' + BuilderShell.TICK_SVG +
         '<span class="ag-prog-n">Saved</span>' +
-        '<span class="ag-prog-t">it is in your Library — edit it here and Save changes</span></div>';
+        /* NOT "Save changes" — that button does not exist until the first
+           keystroke converts this into an edit, so the one line whose job is
+           "what next" named a control nobody could see. */
+        '<span class="ag-prog-t">it is in your Library — start typing to edit it</span></div>';
     }
     /* Editing something whose update is held back. The third way this line
        could claim "Ready" over a Save nobody can press — the first two were a
@@ -2205,7 +2234,12 @@
      can never name different things. */
   function publishBlocker() {
     var want = [];
-    if (!nameState().ok) want.push('a name');
+    var d = (draft.description || '').trim().length;
+    if (d < MIN_DESC_CHARS) {
+      want.push(d
+        ? MIN_DESC_CHARS + ' characters of the description (you have ' + d + ')'
+        : 'a description');
+    }
     if (cfg().source === 'bundle') {
       if (pluginSource() === 'upload' ? !bundle : !componentIds().length) {
         want.push(pluginSource() === 'upload' ? 'a .zip to upload' : 'at least one item from your Library');
@@ -2216,6 +2250,10 @@
       if (!n) want.push(what);
       else if (n < MIN_BODY_CHARS) want.push(MIN_BODY_CHARS + ' characters of ' + what + ' (you have ' + n + ')');
     }
+    /* The name goes LAST, because the form deliberately asks for it last —
+       a guidance line that led with it undid the ordering decision the
+       sections make. */
+    if (!nameState().ok) want.push('a name');
     if (!want.length) return '';
     return want.length > 1 ? want.slice(0, -1).join(', ') + ' and ' + want[want.length - 1] : want[0];
   }
@@ -2311,7 +2349,7 @@
        "Nothing changed in the panel." What happens to it afterwards depends
        on what the reply does; see the merge below. */
     var priorOffer = convOffer;
-    convBusy = true; convErr = null; convDraft = ''; convChips = []; convPatchNote = null;
+    convBusy = true; convErr = null; convDraft = ''; convPatchNote = null;
     /* The panel as it stood when this turn was dispatched. A field the author
        edits while it is in flight belongs to them, not to the reply. */
     var sentDraft = JSON.parse(JSON.stringify(draft));
@@ -2344,22 +2382,13 @@
       // Keep the page's transcript and the model's the same length.
       var trimmed = BuilderShell.trimHistory(convs[sentType]);
       if (trimmed.length !== convs[sentType].length) { convs[sentType] = trimmed; convTrimmed = true; }
-      /* The OPENING turn keeps the page's curated starters. The author has
-         said nothing yet, so a model suggestion here can only be an invented
-         scenario ("Generate a monthly budget variance report") — a chip that
-         commits them to a skill they never mentioned. The starters are three
-         KINDS of thing to build, which is what an empty panel needs. From the
-         first real turn on, the model's chips are grounded in what the author
-         actually said and win as before.
-         (Leaving convChips empty is what re-selects convStarters — see the
-         `chips:` line in leftPaneHtml.) */
+      /* Starters are re-selected by `startersApply()` alone now — the model's
+         follow-up chips are gone entirely. */
       /* An opening turn's suggestions are invented — the author has said
          nothing for them to be grounded in — so they never enter the state at
          all. The render site's `authorHasSpoken()` is the second half of the
          same rule; this is the half that survives a model which, unlike the
          stub, actually returns some. */
-      // Not rendered any more — see the `chips:` line in leftPaneHtml.
-      convChips = [];
       convEngine = body.engine || null;
       /* Applying a patch used to be `draft[k] = patch[k]` for every key, then
          a wholesale rebuild of the panel — so a reply landing while someone
@@ -2420,7 +2449,13 @@
            the very fields it was measured against — then it describes a
            panel that no longer exists. */
         convOffer = priorOffer;
-        withdrawOffer(applied);
+        /* `skipUndo` — `withdrawOffer` also drops a stale `convUndo` whose
+           fields overlap, and here the overlap is unconditional: `applied` IS
+           `convUndo.names`, built moments earlier by this same turn. So any
+           turn taken while a proposal still stood wrote the panel and then
+           deleted its own receipt — no size chip, no diff, no Undo, on the
+           one turn where a standing proposal makes the panel most confusing. */
+        withdrawOffer(applied, true);
         // `withdrawOffer` writes its own receipt; the patch note below must
         // not paint over the one sentence explaining where the card went.
         if (!convOffer) withdrawnNote = convPatchNote;
@@ -2879,7 +2914,7 @@
        suggestion chips, error and half-typed message sitting under the
        incoming one's conversation — and clicking one of those chips sent the
        plugin's follow-up into the skill's thread. */
-    convPatchNote = null; convChips = []; convErr = null; convDraft = '';
+    convPatchNote = null; convErr = null; convDraft = '';
     convTrimmed = false; diffOpen = false;
     /* Stop any review still polling for the OUTGOING type. Its `settle()`
        would run against whichever type is current when the verdict lands —
@@ -2938,7 +2973,7 @@
          notice that expired while they were gone. The transcript keeps it
          until they do something about it. */
       convs[k] = conv().concat([{
-        role: 'assistant',
+        role: 'assistant', page: true,
         text: 'Picking your draft back up — it is on the right. You had ' +
               incoming.pending_file_name + ' attached but never sent it, and a file cannot ' +
               'survive a reload; attach it again if you still want it read.',
@@ -3765,7 +3800,11 @@
            an item already submitted — reload dropped them back into it, and
            saving again hit the duplicate-name refusal. */
         if (kind === 'ok' || state.filed) {
-          discardDraft(type);          // it lives in the Library now
+          /* `reviewType`, not the global `type`. `clearInterval` cannot
+             cancel a fetch already in flight, so a verdict can still land in
+             the few seconds after a type switch — and discarding against
+             whatever is open now would delete the wrong draft. */
+          discardDraft(reviewType);    // it lives in the Library now
           /* And the form comes back. `reviewInProgress` was set before the
              branch and only ever cleared on a FAILING verdict, so a private
              save — the default — left the whole panel on screen with Save and
@@ -3773,6 +3812,9 @@
              nothing was reviewed and nothing is queued. Same on the
              guardrails-off path, which is what most instances ship. */
           reviewInProgress = false;
+          /* And only claim the header if the author is still on the type
+             this review belongs to. */
+          if (reviewType !== type) { syncProgress(); return; }
           justSaved = { id: created.id, label: cfg().label.toLowerCase() };
           syncHeadActions();
           /* The progress line reads those two flags too, and was painted
@@ -4130,7 +4172,7 @@
       takeFile(file);   // the panel's own validation, unchanged
       if (bundle === file) {
         convs[type] = conv().concat([{
-          role: 'assistant',
+          role: 'assistant', page: true,
           text: 'Put ' + file.name + ' in Contents on the right — a bundle is not something this ' +
                 'conversation can read inside, but it can help with how it reads in the Library. ' +
                 'What does it add?',
@@ -4376,7 +4418,20 @@
         check = null;
         back.names.forEach(function (k) { dropProblem(k); });
         convUndo = null;
-        if (back.offer) { convOffer = back.offer; convOffer.dismissed = true; }
+        /* The conversion, on the one write path that missed it. Without it an
+           undo after a save reverted the panel on screen, stored nothing, and
+           left no Save — the exact loss `touchDraft` exists to prevent. */
+        touchDraft();
+        if (back.offer) {
+          convOffer = back.offer;
+          convOffer.dismissed = true;
+          /* Reached by UNDO, not by "Keep mine". Without this the shut row
+             said "Kept yours. The version from runbook.md is still here."
+             directly beside "Put the instructions back." — two sentences
+             about one event, one of them describing a decision the author
+             never made. */
+          convOffer.viaUndo = true;
+        }
         convPatchNote = 'Put ' + fieldWords(back.names) + ' back.';
         persist();
         renderConfigPane();
@@ -4399,6 +4454,7 @@
       }
       if (act === 'show' && convOffer) {
         convOffer.dismissed = false;
+        convOffer.viaUndo = false;
         convPatchNote = null;
         convOfferArrived = true;
         renderLeftPane();
@@ -4680,11 +4736,11 @@
        world; it becomes an edit OF that item, which is the surface the
        builder already has for exactly this. */
     if (wasSaved) {
-      // The conversion itself is `touchDraft`; this is the on-screen half —
-      // the field the author was typing in is a new node after `render()`.
-      render();
-      var back = document.querySelector('[data-sk-field="' + f + '"]');
-      if (back) { back.focus(); try { back.setSelectionRange(back.value.length, back.value.length); } catch (err) { /* select */ } }
+      /* `withCaret` — the page already owns the "swap the DOM, keep the
+         selection" helper, and this path re-focused at the END of the field
+         instead. Fixing a typo in the middle of a description jumped the
+         cursor to the end on the first keystroke. */
+      withCaret(render);
       return;
     }
     withdrawOffer([f]);

@@ -7,6 +7,11 @@
   change something. The turn no longer asks the model for suggestions either.
 
 ### Fixed
+- **Save is gated on every floor the server enforces.** The description
+  minimum was checked by the store and not by the page, so the column read
+  "ready to save" directly above its own warning that the description would
+  be refused — and the save came back refused. The line now names the
+  shortfall: "needs 60 characters of the description (you have 15)".
 - **"Upload a .md file" in the Configuration panel now switches.** With any
   text already written the button did nothing at all — the mode fell back to
   the editor on re-render, so the toggle never moved and no dropzone

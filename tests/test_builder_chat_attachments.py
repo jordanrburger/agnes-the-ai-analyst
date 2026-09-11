@@ -401,7 +401,7 @@ class TestThePageOffersRatherThanOverwrites:
         """The proposal was made against the text that was there when the turn
         landed. Left standing, Replace becomes a button that discards a
         paragraph written since — silently, with no undo."""
-        assert "function withdrawOffer(keys)" in page
+        assert "function withdrawOffer(keys, skipUndo)" in page
         assert "withdrawOffer([f]);" in page
 
     def test_a_programmatic_write_withdraws_the_offer_too(self, page):
@@ -540,7 +540,7 @@ class TestTheProposalCanBeReadAndTakenBack:
         """It describes a specific before-state. Once something else has
         written the field, putting the old value back would discard whatever
         arrived since — the stale-offer trap in the other direction."""
-        wd = page.split("function withdrawOffer(keys)")[1].split("function makeDraft")[0]
+        wd = page.split("function withdrawOffer(keys, skipUndo)")[1].split("function makeDraft")[0]
         assert "convUndo = null" in wd
 
     # ── keeping it ───────────────────────────────────────────────────────
@@ -571,7 +571,9 @@ class TestTheProposalCanBeReadAndTakenBack:
 
     def test_a_turn_that_writes_the_offered_field_withdraws_it(self, page):
         turn = page.split("function sendBuilderTurn")[1].split("function renderConfigPane")[0]
-        assert "withdrawOffer(applied)" in turn
+        # `skipUndo` — the same call used to delete the receipt this very
+        # turn had just created, because `applied` IS `convUndo.names`.
+        assert "withdrawOffer(applied, true);" in turn
 
     def test_the_withdrawal_sentence_survives_the_receipt(self, page):
         """`withdrawOffer` writes its own note and the patch receipt is
@@ -880,7 +882,7 @@ class TestTheUserAlwaysKnowsWhatHappened:
         switch left the outgoing type's receipt, chips, error and half-typed
         message under the incoming conversation."""
         block = page.split("function chooseType(k)")[1].split("render();")[0]
-        for v in ("convPatchNote = null", "convChips = []", "convErr = null", "convDraft = ''"):
+        for v in ("convPatchNote = null", "convErr = null", "convDraft = ''"):
             assert v in block, v
 
     # ── editing an existing item ─────────────────────────────────────────
@@ -1096,3 +1098,108 @@ class TestTheHeaderNeverClaimsReadyOverADeadSave:
         block = page.split("function progressHtml()")[1].split("function jumpTo")[0]
         assert "if (editing && editing.blockedReason) {" in block
         assert "esc(editing.blockedReason)" in block
+
+
+class TestTheReviewRoundsFindings:
+    """Three independent reviews of the accumulated branch. These pin the
+    confirmed regressions — the ones the green suite could not see.
+    """
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    @pytest.fixture(scope="class")
+    def shell(self) -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js"
+        ).read_text(encoding="utf-8")
+
+    def test_a_turn_does_not_delete_its_own_receipt(self, page):
+        """`withdrawOffer(applied)` drops a `convUndo` whose fields overlap —
+        and here the overlap is unconditional, because `applied` IS the
+        `convUndo.names` this turn built moments earlier. Any turn taken while
+        a proposal stood wrote the panel and left no way back."""
+        assert "function withdrawOffer(keys, skipUndo)" in page
+        assert "if (!skipUndo && convUndo" in page
+
+    def test_undo_after_a_save_has_somewhere_to_go(self, page):
+        """`persist()` returns 'skipped' while `justSaved` is set, so an undo
+        there reverted the panel on screen and stored nothing."""
+        block = page.split("if (act === 'undo' && convUndo) {")[1].split("if (act === 'show'")[0]
+        assert "touchDraft();" in block
+        assert block.index("touchDraft();") < block.index("persist();")
+
+    def test_a_saved_plugin_is_not_converted_into_a_markdown_edit(self, page):
+        """PUT /entities/{id}/from-markdown answers 409 for a bundle, so the
+        conversion would have offered a Save changes that could only fail."""
+        block = page.split("function touchDraft()")[1].split("function discardDraft")[0]
+        assert "if (cfg().source === 'bundle') return null;" in block
+
+    def test_the_conversion_repaints_the_progress_line(self, page):
+        """It reads `justSaved` and `editing.blockedReason`, both of which the
+        conversion moves; resyncing only the buttons left "Saved · it is in
+        your Library" above a header that had already become an edit."""
+        block = page.split("function touchDraft()")[1].split("function discardDraft")[0]
+        assert "syncProgress();" in block
+
+    def test_the_chip_label_is_opt_in(self, shell, page):
+        """Three other builders still send on click. An unconditional
+        "Put … in the message box" told a screen-reader user there that the
+        button fills a box while it fired a turn."""
+        assert "o.prefillChips ? ' aria-label=" in shell
+        assert "prefillChips: true," in page
+
+    def test_a_verdict_settles_against_the_review_s_own_type(self, page):
+        """`clearInterval` cannot cancel a fetch already in flight, so a
+        verdict can still land after a type switch — and discarding against
+        whatever is open now would delete the wrong draft."""
+        assert "discardDraft(reviewType);" in page
+        assert "if (reviewType !== type) { syncProgress(); return; }" in page
+
+    def test_page_authored_rows_are_marked_as_such(self, shell, page):
+        """The hollow-dot treatment existed and nothing set the flag, so the
+        product's own sentences rendered identically to a model reply."""
+        assert "m.page ? ' ag-msg--page'" in shell
+        assert page.count("role: 'assistant', page: true,") == 2
+
+    def test_only_a_network_failure_claims_nothing_was_sent(self, shell):
+        """The catch-all also swallowed a parse failure on a 200 and told the
+        author nothing had been sent when it had."""
+        assert "if (e instanceof TypeError) {" in shell
+        assert "Something went wrong reading the answer." in shell
+
+    def test_save_is_gated_on_every_floor_the_server_enforces(self, page):
+        """The column read "ready to save" directly above its own warning that
+        the description would be refused, and Save was live."""
+        block = page.split("function canPublish()")[1].split("function canCheck")[0]
+        assert "MIN_DESC_CHARS" in block
+
+    def test_the_post_save_edit_keeps_the_caret_and_drops_the_banner(self, page):
+        """Fixing a typo mid-description jumped the cursor to the end, and the
+        green success banner stayed above a form being edited, offering to
+        leave it."""
+        assert "withCaret(render);" in page
+        block = page.split("function touchDraft()")[1].split("function discardDraft")[0]
+        assert "_reviewBannerHtml = null;" in block
+
+    def test_the_saved_line_does_not_name_a_button_that_is_absent(self, page):
+        """"Save changes" does not exist until the first keystroke converts
+        the state."""
+        assert "start typing to edit it" in page
+
+    def test_undo_does_not_report_itself_as_keep_mine(self, page):
+        """"Kept yours." beside "Put the instructions back." — two sentences
+        about one event, one describing a decision never made."""
+        assert "convOffer.viaUndo = true;" in page
+        assert "convOffer.viaUndo ? 'Put back. ' : 'Kept yours. '" in page
+
+    def test_the_chat_door_states_its_promise_before_the_turn(self, page, shell):
+        """It was said in one place — the drag-over label — visible only
+        mid-drag, and only to someone who dragged rather than clicking."""
+        assert "it will not overwrite what you have written" in page
+        assert "f.note ? '<span class=\"ag-attached-note\">'" in shell

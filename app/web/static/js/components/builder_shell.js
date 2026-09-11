@@ -256,6 +256,11 @@
       '<span class="ag-attached-txt">' +
         '<span class="ag-attached-name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
         (f.meta ? '<span class="ag-attached-meta">' + esc(f.meta) + '</span>' : '') +
+        /* The promise that makes this door safe to use, said BEFORE the turn
+           rather than discovered from its result. It was stated in exactly
+           one place — the drag-over label on the pane — visible only mid-drag
+           and only to someone who dragged rather than clicking the clip. */
+        (f.note ? '<span class="ag-attached-note">' + esc(f.note) + '</span>' : '') +
       '</span>' +
       '<button type="button" class="ag-attached-rm" data-ag-attach-rm="' + esc(f.kind || '') + '" ' +
         'aria-label="Remove ' + esc(f.name) + '">&times;</button>' +
@@ -269,14 +274,19 @@
        under one input, and stacking them is how this pane ends up taller
        than the transcript it belongs to. */
     if (att && att.file) {
-      chips = attachedChip({ name: att.file.name, meta: att.file.meta, kind: o.kind });
+      chips = attachedChip({ name: att.file.name, meta: att.file.meta, note: att.file.note, kind: o.kind });
     } else if (o.chips && o.chips.length) {
       chips = '<div class="ag-chips">' + o.chips.map(function (c) {
         /* The accessible name says it fills the box rather than sends it —
            the visible label is the sentence itself, which on its own reads
-           like a command. */
-        return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '" ' +
-          'aria-label="Put \u201c' + esc(c) + '\u201d in the message box">' + esc(c) + '</button>';
+           like a command. OPT-IN (`o.prefillChips`), because only the callers
+           that actually pre-fill may promise it: the MCP builder, the package
+           drawer and the semantic-model builder still send on click, and an
+           unconditional label told a screen-reader user on those three that
+           the button fills a box while it fired a turn. */
+        return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '"' +
+          (o.prefillChips ? ' aria-label="Put \u201c' + esc(c) + '\u201d in the message box"' : '') +
+          '>' + esc(c) + '</button>';
       }).join('') + '</div>';
     }
     var off = o.busy ? ' disabled' : '';
@@ -605,9 +615,17 @@
       /* A network failure arrives as a raw `TypeError: Failed to fetch` and
          used to be rendered verbatim — a JS exception shown to an author as
          if it were an answer. It is the one failure they can actually act
-         on, so it says so, and says their work is still here. */
-      throw turnError('offline',
-        'Could not reach the server. Nothing was sent, and your message is still here — try again.');
+         on, so it says so, and says their work is still here.
+         NARROWED to that case: the catch-all also swallowed a parse failure
+         on a 200 and any bug in the response handler, and told the author
+         nothing had been sent when it had. */
+      if (e instanceof TypeError) {
+        throw turnError('offline',
+          'Could not reach the server. Nothing was sent, and your message is still here — try again.');
+      }
+      throw turnError('http',
+        'Something went wrong reading the answer. Your message is still here — try again, ' +
+        'or fill the configuration on the right by hand.');
     }).then(function (payload) {
       window.clearTimeout(timer); _active = null;
       return payload;
