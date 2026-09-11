@@ -52,7 +52,12 @@
   `docs/cloud-chat.md` → *Cost & limits*.
 
 ### Internal
-- Four follow-ups from Devin Review on this PR, all in the same fix. **A turn
+- A cap of `0` already stored in an instance's overlay no longer survives as
+  the fallback: that instance booted a `ChatConfig` carrying the zero, so the
+  resolver rejected the merged value and then returned the same zero — refusing
+  every conversation while logging that it had ignored it. A cap below 1 is now
+  in force from no source at all.
+- Four more follow-ups from Devin Review on this PR, all in the same fix. **A turn
   this tab did not start now clears its emptiness verdict** — in a co-drive
   session the peer's first message begins a shared turn, and while the verdict
   stood this tab's next "+ New chat" archived and killed a conversation

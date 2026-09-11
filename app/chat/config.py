@@ -14,6 +14,11 @@ from app.instance_config import coerce_flag_value, get_value
 
 logger = logging.getLogger(__name__)
 
+#: The built-in per-user session cap — the value :func:`load_chat_config`
+#: applies to an unset key, and the floor :func:`concurrency_cap` falls back to
+#: when every other source says something it must not honour.
+DEFAULT_CONCURRENCY_PER_USER = 3
+
 #: ``chat.max_session_tokens`` at or below this is one model context window —
 #: the pre-0.96 example value that tripped mid-conversation (TCRD-291); the
 #: loader warns so an explicit legacy setting is not mistaken for the default.
@@ -358,11 +363,18 @@ def concurrency_cap(config: ChatConfig) -> int:
 
     A boolean is refused outright (``chat.concurrency_per_user: true`` is a
     typo, not a cap of 1) and so is a value that is absent, blank, unparseable
-    or below 1; each falls through to the next source instead of being honoured — a cap of 0 would refuse every
-    conversation on the instance with a 429 that reads like a quota bug, and
-    turning chat off is what ``chat.enabled`` is for. The boot fallback is
-    deliberately NOT clamped the same way, so this function cannot change what
-    an already-running instance enforces.
+    or below 1; each falls through to the next source instead of being
+    honoured — a cap of 0 would refuse every conversation on the instance with
+    a 429 that reads like a quota bug, and turning chat off is what
+    ``chat.enabled`` is for.
+
+    That verdict applies to the boot fallback too. An instance whose overlay
+    already held ``concurrency_per_user: 0`` booted a ``ChatConfig`` carrying
+    that zero, so rejecting the merged value and then returning the boot one
+    handed back the same zero and refused every conversation anyway — with a
+    log line claiming it had been ignored (Devin review on this PR). A cap
+    below 1 is therefore never in force from ANY source: the last resort is
+    :data:`DEFAULT_CONCURRENCY_PER_USER`.
 
     This is deliberately more forgiving than ``POST /api/admin/server-config``,
     which refuses anything that is not an ``int`` (Devin review on this PR
@@ -372,6 +384,16 @@ def concurrency_cap(config: ChatConfig) -> int:
     coercing is an instance quietly enforcing a number nobody wrote. The two
     agree on every value either one accepts.
     """
+    # What we fall back to — never a cap that refuses everyone, whatever this
+    # process booted with (see the docstring).
+    fallback = config.concurrency_per_user if config.concurrency_per_user >= 1 else DEFAULT_CONCURRENCY_PER_USER
+    if fallback != config.concurrency_per_user:
+        logger.warning(
+            "this process booted with chat.concurrency_per_user=%d, which refuses every conversation — "
+            "using %d instead (set chat.enabled: false to turn chat off)",
+            config.concurrency_per_user,
+            fallback,
+        )
     try:
         raw = get_value("chat", "concurrency_per_user", default=None)
     except Exception:
@@ -379,38 +401,38 @@ def concurrency_cap(config: ChatConfig) -> int:
         # cost the operator's newest setting, never the conversation.
         logger.warning(
             "could not read chat.concurrency_per_user — keeping the cap this process booted with (%d)",
-            config.concurrency_per_user,
+            fallback,
             exc_info=True,
         )
-        return config.concurrency_per_user
+        return fallback
     if raw is None or (isinstance(raw, str) and not raw.strip()):
-        return config.concurrency_per_user
+        return fallback
     if isinstance(raw, bool):
         # int(True) is 1 — a cap that refuses everyone a second conversation,
         # from what is plainly a typo.
         logger.warning(
             "chat.concurrency_per_user is a boolean (%r), not a count — keeping %d",
             raw,
-            config.concurrency_per_user,
+            fallback,
         )
-        return config.concurrency_per_user
+        return fallback
     try:
         cap = int(raw)
     except (TypeError, ValueError):
         logger.warning(
             "invalid chat.concurrency_per_user %r — keeping the cap this process booted with (%d)",
             raw,
-            config.concurrency_per_user,
+            fallback,
         )
-        return config.concurrency_per_user
+        return fallback
     if cap < 1:
         logger.warning(
             "chat.concurrency_per_user=%d would refuse every conversation — keeping %d "
             "(set chat.enabled: false to turn chat off)",
             cap,
-            config.concurrency_per_user,
+            fallback,
         )
-        return config.concurrency_per_user
+        return fallback
     return cap
 
 
@@ -531,7 +553,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         provider=_resolve_chat_provider(raw),
         kai_agent_url=_resolve_kai_agent_url(raw),
         harness=_raw_str(raw, "harness", "claude-code"),
-        concurrency_per_user=_raw_int(raw, "concurrency_per_user", 3),
+        concurrency_per_user=_raw_int(raw, "concurrency_per_user", DEFAULT_CONCURRENCY_PER_USER),
         idle_ttl_seconds=_raw_int(raw, "idle_ttl_seconds", 30 * 60),
         per_tool_call_seconds=_raw_int(raw, "per_tool_call_seconds", 90),
         per_session_bq_scan_bytes=_raw_int(raw, "per_session_bq_scan_bytes", 20 * 1024**3),

@@ -514,3 +514,27 @@ def test_concurrency_cap_still_reads_a_hand_written_number(tmp_path, monkeypatch
     _write_overlay(tmp_path, 'chat:\n  concurrency_per_user: "6"\n')
     _reset_instance_config_cache()
     assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 6
+
+
+def test_concurrency_cap_never_returns_a_boot_value_that_refuses_everyone(tmp_path, monkeypatch):
+    """An instance whose overlay already held `concurrency_per_user: 0` booted
+    a ChatConfig carrying that zero — so rejecting the merged zero and then
+    returning the boot one handed back the same zero and refused every
+    conversation anyway, while logging that it had been ignored (Devin review
+    on PR #2445). A cap below 1 is in force from NO source."""
+    from app.chat.config import DEFAULT_CONCURRENCY_PER_USER, ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, "chat:\n  concurrency_per_user: 0\n")
+    _reset_instance_config_cache()
+
+    # Both the merged value and the boot value say 0 — the shape a real
+    # upgrade of such an instance has.
+    assert concurrency_cap(ChatConfig(concurrency_per_user=0)) == DEFAULT_CONCURRENCY_PER_USER
+
+    # And with nothing in the config at all, a broken boot value alone is
+    # still not honoured.
+    _write_overlay(tmp_path, "instance:\n  name: test\n")
+    _reset_instance_config_cache()
+    assert concurrency_cap(ChatConfig(concurrency_per_user=0)) == DEFAULT_CONCURRENCY_PER_USER
+    assert concurrency_cap(ChatConfig(concurrency_per_user=-5)) == DEFAULT_CONCURRENCY_PER_USER
