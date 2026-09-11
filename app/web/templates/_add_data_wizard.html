@@ -243,8 +243,10 @@
             <div class="ds-field">
               <label for="ds-sf-key-passphrase">Key passphrase <span class="optional">(optional)</span></label>
               <input type="password" id="ds-sf-key-passphrase" placeholder="passphrase for encrypted key" autocomplete="off">
+              <div class="ds-sfcred" id="ds-sfcred-passphrase"><span class="ds-loading" style="padding:4px 0;">Checking credential…</span></div>
               <div class="field-hint">Stored write-only in <em>this connection's own</em> vault slot, separate from the
-                key itself. Each connection keeps its own passphrase.</div>
+                key itself. Each connection keeps its own passphrase. It belongs to the key above, so saving a
+                <strong>new</strong> private key with this box empty records the new key as unencrypted.</div>
             </div>
           </div>
           <div class="ds-field">

@@ -76,6 +76,9 @@
   `--token-file -`.** A process has one input stream, so the config read
   consumed all of it and the credential came back empty — the connection was
   never created and the error blamed the empty `-`.
+- **The wizard shows whether a connection stores a key passphrase**, and warns
+  that saving a new private key with the box empty records the new key as
+  unencrypted — the passphrase belongs to the key it was saved with.
 - **Switching a Snowflake connection's authentication mode requires the new
   credential.** The wizard showed one "credential stored" badge for both modes
   (the row has a single slot), so flipping the dropdown saved

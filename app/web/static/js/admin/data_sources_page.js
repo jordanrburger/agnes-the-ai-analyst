@@ -3965,6 +3965,13 @@ async function _loadSfConfigAndStatus() {
       _sfCredStatus = {
         password: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
         key: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
+        /* The passphrase has its OWN slot, so unlike the two above this one
+           is not a guess from a shared flag — `has_passphrase_secret` says
+           exactly whether THIS connection stores one (Devin Review on
+           #2438's PR: the field was added to the API and then never read,
+           so the form could not tell a connection-owned passphrase from the
+           legacy instance-wide fallback or from none at all). */
+        passphrase: { has_value: !!(row && row.has_passphrase_secret) },
       };
       _sfConfigLoaded = true;
     } catch (e) {
@@ -3973,6 +3980,36 @@ async function _loadSfConfigAndStatus() {
   }
   _renderSfCredStatus(hostPassword, "password");
   _renderSfCredStatus(hostKey, "key");
+  _renderSfPassphraseStatus();
+}
+
+/* The passphrase gets its own renderer rather than a third `kind` in
+   `_renderSfCredStatus`: that one's empty state is a warning ("nothing can
+   query until it's stored"), which is wrong for a field that is optional by
+   design — an unencrypted key legitimately has none. The states this has to
+   tell apart are "this connection stores one", "one is typed and will
+   replace it", and "none stored", and only the last is ordinary. */
+function _renderSfPassphraseStatus() {
+  const host = document.getElementById("ds-sfcred-passphrase");
+  if (!host) return;
+  const stored = !!(_sfCredStatus && _sfCredStatus.passphrase && _sfCredStatus.passphrase.has_value);
+  const typed = document.getElementById("ds-sf-key-passphrase").value.length > 0;
+  const newKey = document.getElementById("ds-sf-private-key").value.trim().length > 0;
+  if (typed) {
+    host.innerHTML = `<span class="ds-badge badge-vault">passphrase · ready to save</span>`;
+  } else if (stored && newKey) {
+    /* The case the operator most needs told: the stored passphrase belongs
+       to the OLD key, and saving the new one with this box empty records
+       the new key as unencrypted. */
+    host.innerHTML = `<span class="ds-badge badge-unset">passphrase · stored</span>
+       <span style="font-size:12px; color:var(--ds-accent-warn-ink);">Saving the new key with this box empty
+       will clear it — re-enter the passphrase if the new key is encrypted.</span>`;
+  } else if (stored) {
+    host.innerHTML = `<span class="ds-badge badge-vault">passphrase · vault</span>`;
+  } else {
+    host.innerHTML = `<span class="ds-badge badge-unset">none stored</span>
+       <span style="font-size:12px; color:var(--ds-text-muted);">Leave empty if the key is not encrypted.</span>`;
+  }
 }
 
 function _renderSfCredStatus(host, kind) {
@@ -4244,6 +4281,12 @@ async function _saveSnowflakeAndContinue() {
        record it, or a second save in the same wizard session would still
        read as a switch and demand a credential that is already stored. */
     _sfStoredAuthType = authType;
+    if (authType === "key_pair" && (privateKey || passphrase)) {
+      // Whatever the two branches above wrote, the slot now reflects the
+      // passphrase box as it was submitted.
+      _sfCredStatus.passphrase = { has_value: passphrase.length > 0 };
+      _renderSfPassphraseStatus();
+    }
     _sfConfigLoaded = true;
     _setWizStep(2);
     _renderSfRowsEditor();
@@ -5785,7 +5828,11 @@ document.getElementById("ds-wizard-connect-btn").addEventListener("click", () =>
 });
 
 // Update the Snowflake credential status badges as the admin types.
-document.getElementById("ds-sf-auth-type").addEventListener("change", () => { _updateSfAuthUI(); _renderSfCredStatus(null, "password"); _renderSfCredStatus(null, "key"); });
+document.getElementById("ds-sf-auth-type").addEventListener("change", () => { _updateSfAuthUI(); _renderSfCredStatus(null, "password"); _renderSfCredStatus(null, "key"); _renderSfPassphraseStatus(); });
+/* The passphrase badge depends on BOTH boxes — typing a new key is what
+   turns "stored" into "about to be cleared" — so both drive it. */
+document.getElementById("ds-sf-key-passphrase").addEventListener("input", _renderSfPassphraseStatus);
+document.getElementById("ds-sf-private-key").addEventListener("input", _renderSfPassphraseStatus);
 document.getElementById("ds-sf-password").addEventListener("input", () => _renderSfCredStatus(null, "password"));
 document.getElementById("ds-sf-private-key").addEventListener("input", () => _renderSfCredStatus(null, "key"));
 

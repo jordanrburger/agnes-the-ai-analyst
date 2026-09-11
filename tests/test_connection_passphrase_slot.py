@@ -541,3 +541,60 @@ class TestTheWizardWritesToTheSlot:
 
         src = read_admin_data_sources_source()
         assert 'else if (authType === "key_pair" && passphrase) {' in src
+
+
+class TestTheWizardShowsThePassphraseSlot:
+    """`has_passphrase_secret` was added to the API and then not read, so
+    the form could not tell a connection-owned passphrase from the legacy
+    instance-wide fallback or from none at all (Devin Review on the PR).
+
+    It matters more since the passphrase became load-bearing on rotation:
+    saving a NEW key with the box empty records the new key as unencrypted,
+    and the operator had no cue that a passphrase was stored at all.
+    """
+
+    def _src(self) -> str:
+        from tests._admin_data_sources_source import read_admin_data_sources_source
+
+        return read_admin_data_sources_source()
+
+    def test_the_load_path_reads_the_field(self):
+        assert "passphrase: { has_value: !!(row && row.has_passphrase_secret) }" in self._src()
+
+    def test_the_field_has_a_status_host(self):
+        assert 'id="ds-sfcred-passphrase"' in self._src()
+
+    def test_a_stored_passphrase_is_shown(self):
+        src = self._src()
+        block = src[src.index("function _renderSfPassphraseStatus") : src.index("function _renderSfCredStatus")]
+        assert "passphrase · vault" in block
+
+    def test_typing_a_new_key_warns_that_an_empty_box_clears_it(self):
+        """The state the operator most needs told — a stored passphrase
+        belongs to the OLD key."""
+        src = self._src()
+        block = src[src.index("function _renderSfPassphraseStatus") : src.index("function _renderSfCredStatus")]
+        assert "stored && newKey" in block
+        assert "will clear it" in block
+
+    def test_none_stored_is_not_rendered_as_a_problem(self):
+        """An unencrypted key legitimately has no passphrase, which is why
+        this has its own renderer instead of a third `kind` in
+        `_renderSfCredStatus` — that one's empty state is a warning."""
+        src = self._src()
+        block = src[src.index("function _renderSfPassphraseStatus") : src.index("function _renderSfCredStatus")]
+        assert "none stored" in block
+        assert "nothing can query" not in block
+
+    def test_both_boxes_keep_the_badge_live(self):
+        src = self._src()
+        assert 'getElementById("ds-sf-key-passphrase").addEventListener("input", _renderSfPassphraseStatus)' in src
+        assert 'getElementById("ds-sf-private-key").addEventListener("input", _renderSfPassphraseStatus)' in src
+
+    def test_it_uses_a_real_design_system_token(self):
+        """The design-system contract forbids raw hex and unknown vars; the
+        first cut of this used `--ds-fg-muted`, which does not exist."""
+        src = self._src()
+        block = src[src.index("function _renderSfPassphraseStatus") : src.index("function _renderSfCredStatus")]
+        assert "--ds-fg-muted" not in block
+        assert "var(--ds-text-muted)" in block
