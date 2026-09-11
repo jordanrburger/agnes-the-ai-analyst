@@ -1300,6 +1300,21 @@ cursor on `(last_message_at, id)`, `limit` at most 500, `X-Next-Cursor` header +
 `conversations.export` (read; params: window, count, `content_mode`, `placement`,
 `delivery` — never content).
 
+### `/api/admin/agents` — Agent governance (admin)
+
+The two admin actions behind `/admin/agents`, the cross-owner agent inventory.
+`/api/v1/agents` is owner-scoped by design (an admin may read a foreign agent
+there but every mutation answers 403 `agent_not_owned`); these are the admin's
+own verbs, each audited under its own action (`agent.admin_tokens_revoke`,
+`agent.admin_delete`). `POST …/revoke-tokens` kills every live agent PAT
+minted for the agent and keeps the agent; `DELETE` is the owner's delete done
+by an admin — soft-delete, token revocation, cascade, grant cleanup — and
+refuses the seeded default agent (400 `default_agent_undeletable`) exactly as
+the owner route does.
+
+- /api/admin/agents/{agent_id}
+- /api/admin/agents/{agent_id}/revoke-tokens
+
 ### `/api/admin/sessions` — Session management (admin)
 
 - /api/admin/sessions/facets

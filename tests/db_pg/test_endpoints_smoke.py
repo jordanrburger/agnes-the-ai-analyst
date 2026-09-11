@@ -2516,6 +2516,11 @@ class TestIssueReportsSmoke:
 
 
 KNOWN_UNTESTED = {
+    # Admin agent governance (TCRD-282): both admin-gated, both need an agent
+    # id, both behaviorally covered in tests/test_admin_agents_page.py (admin
+    # gate, default-agent refusal, PAT revocation, grant cleanup, audit row).
+    "DELETE /api/admin/agents/{agent_id}",
+    "POST /api/admin/agents/{agent_id}/revoke-tokens",
     # Semantic-layer coverage + auto-draft sweep (semantic-phase5) — both
     # admin-gated, behaviorally covered outside this parameter-free smoke
     # sweep: GET /api/admin/semantic-coverage in tests/test_semantic_coverage.py
@@ -3006,6 +3011,7 @@ KNOWN_UNTESTED = {
     "GET /admin/activity",
     "GET /admin/adoption",
     "GET /admin/adoption/users/{user_id}",
+    "GET /admin/agents",  # tests/test_admin_agents_page.py
     "GET /admin/agent-prompt",
     "GET /admin/chat",
     "GET /admin/chat/readiness",

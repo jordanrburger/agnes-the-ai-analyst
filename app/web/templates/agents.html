@@ -133,7 +133,27 @@
 {# The "not wired to the surfaces yet" caveat is gone: agents run from here now
    (each card's Chat action opens a session as that agent). The other
    surfaces are still a per-surface rollout, but "you cannot use what you
-   built" — the thing this notice was apologising for — is no longer true. #}
+   built" — the thing this notice was apologising for — is no longer true.
+
+   What CAN still be true is that this person may not chat at all: web chat is
+   granted per group, and the runtime answers 403 `chat_access_denied` to a
+   caller without it — after they have built the agent and pressed Chat. The
+   Chat button stays on every card (every agent is talk-to-able by SOMEONE),
+   so the person is told here, before they build, and told who to ask.
+   `can_chat_here` is the same `can_access` the runtime enforces, so the two
+   cannot disagree; an admin passes it by god-mode exactly as they pass the
+   route (TCRD-283). #}
+{% if not can_chat_here %}
+  {% if chat_enabled %}
+  {{ page_notice('You can build agents here, but you cannot chat with them yet',
+                 'Web chat is switched on per group by an admin, and none of your groups has it — the Chat button on each card will answer “no access” until one does. Ask an admin to add you to a group that has chat.',
+                 label='Chat access') }}
+  {% else %}
+  {{ page_notice('Chat is not running on this instance',
+                 'Agents can be built and shared, but nobody can talk to one here until an admin turns web chat on and it starts cleanly.',
+                 label='Chat access') }}
+  {% endif %}
+{% endif %}
 {% endblock %}
 
 {% block page_surface %}
@@ -339,8 +359,11 @@
   var builderView = document.getElementById('ag-builder-view');
 
   function agentCounts(a) {
-    var sn = Object.keys(a.surfaces).filter(function (k) { return a.surfaces[k]; }).length;
-    return a.knowledge.length + ' knowledge · ' + a.plugins.length + ' tool' + (a.plugins.length === 1 ? '' : 's') + ' · ' + sn + ' surface' + (sn === 1 ? '' : 's');
+    // Only web chat runs; a planned surface is counted as planned, not as one
+    // the agent is reachable on (see surfacesBody).
+    var planned = plannedSurfaces(a);
+    return a.knowledge.length + ' knowledge · ' + a.plugins.length + ' tool' + (a.plugins.length === 1 ? '' : 's') +
+      ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
   }
 
   var AVA_SVG = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>';
@@ -493,12 +516,73 @@
 
   /* `opts.isNew` marks a placeholder minted by "New agent" — see
      headActionsHtml and leaveBuilder for what that changes. */
+  /* ── History ──
+     The builder is a PLACE, not a mode: opening one pushes `?open=<id>` and
+     leaving it pushes the bare list, so the browser's Back does what the
+     "← All agents" button does instead of skipping the list entirely (the
+     page used replaceState alone, so Back left the site — TCRD-283). A
+     popstate that lands on the list runs the same exit as the button,
+     including its unsaved-changes question — and WAITS for the answer: a
+     confirmed exit leaves the browser on the list entry it already reached,
+     a refused one re-enters the builder as a fresh entry on top, so the list
+     entry beneath is never rewritten. `opts.fromHistory` tells openBuilder /
+     closeBuilder that the browser already moved and no entry is to be pushed. */
+  function pushBuilderUrl(id) {
+    try {
+      var url = new URL(window.location.href);
+      if (url.searchParams.get('open') === id) return;
+      url.searchParams.set('open', id);
+      history.pushState({ agOpen: id }, '', url.pathname + '?' + url.searchParams.toString());
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
+  function pushListUrl() {
+    try {
+      var url = new URL(window.location.href);
+      if (!url.searchParams.has('open')) return;
+      url.searchParams.delete('open');
+      var qs = url.searchParams.toString();
+      history.pushState({ agOpen: null }, '', url.pathname + (qs ? '?' + qs : ''));
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
+  /* Leaving a builder that no longer EXISTS. Pushing a list entry would leave
+     the deleted agent's `?open=<id>` sitting in history underneath it, so Back
+     still walks onto a place that is gone — popstate finds no such agent,
+     returns, and whatever is on screen stays there under a URL naming a
+     deleted agent. Replacing the entry removes it instead: the builder was
+     never a place you can go back to once its agent is deleted. */
+  function replaceListUrl() {
+    try {
+      var url = new URL(window.location.href);
+      if (!url.searchParams.has('open')) return;
+      url.searchParams.delete('open');
+      var qs = url.searchParams.toString();
+      history.replaceState({ agOpen: null }, '', url.pathname + (qs ? '?' + qs : ''));
+    } catch (e) { /* history unavailable — non-fatal */ }
+  }
+  window.addEventListener('popstate', function () {
+    var openId = new URLSearchParams(window.location.search).get('open');
+    if (openId) {
+      if (currentId !== openId && agents.some(function (a) { return a.id === openId; })) {
+        openBuilder(openId, { fromHistory: true });
+      }
+      return;
+    }
+    if (currentId === null) return;
+    var stillOpen = currentId;
+    leaveBuilder({ fromHistory: true }).then(function (closed) {
+      // Refused: the builder is still open but the address says list — re-enter
+      // it as a new entry, leaving the list entry beneath untouched.
+      if (!closed && currentId === stillOpen) pushBuilderUrl(stillOpen);
+    });
+  });
+
   function openBuilder(id, opts) {
     // The conversation and the live preview socket belong to ONE agent —
     // carrying either into the next builder would show someone else's
     // transcript and stream a previous agent's answers into this one's pane.
     if (currentId !== id) resetBuilderPanes();
     currentId = id;
+    if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
     isNewAgent = !!(opts && opts.isNew);
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
@@ -512,9 +596,14 @@
     renderBuilder();
     window.scrollTo(0, 0);
   }
-  function closeBuilder() {
+  function closeBuilder(opts) {
     resetBuilderPanes();
     currentId = null; baseline = null; isNewAgent = false;
+    if (!(opts && opts.fromHistory)) {
+      // `replaceUrl` is the delete path: the agent is gone, so its entry goes
+      // with it rather than staying behind the new list entry.
+      if (opts && opts.replaceUrl) replaceListUrl(); else pushListUrl();
+    }
     renderList(); window.scrollTo(0, 0);
   }
 
@@ -529,26 +618,28 @@
 
      Either way the owner is asked first, and only when there is something to
      lose: a clean existing agent leaves without a dialog. */
-  function leaveBuilder() {
+  /* Resolves to true once the builder is closed, false when the owner chose
+     to stay — the popstate handler needs the answer, the button ignores it. */
+  function leaveBuilder(opts) {
     var a = current();
-    if (!a) { closeBuilder(); return; }
+    if (!a) { closeBuilder(opts); return Promise.resolve(true); }
     if (isNewAgent) {
-      confirmModal({
+      return confirmModal({
         title: 'Discard this agent?',
         message: 'It has not been saved. The configuration and this conversation will be lost.',
         confirmText: 'Discard', cancelText: 'Keep building', danger: true
-      }).then(function (ok) { if (ok) discardNewAgent(a); });
-      return;
+      }).then(function (ok) { if (ok) discardNewAgent(a, opts); return !!ok; });
     }
-    if (!isDirty()) { closeBuilder(); return; }
-    confirmModal({
+    if (!isDirty()) { closeBuilder(opts); return Promise.resolve(true); }
+    return confirmModal({
       title: 'Leave without saving?',
       message: 'Your changes to “' + (a.name || 'this agent') + '” will be discarded.',
       confirmText: 'Discard changes', cancelText: 'Keep editing', danger: true
     }).then(function (ok) {
-      if (!ok) return;
+      if (!ok) return false;
       revertToBaseline(a);
-      closeBuilder();
+      closeBuilder(opts);
+      return true;
     });
   }
 
@@ -560,10 +651,10 @@
     EDITABLE.forEach(function (k) { a[k] = saved[k]; });
   }
 
-  function discardNewAgent(a) {
+  function discardNewAgent(a, opts) {
     var id = a.id;
     agents = agents.filter(function (x) { return x.id !== id; });
-    closeBuilder();
+    closeBuilder(opts);
     fetch('/api/v1/agents/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
       .then(function (r) { if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status); })
       .catch(function (err) {
@@ -605,7 +696,9 @@
         '<textarea rows="4" data-ag-field="instructions" placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers.">' + esc(a.instructions) + '</textarea></label>' +
       '<div class="ag-field"><span>Tone</span><div class="ag-chips">' +
         TONES.map(function (t) {
-          return '<button type="button" class="ag-chip' + (a.tone === t[0] ? ' on' : '') + '" data-ag-tone="' + t[0] + '">' + t[1] + '</button>';
+          // `aria-pressed` is the selected state assistive tech reads; the
+          // `.on` class only ever changed the font weight (TCRD-283).
+          return '<button type="button" class="ag-chip' + (a.tone === t[0] ? ' on' : '') + '" aria-pressed="' + (a.tone === t[0] ? 'true' : 'false') + '" data-ag-tone="' + t[0] + '">' + t[1] + '</button>';
         }).join('') + '</div></div>' +
       '<label class="ag-field"><span>Greeting</span>' +
         '<textarea rows="2" data-ag-field="greeting" placeholder="Hi, I&#39;m …">' + esc(a.greeting) + '</textarea></label>' +
@@ -990,18 +1083,36 @@
     if (pickerFilter && pickerFilter.apply) pickerFilter.apply();
   }
 
+  /* Web chat is the only surface that runs today; the other four are a
+     per-surface rollout that the `surfaces` field records an intent for and
+     nothing yet acts on. So the caveat comes FIRST — it used to sit under
+     toggles that had already said "✓ On" — and a non-base toggle says
+     "Planned", not "On": the row is a wish, and the label must not promise
+     what the button cannot deliver (TCRD-283). */
+  function plannedSurfaces(a) {
+    return SURFACE_DEFS.filter(function (d) { return !d.base && a.surfaces[d.id]; }).length;
+  }
+  function surfaceSummary(a) {
+    var planned = plannedSurfaces(a);
+    return 'Web chat' + (planned ? ' · ' + planned + ' planned' : '');
+  }
   function surfacesBody(a) {
-    return SURFACE_DEFS.map(function (d) {
-      var on = !!a.surfaces[d.id];
-      return '<div class="ag-row">' +
-        '<div class="ag-row-body">' +
-          '<div class="ag-row-name">' + d.name + (d.base ? ' <span class="ag-kind ag-kind--data">base</span>' : '') + '</div>' +
-          '<div class="ag-row-desc">' + d.hint + '</div>' +
-        '</div>' +
-        '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') + '"' + (d.base ? ' disabled' : '') + ' data-ag-surf="' + d.id + '">' + (on ? '✓ On' : '+ Enable') + '</button>' +
-      '</div>';
-    }).join('') +
-    '<div class="ag-note">Where the agent will be reachable once publishing lands. Web chat is the base surface.</div>';
+    return '<div class="ag-note">Web chat is where this agent runs today — every card\'s Chat opens it. The other ' +
+      'surfaces are being rolled out one by one; marking one records where you want this agent once it lands, and ' +
+      'publishes nothing yet.</div>' +
+      SURFACE_DEFS.map(function (d) {
+        // The base surface is always on whatever the stored flag says (the
+        // Chat button on every card is the proof), so its state reads true.
+        var on = d.base || !!a.surfaces[d.id];
+        var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Mark planned');
+        return '<div class="ag-row">' +
+          '<div class="ag-row-body">' +
+            '<div class="ag-row-name">' + d.name + (d.base ? ' <span class="ag-kind ag-kind--data">base</span>' : '') + '</div>' +
+            '<div class="ag-row-desc">' + d.hint + '</div>' +
+          '</div>' +
+          '<button type="button" class="ag-tglbtn' + (on ? ' on' : '') + '"' + (d.base ? ' disabled' : '') + ' aria-pressed="' + (on ? 'true' : 'false') + '" data-ag-surf="' + d.id + '">' + label + '</button>' +
+        '</div>';
+      }).join('');
   }
 
   function boundariesBody() {
@@ -1444,7 +1555,6 @@
   }
 
   function cfgBodyHtml(a) {
-    var sn = Object.keys(a.surfaces).filter(function (k) { return a.surfaces[k]; }).length;
     /* No avatar slot here. It was a 74px dashed ring around the same glyph
        the list cards already carry, and nothing ever filled it — dashes mean
        "empty slot" everywhere else in this codebase, so the first thing in
@@ -1459,8 +1569,8 @@
         'The tools it can use — plugins and skills.',
         a.plugins.length + ' enabled', capabilitiesBody(a), 'capabilities') +
       section('surfaces', 4, 'Surfaces', 'where it runs',
-        'The same agent, reachable where your team already works.',
-        'On ' + sn, surfacesBody(a)) +
+        'Web chat today; the rest as each surface lands.',
+        surfaceSummary(a), surfacesBody(a)) +
       section('schedules', 5, 'Schedules', 'when it runs on its own',
         'Run this agent unattended on a cadence — each schedule sends its own prompt.',
         scheduleSummary(), schedulesBody(a)) +
@@ -1877,8 +1987,16 @@
       // Optimistic removal: the row disappears at once, and a failed DELETE
       // restores it rather than leaving the list lying about what exists.
       agents = agents.filter(function (x) { return x.id !== id; });
-      if (currentId === id) { currentId = null; baseline = null; isNewAgent = false; }
-      renderList();
+      if (currentId === id) {
+        // Deleting the agent whose builder is open IS leaving it, so go out
+        // through the same door. Clearing `currentId` by hand left the
+        // `?open=<id>` entry `pushBuilderUrl` created pointing at an agent
+        // that no longer exists. No unsaved-changes question here — the
+        // agent is going away, and the caller already confirmed.
+        closeBuilder({ replaceUrl: true });
+      } else {
+        renderList();
+      }
       fetch('/api/v1/agents/' + encodeURIComponent(id), {
         method: 'DELETE', credentials: 'same-origin'
       }).then(function (r) {

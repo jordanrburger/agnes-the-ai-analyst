@@ -15257,6 +15257,56 @@
         ]
       }
     },
+    "/admin/agents": {
+      "get": {
+        "description": "Every agent on the instance, whoever owns it \u2014 Content \u2192 Agents\n(TCRD-282 / TCRD-283 item 5).\n\n`/agents` lists the CALLER's agents; `agent` has long been a grantable\n`ResourceType`, so an admin could grant what they could not list, and a\nleaver's agents \u2014 with the agent PATs minted for them \u2014 were invisible.\nServer-rendered from one batched projection\n(`app.services.admin_agents_inventory.build_inventory`); the two admin\nactions the rows offer live in `app/api/admin_agents.py`.\n\nReading other people's agents is new admin reach, so the route declares\na real audit action (`admin.agents_browse`) rather than an exemption.\nNot gated on the agent-profiles toggle: a disabled instance still holds\nseeded default agents and their tokens, and governance must reach them.\n\nPlain ``def``, not ``async def`` \u2014 the inventory is a stack of synchronous\nrepository reads with zero ``await``s, so FastAPI offloads it to the worker\npool instead of blocking the event loop (Tier-1 convention,\n`tests/test_event_loop_offload_guard.py`).",
+        "operationId": "admin_agents_page_admin_agents_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Agents Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/admin/chat": {
       "get": {
         "description": "List active chat sessions (or render the dashboard shell).\n\nContent-negotiated: browsers (``Accept: text/html``) get the\n``admin_chat.html`` shell which then re-fetches this endpoint with\n``Accept: application/json`` to populate the table.  Programmatic\ncallers and the dashboard JS get the JSON payload directly.\n\nSingle-endpoint design (per Task B.3 + architect finding #8) \u2014 the\ndashboard URL must match the JSON URL so admins typing /admin/chat\nin the address bar see something, not a 404.",
@@ -19699,6 +19749,131 @@
         "summary": "Adoption User Top Tools",
         "tags": [
           "admin-adoption"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}": {
+      "delete": {
+        "description": "The owner's delete, performed by an admin \u2014 same cascade, own audit action.",
+        "operationId": "admin_delete_agent_api_admin_agents__agent_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Delete Agent",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/revoke-tokens": {
+      "post": {
+        "description": "Revoke every live agent PAT minted for this agent; the agent stays.",
+        "operationId": "admin_revoke_agent_tokens_api_admin_agents__agent_id__revoke_tokens_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Revoke Agent Tokens Api Admin Agents  Agent Id  Revoke Tokens Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Revoke Agent Tokens",
+        "tags": [
+          "admin-agents"
         ]
       }
     },

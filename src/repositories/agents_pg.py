@@ -219,6 +219,26 @@ class AgentsPgRepository:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r) for r in rows]
 
+    def list_for_admin(self) -> List[Dict[str, Any]]:
+        """Every live agent on the instance, across owners — the admin inventory
+        behind ``/admin/agents``. Same two exclusions as the DuckDB sibling:
+        soft-deleted rows and ``status='scratch'`` preview identities.
+        """
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT * FROM agents
+                        WHERE deleted_at IS NULL
+                          AND (status IS NULL OR status <> 'scratch')
+                        ORDER BY owner_user_id, is_default DESC, name"""
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def update(self, agent_id: str, **fields: Any) -> None:
         bad = set(fields) - _UPDATABLE
         if bad:
