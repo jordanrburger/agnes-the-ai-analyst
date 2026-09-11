@@ -1704,7 +1704,15 @@
           ? 'No AI is configured here — fill the panel on the right by hand.'
           // Empty-send with a file attached is a complete request, and
           // nothing said so: the placeholder kept asking for a sentence.
-          : (pendingFile() ? 'Add a note, or just send it.' : c.convPlaceholder),
+          /* The create placeholder asks what the thing should DO, which on an
+             item that already exists reads as though the page had forgotten
+             it — the opening message right above it says "tell me what to
+             change". */
+          : (pendingFile()
+              ? 'Add a note, or just send it.'
+              : (editing
+                  ? 'Tell me what to change \u2014 or attach a file to draft from\u2026'
+                  : c.convPlaceholder)),
         // A composer that cannot reach a model cannot send — but it must
         // stay READABLE: `disabled` is unselectable in Chrome, which made a
         // restored message impossible to copy back out.
