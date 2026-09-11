@@ -147,7 +147,7 @@ const ADMIN_ZERO_TASKS = [
   {
     id: "zero-how-to-connect",
     title: "How do I connect our data?",
-    description: "What Agnes needs from your warehouse, and in what order",
+    description: "What Agnes needs, and in what order",
     icon: ICONS.doc,
     available: true,
     opener: "How do I connect our data, and what happens after that before my team can ask anything?",
@@ -416,7 +416,10 @@ function _renderSuggestionNote(list, state) {
   if (state !== "unauthored") return false;
   const li = document.createElement("li");
   li.className = "rdb-action-note";
-  li.textContent = "No suggested questions for this data yet.";
+  // No "yet". There is no authoring surface for `example_questions` in the
+  // web UI, so "yet" points at a door that does not exist — and this is the
+  // one empty an admin could otherwise fix.
+  li.textContent = "No suggested questions for this data.";
   list.appendChild(li);
   return true;
 }
@@ -487,6 +490,7 @@ function _clearSuggestionFailure() {
 let _lastStarters = null;
 let _lastNamed = false;
 let _lastState = null;
+let _lastProvenance = true;
 
 export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // STICKY. Two other callers repaint this row without knowing anything about
@@ -500,6 +504,9 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // alongside the starters for the same reason.
   if (opts && "named" in opts) _lastNamed = !!opts.named;
   if (opts && "state" in opts) _lastState = opts.state || null;
+  // Whether the per-row "from X" is worth printing — false when the reach line
+  // above already names the one source everything came from (see chat.js).
+  if (opts && "provenance" in opts) _lastProvenance = opts.provenance !== false;
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");
   if (!section || !list) return; // topnav, or dashboard markup not on this page
@@ -538,7 +545,7 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
         // question comes from, which is the reader's cue for whether to trust
         // the answer before they have one — and it is the visible half of an
         // agent switch: the same slot, different sources under it.
-        reason: src && src.name ? `from ${src.name}` : "",
+        reason: _lastProvenance && src && src.name ? `from ${src.name}` : "",
         icon: ICONS.chat,
         priority: 10 + i,
         available: true,

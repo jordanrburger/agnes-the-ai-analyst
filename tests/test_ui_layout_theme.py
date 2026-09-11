@@ -2061,9 +2061,26 @@ class TestRailDashboard:
         which has none — the state in which /chat shows the "no data is
         registered yet" notice. Tests about the ordinary landing page say so
         with this; the notice has its own tests below.
+
+        TWO signals, because the page reads two: the setup journey's `tables`
+        step, and the count of NON-INTERNAL registry rows. The second exists
+        because the first counts Agnes's own `agnes_*` telemetry tables, which
+        a fresh instance registers at boot — so the journey reports "tables
+        done" on an instance with no company data at all, and the state was
+        unreachable in production (see
+        tests/test_web_chat_empty_state.py::TestWhatCountsAsAnEmptyInstance).
         """
         import app.services.admin_dashboard as admin_dashboard
+        import app.web.router as web_router
 
+        class _HasCompanyTables:
+            def count_non_internal(self):
+                return 3
+
+            def list_all(self):
+                return [{"id": "orders", "source_type": "keboola", "query_mode": "local"}]
+
+        monkeypatch.setattr(web_router, "table_registry_repo", lambda: _HasCompanyTables())
         monkeypatch.setattr(
             admin_dashboard,
             "resolve_journey",

@@ -602,7 +602,8 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         # and only one of them may fall back to the instance-wide set: under a
         # scoped agent's name that fallback produced the admin's "Who can see
         # what?" governance card, which has nothing to do with the agent.
-        assert "updateDashboardSuggestions(null, starters, { named:" in js
+        assert "updateDashboardSuggestions(null, starters, {" in js
+        assert "named: !!agent," in js
         from pathlib import Path
 
         dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")

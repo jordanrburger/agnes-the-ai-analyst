@@ -2796,6 +2796,20 @@ function _renderAgentSelectMenu(filter) {
       role.textContent = hint;
       text.appendChild(role);
     }
+    // Whether this agent can answer from data AT ALL, marked before the click.
+    // The panel had name and role only, so picking an agent whose package was
+    // deleted, emptied, un-granted or whose source is down looked identical to
+    // picking a working one, and the reader found out afterwards — from a
+    // recomposed page with no suggestions and a note explaining why. The state
+    // is already embedded per slug for the hero; this reads the same blob.
+    const blocked = AGENT_BLOCKED_STATES[((_reachFor(a.slug) || {}).state) || ""];
+    if (blocked) {
+      const flag = document.createElement("span");
+      flag.className = "cloud-chat-agent-select-item-flag";
+      flag.textContent = blocked;
+      text.appendChild(flag);
+      li.classList.add("is-blocked");
+    }
     li.appendChild(text);
 
     const choose = () => {
@@ -2909,6 +2923,18 @@ function _capabilitySnapshot() {
   if (_capSnapshot === undefined) _capSnapshot = readCapabilitySnapshot();
   return _capSnapshot;
 }
+
+/** The agent states that mean "cannot answer from data right now", and the
+ *  word the switcher marks them with. Short by necessity — it sits in a 272px
+ *  row beside a name and a role — and the reach line says the whole sentence
+ *  once the agent is selected. Keyed so an unknown state marks nothing rather
+ *  than guessing. */
+const AGENT_BLOCKED_STATES = {
+  scope_gone: "no data",
+  scope_empty: "no data",
+  all_blocked: "data unavailable",
+  all_revoked: "no access",
+};
 
 /** The reach line: what this agent can see, or why it can see nothing.
  *
@@ -3038,12 +3064,19 @@ function _paintReach(reach, reachData) {
       // degraded source is the only blocked state with a real admin move
       // behind it — a revoked grant is the reader's own, an empty package is
       // the agent owner's — so this is the only branch that offers one.
-      note(`Its data is unavailable — ${_listNames(withheld)} can't be read right now.`, {
+      // One clause, not two. "Its data is unavailable — Support Ops can't be
+      // read right now" says the same thing twice in one line; the half that
+      // names the source is the half worth keeping.
+      note(`${_listNames(withheld)} can't be read right now.`, {
         href: "/admin/data-sources",
         label: "Check the source",
       });
     } else {
-      note("Its data isn't available right now.");
+      // The only branch that had nothing for the reader to do. They cannot see
+      // WHICH source failed (an infrastructure fact they cannot act on) but
+      // "ask your admin" is the same route the no-reach state already gives
+      // them, and it is the one that ends this.
+      note("Its data isn't available right now. Ask your admin to check the source.");
     }
     return;
   }
@@ -3163,16 +3196,37 @@ function _renderAgentHero({ animate = false } = {}) {
     // selected agent cannot reach anything; it comes back on the next agent,
     // and nothing about the offer's own lifecycle is touched (it is not
     // dismissed, just not shown in a state where it contradicts the page).
+    const cannotReach = !!AGENT_BLOCKED_STATES[state || ""];
     const extras = $("chat-empty-extras");
-    if (extras) {
-      extras.hidden = ["scope_gone", "scope_empty", "all_blocked", "all_revoked"].includes(state);
+    if (extras) extras.hidden = cannotReach;
+    // The composer stops promising data this agent cannot reach. Same element,
+    // same behaviour — only the invitation changes, because asking still works
+    // and the answer simply comes from general knowledge.
+    const ta = $("chat-input");
+    if (ta && ta.dataset.placeholderBlocked) {
+      ta.placeholder = cannotReach
+        ? ta.dataset.placeholderBlocked
+        : (ta.dataset.placeholderDefault || ta.placeholder);
     }
     // The product line belongs under a NAMED agent's description, which talks
     // about the agent, and not under the default one's, which is already the
     // product sentence. Only rendered at all on a first visit.
     const lede = $("chat-lede");
     if (lede) lede.hidden = !agent;
-    updateDashboardSuggestions(null, starters, { named: !!agent, state });
+    // Provenance is dropped when the line above already names the one source
+    // everything came from: an agent scoped to a single package printed its
+    // name once in the reach line and then again under every question, three
+    // times on one screen. Only when the reach line is actually SHOWING that
+    // name — a scoped agent with exactly one readable source — so the plain
+    // chat, whose line says "everything you can reach" and names nothing,
+    // keeps it.
+    const readyNames = ((source && source.reach) || []).filter((i) => i.status === "ready");
+    const namesItsSource = !!(source && source.scoped) && readyNames.length === 1;
+    updateDashboardSuggestions(null, starters, {
+      named: !!agent,
+      state,
+      provenance: !namesItsSource,
+    });
   };
 
   // Paint FIRST and always, synchronously. An earlier version deferred the
@@ -7523,7 +7577,18 @@ async function submitUserMessage(text) {
     // mid-send. The session is new; the conversation is not.
     _markConversationStarted();
   } catch (err) {
-    setStatus(`Could not start chat: ${err.message}`, "error");
+    // NO status pill on this path. It is the thread's error surface — a pill
+    // at the top-right of the chat area — and this catch always hands the
+    // reader back to the EMPTY STATE (both calls below), where that corner is
+    // ~700px from the composer they just used. So the pill and the inline
+    // failure fired together for one failure, in two different wordings, both
+    // quoting a raw HTTP status at a business reader. The inline one is the
+    // one that gets read, and it is the one that carries the retry.
+    //
+    // The detail is not lost: `err` is still logged, and a reader who needs it
+    // has the console. What the screen owes them is what happened and how to
+    // try again.
+    console.warn("chat: could not start a conversation", err);
     showCapabilities();
     // Step 1 cleared the composer optimistically, but no turn ever started:
     // give the text back rather than destroying what they typed. A chat
@@ -7551,7 +7616,7 @@ async function submitUserMessage(text) {
     // which repaints the suggestion row, which clears any failure showing
     // under it — so a failure raised before that line is wiped by it.
     showSuggestionFailure(
-      `Couldn't start the conversation — ${err.message}`,
+      "Agnes couldn't be reached just now. Your question is back in the box.",
       () => submitUserMessage(text),
     );
     return;

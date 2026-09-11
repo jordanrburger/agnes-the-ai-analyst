@@ -12954,13 +12954,39 @@ async def chat_page(
             # done nor a safe thing to assert about — staying silent is the
             # honest reading of "we could not check", not "there is no data".
             _nothing_registered = bool(_tables) and not _tables.get("done") and not _tables.get("failed")
+            # …and the journey's own definition of "registered" is not this
+            # page's. Its `tables` step counts EVERY row in the registry, and a
+            # brand-new instance registers three of its own at first boot —
+            # `agnes_audit`, `agnes_sessions`, `agnes_telemetry`
+            # (`source_type='internal'`). So the step reports done on an
+            # instance with no company data at all, and this state — the whole
+            # admin empty-instance treatment — was unreachable in production:
+            # it only ever rendered through `?preview=empty`. Verified on a
+            # fresh DATA_DIR: `tables done=True` with exactly those three rows.
+            #
+            # Agnes's own telemetry cannot answer a question about the company,
+            # so it does not count as "connected". The journey keeps supplying
+            # the CTA and the progress below — it is the right owner of "what
+            # is the next step" — and this owns the one claim the page makes.
+            # Best-effort, in the same direction as the step above: a count
+            # that cannot be read asserts nothing.
+            try:
+                if table_registry_repo().count_non_internal() == 0:
+                    _nothing_registered = True
+            except Exception:
+                logger.exception("chat empty state: company-table count failed")
             if _nothing_registered or "empty" in _forced:
                 _next = next((s for s in _steps if not s.get("done") and not s.get("failed")), None)
                 if _next:
                     admin_notice = {"cta": _next["cta"], "href": _next["href"]}
-                elif "empty" in _forced:
-                    # Forced preview on an instance that is fully set up: there
-                    # is no real "next step" to borrow, so name the first one.
+                else:
+                    # No unfinished step to borrow a label from — either the
+                    # forced preview on a fully set-up instance, or an instance
+                    # whose journey reports complete while the registry holds
+                    # no company table (which is exactly what the internal
+                    # `agnes_*` rows do to the `tables` step). "Nothing is
+                    # registered" always has a first move, so the state must
+                    # not depend on the journey having one left: name it.
                     admin_notice = {"cta": "Connect a source", "href": "/admin/data-sources?add=1"}
             # Progress, for EVERY admin rather than only an empty instance: the
             # "Set up {brand}" card is on the page whether or not there is data,
@@ -13851,9 +13877,7 @@ def _chat_agent_skills(row: dict, scope_rows: list[dict]) -> list[str]:
     if declared:
         return declared[:12]
     return [
-        str(r["item_id"]).rsplit("/", 1)[-1]
-        for r in scope_rows
-        if r.get("item_type") == "plugin" and r.get("item_id")
+        str(r["item_id"]).rsplit("/", 1)[-1] for r in scope_rows if r.get("item_type") == "plugin" and r.get("item_id")
     ][:12]
 
 
@@ -13991,6 +14015,23 @@ def _chat_capability_snapshot(conn: duckdb.DuckDBPyConnection, user: dict) -> di
             if allowed is not None and t["id"] not in allowed:
                 continue
             src = t.get("source_type") or "unknown"
+            # AGNES'S OWN tables are not data about the company.
+            #
+            # A fresh instance registers three at first boot — `agnes_audit`,
+            # `agnes_sessions`, `agnes_telemetry` — and seeds a data package
+            # over them with four authored questions. They are readable, so the
+            # whole offer chain passed: an admin on an instance with nothing
+            # connected got the heading "Set up Agnes for your team", the line
+            # "Nothing is connected yet", the reach line "Everything you can
+            # reach", and four questions about their own token spend. Every one
+            # of those three claims was decided by this count.
+            #
+            # Counted for every other purpose (they are packageable, grantable
+            # and genuinely queryable — /catalog gives them their own card);
+            # this is the ONE number that answers "can this reader ask about
+            # the company", which is what the landing spends its copy on.
+            if src == "internal":
+                continue
             by_source[src] = by_source.get(src, 0) + 1
         tables_total = sum(by_source.values())
     except Exception:

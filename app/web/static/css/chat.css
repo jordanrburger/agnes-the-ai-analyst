@@ -5440,6 +5440,25 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   font-weight: 400;
   line-height: 1.35;
 }
+/* "cannot answer from data right now", before the click rather than after it.
+   A small caps-tracked mark rather than a colour alone: the row is still
+   selectable — a blocked agent can answer from general knowledge, and its own
+   page is where its reason and its fix live — so this has to read as a
+   qualifier on the name, not as a disabled control. Warn ink from the shared
+   accent set, so it follows every theme. */
+.cloud-chat-agent-select-item-flag {
+  margin-top: 1px;
+  color: var(--ds-accent-warn-ink);
+  font-family: var(--ds-font);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.cloud-chat-agent-select-item.is-blocked .cloud-chat-agent-select-item-name {
+  color: var(--ds-text-secondary);
+}
+
 .cloud-chat-agent-select-empty {
   padding: 8px;
   color: var(--ds-text-secondary);

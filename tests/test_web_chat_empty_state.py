@@ -105,7 +105,22 @@ def _enable_rail_chat(seeded_app, monkeypatch) -> None:
     seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
 
     import app.services.admin_dashboard as admin_dashboard
+    import app.web.router as web_router
 
+    # TWO signals, because the page reads two: the journey's `tables` step and
+    # the count of NON-INTERNAL registry rows. The second exists because the
+    # first counts Agnes's own `agnes_*` telemetry, which a fresh instance
+    # registers at boot — so the journey reports "tables done" on an instance
+    # with no company data and the admin's empty-instance state was unreachable
+    # in production (see TestWhatCountsAsAnEmptyInstance below).
+    class _HasCompanyTables:
+        def count_non_internal(self):
+            return 3
+
+        def list_all(self):
+            return [{"id": "orders", "source_type": "keboola", "query_mode": "local"}]
+
+    monkeypatch.setattr(web_router, "table_registry_repo", lambda: _HasCompanyTables())
     monkeypatch.setattr(
         admin_dashboard,
         "resolve_journey",
@@ -119,6 +134,78 @@ def _enable_rail_chat(seeded_app, monkeypatch) -> None:
             }
         },
     )
+
+
+class TestWhatCountsAsAnEmptyInstance:
+    """The admin's empty-instance treatment, and the reason it never rendered.
+
+    `_nothing_registered` read the setup journey's `tables` step, and that step
+    counts EVERY row in the registry. A brand-new instance registers three of
+    its own at first boot — `agnes_audit`, `agnes_sessions`, `agnes_telemetry`,
+    all `source_type='internal'` — so the step reports done before anybody has
+    connected anything, and the whole state was unreachable outside the
+    local-dev preview switch. Verified on a fresh DATA_DIR before the fix:
+    `tables done=True` with exactly those three rows.
+
+    Agnes's own telemetry cannot answer a question about the company.
+    """
+
+    def test_an_instance_holding_only_agnes_own_tables_is_empty(self, seeded_app, monkeypatch):
+        _enable_rail_chat(seeded_app, monkeypatch)
+        import app.web.router as web_router
+
+        class _OnlyInternal:
+            def count_non_internal(self):
+                return 0
+
+            def list_all(self):
+                return [
+                    {"id": "agnes_audit", "source_type": "internal", "query_mode": "internal"},
+                    {"id": "agnes_sessions", "source_type": "internal", "query_mode": "internal"},
+                ]
+
+        monkeypatch.setattr(web_router, "table_registry_repo", lambda: _OnlyInternal())
+        body = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        assert 'data-landing-state="setup"' in body, (
+            "the journey says its tables step is done, and the only tables are "
+            "Agnes's own — this is the state the page exists to show"
+        )
+        assert "for your team" in body, "the setup heading did not render"
+
+    def test_one_company_table_is_not_an_empty_instance(self, seeded_app, monkeypatch):
+        """The gate is "no company data", not "no data" — one registered table
+        ends the state even while the journey has five steps left."""
+        _enable_rail_chat(seeded_app, monkeypatch)
+        import app.web.router as web_router
+
+        class _HasOne:
+            def count_non_internal(self):
+                return 1
+
+            def list_all(self):
+                return [{"id": "orders", "source_type": "keboola", "query_mode": "local"}]
+
+        monkeypatch.setattr(web_router, "table_registry_repo", lambda: _HasOne())
+        body = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"])).text
+        assert 'data-landing-state="setup"' not in body
+
+    def test_a_count_that_cannot_be_read_asserts_nothing(self, seeded_app, monkeypatch):
+        """Same direction as every other failed read on this page: a registry
+        that cannot answer must not turn a working instance into an empty one."""
+        _enable_rail_chat(seeded_app, monkeypatch)
+        import app.web.router as web_router
+
+        class _Broken:
+            def count_non_internal(self):
+                raise RuntimeError("registry down")
+
+            def list_all(self):
+                raise RuntimeError("registry down")
+
+        monkeypatch.setattr(web_router, "table_registry_repo", lambda: _Broken())
+        resp = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200
+        assert 'data-landing-state="setup"' not in resp.text
 
 
 class TestChatEmptyStatePill:

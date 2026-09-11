@@ -331,19 +331,20 @@
              three sessions, and the concurrency cap refuses the third. One line
              before the list is the cheapest place to be honest about that. #}
           <div id="chat-agent-select-menu" class="cloud-chat-agent-select-menu" hidden>
-            {# The consequence, stated before the list, because the trigger
-               cannot state it: picking a row calls `newChat(slug)` — it POSTs a
-               new session immediately, abandons the one on screen, and the
-               binding is permanent (scope, memory notebook, pinned model and
-               token budget are all fixed at session creation). Everything about
-               this control's form says "this sets a value" — a caret, a tick on
-               the current row, a persistent label — so a reader will reasonably
-               browse it to see what fits, and browsing costs a session each
-               time. One line before the rows is the cheapest place to be
-               honest about that.
-               `.cloud-chat-agent-select-note` has been in the stylesheet since
-               the panel was built (chat.css) with nothing rendering it. #}
-            <p class="cloud-chat-agent-select-note">Picking an agent starts a new conversation.</p>
+            {# No caveat before the list, and there used to be one twice over:
+               the stylesheet has carried `.cloud-chat-agent-select-note` since
+               the panel was built, and I rendered it saying "picking an agent
+               starts a new conversation".
+
+               That was true of the control this replaced and is not true of
+               this one. `choose()` in chat.js HOLDS the slug
+               (`_pendingAgentSlug`) and spends nothing; the session is created
+               lazily by `ensureWsReady` on the first send, which is the whole
+               point of the change that made browsing agents free
+               (`tests/test_chat_session_as_agent.py::
+               test_picking_an_agent_spends_no_session`). A warning in front of
+               a free action makes a reader hesitate over the one thing this
+               panel exists for. #}
             <input type="text" id="chat-agent-select-filter"
                    class="cloud-chat-agent-select-filter"
                    placeholder="Filter agents" aria-label="Filter agents" hidden>
@@ -598,7 +599,18 @@
          thing on the page that can answer anything and the question worth
          suggesting is the setup one — without promising the composer can
          perform the setup itself. #}
+      {# `data-placeholder-blocked` is the third wording, and it is per AGENT
+         rather than per instance, so chat.js swaps it in (`_renderAgentHero`)
+         when the selected agent can reach no data right now.
+         Without it the page's largest, brightest element invited a data
+         question in exactly the four states whose own reach line had just said
+         the data is unavailable — the suggestions were withheld and the
+         composer was not. It still ASKS, because a blocked agent answers
+         general questions perfectly well; it just stops promising the company's
+         numbers. #}
       <textarea id="chat-input" class="cloud-chat-input" rows="1"
+        data-placeholder-blocked="Ask a general question…"
+        data-placeholder-default="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"
         placeholder="{% if admin_notice %}Ask how to get {{ instance_brand_short or 'Agnes' }} set up…{% else %}Ask a question…{% endif %}"></textarea>
       {# No agent picker in the composer.
 
