@@ -273,15 +273,61 @@ class TestOperatorWidgetHandOff:
         `load` event, bounded, and the native dialog opens past the deadline."""
         src = self._source()
         body = src[src.index("function openWidget(m) {") : src.index("function open() {")]
-        assert 'var result = m.capture("fullscreen");' in body
-        # A live widget returns a promise — that is the "taken" signal.
-        assert 'typeof result.then === "function"' in body
-        # A queued call waits for `load`, bounded by the timeout, and cancels
-        # the queued capture before handing the click to the dialog.
+        # Queue vs loaded SDK is decided by the loader's `__cs` queue BEFORE
+        # the call — `capture`'s return value is void in both states, so it
+        # can never be the signal (second Devin round).
+        assert "var queued = widgetIsQueue(m);" in body
+        assert body.index("var queued = widgetIsQueue(m);") < body.index('m.capture("fullscreen")')
+        assert "if (!queued) return;" in body
+        assert "result.then" not in body
+        # A queued call waits for `load`, bounded by the timeout; at the
+        # deadline a widget that went live is left alone, only a still-absent
+        # one has its queued capture cancelled before the dialog opens.
         assert "WIDGET_LOAD_TIMEOUT_MS" in body
         assert 'm.on("load"' in body
-        assert "cancelCapture" in body
+        assert "if (widgetWentLive(m))" in body
+        assert body.index("widgetWentLive(m)") < body.index("cancelCapture")
         assert 'reject(new Error("widget did not load"))' in body
+
+    def test_queue_detection_under_node(self):
+        """Run the two detectors against a loader-shaped stub and an SDK-shaped
+        object: the stub is a queue, the SDK is not, and a stub that was
+        swapped for the SDK, lost its queue, or reports a visible UI counts as
+        live at the deadline — never to be cancelled."""
+        import json
+        import shutil
+        import subprocess
+
+        import pytest
+
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        src = self._source()
+        snippet = src[src.index("  function widgetIsQueue(m) {") : src.index("  var WIDGET_ERRORS_MAX")]
+        harness = (
+            "var window = {};" + snippet + "var noop = function () {};"
+            "var stub = {__cs: [], capture: noop, isVisible: noop};"
+            "var sdk = {capture: noop, isVisible: function () { return true; }};"
+            "window.Marker = stub;"
+            "var r = {q_stub: widgetIsQueue(stub), q_sdk: widgetIsQueue(sdk), still_queue: widgetWentLive(stub)};"
+            "window.Marker = sdk; r.swapped = widgetWentLive(stub);"
+            "var same = {__cs: [], capture: noop, isVisible: function () { return true; }};"
+            "window.Marker = same; r.visible = widgetWentLive(same);"
+            "delete same.__cs; same.isVisible = noop; r.lost_queue = widgetWentLive(same);"
+            "window.Marker = undefined; r.gone = widgetWentLive(stub);"
+            "console.log(JSON.stringify(r));"
+        )
+        r = json.loads(subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True).stdout)
+        assert r == {
+            "q_stub": True,
+            "q_sdk": False,
+            "still_queue": False,
+            "swapped": True,
+            "visible": True,
+            "lost_queue": True,
+            "gone": False,
+        }
 
     def test_dialog_root_stamps_the_reporter(self, seeded_app, monkeypatch):
         """The widget path needs the reporter client-side; the dialog root

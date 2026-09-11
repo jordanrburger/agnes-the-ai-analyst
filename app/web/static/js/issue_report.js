@@ -120,6 +120,31 @@
     return m;
   }
 
+  // Whether `m` is still the loader's command queue rather than the loaded
+  // SDK. The loader (see the snippet in instance.yaml.example) keeps the
+  // pending calls on `__cs`; the loaded SDK replaces the object and carries
+  // no such queue. The return value of `capture` is NOT a usable signal —
+  // the loaded SDK's returns nothing, exactly like the queue's.
+  function widgetIsQueue(m) {
+    return !!(m && m.__cs);
+  }
+
+  // At the deadline: did a widget that was a queue at click time go live?
+  // The loader swapped window.Marker for the SDK, or the same object lost
+  // its queue, or the SDK reports its UI as visible. Any of those means the
+  // queued capture replayed and the click has its UI — it must NOT be
+  // cancelled and covered by the native dialog.
+  function widgetWentLive(m) {
+    var cur = window.Marker;
+    if (!cur) return false;
+    if (cur !== m || !cur.__cs) return true;
+    try {
+      return typeof cur.isVisible === "function" && cur.isVisible() === true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   var WIDGET_ERRORS_MAX = 5;
   var WIDGET_ERRORS_CHARS = 2000;
   // How long a click waits for a queued-but-not-yet-loaded widget before the
@@ -162,34 +187,39 @@
     };
   }
 
-  // Resolves once the widget has actually taken the report; rejects when it
-  // never will, so `open()` can fall back to the native dialog.
+  // Resolves once the widget has taken the report; rejects when it never
+  // will, so `open()` can fall back to the native dialog.
   //
   // Before the real widget script has loaded, window.Marker is the loader's
-  // command queue: every method appends to a list and returns undefined. A
+  // command queue: every method appends to `__cs` and returns undefined. A
   // queued `capture` replays when the script arrives — but if the script is
-  // blocked (an ad blocker, an offline CDN) it never arrives, and a promise
-  // that resolved on the queued call would leave the click with no UI at all.
-  // The loaded widget's `capture` returns a promise that settles when the
-  // capture UI is up; the queue's returns nothing. That difference is the
-  // signal: a promise means the widget is live, undefined means "queued",
-  // and a queued call waits for Marker's own `load` event, bounded by
-  // WIDGET_LOAD_TIMEOUT_MS. Past that the native dialog opens; the queued
-  // capture is cancelled so it cannot pop up later, over the dialog, if the
-  // script finally arrives.
+  // blocked (an ad blocker, an offline CDN) it never arrives, and treating
+  // the queued call as done would leave the click with no UI at all. So a
+  // call made against the queue waits for Marker's own `load` event, bounded
+  // by WIDGET_LOAD_TIMEOUT_MS. At the deadline the widget is checked once
+  // more (widgetWentLive): if it did load meanwhile, its editor is open and
+  // is left alone; only a still-absent widget has its queued capture
+  // cancelled — so it cannot pop up later, over the dialog, if the script
+  // finally arrives — before the native dialog opens. A call made against
+  // the loaded SDK needs no wait: the editor is already opening.
   function openWidget(m) {
     return version().then(function (v) {
       var email = dlg.getAttribute("data-reporter-email") || "";
       var name = dlg.getAttribute("data-reporter-name") || email;
       if (email && typeof m.setReporter === "function") m.setReporter({ email: email, fullName: name });
       if (typeof m.setCustomData === "function") m.setCustomData(widgetCustomData(envelope(v)));
-      var result = m.capture("fullscreen");
-      if (result && typeof result.then === "function") return result;
+      var queued = widgetIsQueue(m);
+      m.capture("fullscreen");
+      if (!queued) return;
       return new Promise(function (resolve, reject) {
         var settled = false;
         var timer = setTimeout(function () {
           if (settled) return;
           settled = true;
+          if (widgetWentLive(m)) {
+            resolve();
+            return;
+          }
           if (typeof m.cancelCapture === "function") m.cancelCapture();
           reject(new Error("widget did not load"));
         }, WIDGET_LOAD_TIMEOUT_MS);
