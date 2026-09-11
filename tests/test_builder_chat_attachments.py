@@ -277,6 +277,24 @@ class TestThePageOffersRatherThanOverwrites:
         again' means finding it on disk again."""
         assert "if (sentFile) convFiles[type] = sentFile;" in page
 
+    def test_a_drop_is_refused_while_a_turn_is_in_flight(self, page):
+        """The paperclip and the textarea are both disabled mid-turn. A drop
+        that still attached put a card over a composer nobody can type in,
+        reading as though it were going out with the turn already running."""
+        assert "if (convBusy) {" in page.split("function takeChatFile")[1].split("function attachMeta")[0]
+
+    def test_a_drop_is_refused_when_no_model_is_configured(self, page):
+        """Never offer what cannot succeed. The composer cannot send without
+        a model, so a card parked above it is a file that sits there forever.
+        The refusal names the door that does work — for the markdown types
+        the panel's own upload takes the same file and needs no model."""
+        body = page.split("function takeChatFile")[1].split("function attachMeta")[0]
+        assert "if (llmUnavailable) {" in body
+        assert "panel on the right" in body
+
+    def test_one_word_is_not_one_words(self, page):
+        assert "(words === 1 ? ' word' : ' words')" in page
+
     def test_a_zip_is_routed_to_the_panel_not_read(self, page):
         """No conversation can produce a bundle (see PATCHABLE), so offering
         to read one here would be offering something that can only fail."""

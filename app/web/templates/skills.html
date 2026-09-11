@@ -3439,6 +3439,26 @@
      the conversation says so. */
   function takeChatFile(file) {
     if (!file || !draft || !type) return;
+    /* Refused while a turn is in the air, the same as the paperclip and the
+       textarea beside it. A card that appeared over a composer nobody can
+       type in reads as though it were going out with the turn already
+       running — and it is not; it would ride the next one. */
+    if (convBusy) {
+      toast('One moment — the assistant is still answering.', 'info', 4000);
+      return;
+    }
+    /* Never offer what cannot succeed. With no model configured the composer
+       cannot send, so a card parked above it is a file that will sit there
+       forever. Point at the door that does work: for the markdown types the
+       panel's own upload takes the same file and needs no model at all. */
+    if (llmUnavailable) {
+      var panelTakesIt = cfg().source !== 'bundle' && MD_EXT_RE.test(file.name);
+      toast(panelTakesIt
+        ? 'No AI is configured here, so I cannot read it — but "Upload a .md file" in the panel on the right takes it.'
+        : 'No AI is configured here, so I cannot read a file. Fill the panel on the right by hand.',
+        'error', 8000);
+      return;
+    }
 
     if (/\.zip$/i.test(file.name)) {
       if (cfg().source !== 'bundle') {
@@ -3494,7 +3514,7 @@
      covers the first third of their runbook. */
   function attachMeta(f) {
     var words = f.text.split(/\s+/).filter(Boolean).length;
-    if (!f.truncated) return words.toLocaleString() + ' words';
+    if (!f.truncated) return words.toLocaleString() + (words === 1 ? ' word' : ' words');
     return 'first ' + MAX_ATTACH_CHARS.toLocaleString() + ' of ' +
            f.totalChars.toLocaleString() + ' characters';
   }
