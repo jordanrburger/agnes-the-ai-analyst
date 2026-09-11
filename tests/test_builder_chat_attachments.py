@@ -1024,3 +1024,35 @@ class TestTheOfferCardReadsAsACard:
     def test_the_footnote_is_set_off_from_the_buttons(self, css):
         start = css.index(".ag-offer-stakes {")
         assert "border-top" in css[start : css.index("}", start)]
+
+
+class TestTheWriteUploadSwitchActuallySwitches:
+    """Reported from the preview: clicking "Upload a .md file" did nothing.
+
+    `bodyMode()` fell back to 'write' whenever there was a body and no
+    attached file — which is the state you are in every time you type
+    something and then reach for Upload. The click set `source_mode`, the
+    re-render threw it away, `aria-pressed` never moved and no dropzone
+    appeared. Pre-existing; identical on origin/main.
+    """
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    def test_the_mode_is_the_authors_choice(self, page):
+        block = page.split("function bodyMode()")[1].split("/* How a plugin")[0]
+        assert "return draft.source_mode === 'upload' ? 'upload' : 'write';" in block
+        # The clause that overrode the click is gone.
+        assert "draft.source_file || !(draft.body || '').trim()" not in block
+
+    def test_the_dropzone_says_the_written_text_is_safe(self, page):
+        """An empty dropzone over hidden text reads as if the text is gone.
+        It is not: the body is untouched and "Write it here" brings it back —
+        which is what the old fallback was trying to protect, done in a way
+        that leaves the control working."""
+        assert "is still here \u2014 ' +" in page or "is still here — ' +" in page
+        assert "Choosing a file replaces it (you will be asked first)" in page
+        assert 'data-sk-mode="write">go back to writing<' in page

@@ -7,6 +7,11 @@
   change something. The turn no longer asks the model for suggestions either.
 
 ### Fixed
+- **"Upload a .md file" in the Configuration panel now switches.** With any
+  text already written the button did nothing at all — the mode fell back to
+  the editor on re-render, so the toggle never moved and no dropzone
+  appeared. The dropzone also says the written text is still there, untouched,
+  and how to get back to it.
 - **A long proposal no longer fills the conversation pane.** A 405-line
   document rendered inline pushed the chat off the screen. The card states
   the size and offers *Read it first*; short proposals are still shown

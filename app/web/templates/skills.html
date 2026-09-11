@@ -1004,8 +1004,16 @@
      (only reachable from a hand-edited draft) falls back to the editor. */
   function bodyMode() {
     if (!draft) return 'write';
-    if (draft.source_mode !== 'upload') return 'write';
-    return (draft.source_file || !(draft.body || '').trim()) ? 'upload' : 'write';
+    /* The author's choice, honoured. This used to fall back to 'write'
+       whenever there was a body and no attached file — which is the state you
+       are in every time you type something and then reach for Upload. So the
+       click set the flag, the re-render threw it away, and the button did
+       nothing at all: `aria-pressed` never moved and no dropzone appeared.
+       The intent behind the fallback was real — do not hide text the author
+       can still edit behind an empty dropzone — and the upload panel answers
+       it properly now, by saying the text is still there and how to get back
+       to it. */
+    return draft.source_mode === 'upload' ? 'upload' : 'write';
   }
 
   /* How a plugin's contents are being given: 'library' folds items already in
@@ -1348,6 +1356,16 @@
         panel = dropZoneHtml('Drop your <strong>.md</strong> file here',
                              'A <code>name</code> / <code>description</code> frontmatter block fills in step 2 for you.',
                              '.md, .markdown or .txt · up to ' + fmtSize(MAX_MD_BYTES));
+        /* Switching to Upload with work already written is the common way
+           into this panel, and an empty dropzone over hidden text reads as if
+           the text is gone. It is not: the body is untouched, the file only
+           replaces it once one is chosen, and "Write it here" brings it
+           straight back. */
+        if ((draft.body || '').trim()) {
+          panel += '<div class="sk-note">Your ' + esc(c.bodyLabel.toLowerCase()) + ' is still here — ' +
+            (draft.body || '').trim().length + ' characters, untouched. Choosing a file replaces it (you will be asked first), or ' +
+            '<button type="button" class="sk-browse sk-browse--link" data-sk-mode="write">go back to writing</button>.</div>';
+        }
       }
       panel += fileInputHtml(MD_ACCEPT);
     } else {
