@@ -522,7 +522,7 @@ class TestWhatAnAgentMayOffer:
             status={"p1": "ready"},
         )
         for block in out.values():
-            assert set(block) == {"reach", "skills", "starters", "scoped", "state", "blocked"}
+            assert set(block) == {"reach", "skills", "starters", "scoped", "state", "blocked", "reach_more", "skills_more"}
 
     def test_a_registry_that_cannot_be_read_leaves_the_landing_standing(self, reach, monkeypatch):
         import src.repositories as repos
@@ -532,6 +532,63 @@ class TestWhatAnAgentMayOffer:
 
         monkeypatch.setattr(repos, "agents_repo", _boom)
         assert web_router._chat_agent_reach({"id": "u1"}, None) == {}
+
+
+class TestTensOfBuckets:
+    """The cap, and the fact that a capped answer must say so.
+
+    An agent pointed at tens of buckets resolved twelve of them and reported
+    twelve: the page named twelve, never mentioned the rest, and the skills
+    row's own "+N" was computed from the truncated list. A landing render must
+    not cost one registry read per bucket an admin ever attached — but a cap
+    nobody is told about is a different thing from a cap.
+    """
+
+    def _many(self, n: int) -> tuple:
+        pkgs = [
+            {"id": f"p{i}", "name": f"Bucket {i:02d}", "example_questions": [f"q{i}?"]}
+            for i in range(n)
+        ]
+        return [_agent(knowledge=json.dumps([p["id"] for p in pkgs]))], pkgs
+
+    def test_the_line_names_a_few_and_counts_the_rest(self, reach):
+        rows, pkgs = self._many(25)
+        block = reach(rows, pkgs, status={p["id"]: "ready" for p in pkgs})["revenue"]
+        assert len(block["reach"]) == web_router.CHAT_REACH_NAME_CAP
+        assert block["reach_more"] == 25 - web_router.CHAT_REACH_NAME_CAP, (
+            "the remainder is counted off the DECLARED total, so the ids past "
+            "the resolution cap are included"
+        )
+        assert block["state"] == "ready"
+
+    def test_the_skills_remainder_is_counted_off_the_declaration(self, reach):
+        rows, pkgs = self._many(1)
+        rows[0]["plugins"] = json.dumps([f"m/skill-{i:02d}" for i in range(15)])
+        block = reach(rows, pkgs, status={"p0": "ready"})["revenue"]
+        assert len(block["skills"]) == web_router.CHAT_SKILL_NAME_CAP
+        assert block["skills_more"] == 15 - web_router.CHAT_SKILL_NAME_CAP
+
+    def test_starters_stay_capped_at_four_across_any_number_of_buckets(self, reach):
+        rows, pkgs = self._many(25)
+        block = reach(rows, pkgs, status={p["id"]: "ready" for p in pkgs})["revenue"]
+        assert len(block["starters"]) == 4
+
+    def test_a_partial_look_never_claims_everything_is_broken(self, reach):
+        """`scope_gone` and the all-blocked states each say "everything this
+        agent has is unusable". Past the resolution cap we stopped looking, so
+        an agent whose resolved prefix happens to be blocked must not report
+        that the rest is too."""
+        n = web_router.CHAT_AGENT_RESOLVE_CAP + 6
+        rows, pkgs = self._many(n)
+        block = reach(rows, pkgs, status={p["id"]: "source_unreadable" for p in pkgs})["revenue"]
+        assert block["state"] in {"ready", "unauthored"}, block["state"]
+        assert block["state"] != "all_blocked"
+
+    def test_an_uncapped_agent_still_reports_the_total_it_can_see(self, reach):
+        rows, pkgs = self._many(3)
+        block = reach(rows, pkgs, status={p["id"]: "ready" for p in pkgs})["revenue"]
+        assert len(block["reach"]) == 3
+        assert block["reach_more"] == 0
 
 
 def test_an_agents_scope_is_read_at_most_once_per_render(reach):

@@ -3010,8 +3010,28 @@ function _paintReach(reach, block) {
     } else if (kind === "empty") {
       s.textContent = many ? `${total} still empty` : `${_listNames(list)} still empty`;
     } else {
-      s.textContent = many ? `${total} unavailable` : `${_listNames(list)} unavailable`;
+      // "can't be read", not "unavailable". The chip sits in a row of things
+      // the agent CAN reach, so a one-word adjective left the reader guessing
+      // which of three unrelated things had happened — the package is gone,
+      // their access is gone, or the source is down — and it is the third.
+      // Same words as the sentence the all-blocked state shows, so the two
+      // readings of one fact match.
+      s.textContent = many
+        ? `${total} sources can't be read right now`
+        : `${_listNames(list)} can't be read right now`;
     }
+    reach.appendChild(s);
+  };
+  /** "and N more" — the reachable things the line does not name. One chip,
+   *  because twelve near-identical names is a wall rather than an answer:
+   *  the line exists so a reader can check whether the dataset they have in
+   *  mind is in there, and past a handful the count plus the agent's own page
+   *  serves that better than the whole list. */
+  const more = (n) => {
+    if (!n) return;
+    const s = document.createElement("span");
+    s.className = "cld-reach-item is-more";
+    s.textContent = `and ${n} more`;
     reach.appendChild(s);
   };
 
@@ -3120,6 +3140,7 @@ function _paintReach(reach, block) {
     s.textContent = it.name;
     reach.appendChild(s);
   }
+  more((block && block.reach_more) || 0);
   // Their own grant, so it is not admin-gated — an admin cannot be in this
   // branch anyway, since god mode never loses a grant.
   mark(revoked, revoked.length, "revoked");
@@ -3151,16 +3172,21 @@ function _paintSkills(el, reachData) {
   label.className = "cld-skills-label";
   label.textContent = "Skills";
   el.appendChild(label);
-  for (const name of skills.slice(0, 4)) {
+  for (const name of skills) {
     const s = document.createElement("span");
     s.className = "cld-skills-item";
     s.textContent = name;
     el.appendChild(s);
   }
-  if (skills.length > 4) {
+  // The remainder comes from the SERVER's count of what the agent declares,
+  // not from this already-capped list — an agent with fifteen skills showed
+  // four and "+8", because the list it counted had been truncated to twelve
+  // two layers up.
+  const rest = (reachData && reachData.skills_more) || 0;
+  if (rest) {
     const more = document.createElement("span");
     more.className = "cld-skills-item is-more";
-    more.textContent = `+${skills.length - 4}`;
+    more.textContent = `+${rest}`;
     el.appendChild(more);
   }
 }

@@ -694,7 +694,7 @@ class TestChatEmptyStatePill:
             # One shape per block, the reserved `__default__` key included —
             # the client reads every one the same way, and `state` is which of
             # the several empties this is when `starters` is empty.
-            assert set(entry) == {"reach", "skills", "starters", "scoped", "state", "blocked"}, entry
+            assert set(entry) == {"reach", "skills", "starters", "scoped", "state", "blocked", "reach_more", "skills_more"}, entry
             assert isinstance(entry["state"], str) and entry["state"], entry
 
     def test_a_registry_read_failure_leaves_the_landing_standing(self, seeded_app, monkeypatch):
@@ -734,7 +734,7 @@ class TestChatEmptyStatePill:
             "the plain chat has no entry, so it falls back to the generic set"
         )
         entry = payload["__default__"]
-        assert set(entry) == {"reach", "skills", "starters", "scoped", "state", "blocked"}, entry
+        assert set(entry) == {"reach", "skills", "starters", "scoped", "state", "blocked", "reach_more", "skills_more"}, entry
         # Whatever is offered, each question names the package it came from —
         # that is the reader's cue for whether to trust the answer — and
         # declares the capability its kind implies, which is what the offer

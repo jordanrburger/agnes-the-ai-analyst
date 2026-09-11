@@ -123,13 +123,15 @@ def _pkg(name: str, status: str) -> dict:
     return {"kind": "data_package", "name": name, "status": status}
 
 
-def _block(state: str, reach: list, *, scoped=True, blocked=None) -> dict:
+def _block(state: str, reach: list, *, scoped=True, blocked=None, reach_more=0) -> dict:
     return {
         "state": state,
         "reach": reach,
         "scoped": scoped,
         "blocked": blocked if blocked is not None else sum(1 for i in reach if i["status"] != "ready"),
+        "reach_more": reach_more,
         "skills": [],
+        "skills_more": 0,
         "starters": [],
     }
 
@@ -216,12 +218,15 @@ class TestTheAdminSplitOnAFailingSource:
 
 
 class TestWhenNamingThemAllWouldBeAParagraph:
-    def test_a_partly_degraded_agent_names_the_sources(self):
+    def test_a_partly_degraded_agent_names_the_source_and_the_verb(self):
+        """"Unavailable" is one word for three unrelated things — the package is
+        gone, your access is gone, or the source is down. It is the third, and
+        the chip says which, in the same words as the all-blocked sentence."""
         got = paint(
             _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]),
             is_admin=True,
         )
-        assert got["marks"] == ["Support Ops unavailable"]
+        assert got["marks"] == ["Support Ops can't be read right now"]
 
     def test_an_empty_package_keeps_its_own_wording_when_partly_ready(self):
         """The all-blocked branch got this right and the partial one collapsed
@@ -253,7 +258,7 @@ class TestWhenNamingThemAllWouldBeAParagraph:
             ),
             is_admin=True,
         )
-        assert got["marks"] == ["30 unavailable"]
+        assert got["marks"] == ["30 sources can't be read right now"]
 
     def test_a_revoked_mark_is_the_readers_own_and_not_admin_gated(self):
         got = paint(
@@ -261,6 +266,59 @@ class TestWhenNamingThemAllWouldBeAParagraph:
             is_admin=False,
         )
         assert got["marks"] == ["Marketing no longer shared with you"]
+
+
+class TestTensOfBuckets:
+    """An agent pointed at tens of things, which is the case the line has to
+    survive: twelve near-identical names over two lines is not an answer to
+    "what can this agent see", and the reader still has to be told there are
+    more."""
+
+    def test_a_few_names_then_the_count(self):
+        got = paint(
+            _block(
+                "ready",
+                [_pkg(f"Scale Bucket {n:02d}", "ready") for n in range(1, 5)],
+                blocked=0,
+                reach_more=21,
+            ),
+            is_admin=True,
+        )
+        assert got["text"].startswith("Scale Bucket 01")
+        assert "and 21 more" in got["text"]
+        assert "Scale Bucket 05" not in got["text"]
+
+    def test_no_remainder_chip_when_everything_is_named(self):
+        got = paint(
+            _block("ready", [_pkg("Revenue Core", "ready")], blocked=0, reach_more=0),
+            is_admin=True,
+        )
+        assert "more" not in got["text"]
+
+    def test_the_skills_remainder_comes_from_the_server_not_the_shown_list(self):
+        """It was computed from an already-truncated list two layers up, so an
+        agent with fifteen skills showed four and "+8"."""
+        got = skills_line(["a", "b", "c", "d"], skills_more=11)
+        assert got["text"].endswith("+11")
+
+    def test_skills_say_nothing_when_the_agent_narrows_none(self):
+        got = skills_line([], skills_more=0)
+        assert got["hidden"] is True
+
+
+def skills_line(skills, *, skills_more=0) -> dict:
+    """Run `_paintSkills` and report what a reader would see."""
+    src = CHAT.read_text(encoding="utf-8")
+    script = "\n".join(
+        [
+            _FAKE_DOM,
+            _slice(src, "function _paintSkills(el, reachData) {"),
+            "const el = mkEl('p');",
+            "_paintSkills(el, %s);" % json.dumps({"skills": skills, "skills_more": skills_more}),
+            "console.log(JSON.stringify({text: text(el), hidden: !!el.hidden}));",
+        ]
+    )
+    return _node(script)
 
 
 def _failure(*, retry: bool) -> dict:

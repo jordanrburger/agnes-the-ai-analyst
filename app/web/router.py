@@ -13403,6 +13403,26 @@ CHAT_STARTER_REQUIREMENTS: dict[str, tuple[str, ...]] = {
 }
 
 
+#: How many of an agent's knowledge ids the landing RESOLVES. Each one is up
+#: to three registry reads (the kind is re-derived by probing), so an
+#: unbounded walk would make one page render cost one read per bucket an admin
+#: ever attached. Above the display caps below on purpose: the agent's STATE
+#: (is everything it has blocked? is any of it readable?) is computed from the
+#: resolved set, so resolving fewer than we display would let a partial look
+#: claim "all of its data is unavailable".
+CHAT_AGENT_RESOLVE_CAP = 24
+
+#: How many names the reach line prints before it counts the rest. Four is
+#: one line at the page's measure; twelve was two lines of near-identical
+#: chips that a reader has to read all of to answer "is Revenue Core in
+#: there", which is the only question the line exists for.
+CHAT_REACH_NAME_CAP = 4
+
+#: Same, for the skills row — which already counted the remainder; what it
+#: could not do is count it correctly (see `_chat_agent_axes`).
+CHAT_SKILL_NAME_CAP = 4
+
+
 def _chat_tool_floor() -> frozenset[str] | None:
     """The tool names any chat on this instance can call.
 
@@ -13577,6 +13597,12 @@ def _chat_default_starters(
         # How many things in reach are NOT ready — the count the reach line
         # falls back to when naming them all would be a paragraph.
         "blocked": 0,
+        # The plain chat names no reach list at all ("everything you can
+        # reach" is one claim, not a list), so there is never a remainder to
+        # count. Present so every block has one shape and the client reads
+        # them all the same way.
+        "reach_more": 0,
+        "skills_more": 0,
         # The plain chat declares no scope: it reaches whatever the caller
         # reaches. Kept explicit so the client can read every block the same
         # way instead of special-casing the reserved key.
@@ -13824,7 +13850,7 @@ def _chat_agent_reach(
         # enforces for it — and then offered it the caller's whole default
         # set, questions it would refuse. Hydrated through the same helper the
         # agents API reads with, so the landing and the builder agree.
-        raw, skills = _chat_agent_axes(row, _scope_cache)
+        raw, skills, declared_knowledge, declared_skills = _chat_agent_axes(row, _scope_cache)
         for item_id in raw:
             hit = _resolve((item_id or "").strip())
             if not hit:
@@ -13866,18 +13892,32 @@ def _chat_agent_reach(
                 )
 
         starters = _chat_round_robin(pools, tools)
-        # `reach` is the one list both of these come from. `resolved` used to
-        # be `len(reach)` while `pools` was appended independently of whether
-        # the item had a name, so a nameless-but-resolving package contributed
+        # `reach` is the one list all of these come from. `resolved` used to
+        # be computed while `pools` was appended independently of whether the
+        # item had a name, so a nameless-but-resolving package contributed
         # starters and not to the count — and `_chat_agent_state` then reported
         # `scope_gone` for an agent that was showing four questions.
         resolved = len(reach)
         blocked = [i for i in reach if i["status"] != CHAT_PKG_READY]
+        ready_items = [i for i in reach if i["status"] == CHAT_PKG_READY]
+        # DISPLAY is a slice; the state above is not. The reader gets a few
+        # names and a count of the rest, because twelve near-identical names
+        # is not an answer to "what can this agent see".
+        shown = ready_items[:CHAT_REACH_NAME_CAP] + blocked[:CHAT_REACH_NAME_CAP]
         out[slug] = {
-            "reach": reach,
+            "reach": shown,
             "skills": skills,
             "starters": starters,
             "blocked": len(blocked),
+            # Reachable things the line does NOT name: the declared total,
+            # less the blocked ones (which `blocked` counts separately), less
+            # the ready ones it did name. Counted off the DECLARED total, so
+            # the ids beyond the resolution cap are included — the reader is
+            # told how much this agent was pointed at, not how much we looked
+            # at. An id that no longer resolves inflates it by one; naming
+            # that trade beats resolving every bucket on every render.
+            "reach_more": max(0, declared_knowledge - len(blocked) - len(ready_items[:CHAT_REACH_NAME_CAP])),
+            "skills_more": max(0, declared_skills - len(skills[:CHAT_SKILL_NAME_CAP])),
             # Declared scope, not RESOLVED scope. An empty declaration means
             # "reaches whatever its owner reaches" and a non-empty one means
             # the agent was pointed at something. Reading this off `reach`
@@ -13890,12 +13930,13 @@ def _chat_agent_reach(
                 resolved=resolved,
                 blocked=blocked,
                 starters=starters,
+                truncated=declared_knowledge > len(raw),
             ),
         }
     return out
 
 
-def _chat_agent_axes(row: dict, cache: dict) -> tuple[list[str], list[str]]:
+def _chat_agent_axes(row: dict, cache: dict) -> tuple[list[str], list[str], int, int]:
     """This agent's knowledge ids and skill names, read the way the agents API
     reads them — ONE place, because there is one contract.
 
@@ -13953,10 +13994,23 @@ def _chat_agent_axes(row: dict, cache: dict) -> tuple[list[str], list[str]]:
     # narrowed, and an empty list is how the client knows to say nothing rather
     # than "0 skills".
     skills = [str(p).rsplit("/", 1)[-1].strip() for p in plugins if str(p or "").strip()]
-    return ids[:12], skills[:12]
+    # The DECLARED totals ride back with the capped lists. Returning only the
+    # slices is what made an agent pointed at 25 buckets report 12 — the page
+    # named twelve, never mentioned thirteen, and the skills row's own "+N"
+    # was computed from the truncated twelve and so under-counted. A cap is
+    # right (a landing render must not cost one registry read per bucket an
+    # admin ever attached); a cap nobody is told about is not.
+    return ids[:CHAT_AGENT_RESOLVE_CAP], skills[:CHAT_SKILL_NAME_CAP], len(ids), len(skills)
 
 
-def _chat_agent_state(*, declared: int, resolved: int, blocked: list[dict], starters: list[dict]) -> str:
+def _chat_agent_state(
+    *,
+    declared: int,
+    resolved: int,
+    blocked: list[dict],
+    starters: list[dict],
+    truncated: bool = False,
+) -> str:
     """Which of the agent states this is. One name per reachable outcome.
 
     Every branch of the landing's agent half reads this instead of
@@ -13966,6 +14020,13 @@ def _chat_agent_state(*, declared: int, resolved: int, blocked: list[dict], star
     """
     if not declared:
         return "unscoped"
+    # A PARTIAL look may not make a total claim. `scope_gone` and the three
+    # all-blocked outcomes each say "everything this agent has is unusable",
+    # and past the resolution cap we stopped looking — so an agent pointed at
+    # forty buckets whose first twenty-four happened to be blocked must not
+    # report that the other sixteen are too.
+    if truncated:
+        return "ready" if starters else "unauthored"
     if not resolved:
         # Declared, and nothing resolves: the packages it was given are gone.
         return "scope_gone"

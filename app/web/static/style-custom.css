@@ -6595,6 +6595,13 @@ details.section-card > summary {
 }
 .cld-reach-all { color: var(--ds-text-muted); }
 
+/* "and N more" — the remainder, when an agent is pointed at more than the
+   line names. NO dot: with one it read as a fifth dataset called "and 21
+   more", which is the one thing this chip must not look like. It is the
+   sentence's tail, not another item in the list. */
+.cld-reach-item.is-more::before { display: none; }
+.cld-reach-item.is-more { color: var(--ds-text-muted); }
+
 /* A package the agent is scoped to that cannot be read right now. Admin-only
    — a member cannot act on an expired credential, so they are told the agent
    is unavailable and not which source failed. Marked by weight and a hollow
