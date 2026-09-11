@@ -803,3 +803,40 @@ class TestWhatTheFirstScreenOffersWhenNobodyAuthoredAnything:
         out = plain([{**PKG, "example_questions": []}], [])
         assert out["starters"] == []
         assert out["state"] == "unauthored"
+
+
+class TestWhichFourMetricsGetTheSlots:
+    """With eleven metrics and four slots, the ORDER is the whole decision.
+
+    Unsorted it was `metric_definitions` order — alphabetical by name — so an
+    instance whose one fully-declared metric happened to start with M showed
+    four "What is <X> right now?" questions from the As and never mentioned
+    it. Found on the seeded preview, where every metric row has a grain and
+    nothing else.
+    """
+
+    BARE = {"display_name": "Activation Rate", "name": "activation", "grain": "monthly"}
+    DIMS = {"display_name": "Gross Margin", "name": "margin", "dimensions": ["region"]}
+
+    def test_a_declaration_that_supports_a_trend_ranks_first(self):
+        assert web_router._chat_metric_rank(MRR) == 0
+        assert web_router._chat_metric_rank(self.DIMS) == 1
+        assert web_router._chat_metric_rank(self.BARE) == 2
+
+    def test_a_grain_with_no_time_column_is_not_a_trend(self):
+        """The shape the seeded instance is actually in: `grain: monthly` and
+        `time_column: NULL`. There is nothing to trend over."""
+        assert web_router._chat_metric_rank({**MRR, "time_column": None}) != 0
+
+    def test_the_richest_metric_reaches_the_row_from_behind_the_alphabet(self, plain):
+        out = plain([], [self.BARE, self.DIMS, MRR])
+        assert [s["text"] for s in out["starters"]][0] == (
+            "How has Monthly Recurring Revenue changed over the last 12 months?"
+        )
+
+    def test_ties_keep_the_order_they_arrived_in(self, plain):
+        """Stable between visits: nothing here ranks one business metric above
+        another, so a tie must not reshuffle."""
+        rows = [{**self.BARE, "display_name": n, "name": n} for n in ("A", "B", "C", "D")]
+        out = plain([], rows)
+        assert [s["source"]["name"] for s in out["starters"]] == ["A", "B", "C", "D"]

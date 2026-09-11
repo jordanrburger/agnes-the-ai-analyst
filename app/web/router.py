@@ -13892,6 +13892,27 @@ def _chat_metric_dimensions(m: dict) -> list[str]:
     return out
 
 
+def _chat_metric_rank(m: dict) -> int:
+    """How good a question this metric can produce — 0 is best.
+
+    The row holds four and the round-robin takes one per metric, so with
+    eleven metrics the ORDER decides the whole row. Unsorted it was
+    `metric_definitions` order, which is alphabetical by name — so an
+    instance whose richest definition happened to start with M showed four
+    "What is <X> right now?" questions from A, and never mentioned it.
+
+    Rank is what the declaration SUPPORTS, not which metric matters more:
+    that is a business judgement and nothing here knows it. Ties keep the
+    alphabetical order they arrived in, so the row is stable between visits.
+    """
+    grain = str(m.get("grain") or "").strip().lower()
+    if str(m.get("time_column") or "").strip() and grain in CHAT_METRIC_TREND_WINDOW:
+        return 0
+    if _chat_metric_dimensions(m):
+        return 1
+    return 2
+
+
 def _chat_metric_questions(m: dict) -> list[str]:
     """The questions one canonical metric definition can answer, best first.
 
@@ -14197,9 +14218,9 @@ def _chat_default_starters(
 
         _accessible_tables = get_accessible_tables(user, conn)
         _allowed_tables = None if _accessible_tables is None else set(_accessible_tables)
-        pools: list[tuple[str, list[str]]] = []
+        pools: list[tuple[int, int, str, list[str]]] = []
         reachable_metrics: list[str] = []
-        for m in metric_repo().list() or []:
+        for index, m in enumerate(metric_repo().list() or []):
             name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
             if not name:
                 continue
@@ -14208,11 +14229,16 @@ def _chat_default_starters(
             reachable_metrics.append(name)
             questions = _chat_metric_questions(m)
             if questions:
-                pools.append((name, questions))
-        # One question per metric per pass, like the packages above: four
-        # metrics give four different numbers rather than four angles on the
-        # first one, and a single metric still fills the row from its own list.
-        out["starters"] = _chat_round_robin(pools, tools, kind="metric_value")
+                pools.append((_chat_metric_rank(m), index, name, questions))
+        # Richest declaration first — the row is four slots and the
+        # round-robin takes one per metric, so on an instance with eleven
+        # metrics this is what decides which four a reader sees.
+        # `enumerate` keeps the repo's own alphabetical order inside a rank,
+        # so the row does not reshuffle between visits.
+        pools.sort(key=lambda item: (item[0], item[1]))
+        out["starters"] = _chat_round_robin(
+            [(name, questions) for _rank, _i, name, questions in pools], tools, kind="metric_value"
+        )
         if not out["starters"] and reachable_metrics:
             # The capability tier. Reaching here means the value questions were
             # withheld — an instance with the glossary but no query tool — and
