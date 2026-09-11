@@ -7,6 +7,13 @@
   change something. The turn no longer asks the model for suggestions either.
 
 ### Fixed
+- **A chat attachment no longer leaves the panel naming the wrong file.**
+  Upload a file in the Configuration panel, then attach a different one in
+  the chat and take its version: the panel's file card kept the first file's
+  name and byte size over the second file's text, and marked it "edited
+  here". The upload relationship ends when another file writes the body —
+  the panel shows the text itself, editable, with "Drafted from <file>"
+  naming the one that actually wrote it.
 - **Save is gated on every floor the server enforces.** The description
   minimum was checked by the store and not by the page, so the column read
   "ready to save" directly above its own warning that the description would

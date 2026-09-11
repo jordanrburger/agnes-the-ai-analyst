@@ -702,7 +702,9 @@ class TestWhatTheWalkthroughFound:
         """The conversation that said so is memory-only and gone by the next
         visit, which left an author with no way to answer "where did this
         come from" about their own draft."""
-        assert "draft.drafted_from = sentFile.name;" in page
+        # Set through `clearPanelUpload`, which also ends the panel upload's
+        # claim on the same body — see TestTwoDoorsOneBody.
+        assert "clearPanelUpload(sentFile.name);" in page
         assert "' Drafted from '" in page
 
     def test_editing_the_body_drops_the_provenance(self, page):
@@ -1203,3 +1205,40 @@ class TestTheReviewRoundsFindings:
         mid-drag, and only to someone who dragged rather than clicking."""
         assert "it will not overwrite what you have written" in page
         assert "f.note ? '<span class=\"ag-attached-note\">'" in shell
+
+
+class TestTwoDoorsOneBody:
+    """Upload a file in the panel, then attach a different one in the chat.
+
+    Reported from the preview. The panel's file card went on naming the FIRST
+    file over the second one's text: the old name, the old byte size beside
+    the new line count, and "· edited here" — which blames the author for a
+    change a different file made.
+    """
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    def test_a_chat_file_ends_the_panel_uploads_claim(self, page):
+        assert "function clearPanelUpload(fileName)" in page
+        block = page.split("function clearPanelUpload(fileName)")[1].split("\n  }")[0]
+        assert "draft.source_file = null;" in block
+        assert "draft.source_mode = 'write';" in block
+
+    def test_both_write_paths_go_through_it(self, page):
+        """The turn that applies a patch, and the offer the author accepts."""
+        assert "clearPanelUpload(sentFile.name);" in page
+        assert "clearPanelUpload(convOffer.file);" in page
+
+    def test_the_provenance_follows_the_file_that_actually_wrote_it(self, page):
+        block = page.split("function clearPanelUpload(fileName)")[1].split("\n  }")[0]
+        assert "draft.drafted_from = fileName;" in block
+
+    def test_undo_does_not_resurrect_a_card_for_the_replaced_file(self, page):
+        """Restoring the old card would be the same lie in reverse — its file
+        was replaced and the author now has the text."""
+        block = page.split("if (act === 'undo' && convUndo) {")[1].split("if (act === 'show'")[0]
+        assert "draft.source_file" not in block

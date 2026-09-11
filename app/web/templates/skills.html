@@ -1736,6 +1736,23 @@
   /* The file waiting on the next message, for the CURRENT type. */
   function pendingFile() { return (type && convFiles[type]) || null; }
 
+  /* A chat attachment has just written the body. Whatever the PANEL's upload
+     card was claiming about where this text came from is now false.
+
+     Left alone it produced a card that was wrong three ways at once: the old
+     file's NAME over the new file's content, the old file's SIZE beside the
+     new content's line count, and "· edited here" — which blames the author
+     for a change a different file made. So the upload relationship ends: the
+     panel goes back to showing the text itself, editable, with `drafted_from`
+     naming the file that actually wrote it. */
+  function clearPanelUpload(fileName) {
+    if (draft.source_file) {
+      draft.source_file = null;
+      draft.source_mode = 'write';
+    }
+    if (fileName) draft.drafted_from = fileName;
+  }
+
   /* Withdraw an open offer once the work it was proposed against has moved.
      The offer was measured against the panel as it stood when the turn
      landed; leave it up and "Replace the instructions" becomes a button that
@@ -2437,7 +2454,7 @@
       if (applied.length) {
         convUndo = { fields: appliedBefore, names: applied.slice(), file: sentFile && sentFile.name, offer: null };
         diffOpen = false;
-        if (sentFile && applied.indexOf('body') >= 0) draft.drafted_from = sentFile.name;
+        if (sentFile && applied.indexOf('body') >= 0) clearPanelUpload(sentFile.name);
       }
       if (offeredNames.length) {
         // This turn made its own proposal; it replaces any earlier one.
@@ -4413,7 +4430,10 @@
       if (act === 'undo' && convUndo) {
         var back = convUndo;
         back.names.forEach(function (k) { draft[k] = back.fields[k]; });
-        // The file no longer wrote anything here.
+        /* The file no longer wrote anything here. The panel's own upload
+           card is NOT restored: its file was replaced, the author has the
+           text, and resurrecting a card for a file this body no longer
+           matches would be the same lie in reverse. */
         if (back.names.indexOf('body') >= 0) draft.drafted_from = null;
         check = null;
         back.names.forEach(function (k) { dropProblem(k); });
@@ -4476,7 +4496,7 @@
         convOfferArrived = false;
 
         names.forEach(function (k) { draft[k] = convOffer.fields[k]; });
-        if (names.indexOf('body') >= 0 && convOffer.file) draft.drafted_from = convOffer.file;
+        if (names.indexOf('body') >= 0) clearPanelUpload(convOffer.file);
         /* The same bookkeeping a keystroke in those fields does. Replacing a
            whole body and leaving a green Check verdict on screen would keep
            Save enabled over text nothing has looked at — and this is
