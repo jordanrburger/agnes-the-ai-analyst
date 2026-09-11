@@ -56,6 +56,16 @@ new deployment, before any admin has written one.
 ### The same, at 420px
 ![The derived suggestions at 420px](admin-7b-derived-narrow-420.jpg)
 
+### The agent can't inherit what its owner holds
+An admin-built agent scoped to a package no group of theirs is granted. The
+reader can open that data in the Library; their agent cannot read it, because
+an agent's authority is its owner's group grants intersected with their stack,
+with no admin short-circuit. The questions are withheld either way — the turn
+would refuse them — and the line says it as the asymmetry rather than as a
+revocation, which is what it said until review caught it.
+
+![This agent can't reach Scale Bucket 25, though you can](admin-x10-not-inherited.jpg)
+
 ### Agent pointed at an empty package
 ![The agent's data exists but has nothing in it](admin-x1-scope-empty.jpg)
 
@@ -129,7 +139,7 @@ new deployment, before any admin has written one.
 
 ---
 
-29 captures, 1.7 MB. Every one except the two scale captures
+30 captures, 2.1 MB. Every one except the two scale captures
 (`admin-x8` / `admin-x9`, whose content this branch did not change) was re-shot
 against the current head. These are review artefacts, not documentation — delete the
 directory after the PR merges if you would rather not carry them

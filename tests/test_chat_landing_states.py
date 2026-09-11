@@ -359,10 +359,15 @@ class _Packages:
     def get(self, pkg_id):
         return self._rows.get(pkg_id)
 
-    def list(self):
+    def list(self, *, search=None, limit=200):
         """The plain chat walks every package; an agent looks its own up by
-        id. Both resolvers read the same repo, so the fake answers both."""
-        return list(self._rows.values())
+        id. Both resolvers read the same repo, so the fake answers both.
+
+        The keywords mirror the real repo's — the resolver passes `limit`
+        explicitly (the default truncates mid-alphabet on a large instance),
+        and a fake that took none turned that into a TypeError swallowed by
+        the resolver's own `except`, which reports state `unknown`."""
+        return list(self._rows.values())[:limit]
 
 
 class _Nothing:
@@ -374,7 +379,18 @@ class _Nothing:
 def reach(monkeypatch):
     """Drive `_chat_agent_reach` over fake registries."""
 
-    def run(agent_rows, packages, *, accessible=None, status=None, scope=None, tools=frozenset({"query"})):
+    def run(
+        agent_rows,
+        packages,
+        *,
+        accessible=None,
+        status=None,
+        scope=None,
+        tools=frozenset({"query"}),
+        domains=(),
+        collections=(),
+        grants=None,
+    ):
         # Import EVERY module the resolver reaches lazily before patching the
         # factory. `app/api/agents_builder_shared.py` binds `agents_repo` at
         # module level (`from src.repositories import agents_repo`), so a first
@@ -392,9 +408,34 @@ def reach(monkeypatch):
         run.agents = agents
         monkeypatch.setattr(repos, "agents_repo", lambda: agents)
         monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages(packages))
-        monkeypatch.setattr(repos, "memory_domains_repo", lambda: _Nothing())
-        monkeypatch.setattr(repos, "file_corpora_repo", lambda: _Nothing())
-        monkeypatch.setattr(rbac, "get_accessible_ids", lambda *a, **k: accessible)
+        monkeypatch.setattr(repos, "memory_domains_repo", lambda: _Packages(domains))
+        monkeypatch.setattr(repos, "file_corpora_repo", lambda: _Packages(collections))
+
+        # PER RESOURCE TYPE, not one answer for all three. The resolver gates
+        # each kind in an agent's scope against its own axis, and a fake that
+        # answers the same whatever it is handed is how an ungated kind passes
+        # for gated. Both predicates are positional
+        # `(identity, resource_type, conn)`, so this reads the second argument
+        # the way the real ones do.
+        # The READER's own reach. `get_accessible_ids` is what the plain chat
+        # gates on and what the agent path consults to tell "you lost this"
+        # from "your agent cannot inherit this".
+        def _own(user_arg, resource_type=None, conn_arg=None, *a, **k):
+            return accessible
+
+        # The AGENT's reach: narrower, per axis, and a DIFFERENT function.
+        # Patching only `get_accessible_ids` is how a gate that had silently
+        # stopped gating still went green — and answering both from one fake
+        # is how the two grant stories became indistinguishable.
+        def _agent_axis(identity, resource_type=None, conn_arg=None, *a, **k):
+            if grants is not None and resource_type in grants:
+                return grants[resource_type]
+            return accessible
+
+        import src.agent_scope_intersection as scope_intersection
+
+        monkeypatch.setattr(rbac, "get_accessible_ids", _own)
+        monkeypatch.setattr(scope_intersection, "identity_ids_for_type", _agent_axis)
         return web_router._chat_agent_reach({"id": "u1"}, None, conn=None, status=status, tools=tools)
 
     return run
@@ -700,10 +741,12 @@ class TestWhatAMetricDefinitionCanBeAskedFor:
     def test_a_nameless_metric_produces_nothing(self):
         assert web_router._chat_metric_questions({"tables": ["x"]}) == []
 
-    def test_postgres_hands_dimensions_back_as_json(self):
-        """`VARCHAR[]` on DuckDB, `JSONB` on Postgres — the read can answer
-        with a list or with a string, and a resolver that assumed one would
-        silently drop every breakdown on the other backend."""
+    def test_a_json_string_of_dimensions_is_parsed_not_dropped(self):
+        """Both backends store an array and both drivers decode it to a list
+        (checked in review — an earlier comment here claimed Postgres used
+        `JSONB`, and it does not). This pins the defensive branch anyway: a
+        writer that stores the column as JSON text must not silently lose
+        every breakdown question."""
         qs = web_router._chat_metric_questions({**MRR, "dimensions": '["plan_type"]'})
         assert "How does Monthly Recurring Revenue break down by plan type?" in qs
 
@@ -840,3 +883,246 @@ class TestWhichFourMetricsGetTheSlots:
         rows = [{**self.BARE, "display_name": n, "name": n} for n in ("A", "B", "C", "D")]
         out = plain([], rows)
         assert [s["source"]["name"] for s in out["starters"]] == ["A", "B", "C", "D"]
+
+
+class TestTheOtherTwoKindsAScopeCanName:
+    """An agent's scope can name a data package, a memory domain OR a
+    collection. All three are grant-scoped, and the runtime intersects all
+    three with the owner's own grants
+    (`src/agent_scope_intersection.py`) — so the reach line has to gate all
+    three too.
+
+    It gated the first only. A collection or memory domain the caller had
+    since lost was still named, and still marked ready, which is the one claim
+    this page exists to stop making. Found in review rather than by a test,
+    because the fixture for this resolver stubbed both registries to return
+    nothing and neither branch ever ran.
+    """
+
+    DOMAIN = {"id": "d1", "name": "Support Playbooks"}
+    CORPUS = {"id": "c1", "name": "Board Decks"}
+
+    def _agent(self, *ids):
+        return _agent(knowledge=json.dumps(list(ids)))
+
+    def test_a_collection_the_caller_can_reach_is_named_and_ready(self, reach):
+        out = reach(
+            [self._agent("c1")],
+            [],
+            collections=[self.CORPUS],
+            grants={"collection": frozenset({"c1"})},
+        )
+        assert out["revenue"]["reach"] == [
+            {"kind": "collection", "name": "Board Decks", "status": "ready"}
+        ]
+
+    def test_a_collection_the_caller_has_LOST_is_marked_revoked(self, reach):
+        out = reach(
+            [self._agent("c1")],
+            [],
+            collections=[self.CORPUS],
+            # Gone from BOTH: the reader's own reach and the agent's. (Lost
+            # from the agent's alone is the other sentence — see
+            # `TestTheAgentCannotInheritWhatTheReaderHolds`.)
+            grants={"collection": frozenset()},
+            accessible=frozenset(),
+        )
+        assert out["revenue"]["reach"] == [
+            {"kind": "collection", "name": "Board Decks", "status": "not_granted"}
+        ]
+        # …and it is the agent's whole scope, so the hero says so rather than
+        # naming a source that is fine.
+        assert out["revenue"]["state"] == "all_revoked"
+
+    def test_a_memory_domain_is_gated_the_same_way(self, reach):
+        out = reach(
+            [self._agent("d1")],
+            [],
+            domains=[self.DOMAIN],
+            grants={"memory_domain": frozenset()},
+            accessible=frozenset(),
+        )
+        assert out["revenue"]["reach"][0]["status"] == "not_granted"
+
+    def test_each_kind_is_gated_against_its_OWN_grants(self, reach):
+        """The failure this shape exists to catch: one accessible set applied
+        to every type. Here the caller keeps the collection and has lost the
+        domain, and a resolver that asked once cannot tell them apart."""
+        out = reach(
+            [self._agent("c1", "d1")],
+            [],
+            domains=[self.DOMAIN],
+            collections=[self.CORPUS],
+            grants={"collection": frozenset({"c1"}), "memory_domain": frozenset()},
+            accessible=frozenset(),
+        )
+        by_name = {i["name"]: i["status"] for i in out["revenue"]["reach"]}
+        assert by_name == {"Board Decks": "ready", "Support Playbooks": "not_granted"}
+
+    def test_god_mode_gates_nothing(self, reach):
+        """`None` is an admin (and also a read that failed). Same three-valued
+        convention as the package gate: it must not accuse a working grant."""
+        out = reach(
+            [self._agent("c1")],
+            [],
+            collections=[self.CORPUS],
+            grants={"collection": None},
+        )
+        assert out["revenue"]["reach"][0]["status"] == "ready"
+
+
+class TestGateTwoMeasuresWhatTheRuntimeWillEnforce:
+    """WHICH predicate answers "can the caller reach this" is the whole gate.
+
+    `get_accessible_ids` is not it for an agent, and the difference is not
+    academic — it is three separate ways to offer a question the session then
+    refuses (see `_chat_agent_axis_reach`). Authority for an agent is
+    `identity_ids_for_type`: god-mode-free, stack-intersected for a data
+    package, and inclusive of collections the caller created.
+
+    The sharpest case is the first. An admin builds an agent over a package
+    no group of theirs was ever granted: `get_accessible_ids` answers `None`
+    (god mode, gate off) and the page offered its questions, while
+    `resolve_agent_authority` gives that agent an empty package set and the
+    turn can read nothing.
+    """
+
+    def test_an_admin_owned_agent_is_gated_on_explicit_grants_not_god_mode(self, reach):
+        """`None` from the agent axis means the READ FAILED, and nothing else
+        — so the fixture's admin case has to arrive as an explicit set."""
+        out = reach(
+            [_agent()],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": frozenset()},
+        )
+        block = out["revenue"]
+        # The reader keeps god mode (`accessible` defaults to `None`), so this
+        # is the inheritance gap rather than a revocation — the distinction
+        # `TestTheAgentCannotInheritWhatTheReaderHolds` pins. What matters
+        # here is that the gate FIRED at all.
+        assert block["reach"][0]["status"] == "not_agent_granted"
+        assert block["starters"] == [], (
+            "an agent whose runtime authority is empty was offered its "
+            "package's questions"
+        )
+        assert block["state"] == "all_revoked"
+
+    def test_the_caller_reaching_it_still_offers_the_questions(self, reach):
+        out = reach(
+            [_agent()],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": frozenset({"p1"})},
+        )
+        assert out["revenue"]["state"] == "ready"
+        assert out["revenue"]["starters"]
+
+    def test_a_failed_read_gates_nothing(self, reach):
+        """The one three-valued convention on this page: `None` is "could not
+        tell", and it must not accuse a working grant."""
+        out = reach(
+            [_agent()],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": None},
+        )
+        assert out["revenue"]["reach"][0]["status"] == "ready"
+
+
+class TestAnAgentNarrowedToSomethingThisPageCannotName:
+    """`knowledge` is three item types; a scope is seven.
+
+    `/api/v1/agents` and `agnes agent scope set` also take `--table` and
+    `--connection` (`_ITEM_TYPES` in `app/api/agents_admin.py`), and the
+    builder's hydrator only fills the three the builder writes
+    (`_KNOWLEDGE_ITEM_TYPES`). So an agent restricted to three raw tables
+    hydrated to an empty knowledge list, which this resolver read as "declares
+    no scope" — and the page then told the reader it reached "Everything you
+    can reach" and offered it the caller's entire default starter set.
+
+    Found in review. The modes are on the agent row, so recognising it costs
+    no read; what it cannot do is name the tables.
+    """
+
+    def test_a_table_scoped_agent_does_not_claim_to_reach_everything(self, reach):
+        out = reach([_agent(knowledge="[]", tables_mode="selected")], [PKG])
+        block = out["revenue"]
+        assert block["scoped"] is True, "it would inherit the default block's reach line"
+        assert block["state"] == "scope_opaque"
+
+    def test_and_is_offered_no_questions(self, reach):
+        """The dangerous half: the questions belong to packages the agent was
+        deliberately NOT given."""
+        out = reach([_agent(knowledge="[]", tables_mode="selected")], [PKG], status={"p1": "ready"})
+        assert out["revenue"]["starters"] == []
+
+    def test_a_connection_scoped_agent_is_the_same_case(self, reach):
+        out = reach([_agent(knowledge="[]", connections_mode="selected")], [PKG])
+        assert out["revenue"]["state"] == "scope_opaque"
+
+    def test_an_agent_that_narrows_NOTHING_still_reaches_everything(self, reach):
+        """`tables_mode: all` is the passthrough agent, and "everything you
+        can reach" is true of it. This is the line the new state must not
+        cross — most agents are this one."""
+        out = reach([_agent(knowledge="[]", tables_mode="all")], [PKG])
+        assert out["revenue"]["scoped"] is False
+        assert out["revenue"]["state"] == "unscoped"
+
+    def test_a_narrowed_agent_that_DOES_name_a_package_is_unaffected(self, reach):
+        out = reach([_agent(tables_mode="selected")], [PKG], status={"p1": "ready"})
+        assert out["revenue"]["state"] == "ready"
+        assert out["revenue"]["reach"][0]["name"] == "Revenue Core"
+
+
+class TestTheAgentCannotInheritWhatTheReaderHolds:
+    """Two grant stories, and only one of them is a loss.
+
+    An agent's authority is its owner's group grants intersected with their
+    stack, with no admin short-circuit. So an admin who builds an agent over a
+    package no group of theirs holds — and a member in classic membership mode
+    who never subscribed to an available one — keep their own access while
+    their agent has none.
+
+    Withholding the questions is right either way: the turn would refuse them.
+    Calling it a revocation is not, and that is what the page did until review
+    put the stricter gate in and the seeded demo started telling its admin
+    they had lost four packages they could open in the Library.
+    """
+
+    def test_reachable_by_the_reader_and_not_by_the_agent(self, reach):
+        out = reach(
+            [_agent()],
+            [PKG],
+            status={"p1": "ready"},
+            # The agent axis says no, the reader's own axis says yes.
+            grants={"data_package": frozenset()},
+            accessible=frozenset({"p1"}),
+        )
+        block = out["revenue"]
+        assert block["reach"][0]["status"] == "not_agent_granted"
+        assert block["starters"] == [], "the turn would refuse them either way"
+        assert block["state"] == "all_revoked"
+
+    def test_a_reader_who_lost_it_too_is_still_a_revocation(self, reach):
+        out = reach(
+            [_agent()],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": frozenset()},
+            accessible=frozenset(),
+        )
+        assert out["revenue"]["reach"][0]["status"] == "not_granted"
+
+    def test_an_admin_reader_god_mode_reads_as_not_inherited(self, reach):
+        """`accessible is None` is god mode on the reader's own axis — they
+        hold everything, so anything their agent cannot reach is the
+        inheritance gap rather than a loss."""
+        out = reach(
+            [_agent()],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": frozenset()},
+            accessible=None,
+        )
+        assert out["revenue"]["reach"][0]["status"] == "not_agent_granted"

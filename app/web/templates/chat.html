@@ -351,10 +351,12 @@
              three sessions, and the concurrency cap refuses the third. One line
              before the list is the cheapest place to be honest about that. #}
           <div id="chat-agent-select-menu" class="cloud-chat-agent-select-menu" hidden>
-            {# No caveat before the list, and there used to be one twice over:
-               the stylesheet has carried `.cloud-chat-agent-select-note` since
-               the panel was built, and I rendered it saying "picking an agent
-               starts a new conversation".
+            {# No caveat before the list, and there was one for part of this
+               branch: a `.cloud-chat-agent-select-note` line reading "picking
+               an agent starts a new conversation". (Its stylesheet rule came
+               with the same branch, not from the original panel as an earlier
+               version of this comment claimed — review checked. The rule is
+               deleted too, rather than left as an unreferenced selector.)
 
                That was true of the control this replaced and is not true of
                this one. `choose()` in chat.js HOLDS the slug

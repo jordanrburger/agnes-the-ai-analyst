@@ -3002,6 +3002,10 @@ const AGENT_BLOCKED_STATES = {
   scope_empty: "no data",
   all_blocked: "data unavailable",
   all_revoked: "no access",
+  // Not blocked — narrowed. The switcher marks it because picking it changes
+  // what can be asked (the row's suggestions go away), and finding that out
+  // by picking is what the marks exist to prevent.
+  scope_opaque: "specific tables",
 };
 
 /** The reach line: what this agent can see, or why it can see nothing.
@@ -3173,6 +3177,28 @@ function _paintReach(reach, block) {
     return;
   }
   if (state === "all_revoked") {
+    // Two sentences under one state, because there are two grant stories and
+    // only one of them is a loss.
+    //
+    // `not_agent_granted` is the reader still holding the data while their
+    // AGENT cannot inherit it — an agent's authority is its owner's group
+    // grants intersected with their stack, with no admin short-circuit. That
+    // is most admin-built agents on a normal instance, and "you no longer
+    // have access" told those readers they had lost something they can see
+    // working everywhere else in the product.
+    const notInherited = items.filter((i) => i.status === "not_agent_granted");
+    if (notInherited.length) {
+      note(
+        withheldTotal > notInherited.length
+          ? "This agent can't reach its data, though you can — an agent only gets what your groups are granted."
+          : `This agent can't reach ${_listNames(notInherited)}, though you can — an agent only gets what your groups are granted.`,
+        // An admin can end this from the access page (grant the package to a
+        // group they are in). A member's fix is a stack subscription, which
+        // has no web surface, so they get the sentence and no false door.
+        isAdmin ? { href: "/admin/access", label: "Check access" } : null,
+      );
+      return;
+    }
     // Theirs, not the instance's. Named for everyone: an agent they built
     // against data they can no longer reach is a thing only they can resolve,
     // and only by asking.
@@ -3182,6 +3208,14 @@ function _paintReach(reach, block) {
         : `You no longer have access to the data this agent uses — ${_listNames(revoked)}.`,
       { href: "/agents", label: "Choose data" },
     );
+    return;
+  }
+  if (state === "scope_opaque") {
+    // Narrowed to raw tables or connections, which this surface cannot name —
+    // they are not a governed set with a display name here. Saying so beats
+    // the two things the page did before: claiming "Everything you can reach",
+    // and then offering the caller's whole default set of questions under it.
+    note("Narrowed to specific tables.", { href: "/agents", label: "See its data" });
     return;
   }
   if (state === "scope_empty") {

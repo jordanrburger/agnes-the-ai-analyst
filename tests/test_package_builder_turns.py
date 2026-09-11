@@ -389,3 +389,33 @@ class TestItCanProposeTheQuestionsToSuggest:
 
     def test_a_non_list_is_not_coerced(self):
         assert _sanitize_patch({"example_questions": "Q?"}, **self.IDS) == {}
+
+
+class TestAProposedQuestionIsOneLine:
+    """The drawer joins proposals with "\\n" into a textarea and re-splits on
+    "\\n" to save, so a newline INSIDE a question changes the count.
+
+    Found in review: `.strip()` trims the ends and leaves the middle, so a
+    model proposing 12 questions each containing one newline arrived as 24
+    lines and the admin's Save failed its own 12-question cap with a number
+    matching nothing on screen. That defeats the point of applying the save's
+    caps here at all.
+    """
+
+    IDS = {"table_ids": set(), "group_ids": set()}
+
+    def test_an_embedded_newline_is_collapsed(self):
+        out = _sanitize_patch(
+            {"example_questions": ["Which accounts churned\nlast quarter?"]}, **self.IDS
+        )
+        assert out["example_questions"] == ["Which accounts churned last quarter?"]
+
+    def test_the_count_the_admin_sees_is_the_count_that_saves(self):
+        proposed = [f"Question {i}\nwith a newline?" for i in range(12)]
+        out = _sanitize_patch({"example_questions": proposed}, **self.IDS)
+        assert len(out["example_questions"]) == 12
+        assert not any("\n" in q for q in out["example_questions"])
+
+    def test_tabs_and_runs_of_spaces_go_too(self):
+        out = _sanitize_patch({"example_questions": ["What\t\twas   revenue?"]}, **self.IDS)
+        assert out["example_questions"] == ["What was revenue?"]

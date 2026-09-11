@@ -13595,12 +13595,16 @@ async def chat_page(
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
         # preview showed an admin their OWN governance question, including
-        # offering "What would an analyst see?" to the analyst. The switch's
-        # whole purpose is looking at the other audience's landing page, and it
-        # was lying about the one part of the page that varies most.
+        # whole purpose is looking at the other audience's landing page.
         #
-        # Render-only, like the rest of the switch: no grant, no authority and
-        # no repo read is faked, and the caller keeps every permission they had.
+        # What this MOVES: the reach line's admin-only marks (a failing source
+        # is named for an admin and not for anyone else) and the zero-reach
+        # action set. What it does NOT move: the suggestions, because the
+        # resolvers a few lines up have already run with the caller's real
+        # authority — an admin previewing "member" still sees the admin's
+        # questions. Render-only is the contract of this switch (no grant, no
+        # authority and no repo read is faked), so the fix for that is
+        # view-as, which is a real identity, and the page already points at it.
         ctx["chat_capabilities"] = {**ctx["chat_capabilities"], "is_admin": False}
     if "empty" in _forced:
         # Render-only, matching the heading it accompanies: without this the
@@ -13688,6 +13692,15 @@ CHAT_PKG_SOURCE_UNREADABLE = "source_unreadable"
 #: Not a readiness outcome — resolved per CALLER, further down (`_chat_agent_reach`).
 #: The package is fine; this reader's grant on it is gone.
 CHAT_PKG_NOT_GRANTED = "not_granted"
+#: In the agent's scope, reachable by the READER, and still not reachable by
+#: the agent. Not a revocation and it must not be worded as one: an agent's
+#: authority is its owner's GROUP GRANTS intersected with their stack, with no
+#: admin short-circuit (`_owner_ids_for_type`, SR-1) — so an admin who built
+#: an agent over a package no group of theirs holds, and a member in classic
+#: membership mode who never subscribed to an available one, both land here
+#: with their own access intact. Gating them is right (the turn would refuse);
+#: telling them they lost access is not.
+CHAT_PKG_NOT_AGENT_GRANTED = "not_agent_granted"
 
 
 def _chat_package_status() -> dict[str, str] | None:
@@ -13803,6 +13816,15 @@ CHAT_STARTER_REQUIREMENTS: dict[str, tuple[str, ...]] = {
 #: claim "all of its data is unavailable".
 CHAT_AGENT_RESOLVE_CAP = 24
 
+#: How many data packages the plain chat's walk reads. The repo defaults to
+#: 200 ordered by name, which truncates mid-alphabet on a large instance —
+#: and this read is the one the stack-first ordering and the whole authored-
+#: question pool come from, so a truncation silently decides which questions
+#: exist. High enough to be every package on any instance anyone runs; a cap
+#: rather than no cap because the row needs four questions, not a full
+#: inventory, and an unbounded read here would be the page paying for one.
+CHAT_PACKAGE_SCAN_CAP = 2000
+
 #: How many names the reach line prints before it counts the rest. Four is
 #: one line at the page's measure; twelve was two lines of near-identical
 #: chips that a reader has to read all of to answer "is Revenue Core in
@@ -13871,10 +13893,14 @@ CHAT_METRIC_DIMENSION_CAP = 2
 def _chat_metric_dimensions(m: dict) -> list[str]:
     """A metric's declared dimensions, phrased for a sentence.
 
-    Stored as ``VARCHAR[]`` on DuckDB and ``JSONB`` on Postgres, so the read
-    can hand back a list or a JSON string depending on the backend — both are
-    accepted rather than assumed. Underscores become spaces because the value
-    is a column name (`plan_type`) and the question is prose ("by plan type").
+    Stored as an array on BOTH backends (``VARCHAR[]`` on DuckDB,
+    ``ARRAY(String)`` on Postgres — migration 0005) and both drivers decode it
+    to a list. The string branch below is therefore defence against a writer
+    that stores JSON text, NOT a documented backend difference: an earlier
+    version of this docstring claimed `dimensions` was `JSONB` on Postgres,
+    which review checked and it is not. Underscores become spaces because the
+    value is a column name (`plan_type`) and the question is prose ("by plan
+    type").
     """
     raw = m.get("dimensions")
     if isinstance(raw, str):
@@ -13925,12 +13951,22 @@ def _chat_metric_questions(m: dict) -> list[str]:
     time column, the dimensions it is valid to cut by, and the SQL that
     computes it — so the question can be about the number instead.
 
-    Every shape here is answerable by running the definition's own SQL, which
-    is what makes it offerable under this page's rule. `mrr.yml` in the starter
-    pack is the worked example: grain `monthly`, time column `billing_date`,
-    dimensions `plan_type` / `region`, and SQL that already returns a month
-    series — so "How has Monthly Recurring Revenue changed over the last 12
-    months?" is answered by reading that result, not by inventing a query.
+    What makes each shape offerable is the DECLARATION, and the two halves are
+    not equally strong — worth being precise about, because this page's rule is
+    that a suggestion must be completable:
+
+      * the trend and the current value are answerable by running the
+        definition's own SQL. `mrr.yml` in the starter pack returns a month
+        series already, so "How has Monthly Recurring Revenue changed over the
+        last 12 months?" is read off that result, not invented.
+      * a breakdown rests on `dimensions`, which is the admin's assertion that
+        this is a valid cut — the same authority as an authored question, and
+        checked against nothing here. The canonical SQL may not carry the
+        column (mrr.yml keeps its `plan_type` cut in a separate `sql_by_plan`
+        variant and has none for `region`), so the agent adapts the definition
+        rather than replaying it. Flagged in review; kept, because a declared
+        dimension is a person saying "you can slice it this way" and that is
+        exactly the kind of claim this page is allowed to pass on.
 
     Nothing is inferred about the BUSINESS. "Which accounts churned after the
     price change" needs someone who knows the company and stays the job of an
@@ -14070,6 +14106,42 @@ def _chat_accessible_packages(*, user: dict, conn: duckdb.DuckDBPyConnection | N
         return None
 
 
+def _chat_agent_axis_reach(resource_type: str, *, user: dict, conn: duckdb.DuckDBPyConnection | None):
+    """How far the caller's access reaches on one axis, measured the way an
+    AGENT's runtime authority is measured. ``None`` only when the read failed.
+
+    This is `identity_ids_for_type` — the public name of the owner side of
+    `resolve_agent_authority` — and using anything else here was the gate's
+    second bug in two days. `get_accessible_ids` differs from it three ways,
+    and every one of them offers a question the session then refuses:
+
+      * it applies the ADMIN short-circuit and answers ``None`` (reach
+        everything). Agent authority deliberately never does
+        (`_owner_ids_for_type`: "an admin identity's agent gets the admin's
+        *explicit* grants, never the short-circuit"), so an admin-built agent
+        scoped to a package no group of theirs was granted has empty runtime
+        authority — and this page was offering its questions;
+      * for a data package it is raw grants, where authority is raw grants
+        ∩ the owner's effective stack. Under the classic membership model
+        (`features.stack_auto_membership: false`) an *available* package
+        nobody subscribed to is not in the stack and its tables 403;
+      * for a collection it omits the ones the caller CREATED, which need no
+        group grant. Gating on it would have marked a reader's own uploads
+        "no longer shared with you".
+
+    One call per (axis, render). Agents are owner-only
+    (`agents_repo().list_for_user` is `WHERE owner_user_id = ?`), so the
+    caller IS the identity being measured for every agent on the page.
+    """
+    try:
+        from src.agent_scope_intersection import identity_ids_for_type
+
+        return identity_ids_for_type(user["id"], resource_type, conn)
+    except Exception:
+        logger.exception("chat empty state: agent-axis reach lookup failed (%s)", resource_type)
+        return None
+
+
 def _chat_default_starters(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
@@ -14138,7 +14210,12 @@ def _chat_default_starters(
     try:
         from src.repositories import data_packages_repo
 
-        packages = data_packages_repo().list()
+        # The repo's default is 200 and its order is by NAME, so on a large
+        # instance the walk stopped in the middle of the alphabet — before the
+        # stack-first sort below could bring the reader's own packages to the
+        # front, and while `_chat_package_status` (unbounded) had already read
+        # every one. Asked for explicitly so the two reads see the same set.
+        packages = data_packages_repo().list(limit=CHAT_PACKAGE_SCAN_CAP)
     except Exception:
         logger.exception("chat empty state: default starters lookup failed")
         out["state"] = "unknown"
@@ -14356,6 +14433,36 @@ def _chat_agent_reach(
     # …and one `agent_scope` read per agent at most, shared by both hydration
     # helpers below rather than one each.
     _scope_cache: dict = {}
+    # How far the caller reaches on each axis an agent's scope can name,
+    # resolved on first sight of that kind and cached for the render. NOT the
+    # `accessible` set the route hands in: that one gates the plain chat,
+    # where the reader asks as themselves and an admin really does reach
+    # everything. An agent never inherits that — see
+    # `_chat_agent_axis_reach`.
+    _axis_reach: dict = {}
+
+    def _reach_on(kind: str):
+        if kind not in _axis_reach:
+            _axis_reach[kind] = _chat_agent_axis_reach(kind, user=user, conn=conn)
+        return _axis_reach[kind]
+
+    # …and the reader's OWN reach on the same axis, which is a different set
+    # (god mode, and no stack intersection). Only consulted for an item the
+    # agent cannot reach, to tell "you lost this" from "your agent cannot
+    # inherit this". `accessible` is this set for data packages, already
+    # resolved once by the route.
+    _own_reach: dict = {"data_package": accessible}
+
+    def _own_reach_on(kind: str):
+        if kind not in _own_reach:
+            try:
+                from src.rbac import get_accessible_ids
+
+                _own_reach[kind] = get_accessible_ids(user, kind, conn)
+            except Exception:
+                logger.exception("chat empty state: own-reach lookup failed (%s)", kind)
+                _own_reach[kind] = None
+        return _own_reach[kind]
 
     def _resolve(item_id: str):
         if item_id in _seen:
@@ -14391,6 +14498,37 @@ def _chat_agent_reach(
         # set, questions it would refuse. Hydrated through the same helper the
         # agents API reads with, so the landing and the builder agree.
         raw, skills, declared_knowledge, declared_skills = _chat_agent_axes(row, _scope_cache)
+        # NARROWED, to something this page cannot name. `knowledge` carries
+        # the three item types the builder writes (`_KNOWLEDGE_ITEM_TYPES`:
+        # data package, memory domain, collection), but `/api/v1/agents` and
+        # `agnes agent scope set` also take `--table` and `--connection`, and
+        # an agent narrowed to raw tables hydrates to an EMPTY knowledge list.
+        # Read as "declares no scope" that made the page claim "Everything you
+        # can reach" for an agent restricted to three tables, and then hand it
+        # the caller's whole default starter set — the exact failure the offer
+        # rule exists to prevent, arrived at from the other direction.
+        #
+        # The modes are on the agent row, so this costs no read. What it
+        # cannot do is NAME the tables (they are not a governed set with a
+        # display name on this surface) or tell "narrowed to three tables"
+        # apart from "narrowed to none" without another scope read — so the
+        # copy says what is true of both and sends the reader to the agent,
+        # which lists them.
+        if not raw and (
+            (row.get("tables_mode") or "") == "selected"
+            or (row.get("connections_mode") or "") == "selected"
+        ):
+            out[slug] = {
+                "reach": [],
+                "skills": skills[:CHAT_SKILL_NAME_CAP],
+                "starters": [],
+                "blocked": 0,
+                "reach_more": 0,
+                "skills_more": max(0, declared_skills - len(skills[:CHAT_SKILL_NAME_CAP])),
+                "scoped": True,
+                "state": "scope_opaque",
+            }
+            continue
         for item_id in raw:
             hit = _resolve((item_id or "").strip())
             if not hit:
@@ -14401,11 +14539,24 @@ def _chat_agent_reach(
             kind, obj = hit
             name = (obj.get("name") or obj.get("title") or "").strip()
             item_status = CHAT_PKG_READY
-            if kind == "data_package":
+            # GATE 2, for all three kinds, against what the agent's runtime
+            # authority will actually be. A memory domain and a collection
+            # have no readiness map (an empty collection is not a broken one),
+            # so for them the grant is the whole gate.
+            _allowed = _reach_on(kind)
+            if _allowed is not None and (obj.get("id") not in _allowed):
+                # WHY it is out of the agent's reach decides the sentence: a
+                # grant the reader has lost too, or one they still hold in a
+                # way an agent cannot inherit.
+                _mine = _own_reach_on(kind)
+                item_status = (
+                    CHAT_PKG_NOT_AGENT_GRANTED
+                    if (_mine is None or obj.get("id") in _mine)
+                    else CHAT_PKG_NOT_GRANTED
+                )
+            if kind == "data_package" and item_status == CHAT_PKG_READY:
                 pkg_id = obj.get("id")
-                if accessible is not None and pkg_id not in accessible:
-                    item_status = CHAT_PKG_NOT_GRANTED
-                elif status is not None:
+                if status is not None:
                     # ABSENT means no_tables, not ready. The status map is keyed
                     # off `list_member_ids_bulk`, which documents that it omits
                     # empty packages — so defaulting a miss to "ready" told the
@@ -14576,7 +14727,11 @@ def _chat_agent_state(
         return "scope_gone"
     if len(blocked) == resolved:
         reasons = {i["status"] for i in blocked}
-        if reasons == {CHAT_PKG_NOT_GRANTED}:
+        if reasons and reasons <= {CHAT_PKG_NOT_GRANTED, CHAT_PKG_NOT_AGENT_GRANTED}:
+            # One state, two sentences. Both are "this agent cannot reach its
+            # data because of grants", which is what the state is for; WHICH
+            # grant story it is comes off the item statuses, because the
+            # difference is in the wording and not in what the page offers.
             return "all_revoked"
         if reasons == {CHAT_PKG_NO_TABLES}:
             return "scope_empty"

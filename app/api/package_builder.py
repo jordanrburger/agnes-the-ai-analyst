@@ -353,7 +353,12 @@ def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> Dict[str, An
         for item in raw["example_questions"]:
             if not isinstance(item, str):
                 continue
-            q = item.strip()[:MAX_QUESTION_CHARS]
+            # Whitespace COLLAPSED, not just trimmed. The drawer joins these
+            # with "\n" into a textarea and re-splits on "\n" to save, so a
+            # proposal of 12 questions each containing one newline arrives as
+            # 24 lines and the admin's Save then fails its own cap with a
+            # number that matches nothing they can see.
+            q = " ".join(item.split())[:MAX_QUESTION_CHARS]
             if q and q not in seen_q:
                 seen_q.add(q)
                 questions.append(q)

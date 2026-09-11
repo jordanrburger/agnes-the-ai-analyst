@@ -452,3 +452,63 @@ class TestWhoseNameIsInTheCopy:
             brand="Example Analytics",
         )
         assert "Example Analytics can't sign in to Support Ops right now." in got["text"]
+
+
+class TestTheNarrowedButUnnameableAgent:
+    """`scope_opaque` — restricted to raw tables or connections, which this
+    surface has no display name for. The line has to say that rather than
+    claim the default block's "Everything you can reach"."""
+
+    def test_it_says_it_is_narrowed_and_where_to_look(self):
+        got = paint(_block("scope_opaque", [], scoped=True), is_admin=True)
+        assert got["isNote"] is True
+        assert "Narrowed to specific tables." in got["text"]
+        assert got["links"] == [{"href": "/agents", "label": "See its data"}]
+
+    def test_a_member_gets_the_same_line(self):
+        """Nothing here is an admin fact: the agent is the reader's own, and
+        /agents is where its scope lives for both."""
+        got = paint(_block("scope_opaque", [], scoped=True), is_admin=False)
+        assert "Narrowed to specific tables." in got["text"]
+
+    def test_it_never_says_everything_you_can_reach(self):
+        got = paint(_block("scope_opaque", [], scoped=True), is_admin=True)
+        assert "Everything you can reach" not in got["text"]
+
+
+class TestTheTwoGrantStories:
+    """`all_revoked` carries two sentences. Telling an admin they "no longer
+    have access" to a package they can open in the Library is the failure this
+    split exists to stop."""
+
+    def test_a_real_revocation_still_says_so(self):
+        got = paint(_block("all_revoked", [_pkg("Support Ops", "not_granted")]), is_admin=False)
+        assert "You no longer have access" in got["text"]
+        assert got["links"] == [{"href": "/agents", "label": "Choose data"}]
+
+    def test_what_the_agent_cannot_inherit_is_worded_as_the_asymmetry(self):
+        got = paint(
+            _block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=True
+        )
+        assert "This agent can't reach Support Ops, though you can" in got["text"]
+        assert "no longer have access" not in got["text"]
+        assert got["links"] == [{"href": "/admin/access", "label": "Check access"}]
+
+    def test_a_member_gets_the_sentence_and_no_false_door(self):
+        """Their fix is a stack subscription, which has no web surface."""
+        got = paint(
+            _block("all_revoked", [_pkg("Support Ops", "not_agent_granted")]), is_admin=False
+        )
+        assert "though you can" in got["text"]
+        assert got["links"] == []
+
+    def test_many_of_them_reports_without_naming(self):
+        got = paint(
+            _block(
+                "all_revoked",
+                [_pkg(f"Bucket {i}", "not_agent_granted") for i in range(4)],
+                blocked=30,
+            ),
+            is_admin=True,
+        )
+        assert "This agent can't reach its data, though you can" in got["text"]

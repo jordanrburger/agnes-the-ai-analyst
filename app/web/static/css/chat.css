@@ -5382,19 +5382,6 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   font-family: var(--ds-font);
   font-size: var(--text-sm);
 }
-/* The consequence, stated before the list. Muted and small — it is a caveat,
-   not a heading — but above the rows rather than in the foot, because it has
-   to be read BEFORE a pick, and the foot is where "Manage agents" lives. */
-.cloud-chat-agent-select-note {
-  /* Same horizontal inset as the rows and the filter below it — it was 8px
-     further in, so a 272px panel had two competing left edges. */
-  margin: 2px 0 6px;
-  padding: 0 8px;
-  color: var(--ds-text-muted);
-  font-family: var(--ds-font);
-  font-size: var(--text-sm);
-  line-height: 1.35;
-}
 .cloud-chat-agent-select-filter[hidden] { display: none; }
 /* Drawn INSIDE the field. The shared focus ring is 2px at +2px offset, which
    is right for a control with room around it and wrong for one inset 5px from
