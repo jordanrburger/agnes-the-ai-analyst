@@ -46,7 +46,6 @@ from app.api.builder_core import (
     ENGINE_STUB,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
-    SUGGESTIONS_DESCRIPTION,
     BuilderMessage,
     Slot,
     history_prompt_section,
@@ -226,11 +225,11 @@ def _schema() -> Dict[str, Any]:
                 },
                 "additionalProperties": False,
             },
-            "suggestions": {
-                "type": "array",
-                "description": SUGGESTIONS_DESCRIPTION,
-                "items": {"type": "string"},
-            },
+            # No `suggestions`. Every builder page stopped rendering the model's
+            # follow-up chips — a chip is a command whose effect cannot be known
+            # before the click — so asking for them spent tokens on three sentences
+            # nothing displays. The response envelope still carries the key (empty),
+            # so no caller breaks.
         },
         "required": ["reply"],
         "additionalProperties": False,
@@ -341,7 +340,7 @@ def _stub_turn(message: str, draft: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "reply": (f"Noted. Next: {first}." if first else "That is everything I need."),
         "patch": patch,
-        "suggestions": ["It needs a bearer token", "There is no auth"],
+        "suggestions": [],  # nothing renders these — see builder_core.usable_suggestions
     }
 
 

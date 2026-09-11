@@ -1712,6 +1712,18 @@ _DATA_APPS_ENV_DEFAULTS = {
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — deploy-time exposure
     # scan mode (#1946): `warn` (default) / `block` / `off`.
     "deploy_checks": "warn",
+    # App-owned tables (data-apps write-back path, task C) — flat caps, plain
+    # ints, mirrored in `app/api/data_apps.py::_CONFIG_DEFAULTS` and
+    # `src.data_apps.tables_service.TableLimits`.
+    "tables_max_tables_per_app": 20,
+    "tables_max_columns_per_table": 200,
+    "tables_max_rows_per_request": 1000,
+    "tables_max_request_bytes": 5242880,
+    "tables_max_bytes_per_app": 2147483648,
+    "tables_inline_compact_threshold": 256,
+    "tables_max_parts_per_table": 4096,
+    "tables_compact_after_hours": 6,
+    "tables_compact_max_bytes": 4294967296,
 }
 
 

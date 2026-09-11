@@ -1199,6 +1199,12 @@ chat:
   #        connection re-checked post-DNS against link-local/metadata/private
   #        ranges (DNS-rebinding protection). Ignoring the proxy is not a
   #        bypass — the internal network has no other route out.
+  #        This mode REQUIRES that sidecar to be running: without it sandboxes
+  #        have no egress at all, so Agnes refuses to start chat (503 on every
+  #        /chat route) and logs the `docker compose --profile
+  #        chat-docker-egress up -d egress-proxy` command. A provisioned VM
+  #        activates that profile from this very key, so setting it here is
+  #        enough there.
   # docker_egress_mode: none
   # Hostnames reachable in allowlist mode (exact or *.suffix wildcards).
   # Cloud metadata endpoints stay blocked even if listed.
@@ -1358,6 +1364,19 @@ data_apps:
   # Agnes, so it can't be scanned — `block` refuses those deploys too
   # rather than silently exempting them from the operator's own policy.
   deploy_checks: warn          # warn | block | off
+  # App-owned tables (data-apps write-back path) — flat integer caps read by
+  # `src.data_apps.tables_service.TableLimits.from_config`. Postgres app-state
+  # only (A3 PG-first ratchet); on a DuckDB-backed instance every table route
+  # answers a typed 501 regardless of these values.
+  tables_max_tables_per_app: 20        # declared tables per app
+  tables_max_columns_per_table: 200    # declared columns per table
+  tables_max_rows_per_request: 1000    # rows per POST .../rows call
+  tables_max_request_bytes: 5242880    # 5 MiB — JSON size of one rows request
+  tables_max_bytes_per_app: 2147483648 # 2 GiB — total parquet bytes per app
+  tables_inline_compact_threshold: 256 # parts before an append triggers inline compaction
+  tables_max_parts_per_table: 4096     # hard cap even after inline compaction
+  tables_compact_after_hours: 6        # nightly sweep: merge parts older than this
+  tables_compact_max_bytes: 4294967296 # 4 GiB — nightly sweep candidate-set cap
 
 
 # --- Collections search (hybrid lexical+vector chunk search) ---

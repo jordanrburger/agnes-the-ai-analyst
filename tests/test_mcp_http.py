@@ -646,6 +646,13 @@ class TestToolRegistration:
             "data_app_share_get",
             "data_app_share",
             "data_app_set_data_identity",
+            # App-owned tables (data-apps write-back path, task C) — triple-
+            # surface with /api/data-apps/{slug}/tables* + `agnes app tables
+            # list/show/declare/append/delete` (show has no MCP tool).
+            "data_app_tables_list",
+            "data_app_table_declare",
+            "data_app_table_append",
+            "data_app_table_delete",
             # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-only
             # render directives for the split-pane preview iframe (spec
             # §7/§9): no REST/CLI analogue. `agnes_data_app_preview`'s

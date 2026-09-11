@@ -296,6 +296,19 @@ services:
       # default matches the default chat.docker_image tag. Same fail-closed
       # posture as the token: an empty prefix rejects every create.
       - CHAT_SANDBOX_IMAGE_PREFIX=${CHAT_SANDBOX_IMAGE_PREFIX:-agnes-chat-sandbox}
+      # kai-sandbox gateway (`/e2b/*`, services/apps_runner/kai_sandbox_gateway.py):
+      # the kai-agent turn engine's `keboola` sandbox backend runs its chat
+      # sandboxes as containers of KAI_SANDBOX_IMAGE on this host instead of
+      # E2B microVMs (docs/cloud-chat.md → "Sandbox backend: E2B or local
+      # Docker"). Off unless the key is set. The key MUST match ^e2b_[0-9a-f]+$
+      # (the engine's SDK refuses any other shape client-side) and equal the
+      # engine's SANDBOX_KEBOOLA_API_KEY. Soft-defaults for the same reason as
+      # APPS_RUNNER_TOKEN above; an empty key fails every gateway call closed.
+      - KAI_SANDBOX_GATEWAY_KEY=${KAI_SANDBOX_GATEWAY_KEY:-}
+      - KAI_SANDBOX_IMAGE=${KAI_SANDBOX_IMAGE:-}
+      - KAI_SANDBOX_NETWORK=agnes-kai-sandbox
+      - KAI_SANDBOX_MEM_LIMIT=${KAI_SANDBOX_MEM_LIMIT:-}
+      - KAI_SANDBOX_CPUS=${KAI_SANDBOX_CPUS:-}
     # The bind-mounted docker socket is owned by root:docker, and its gid
     # varies per host. The agnes image runs as the non-root uid 999 (USER
     # agnes in the Dockerfile), so the sidecar can only talk to the daemon if
@@ -316,7 +329,7 @@ services:
     # DOCKER_GID is set, the same fail-safe posture as the empty token.
     group_add:
       - "${DOCKER_GID:-999}"
-    networks: [default, agnes-apps]
+    networks: [default, agnes-apps, agnes-kai-sandbox]
     restart: unless-stopped
     mem_limit: 256m
     cpus: 0.25
@@ -327,6 +340,28 @@ services:
   # out). Sandboxes point HTTP(S)_PROXY here; the proxy enforces the
   # hostname allowlist with a post-resolution IP re-check
   # (services/egress_proxy/authz.py — DNS-rebinding/metadata protection).
+  #
+  # The `chat-docker-egress` profile below is NOT an optional extra an
+  # operator remembers alongside the mode — allowlist mode without this
+  # container means sandboxes with no egress AT ALL, and an inactive profile
+  # also puts the container outside compose's view entirely: `up -d` will not
+  # create, recreate, restart or health-check it, so one that exited stays
+  # exited (#1250). Both halves of the deployment therefore derive the profile
+  # from the configured mode instead:
+  #   - host scripts: scripts/ops/agnes-compose-file.sh's
+  #     agnes_chat_egress_allowlist_active reads chat.docker_egress_mode from
+  #     /data/state/instance.yaml, and VM boot
+  #     (infra/modules/customer-instance/startup-script.sh.tpl) plus every
+  #     agnes-auto-upgrade.sh tick pass `--profile chat-docker-egress`;
+  #   - the app: app/main.py::_chat_docker_egress_proxy_ok refuses to spawn
+  #     the ChatManager when the mode is allowlist and nothing answers on
+  #     chat.docker_egress_proxy_url, naming this profile in the refusal.
+  # A hand-run stack still needs the flag (`docker compose --profile
+  # chat-docker-egress up -d`) — the app's refusal is what says so.
+  #
+  # NOT wired with depends_on: compose rejects the WHOLE project when an
+  # enabled service depends on one whose profile is inactive ("depends on
+  # undefined service"), which would break every default `docker compose up`.
   egress-proxy:
     build: .
     command: python -m services.egress_proxy
@@ -497,3 +532,10 @@ networks:
   agnes-apps-internal:
     name: agnes-apps-internal
     internal: true
+  # Bridge the kai-sandbox gateway's containers join (docs/cloud-chat.md →
+  # "Sandbox backend: E2B or local Docker"). apps-runner is attached so it can
+  # reach each sandbox's envd by IP; deliberately NOT `internal` — the sandbox
+  # reaches the LLM broker over the deployment's public origin exactly as an
+  # E2B sandbox does, and in-sandbox package installs need the internet.
+  agnes-kai-sandbox:
+    name: agnes-kai-sandbox

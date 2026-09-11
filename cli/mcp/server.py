@@ -167,13 +167,36 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     if q:
         params["q"] = q
     try:
-        return api_get_json(f"/api/collections/{collection_id}", **params)
+        # TWO calls, exactly like the HTTP foundation server's sibling — the
+        # detail endpoint for the metadata, `/files` for the page. Sending
+        # `limit`/`offset`/`q` to `GET /api/collections/{id}` instead looked
+        # equivalent and passed every parity guard (the signatures match),
+        # but that endpoint declares none of those parameters, so FastAPI
+        # dropped all three silently: `q="Riveron"` came back as the
+        # endpoint's own unfiltered 25-file preview, and an agent reading
+        # `files` concluded the collection held no such file. Observed live.
+        detail = api_get_json(f"/api/collections/{collection_id}")
+        page = api_get_json(f"/api/collections/{collection_id}/files", **params)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_get", exc)) from exc
 
+    files = page.get("files", [])
+    total = page.get("total", len(files))
+    # The offset the SERVER used, not the one asked for — it clamps a
+    # negative or out-of-range value, and deriving `truncated` from the
+    # requested one then reports more pages than exist (see the HTTP
+    # sibling and tests/test_mcp_tool_parity.py).
+    effective_offset = page.get("offset", offset)
+    detail["files"] = files
+    detail["files_total"] = total
+    detail["files_truncated"] = total > (effective_offset + len(files))
+    detail["files_limit"] = page.get("limit", limit)
+    detail["files_offset"] = effective_offset
+    return detail
+
 
 @tool(read_only=True)
-def collections_search(query: str, k: int = 10, collection_id: str = "") -> dict:
+def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
     """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
@@ -220,10 +243,42 @@ def collections_search(query: str, k: int = 10, collection_id: str = "") -> dict
     corpus by (e.g. only common words) is refused outright rather than
     silently ranking an arbitrary slice; the tool call raises with the
     server's ``search_query_too_broad`` detail in that case.
+
+    The response also carries ``truncated_source`` — ``body`` (passages
+    matched more than one request can rank: your query really is broad),
+    ``filename`` (only file NAMES overflowed, which says nothing about
+    the query) or ``both``. Branch on that field, not on the prose.
+
+    **Narrowing to a folder.** ``path_prefix`` restricts the search to files
+    whose path starts with it — the right move for follow-on work, where a
+    crawled bucket is ONE collection holding every client's documents and
+    ``collection_id`` cannot separate them. Resolve the folder first
+    (``collection_get(collection_id=…, q="<client>")``, or the fact graph),
+    then search inside it: one client's document should not have to out-rank
+    thousands of chunks of everyone else's invoices. Prefixes match
+    literally and are case-sensitive; pass the ``path`` a file listing
+    showed you, cut at the folder boundary (e.g. ``"00_Customers/Acme/"``).
+
+    A refused search (``search_query_too_broad``) carries a ``reason``:
+    ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
+    means the candidate limit filled before anything matched, so the search
+    read only PART of the documents in scope — that is not evidence the
+    document is absent, and the fix is a narrower scope
+    (``path_prefix``/``collection_id``) or a more distinctive term, not a
+    retry.
+
+    Args:
+        query: Natural-language or keyword query.
+        k: Max results (default 10).
+        collection_id: Optional ``col_...`` id to restrict the search.
+        path_prefix: Optional folder path prefix to restrict the search
+            (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
     """
     params: dict = {"q": query, "k": k}
     if collection_id:
         params["corpus_id"] = collection_id
+    if path_prefix:
+        params["path_prefix"] = path_prefix
     try:
         return compact_search_results(api_get_json("/api/collections/search", **params), "collections_search")
     except V2ClientError as exc:
@@ -1123,6 +1178,112 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
         return api_patch_json(f"/api/data-apps/{slug}", {"data_identity": data_identity})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_set_data_identity({slug})", exc)) from exc
+
+
+@tool(read_only=True)
+def data_app_tables_list(slug: str) -> dict:
+    """List an app-owned table's declarations (row/size/part counts, no row content).
+
+    Owner/Admin, or the app's own ``data-app:<slug>`` service token.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"tables": [...]}``. Mirrors ``GET /api/data-apps/{slug}/tables``
+    and ``agnes app tables list``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{slug}/tables")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_tables_list({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_table_declare(
+    slug: str,
+    table: str,
+    columns: list[dict],
+    primary_key: list[str] | None = None,
+    description: str | None = None,
+) -> dict:
+    """Declare a new app-owned table, or additively evolve an existing one.
+
+    Evolution is additive-only — a type change or a column removal fails with
+    ``schema_incompatible`` rather than being silently applied. Owner/Admin,
+    or the app's own ``data-app:<slug>`` service token.
+
+    Args:
+        slug:        The app's slug.
+        table:       Table name (``[a-z][a-z0-9_]*``, starts with a letter).
+        columns:     ``[{"name": "q1", "type": "VARCHAR"}, ...]``.
+        primary_key: Optional list of column names.
+        description: Optional table description; pass "" to clear a stored one, omit to keep it.
+
+    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+    Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
+    ``agnes app tables declare``.
+    """
+    payload: dict = {"columns": columns}
+    if primary_key is not None:
+        payload["primary_key"] = primary_key
+    # `None` = omitted (keep the stored description); an explicit "" clears it —
+    # the same absent-vs-empty contract as the REST body and the service.
+    if description is not None:
+        payload["description"] = description
+    try:
+        return api_put_json(f"/api/data-apps/{slug}/tables/{table}", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
+
+
+@tool(read_only=False)
+def data_app_table_append(slug: str, table: str, rows: list[dict], idempotency_key: str | None = None) -> dict:
+    """Append a batch of rows to a declared app-owned table.
+
+    Every value must be a scalar (string, number, boolean, or null) — never a
+    nested object/array. Owner/Admin, or the app's own ``data-app:<slug>``
+    service token.
+
+    Args:
+        slug:  The app's slug.
+        table: The declared table's name.
+        rows:  ``[{"col": "value", ...}, ...]``.
+        idempotency_key: Optional client-chosen key (per table) that makes the
+            call safe to retry — the same key replays the earlier write
+            (``"replayed": true``) instead of appending again.
+
+    Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
+    ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
+    ``agnes app tables append``.
+    """
+    body: dict = {"rows": rows}
+    if idempotency_key is not None:
+        body["idempotency_key"] = idempotency_key
+    try:
+        return api_post_json(f"/api/data-apps/{slug}/tables/{table}/rows", body)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_append({slug}, {table})", exc)) from exc
+
+
+@tool(read_only=False, destructive=True)
+def data_app_table_delete(slug: str, table: str) -> dict:
+    """Delete a declared app-owned table — parquet, registry row, and declaration all removed.
+
+    Owner/Admin only — the app's own service token is refused
+    (``403 service_token_cannot_delete``).
+
+    Args:
+        slug:  The app's slug.
+        table: The declared table's name.
+
+    Returns ``{"status": "deleted"}``. Mirrors
+    ``DELETE /api/data-apps/{slug}/tables/{table}`` and ``agnes app tables delete``.
+    """
+    try:
+        api_delete(f"/api/data-apps/{slug}/tables/{table}")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_table_delete({slug}, {table})", exc)) from exc
+    return {"status": "deleted"}
 
 
 @tool(read_only=False)

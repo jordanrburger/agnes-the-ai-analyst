@@ -899,6 +899,61 @@ def accessible_collection_ids(user, conn=None):
     return frozenset(granted) | owned
 
 
+def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
+    """Data app ids the caller OWNS — admin => ``None`` (all), else the set
+    of apps (incl. drafts) they created. The list-surface counterpart to
+    :func:`is_data_app_owner`, used by ``src.rbac.get_accessible_tables`` to
+    decide which ``source_type='data_app'`` tables a caller may read.
+
+    ``admin_sees_all=False`` skips the admin sentinel and answers ownership
+    for an admin like for anyone else. This helper cannot see the credential
+    surface; ``get_accessible_tables`` can, and it has ALREADY returned the
+    ``None`` sentinel for a full-surface admin by the time it calls here — an
+    admin who reaches this call holds a ``surface='stack'`` PAT, whose god
+    mode is deliberately bypassed, and must still see the tables of the apps
+    they own (converting ``None`` into "no owned apps" hid them entirely).
+
+    Deliberately narrower than :func:`accessible_collection_ids`: a
+    ``resource_grants`` row on ``(data_app, <slug>)`` means "may open the
+    app", not "may read every respondent's answers" it collected, so it is
+    NOT unioned in here — only ownership. Wider sharing of a data app's
+    tables goes through the existing data-package path instead.
+
+    A restricted ``Principal`` (co-session or agent-session) has no
+    ``created_by`` identity to resolve ownership against, so it gets an
+    empty set rather than crashing or inheriting its owner's apps.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        return frozenset()
+    user_id = user.get("id")
+    if not user_id:
+        return frozenset()
+    if admin_sees_all and is_user_admin(user_id, conn):
+        return None  # admin — sees everything
+    from src.repositories import data_apps_repo
+
+    return frozenset(
+        # Explicit high limit, same reasoning as _OWNED_COLLECTION_SCAN_LIMIT:
+        # a silent truncation inside an authorization input fails *closed* —
+        # the owner of an app past the cap would be denied their own data.
+        r["id"]
+        for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, limit=100000)
+    )
+
+
+def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
+    """Whether ``user_id`` owns the data app ``app_id``.
+
+    Used by ``src.rbac.can_access_table`` for the single-table check that
+    mirrors :func:`owned_data_app_ids`'s list check. Does not consult
+    ``resource_grants`` — see :func:`owned_data_app_ids` for why.
+    """
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get(app_id)
+    return bool(row and row.get("owner_user_id") == user_id)
+
+
 def require_collection_access(path_template: str):
     """Dependency factory mirroring :func:`require_resource_access` for
     COLLECTION, but ownership (``created_by``) also grants access — so a

@@ -28,8 +28,8 @@ Indexes: unlike the pre-A3 DuckDB-shaped tables in this cluster (see the
 Postgres and is read by two hot access paths — one agent's runs newest-first,
 and "what needs me" across an owner's agents — so both get a real index.
 
-Revision ID: 0120_agent_runs
-Revises: 0119_issue_reports
+Revision ID: 0121_agent_runs
+Revises: 0120_data_app_tables
 Create Date: 2026-09-10
 """
 
@@ -40,8 +40,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0120_agent_runs"
-down_revision: str | None = "0119_issue_reports"
+revision: str = "0121_agent_runs"
+down_revision: str | None = "0120_data_app_tables"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

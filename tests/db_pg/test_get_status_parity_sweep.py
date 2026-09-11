@@ -73,7 +73,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/v1/agent-runs/attention": (
         "the attention feed reads `agent_runs`, a PG-only table "
-        "(0120_agent_runs, agent-operations-surface wave 1)"
+        "(0121_agent_runs, agent-operations-surface wave 1)"
     ),
     "GET /api/facts/corrections": (
         "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "

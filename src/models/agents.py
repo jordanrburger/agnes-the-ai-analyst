@@ -284,7 +284,7 @@ class AgentSchedule(Base):
 class AgentRun(Base):
     """One agent execution, whatever triggered it (``agent_runs``).
 
-    PG-only under the A3 ratchet (``migrations/versions/0120_agent_runs.py``,
+    PG-only under the A3 ratchet (``migrations/versions/0121_agent_runs.py``,
     no ``src/db.py`` ladder step, no DuckDB repository sibling) — wave 1 of
     ``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``.
 
