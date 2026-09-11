@@ -8,6 +8,15 @@
   characters of a file are read, and the composer says so. The material rides one
   turn and is never stored — what survives is whatever the author accepted
   into the panel.
+- **A proposal can be read, kept, and taken back.** The card shows the whole
+  proposed text in a scrollable box — opening on content rather than on the
+  file's frontmatter block — states how many lines it is, and says what the
+  button commits to before it is pressed (the draft, not the published item).
+  Accepting leaves an **Undo** on the receipt, because replacing a body writes
+  straight to local storage and the browser's own undo cannot reach a field
+  written by script. *Keep mine* now shuts the proposal instead of destroying
+  it, and it can be reopened. Asking a clarifying question no longer throws
+  the decision away.
 - **An attachment offers; it never overwrites.** Fields the panel has not
   filled yet are written straight away. Anything the file would put over
   work the author already did is parked and shown as a question under the

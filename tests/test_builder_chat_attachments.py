@@ -314,7 +314,8 @@ class TestThePageOffersRatherThanOverwrites:
         of the panel's upload: dropping source material into a conversation
         is not a request to throw away what you already wrote."""
         assert "if (sentFile && (draft[k] || '').trim()" in page
-        assert "convOffer = offeredNames.length" in page
+        assert "offeredNames.push(k);" in page
+        assert "convOffer = { fields: offered, names: offeredNames" in page
 
     def test_the_offer_is_visible_and_acts_both_ways(self, page):
         """Silently keeping the author's version would be as opaque as
@@ -424,5 +425,171 @@ class TestThePageOffersRatherThanOverwrites:
     def test_accepting_an_offer_invalidates_the_check_verdict(self, page):
         """Replacing a whole body and leaving a green Check on screen keeps
         Save enabled over text nothing has looked at."""
-        block = page.split("data-sk-offer")[2]
+        block = page.split("if (take) {")[1].split("} else {")[0]
         assert "check = null;" in block
+
+
+class TestTheProposalCanBeReadAndTakenBack:
+    """The offer is a decision about work that can cost an afternoon.
+
+    A walkthrough of it found the three things that made that decision unsafe:
+    the proposal could not be READ (a six-line cut, `overflow: hidden`, and the
+    "…" marking the cut clipped off with the text), it could not be UNDONE once
+    accepted (the browser's own undo is empty because the field was written by
+    script, and `persist()` had already overwritten localStorage), and it could
+    not be RECOVERED once dismissed — "Keep mine" destroyed it, and getting it
+    back meant finding the file on disk and paying another turn for a proposal
+    that might come back different.
+
+    Shape guards, like the sibling class: the merge and the render live in the
+    page, so this is what stops the rules being refactored away in silence.
+    """
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    @pytest.fixture(scope="class")
+    def css(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/static/css/builder.css").read_text(encoding="utf-8")
+
+    # ── reading it ───────────────────────────────────────────────────────
+    def test_the_whole_proposal_is_rendered(self, page):
+        """No line slicing. It used to show six lines and append a "…" that
+        the CSS then clipped off, so a reader had no way to know the text
+        simply stopped."""
+        peek = page.split("function offerPeek")[1].split("function sizeOf")[0]
+        assert "OFFER_PEEK_LINES" not in page
+        assert ".slice(0," not in peek
+
+    @staticmethod
+    def _rule(css: str, selector: str) -> str:
+        """One declaration block, however many lines it is written across."""
+        start = css.index(selector + " {")
+        return css[start : css.index("}", start)]
+
+    def test_the_box_scrolls_rather_than_clipping(self, css):
+        rule = self._rule(css, ".ag-offer-peek")
+        assert "overflow-y: auto" in rule
+        assert "overflow: hidden" not in rule
+
+    def test_the_box_scrolls_rather_than_growing(self, css):
+        """It sits directly above the two buttons it belongs to. A card that
+        grew to fit a 40-line proposal pushed them off a laptop screen at the
+        moment the reader most needs them."""
+        assert "max-height:" in self._rule(css, ".ag-offer-peek")
+
+    def test_the_revealed_buttons_get_a_gutter(self, css):
+        assert "scroll-margin-bottom" in self._rule(css, ".ag-offer-acts")
+
+    def test_the_scroll_region_is_keyboard_reachable(self, page):
+        assert 'tabindex="0"' in page.split("function offerPeek")[1].split("function sizeOf")[0]
+
+    def test_the_size_is_stated_because_a_scrollbar_may_not_show(self, page):
+        """macOS overlay scrollbars are invisible until touched, so the
+        scrollbar cannot be the only thing saying there is more."""
+        assert "function sizeOf" in page
+        assert "sizeOf(proposed)" in page
+
+    def test_frontmatter_does_not_open_the_preview(self, page):
+        """A Confluence export opens with a `---` block whose `description:`
+        is one 300-character line — so the first six lines were metadata and
+        not one line of the thing being decided about."""
+        assert "function splitFrontmatter" in page
+        peek = page.split("function offerPeek")[1].split("function sizeOf")[0]
+        assert "splitFrontmatter(text)" in peek
+
+    def test_the_frontmatter_is_kept_in_what_gets_written(self, page):
+        """Folded out of the PREVIEW only. A SKILL.md legitimately carries
+        frontmatter and the panel's own upload keeps it."""
+        peek = page.split("function offerPeek")[1].split("function sizeOf")[0]
+        assert "kept as part of the document" in peek
+
+    def test_a_new_proposal_brings_itself_into_view(self, page):
+        """Below ~900px the layout is one column and the page scrolls, so a
+        card appearing under a long transcript put Replace and Keep mine
+        under the fold — a decision the reader cannot see they were asked."""
+        assert "convOfferArrived" in page
+        assert "scrollIntoView({ block: 'end' })" in page
+
+    # ── taking it back ───────────────────────────────────────────────────
+    def test_accepting_keeps_the_way_back(self, page):
+        assert "convUndo = { fields: previous" in page
+        assert "function undoHtml" in page
+
+    def test_the_previous_value_is_captured_before_it_is_overwritten(self, page):
+        """It is the only copy: `persist()` writes the new value straight to
+        localStorage, and the textarea's own undo stack is empty because the
+        field was written by script rather than typed into."""
+        take = page.split("if (take) {")[1].split("} else {")[0]
+        assert take.index("previous[k] = draft[k]") < take.index("draft[k] = convOffer.fields[k]")
+
+    def test_undo_restores_the_panel_and_the_proposal(self, page):
+        """Undoing an accept returns you to "there is a proposal you have not
+        taken", not to a state where it never existed."""
+        undo = page.split("if (act === 'undo' && convUndo) {")[1].split("if (act === 'show'")[0]
+        assert "draft[k] = back.fields[k]" in undo
+        assert "convOffer = back.offer" in undo
+        assert "dismissed = true" in undo
+
+    def test_a_stale_undo_is_dropped(self, page):
+        """It describes a specific before-state. Once something else has
+        written the field, putting the old value back would discard whatever
+        arrived since — the stale-offer trap in the other direction."""
+        wd = page.split("function withdrawOffer(keys)")[1].split("function makeDraft")[0]
+        assert "convUndo = null" in wd
+
+    # ── keeping it ───────────────────────────────────────────────────────
+    def test_keep_mine_shuts_the_proposal_rather_than_destroying_it(self, page):
+        block = page.split("if (take) {")[1].split("renderLeftPane();")[0]
+        assert "convOffer.dismissed = true" in block
+        assert "convOffer = null" not in block.split("} else {")[1]
+
+    def test_a_shut_proposal_can_be_reopened(self, page):
+        assert 'data-sk-offer="show"' in page
+        assert "convOffer.dismissed = false" in page
+
+    def test_the_shut_line_names_the_file_not_the_field(self, page):
+        """`fieldWords` returns "the instructions" with its article, and a
+        possessive in front of that reads "ledger.md's the instructions"."""
+        shut = page.split("if (convOffer.dismissed) {")[1].split("var many")[0]
+        assert "The version from" in shut
+
+    # ── surviving the conversation ───────────────────────────────────────
+    def test_asking_a_question_does_not_destroy_the_proposal(self, page):
+        """Asking before deciding is what a careful person does in front of a
+        destructive choice. It used to throw the decision away and then
+        report "Nothing changed in the panel.\""""
+        turn = page.split("function sendBuilderTurn")[1].split("function renderConfigPane")[0]
+        assert "var priorOffer = convOffer;" in turn
+        assert "convPatchNote = null; convOffer = null;" not in turn
+        assert "convOffer = priorOffer;" in turn
+
+    def test_a_turn_that_writes_the_offered_field_withdraws_it(self, page):
+        turn = page.split("function sendBuilderTurn")[1].split("function renderConfigPane")[0]
+        assert "withdrawOffer(applied)" in turn
+
+    def test_the_withdrawal_sentence_survives_the_receipt(self, page):
+        """`withdrawOffer` writes its own note and the patch receipt is
+        computed afterwards — painting over the one sentence explaining where
+        the card went."""
+        turn = page.split("function sendBuilderTurn")[1].split("function renderConfigPane")[0]
+        assert "withdrawnNote = convPatchNote" in turn
+        assert "withdrawnNote + ' ' + convPatchNote" in turn
+
+    # ── what the button commits to ───────────────────────────────────────
+    def test_the_stakes_are_stated_before_the_click(self, page):
+        assert "function offerStakes" in page
+        assert "ag-offer-stakes" in page
+
+    def test_the_stakes_differ_for_a_published_item(self, page):
+        """Editing a skill other people have installed, the reader needs to
+        know this button does not touch it."""
+        stakes = page.split("function offerStakes")[1].split("function offerHtml")[0]
+        assert "editing" in stakes
+        assert "Save changes" in stakes
+        assert "Save to Library" in stakes

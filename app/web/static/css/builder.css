@@ -600,14 +600,45 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-offer { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
   padding: 10px 12px; background: var(--ds-surface); }
 .ag-offer-text { font-size: 12.5px; line-height: 1.55; color: var(--ds-text-secondary); margin: 0 0 9px; }
-/* What Replace would actually write. Monospaced and clipped: this is a
-   look, not a reading — the panel beside it is where the text gets read. */
+/* What Replace would actually write, in full.
+   SCROLLS rather than grows: the two buttons live directly under this box,
+   and a card that expands to fit a 40-line proposal pushes them off a laptop
+   screen at exactly the moment the reader needs them. It was `overflow:
+   hidden` with a six-line cut, which meant a proposal could not be read at
+   all before an irreversible choice — and the "…" marking the cut was itself
+   clipped, so nothing on screen said there was more. */
 .ag-offer-peek { margin: 0 0 9px; padding: 8px 10px; border-radius: 7px;
   background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
   font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.5;
   color: var(--ds-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere;
-  max-height: 132px; overflow: hidden; }
-.ag-offer-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  max-height: min(38vh, 300px); overflow-y: auto; overscroll-behavior: contain; }
+.ag-offer-peek:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
+/* A scrollable region has to be reachable without a mouse; `tabindex="0"` on
+   the element does the rest. Firefox needs the scrollbar to stay visible for
+   the affordance to read at all, and macOS overlay scrollbars hide until
+   touched — which is why the proposal's size is stated in the sentence above
+   rather than left to the scrollbar to imply. */
+.ag-offer-meta { margin: -4px 0 9px; font-size: 11.5px; color: var(--ds-text-muted); }
+/* What the button commits to, before it is pressed. */
+.ag-offer-stakes { margin: 9px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--ds-text-muted); }
+/* `scroll-margin-bottom` so the auto-scroll that reveals these (see
+   renderLeftPane) leaves them a gutter rather than flush against the edge —
+   and enough of it to clear the stakes line that sits under them. */
+.ag-offer-acts { display: flex; gap: 8px; flex-wrap: wrap; scroll-margin-bottom: 44px; }
+
+/* "Keep mine", after the fact. The proposal is shut, not destroyed — one
+   quiet line that can be reopened, rather than a card that has to be earned
+   back by finding the file on disk and paying another turn for it. */
+.ag-offer--shut { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; }
+.ag-offer-shut-txt { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ds-text-muted); }
+
+/* The way back from an accept. Sits with the receipt it belongs to, reads as
+   a link rather than a third competing button. */
+.ag-undo { display: inline-block; margin: 2px 22px 0; padding: 0; border: none; background: none;
+  font-family: inherit; font-size: 12.5px; font-weight: 500; color: var(--ds-primary);
+  cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ag-undo:hover { color: var(--ds-primary-dark, var(--ds-primary)); }
+.ag-undo:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .ag-offer-act { font-size: 12.5px; font-weight: 500; padding: 5px 12px; border-radius: var(--ds-radius-pill);
   border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);
   cursor: pointer; font-family: inherit; }

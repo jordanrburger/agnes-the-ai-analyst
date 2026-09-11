@@ -562,9 +562,6 @@
   var MD_EXT_RE = /\.(md|markdown|mdx|txt)$/i;
   var MD_ACCEPT = '.md,.markdown,.mdx,.txt,text/markdown,text/plain';
   var PREVIEW_LINES = 14;
-  //: Lines of a proposed body shown inside an offer. Enough to recognise
-  //: what it is, short enough that the two buttons stay on screen under it.
-  var OFFER_PEEK_LINES = 6;
 
   /* ── What the CONVERSATION takes ──
      Wider than the panel's upload, and for a different reason. The panel
@@ -738,6 +735,14 @@
      Parked CLIENT-side on purpose: accepting costs nothing and needs no
      second model call, so "replace it" is instant and free. */
   var convOffer = null;
+  /* The way back from an accept: `{fields:{k:previousValue}, names, file}`.
+     Held until something else writes those fields (see `withdrawOffer`), for
+     the same reason the offer is: it describes a specific before-state, and
+     one that has moved on is a button that destroys newer work. */
+  var convUndo = null;
+  /* Set the moment a NEW proposal is made, cleared by the render that shows
+     it. Drives the one scroll — see `renderLeftPane`. */
+  var convOfferArrived = false;
   /* Has the author said anything in THIS type's transcript? The opening turn
      is the builder talking to itself, so it does not count. */
   function authorHasSpoken() {
@@ -1569,6 +1574,7 @@
          gets no signal that a decision is waiting on them. */
       '<div class="sk-turn-out" aria-live="polite">' +
         (convPatchNote && !convBusy ? '<p class="sk-patch-note">' + esc(convPatchNote) + '</p>' : '') +
+        undoHtml() +
         offerHtml() +
       '</div>' +
       BuilderShell.composer({
@@ -1615,6 +1621,14 @@
      event, so an author could upload a finished file into the panel and then
      have the stale offer overwrite it one click later. */
   function withdrawOffer(keys) {
+    /* The undo describes a specific before-state. Once something else has
+       written the field, putting the old value back would discard whatever
+       arrived since — the same trap as a stale offer, in the other
+       direction. Dropped silently: it is an escape hatch nobody was told
+       about, not a thing on screen they are mid-decision over. */
+    if (convUndo && keys.some(function (k) { return convUndo.names.indexOf(k) >= 0; })) {
+      convUndo = null;
+    }
     if (!convOffer) return;
     var hit = keys.some(function (k) { return convOffer.names.indexOf(k) >= 0; });
     if (!hit) return;
@@ -1635,16 +1649,75 @@
      commit. The panel's own upload shows a preview card AFTER it has
      overwritten your work; an offer can show it BEFORE, which is the whole
      advantage of asking first. */
+  /* A leading `---` frontmatter block, as a [block, rest] pair.
+     Frontmatter belongs in the saved body — a SKILL.md legitimately carries
+     it, and the panel's own upload keeps it — but it is metadata, and
+     showing it FIRST is how a preview of a Confluence export turned out to
+     be six lines of `version:` and `description:` and not one line of the
+     thing being decided about. */
+  function splitFrontmatter(text) {
+    var m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(String(text || ''));
+    if (!m) return ['', String(text || '')];
+    return [m[0], String(text || '').slice(m[0].length).replace(/^\r?\n/, '')];
+  }
+
+  /* What Replace would write, in full and readable.
+     SCROLLS rather than expands: this box sits above the two buttons it
+     belongs to, and a card that grows to fit a 40-line proposal pushes them
+     off a laptop screen — which is the state the reader is in when they most
+     need them. Growing the box would also re-introduce the thing the chat's
+     own collapse rule warns about (chat.js, maybeMakeCollapsible): a toggle
+     whose only job is to undo a limit we imposed ourselves. */
   function offerPeek(text) {
-    var lines = String(text || '').split(/\n/).filter(function (l, i) { return i < 40; });
-    var head = lines.slice(0, OFFER_PEEK_LINES).join('\n');
-    var more = lines.length > OFFER_PEEK_LINES;
-    return '<pre class="ag-offer-peek">' + esc(head) + (more ? '\n…' : '') + '</pre>';
+    var parts = splitFrontmatter(text);
+    var shown = parts[1] || parts[0];   // an all-frontmatter file still shows something
+    var meta = parts[0] && parts[1]
+      ? '<p class="ag-offer-meta">…plus the file\'s frontmatter block, kept as part of the document.</p>'
+      : '';
+    return '<pre class="ag-offer-peek" tabindex="0" role="region" ' +
+      'aria-label="The proposed text">' + esc(shown) + '</pre>' + meta;
+  }
+
+  /* "38 lines" in the sentence above the box. The box scrolls, and on macOS
+     an overlay scrollbar is invisible until you touch it — so the size has
+     to be stated, or a reader has no way to know the eight lines they can
+     see are not the whole proposal. */
+  function sizeOf(text) {
+    var lines = String(text || '').split(/\n/).length;
+    return lines + (lines === 1 ? ' line' : ' lines');
+  }
+
+  /* What Replace actually commits to, said before the click.
+     Two different answers, and the difference matters most to the person
+     least able to guess it: on a NEW draft nothing exists anywhere yet, but
+     on an EDIT the reader is looking at a skill other people have already
+     installed, and needs to know this button does not touch it. */
+  function offerStakes() {
+    return editing
+      ? 'Changes this draft. The published ' + cfg().label.toLowerCase() +
+        ' only changes when you Save changes.'
+      : 'Changes the panel on the right. Nothing is published until you Save to Library.';
   }
 
   function offerHtml() {
     if (!convOffer || convBusy) return '';
     var what = fieldWords(convOffer.names);
+    /* Kept, not deleted. "Keep mine" used to destroy the proposal outright —
+       a one-way door behind a label that reads like "not now" — and getting
+       back to it meant finding the file on disk and paying another turn for
+       a proposal that might come back different. */
+    if (convOffer.dismissed) {
+      /* Names the FILE, not the field: `fieldWords` returns "the
+         instructions" with its article, and a possessive in front of that
+         reads "ledger.md's the instructions". Reopening names the field
+         again anyway. */
+      return '<div class="ag-offer ag-offer--shut">' +
+        '<span class="ag-offer-shut-txt">Kept yours. ' +
+          (convOffer.file ? 'The version from ' + esc(convOffer.file) : 'That version') +
+          ' is still here.</span>' +
+        '<button type="button" class="ag-offer-act" data-sk-offer="show">Show it again</button>' +
+      '</div>';
+    }
     var many = convOffer.names.length > 1;
     /* "also" only when the same turn actually wrote something — otherwise the
        sentence claims a change the panel did not make, directly under a
@@ -1652,10 +1725,12 @@
     /* One peek, for the BODY only. It is the field where Replace can cost an
        afternoon; a name or a category is legible in the button's own
        sentence and a second box for it would be noise. */
-    var peek = convOffer.fields.body ? offerPeek(convOffer.fields.body) : '';
+    var proposed = convOffer.fields.body;
+    var peek = proposed ? offerPeek(proposed) : '';
     return '<div class="ag-offer" role="group" aria-label="A proposal from the attached file">' +
       '<p class="ag-offer-text">' + esc(convOffer.file || 'That file') + ' would ' +
-        (convOffer.also ? 'also ' : '') + 'rewrite ' + esc(what) + '. ' +
+        (convOffer.also ? 'also ' : '') + 'rewrite ' + esc(what) +
+        (proposed ? ' (' + esc(sizeOf(proposed)) + ')' : '') + '. ' +
         (many ? 'Yours are' : 'Yours is') + ' untouched.</p>' +
       peek +
       '<div class="ag-offer-acts">' +
@@ -1663,7 +1738,19 @@
           'Replace ' + esc(what) + '</button>' +
         '<button type="button" class="ag-offer-act" data-sk-offer="keep">Keep mine</button>' +
       '</div>' +
+      '<p class="ag-offer-stakes">' + esc(offerStakes()) + '</p>' +
     '</div>';
+  }
+
+  /* The receipt for an accept, with the way back on it.
+     Replacing a body is the one action here that can cost an afternoon, it
+     writes straight through to localStorage, and the browser\u2019s own undo
+     cannot help — `draft[k] = \u2026` leaves no entry in the textarea\u2019s
+     undo stack. So the page has to keep the way back itself. */
+  function undoHtml() {
+    if (!convUndo || convBusy) return '';
+    return '<button type="button" class="ag-undo" data-sk-offer="undo">' +
+      'Undo \u2014 put ' + esc(fieldWords(convUndo.names)) + ' back</button>';
   }
 
   /* Written by the page, not the model: it costs nothing, it never fails, and
@@ -1842,6 +1929,34 @@
     pane.innerHTML = tabsHtml() + leftPaneHtml(cfg());
     var el = document.getElementById('sk-conv');
     if (el) el.scrollTop = el.scrollHeight;
+    /* A proposal that has just arrived has to be somewhere the reader can
+       act on it. Below ~900px the layout is one column and the whole page
+       scrolls, so a card appearing under a long transcript puts Replace and
+       Keep mine off the bottom of the screen — a decision the reader cannot
+       see they have been asked to make. Only on APPEARANCE: scrolling the
+       page on every repaint would yank them around mid-read. */
+    if (convOfferArrived) {
+      var acts = pane.querySelector('.ag-offer-acts, .ag-offer--shut');
+      /* Cleared only once the row is actually on the page. A render while
+         the turn is still in flight paints no offer (`offerHtml` returns ''
+         while busy), and consuming the flag there spent the one scroll on a
+         card that did not exist yet. */
+      if (acts) convOfferArrived = false;
+      if (acts && acts.scrollIntoView) {
+        var box = acts.getBoundingClientRect();
+        if (box.bottom > window.innerHeight || box.top < 0) {
+          /* `end`, not `nearest`: nearest scrolls the minimum and, measured
+             on an 820x640 window, left the row 18px under the fold — the
+             minimum is not enough when the thing being revealed is a pair of
+             buttons someone has to find. `scroll-margin-bottom` in the sheet
+             keeps them off the very edge.
+             Instant, not smooth: the distance is short, an animation is one
+             more thing to wait through before a decision, and it is what a
+             reader with `prefers-reduced-motion` would get anyway. */
+          acts.scrollIntoView({ block: 'end' });
+        }
+      }
+    }
   }
 
   function tabsHtml() {
@@ -1886,7 +2001,14 @@
     }
     // Spent on this turn. Restored below if the turn never lands.
     if (sentFile) convFiles[sentType] = null;
-    convBusy = true; convErr = null; convDraft = ''; convChips = []; convPatchNote = null; convOffer = null;
+    /* The offer SURVIVES the next message. Asking a clarifying question
+       before deciding — "what would that do to the numbers section?" — is
+       exactly what a careful person does in front of a destructive choice,
+       and it used to silently throw the decision away and then report
+       "Nothing changed in the panel." What happens to it afterwards depends
+       on what the reply does; see the merge below. */
+    var priorOffer = convOffer;
+    convBusy = true; convErr = null; convDraft = ''; convChips = []; convPatchNote = null;
     /* The panel as it stood when this turn was dispatched. A field the author
        edits while it is in flight belongs to them, not to the reply. */
     var sentDraft = JSON.parse(JSON.stringify(draft));
@@ -1937,7 +2059,7 @@
          localStorage. A field the author is IN, or has changed since this
          turn was sent, is left alone and named in the note instead. */
       var patch = body.patch || {};
-      var applied = [], kept = [], offered = {}, offeredNames = [];
+      var applied = [], kept = [], offered = {}, offeredNames = [], withdrawnNote = null;
       Object.keys(patch).forEach(function (k) {
         var el = document.querySelector('[data-sk-field="' + k + '"]');
         var mine = (el && document.activeElement === el) || (draft[k] || '') !== (sentDraft[k] || '');
@@ -1960,9 +2082,22 @@
         draft[k] = patch[k];
         applied.push(k);
       });
-      convOffer = offeredNames.length
-        ? { fields: offered, names: offeredNames, file: sentFile && sentFile.name, also: applied.length > 0 }
-        : null;
+      if (offeredNames.length) {
+        // This turn made its own proposal; it replaces any earlier one.
+        convOffer = { fields: offered, names: offeredNames, file: sentFile && sentFile.name, also: applied.length > 0 };
+        convOfferArrived = true;
+      } else if (priorOffer) {
+        /* No new proposal. Keep the old one unless this turn wrote one of
+           the very fields it was measured against — then it describes a
+           panel that no longer exists. */
+        convOffer = priorOffer;
+        withdrawOffer(applied);
+        // `withdrawOffer` writes its own receipt; the patch note below must
+        // not paint over the one sentence explaining where the card went.
+        if (!convOffer) withdrawnNote = convPatchNote;
+      } else {
+        convOffer = null;
+      }
       /* The opening turn is the builder introducing itself — it was never
          going to write a field, so "Nothing changed in the panel." under it
          is noise on a screen the author has not acted on yet. The receipt
@@ -1978,6 +2113,11 @@
       convPatchNote = (opening || (convOffer && !applied.length && !kept.length))
         ? null
         : patchNote(applied, kept);
+      // A card that disappeared is the more surprising of the two facts, so
+      // it goes first and the receipt follows it.
+      if (withdrawnNote) {
+        convPatchNote = convPatchNote ? withdrawnNote + ' ' + convPatchNote : withdrawnNote;
+      }
       /* AFTER the patch, always — it used to run before the merge, so the
          aside still listed "a name" as unsettled directly beneath a receipt
          saying the name had just been written. */
@@ -2338,9 +2478,12 @@
     builderTab = 'create';
     /* An offer belongs to one draft's conversation — carrying it across a
        type switch would put "replace the instructions?" over a panel whose
-       instructions are a different item's. The pending FILE is per-type
+       instructions are a different item's. Same for the undo: it holds a
+       skill body, and offering to put it "back" into an agent template is
+       the same mistake pointing the other way. The pending FILE is per-type
        already (`convFiles`), like the transcripts. */
     convOffer = null;
+    convUndo = null;
     // Clone rather than reuse the stored reference, so editing a resumed
     // draft doesn't mutate the persisted copy in place.
     draft = incoming ? JSON.parse(JSON.stringify(incoming)) : makeDraft();
@@ -3729,9 +3872,51 @@
       renderLeftPane();
     }
     else if (t.hasAttribute('data-sk-offer')) {
-      var take = t.getAttribute('data-sk-offer') === 'take';
-      var names = convOffer ? convOffer.names.slice() : [];
-      if (take && convOffer) {
+      var act = t.getAttribute('data-sk-offer');
+
+      /* Put the panel back to exactly what it held before the accept, and
+         hand the proposal back with it — undoing "Replace" returns you to
+         the state where there is a proposal you have not taken, not to a
+         state where it never existed. It comes back shut, because you have
+         already seen it. */
+      if (act === 'undo' && convUndo) {
+        var back = convUndo;
+        back.names.forEach(function (k) { draft[k] = back.fields[k]; });
+        check = null;
+        back.names.forEach(function (k) { dropProblem(k); });
+        convUndo = null;
+        if (back.offer) { convOffer = back.offer; convOffer.dismissed = true; }
+        convPatchNote = 'Put ' + fieldWords(back.names) + ' back.';
+        persist();
+        renderConfigPane();
+        syncHeadActions();
+        syncProgress();
+        flashFields(back.names);
+        renderLeftPane();
+        return;
+      }
+
+      if (act === 'show' && convOffer) {
+        convOffer.dismissed = false;
+        convPatchNote = null;
+        convOfferArrived = true;
+        renderLeftPane();
+        return;
+      }
+
+      if (!convOffer) return;
+      var take = act === 'take';
+      var names = convOffer.names.slice();
+
+      if (take) {
+        /* Capture the before-state FIRST. This is the only copy — `persist()`
+           below writes the new value straight to localStorage, and the
+           browser's own undo stack is empty because the textarea was written
+           by script rather than typed into. */
+        var previous = {};
+        names.forEach(function (k) { previous[k] = draft[k]; });
+        convUndo = { fields: previous, names: names, file: convOffer.file, offer: convOffer };
+
         names.forEach(function (k) { draft[k] = convOffer.fields[k]; });
         /* The same bookkeeping a keystroke in those fields does. Replacing a
            whole body and leaving a green Check verdict on screen would keep
@@ -3745,11 +3930,13 @@
         syncHeadActions();
         syncProgress();
         flashFields(names);
+        convOffer = null;
+        convPatchNote = 'Wrote ' + fieldWords(names) + ' from ' + (convUndo.file || 'the file') + '.';
+      } else {
+        /* SHUT, not gone. The proposal stays reachable — see `offerHtml`. */
+        convOffer.dismissed = true;
+        convPatchNote = null;
       }
-      convPatchNote = take
-        ? 'Wrote ' + fieldWords(names) + ' from the file.'
-        : 'Left ' + fieldWords(names) + ' as you had ' + (names.length > 1 ? 'them' : 'it') + '.';
-      convOffer = null;
       renderLeftPane();
     }
     else if (t.hasAttribute('data-ag-send')) {
@@ -3895,8 +4082,8 @@
       if (!window.confirm('Discard this ' + cfg().label.toLowerCase() + ' draft? It is only saved in this browser and cannot be recovered.')) return;
       discardDraft(type);
       draft = makeDraft(); bundle = null; check = null; problems = [];
-      // The offer described fields that no longer exist.
-      convOffer = null; convFiles[type] = null;
+      // The offer and the undo both describe fields that no longer exist.
+      convOffer = null; convUndo = null; convFiles[type] = null;
       /* Clear the review state with it. Discarding after a save left
          `reviewInProgress` true and the success banner pinned over an empty
          form whose Save and Check were both disabled — a builder only a
