@@ -40,6 +40,22 @@ narrow viewport, the scale case).
 ### Data present, no suggestions authored
 ![Admin on readable data nobody has written a question against](admin-6-unauthored.jpg)
 
+### No authored question anywhere — derived from the metric definitions
+The state nearly every real instance is in, because until this branch nothing
+in the product could write an authored question. The row is built from the
+canonical metric definitions: a trend where the definition declares a grain and
+a time column, the current value where it declares neither. Captured on a
+second instance whose packages have had `example_questions` cleared, so this is
+the fallback rendering rather than a seeded special case. It renders the
+first-visit copy (that instance's journey has nobody asking anything yet),
+which is also the moment these questions matter most — the first screen of a
+new deployment, before any admin has written one.
+
+![The four suggestions derived from metric definitions](admin-7-derived-from-metrics.jpg)
+
+### The same, at 420px
+![The derived suggestions at 420px](admin-7b-derived-narrow-420.jpg)
+
 ### Agent pointed at an empty package
 ![The agent's data exists but has nothing in it](admin-x1-scope-empty.jpg)
 
@@ -113,6 +129,8 @@ narrow viewport, the scale case).
 
 ---
 
-27 captures, 1.6 MB. These are review artefacts, not documentation — delete the
+29 captures, 1.7 MB. Every one except the two scale captures
+(`admin-x8` / `admin-x9`, whose content this branch did not change) was re-shot
+against the current head. These are review artefacts, not documentation — delete the
 directory after the PR merges if you would rather not carry them
 (`git rm -r docs/screens/chat-landing`).
