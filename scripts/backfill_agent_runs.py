@@ -135,6 +135,11 @@ def _row_params(job: sa.Row) -> dict | None:
         # fact, so it takes the honest broader label.
         "trigger_kind": "schedule" if schedule_id else "api",
         "trigger_ref": schedule_id,
+        # Historic jobs only ever stored the MODEL-EFFECTIVE prompt, so a
+        # backfilled structured-output run carries the schema directive that
+        # a live run (which records the caller's own input) does not. The
+        # caller's text is the head of it either way; there is nothing to
+        # reconstruct it from here, and dropping the row would be worse.
         "prompt": payload.get("prompt") or "",
         "job_id": job.id,
         "session_id": result.get("session_id") or payload.get("chat_id"),

@@ -63,6 +63,31 @@ def parse_schema_validation_error(error: str) -> Optional[dict]:
     }
 
 
+def measured_cost_usd(agent_id: Optional[str], session_id: Optional[str]) -> Optional[float]:
+    """The turn's measured USD cost, or ``None`` if it cannot be measured.
+
+    Cost is an ENRICHMENT of the run row, never a precondition for writing
+    it: the lookup runs a query of its own, and a query that fails must not
+    be able to stop the close (here) or fail the request that the close sits
+    on (the synchronous path in ``app/api/agent_runtime.py``). Both callers
+    would otherwise evaluate it OUTSIDE their own guard — Python builds a
+    keyword argument before entering the function meant to swallow it.
+
+    Priced per ``llm_usage`` row at the model each call actually used;
+    pricing summed tokens at the agent's CURRENT model would reprice a
+    finished run whenever its owner edits the agent.
+    """
+    if not agent_id or not session_id:
+        return None
+    try:
+        from app.chat.agent_usage import cost_usd_for_session
+
+        return cost_usd_for_session(agent_id, session_id)
+    except Exception:
+        logger.warning("could not price agent run for session %s (non-fatal)", session_id, exc_info=True)
+        return None
+
+
 def close_agent_run_for_job(
     job: dict, status: str, *, result: Optional[dict] = None, error: Optional[str] = None
 ) -> None:
@@ -107,33 +132,28 @@ def close_agent_run_for_job(
         repo = agent_runs_repo()
 
         # A `timed_out` result does NOT mean the turn finished: the job
-        # bounds one WAIT leg and the turn keeps generating server-side.
-        # Closing it `succeeded` would file a still-running turn as
-        # finished, usually with an empty answer, and make the row terminal
-        # so the continuation leg could never close it truthfully.
+        # bounds one WAIT leg and the turn keeps generating server-side on
+        # `session_id`. Closing it `succeeded` would file a still-running
+        # turn as finished, usually with an empty answer.
+        #
+        # It is still TERMINAL for the run, though, and that is the part
+        # worth being exact about. Nothing enqueues another leg on its own
+        # — `app/worker/kinds.py` leaves "re-poll or enqueue another
+        # continue leg" to the caller — so a run parked `running` here has
+        # no guaranteed future writer and would sit in-progress forever.
+        # `failed` is what this row actually knows: the execution's bounded
+        # wait ended without an answer reaching it. It does not claim the
+        # model failed, which is why the session id and the tokens already
+        # spent ride along — the chat stays reachable from the run.
         if run_status == "succeeded" and result.get("timed_out") and not result.get("answer"):
-            row = repo.get_by_job_id(job["id"])
-            if row is not None:
-                repo.close_run(
-                    row["id"],
-                    "running",
-                    session_id=session_id,
-                    tokens_input=usage.get("input"),
-                    tokens_output=usage.get("output"),
-                    tokens_cache_read=usage.get("cache_read"),
-                    tokens_cache_creation=usage.get("cache_creation"),
-                )
-            return
+            run_status = "failed"
+            error_code = "wait_exhausted"
+            error_message = (
+                "the bounded wait for this run ended before an answer arrived; "
+                "the turn may have continued server-side — open the session to check"
+            )
 
-        cost = None
-        agent_id = (job.get("payload_json") or {}).get("agent_id")
-        if agent_id and session_id:
-            # Priced per `llm_usage` row at the model each call actually
-            # used; pricing summed tokens at the agent's CURRENT model would
-            # reprice a finished run whenever its owner edits the agent.
-            from app.chat.agent_usage import cost_usd_for_session
-
-            cost = cost_usd_for_session(agent_id, session_id)
+        cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
         repo.close_by_job_id(
             job["id"],
             run_status,

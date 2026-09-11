@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app.worker.kinds import SCHEMA_VALIDATION_ERROR_PREFIX
 from app.worker.runtime import _parse_schema_validation_error
 
@@ -122,3 +124,187 @@ class TestTheBackfillReadsTheStatusTheJobsTableActuallyWrites:
             error = None
 
         assert _row_params(_Row()) is None
+
+
+class TestPricingNeverDecidesWhetherTheRunIsRecorded:
+    """Cost is an enrichment of the run row, not a precondition for it.
+
+    Both close paths build the cost as a KEYWORD ARGUMENT, which Python
+    evaluates before entering the frame meant to swallow a repository
+    failure. A raising price lookup therefore escaped the guard: on the
+    synchronous path it turned a completed, already-charged turn into a
+    500 with its idempotency reservation unfulfilled; on the worker path
+    it skipped the close entirely and stranded the run non-terminal.
+    """
+
+    def test_a_failing_price_lookup_is_swallowed(self, monkeypatch):
+        from app.chat import agent_usage
+        from app.chat.agent_run_close import measured_cost_usd
+
+        def boom(agent_id, session_id):
+            raise RuntimeError("llm_usage is unreachable")
+
+        monkeypatch.setattr(agent_usage, "cost_usd_for_session", boom)
+        assert measured_cost_usd("agent_1", "sess_1") is None
+
+    def test_a_run_with_no_session_is_not_priced(self, monkeypatch):
+        # Nothing to sum, and no reason to touch the usage table for it.
+        from app.chat import agent_usage
+        from app.chat.agent_run_close import measured_cost_usd
+
+        def never(agent_id, session_id):  # pragma: no cover - must not run
+            raise AssertionError("priced a run that has no session")
+
+        monkeypatch.setattr(agent_usage, "cost_usd_for_session", never)
+        assert measured_cost_usd("agent_1", None) is None
+        assert measured_cost_usd("agent_1", "") is None
+        assert measured_cost_usd(None, "sess_1") is None
+
+    def test_a_working_lookup_is_passed_through(self, monkeypatch):
+        from app.chat import agent_usage
+        from app.chat.agent_run_close import measured_cost_usd
+
+        monkeypatch.setattr(agent_usage, "cost_usd_for_session", lambda a, s: 0.25)
+        assert measured_cost_usd("agent_1", "sess_1") == 0.25
+
+    def test_the_sync_close_still_records_the_run_when_pricing_fails(self, monkeypatch):
+        """End to end on the synchronous seam: the row lands, unpriced."""
+        from app.api import agent_runtime as runtime
+        from app.chat import agent_usage
+
+        closed: list[dict] = []
+
+        class FakeRepo:
+            def close_run(self, run_id, status, **kw):
+                closed.append({"id": run_id, "status": status, **kw})
+                return True
+
+        def boom(agent_id, session_id):
+            raise RuntimeError("llm_usage is unreachable")
+
+        monkeypatch.setattr(runtime, "agent_runs_repo", lambda: FakeRepo())
+        monkeypatch.setattr(agent_usage, "cost_usd_for_session", boom)
+
+        # Escaping here would propagate out of `_close_sync_run` and 500 a
+        # turn the caller has already been charged for.
+        runtime._close_sync_run(
+            "run_1",
+            {"id": "agent_1"},
+            {"answer": "hi", "chat_id": "sess_1"},
+            {"input": 1, "output": 2},
+            200,
+            {},
+        )
+
+        assert len(closed) == 1, "the unpriced run must still be recorded"
+        assert closed[0]["status"] == "succeeded"
+        assert closed[0]["cost_usd"] is None
+        assert closed[0]["tokens_input"] == 1
+
+
+class TestAnExhaustedWaitEndsTheRun:
+    """A job bounds one WAIT leg, not the turn — but nothing enqueues
+    another leg on its own, so a run parked `running` here has no future
+    writer and would sit in-progress forever. It must end, and it must not
+    claim an answer it never received."""
+
+    def _closed(self, monkeypatch):
+        import src.repositories as repositories
+
+        calls: list[dict] = []
+
+        class FakeRepo:
+            def get_by_job_id(self, job_id):  # pragma: no cover - must not be needed
+                raise AssertionError("the exhausted-wait path should close by job id")
+
+            def close_by_job_id(self, job_id, status, **kw):
+                calls.append({"job_id": job_id, "status": status, **kw})
+                return True
+
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRepo())
+        return calls
+
+    def test_it_closes_failed_rather_than_parking_the_run(self, monkeypatch):
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={
+                "answer": "",
+                "session_id": "sess_1",
+                "timed_out": True,
+                "usage": {"input": 900, "output": 0},
+            },
+        )
+        assert len(calls) == 1
+        assert calls[0]["status"] == "failed"
+        assert calls[0]["error_code"] == "wait_exhausted"
+        # The chat stays reachable from the run, and the tokens the turn
+        # already spent are not thrown away just because no answer arrived.
+        assert calls[0]["session_id"] == "sess_1"
+        assert calls[0]["tokens_input"] == 900
+        assert not calls[0]["summary"], "a run with no answer must not invent one"
+
+    def test_a_timeout_that_still_produced_an_answer_succeeds(self, monkeypatch):
+        # The `done` frame can land just after the last assistant_message
+        # but before the wait expires. That answer is real — serve it.
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={"answer": "the report is ready", "session_id": "sess_1", "timed_out": True},
+        )
+        assert calls[0]["status"] == "succeeded"
+        assert calls[0]["summary"] == "the report is ready"
+
+
+class TestADispatchFailureNeverStrandsARun:
+    """The run row is opened BEFORE dispatch, so anything raising between
+    that open and a terminal write owns a row with no job id — no worker
+    will ever find it, and no later request knows it exists."""
+
+    def test_an_unenumerated_failure_abandons_the_run_and_re_raises(self, monkeypatch):
+        from app.api import agent_runtime as runtime
+
+        closed: list[dict] = []
+
+        class FakeRepo:
+            def close_run(self, run_id, status, **kw):
+                closed.append({"id": run_id, "status": status, **kw})
+                return True
+
+        monkeypatch.setattr(runtime, "agent_runs_repo", lambda: FakeRepo())
+
+        with pytest.raises(RuntimeError, match="the jobs table is unreachable"):
+            with runtime._abandon_run_on_dispatch_failure("run_1"):
+                raise RuntimeError("the jobs table is unreachable")
+
+        assert len(closed) == 1, "a failed dispatch must not leave the run queued"
+        assert closed[0]["id"] == "run_1"
+        assert closed[0]["error_code"] == "dispatch_failed"
+        assert "the jobs table is unreachable" in closed[0]["error_message"]
+
+    def test_a_clean_dispatch_writes_nothing(self, monkeypatch):
+        from app.api import agent_runtime as runtime
+
+        def never():  # pragma: no cover - must not run
+            raise AssertionError("a successful dispatch must not touch the run row")
+
+        monkeypatch.setattr(runtime, "agent_runs_repo", never)
+        with runtime._abandon_run_on_dispatch_failure("run_1"):
+            pass
+
+    def test_a_run_that_was_never_opened_is_not_invented(self, monkeypatch):
+        from app.api import agent_runtime as runtime
+
+        def never():  # pragma: no cover - must not run
+            raise AssertionError("there is no run row to close")
+
+        monkeypatch.setattr(runtime, "agent_runs_repo", never)
+        with pytest.raises(RuntimeError):
+            with runtime._abandon_run_on_dispatch_failure(None):
+                raise RuntimeError("boom")

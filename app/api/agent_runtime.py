@@ -42,12 +42,14 @@ rules governing a reservation whose owning request crashed.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -59,8 +61,8 @@ from app.auth.access import can_access, is_user_admin, require_agent_profiles_en
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.agent_run_close import reconcile_run_with_job
-from app.chat.agent_usage import agent_config_hash, cost_usd_for_session, usage_for_session
+from app.chat.agent_run_close import measured_cost_usd, reconcile_run_with_job
+from app.chat.agent_usage import agent_config_hash, usage_for_session
 from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 from app.chat.headless import run_one_shot
@@ -413,6 +415,29 @@ def _open_response_run(
         return None
 
 
+@contextlib.contextmanager
+def _abandon_run_on_dispatch_failure(run_id: Optional[str]) -> Iterator[None]:
+    """Never let a run survive its own dispatch as a phantom.
+
+    The run row is opened BEFORE dispatch so queued work is visible at once,
+    which means every raising path between that open and a terminal write
+    owns a row nothing else can reach: it has no job id, so no worker will
+    find it, and no later request knows it exists. The enumerated refusals
+    (chat disabled, the concurrency cap) call :func:`_abandon_run` with
+    their own error code; this covers the rest — a failing ``enqueue``, or
+    anything raising out of the synchronous leg.
+
+    Re-entrant with those explicit calls by construction: ``close_run`` only
+    writes a row that is still non-terminal, so a run already abandoned or
+    already closed keeps the precise status it was given.
+    """
+    try:
+        yield
+    except BaseException as exc:
+        _abandon_run(run_id, "dispatch_failed", f"{type(exc).__name__}: {exc}")
+        raise
+
+
 def _run_repo_best_effort(what: str, fn: Any, *args: Any, **kwargs: Any) -> None:
     """Call one ``agent_runs`` write, swallowing whatever it raises.
 
@@ -441,6 +466,7 @@ def _close_sync_run(
     here.
     """
     ok = status_code == 200
+    cost = measured_cost_usd(agent["id"], run_result.get("chat_id"))
     _run_repo_best_effort(
         "close_run",
         agent_runs_repo().close_run,
@@ -455,10 +481,13 @@ def _close_sync_run(
         tokens_cache_read=usage.get("cache_read"),
         tokens_cache_creation=usage.get("cache_creation"),
         # Priced per `llm_usage` row at the model each call actually used —
-        # see `cost_usd_for_session`. Summing the turn's tokens and pricing
+        # see `measured_cost_usd`. Summing the turn's tokens and pricing
         # them at `agent["model"]` would reprice the whole run whenever an
-        # owner edits the agent mid-flight.
-        cost_usd=cost_usd_for_session(agent["id"], run_result.get("chat_id") or ""),
+        # owner edits the agent mid-flight. Measured BEFORE the call, and
+        # self-guarding, because a keyword argument is built before the
+        # `_run_repo_best_effort` frame that would otherwise swallow it —
+        # this sits on the request's success path.
+        cost_usd=cost,
     )
 
 
@@ -538,121 +567,136 @@ async def _create_agent_response_impl(
     # there, quietly wrong in exactly the trigger filter this column exists
     # to serve.
     trigger_kind = _trigger_kind_for_request(request)
-    run_id = _open_response_run(agent, user, effective_input, trigger_kind)
+    # The CALLER-authored input, not `effective_input`. The run row is the
+    # record an owner reads to see what their agent was asked, and the
+    # schema directive appended above is ours, not theirs — storing it would
+    # end every structured-output run's prompt with the same boilerplate and
+    # make the record stop matching the request that produced it. Nothing is
+    # lost: the directive is derived from `response_format`.
+    run_id = _open_response_run(agent, user, body.input, trigger_kind)
 
-    if body.background:
-        job = jobs_repo().enqueue(
-            JOB_KIND,
-            {
-                "mode": "fresh",
-                "owner_user_id": user["id"],
-                "owner_email": user["email"],
-                "agent_id": agent["id"],
-                "prompt": effective_input,
-                "metadata": metadata,
-                "response_format": response_format,
-            },
-        )
-        status_code = 202
-        result_body: dict = {"job_id": job["id"]}
-        if run_id:
-            _run_repo_best_effort("attach_job", agent_runs_repo().attach_job, run_id, job["id"])
-            # The enqueue above wakes an idle worker at once, so this short
-            # job may already be finished — in which case its close found no
-            # run to close. See `reconcile_run_with_job`.
-            reconcile_run_with_job(job["id"])
-    else:
-        manager = get_current_chat_manager()
-        if manager is None:
-            _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
-            raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
-
-        try:
-            run_result = await run_one_shot(
-                manager,
-                user_email=user["email"],
-                agent_id=agent["id"],
-                prompt=effective_input,
-                timeout_s=timeout_s,
-                owner_user_id=user["id"],
-            )
-        except ConcurrencyCapHit as exc:
-            _abandon_run(run_id, "concurrency_cap", str(exc))
-            # Mirrors `app/api/chat.py::create_session`'s 429 for the same
-            # underlying condition — this router's own `detail.code`
-            # envelope shape (every other error here uses `code`, not
-            # `chat.py`'s `kind`).
-            raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
-
-        if run_result["timed_out"] and not run_result["answer"]:
-            # Genuine timeout with nothing usable collected yet. The turn
-            # keeps running server-side — this only bounds the WAIT.
-            # Degrade to a background job that resumes waiting on the SAME
-            # chat_id (no re-send of the prompt).
+    # Every exit from the dispatch below must leave the run row in a
+    # state something can still act on. The explicit `_abandon_run`
+    # calls inside carry precise error codes for the conditions they
+    # know about; this catches the ones nobody enumerated — an enqueue
+    # that fails, or anything raising out of the synchronous leg — which
+    # would otherwise strand a `queued` run with no job id and no worker
+    # able to ever close it. Re-abandoning an already-closed run is a
+    # no-op: `close_run` is guarded on the row being non-terminal.
+    with _abandon_run_on_dispatch_failure(run_id):
+        if body.background:
             job = jobs_repo().enqueue(
                 JOB_KIND,
                 {
-                    "mode": "continue",
+                    "mode": "fresh",
                     "owner_user_id": user["id"],
                     "owner_email": user["email"],
                     "agent_id": agent["id"],
-                    "chat_id": run_result["chat_id"],
+                    "prompt": effective_input,
                     "metadata": metadata,
                     "response_format": response_format,
                 },
             )
             status_code = 202
-            result_body = {"job_id": job["id"]}
+            result_body: dict = {"job_id": job["id"]}
             if run_id:
                 _run_repo_best_effort("attach_job", agent_runs_repo().attach_job, run_id, job["id"])
+                # The enqueue above wakes an idle worker at once, so this short
+                # job may already be finished — in which case its close found no
+                # run to close. See `reconcile_run_with_job`.
                 reconcile_run_with_job(job["id"])
         else:
-            # Either the turn genuinely completed, OR the wait timed out but
-            # the sink had already collected an answer beforehand (e.g. the
-            # "done" frame landed in the small window right after the last
-            # assistant_message frame but before asyncio.wait_for's timeout
-            # fired) — serve it now rather than degrading to a background
-            # job for an answer already in hand.
-            usage_accumulator_flush()
-            usage = usage_for_session(agent["id"], run_result["chat_id"])
+            manager = get_current_chat_manager()
+            if manager is None:
+                _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
+                raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
-            # C13: a schema_validation_failed 422 must not orphan a paid run
-            # — the run already spent tokens and has a session_id/usage/raw
-            # answer in hand. Build a structured 422 body (not an
-            # HTTPException) so it flows through the SAME idempotency-store
-            # path below as every other terminal response: a retry under the
-            # same Idempotency-Key replays this 422 verbatim instead of
-            # re-running `run_one_shot`.
-            ok, parsed, validation_error = validate(run_result["answer"], response_format)
-            if response_format is not None and not ok:
-                status_code = 422
-                result_body = {
-                    "code": "schema_validation_failed",
-                    "message": validation_error,
-                    "session_id": run_result["chat_id"],
-                    "usage": usage,
-                    "raw_answer": run_result["answer"],
-                }
+            try:
+                run_result = await run_one_shot(
+                    manager,
+                    user_email=user["email"],
+                    agent_id=agent["id"],
+                    prompt=effective_input,
+                    timeout_s=timeout_s,
+                    owner_user_id=user["id"],
+                )
+            except ConcurrencyCapHit as exc:
+                _abandon_run(run_id, "concurrency_cap", str(exc))
+                # Mirrors `app/api/chat.py::create_session`'s 429 for the same
+                # underlying condition — this router's own `detail.code`
+                # envelope shape (every other error here uses `code`, not
+                # `chat.py`'s `kind`).
+                raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+
+            if run_result["timed_out"] and not run_result["answer"]:
+                # Genuine timeout with nothing usable collected yet. The turn
+                # keeps running server-side — this only bounds the WAIT.
+                # Degrade to a background job that resumes waiting on the SAME
+                # chat_id (no re-send of the prompt).
+                job = jobs_repo().enqueue(
+                    JOB_KIND,
+                    {
+                        "mode": "continue",
+                        "owner_user_id": user["id"],
+                        "owner_email": user["email"],
+                        "agent_id": agent["id"],
+                        "chat_id": run_result["chat_id"],
+                        "metadata": metadata,
+                        "response_format": response_format,
+                    },
+                )
+                status_code = 202
+                result_body = {"job_id": job["id"]}
+                if run_id:
+                    _run_repo_best_effort("attach_job", agent_runs_repo().attach_job, run_id, job["id"])
+                    reconcile_run_with_job(job["id"])
             else:
-                result_body = {
-                    "answer": run_result["answer"],
-                    "session_id": run_result["chat_id"],
-                    "response_id": uuid.uuid4().hex,
-                    "usage": usage,
-                    "agent_config_hash": agent_config_hash(agent),
-                    "request_id": request_id,
-                }
-                if response_format is not None:
-                    result_body["parsed"] = parsed
-                status_code = 200
+                # Either the turn genuinely completed, OR the wait timed out but
+                # the sink had already collected an answer beforehand (e.g. the
+                # "done" frame landed in the small window right after the last
+                # assistant_message frame but before asyncio.wait_for's timeout
+                # fired) — serve it now rather than degrading to a background
+                # job for an answer already in hand.
+                usage_accumulator_flush()
+                usage = usage_for_session(agent["id"], run_result["chat_id"])
 
-            # A SYNC turn that finished here is never seen by the worker, so
-            # this is the only place its run can be closed. A 422 closes the
-            # run too rather than abandoning it: it spent tokens and holds a
-            # session id (the C13 note above), and leaving it `queued`
-            # forever would show a phantom in-flight run on every surface.
-            if run_id:
-                _close_sync_run(run_id, agent, run_result, usage, status_code, result_body)
+                # C13: a schema_validation_failed 422 must not orphan a paid run
+                # — the run already spent tokens and has a session_id/usage/raw
+                # answer in hand. Build a structured 422 body (not an
+                # HTTPException) so it flows through the SAME idempotency-store
+                # path below as every other terminal response: a retry under the
+                # same Idempotency-Key replays this 422 verbatim instead of
+                # re-running `run_one_shot`.
+                ok, parsed, validation_error = validate(run_result["answer"], response_format)
+                if response_format is not None and not ok:
+                    status_code = 422
+                    result_body = {
+                        "code": "schema_validation_failed",
+                        "message": validation_error,
+                        "session_id": run_result["chat_id"],
+                        "usage": usage,
+                        "raw_answer": run_result["answer"],
+                    }
+                else:
+                    result_body = {
+                        "answer": run_result["answer"],
+                        "session_id": run_result["chat_id"],
+                        "response_id": uuid.uuid4().hex,
+                        "usage": usage,
+                        "agent_config_hash": agent_config_hash(agent),
+                        "request_id": request_id,
+                    }
+                    if response_format is not None:
+                        result_body["parsed"] = parsed
+                    status_code = 200
+
+                # A SYNC turn that finished here is never seen by the worker, so
+                # this is the only place its run can be closed. A 422 closes the
+                # run too rather than abandoning it: it spent tokens and holds a
+                # session id (the C13 note above), and leaving it `queued`
+                # forever would show a phantom in-flight run on every surface.
+                if run_id:
+                    _close_sync_run(run_id, agent, run_result, usage, status_code, result_body)
 
     response.status_code = status_code
 

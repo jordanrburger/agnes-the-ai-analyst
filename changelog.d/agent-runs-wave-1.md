@@ -1,7 +1,7 @@
 ### Added
 - **Agent runs are now recorded, whatever started them.** A new `agent_runs`
   table holds one row per agent execution — a schedule coming due, an inbound
-  API call, another agent delegating, or you pressing Run — opened at dispatch
+  API call, or you pressing Run — opened at dispatch
   (so a queued run is visible, not a gap) and closed with the outcome, the
   token counts and the USD cost. Read it with `agnes agent runs <slug>`,
   `agnes agent run <slug> <run-id>`, the `agent_runs`/`agent_run_get` MCP
@@ -29,10 +29,13 @@
   filtered on `jobs.status = 'completed'`, which only ever exists in the public
   job serialization — the table itself stores `done` — so a first run
   reconstructed failures and silently skipped every successful run.
-- **A timed-out agent run is no longer recorded as a success.** An
-  `agent_response` job bounds one wait leg, not the turn; a `timed_out` result
-  with no answer now leaves the run `running` for the continuation leg to close,
-  instead of filing a still-generating turn as succeeded with an empty answer.
+- **A timed-out agent run is no longer recorded as a success, nor left
+  in-progress forever.** An `agent_response` job bounds one wait leg, not the
+  turn, so a `timed_out` result with no answer was filing a still-generating
+  turn as succeeded with an empty answer. It is now recorded as failed with
+  `wait_exhausted`, carrying the session id and the tokens already spent so
+  the chat stays reachable — nothing enqueues another leg on its own, so a run
+  parked in-progress here would have had no future writer at all.
 - **A schema-validation failure keeps its session, tokens and cost.** That
   failure carries a finished, already-paid turn, and the run row was recording
   the most expensive run shape as the emptiest one.
@@ -55,5 +58,19 @@
   could be claimed and completed in the window before its run row knew the job
   id — the worker's close then found nothing to close. Both dispatch paths now
   reconcile against the job's own state once the binding exists.
+- **A failing cost lookup can no longer turn a finished answer into a 500.**
+  Run cost was built as a keyword argument, which Python evaluates before
+  entering the frame meant to swallow bookkeeping failures, so a transient
+  `llm_usage` read error replaced a completed, already-charged response with an
+  error and left its idempotency reservation unfulfilled. Pricing is now
+  measured inside the guard and the run is simply recorded unpriced.
+- **Deleting an agent no longer silently keeps its run history.** The cascade
+  swallowed every failure, not just the one it was written for (`agent_runs` is
+  Postgres-only, so a DuckDB-backed instance has nothing to delete) — a real
+  delete failure left the run prompts orphaned under a deleted agent with
+  nothing to surface the leak.
+- **A run records the prompt its caller wrote.** A structured-output run was
+  storing the model-effective input, so every such run's recorded prompt ended
+  with the schema directive Agnes appends rather than matching the request.
 - `agnes agent runs` / `agnes agent run` label their result origin, like every
   other read surface.

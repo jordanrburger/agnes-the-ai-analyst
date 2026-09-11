@@ -40,7 +40,8 @@ from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from src.object_store import object_store
 from src.repositories import (
-access_token_repo,
+    RequiresPostgresBackend,
+    access_token_repo,
     agent_artifacts_repo,
     agent_memories_repo,
     agent_runs_repo,
@@ -856,17 +857,22 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     agent_schedules_repo().delete_for_agent(agent_id)
 
     # Runs die with the agent too (agent-operations-surface wave 1). Wrapped
-    # rather than bare, because `agent_runs` is Postgres-only (A3 ratchet):
-    # on a DuckDB-backed instance the factory raises, and a delete that
-    # already removed the agent must still return 204 rather than 501 for
-    # a table that never held anything on this backend.
+    # rather than bare for exactly ONE condition: `agent_runs` is
+    # Postgres-only (A3 ratchet), so on a DuckDB-backed instance the factory
+    # raises for a table that never held anything here, and a delete that
+    # already removed the agent must still return 204 rather than 501.
+    #
+    # Deliberately NOT a bare `except Exception`. A real delete failure on
+    # Postgres must propagate exactly as the schedules and memories cascades
+    # above do — the rows carry the run prompts, and swallowing the error
+    # would leave them orphaned under a deleted agent with nothing to
+    # surface the leak.
     try:
         agent_runs_repo().delete_for_agent(agent_id)
-    except Exception:
-        logger.warning(
-            "agent.delete cascade: could not delete agent_runs rows for agent %s (non-fatal)",
+    except RequiresPostgresBackend:
+        logger.info(
+            "agent.delete cascade: agent_runs is Postgres-only; nothing to delete for agent %s",
             agent_id,
-            exc_info=True,
         )
 
 

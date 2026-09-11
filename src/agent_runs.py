@@ -1,7 +1,14 @@
 """Vocabulary and helpers for ``agent_runs`` — the record of an agent run.
 
-One row per agent execution, whatever triggered it (a schedule, an inbound
-call, a delegation, or the owner pressing Run). Wave 1 of
+One row per agent execution, whatever triggered it. Wave 1 writes the rows
+for the two paths that dispatch through the ``agent_response`` job queue —
+``POST /responses`` (manual or API) and a due ``agent_schedules`` row. A
+``delegation`` gets NO row yet and is not claimed to:
+``ChatManager.handle_delegation`` spawns its child session directly rather
+than through that queue, so it has neither a dispatch nor a close seam to
+hook. The trigger kind is reserved below and every read surface already
+accepts it, so wiring it later adds rows without changing any contract. Wave
+1 of
 ``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``:
 the row is the thing every later surface (the rail's attention badge, the
 per-agent runs table, the CLI/MCP run tools) is a projection of.
@@ -26,7 +33,9 @@ TRIGGER_KINDS = frozenset(
     {
         "manual",  # the owner (or a user the agent is shared with) asked
         "schedule",  # an `agent_schedules` row came due
-        "webhook",  # an inbound trigger fired (wave 4)
+        "webhook",  # an inbound trigger fired (reserved, wave 4)
+        # Reserved: delegation does not go through the `agent_response` job
+        # queue, so wave 1 writes no row for it (module docstring above).
         "delegation",  # another agent delegated one sub-request to this one
         "api",  # a PAT-authenticated `POST /responses` from outside
     }
