@@ -1,0 +1,96 @@
+"""One rule for suggestion chips, on every builder.
+
+A chip is a command whose effect cannot be known until after the click. Three
+of the five builders used to fire a turn on click, and all five replaced their
+page-authored starters with the MODEL's follow-up suggestions after every turn
+— "Make it stricter about numbers", aimed at work that already existed.
+
+The rule now, everywhere:
+
+  - the only chips are the page's own STARTERS, written by us;
+  - they show only before the author has said anything;
+  - clicking one FILLS the message box, it never sends;
+  - the turn schema does not ask the model for suggestions at all.
+
+This file is the ratchet. A new builder that skips any part of it fails here
+rather than shipping a fifth dialect.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+#: Every surface with a builder conversation, and the root it pre-fills into.
+BUILDERS = {
+    "skills": ROOT / "app/web/templates/skills.html",
+    "agents": ROOT / "app/web/templates/agents.html",
+    "semantic model": ROOT / "app/web/templates/semantic_model_builder.html",
+    "MCP source": ROOT / "app/web/static/js/components/mcp_builder.js",
+    "data package": ROOT / "app/web/static/js/components/package_drawer.js",
+}
+
+#: Every turn endpoint behind them.
+ADAPTERS = {
+    "skills": ROOT / "app/api/entity_builder.py",
+    "agents": ROOT / "app/api/agent_builder.py",
+    "semantic model": ROOT / "app/api/semantic_model_builder.py",
+    "MCP source": ROOT / "app/api/mcp_builder.py",
+    "data package": ROOT / "app/api/package_builder.py",
+}
+
+
+@pytest.fixture(scope="module")
+def shell() -> str:
+    return (ROOT / "app/web/static/js/components/builder_shell.js").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", sorted(BUILDERS))
+def test_a_chip_click_fills_the_box_and_does_not_send(name):
+    """The failure this prevents is one click rewriting a half-finished brief
+    with a sentence the author never read in full."""
+    src = BUILDERS[name].read_text(encoding="utf-8")
+    assert "prefillComposer" in src, f"{name}: a chip click does not pre-fill"
+    for firing in ("sendTurn(t.getAttribute('data-ag-chip'))",
+                   "sendBuilderTurn(t.closest('[data-ag-chip]').getAttribute('data-ag-chip'))"):
+        assert firing not in src, f"{name}: a chip still fires a turn on click"
+
+
+@pytest.mark.parametrize("name", sorted(BUILDERS))
+def test_the_model_never_writes_a_chip(name):
+    """`convChips` was the variable each page filled from `body.suggestions`.
+    Its absence is the check: a starter list is page-authored and named so."""
+    src = BUILDERS[name].read_text(encoding="utf-8")
+    assert "convChips" not in src, (
+        f"{name}: the model's follow-up suggestions are being rendered as chips again"
+    )
+    assert "body.suggestions" not in src, f"{name}: reads suggestions off the turn"
+
+
+@pytest.mark.parametrize("name", sorted(BUILDERS))
+def test_starters_stand_down_once_the_author_has_spoken(name):
+    """Starters describe a thing that does not exist yet. Mid-conversation they
+    offer to start over on top of real work."""
+    src = BUILDERS[name].read_text(encoding="utf-8")
+    assert "startersApply()" in src or "authorHasSpoken()" in src, (
+        f"{name}: nothing withdraws the starters once the conversation begins"
+    )
+
+
+@pytest.mark.parametrize("name", sorted(ADAPTERS))
+def test_the_turn_does_not_ask_for_suggestions(name):
+    """Three sentences of schema a turn, for a control nothing renders."""
+    src = ADAPTERS[name].read_text(encoding="utf-8")
+    assert '"suggestions": {' not in src, f"{name}: the turn schema still asks for chips"
+    assert "SUGGESTIONS_DESCRIPTION" not in src
+
+
+def test_the_shell_promises_the_pre_fill_to_everyone(shell):
+    """The accessible name says the button fills the box. It was opt-in while
+    three builders still sent on click; with all five pre-filling, an opt-in
+    only leaves room for the next one to forget."""
+    assert "o.prefillChips ?" not in shell
+    assert 'aria-label="Put \\u201c' in shell

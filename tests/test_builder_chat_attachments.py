@@ -1152,11 +1152,14 @@ class TestTheReviewRoundsFindings:
         block = page.split("function touchDraft()")[1].split("function discardDraft")[0]
         assert "syncProgress();" in block
 
-    def test_the_chip_label_is_opt_in(self, shell, page):
-        """Three other builders still send on click. An unconditional
-        "Put … in the message box" told a screen-reader user there that the
-        button fills a box while it fired a turn."""
-        assert "o.prefillChips ? ' aria-label=" in shell
+    def test_the_chip_label_is_unconditional(self, shell, page):
+        """It used to be opt-in, because the MCP builder, the package drawer
+        and the semantic-model builder still fired a turn on click — promising
+        a screen-reader user there that the button fills a box was a lie. All
+        five pre-fill now, so the promise is always true; see
+        TestEveryBuilderTreatsAChipTheSameWay."""
+        assert "o.prefillChips ?" not in shell
+        assert "' aria-label=\"Put \\u201c' + esc(c)" in shell
         assert "prefillChips: true," in page
 
     def test_a_verdict_settles_against_the_review_s_own_type(self, page):

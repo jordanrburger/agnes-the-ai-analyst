@@ -1297,7 +1297,17 @@
     'Something that answers HR policy questions',
     'A finance agent for margin and revenue'
   ];
-  var convChips = DEFAULT_CHIPS.slice();
+  /* STARTERS ONLY. The model's follow-up suggestions used to replace these
+     after every turn — "Make the tone friendlier", against a brief that
+     already exists. A chip is a command whose effect cannot be known until
+     after the click, and pre-filling made it safer without making it clearer.
+     The starters stay because they are a different thing: page-authored,
+     shown only before the owner has said anything, and each one an example of
+     what to BUILD rather than an instruction to change something. Same rule
+     on every builder — see skills.html. */
+  function startersApply() {
+    return !conv.some(function (m) { return m.role === 'user'; });
+  }
   var touched = {};         // field -> true, cleared after one render
 
   /* ── Live preview ──
@@ -1323,7 +1333,7 @@
   var pv = preview.state;
 
   function resetBuilderPanes() {
-    conv = []; convBusy = false; convErr = null; convDraft = ''; convChips = DEFAULT_CHIPS.slice();
+    conv = []; convBusy = false; convErr = null; convDraft = '';
     builderTab = 'create'; touched = {};
     preview.reset();
     pv = preview.state;
@@ -1398,7 +1408,8 @@
       placeholder: (kind === 'create' && llmUnavailable)
         ? 'No AI is configured here — fill the configuration on the right by hand.'
         : placeholder,
-      chips: (kind === 'create' && !convBusy && !llmUnavailable) ? convChips : [],
+      chips: (kind === 'create' && !convBusy && !llmUnavailable && startersApply()) ? DEFAULT_CHIPS : [],
+      prefillChips: true,
     });
   }
 
@@ -1613,7 +1624,7 @@
   function sendBuilderTurn(text) {
     var a = current(); if (!a || convBusy) return;
     conv.push({ role: 'user', text: text });
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     /* What the panel held when this turn was dispatched. A field the owner
        edits while it is in flight belongs to them, not to the reply. */
     var sent = {};
@@ -1646,7 +1657,6 @@
       conv.push({ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') });
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
-      convChips = (body.suggestions && body.suggestions.length) ? body.suggestions : [];
       var patch = body.patch || {};
       if (Object.keys(patch).length) {
         /* Merge into the working copy. This is the one place the old

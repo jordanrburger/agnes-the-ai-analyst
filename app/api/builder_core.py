@@ -375,18 +375,6 @@ def history_prompt_section(history: Sequence[BuilderMessage]) -> List[str]:
     return lines
 
 
-#: Wording every adapter puts on its ``suggestions`` field. Spelled out here
-#: because getting it wrong produces a specific, absurd failure: the model
-#: emits the question IT is about to ask, the author clicks it, and the builder
-#: answers its own question back at them.
-SUGGESTIONS_DESCRIPTION = (
-    "Up to three things the AUTHOR might say next — their words, their voice, "
-    "answering or instructing you. Never a question you are asking them, never "
-    "second-person ('what do you want…', 'who is it for?'), and never a "
-    "restatement of the question in your own reply. Good: 'Just the sales "
-    "team', 'Make it stricter about numbers', 'Add the invoice tables'."
-)
-
 #: Markdown emphasis the reply is not supposed to contain. Every adapter's
 #: prompt says plain text, and models emit ``**bold**`` anyway — and the
 #: transcript inserts the reply as TEXT (model output is never trusted as
@@ -413,6 +401,13 @@ def plain_reply(text: str) -> str:
 
 def usable_suggestions(raw: Any, *, reply: str) -> List[str]:
     """Drop the chips that are the builder's own question, not the author's answer.
+
+    No adapter ASKS for suggestions any more — every builder page renders its
+    own curated starters and nothing else, so the schemas dropped the field
+    rather than spend three sentences a turn on a control nothing displays.
+    This stays as the filter on what a model volunteers unprompted, and
+    because ``suggestions`` is still on the response envelope: a key that
+    exists must not be able to carry the garbage described below.
 
     From an observed failure: a chip reading "Who should this package go to —
     just Sales, or Sales + Finance?", which was the question the reply was

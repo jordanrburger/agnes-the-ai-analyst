@@ -193,7 +193,6 @@
   var conv = [];
   var convBusy = false;
   var convErr = null;
-  var convChips = [];
   var convEngine = null;
   var convDraft = '';
   var DEFAULT_CHIPS = [
@@ -201,7 +200,15 @@
     'Track revenue and active customers',
     'Just describe the orders and customers tables for now'
   ];
-  convChips = DEFAULT_CHIPS.slice();
+  /* STARTERS ONLY — the model's follow-up suggestions used to replace these
+     after every turn. A chip is a command whose effect cannot be known until
+     after the click, and these ones rewrite a model that already exists. The
+     starters stay because they are page-authored, shown only before the
+     author has said anything, and each is an example of what to BUILD. Same
+     rule on every builder — see skills.html. */
+  function startersApply() {
+    return !conv.some(function (m) { return m.role === 'user'; });
+  }
 
   /* ── The document Save sends ───────────────────────────────────────────────
      Optional keys are omitted rather than emitted empty: an empty string is
@@ -310,7 +317,8 @@
         placeholder: llmUnavailable()
           ? 'No AI is configured here — fill the configuration on the right by hand.'
           : 'Tell me what this model should describe…',
-        chips: (!convBusy && !llmUnavailable()) ? convChips : [],
+        chips: (!convBusy && !llmUnavailable() && startersApply()) ? DEFAULT_CHIPS : [],
+        prefillChips: true,
       });
   }
 
@@ -367,7 +375,7 @@
   function sendBuilderTurn(text) {
     if (convBusy) return;
     conv.push({ role: 'user', text: text });
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     /* What the panel held when this turn was dispatched — a scalar field the
        author edits while the turn is in flight belongs to them, not to the
        reply (same rule /agents' builder applies). Datasets/metrics are
@@ -384,7 +392,6 @@
       conv.push({ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') });
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
-      convChips = (body.suggestions && body.suggestions.length) ? body.suggestions : [];
       var patch = body.patch || {};
       if (typeof patch.name === 'string' && draft.name === sentName) draft.name = patch.name;
       if (typeof patch.description === 'string' && draft.description === sentDescription) draft.description = patch.description;
@@ -756,7 +763,9 @@
     if (t.id === 'smb-pkglink-go') { linkToPackage(); return; }
 
     if (t.closest('[data-ag-chip]')) {
-      sendBuilderTurn(t.closest('[data-ag-chip]').getAttribute('data-ag-chip'));
+      /* Pre-fills, never sends — same as every other builder. The author
+         reads what they are about to ask for before it is asked. */
+      convDraft = BuilderShell.prefillComposer(app, 'chat', t.closest('[data-ag-chip]').getAttribute('data-ag-chip'));
       return;
     }
     if (t.closest('[data-ag-send]')) {

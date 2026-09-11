@@ -279,13 +279,14 @@
       chips = '<div class="ag-chips">' + o.chips.map(function (c) {
         /* The accessible name says it fills the box rather than sends it —
            the visible label is the sentence itself, which on its own reads
-           like a command. OPT-IN (`o.prefillChips`), because only the callers
-           that actually pre-fill may promise it: the MCP builder, the package
-           drawer and the semantic-model builder still send on click, and an
-           unconditional label told a screen-reader user on those three that
-           the button fills a box while it fired a turn. */
+           like a command. Unconditional now: every builder pre-fills. It used
+           to be opt-in (`o.prefillChips`) because the MCP builder, the package
+           drawer and the semantic-model builder still fired a turn on click,
+           and promising a screen-reader user that the button fills a box was
+           a lie on those three. `prefillChips` is still accepted and ignored
+           so a caller passing it is not a breaking change. */
         return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '"' +
-          (o.prefillChips ? ' aria-label="Put \u201c' + esc(c) + '\u201d in the message box"' : '') +
+          ' aria-label="Put \u201c' + esc(c) + '\u201d in the message box"' +
           '>' + esc(c) + '</button>';
       }).join('') + '</div>';
     }

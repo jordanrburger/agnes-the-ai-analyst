@@ -147,3 +147,14 @@
   No turn can read inside a bundle or write one, so it is routed to the slot
   that does take it and the conversation says so, instead of being accepted
   into a dead end.
+
+### Changed
+- **Every builder treats a suggestion chip the same way.** The Skill/Plugin
+  builder, the agent builder, the semantic-model builder, the MCP-source
+  builder and the data-package builder had drifted into three different
+  behaviours. All five now show only the page's own starter chips, withdraw
+  them once you have said something, and fill the message box on click instead
+  of firing a turn — so you read what you are about to ask for before it is
+  asked. The model's follow-up chips ("Make it stricter about numbers", aimed
+  at work that already exists) are gone everywhere, and no turn asks for them.
+  The MCP-source builder had no starters at all and now has three.

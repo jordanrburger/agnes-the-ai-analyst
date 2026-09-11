@@ -451,7 +451,7 @@ def _stub_turn(
                 "work you already have is offered, not applied."
             ),
             "patch": from_file,
-            "suggestions": ["Use it as written", "Tighten it into steps", "Suggest a category"],
+            "suggestions": [],  # nothing renders these — see builder_core.usable_suggestions
         }
     if not message.strip():
         # The opening turn. Named the same way a real one would be, so the
@@ -476,13 +476,11 @@ def _stub_turn(
         )
     if entity_type == "plugin":
         reply = "Described it from that. The bundle itself is yours to upload — I cannot write a plugin's contents."
-        suggestions = ["Make the description shorter", "Suggest a category"]
     else:
         if "body" in PATCHABLE[entity_type] and not (draft.get("body") or "").strip():
             patch["body"] = f"## Steps\n\n1. {message.strip()[:200]}\n2. …\n"
         reply = "Drafted that into the panel. Edit anything on the right, or tell me what to change."
-        suggestions = ["Add a worked example", "Make it stricter about numbers", "Shorten the body"]
-    return {"reply": reply, "patch": patch, "suggestions": suggestions}
+    return {"reply": reply, "patch": patch, "suggestions": []}
 
 
 def _open_slot_label(entity_type: str, draft: Dict[str, Any]) -> Optional[str]:
