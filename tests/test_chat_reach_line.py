@@ -429,7 +429,7 @@ class TestWhoseNameIsInTheCopy:
 
     The hero above it already does: the heading, the description and the agent
     switcher all render `instance.brand`. A sentence saying "Agnes can't sign
-    in to Support Ops" under a heading saying "Northwind AI" introduces a
+    in to Support Ops" under a heading saying "Example Analytics" introduces a
     second product to a reader who has only ever been shown one.
     """
 
@@ -441,14 +441,14 @@ class TestWhoseNameIsInTheCopy:
         got = paint(
             _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]),
             is_admin=True,
-            brand="Northwind AI",
+            brand="Example Analytics",
         )
-        assert got["marks"] == ["Northwind AI can't sign in to Support Ops right now"]
+        assert got["marks"] == ["Example Analytics can't sign in to Support Ops right now"]
 
     def test_the_all_blocked_sentence_carries_the_brand_too(self):
         got = paint(
             _block("all_blocked", [_pkg("Support Ops", "source_unreadable")]),
             is_admin=True,
-            brand="Northwind AI",
+            brand="Example Analytics",
         )
-        assert "Northwind AI can't sign in to Support Ops right now." in got["text"]
+        assert "Example Analytics can't sign in to Support Ops right now." in got["text"]
