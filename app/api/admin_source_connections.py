@@ -279,10 +279,41 @@ def _log_host(stack_url: str) -> str:
     return urlsplit(stack_url).hostname or stack_url
 
 
+#: The passphrase slot's three states, as one field. A boolean cannot carry
+#: them: the slot exists-and-is-EMPTY to mean "this connection's key is not
+#: encrypted" (that is what suppresses the instance-wide fallback — see
+#: `passphrase_secret_key`), so "a row is in the vault" and "a passphrase is
+#: stored" are different questions. Reporting row existence as
+#: `has_passphrase_secret` made the wizard show a stored passphrase for an
+#: unencrypted key and warn that rotating would clear one that does not exist
+#: (Devin Review on #2438's PR).
+PASSPHRASE_ABSENT = "absent"
+PASSPHRASE_UNENCRYPTED = "unencrypted"
+PASSPHRASE_SET = "set"
+
+
+def _passphrase_state(connection_id: str) -> str:
+    """Which of the three states this connection's passphrase slot is in.
+
+    Costs a decrypt only when the slot EXISTS, which only a Snowflake
+    key-pair connection ever writes — so the common row pays one `has()` and
+    nothing more. An undecryptable slot reads as ``set``: something is
+    stored, we simply cannot read it, and calling that "unencrypted" would
+    tell the operator the opposite of the truth.
+    """
+    repo = connection_secrets_repo()
+    key = passphrase_secret_key(connection_id)
+    if not repo.has(key):
+        return PASSPHRASE_ABSENT
+    return PASSPHRASE_UNENCRYPTED if repo.get(key) == "" else PASSPHRASE_SET
+
+
 def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Annotate a connection row with ``has_secret``/``has_master_secret``/
     ``has_passphrase_secret`` (whether a vault secret is stored under each
-    slot).
+    slot), plus ``passphrase_state`` — that slot has THREE states and the
+    boolean can only carry two, so it reports ``set`` alone and the tri-state
+    field carries the rest.
 
     The token's storage location isn't derivable from ``token_env`` alone —
     vault secrets live in the separate ``connection_secrets`` store. The UI
@@ -308,10 +339,14 @@ def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
         logger.warning("could not read the master secret status for connection %s", row["id"], exc_info=True)
         row["has_master_secret"] = False
     try:
-        row["has_passphrase_secret"] = bool(connection_secrets_repo().has(passphrase_secret_key(row["id"])))
+        state = _passphrase_state(row["id"])
     except Exception:
         logger.warning("could not read the passphrase secret status for connection %s", row["id"], exc_info=True)
-        row["has_passphrase_secret"] = False
+        state = PASSPHRASE_ABSENT
+    row["passphrase_state"] = state
+    # Kept alongside the state, and now meaning what its name says: a
+    # passphrase IS stored. An "unencrypted" slot is not one.
+    row["has_passphrase_secret"] = state == PASSPHRASE_SET
     try:
         # The switch must read what the source DOES, not merely that a row
         # exists. Both `enable_chat_tools` and `_resync_derived_chat_tools`
@@ -362,6 +397,11 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     ids = [str(r["id"]) for r in rows]
     master_keys = {cid: master_secret_key(cid) for cid in ids}
     passphrase_keys = {cid: passphrase_secret_key(cid) for cid in ids}
+    # Classifying a PRESENT passphrase slot needs its value, which `has_many`
+    # cannot give — but only a Snowflake key-pair connection ever writes one,
+    # so this reads at most as many rows as actually have a slot, and none at
+    # all on the common instance.
+    passphrase_state_by_id: Dict[str, str] = {}
     try:
         present = connection_secrets_repo().has_many([*ids, *master_keys.values(), *passphrase_keys.values()])
     except Exception:
@@ -379,7 +419,19 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         cid = str(row["id"])
         row["has_secret"] = cid in present
         row["has_master_secret"] = master_keys[cid] in present
-        row["has_passphrase_secret"] = passphrase_keys[cid] in present
+        if passphrase_keys[cid] not in present:
+            state = PASSPHRASE_ABSENT
+        else:
+            if cid not in passphrase_state_by_id:
+                try:
+                    value = connection_secrets_repo().get(passphrase_keys[cid])
+                except Exception:
+                    logger.warning("could not read the passphrase value for connection %s", cid, exc_info=True)
+                    value = None
+                passphrase_state_by_id[cid] = PASSPHRASE_UNENCRYPTED if value == "" else PASSPHRASE_SET
+            state = passphrase_state_by_id[cid]
+        row["passphrase_state"] = state
+        row["has_passphrase_secret"] = state == PASSPHRASE_SET
         derived = derived_by_id.get(derived_source_id(cid))
         row["has_chat_tools"] = bool(derived) and derived.get("enabled", True) is not False
         row["chat_tools_source_id"] = derived["id"] if derived else None

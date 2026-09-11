@@ -190,10 +190,42 @@ class TestStorePassphrase:
         conn_id = _snowflake(c, token)
         before = c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()
         assert before["has_passphrase_secret"] is False
+        assert before["passphrase_state"] == "absent"
 
         c.put(f"{BASE}/{conn_id}/secret", json={"value": "shh", "kind": "passphrase"}, headers=_auth(token))
         after = c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()
         assert after["has_passphrase_secret"] is True
+        assert after["passphrase_state"] == "set"
+
+    def test_an_empty_slot_is_its_own_state_not_a_stored_passphrase(self, seeded_app):
+        """The slot exists-and-is-empty to mean "this key is not encrypted".
+        Reporting that as `has_passphrase_secret` showed a stored passphrase
+        for an unencrypted key and warned that rotating would clear one that
+        does not exist (Devin Review on the PR)."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _snowflake(c, token)
+
+        c.put(f"{BASE}/{conn_id}/secret", json={"value": "", "kind": "passphrase"}, headers=_auth(token))
+        row = c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()
+        assert row["passphrase_state"] == "unencrypted"
+        # …and it is NOT a stored passphrase, which is what the boolean means.
+        assert row["has_passphrase_secret"] is False
+
+    def test_the_list_endpoint_agrees_on_all_three_states(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        absent = _snowflake(c, token, name="sf-absent")
+        empty = _snowflake(c, token, name="sf-empty")
+        setp = _snowflake(c, token, name="sf-set")
+        c.put(f"{BASE}/{empty}/secret", json={"value": "", "kind": "passphrase"}, headers=_auth(token))
+        c.put(f"{BASE}/{setp}/secret", json={"value": "shh", "kind": "passphrase"}, headers=_auth(token))
+
+        listed = {r["id"]: r for r in c.get(BASE, headers=_auth(token)).json()}
+        assert listed[absent]["passphrase_state"] == "absent"
+        assert listed[empty]["passphrase_state"] == "unencrypted"
+        assert listed[setp]["passphrase_state"] == "set"
+        for cid in (absent, empty, setp):
+            detail = c.get(f"{BASE}/{cid}", headers=_auth(token)).json()
+            assert detail["passphrase_state"] == listed[cid]["passphrase_state"]
 
 
 class TestListAndDetailAgree:
@@ -218,7 +250,9 @@ class TestListAndDetailAgree:
         listed = [r for r in c.get(BASE, headers=_auth(token)).json() if r["id"] == conn_id]
         assert listed, "the connection must appear in the list"
 
-        secret_fields = {k for k in detail if k.startswith("has_") or k.startswith("chat_tools_")}
+        secret_fields = {
+            k for k in detail if k.startswith("has_") or k.startswith("chat_tools_") or k.startswith("passphrase_")
+        }
         assert secret_fields <= set(listed[0]), (
             "the list endpoint is missing secret-status fields the detail endpoint reports: "
             f"{sorted(secret_fields - set(listed[0]))}"
@@ -558,8 +592,20 @@ class TestTheWizardShowsThePassphraseSlot:
 
         return read_admin_data_sources_source()
 
-    def test_the_load_path_reads_the_field(self):
-        assert "passphrase: { has_value: !!(row && row.has_passphrase_secret) }" in self._src()
+    def test_the_load_path_reads_the_tri_state_field(self):
+        assert 'passphrase: { state: (row && row.passphrase_state) || "absent" }' in self._src()
+
+    def test_an_unencrypted_key_is_not_shown_as_a_stored_passphrase(self):
+        """The third state needs its own branch, or an unencrypted key reads
+        as "passphrase · vault" and the rotation warning fires for a
+        passphrase that does not exist."""
+        src = self._src()
+        block = src[src.index("function _renderSfPassphraseStatus") : src.index("function _renderSfCredStatus")]
+        assert 'state === "unencrypted"' in block
+        assert "key recorded as not encrypted" in block
+        # …and it must be checked BEFORE the stored+newKey warning, or the
+        # warning wins for an empty slot.
+        assert block.index('state === "unencrypted"') < block.index("stored && newKey")
 
     def test_the_field_has_a_status_host(self):
         assert 'id="ds-sfcred-passphrase"' in self._src()

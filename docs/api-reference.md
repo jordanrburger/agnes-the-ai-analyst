@@ -1449,6 +1449,12 @@ caller has to special-case by source type. `kind=passphrase` also accepts an
 empty value on `PUT`, which is how a connection records "this key is not
 encrypted" (the three slot states are in `docs/DATA_SOURCES.md`).
 
+A connection response reports that slot as `passphrase_state`
+(`absent` | `unencrypted` | `set`) — a boolean cannot carry three states —
+alongside `has_passphrase_secret`, which is true only for `set`. An
+undecryptable slot reads as `set`: something is stored, it simply cannot be
+read, and calling it `unencrypted` would report the opposite of the truth.
+
 `POST …/{connection_id}/chat-tools` lends the chat agent the connected project's
 own upstream MCP tools (SQL, buckets/tables, search, semantic context): it derives
 an `mcp_sources` stdio row from the connection, copies the connection's storage

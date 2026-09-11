@@ -78,7 +78,10 @@
   never created and the error blamed the empty `-`.
 - **The wizard shows whether a connection stores a key passphrase**, and warns
   that saving a new private key with the box empty records the new key as
-  unencrypted — the passphrase belongs to the key it was saved with.
+  unencrypted — the passphrase belongs to the key it was saved with. A
+  connection reports the slot as `passphrase_state`
+  (`absent` | `unencrypted` | `set`), since a key explicitly recorded as
+  unencrypted is neither "has a passphrase" nor "said nothing".
 - **Switching a Snowflake connection's authentication mode requires the new
   credential.** The wizard showed one "credential stored" badge for both modes
   (the row has a single slot), so flipping the dropdown saved

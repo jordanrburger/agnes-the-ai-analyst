@@ -3965,13 +3965,16 @@ async function _loadSfConfigAndStatus() {
       _sfCredStatus = {
         password: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
         key: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
-        /* The passphrase has its OWN slot, so unlike the two above this one
-           is not a guess from a shared flag — `has_passphrase_secret` says
-           exactly whether THIS connection stores one (Devin Review on
-           #2438's PR: the field was added to the API and then never read,
-           so the form could not tell a connection-owned passphrase from the
-           legacy instance-wide fallback or from none at all). */
-        passphrase: { has_value: !!(row && row.has_passphrase_secret) },
+        /* The passphrase has its OWN slot, so unlike the two above this is
+           not a guess from a shared flag. It carries THREE states, not two:
+           the slot exists-and-is-EMPTY to mean "this key is not encrypted",
+           which is what suppresses the instance-wide fallback. Reading mere
+           row existence showed a stored passphrase for an unencrypted key
+           and warned that rotating would clear one that does not exist
+           (Devin Review on #2438's PR, twice: first that the field was
+           never read at all, then that reading it as a boolean lost the
+           third state). */
+        passphrase: { state: (row && row.passphrase_state) || "absent" },
       };
       _sfConfigLoaded = true;
     } catch (e) {
@@ -3992,11 +3995,18 @@ async function _loadSfConfigAndStatus() {
 function _renderSfPassphraseStatus() {
   const host = document.getElementById("ds-sfcred-passphrase");
   if (!host) return;
-  const stored = !!(_sfCredStatus && _sfCredStatus.passphrase && _sfCredStatus.passphrase.has_value);
+  const state = (_sfCredStatus && _sfCredStatus.passphrase && _sfCredStatus.passphrase.state) || "absent";
+  const stored = state === "set";
   const typed = document.getElementById("ds-sf-key-passphrase").value.length > 0;
   const newKey = document.getElementById("ds-sf-private-key").value.trim().length > 0;
   if (typed) {
     host.innerHTML = `<span class="ds-badge badge-vault">passphrase · ready to save</span>`;
+  } else if (state === "unencrypted") {
+    /* The slot exists and is empty: this connection has RECORDED that its
+       key is not encrypted, which is a different thing from having said
+       nothing (that would let the instance-wide passphrase apply). Saying
+       "none stored" here would invite the operator to fix a non-problem. */
+    host.innerHTML = `<span class="ds-badge badge-vault">key recorded as not encrypted</span>`;
   } else if (stored && newKey) {
     /* The case the operator most needs told: the stored passphrase belongs
        to the OLD key, and saving the new one with this box empty records
@@ -4282,9 +4292,11 @@ async function _saveSnowflakeAndContinue() {
        read as a switch and demand a credential that is already stored. */
     _sfStoredAuthType = authType;
     if (authType === "key_pair" && (privateKey || passphrase)) {
-      // Whatever the two branches above wrote, the slot now reflects the
-      // passphrase box as it was submitted.
-      _sfCredStatus.passphrase = { has_value: passphrase.length > 0 };
+      /* Whatever the two branches above wrote, the slot now reflects the
+         passphrase box as it was submitted — and an empty box submitted
+         WITH a new key wrote the empty slot, i.e. "not encrypted", not
+         "nothing stored". */
+      _sfCredStatus.passphrase = { state: passphrase.length > 0 ? "set" : privateKey ? "unencrypted" : "absent" };
       _renderSfPassphraseStatus();
     }
     _sfConfigLoaded = true;
