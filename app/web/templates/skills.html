@@ -727,7 +727,12 @@
      about it. */
   var _reviewPoll = null;
   var convPatchNote = null;   // what the last reply wrote, and what it left alone
-  var convTrimmed = false;    // the transcript has passed what the model can see
+  /* PER TYPE, like `convs` and `convFiles` beside it — it is a fact about one
+     transcript, not about the page. As a single flag, a skill's turn trimming
+     its history raised the notice over whichever conversation was open when
+     the reply landed (an agent transcript that had been trimmed no such
+     thing), and the skill's own pane lost it on the way back. */
+  var convTrimmed = { skill: false, plugin: false, agent: false };
   /* ── Attachments ──
      The file pending on the NEXT message, per type, as
      `{name, text, totalChars, truncated}`. Its text is read in the browser
@@ -1682,7 +1687,7 @@
       /* Nothing "scrolled": the rows are deleted from the page's own array,
          so they are gone from the screen too. And the draft being untouched
          is the thing a reader wants to know at that moment. */
-      (convTrimmed ? '<p class="sk-patch-note">This conversation got long, so the earliest messages have been ' +
+      (convTrimmed[type] ? '<p class="sk-patch-note">This conversation got long, so the earliest messages have been ' +
         'dropped — from here and from what the assistant remembers. Your draft on the right is unaffected.</p>' : '') +
       BuilderShell.conversation({
         id: 'sk-conv',
@@ -2426,7 +2431,7 @@
       convs[sentType] = (convs[sentType] || []).concat([replyRow]);
       // Keep the page's transcript and the model's the same length.
       var trimmed = BuilderShell.trimHistory(convs[sentType]);
-      if (trimmed.length !== convs[sentType].length) { convs[sentType] = trimmed; convTrimmed = true; }
+      if (trimmed.length !== convs[sentType].length) { convs[sentType] = trimmed; convTrimmed[sentType] = true; }
       /* Starters are re-selected by `startersApply()` alone now — the model's
          follow-up chips are gone entirely. */
       /* An opening turn's suggestions are invented — the author has said
@@ -2434,6 +2439,13 @@
          all. The render site's `authorHasSpoken()` is the second half of the
          same rule; this is the half that survives a model which, unlike the
          stub, actually returns some. */
+      /* Set BEFORE the type guard below, and deliberately not per-type.
+         Unlike the transcript beside it, this is a fact about the INSTANCE,
+         not this conversation: `engineNotice` renders only for `stub` and its
+         words are "no AI credential is configured (or AGNES_BUILDER_STUB is
+         set)". That is equally true of every type, which is why `chooseType`
+         has never reset it. A turn that outlives its type still learned it,
+         and the pane that is open now is entitled to say it. */
       convEngine = body.engine || null;
       /* The author switched type while this turn was in the air. The reply is
          already filed under `sentType` above, so it is waiting for them when
@@ -2980,7 +2992,7 @@
        incoming one's conversation — and clicking one of those chips sent the
        plugin's follow-up into the skill's thread. */
     convPatchNote = null; convErr = null; convDraft = '';
-    convTrimmed = false; diffOpen = false;
+    diffOpen = false;
     /* Stop any review still polling for the OUTGOING type. Its `settle()`
        would run against whichever type is current when the verdict lands —
        discarding that draft and repainting its header at the other item. The
@@ -4772,6 +4784,8 @@
       var wrap2 = document.getElementById('sk-review-banner-wrap');
       if (wrap2) wrap2.remove();
       convs[type] = [];
+      // Its history is gone, so the notice about that history goes with it.
+      convTrimmed[type] = false;
       openedFor[type] = false;
       chooseType(type);
     }
