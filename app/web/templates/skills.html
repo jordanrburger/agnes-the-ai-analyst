@@ -510,6 +510,12 @@
 <script type="application/json" id="sk-categories">{{ store_categories | tojson }}</script>
 
 <div id="sk-builder-view"></div>
+{# The conversation's file picker. OUTSIDE the view, unlike the panel's
+   `#sk-file-input`, because the view is re-rendered wholesale: a pane repaint
+   while the OS file dialog is open would detach the input the dialog is
+   holding, and its `change` would then fire on a node no longer in the
+   document — a picked file that silently vanishes. #}
+<input type="file" id="sk-chat-file-input" hidden>
 {% endblock %}
 
 {% block scripts %}
@@ -556,6 +562,26 @@
   var MD_EXT_RE = /\.(md|markdown|mdx|txt)$/i;
   var MD_ACCEPT = '.md,.markdown,.mdx,.txt,text/markdown,text/plain';
   var PREVIEW_LINES = 14;
+
+  /* ── What the CONVERSATION takes ──
+     Wider than the panel's upload, and for a different reason. The panel
+     takes a finished artifact — a .md that IS the skill. The chat takes raw
+     material: the runbook, the export, the .sql file that encodes how this
+     team actually does the thing. So the list is "anything already text",
+     because that is exactly what the browser can read and hand to a turn
+     without a server round-trip. PDFs and Office documents are the next
+     increment and need one (src/ingest/convert.py does the extracting).
+
+     Same 512 KB ceiling as the panel: one number for "a file this page will
+     read", not two. */
+  var CHAT_FILE_EXT_RE = /\.(md|markdown|mdx|txt|text|log|sql|csv|tsv|json|yaml|yml)$/i;
+  var CHAT_FILE_ACCEPT = '.md,.markdown,.mdx,.txt,.text,.log,.sql,.csv,.tsv,.json,.yaml,.yml,text/plain,text/markdown,text/csv,application/json';
+  var MAX_CHAT_FILE_BYTES = MAX_MD_BYTES;
+  /* Mirrors MAX_ATTACHMENT_CHARS in app/api/builder_core.py. Clipped HERE as
+     well as there so the page can SAY what it sent — "the first 20,000
+     characters of 84,000" — instead of letting the server silently reason
+     about a fragment of a file the author believes it read whole. */
+  var MAX_ATTACH_CHARS = 20000;
 
   var view = document.getElementById('sk-builder-view');
   var pageHead = document.getElementById('sk-page-head');
@@ -687,6 +713,24 @@
   var justSaved = null;       // {id, label} — set once a save actually landed
   var convPatchNote = null;   // what the last reply wrote, and what it left alone
   var convTrimmed = false;    // the transcript has passed what the model can see
+  /* ── Attachments ──
+     The file pending on the NEXT message, per type, as
+     `{name, text, totalChars, truncated}`. Its text is read in the browser
+     and travels in the turn body: a builder turn is one structured model
+     call with no filesystem behind it, so material that is not in the prompt
+     does not exist. Spent on the turn that carries it — see `convOffer` for
+     what survives — and per-type for the same reason the transcripts are.
+
+     Deliberately NOT persisted. The conversation is memory-only already, so
+     a file that outlived a reload would be the one thing in this pane that
+     did, sitting above an empty transcript with no reply to explain it. */
+  var convFiles = { skill: null, plugin: null, agent: null };
+  /* What the last attachment turn would write over work the author already
+     has, parked rather than applied: `{fields: {k: v}, names: [...]}`.
+     A turn carrying a file never overwrites — it offers, and they accept.
+     Parked CLIENT-side on purpose: accepting costs nothing and needs no
+     second model call, so "replace it" is instant and free. */
+  var convOffer = null;
   /* Has the author said anything in THIS type's transcript? The opening turn
      is the builder talking to itself, so it does not count. */
   function authorHasSpoken() {
@@ -1514,6 +1558,7 @@
         err: llmUnavailable ? null : convErr,
       }) +
       (convPatchNote && !convBusy ? '<p class="sk-patch-note">' + esc(convPatchNote) + '</p>' : '') +
+      offerHtml() +
       BuilderShell.composer({
         kind: 'create',
         value: convDraft,
@@ -1532,7 +1577,41 @@
            brief landing in a draft with work in it. Keying on the OPENING
            turn alone was the same mistake one step smaller. */
         chips: (convBusy || llmUnavailable) ? [] : (convChips.length ? convChips : (startersApply() ? c.convStarters : [])),
+        /* The paperclip. Offered even with no model configured — the button
+           is disabled along with Send in that state (`readOnly`), and hiding
+           it instead would make the composer change shape depending on an
+           instance setting nobody looking at it can see. */
+        attach: {
+          label: 'Attach a file to the conversation',
+          file: pendingFile() ? { name: pendingFile().name, meta: attachMeta(pendingFile()) } : null,
+        },
       });
+  }
+
+  /* The file waiting on the next message, for the CURRENT type. */
+  function pendingFile() { return (type && convFiles[type]) || null; }
+
+  /* The parked proposal, rendered under the reply.
+     Reading it as a question rather than a receipt is the whole point: an
+     attachment turn is allowed to fill what is empty and only to OFFER what
+     would replace work the author already did. */
+  function offerHtml() {
+    if (!convOffer || convBusy) return '';
+    var what = fieldWords(convOffer.names);
+    var many = convOffer.names.length > 1;
+    /* "also" only when the same turn actually wrote something — otherwise the
+       sentence claims a change the panel did not make, directly under a
+       panel that did not change. */
+    return '<div class="ag-offer">' +
+      '<p class="ag-offer-text">' + esc(convOffer.file || 'That file') + ' would ' +
+        (convOffer.also ? 'also ' : '') + 'rewrite ' + esc(what) + '. ' +
+        (many ? 'Yours are' : 'Yours is') + ' untouched.</p>' +
+      '<div class="ag-offer-acts">' +
+        '<button type="button" class="ag-offer-act ag-offer-act--go" data-sk-offer="take">' +
+          'Replace ' + esc(what) + '</button>' +
+        '<button type="button" class="ag-offer-act" data-sk-offer="keep">Keep mine</button>' +
+      '</div>' +
+    '</div>';
   }
 
   /* Written by the page, not the model: it costs nothing, it never fails, and
@@ -1730,10 +1809,24 @@
      the endpoint refuses a later empty message. */
   function sendBuilderTurn(text) {
     if (!type || !draft || convBusy) return;
-    var opening = !text && !conv().length;
-    if (!text && !opening) return;
-    if (!opening) convs[type] = conv().concat([{ role: 'user', text: text }]);
-    convBusy = true; convErr = null; convDraft = ''; convChips = []; convPatchNote = null;
+    /* A file with nothing typed IS a message — "here, read this" is the
+       request. So the empty-text guard has to know about it, or the most
+       obvious way to use the feature silently does nothing. */
+    var sentFile = pendingFile();
+    var opening = !text && !sentFile && !conv().length;
+    if (!text && !sentFile && !opening) return;
+    if (!opening) {
+      convs[type] = conv().concat([{
+        role: 'user',
+        // The attachment is named IN the message, so the transcript explains
+        // the answer and a later turn knows a file was discussed — its
+        // contents never travel again.
+        text: sentFile ? [text, attachTranscriptLine(sentFile)].filter(Boolean).join('\n\n') : text,
+      }]);
+    }
+    // Spent on this turn. Restored below if the turn never lands.
+    if (sentFile) convFiles[type] = null;
+    convBusy = true; convErr = null; convDraft = ''; convChips = []; convPatchNote = null; convOffer = null;
     /* The panel as it stood when this turn was dispatched. A field the author
        edits while it is in flight belongs to them, not to the reply. */
     var sentDraft = JSON.parse(JSON.stringify(draft));
@@ -1747,6 +1840,9 @@
         type: type,
         message: text || '',
         history: opening ? [] : conv().slice(0, -1),
+        attachments: sentFile
+          ? [{ name: sentFile.name, text: sentFile.text, total_chars: sentFile.totalChars }]
+          : [],
         // The panel as it stands, so the turn reasons about what is on screen.
         draft: {
           name: draft.name || '', description: draft.description || '',
@@ -1781,20 +1877,43 @@
          localStorage. A field the author is IN, or has changed since this
          turn was sent, is left alone and named in the note instead. */
       var patch = body.patch || {};
-      var applied = [], kept = [];
+      var applied = [], kept = [], offered = {}, offeredNames = [];
       Object.keys(patch).forEach(function (k) {
         var el = document.querySelector('[data-sk-field="' + k + '"]');
         var mine = (el && document.activeElement === el) || (draft[k] || '') !== (sentDraft[k] || '');
         if (mine) { kept.push(k); return; }
+        /* A turn that carried a FILE never overwrites — it offers.
+           The two doors mean different things: the panel's upload is "this
+           IS the skill" and replacing what is there is the point; dropping
+           source material into the conversation is not a request to throw
+           away what you already wrote. An empty field still fills straight
+           away — there is nothing to lose and nothing to ask about. */
+        if (sentFile && (draft[k] || '').trim() && (draft[k] || '') !== (patch[k] || '')) {
+          offered[k] = patch[k];
+          offeredNames.push(k);
+          return;
+        }
         draft[k] = patch[k];
         applied.push(k);
       });
+      convOffer = offeredNames.length
+        ? { fields: offered, names: offeredNames, file: sentFile && sentFile.name, also: applied.length > 0 }
+        : null;
       /* The opening turn is the builder introducing itself — it was never
          going to write a field, so "Nothing changed in the panel." under it
          is noise on a screen the author has not acted on yet. The receipt
          exists to answer "what did that do to my work", and there is no
          work yet. */
-      convPatchNote = opening ? null : patchNote(applied, kept);
+      /* Offered fields are reported by the offer block itself, in its own
+         words and with the two buttons that act on it. Folding them into
+         "Left the instructions as you had it." as well would state the same
+         fact twice, once as a closed receipt and once as an open question. */
+      /* "Nothing changed in the panel." directly above an offer saying
+         something WOULD change reads as two answers to one question. When
+         the turn's whole result is the offer, the offer is the receipt. */
+      convPatchNote = (opening || (convOffer && !applied.length && !kept.length))
+        ? null
+        : patchNote(applied, kept);
       /* AFTER the patch, always — it used to run before the merge, so the
          aside still listed "a name" as unsettled directly beneath a receipt
          saying the name had just been written. */
@@ -1813,8 +1932,12 @@
       convErr = err.message;
       /* Hand the message back. It was cleared from the composer optimistically
          and, on a failure, existed nowhere the author could retrieve it. */
-      if (text) {
-        convDraft = text;
+      /* Hand the FILE back too. It was cleared optimistically and exists
+         nowhere else — the browser dropped the File object the moment it was
+         read, so "attach it again" means finding it on disk again. */
+      if (sentFile) convFiles[type] = sentFile;
+      if (text || sentFile) {
+        convDraft = text || '';
         var rows = conv();
         if (rows.length && rows[rows.length - 1].role === 'user') convs[type] = rows.slice(0, -1);
       }
@@ -2149,6 +2272,11 @@
        when the open agent changes. */
     preview.reset();
     builderTab = 'create';
+    /* An offer belongs to one draft's conversation — carrying it across a
+       type switch would put "replace the instructions?" over a panel whose
+       instructions are a different item's. The pending FILE is per-type
+       already (`convFiles`), like the transcripts. */
+    convOffer = null;
     // Clone rather than reuse the stored reference, so editing a resumed
     // draft doesn't mutate the persisted copy in place.
     draft = incoming ? JSON.parse(JSON.stringify(incoming)) : makeDraft();
@@ -3298,6 +3426,89 @@
     return filled;
   }
 
+  /* ── A file dropped on the CONVERSATION ──
+     The other door. The panel's upload means "this IS the skill"; this one
+     means "here is what I have, help me". So it never writes the panel
+     itself — it is read, sent with the next message, and what comes back is
+     a proposal (see `sendBuilderTurn` and `convOffer`).
+
+     A .zip is the one thing routed rather than read: a bundle's contents are
+     not something a turn can read OR write (see PATCHABLE in
+     app/api/entity_builder.py), so offering it here would be offering
+     something that can only fail. It goes to the slot that does take it, and
+     the conversation says so. */
+  function takeChatFile(file) {
+    if (!file || !draft || !type) return;
+
+    if (/\.zip$/i.test(file.name)) {
+      if (cfg().source !== 'bundle') {
+        toast('A .zip is a plugin bundle — switch the type to Plugin to use one.', 'error', 7000);
+        return;
+      }
+      if (pluginSource() !== 'upload') { draft.plugin_source = 'upload'; }
+      takeFile(file);   // the panel's own validation, unchanged
+      if (bundle === file) {
+        convs[type] = conv().concat([{
+          role: 'assistant',
+          text: 'Put ' + file.name + ' in Contents on the right — I can\'t read inside a bundle, ' +
+                'but I can help with how it reads in the Library. What does it add?',
+        }]);
+        renderLeftPane();
+      }
+      return;
+    }
+
+    if (!CHAT_FILE_EXT_RE.test(file.name) && !/^text\//.test(file.type || '')) {
+      toast('I can only read text files here for now — Markdown, plain text, SQL, CSV, JSON or YAML.',
+            'error', 8000);
+      return;
+    }
+    if (file.size > MAX_CHAT_FILE_BYTES) {
+      toast('That file is ' + fmtSize(file.size) + ' — the limit is ' + fmtSize(MAX_CHAT_FILE_BYTES) + '.',
+            'error', 7000);
+      return;
+    }
+
+    var reader = new FileReader();
+    reader.onload = function () {
+      var text = String(reader.result == null ? '' : reader.result);
+      if (!text.trim()) { toast('That file read as empty.', 'error'); return; }
+      var total = text.length;
+      var truncated = total > MAX_ATTACH_CHARS;
+      convFiles[type] = {
+        name: file.name,
+        text: truncated ? text.slice(0, MAX_ATTACH_CHARS) : text,
+        totalChars: total,
+        truncated: truncated,
+      };
+      renderLeftPane();
+      var box = view.querySelector('[data-ag-comp="create"]');
+      if (box) box.focus();
+    };
+    reader.onerror = function () { toast('Could not read that file.', 'error'); };
+    reader.readAsText(file);
+  }
+
+  /* The line under the file's name in the composer. States the truncation
+     rather than leaving the author to find out from an answer that only
+     covers the first third of their runbook. */
+  function attachMeta(f) {
+    var words = f.text.split(/\s+/).filter(Boolean).length;
+    if (!f.truncated) return words.toLocaleString() + ' words';
+    return 'first ' + MAX_ATTACH_CHARS.toLocaleString() + ' of ' +
+           f.totalChars.toLocaleString() + ' characters';
+  }
+
+  /* What the transcript shows for a message that carried a file.
+     Appended to the author's OWN text and replayed as part of it, the way
+     the full chat page does it (ChatAttachments.composeText in chat.js): a
+     reader has to be able to see WHY the assistant wrote what it wrote, and
+     a later turn has to know a file was discussed even though its contents
+     are long gone from the conversation. */
+  function attachTranscriptLine(f) {
+    return '[Attached ' + f.name + (f.truncated ? ' — first part only' : '') + ']';
+  }
+
   function takeFile(file) {
     if (!file || !draft) return;
     if (cfg().source === 'bundle') {
@@ -3370,6 +3581,7 @@
                              '[data-ag-pick-close],' +
                              '[data-ag-back],[data-ag-toggle-sec],[data-sk-noreview-dismiss],' +
                              '[data-ag-tab],[data-ag-send],[data-ag-chip],' +
+                             '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],' +
                              '#sk-check,#sk-save,#sk-draft,#sk-discard');
     if (!t) {
       // Outside the card but inside the overlay — the standard way out of a
@@ -3388,10 +3600,41 @@
         renderLeftPane();
       }
     }
+    else if (t.hasAttribute('data-ag-attach')) {
+      var ci = document.getElementById('sk-chat-file-input');
+      if (ci) {
+        // Set here rather than in the markup so the list has ONE definition.
+        ci.setAttribute('accept', cfg().source === 'bundle' ? CHAT_FILE_ACCEPT + ',.zip' : CHAT_FILE_ACCEPT);
+        ci.value = '';
+        ci.click();
+      }
+    }
+    else if (t.hasAttribute('data-ag-attach-rm')) {
+      if (type) convFiles[type] = null;
+      renderLeftPane();
+    }
+    else if (t.hasAttribute('data-sk-offer')) {
+      var take = t.getAttribute('data-sk-offer') === 'take';
+      var names = convOffer ? convOffer.names.slice() : [];
+      if (take && convOffer) {
+        names.forEach(function (k) { draft[k] = convOffer.fields[k]; });
+        persist();
+        renderConfigPane();
+        syncHeadActions();
+        syncProgress();
+        flashFields(names);
+      }
+      convPatchNote = take
+        ? 'Wrote ' + fieldWords(names) + ' from the file.'
+        : 'Left ' + fieldWords(names) + ' as you had ' + (names.length > 1 ? 'them' : 'it') + '.';
+      convOffer = null;
+      renderLeftPane();
+    }
     else if (t.hasAttribute('data-ag-send')) {
       var box = view.querySelector('[data-ag-comp]');
       var text = box ? box.value.trim() : '';
-      if (!text) return;
+      // A file with nothing typed is a complete request on the Create tab.
+      if (!text && !(builderTab === 'create' && pendingFile())) return;
       if (builderTab === 'preview') preview.send(text); else sendBuilderTurn(text);
     }
     else if (t.hasAttribute('data-ag-chip')) {
@@ -3530,6 +3773,8 @@
       if (!window.confirm('Discard this ' + cfg().label.toLowerCase() + ' draft? It is only saved in this browser and cannot be recovered.')) return;
       discardDraft(type);
       draft = makeDraft(); bundle = null; check = null; problems = [];
+      // The offer described fields that no longer exist.
+      convOffer = null; convFiles[type] = null;
       /* Clear the review state with it. Discarding after a save left
          `reviewInProgress` true and the success banner pinned over an empty
          form whose Save and Check were both disabled — a builder only a
@@ -3649,8 +3894,20 @@
     if (e.key !== 'Enter' || e.shiftKey) return;
     e.preventDefault();
     var text = e.target.value.trim();
-    if (!text) return;
+    // Same rule as the Send button: an attached file is a complete request.
+    if (!text && !(builderTab === 'create' && pendingFile())) return;
     if (builderTab === 'preview') preview.send(text); else sendBuilderTurn(text);
+  });
+
+  /* The conversation's own file input. Separate from `#sk-file-input` (the
+     panel's) rather than shared: they take different types, and one input
+     whose `accept` changed depending on which control opened it is a
+     mis-click away from the panel offering to swallow a .csv. */
+  document.addEventListener('change', function (e) {
+    if (e.target && e.target.id === 'sk-chat-file-input') {
+      takeChatFile(e.target.files && e.target.files[0]);
+      e.target.value = '';
+    }
   });
   // ds_dropdown.js only dispatches "change" on the paired native <select>
   // when a branded item is picked (never "input", unlike a real <select>'s
@@ -3668,29 +3925,67 @@
 
   /* Drop zone — delegated at the document level (like every other handler
      here) since #sk-drop is recreated on every render. */
+  /* TWO drop targets, and which one you hit decides what the file means.
+     `#sk-drop` is the panel's content section — "this IS the skill".
+     `.ag-work > .ag-pane` is the conversation — "read this and help me".
+     Resolved by which one the pointer is over; `#sk-drop` wins when nested
+     (it never is, but the order states the intent). */
+  function dropZoneAt(el) {
+    if (!el || !el.closest) return null;
+    return el.closest('#sk-drop') || el.closest('.ag-work > .ag-pane');
+  }
   document.addEventListener('dragover', function (e) {
-    var z = e.target.closest && e.target.closest('#sk-drop');
+    var z = dropZoneAt(e.target);
     if (!z) return;
     e.preventDefault();
     z.classList.add('is-dragover');
   });
   document.addEventListener('dragleave', function (e) {
-    var z = e.target.closest && e.target.closest('#sk-drop');
+    var z = dropZoneAt(e.target);
     if (z) z.classList.remove('is-dragover');
   });
   document.addEventListener('drop', function (e) {
-    var z = e.target.closest && e.target.closest('#sk-drop');
+    var z = dropZoneAt(e.target);
     if (!z) return;
     e.preventDefault();
     z.classList.remove('is-dragover');
-    takeFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    // The Preview tab's pane is a live session, not the builder conversation;
+    // a file dropped there has nowhere to go.
+    if (z.id === 'sk-drop') takeFile(file);
+    else if (builderTab === 'create') takeChatFile(file);
   });
   // Page-level guard — dropping a file outside the zone must not navigate the
   // browser away. Mirrors the same guard on the /store/new upload wizard.
   ['dragover', 'drop'].forEach(function (evt) {
     window.addEventListener(evt, function (e) {
-      if (!(e.target.closest && e.target.closest('#sk-drop'))) e.preventDefault();
+      if (!dropZoneAt(e.target)) e.preventDefault();
     });
+  });
+
+  /* Paste. The way most people will actually try this — copy a runbook out
+     of a file manager, click the composer, hit paste. Only ever intercepts
+     when the clipboard carries a FILE; pasted TEXT is left entirely alone,
+     because someone pasting the runbook's contents into the box meant to. */
+  document.addEventListener('paste', function (e) {
+    if (builderTab !== 'create' || !type || !draft) return;
+    var t = e.target;
+    if (!t || !t.closest || !t.closest('[data-ag-comp="create"]')) return;
+    var dt = e.clipboardData;
+    if (!dt) return;
+    var files = [];
+    if (dt.items) {
+      for (var i = 0; i < dt.items.length; i++) {
+        if (dt.items[i].kind === 'file') {
+          var f = dt.items[i].getAsFile();
+          if (f) files.push(f);
+        }
+      }
+    }
+    if (!files.length && dt.files && dt.files.length) files = [dt.files[0]];
+    if (!files.length) return;
+    e.preventDefault();
+    takeChatFile(files[0]);
   });
 
   /* ── Spotlight onboarding ──

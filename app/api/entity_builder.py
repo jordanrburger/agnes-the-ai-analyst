@@ -36,13 +36,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from app.api.builder_core import (
+    ATTACHMENT_JOB,
     ENGINE_MODEL,
     ENGINE_STUB,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
     SUGGESTIONS_DESCRIPTION,
+    BuilderAttachment,
     BuilderMessage,
     Slot,
+    attachments_prompt_section,
+    clamp_attachments,
     history_prompt_section,
     is_opening_turn,
     merged_draft,
@@ -114,6 +118,13 @@ class EntityTurnRequest(BaseModel):
     message: str = Field(max_length=MAX_MESSAGE_CHARS)
     history: List[BuilderMessage] = Field(default_factory=list)
     draft: Optional[EntityDraft] = None
+    #: Files the author attached to THIS turn, already read as text by the
+    #: page. Not replayed in ``history`` — the material is spent on the turn
+    #: that carried it, and re-sending 20 KB of a runbook with every later
+    #: message would make one attachment the permanent cost of the
+    #: conversation. What survives is whatever the author accepted into the
+    #: panel, which the prompt shows them anyway.
+    attachments: List[BuilderAttachment] = Field(default_factory=list)
 
 
 SYSTEM = """You are the builder inside Agnes, a governed data platform, helping
@@ -305,6 +316,7 @@ def _prompt(
     history: List[BuilderMessage],
     draft: Dict[str, Any],
     categories: List[str],
+    attachments: Optional[List[BuilderAttachment]] = None,
 ) -> str:
     lines = [TYPE_BRIEF[entity_type], ""]
     lines += panel_prompt_section(PATCHABLE[entity_type], draft, truncate={"body": 2000})
@@ -313,8 +325,15 @@ def _prompt(
         lines.append("Categories you may choose from: " + ", ".join(categories))
     lines += slots_prompt_section(_SLOTS[entity_type], draft)
     lines += history_prompt_section(history)
+    # The material comes AFTER the transcript and BEFORE the job, so the
+    # fenced document sits next to the instruction that says what to do with
+    # it rather than being separated from it by the whole conversation.
+    lines += attachments_prompt_section(attachments or [])
     lines.append("")
     lines.append(OPENING_JOB if is_opening_turn(message, history) else f"Author: {message}")
+    if attachments:
+        lines.append("")
+        lines.append(ATTACHMENT_JOB)
     return "\n".join(lines)
 
 
@@ -355,7 +374,12 @@ def _slugify(text: str) -> str:
     return slug.strip("-")[:MAX_NAME_CHARS]
 
 
-def _stub_turn(message: str, entity_type: str, draft: Dict[str, Any]) -> Dict[str, Any]:
+def _stub_turn(
+    message: str,
+    entity_type: str,
+    draft: Dict[str, Any],
+    attachments: Optional[List[BuilderAttachment]] = None,
+) -> Dict[str, Any]:
     """A deterministic stand-in for the model.
 
     Not a simulation of quality — it exists so the whole path (page → API →
@@ -363,6 +387,34 @@ def _stub_turn(message: str, entity_type: str, draft: Dict[str, Any]) -> Dict[st
     by tests with no credential and no network. Every response it produces is
     labelled ``engine: "stub"`` on the way out, so nobody mistakes it for one.
     """
+    attachments = attachments or []
+    if attachments:
+        # Drafting FROM the material, in the same shape a real turn produces:
+        # a patch the page can park and offer. The body is the file's own
+        # opening, which is enough to exercise the whole offer/accept path
+        # (and honest about being a stand-in — the engine says `stub`).
+        a = attachments[0]
+        head = " ".join(a.text.split())[:200]
+        from_file: Dict[str, Any] = {}
+        if not (draft.get("name") or "").strip():
+            stem = a.name.rsplit(".", 1)[0] if "." in a.name else a.name
+            slug = _slugify(stem)
+            if slug:
+                from_file["name"] = slug
+        if not (draft.get("description") or "").strip():
+            from_file["description"] = (
+                f"Use when … {head[:160]}" if entity_type == "skill" else head[:160]
+            )
+        if "body" in PATCHABLE[entity_type]:
+            from_file["body"] = a.text
+        return {
+            "reply": (
+                f"Read {a.name or 'that file'} and drafted from it. Anything it would write over "
+                "work you already have is offered, not applied."
+            ),
+            "patch": from_file,
+            "suggestions": ["Use it as written", "Tighten it into steps", "Suggest a category"],
+        }
     if not message.strip():
         # The opening turn. Named the same way a real one would be, so the
         # unprompted-first-turn path is exercisable without a credential.
@@ -440,10 +492,15 @@ async def entity_builder_turn(
         raise HTTPException(status_code=400, detail={"kind": "unknown_type"})
 
     message = (payload.message or "").strip()
+    attachments = clamp_attachments(payload.attachments)
     # An empty message is the builder opening the conversation — allowed only
     # on the FIRST turn. Later, it is a client bug, and answering it would let
     # a page spend tokens on whitespace.
-    if not message and not is_opening_turn(message, payload.history):
+    #
+    # An attachment is the exception, and the common case rather than an edge
+    # one: dropping a runbook in and pressing send, with nothing typed, IS the
+    # request. There is something to reason about, so the turn is not empty.
+    if not message and not attachments and not is_opening_turn(message, payload.history):
         raise HTTPException(status_code=400, detail={"kind": "empty_message"})
 
     from src.store_categories import STORE_CATEGORIES
@@ -453,7 +510,7 @@ async def entity_builder_turn(
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: Dict[str, Any] = _stub_turn(message, entity_type, draft)
+        result: Dict[str, Any] = _stub_turn(message, entity_type, draft, attachments)
     else:
         prompt = _prompt(
             entity_type=entity_type,
@@ -461,6 +518,7 @@ async def entity_builder_turn(
             history=payload.history,
             draft=draft,
             categories=categories,
+            attachments=attachments,
         )
         schema = _schema(entity_type, categories)
         try:

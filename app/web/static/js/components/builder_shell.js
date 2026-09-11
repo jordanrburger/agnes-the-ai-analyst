@@ -223,9 +223,42 @@
 
   /* Chips + input. `chips` are suggested replies; they are shown only when
      there is something to suggest and the shell is not mid-turn. */
+  /* The paperclip. Ghost, inside the input box and mirrored against the send
+     button, so a composer with nothing attached is exactly as tall as one
+     without the feature — the pane below a transcript cannot afford a
+     permanent extra row for an affordance most turns do not use. */
+  var CLIP_SVG =
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M20 11.5 12.4 19a4.6 4.6 0 0 1-6.5-6.5l7.7-7.7a3.1 3.1 0 1 1 4.4 4.4l-7.6 7.6a1.6 1.6 0 0 1-2.2-2.2l6.9-6.9" ' +
+    'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  /* One attached file, above the composer.
+     It stands IN PLACE OF the suggestion chips rather than beside them (see
+     `composer`): the author has just handed over something specific, and
+     "Add a worked example" under it is a prompt about a different
+     conversation. One row either way — this pane sits next to a dense panel
+     and cannot grow a third. */
+  function attachedChip(f) {
+    return '<div class="ag-attached">' +
+      '<span class="ag-attached-ico">' + CLIP_SVG + '</span>' +
+      '<span class="ag-attached-txt">' +
+        '<span class="ag-attached-name">' + esc(f.name) + '</span>' +
+        (f.meta ? '<span class="ag-attached-meta">' + esc(f.meta) + '</span>' : '') +
+      '</span>' +
+      '<button type="button" class="ag-attached-rm" data-ag-attach-rm="' + esc(f.kind || '') + '" ' +
+        'aria-label="Remove ' + esc(f.name) + '">&times;</button>' +
+    '</div>';
+  }
+
   function composer(o) {
     var chips = '';
-    if (o.chips && o.chips.length) {
+    var att = o.attach || null;
+    /* An attached file replaces the chip row. Both are "what happens next"
+       under one input, and stacking them is how this pane ends up taller
+       than the transcript it belongs to. */
+    if (att && att.file) {
+      chips = attachedChip({ name: att.file.name, meta: att.file.meta, kind: o.kind });
+    } else if (o.chips && o.chips.length) {
       chips = '<div class="ag-chips">' + o.chips.map(function (c) {
         return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '">' + esc(c) + '</button>';
       }).join('') + '</div>';
@@ -236,9 +269,20 @@
        into one after a failure is visible and impossible to copy back out.
        Send is disabled either way. */
     var ro = o.readOnly && !o.busy;
+    /* Disabled while a turn is in flight AND while one file is already
+       attached: the turn carries one (MAX_ATTACHMENTS server-side), and a
+       control that opens a picker whose result is then dropped is worse than
+       one that says it is full. */
+    var clip = att
+      ? '<button type="button" class="ag-attach" data-ag-attach="' + esc(o.kind) + '"' +
+          (off || ro || att.file ? ' disabled' : '') +
+          ' aria-label="' + esc(att.label || 'Attach a file') + '"' +
+          ' title="' + esc(att.file ? 'One file at a time' : (att.label || 'Attach a file')) + '">' +
+          CLIP_SVG + '</button>'
+      : '';
     return (
       '<div class="ag-comp"><div class="ag-comp-in">' + chips +
-        '<div class="ag-comp-box">' +
+        '<div class="ag-comp-box">' + clip +
           '<textarea rows="1" data-ag-comp="' + esc(o.kind) + '" ' +
             'placeholder="' + esc(o.placeholder) + '"' + off + (ro ? ' readonly' : '') + '>' +
             esc(o.value || '') + '</textarea>' +
@@ -552,6 +596,7 @@
     conversation: conversation,
     conversationEmpty: conversationEmpty,
     composer: composer,
+    attachedChip: attachedChip,
     tabs: tabs,
     head: head,
     workspace: workspace,

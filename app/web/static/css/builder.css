@@ -540,6 +540,62 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-send:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .ag-send[disabled] { opacity: 0.55; cursor: progress; }
 
+/* Attach a file to the conversation.
+   A ghost circle the same 34px as `.ag-send` so the two ends of the input
+   balance, but on the box's own surface — the send button is the commit and
+   must stay the only filled thing in here. The box's 16px left gutter exists
+   to set the caret off the border; with a control there the control provides
+   it, so the padding drops to match the right-hand side. */
+.ag-comp-box:has(.ag-attach) { padding-left: 5px; }
+.ag-attach { width: 34px; height: 34px; flex-shrink: 0; border: none; padding: 0;
+  display: grid; place-items: center; border-radius: var(--ds-radius-pill);
+  background: none; color: var(--ds-text-muted); cursor: pointer;
+  transition: background var(--ds-motion-fast) var(--ds-ease-standard),
+              color var(--ds-motion-fast) var(--ds-ease-standard); }
+.ag-attach svg { width: 17px; height: 17px; display: block; }
+.ag-attach:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-attach:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.ag-attach[disabled] { opacity: 0.4; cursor: default; }
+.ag-attach[disabled]:hover { background: none; color: var(--ds-text-muted); }
+
+/* The attached file, in the row the suggestion chips would otherwise hold.
+   Reads as a card rather than a chip: a chip is something you click to say,
+   and this is a thing you have given — clicking it does nothing, only its
+   remove control acts. */
+.ag-attached { display: flex; align-items: center; gap: 10px; margin-bottom: 12px;
+  border: 1px solid var(--ds-border); border-radius: 11px; padding: 8px 8px 8px 11px;
+  background: var(--ds-surface); }
+.ag-attached-ico { flex-shrink: 0; display: grid; place-items: center; color: var(--ds-text-muted); }
+.ag-attached-ico svg { width: 15px; height: 15px; display: block; }
+.ag-attached-txt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ag-attached-name { font-size: 13px; color: var(--ds-text-primary); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ag-attached-meta { font-size: 12px; color: var(--ds-text-muted); }
+.ag-attached-rm { flex-shrink: 0; width: 24px; height: 24px; border: none; background: none;
+  border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: 17px; line-height: 1;
+  cursor: pointer; display: grid; place-items: center; }
+.ag-attached-rm:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-attached-rm:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+
+/* The chat pane while a file is over it. Mirrors `#sk-drop.is-dragover` on
+   the panel side — one page, one drop treatment. */
+.ag-pane.is-dragover { outline: 2px dashed var(--ds-primary); outline-offset: -6px; border-radius: 12px; }
+
+/* An offer the author has not accepted yet: what an attachment turn WOULD
+   write over work they already have. Sits under the reply, above the
+   composer, in the same quiet register as the patch receipt it replaces —
+   this is a receipt for something that has not happened. */
+.ag-offer { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
+  padding: 10px 12px; background: var(--ds-surface); }
+.ag-offer-text { font-size: 12.5px; line-height: 1.55; color: var(--ds-text-secondary); margin: 0 0 9px; }
+.ag-offer-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.ag-offer-act { font-size: 12.5px; font-weight: 500; padding: 5px 12px; border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);
+  cursor: pointer; font-family: inherit; }
+.ag-offer-act:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+.ag-offer-act--go { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); }
+.ag-offer-act:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+
 /* Configuration pane. */
 /* Column, so an optional second line (the interview's progress) sits UNDER
    the title rather than beside it. The title row keeps its own baseline
