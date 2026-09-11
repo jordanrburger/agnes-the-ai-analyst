@@ -225,8 +225,63 @@ class TestOperatorWidgetHandOff:
             "agnes_recent_errors",
         ):
             assert key in body, key
-        # Recent errors are bounded before they become a custom-data string.
+        # Recent errors go through the bounded serializer, never a raw dump.
+        assert "boundedErrorsJson(errs)" in body
+
+    def test_recent_errors_json_is_bounded_by_dropping_entries_not_characters(self):
+        """Slicing the serialized string cuts a token in half and hands the
+        widget malformed JSON (Devin review on #2444). The budget is met by
+        dropping the OLDEST entries until the array fits."""
+        src = self._source()
+        body = src[src.index("function boundedErrorsJson(errs) {") : src.index("// Marker custom data is a flat map")]
         assert "WIDGET_ERRORS_MAX" in body and "WIDGET_ERRORS_CHARS" in body
+        assert "items = items.slice(1)" in body
+        assert ".slice(0, WIDGET_ERRORS_CHARS)" not in src
+
+    def test_recent_errors_json_stays_parseable_under_node(self):
+        """Run the real serializer: seven 300-character errors overflow the
+        2 000-character budget; the result must still be a complete JSON array,
+        within budget, keeping the newest entries."""
+        import json
+        import shutil
+        import subprocess
+
+        import pytest
+
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        src = self._source()
+        snippet = src[src.index("  var WIDGET_ERRORS_MAX") : src.index("  // Marker custom data is a flat map")]
+        harness = snippet + (
+            'var big = "x".repeat(300); var errs = [];'
+            'for (var i = 0; i < 7; i++) errs.push({ts: "t" + i, kind: "error", message: big, source: big, status: 500});'
+            "var out = boundedErrorsJson(errs); var parsed = JSON.parse(out);"
+            'console.log(JSON.stringify({len: out.length, kept: parsed.length, newest: parsed[parsed.length - 1].ts,'
+            ' empty: boundedErrorsJson([])}));'
+        )
+        result = json.loads(subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True).stdout)
+        assert result["len"] <= 2000
+        assert 1 <= result["kept"] < 5
+        assert result["newest"] == "t6"
+        assert result["empty"] == "[]"
+
+    def test_queued_widget_falls_back_to_the_dialog_after_a_bounded_wait(self):
+        """Marker's loader stub queues every call and returns undefined, so a
+        blocked widget script used to leave the click with no UI at all (Devin
+        review on #2444). A queued capture now waits for the widget's own
+        `load` event, bounded, and the native dialog opens past the deadline."""
+        src = self._source()
+        body = src[src.index("function openWidget(m) {") : src.index("function open() {")]
+        assert 'var result = m.capture("fullscreen");' in body
+        # A live widget returns a promise — that is the "taken" signal.
+        assert 'typeof result.then === "function"' in body
+        # A queued call waits for `load`, bounded by the timeout, and cancels
+        # the queued capture before handing the click to the dialog.
+        assert "WIDGET_LOAD_TIMEOUT_MS" in body
+        assert 'm.on("load"' in body
+        assert "cancelCapture" in body
+        assert 'reject(new Error("widget did not load"))' in body
 
     def test_dialog_root_stamps_the_reporter(self, seeded_app, monkeypatch):
         """The widget path needs the reporter client-side; the dialog root

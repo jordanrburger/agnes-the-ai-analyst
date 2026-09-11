@@ -49,8 +49,10 @@ What the native dialog attached automatically travels along as the widget's
 **custom data**, one key per chip, prefixed `agnes_` so it cannot collide with
 custom data your own snippet sets: `agnes_page`, `agnes_app_version`,
 `agnes_browser`, `agnes_viewport`, `agnes_language`, `agnes_chat_session_id`,
-`agnes_recent_errors_count`, `agnes_recent_errors` (the last five client
-errors as JSON, capped at 2 000 characters) and `agnes_captured_at`. The
+`agnes_recent_errors_count`, `agnes_recent_errors` (the most recent client
+errors, up to five, as a JSON array that is always complete: when five would
+exceed 2 000 characters the oldest are dropped, never the closing bracket)
+and `agnes_captured_at`. The
 signed-in user is set as the widget's **reporter** (email + display name), and
 the widget takes the **screenshot** itself.
 
@@ -59,7 +61,11 @@ Notes:
 - The hand-off is decided **at click time** by the presence of `window.Marker`.
   Marker's loader installs it synchronously as a command queue, so a click
   before the widget script has finished loading is replayed once it has — the
-  same behaviour as the widget's own floating button.
+  same behaviour as the widget's own floating button. If the script never
+  loads (a browser extension blocks it, the CDN is unreachable), the click
+  waits up to four seconds for Marker's `load` event, then cancels the queued
+  capture and opens the native dialog instead — a report is never left with
+  no UI at all.
 - The `agnes_*` keys are Marker custom data; the Marker.io project settings
   decide which of them are mapped into the connected tracker's fields.
 - Set `silent: true` in `window.markerConfig` if you want the rail button to

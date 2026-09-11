@@ -122,6 +122,26 @@
 
   var WIDGET_ERRORS_MAX = 5;
   var WIDGET_ERRORS_CHARS = 2000;
+  // How long a click waits for a queued-but-not-yet-loaded widget before the
+  // native dialog opens instead. Marker's shim is small, so a healthy load
+  // finishes well inside this; a blocked or unreachable shim never does.
+  var WIDGET_LOAD_TIMEOUT_MS = 4000;
+
+  // The most recent client errors that fit the character budget, as a JSON
+  // string that is ALWAYS a complete, parseable array. Slicing the serialized
+  // string would cut a token in half (five 300-character messages plus their
+  // sources overflow 2 000), so the budget is met by dropping the OLDEST
+  // entries instead — client_diag.js keeps newest last, and caps every string
+  // at 300 characters, so a single entry always fits.
+  function boundedErrorsJson(errs) {
+    var items = errs.slice(-WIDGET_ERRORS_MAX);
+    while (items.length) {
+      var json = JSON.stringify(items);
+      if (json.length <= WIDGET_ERRORS_CHARS) return json;
+      items = items.slice(1);
+    }
+    return "[]";
+  }
 
   // Marker custom data is a flat map of primitives shown on the filed issue
   // (and mapped into the tracker the operator connected), so the envelope is
@@ -137,18 +157,51 @@
       agnes_language: env.language,
       agnes_chat_session_id: env.chat_session_id || "",
       agnes_recent_errors_count: errs.length,
-      agnes_recent_errors: JSON.stringify(errs.slice(-WIDGET_ERRORS_MAX)).slice(0, WIDGET_ERRORS_CHARS),
+      agnes_recent_errors: boundedErrorsJson(errs),
       agnes_captured_at: env.captured_at,
     };
   }
 
+  // Resolves once the widget has actually taken the report; rejects when it
+  // never will, so `open()` can fall back to the native dialog.
+  //
+  // Before the real widget script has loaded, window.Marker is the loader's
+  // command queue: every method appends to a list and returns undefined. A
+  // queued `capture` replays when the script arrives — but if the script is
+  // blocked (an ad blocker, an offline CDN) it never arrives, and a promise
+  // that resolved on the queued call would leave the click with no UI at all.
+  // The loaded widget's `capture` returns a promise that settles when the
+  // capture UI is up; the queue's returns nothing. That difference is the
+  // signal: a promise means the widget is live, undefined means "queued",
+  // and a queued call waits for Marker's own `load` event, bounded by
+  // WIDGET_LOAD_TIMEOUT_MS. Past that the native dialog opens; the queued
+  // capture is cancelled so it cannot pop up later, over the dialog, if the
+  // script finally arrives.
   function openWidget(m) {
     return version().then(function (v) {
       var email = dlg.getAttribute("data-reporter-email") || "";
       var name = dlg.getAttribute("data-reporter-name") || email;
       if (email && typeof m.setReporter === "function") m.setReporter({ email: email, fullName: name });
       if (typeof m.setCustomData === "function") m.setCustomData(widgetCustomData(envelope(v)));
-      return m.capture("fullscreen");
+      var result = m.capture("fullscreen");
+      if (result && typeof result.then === "function") return result;
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          if (typeof m.cancelCapture === "function") m.cancelCapture();
+          reject(new Error("widget did not load"));
+        }, WIDGET_LOAD_TIMEOUT_MS);
+        if (typeof m.on === "function") {
+          m.on("load", function () {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          });
+        }
+      });
     });
   }
 
@@ -157,8 +210,9 @@
     var m = widget();
     if (m) {
       openWidget(m).catch(function () {
-        // The hand-off failed (a widget method threw) — fall back to the
-        // native dialog so the click still leads somewhere.
+        // The hand-off failed (a widget method threw, or the widget script
+        // never loaded) — fall back to the native dialog so the click still
+        // leads somewhere.
         openDialog();
       });
       return;
