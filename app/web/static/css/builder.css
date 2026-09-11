@@ -617,7 +617,10 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
   background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
   font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.5;
   color: var(--ds-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere;
-  max-height: min(38vh, 300px); overflow-y: auto; overscroll-behavior: contain; }
+  /* Lower than it was. Even expanded, the card must leave the conversation
+     visible behind it — at 300px plus the sentence, the note, two buttons and
+     the stakes line it filled the pane on a laptop. */
+  max-height: min(26vh, 200px); overflow-y: auto; overscroll-behavior: contain; }
 .ag-offer-peek:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
 /* A scrollable region has to be reachable without a mouse; `tabindex="0"` on
    the element does the rest. Firefox needs the scrollbar to stay visible for
@@ -888,3 +891,7 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 /* Sharing, stated rather than offered — the editing path cannot change it.
    See `accessReadOnlyBody` in skills.html. */
 .sk-access-ro { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+
+/* The toggle that stands in for a long proposal. Sits where the text would
+   have been, so the card keeps its shape open or closed. */
+.ag-offer-peek-toggle { display: inline-block; margin: 0 0 9px; }

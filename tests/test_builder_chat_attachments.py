@@ -928,3 +928,51 @@ class TestTheUserAlwaysKnowsWhatHappened:
         array. And the draft being unaffected is the thing a reader wants."""
         assert "Earlier turns have scrolled out" not in page
         assert "Your draft on the right is unaffected." in page
+
+
+class TestTheConversationStaysVisible:
+    """Two things the builder did to its own chat pane."""
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    def test_the_models_follow_up_chips_are_gone(self, page):
+        """"Make it stricter about numbers" does not say what it will do
+        until after it has done it. Pre-filling made it safer and no clearer:
+        a chip is a command whose effect is unknowable before the click,
+        against work that already exists."""
+        assert "convChips.length ? convChips" not in page
+        assert "chips: (convBusy || llmUnavailable || !startersApply()) ? [] : c.convStarters," in page
+
+    def test_the_blank_page_starters_stay(self, page):
+        """A different thing: page-authored, shown only on an empty panel,
+        and each one is an example of what to BUILD rather than an
+        instruction to change something."""
+        assert "convStarters" in page
+        assert "function startersApply()" in page
+
+    def test_the_server_stops_asking_for_suggestions(self):
+        """Three sentences a turn, for a control nothing renders."""
+        from pathlib import Path
+
+        src = (Path(__file__).resolve().parents[1] / "app/api/entity_builder.py").read_text(encoding="utf-8")
+        assert "SUGGESTIONS_DESCRIPTION" not in src
+
+    def test_a_long_proposal_does_not_fill_the_pane(self, page):
+        """A 405-line document rendered into the conversation pushed the
+        conversation off the screen. The card is a decision, not a document
+        viewer — measured after: 21% of the pane closed, 53% expanded."""
+        assert "var OFFER_INLINE_LINES = 8;" in page
+        assert "if (shown.split('\\n').length <= OFFER_INLINE_LINES) return box;" in page
+        assert 'data-sk-peek' in page
+
+    def test_a_short_proposal_is_still_shown_inline(self, page):
+        """Collapsing three lines would be ceremony around three lines."""
+        block = page.split("function offerPeek(text)")[1].split("function sizeOf")[0]
+        assert "return box;" in block
+
+    def test_a_new_proposal_arrives_collapsed(self, page):
+        assert "peekOpen = false;" in page

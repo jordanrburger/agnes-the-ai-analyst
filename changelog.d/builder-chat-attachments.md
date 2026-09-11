@@ -1,4 +1,16 @@
+### Removed
+- **The assistant's follow-up suggestion chips.** "Make it stricter about
+  numbers" does not say what it will do until after it has done it, and no
+  labelling fixed that — a chip is a command whose effect cannot be known
+  before the click, aimed at work that already exists. The starters on a
+  blank panel stay: those are examples of what to build, not instructions to
+  change something. The turn no longer asks the model for suggestions either.
+
 ### Fixed
+- **A long proposal no longer fills the conversation pane.** A 405-line
+  document rendered inline pushed the chat off the screen. The card states
+  the size and offers *Read it first*; short proposals are still shown
+  inline. Measured after: 21% of the pane closed, 53% expanded.
 - **Suggested actions pre-fill the composer instead of sending themselves.**
   A chip is the model's sentence in your voice, and one click made a
   destructive rewrite cheaper than typing — measured on a real draft,

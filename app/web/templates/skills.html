@@ -756,6 +756,9 @@
      answer and a diff open by default would push the composer down every
      turn. */
   var diffOpen = false;
+  /* Whether a long proposal's text is expanded. Closed on arrival: the card
+     is a decision, and the conversation has to stay visible behind it. */
+  var peekOpen = false;
   /* Has the author said anything in THIS type's transcript? The opening turn
      is the builder talking to itself, so it does not count. */
   function authorHasSpoken() {
@@ -1665,7 +1668,16 @@
            "How to check a pipeline is healthy" — one click from a brand-new
            brief landing in a draft with work in it. Keying on the OPENING
            turn alone was the same mistake one step smaller. */
-        chips: (convBusy || llmUnavailable) ? [] : (convChips.length ? convChips : (startersApply() ? c.convStarters : [])),
+        /* STARTERS ONLY — the model's follow-up suggestions are gone.
+           "Make it stricter about numbers" does not say what it will do
+           until after it has done it, and no amount of labelling fixed that:
+           a chip is a command whose effect is unknowable before the click,
+           against work that already exists. Pre-filling made it safer and no
+           clearer. The starters stay because they are a different thing —
+           page-authored, shown only on a blank panel, and each one is an
+           example of what to BUILD rather than an instruction to change
+           something. On an empty screen that is self-evident. */
+        chips: (convBusy || llmUnavailable || !startersApply()) ? [] : c.convStarters,
         /* The paperclip. Offered even with no model configured — the button
            is disabled along with Send in that state (`readOnly`), and hiding
            it instead would make the composer change shape depending on an
@@ -1761,14 +1773,30 @@
      need them. Growing the box would also re-introduce the thing the chat's
      own collapse rule warns about (chat.js, maybeMakeCollapsible): a toggle
      whose only job is to undo a limit we imposed ourselves. */
+  //: A proposal at or under this many lines is shown inline — short enough
+  //: to read at a glance, where collapsing it would be ceremony around three
+  //: lines. Anything longer gets a toggle: a 405-line document rendered into
+  //: the conversation pushed the conversation off the screen, and this card
+  //: is a DECISION, not a document viewer.
+  var OFFER_INLINE_LINES = 8;
+
   function offerPeek(text) {
     var parts = splitFrontmatter(text);
     var shown = parts[1] || parts[0];   // an all-frontmatter file still shows something
     var meta = parts[0] && parts[1]
-      ? '<p class="ag-offer-meta">…plus the file\'s frontmatter block, kept as part of the document.</p>'
+      ? '<p class="ag-offer-meta">\u2026plus the file\'s frontmatter block, kept as part of the document.</p>'
       : '';
-    return '<pre class="ag-offer-peek" tabindex="0" role="region" ' +
+    var box = '<pre class="ag-offer-peek" tabindex="0" role="region" ' +
       'aria-label="The proposed text">' + esc(shown) + '</pre>' + meta;
+    if (shown.split('\n').length <= OFFER_INLINE_LINES) return box;
+    /* Same idiom as the receipt's diff, so "look at it if you want" is one
+       gesture everywhere in this pane. The size is already in the sentence
+       above, so the closed card still answers "how much of my work is this
+       about" without opening anything. */
+    return '<button type="button" class="ag-receipt-link ag-offer-peek-toggle" data-sk-peek ' +
+      'aria-expanded="' + (peekOpen ? 'true' : 'false') + '">' +
+      (peekOpen ? 'Hide it' : 'Read it first') + '</button>' +
+      (peekOpen ? box : '');
   }
 
   /* "38 lines" in the sentence above the box. The box scrolls, and on macOS
@@ -2288,7 +2316,8 @@
          all. The render site's `authorHasSpoken()` is the second half of the
          same rule; this is the half that survives a model which, unlike the
          stub, actually returns some. */
-      convChips = (!opening && body.suggestions && body.suggestions.length) ? body.suggestions : [];
+      // Not rendered any more — see the `chips:` line in leftPaneHtml.
+      convChips = [];
       convEngine = body.engine || null;
       /* Applying a patch used to be `draft[k] = patch[k]` for every key, then
          a wholesale rebuild of the panel — so a reply landing while someone
@@ -2343,6 +2372,7 @@
         // This turn made its own proposal; it replaces any earlier one.
         convOffer = { fields: offered, names: offeredNames, file: sentFile && sentFile.name, also: applied.length > 0 };
         convOfferArrived = true;
+        peekOpen = false;
       } else if (priorOffer) {
         /* No new proposal. Keep the old one unless this turn wrote one of
            the very fields it was measured against — then it describes a
@@ -4240,7 +4270,7 @@
                              '[data-ag-pick-close],' +
                              '[data-ag-back],[data-ag-toggle-sec],[data-sk-noreview-dismiss],' +
                              '[data-ag-tab],[data-ag-send],[data-ag-stop],[data-ag-chip],' +
-                             '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],[data-sk-diff],' +
+                             '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],[data-sk-diff],[data-sk-peek],' +
                              '#sk-check,#sk-save,#sk-draft,#sk-discard');
     if (!t) {
       // Outside the card but inside the overlay — the standard way out of a
@@ -4271,6 +4301,10 @@
     else if (t.hasAttribute('data-ag-attach-rm')) {
       if (type) convFiles[type] = null;
       if (draft) { draft.pending_file_name = null; persist(); }
+      renderLeftPane();
+    }
+    else if (t.hasAttribute('data-sk-peek')) {
+      peekOpen = !peekOpen;
       renderLeftPane();
     }
     else if (t.hasAttribute('data-sk-diff')) {

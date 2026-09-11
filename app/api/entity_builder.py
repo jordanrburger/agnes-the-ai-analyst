@@ -42,7 +42,6 @@ from app.api.builder_core import (
     MAX_ATTACHMENTS,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
-    SUGGESTIONS_DESCRIPTION,
     BuilderAttachment,
     BuilderMessage,
     Slot,
@@ -304,11 +303,10 @@ def _schema(entity_type: str, categories: List[str]) -> Dict[str, Any]:
                 "properties": props,
                 "additionalProperties": False,
             },
-            "suggestions": {
-                "type": "array",
-                "description": SUGGESTIONS_DESCRIPTION,
-                "items": {"type": "string"},
-            },
+            # No `suggestions`. The page stopped rendering the model's
+            # follow-up chips — a chip is a command whose effect cannot be
+            # known before the click — so asking for them spent tokens on
+            # three sentences nothing displays.
         },
         "required": ["reply"],
         "additionalProperties": False,
