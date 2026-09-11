@@ -210,8 +210,21 @@ def can_access_table(
             if can_access_collection(user_id, _row.get("bucket") or "", conn):
                 return True
 
-        from app.services.stack_resolver import StackResolver
+        # App-owned tables (hosted data apps declaring/appending rows, #E):
+        # readable by the owning app's OWNER only — NOT by anyone holding a
+        # `resource_grants` row on (data_app, <slug>), which means "may open
+        # the app", not "may read every respondent's answers". Also an
+        # ADDITIONAL path: falls through to the data-package stack check
+        # below, so an admin can still widen access by adding the table to a
+        # granted package.
+        if _row and (_row.get("source_type") or "") == "data_app":
+            from app.auth.access import is_data_app_owner
+
+            if is_data_app_owner(user_id, _row.get("bucket") or "", conn):
+                return True
+
         from app.resource_types import ResourceType
+        from app.services.stack_resolver import StackResolver
 
         resolver = StackResolver(conn)
         pkg_entries = resolver.stack(user_id, ResourceType.DATA_PACKAGE)
@@ -362,15 +375,32 @@ def get_accessible_tables(
         # SQL-queryable tables are visible to the owner + anyone the owning
         # collection is shared with — not via the data-package stack. Access
         # tracks accessible_collection_ids (owner ∪ group grants).
+        #
+        # App-owned tables (#E): a hosted data app's declared tables are
+        # visible to the OWNING app's owner only (see can_access_table) —
+        # never via a (data_app, <slug>) grant, which only means "may open
+        # the app". Both memberships are folded into the SAME list_all()
+        # scan below rather than a second full table scan.
         from app.auth.access import accessible_collection_ids as _acc_cols
+        from app.auth.access import owned_data_app_ids as _owned_apps
 
         allowed_corpora = _acc_cols(user, conn)  # None == admin (returned above)
-        if allowed_corpora:
-            corpora = set(allowed_corpora)
+        # A full-surface admin returned `None` above, so an admin who gets
+        # here holds a stack-scoped PAT: ownership must still count for them
+        # (`admin_sees_all=False`), or the sentinel would collapse to "no
+        # owned apps" and hide their own apps' tables.
+        owned_apps = _owned_apps(user, conn, admin_sees_all=False)
+        corpora = set(allowed_corpora) if allowed_corpora else set()
+        apps = set(owned_apps) if owned_apps else set()
+        if corpora or apps:
             from src.repositories import table_registry_repo as _tr_repo
 
             for r in _tr_repo().list_all():
-                if (r.get("source_type") or "") == "collection" and r.get("bucket") in corpora:
+                source_type = r.get("source_type") or ""
+                matched = (source_type == "collection" and r.get("bucket") in corpora) or (
+                    source_type == "data_app" and r.get("bucket") in apps
+                )
+                if matched:
                     rid = r.get("id")
                     if rid and rid not in result:
                         result.append(rid)

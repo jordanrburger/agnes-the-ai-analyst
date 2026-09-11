@@ -125,11 +125,23 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
     """Bounded pre-scan: export any recently-active chat session whose
     messages are newer than its already-exported jsonl's mtime (or that has
     no exported file yet) — F4, audit-full-coverage plan Task 8. Runs once
-    at the top of every ``run_processor()`` call (i.e. once per processor
-    per scheduler tick); cheap even called that often since the candidate
-    query is capped at *limit* most-recently-active sessions and each one's
-    own mtime check skips anything already current. No-ops (no repo call at
-    all) when ``sessions.include_chat`` is off.
+    at the top of every ``run_processor()`` call — i.e. once per processor
+    per scheduler tick, so with several processors this sweep repeats
+    within a single tick and every session below is checked more than once.
+
+    That repetition costs *limit* × processors staleness checks per tick,
+    and each check DOES read and hash the transcript in full: it has to,
+    because a watermark that cannot be tied to the file beside it is worth
+    nothing (``app/chat/session_export.py::is_chat_export_stale``). A
+    cheaper size-and-mtime pre-check was tried and removed — it could skip
+    the verification rather than merely shorten it. Measured, the honest
+    cost is 0.36 s per tick for 200 transcripts of 2 000 turns each,
+    against a scheduler cadence of minutes. Hoisting this sweep out of
+    ``run_processor`` to once per tick is the right shape if that ever
+    stops being affordable; it is a change to this module's scheduling
+    contract, not to the check.
+
+    No-ops (no repo call at all) when ``sessions.include_chat`` is off.
 
     Returns the number of sessions actually (re-)exported, for the caller's
     log line.
@@ -139,7 +151,7 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
         return 0
 
-    from app.chat.session_export import export_chat_session_jsonl
+    from app.chat.session_export import export_chat_session_jsonl, is_chat_export_stale
     from src.repositories import chat_session_repo, users_repo
 
     try:
@@ -162,13 +174,12 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
         if not owner:
             continue
         target = effective_dir / owner["id"] / f"chat-{s.id}.jsonl"
-        if target.exists():
-            try:
-                file_mtime = datetime.fromtimestamp(target.stat().st_mtime, tz=UTC)
-            except OSError:
-                file_mtime = None
-            if file_mtime is not None and last_active <= file_mtime:
-                continue
+        # Same staleness rule the on-demand admin transcript viewer uses
+        # (app/api/admin_sessions.py::transcript, via
+        # ensure_chat_transcript_current) — one shared definition of "is
+        # this transcript current" rather than two copies drifting apart.
+        if not is_chat_export_stale(target, last_active, s.message_count):
+            continue
         try:
             if export_chat_session_jsonl(s.id) is not None:
                 exported += 1

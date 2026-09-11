@@ -61,6 +61,7 @@ from src.repositories.store_submissions import (
     BLOCKING_SUBMISSION_STATUSES,
     UNPUBLISHED_SUBMISSION_STATUS,
 )
+from src.store_purge import purge_entity_records
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
@@ -673,14 +674,14 @@ def _version_no_for_submission(
 ) -> Optional[int]:
     """Locate the version_history entry produced by `submission_id`
     and return its ``n``. Used by admin retry / rescan / override to
-    pick the right ``versions/v<N>/plugin/`` directory."""
-    for entry in entity_row.get("version_history") or []:
-        if entry.get("submission_id") == submission_id:
-            try:
-                return int(entry.get("n"))
-            except (TypeError, ValueError):
-                return None
-    return None
+    pick the right ``versions/v<N>/plugin/`` directory.
+
+    Thin wrapper over ``src.store_versions`` so the nightly purge, which
+    must not import this module, resolves a version the same way.
+    """
+    from src.store_versions import version_no_for_submission
+
+    return version_no_for_submission(entity_row, submission_id)
 
 
 def _assets_dir(entity_id: str) -> Path:
@@ -4332,6 +4333,39 @@ def is_own_unflagged_private(entity: Dict[str, Any], user_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _purge_entity(entity_id: str) -> dict[str, int]:
+    """Remove a store entity and everything that points at it.
+
+    The single hard-delete path. Two routes reach it — the owner/admin
+    entity delete below (``?hard=true``) and the admin submission delete
+    in ``app.api.admin`` — so neither can drift into leaving orphans
+    behind. That drift is exactly what TCRD-276 found: the submission
+    route had grown its own open-coded copy of this cleanup that dropped
+    the entity row, its directory and its installs, but skipped the
+    submission tombstones, the votes and the lint findings. Route
+    everything through here instead of copying the sequence again.
+
+    Order matters in one place: the submission chain is tombstoned
+    BEFORE the entity row goes, because ``mark_deleted_for_entity``
+    finds those rows by ``entity_id``.
+
+    Submission rows are tombstoned (``status='deleted'``), never removed
+    — the sha256 / size / verdict is the forensic record, and it stays
+    readable under the admin queue's "Deleted" filter chip.
+
+    Returns what it removed, so the caller can put real numbers in its
+    audit params.
+    """
+    # The record cleanup is shared with the nightly sweep's whole-item path
+    # (src/store_purge.py), so the two cannot drift apart again.
+    removed = purge_entity_records(entity_id)
+    shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
+    # v46: attribution lookup is live — the next UsageProcessor tick
+    # rebuilds its in-memory cache without the deleted entity.
+    _invalidate_etag()
+    return removed
+
+
 @router.delete("/entities/{entity_id}", status_code=204)
 async def delete_entity(
     entity_id: str,
@@ -4429,24 +4463,18 @@ async def delete_entity(
         )
 
     if hard:
-        # Mark linked submissions before dropping the entity row so
-        # mark_deleted_for_entity can find them by entity_id.
-        store_submissions_repo().mark_deleted_for_entity(entity_id)
-        user_store_installs_repo().delete_all_for_entity(entity_id)
-        store_entity_votes_repo().delete_all_for_entity(entity_id)
-        store_lint_repo().delete_for_entity(entity_id)  # v89: purge lint state too
-        store_entities_repo().delete(entity_id)
-        shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
-        # v46: attribution lookup is live — the next UsageProcessor tick
-        # rebuilds its in-memory cache without the deleted entity.
+        removed = _purge_entity(entity_id)
         _audit(
             conn,
             user["id"],
             "store.entity.hard_delete",
             entity_id,
-            {"name": entity.get("name"), "owner_user_id": entity.get("owner_user_id")},
+            {
+                "name": entity.get("name"),
+                "owner_user_id": entity.get("owner_user_id"),
+                **removed,
+            },
         )
-        _invalidate_etag()
         return
 
     # Soft archive — preserves disk + installs + audit chain.

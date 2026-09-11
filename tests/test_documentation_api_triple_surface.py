@@ -313,6 +313,14 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/{issue_id}/comments": ("issue comment", "issue_comment"),
     "/api/admin/issues": ("admin issue list", "issue_queue_list"),
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
+    # App-owned tables (hosted data apps write-back path, task C) —
+    # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
+    # get one cohort row each; DELETE and the rows-append POST share their
+    # path's declare row (path-level classification, not per-method — see
+    # `_live_surface_paths`), so they need no separate entries here.
+    "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
+    "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
+    "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
 }
 
 
@@ -845,6 +853,23 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/agents/{agent_id}": (
+        "admin-console governance write behind /admin/agents: an admin deleting "
+        "ANOTHER person's agent when offboarding them (the owner's own delete is "
+        "`agnes agent delete` over /api/v1/agents). Same class as "
+        "/api/admin/users/{user_id}/revoke-sessions below — a one-off "
+        "incident-response click taken while looking at who owned what, not a "
+        "scriptable analyst task, so no CLI verb; and an agent must not hold a "
+        "lever that deletes other people's agents, so no MCP tool"
+    ),
+    "/api/admin/agents/{agent_id}/revoke-tokens": (
+        "admin-console governance write behind /admin/agents: revoking every "
+        "live agent PAT of another person's agent when offboarding them. Same "
+        "one-off incident-response class as /api/admin/users/{user_id}/"
+        "revoke-sessions below (the admin credential kill-switch, likewise no CLI "
+        "verb and no MCP tool); the scriptable sibling is the owner's own "
+        "`agnes agent token` flow over /api/v1/agents"
+    ),
     "/api/admin/grants/reconcile-everyone-scope": (
         "the operator action that finishes migration 0098's deferred "
         "scope='everyone' conversion. It HAS a CLI (`agnes admin grant "
@@ -2051,6 +2076,14 @@ _EXEMPT: dict[str, str] = {
     # regardless of the CLI/MCP question above; no analyst CLI/MCP analogue.
     "/api/data-apps/reap-idle": (
         "scheduler-driven idle-app reaper trigger (data-apps platform Task 9) — "
+        "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
+        "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
+    ),
+    # compact-tables (task G) — same exemption class as reap-idle immediately
+    # above: a scheduler-triggered admin maintenance op over every declared
+    # app-owned table, not an analyst query surface.
+    "/api/data-apps/compact-tables": (
+        "scheduler-driven app-owned-tables compaction sweep (data-apps platform Task G) — "
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
         "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
     ),

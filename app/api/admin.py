@@ -55,6 +55,7 @@ from src.repositories import (
     users_repo,
 )
 from src.scheduler import is_valid_schedule
+from src.store_versions import safe_to_remove_whole_item
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 
 logger = logging.getLogger(__name__)
@@ -4569,6 +4570,103 @@ def _rebuild_databricks_remote_extract() -> str | None:
     return None
 
 
+def _databricks_default_catalog(connection_id: str | None) -> str:
+    """Resolve the default catalog a schema-only ``bucket`` (no dotted
+    ``catalog.schema``) falls back on.
+
+    Connection-scoped when the row is pinned (``connection_id`` set): reads
+    the pinned ``source_connections`` row's own ``config.catalog`` — never
+    the legacy ``data_source.databricks.catalog`` instance config, which is
+    an entirely different workspace's setting on an instance whose Databricks
+    source is configured only through ``source_connections`` (no legacy
+    ``data_source.databricks.*`` block at all). An unknown or wrong-source-
+    type ``connection_id`` never reaches this function at all —
+    ``_validate_connection_id_coherence`` runs earlier in the register/
+    update flow and reports that as its own 400; this function only
+    decides what catalog to fall back on for a row that turns out to be
+    validly pinned.
+
+    When ``connection_id`` is ``None`` the row uses the type's DEFAULT
+    connection, so that row's ``config.catalog`` is what the table contract
+    (and ``resolve_databricks_settings``, which materialization goes
+    through) will actually use — read it from ``get_default("databricks")``
+    first, so registration and materialization agree. The legacy
+    ``data_source.databricks.catalog`` instance config is the last resort,
+    for an instance that predates the connection registry and has no
+    Databricks connection row at all.
+    """
+    from src.repositories import source_connections_repo
+
+    repo = source_connections_repo()
+    conn = repo.get(connection_id) if connection_id else repo.get_default("databricks")
+    if conn is not None:
+        return str((conn.get("config") or {}).get("catalog") or "").strip()
+    if connection_id:
+        return ""
+    from app.instance_config import get_value
+
+    return get_value("data_source", "databricks", "catalog", default="") or ""
+
+
+def _unpinned_catalog_remedy() -> str:
+    """The remedy to offer an UNPINNED row whose catalog resolved to nothing.
+
+    An unpinned row takes its catalog from the type's DEFAULT connection —
+    both here and in materialization (`resolve_source_connection` is
+    `get_default` too), so the two agree. But `registered` counts any
+    connection of the type, so an instance holding Databricks connections
+    where none is marked default answers `registered` and then lands here.
+    Telling that operator to edit instance.yaml points at the wrong lever:
+    the catalog they want is already on a connection row, it is just not the
+    default one. Name that when it is the case, and keep the legacy config
+    advice for an instance with no Databricks connection at all.
+    """
+    def _names(rows: list) -> str:
+        return ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
+
+    try:
+        from src.repositories import source_connections_repo
+
+        repo = source_connections_repo()
+        rows = repo.list(source_type="databricks") or []
+        if rows and repo.get_default("databricks") is None:
+            # Marking a connection default only helps if that connection HAS a
+            # catalog — a Databricks connection is valid without one, so
+            # "pick a default" on its own can send the admin round the same
+            # 422. Name the ones that would actually resolve; when none would,
+            # say the catalog has to be set first.
+            # A connection config takes arbitrary JSON, so `catalog` can be a
+            # number, a list, an object — anything. This list answers one
+            # question: which connections would actually resolve a usable
+            # catalog if promoted. So the test is a non-empty STRING, which
+            # settles both ways of getting it wrong: calling `.strip()` on a
+            # non-string raises and the catch-all below would then discard a
+            # remedy that was available (the usable connection beside the
+            # malformed one), while coercing with `str()` would offer a
+            # dict-valued catalog as a promotion candidate whose generated SQL
+            # cannot survive identifier validation. Neither is a candidate,
+            # and neither hides the ones that are.
+            with_catalog = [
+                r
+                for r in rows
+                if isinstance((r.get("config") or {}).get("catalog"), str)
+                and ((r.get("config") or {}).get("catalog") or "").strip()
+            ]
+            if with_catalog:
+                return (
+                    f"one of the Databricks connections that carries a catalog as the default "
+                    f"({_names(with_catalog)}) — an unpinned table resolves its catalog from the "
+                    "default one, or "
+                )
+            return (
+                f"a catalog on a registered Databricks connection ({_names(rows)}) and mark that one "
+                "the default — an unpinned table resolves its catalog from the default one, or "
+            )
+    except Exception:  # noqa: BLE001 — the remedy hint must never replace the real error
+        logger.exception("databricks: could not inspect connections for the catalog remedy hint")
+    return "data_source.databricks.catalog in instance.yaml / /admin/server-config, or "
+
+
 def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
     """Enforce Databricks-specific shape on a register/update request.
 
@@ -4609,18 +4707,21 @@ def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
                 "bucket is the schema, or 'catalog.schema' to override the default catalog)"
             ),
         )
-    from app.instance_config import get_value
     from connectors.databricks.extractor import full_table_sql, split_bucket
 
-    default_catalog = get_value("data_source", "databricks", "catalog", default="") or ""
+    default_catalog = _databricks_default_catalog(req.connection_id)
     catalog, schema = split_bucket(req.bucket.strip(), default_catalog)
     if not catalog:
         raise HTTPException(
             status_code=422,
             detail=(
                 "databricks: no catalog to resolve against — set "
-                "data_source.databricks.catalog in instance.yaml / "
-                "/admin/server-config, or use a dotted bucket 'catalog.schema'"
+                + (
+                    f"catalog on connection '{req.connection_id}', or "
+                    if req.connection_id
+                    else _unpinned_catalog_remedy()
+                )
+                + "use a dotted bucket 'catalog.schema'"
             ),
         )
     try:
@@ -5145,6 +5246,62 @@ _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE: frozenset[str] = frozenset(
 )
 
 
+def _source_type_has_real_configuration(source_type: str | None) -> bool:
+    """True when ``source_type`` is backed by something real on this
+    instance — a named ``source_connections`` row of that type, a match
+    with the instance's primary ``data_source.type``, a non-empty legacy
+    ``data_source.<source_type>`` yaml block, or membership in
+    ``_SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE`` (Jira/local — no
+    connection concept to check at all).
+
+    False only for the one case ``_validate_source_type_configured`` still
+    lets THROUGH (its bootstrap-permissive branch): a fresh/local-only
+    instance registering some other source_type with nothing behind it —
+    no connection, no credential, nothing. Shared by that validator (which
+    raises when this is False AND the primary isn't local/csv) and
+    ``register_table``'s ``registered``/``registered_unverified`` status
+    (TCRD-277 item 2) — a row that only got through because of the
+    bootstrap-permissive branch is exactly the "claiming work it did not
+    do" defect the Databricks warehouse probe (item 1) closes one layer up.
+
+    A bare/None ``source_type`` reads as configured (True) — legacy CLI
+    scripts that omit it are a pre-existing tolerance, not this predicate's
+    concern.
+
+    Deliberately EXISTENCE, not readiness: a ``source_connections`` row of
+    the type counts even if its credentials are wrong or its coordinates
+    incomplete. Proving readiness costs a round-trip to the warehouse, which
+    this predicate — called on every register — must not pay. That is the
+    probe's job (TCRD-277 item 1), and it is why the status it feeds reads
+    ``registered`` / ``registered_unverified`` rather than anything claiming
+    the source was reached.
+    """
+    if not source_type:
+        return True
+    if source_type in _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE:
+        return True
+
+    from app.instance_config import get_data_source_type, get_value
+
+    if source_type == get_data_source_type():
+        return True
+
+    # Registry is the source of truth (spec 2026-06-12): a configured
+    # `source_connections` row of this type means the row can sync, regardless
+    # of the legacy `data_source.type`. Checked before the instance.yaml
+    # fallback below — a keboola connection added via /admin/data-sources must
+    # count as configured even on a bigquery-primary instance.
+    from src.repositories import source_connections_repo
+
+    if source_connections_repo().list(source_type=source_type):
+        return True
+
+    # Legacy fallback (instance.yaml is a first-boot seed, not the authority):
+    # a non-empty `data_source.<source_type>` block counts too. Empty
+    # dict / None / "" all count as "not configured".
+    return bool(get_value("data_source", source_type, default=None))
+
+
 def _validate_source_type_configured(source_type: str | None) -> None:
     """Refuse register-table requests whose ``source_type`` isn't actually
     configured on this instance.
@@ -5155,18 +5312,8 @@ def _validate_source_type_configured(source_type: str | None) -> None:
     No upfront error, no operator-visible signal until they noticed the
     table was missing from `agnes catalog`.
 
-    A source_type is considered configured when:
-
-    - a named ``source_connections`` row of that type exists — the registry
-      is the source of truth (spec 2026-06-12); a connection added via
-      /admin/data-sources lets that type register regardless of the legacy
-      ``data_source.type``, OR
-    - it matches the instance's primary ``data_source.type``, OR
-    - a non-empty ``data_source.<source_type>`` block exists in the
-      effective `instance.yaml` (legacy first-boot seed), OR
-    - it's in the small allowlist of types that don't sit under
-      `data_source.*` at all (Jira, local — see
-      ``_SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE``).
+    See :func:`_source_type_has_real_configuration` for what counts as
+    configured.
 
     Special case: when the configured primary is ``'local'`` (or its
     documented alias ``'csv'`` — the default when an instance is freshly
@@ -5176,40 +5323,17 @@ def _validate_source_type_configured(source_type: str | None) -> None:
     against a not-yet-fully-configured instance. The misconfiguration that
     this validator targets is the *explicit mismatch*: `type=bigquery`
     instance + `source_type=keboola` payload with no keboola connection and
-    no `data_source.keboola.*` block. That case still 422s.
-
-    A bare/None source_type is tolerated for backward compat with legacy
-    CLI scripts; the route resolves it later against
-    ``get_data_source_type()``.
+    no `data_source.keboola.*` block. That case still 422s. (This
+    permissive branch is also the one gap ``register_table`` reports back
+    as ``registered_unverified`` rather than a bare ``registered`` — see
+    the shared predicate's docstring.)
     """
-    if not source_type:
-        return
-    if source_type in _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE:
+    if _source_type_has_real_configuration(source_type):
         return
 
-    from app.instance_config import get_data_source_type, get_value
+    from app.instance_config import get_data_source_type
 
     configured_primary = get_data_source_type()
-    if source_type == configured_primary:
-        return
-
-    # Registry is the source of truth (spec 2026-06-12): a configured
-    # `source_connections` row of this type means the row can sync, regardless
-    # of the legacy `data_source.type`. Checked before the instance.yaml
-    # fallbacks below — a keboola connection added via /admin/data-sources must
-    # let keboola tables register even on a bigquery-primary instance.
-    from src.repositories import source_connections_repo
-
-    if source_connections_repo().list(source_type=source_type):
-        return
-
-    # Legacy fallback (instance.yaml is a first-boot seed, not the authority):
-    # accept if a non-empty `data_source.<source_type>` block exists. Empty
-    # dict / None / "" all count as "not configured".
-    secondary_block = get_value("data_source", source_type, default=None)
-    if secondary_block:
-        # Truthy non-empty dict / mapping / scalar — treat as configured.
-        return
 
     # Bootstrap-friendliness: a primary of 'local' (or its documented alias
     # 'csv') means the instance hasn't been pointed at a real source yet (or
@@ -5230,6 +5354,50 @@ def _validate_source_type_configured(source_type: str | None) -> None:
             "instance.yaml or via /admin/server-config."
         ),
     )
+
+
+def _validate_connection_id_coherence(connection_id: str | None, source_type: str | None) -> None:
+    """v79 FK check, extended: the pinned connection must both exist AND
+    belong to the same ``source_type`` as this row.
+
+    Pre-fix, only existence was checked — a keboola ``connection_id`` on a
+    databricks payload passed straight through, and connection-scoped
+    readers downstream (e.g. ``_databricks_default_catalog``, which reads
+    the pinned row's own ``config.catalog``) silently resolved against an
+    unrelated connection's config instead of failing loudly.
+
+    Both call sites (register_table, update_table) run this BEFORE the
+    per-source-type payload validators (``_validate_databricks_register_
+    payload`` and friends) — a bad ``connection_id`` must always surface as
+    this 400, never get masked by one of those validators' own error (e.g.
+    a databricks schema-only bucket 422ing on "no catalog to resolve
+    against" when the real problem is the connection itself).
+    """
+    if connection_id is None:
+        return
+    from src.repositories import source_connections_repo
+
+    conn = source_connections_repo().get(connection_id)
+    if conn is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"connection_id '{connection_id}' not found in source_connections",
+        )
+    if source_type is None:
+        # No source_type was declared for this row, so there is no type for
+        # the connection to disagree with. `RegisterTableRequest.source_type`
+        # is nullable for legacy clients, and comparing a concrete connection
+        # type against `None` rejected every one of them — a legacy
+        # `{"name": ..., "connection_id": "conn-kbc"}` started returning
+        # "is a 'keboola' connection, not None". Existence (checked above) is
+        # what that path always enforced; keep it at that.
+        return
+    conn_source_type = conn.get("source_type")
+    if conn_source_type != source_type:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"connection_id '{connection_id}' is a {conn_source_type!r} connection, not {source_type!r}"),
+        )
 
 
 class UpdateTableRequest(BaseModel):
@@ -5994,6 +6162,15 @@ def register_table(
     # they wonder why `agnes catalog` is missing the table.
     _validate_source_type_configured(request.source_type)
 
+    # v79 — validate connection_id FK (+ source_type coherence) before any
+    # source-type-specific payload validator runs below. Must precede those
+    # validators: a databricks row with a schema-only bucket AND an unknown
+    # connection_id would otherwise 422 out of
+    # `_validate_databricks_register_payload` ("no catalog to resolve
+    # against") instead of reporting the real, actionable problem as this
+    # 400.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
+
     # BQ rows go through the extra validation + post-insert materialization
     # contract from issue #108. Other source types keep the legacy insert-only
     # flow — Keboola materialization happens via the scheduled sync, Jira via
@@ -6030,16 +6207,6 @@ def register_table(
             parse_bq_fqn(request.bq_fqn)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
-
-    # v79 — validate connection_id FK before persisting.
-    if request.connection_id is not None:
-        from src.repositories import source_connections_repo
-
-        if source_connections_repo().get(request.connection_id) is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"connection_id '{request.connection_id}' not found in source_connections",
-            )
 
     # §3.2 (table access policies design doc) — the physical-source twin.
     # Must run against the fully-normalized request (after the BQ coercion
@@ -6149,6 +6316,24 @@ def register_table(
 
     if not is_bigquery:
         message = None
+        # TCRD-277 item 2: on a fresh instance (an unset `data_source.type`
+        # defaults to 'local'/'csv'), `_validate_source_type_configured`
+        # above lets a registration through via its bootstrap-permissive
+        # branch even when NOTHING backs the source_type — no
+        # `source_connections` row, no credential, nothing. The row still
+        # answered a bare `{"status": "registered"}`, indistinguishable from
+        # one pointed at a real, working connection — the same "claiming
+        # work it did not do" defect the Databricks warehouse probe (item 1)
+        # exists to close, one layer up. `_source_type_has_real_
+        # configuration` is the SAME predicate the validator above uses to
+        # decide whether to raise — reused rather than re-derived, so this
+        # can't drift from what "configured" means there (in particular: a
+        # legacy `data_source.<type>` yaml block, or a match with the
+        # instance's primary type, both count as configured and must NOT
+        # read as unverified — only the bootstrap-permissive gap does).
+        status_label = (
+            "registered" if _source_type_has_real_configuration(request.source_type) else "registered_unverified"
+        )
         if request.source_type == "databricks" and request.query_mode == "remote":
             # A remote Databricks row is queryable the moment it is registered
             # — `agnes query --remote` reads the registry directly and ships
@@ -6210,7 +6395,7 @@ def register_table(
         # Keboola / Jira / local rows are insert-only here. 201 Created — the
         # decorator no longer carries a default status, so each branch is
         # explicit about its code (BQ branch overrides via JSONResponse).
-        content = {"id": table_id, "name": request.name, "status": "registered"}
+        content = {"id": table_id, "name": request.name, "status": status_label}
         if message:
             content["message"] = message
         return JSONResponse(status_code=201, content=content)
@@ -6406,6 +6591,16 @@ def register_table_precheck(
     """
     if not request.name or not request.name.strip():
         raise HTTPException(status_code=422, detail="Table name cannot be empty")
+
+    # Same connection_id FK + source_type coherence the real register route
+    # runs, and for the same reason it runs there before the per-source-type
+    # validators. The CLI's `--dry-run` reports this response as whether
+    # registration can proceed, so leaving the check out of the early
+    # validation-only returns below made the dry run say OK for a payload
+    # the real POST then 400s on — `register-table --source-type databricks
+    # --connection-id conn-kbc --dry-run` passed, and the same payload
+    # without `--dry-run` failed.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
 
     if request.source_type == "snowflake":
         # Snowflake precheck is validation-only (no round-trip to the
@@ -7404,20 +7599,52 @@ async def update_table(
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
 
-        # v79 — validate connection_id FK before persisting, mirroring
-        # register_table. Checked directly against the request field (not
-        # `updates`) so an explicit `connection_id: null` (meaning "use the
-        # default connection") is treated the same as omission -- both skip
-        # the FK lookup, and an omitted field never clobbers the stored value
-        # once `updates`/`merged` below apply exclude_unset=True.
-        if request.connection_id is not None:
-            from src.repositories import source_connections_repo
-
-            if source_connections_repo().get(request.connection_id) is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"connection_id '{request.connection_id}' not found in source_connections",
-                )
+        # v79 — validate connection_id FK (+ source_type coherence) before
+        # persisting, mirroring register_table. Judged against the row's
+        # EFFECTIVE post-merge connection_id, not the raw request field: an
+        # omitted `connection_id` retains the existing row's pinned
+        # connection (the PUT-shape contract — see `updates`/`merged` below),
+        # and that retained connection must still be coherent with whatever
+        # source_type this PUT leaves the row on. A PUT that changes only
+        # `source_type` and says nothing about `connection_id` used to skip
+        # this check entirely, silently keeping a now-incompatible pinned
+        # connection. An explicit `connection_id: null` still means "use the
+        # default connection" and is unaffected — it resolves to `None` below
+        # exactly as it did before, and `_validate_connection_id_coherence`
+        # no-ops on `None`. `source_type` is the request's own value when
+        # this PUT also re-pins the row to a different source_type, else the
+        # existing row's — a re-pin that flips both fields at once must be
+        # judged against the NEW type, not the one it's leaving. Runs before
+        # the per-source-type payload validators below (e.g.
+        # `_validate_databricks_register_payload`) for the same reason as
+        # register_table: a bad connection_id must surface as this 400, not
+        # get masked by that validator's own error.
+        _effective_connection_id = (
+            request.connection_id if "connection_id" in request.model_fields_set else existing.get("connection_id")
+        )
+        # `source_type` needs the same omitted-vs-explicit-null split as
+        # `connection_id` above. Reading it as `request.source_type is not
+        # None` judged an explicit `source_type: null` against the type the
+        # row is LEAVING, while `exclude_unset=True` below then persisted the
+        # null — the row ended up with no source_type at all, coherent with
+        # nothing, and every source-specific sync path skips it. A row
+        # without a source_type is not a state the registry can act on, so
+        # refuse it rather than inventing a meaning for it.
+        if "source_type" in request.model_fields_set and request.source_type is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "source_type cannot be cleared: a row with no source_type is skipped by every "
+                    "sync path. Omit the field to keep the current one, or send a different source_type."
+                ),
+            )
+        _effective_source_type = (
+            request.source_type if "source_type" in request.model_fields_set else existing.get("source_type")
+        )
+        _validate_connection_id_coherence(
+            _effective_connection_id,
+            _effective_source_type,
+        )
 
         # `exclude_unset=True` honors the PUT-shape distinction between
         # "field omitted from body" (keep existing) vs "field sent as null"
@@ -7606,6 +7833,13 @@ async def update_table(
                         sync_strategy=merged.get("sync_strategy") or "full_refresh",
                         sync_schedule=merged.get("sync_schedule"),
                         server_only=bool(merged.get("server_only") or False),
+                        # Carried through so a schema-only `bucket` resolves
+                        # against the ROW's own pinned connection catalog,
+                        # not the legacy instance config — see
+                        # `_databricks_default_catalog`. Omitting this here
+                        # would silently fall back to the legacy path on
+                        # every edit of an already-pinned row.
+                        connection_id=merged.get("connection_id"),
                     )
                 except ValidationError as e:
                     raise HTTPException(status_code=422, detail=str(e)) from e
@@ -11341,8 +11575,6 @@ def run_jira_consistency_check(
 # runs surfaces.
 # ---------------------------------------------------------------------------
 
-import shutil as _shutil
-
 
 @router.get("/store/submissions")
 async def admin_list_store_submissions(
@@ -11785,13 +12017,45 @@ async def admin_delete_store_submission(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Hard-delete a submission record + its linked bundle (if any).
+    """Delete a spam / accidental upload, bundle and all.
 
-    Use this for spam / accidental uploads after override-publish is the
-    wrong call. The audit_log row preserves what was deleted in case
-    triage needs the evidence trail later.
+    Only for an upload nobody depends on — never published, nothing
+    installed, no versions beyond this submission. Anything else returns
+    409 ``item_has_dependents``: removing an item people rely on is done
+    from the item itself (``DELETE /api/store/entities/{id}?hard=true``),
+    not from the review queue.
+
+    Removes the item, its bundle and its votes / lint findings. Submission
+    rows are kept as ``status='deleted'`` tombstones, so the verdict, size
+    and sha256 stay readable. 204 on success.
     """
-    from app.api.store import _entity_dir, _notify_submitter
+    # TCRD-276. The button used to read "Delete" under a confirm reading
+    # "Delete submission and its bundle?" while the handler dropped the whole
+    # entity, its directory and every user's install — so an admin triaging
+    # one queue row could remove a published skill from everyone who had it.
+    #
+    # Truthful copy alone would not have fixed that: a review queue should
+    # never be one click from removing something people depend on. Hence the
+    # bound, which is deliberately about DEPENDENTS and not about version
+    # count — a published skill that only ever had one version is still
+    # somebody's skill, and "sole version" waved through the majority of
+    # published items. See src/store_versions.py for the rule and why each of
+    # its four conditions is load-bearing.
+    #
+    # Within the bound the reach IS the item: a rejected first upload has no
+    # other home to be removed from, and leaving it would strand the bundle on
+    # disk with no queue row pointing at it.
+    #
+    # Removing a single version is deliberately not offered, and is not a gap
+    # this route should close: `_entity_review_blocked` treats ANY rejected
+    # submission row as a standing flag on the whole item, so an action that
+    # made one disappear would let a failed review be un-flagged.
+    #
+    # The cleanup is not open-coded here — it goes through
+    # `app.api.store._purge_entity`, the same path the entity hard-delete
+    # uses, so this route cannot leave the orphan votes, lint findings and
+    # dangling sibling `entity_id` pointers it used to.
+    from app.api.store import _notify_submitter, _purge_entity
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -11800,10 +12064,32 @@ async def admin_delete_store_submission(
 
     entity_id = sub.get("entity_id")
     if entity_id:
-        user_store_installs_repo().delete_all_for_entity(entity_id)
-        store_entities_repo().delete(entity_id)
-        _shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
-    subs.delete(submission_id)
+        # One rule, shared with the nightly purge — see src/store_versions.py.
+        if not safe_to_remove_whole_item(
+            entity_id,
+            subs_repo=subs,
+            ents_repo=store_entities_repo(),
+            installs_repo=user_store_installs_repo(),
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "item_has_dependents",
+                    "hint": "Somebody depends on this item — it is published, "
+                    "installed, shared with a group, or has versions beyond this submission — so "
+                    "removing it is an item-level decision, not a queue action. "
+                    f"Do it from the item's own page (/marketplace/flea/{entity_id}), "
+                    "where the confirm covers every version and install.",
+                },
+            )
+        removed = _purge_entity(entity_id)
+    else:
+        subs.delete(submission_id)
+        removed = {
+            "installs_removed": 0,
+            "submissions_tombstoned": 0,
+            "votes_removed": 0,
+        }
 
     audit_repo().log(
         user_id=user["id"],
@@ -11814,6 +12100,7 @@ async def admin_delete_store_submission(
             "submitter_id": sub.get("submitter_id"),
             "name": sub.get("name"),
             "status": sub.get("status"),
+            **removed,
         },
     )
 
@@ -11932,7 +12219,21 @@ async def run_blocked_purge(
         client_kind=client_kind_from_user(user),
         action="run_blocked_purge",
         resource="job:store-blocked-purge",
-        params={"ttl_days": ttl, "purged": result.get("purged", 0), "skipped": result.get("skipped", False)},
+        # `items_spared` is the whole point of the TCRD-276 change to this
+        # job: the sweep used to drop a live item along with a rejected
+        # version's bytes, and it now leaves such items standing. The count
+        # was already returned — `purge_blocked_bundles`' own docstring says
+        # it exists "so the admin endpoint can emit a sensible audit row" —
+        # and this row dropped it, so the one job that runs unattended at
+        # 04:00 reported nothing about the case it was fixed for. An admin
+        # can now read on /admin/activity that it spared something rather
+        # than having to read the logs to find out.
+        params={
+            "ttl_days": ttl,
+            "purged": result.get("purged", 0),
+            "items_spared": result.get("items_spared", 0),
+            "skipped": result.get("skipped", False),
+        },
     )
     return {"ok": True, "details": result}
 

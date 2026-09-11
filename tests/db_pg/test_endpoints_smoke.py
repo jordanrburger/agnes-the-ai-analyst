@@ -1810,6 +1810,18 @@ class TestFleaUploadSmoke:
         assert r.status_code == 422, r.text
 
     def test_pending_entity_not_visible_to_other_user(self, seeded_app_both, monkeypatch):
+        # The entity is expected to STAY `pending`, which needs the guardrail
+        # runner to hold it: `src.store_guardrails.runner` reads
+        # ANTHROPIC_API_KEY / LLM_API_KEY straight from the process env, and
+        # with either present the (mock-approving) review below actually runs
+        # and the entity goes visible — so the analyst sees it and the
+        # assertions here fail. That env var is process-global state this test
+        # does not set, and something in the same xdist worker can leave it
+        # behind with a bare `os.environ[...] =` that no monkeypatch reverts
+        # (app/chat/runner.py's broker dummy). Pinning it makes the test say
+        # what it means instead of flaking on the test distribution.
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
         monkeypatch.setattr(
             "src.store_guardrails.llm_review.review_bundle",
             lambda *a, **kw: {
@@ -2516,6 +2528,11 @@ class TestIssueReportsSmoke:
 
 
 KNOWN_UNTESTED = {
+    # Admin agent governance (TCRD-282): both admin-gated, both need an agent
+    # id, both behaviorally covered in tests/test_admin_agents_page.py (admin
+    # gate, default-agent refusal, PAT revocation, grant cleanup, audit row).
+    "DELETE /api/admin/agents/{agent_id}",
+    "POST /api/admin/agents/{agent_id}/revoke-tokens",
     # Semantic-layer coverage + auto-draft sweep (semantic-phase5) — both
     # admin-gated, behaviorally covered outside this parameter-free smoke
     # sweep: GET /api/admin/semantic-coverage in tests/test_semantic_coverage.py
@@ -2826,6 +2843,27 @@ KNOWN_UNTESTED = {
     # tests/test_data_apps_preview.py (TestPreviewGrantEndpoint) and
     # tests/test_data_apps_proxy.py (proxy accept/reject).
     "POST /api/data-apps/{slug}/preview-grant",
+    # App-owned tables (data-apps write-back path, task C) — needs a real
+    # `data_apps` row + owner/Admin/service-token RBAC + a real Postgres
+    # backend (PG-only repo), so none of these are parameter-free either.
+    # Full coverage lives in tests/db_pg/test_data_app_tables_api_pg.py; the
+    # DuckDB-instance typed-501 contract lives in
+    # tests/test_data_app_tables_endpoint_duckdb.py.
+    "GET /api/data-apps/{slug}/tables",
+    "GET /api/data-apps/{slug}/tables/{table}",
+    "PUT /api/data-apps/{slug}/tables/{table}",
+    "POST /api/data-apps/{slug}/tables/{table}/rows",
+    "DELETE /api/data-apps/{slug}/tables/{table}",
+    # Nightly compaction sweep (task G) — same "needs a real Postgres backend
+    # (data_app_tables is PG-only)" non-goal as the block above; also needs
+    # real, dated parquet parts to exercise merge/skip/lock-busy behavior, so
+    # it's not parameter-free in any meaningful sense either. Full coverage
+    # (PG-side merge/skip/lock-busy/rebuild behavior, plus the RBAC/feature-
+    # gate/DuckDB typed-501 contract) lives in
+    # tests/db_pg/test_data_app_tables_compaction.py — under db_pg/ (not
+    # top-level) because the PG-side cases need this directory's own
+    # `state_backend`/`seeded_app_both`/`pg_engine` fixtures.
+    "POST /api/data-apps/compact-tables",
     # Data apps web UI (Task 12) — HTML pages, not part of the parameter-free
     # API smoke sweep (same convention as the other `GET /admin/*` / `GET
     # /library*` web routes above). RBAC/rendering/feature-flag/route-collision
@@ -2985,6 +3023,7 @@ KNOWN_UNTESTED = {
     "GET /admin/activity",
     "GET /admin/adoption",
     "GET /admin/adoption/users/{user_id}",
+    "GET /admin/agents",  # tests/test_admin_agents_page.py
     "GET /admin/agent-prompt",
     "GET /admin/chat",
     "GET /admin/chat/readiness",

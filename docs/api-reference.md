@@ -1300,6 +1300,21 @@ cursor on `(last_message_at, id)`, `limit` at most 500, `X-Next-Cursor` header +
 `conversations.export` (read; params: window, count, `content_mode`, `placement`,
 `delivery` — never content).
 
+### `/api/admin/agents` — Agent governance (admin)
+
+The two admin actions behind `/admin/agents`, the cross-owner agent inventory.
+`/api/v1/agents` is owner-scoped by design (an admin may read a foreign agent
+there but every mutation answers 403 `agent_not_owned`); these are the admin's
+own verbs, each audited under its own action (`agent.admin_tokens_revoke`,
+`agent.admin_delete`). `POST …/revoke-tokens` kills every live agent PAT
+minted for the agent and keeps the agent; `DELETE` is the owner's delete done
+by an admin — soft-delete, token revocation, cascade, grant cleanup — and
+refuses the seeded default agent (400 `default_agent_undeletable`) exactly as
+the owner route does.
+
+- /api/admin/agents/{agent_id}
+- /api/admin/agents/{agent_id}/revoke-tokens
+
 ### `/api/admin/sessions` — Session management (admin)
 
 - /api/admin/sessions/facets
@@ -1435,6 +1450,25 @@ connection is a status code (404).
 - /api/admin/source-connections/{connection_id}/test
 - /api/admin/source-connections/{connection_id}/tables
 - /api/admin/source-connections/{connection_id}/chat-tools
+
+`PUT/DELETE …/{connection_id}/secret` selects a slot with `kind`: `storage`
+(default, the credential the source authenticates with), `master` (a Keboola
+owner token, `keboola` only), or `passphrase` (a Snowflake key-pair private
+key's passphrase, `snowflake` only). Each is per connection; see
+`docs/DATA_SOURCES.md` → "Credential slots on a connection".
+
+The type restriction is enforced on `PUT` only — storing a secret nothing will
+ever read is a mistake worth a 400, while a `DELETE` of a slot that cannot
+exist is a no-op, and refusing it would make idempotent cleanup something every
+caller has to special-case by source type. `kind=passphrase` also accepts an
+empty value on `PUT`, which is how a connection records "this key is not
+encrypted" (the three slot states are in `docs/DATA_SOURCES.md`).
+
+A connection response reports that slot as `passphrase_state`
+(`absent` | `unencrypted` | `set`) — a boolean cannot carry three states —
+alongside `has_passphrase_secret`, which is true only for `set`. An
+undecryptable slot reads as `set`: something is stored, it simply cannot be
+read, and calling it `unencrypted` would report the opposite of the truth.
 
 `POST …/{connection_id}/chat-tools` lends the chat agent the connected project's
 own upstream MCP tools (SQL, buckets/tables, search, semantic context): it derives
@@ -3840,13 +3874,16 @@ may view; only owner or Admin may mutate. Gated behind
 `data_apps.enabled` in `instance.yaml` (404 `data_apps_disabled` when off).
 CLI: `agnes app list/show/create/deploy/stop/delete/logs/git-credential`
 plus `agnes app draft create/delete`, `agnes app share` (see `/api/sharing`
-above), and `agnes app set-identity` (below). MCP tools (list/show/deploy/logs
-plus the wave 3B AI-authoring flow,
-matching the view-vs-mutate RBAC split above): `data_apps_list`,
-`data_app_get`, `data_app_deploy`, `data_app_logs`, `data_app_create_draft`,
-`data_app_delete_draft`, `data_app_git_credential`,
-`data_app_share_get`/`data_app_share`, `data_app_set_data_identity` — no MCP
-analogue for create/stop/delete/secrets/reap-idle.
+above), `agnes app set-identity` (below), and `agnes app tables
+list/show/declare/append/delete`. MCP tools (list/show/deploy/logs plus the
+wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
+`data_apps_list`, `data_app_get`, `data_app_deploy`, `data_app_logs`,
+`data_app_create_draft`, `data_app_delete_draft`, `data_app_git_credential`,
+`data_app_share_get`/`data_app_share`, `data_app_set_data_identity`,
+`data_app_tables_list`, `data_app_table_declare`, `data_app_table_append`,
+`data_app_table_delete` — no MCP analogue for
+create/stop/delete/secrets/reap-idle/compact-tables, or for `tables show` (redundant with
+`data_app_tables_list`'s per-table stats).
 
 **Data identity (TCRD-291, Postgres-backed instances only).** `data_identity`
 on the app row is `"owner"` (default — the app's server-side data calls run
@@ -3880,6 +3917,7 @@ set-description` + MCP `data_app_set_description` and the `kind` arg on
 by-slug surface but keep their grants for a lossless re-link.
 
 - /api/data-apps
+- /api/data-apps/compact-tables
 - /api/data-apps/reap-idle
 - /api/data-apps/runner-events
 - /api/data-apps/{slug}
@@ -3892,6 +3930,9 @@ by-slug surface but keep their grants for a lossless re-link.
 - /api/data-apps/{slug}/readiness
 - /api/data-apps/{slug}/secrets
 - /api/data-apps/{slug}/stop
+- /api/data-apps/{slug}/tables
+- /api/data-apps/{slug}/tables/{table}
+- /api/data-apps/{slug}/tables/{table}/rows
 
 `POST /{slug}/deploy` fast-forwards the app's internal git repo's
 `agnes-live` branch, mints a fresh PAT scoped to `data-app:<slug>` (revoking
@@ -3908,6 +3949,18 @@ second into the first blames a healthy, responding process; `GET /{slug}/logs`
 reports the same pair the same way. `POST /reap-idle` is `require_admin`-gated (the
 scheduler's shared-secret token resolves to a synthetic Admin user) and
 stops any `running` app idle longer than its own `idle_timeout_s`.
+
+`POST /compact-tables` is the same `require_admin`/scheduler shape as
+`/reap-idle`, over every declared app-owned table (`data_app_tables`,
+task C's write-back path) across every app instead of every running
+container: it merges each table's parquet parts older than
+`tables_compact_after_hours` into one new `compact-*` part (skipping a
+table over `tables_compact_max_bytes` as `too_large`, and one whose lock a
+concurrent append already holds as `lock_busy`, rather than blocking), then
+runs one `SyncOrchestrator().rebuild()` only if something actually
+compacted. A per-table failure is recorded in the response's `errors` list
+and never aborts the rest of the sweep, the same shape as `/reap-idle`'s own
+per-app fault isolation.
 
 `POST /{slug}/git-credential` mints a 24h-scoped PAT (`data-app-git:<slug>`)
 for an AI-authoring session and returns it embedded in a `git+https` clone
@@ -3940,6 +3993,38 @@ exact slug in place of a normal session/PAT; the token is rejected outright
 on this JSON control-plane API. Chat-only MCP tools
 (`agnes_data_app_preview`/`_refresh`/`_close`/`_credentials`, no REST/CLI
 analogue) drive the in-chat split-pane preview iframe on top of this grant.
+
+**App-owned tables** (write-back path, `app/api/data_apps_tables.py`,
+`src/data_apps/tables_service.py`) — Postgres app-state only (A3 PG-first
+ratchet; a DuckDB-backed instance answers a typed `501
+requires_postgres_backend` on every route below). RBAC: owner, Admin, or the
+app's own `data-app:<slug>` service token may reach every route except
+`DELETE`, which never accepts a service token (`403
+service_token_cannot_delete`) — a resource-grants viewer of the app is
+refused everywhere here, since this surface manages the app's OWN data, not
+read access to it. `PUT /{slug}/tables/{table}` declares a new table
+(`{"columns": [{"name", "type"}], "primary_key"?, "description"?}`, 201) or
+additively evolves an existing one (200, `columns_added` lists the new
+column names) — a type change or column removal fails 409
+`schema_incompatible`; `rebuild` is `"ok"` or `"pending"` (the table is
+declared, but the master-view refresh failed and is retried by the next
+declaration/append on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
+(`{"rows": [...], "idempotency_key"?: "<≤128 chars>"}` — every value a scalar
+or null); rows land as an immutable parquet part carrying
+`_submission_id`/`_submitted_at`/`_submitted_by` alongside the declared
+columns (response `{"table", "rows_written", "part", "replayed"}`; the same
+`idempotency_key` on a retry replays the earlier part, `replayed: true`,
+instead of appending again, and a failed counter update withdraws the part
+so a retry never duplicates), so the table is queryable
+through the normal catalog/`agnes query` path immediately (`query_mode:
+"local"`, `server_only: true` — synced server-side, never distributed to
+`agnes pull`). `GET /{slug}/tables` / `GET /{slug}/tables/{table}` return the
+declaration plus running stats (`row_count`/`size_bytes`/`part_count`) —
+never row content. `DELETE /{slug}/tables/{table}` removes the parquet,
+`table_registry` row, and declaration; an admin may also purge an orphaned
+declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
+`tables_max_rows_per_request`, `tables_max_bytes_per_app`, etc.) come from
+`instance.yaml`'s `data_apps:` block — see `config/instance.yaml.example`.
 
 ### `/api/data-packages` — Public data packages
 

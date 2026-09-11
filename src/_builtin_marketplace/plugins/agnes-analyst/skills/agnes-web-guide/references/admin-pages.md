@@ -68,6 +68,10 @@ who receives it:
 - `/admin/store` — store moderation: approve or reject published items. Hidden
   by default (`features.store_moderation_enabled`); redirects home when off.
 - `/admin/store/submissions` — community submissions queue.
+- `/admin/agents` — every agent people have built, whoever owns it: owner,
+  how much of the owner's access it reaches, which groups can use it and
+  whether agent tokens are still live for it. Flags agents whose owner has
+  left; an admin can revoke an agent's tokens or delete it from here.
 - `/admin/store/lint` — advisory quality findings on published skills (body
   size, weak trigger phrasing, likely duplicates). Never blocks publication.
   No sidebar row — reached from the Submissions queue's toolbar.

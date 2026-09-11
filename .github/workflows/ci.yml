@@ -274,7 +274,17 @@ jobs:
                   pass
           maj, minor = (int(x) for x in urllib3.__version__.split(".")[:2])
           assert (maj, minor) >= (2, 7), f"urllib3 too old: {urllib3.__version__}"
-          print(f"OK: kbcstorage/claude-agent-sdk/fastapi absent, urllib3 {urllib3.__version__}")
+          # `agnes admin connection add/specs` validate a connection config
+          # against `src.connection_specs`, the same spec the admin API runs.
+          # That is a server module reached from a CLI-only install, so pin
+          # that it is actually in the wheel and imports with no server
+          # extra present (Devin Review on #2438's PR) — otherwise the
+          # failure surfaces as a traceback on an analyst's machine.
+          from src.connection_specs import connection_source_types, connection_spec
+          assert "snowflake" in connection_source_types()
+          assert connection_spec("snowflake").required
+          print(f"OK: kbcstorage/claude-agent-sdk/fastapi absent, urllib3 {urllib3.__version__}, "
+                f"connection specs importable ({len(connection_source_types())} types)")
           PY
 
       - name: Smoke install in fresh python:3.13-slim
@@ -292,6 +302,10 @@ jobs:
               agnes --version
               agnes --help > /dev/null
               agnes catalog --help > /dev/null
+              # Runs the spec registry for real, not just --help: `specs` is
+              # a purely local command, so a clean install must answer it
+              # with no server reachable.
+              agnes admin connection specs --json > /dev/null
               # Run the assertion in the same venv uv tool created
               "$HOME/.local/share/uv/tools/agnes-the-ai-analyst/bin/python" /smoke.py
             '

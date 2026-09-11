@@ -831,6 +831,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.delete": AuditEvent("agent.delete", "mutation", "An agent profile was deleted."),
     "agent.create": AuditEvent("agent.create", "mutation", "An agent profile was created."),
     "agent.token_create": AuditEvent("agent.token_create", "mutation", "A PAT scoped to an agent profile was minted."),
+    "agent.admin_delete": AuditEvent(
+        "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
+    ),
+    "agent.admin_tokens_revoke": AuditEvent(
+        "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
+    ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
@@ -1112,6 +1118,9 @@ CATALOG: dict[str, AuditEvent] = {
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),
+    "admin.agents_browse": AuditEvent(
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
+    ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
     ),
@@ -1246,6 +1255,36 @@ CATALOG: dict[str, AuditEvent] = {
         "A hosted data app's data identity (owner|viewer — whose grants it "
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
+    ),
+    # App-owned tables (data-apps write-back path, task C) —
+    # src/data_apps/tables_service.py.
+    "data_app.table_declare": AuditEvent(
+        "data_app.table_declare",
+        "mutation",
+        "A hosted data app's table was declared (created) or additively "
+        "evolved (new columns only) — see src/data_apps/tables_service.py"
+        "::declare_table.",
+    ),
+    "data_app.table_rows_append": AuditEvent(
+        "data_app.table_rows_append",
+        "mutation",
+        "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
+    ),
+    "data_app.table_delete": AuditEvent(
+        "data_app.table_delete",
+        "mutation",
+        "A hosted data app's table was deleted — parquet, registry row, and declaration all removed.",
+    ),
+    "data_app.tables_apply": AuditEvent(
+        "data_app.tables_apply",
+        "mutation",
+        "A deploy applied an app's agnes-config/tables.json declarations "
+        "(task F — src/data_apps/tables_service.py::apply_tables_file).",
+    ),
+    "data_app.tables_compact": AuditEvent(
+        "data_app.tables_compact",
+        "mutation",
+        "The nightly compaction sweep merged old parquet parts for one or more app-owned tables (task G).",
     ),
     "notifications.ws_connect": AuditEvent(
         "notifications.ws_connect",

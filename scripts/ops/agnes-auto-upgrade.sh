@@ -564,6 +564,11 @@ esac
 # here would stop the sandbox runner on the next tick and 503 every chat
 # session on a VM whose chat was fine a moment earlier.
 [ "$CHAT_PROVIDER" = "docker" ] && APPS_PROFILE_WANTED=1
+# Third consumer: the kai-agent engine's local Docker sandbox backend. Its
+# E2B-compatible gateway lives in the same sidecar, and the startup script
+# writes the gateway key into .env only for that backend — so the key's
+# presence is the enablement signal, exactly like AGNES_DATA_APPS_ENABLED.
+[ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1
 # Guard the append: COMPOSE_PROFILES in .env is already folded into flags
 # above, so a VM carrying `apps` there would otherwise get it twice.
 if [ "$APPS_PROFILE_WANTED" = "1" ] && [[ " ${PROFILE_ARGS[*]-} " != *" apps "* ]]; then
@@ -633,6 +638,29 @@ if [ -n "$DATA_APPS_RUNTIME_IMAGE" ]; then
           || logger -t agnes-auto-upgrade "WARN: could not pre-pull data-app runtime image $DATA_APPS_RUNTIME_IMAGE"
         ;;
     esac
+fi
+
+# Same for the kai sandbox image (the engine's docker sandbox backend): not a
+# compose service either, so the pull above never sees it. The startup script
+# pre-pulls it at boot; pulling here too means a host whose boot-time pull
+# failed catches up on the next tick instead of on the first chat (inline,
+# inside the gateway's Docker call), and a KAI_SANDBOX_IMAGE bump that reached
+# .env lands without waiting for the first chat either. Gated on the gateway
+# key like the `apps` profile above; same best-effort posture.
+KAI_SANDBOX_IMAGE="$(_env_get KAI_SANDBOX_IMAGE)"
+if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; then
+    docker pull "$KAI_SANDBOX_IMAGE" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
+fi
+
+# Keep the kai sandbox bridge cut off from the cloud metadata server. The
+# startup script installs the DOCKER-USER rule at boot; the rule is bound to
+# the network's subnet, so a network recreated since (prune + compose up)
+# would sit unprotected until the next boot — re-applying the idempotent
+# helper here closes that window within one tick. Same gate as the pull.
+if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/agnes-metadata-harden.sh ]; then
+    /opt/agnes/scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
 fi
 
 # Retry the optional kai-agent engine on EVERY tick it is found down, not

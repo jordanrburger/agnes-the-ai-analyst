@@ -491,6 +491,22 @@ def register_table(
         else:
             typer.echo(f"Registered: {name}")
 
+        # TCRD-277 item 2: a row registered with no `source_connections` row
+        # of its source_type at all (a fresh instance's bootstrap-permissive
+        # validator lets this through) answers `status: "registered_
+        # unverified"` instead of `"registered"` — surface it here or the
+        # operator has no way to tell the two apart from this command's
+        # output.
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
+        if body.get("status") == "registered_unverified":
+            typer.echo(
+                f"  Note: no {source_type} connection is configured on this instance — "
+                "this table may never sync. Add one via /admin/data-sources."
+            )
+
         # Post-success hints. Two operator gotchas this catches:
         #
         # 1. `agnes pull` does not auto-materialize newly-registered

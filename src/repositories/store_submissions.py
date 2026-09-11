@@ -169,19 +169,42 @@ class StoreSubmissionsRepository:
         )
         return int(before)
 
-    def mark_bundle_purged(self, id: str) -> None:
+    def mark_bundle_purged(self, id: str, *, keep_entity_link: bool = False) -> None:
         """TTL job hook: bundle bytes have been removed from disk; persist
         the timestamp so the detail UI can render *"Bundle purged on …"*
         instead of leaving Download greyed with no explanation. Submission
         row + sha256 stay intact for forensics.
+
+        ``entity_id`` is nulled by default because the sweep's original
+        contract was "the entity went too", and a row pointing at a deleted
+        entity is a foreign-key-shaped reference to nothing.
+
+        Pass ``keep_entity_link=True`` when the entity SURVIVED — the sweep
+        reclaiming only a rejected version's bytes off a live item
+        (TCRD-276). There is no dangling reference to avoid, and dropping the
+        pointer anyway would take real state with it: the admin detail page
+        loses its version switcher and entity audit timeline, and
+        ``_entity_review_blocked`` (which finds rejected rows BY
+        ``entity_id``) would stop seeing the verdict, silently lifting a
+        quarantine on a hidden item once the TTL elapsed.
         """
+        now = datetime.now(timezone.utc)
+        if keep_entity_link:
+            self.conn.execute(
+                """UPDATE store_submissions
+                      SET bundle_purged_at = ?,
+                          updated_at = ?
+                    WHERE id = ?""",
+                [now, now, id],
+            )
+            return
         self.conn.execute(
             """UPDATE store_submissions
                   SET bundle_purged_at = ?,
                       entity_id = NULL,
                       updated_at = ?
                 WHERE id = ?""",
-            [datetime.now(timezone.utc), datetime.now(timezone.utc), id],
+            [now, now, id],
         )
 
     def count_blocked_for_submitter_since(
@@ -230,7 +253,12 @@ class StoreSubmissionsRepository:
     # flag — so a late LLM verdict racing with an admin override OR
     # with a more recent terminal verdict can no longer clobber the
     # row.
-    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline"})
+    # ``deleted`` is terminal too: a hard delete tombstones the row via
+    # ``mark_deleted_for_entity`` (a dedicated write), and a review that
+    # was still running when the admin deleted must not rewrite the
+    # tombstone as approved/blocked — that would drop the row from the
+    # queue's Deleted filter and announce a verdict for removed content.
+    _TERMINAL_STATUSES = frozenset({"approved", "overridden", "blocked_inline", "deleted"})
 
     def update_status(
         self,

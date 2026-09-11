@@ -169,3 +169,11 @@ every page load.
 - Prefer aggregate/paginated queries over `SELECT *` for anything backing a
   dashboard chart — the same discovery-first discipline the root workspace
   `CLAUDE.md` teaches for `agnes query` applies here too.
+
+## Writing data back
+
+`runQuery` and the catalog lookups above are read-only by construction
+(`/api/query` refuses non-`SELECT`). If the app needs to **collect** data —
+a survey, a feedback form — see `references/app-tables.md` for
+`agnesQuery.ts`'s `declareTable()`/`appendRows()` helpers, the only
+sanctioned write path back into Agnes.
