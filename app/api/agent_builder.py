@@ -67,7 +67,6 @@ from app.api.builder_core import (
     ENGINE_STUB,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
-    SUGGESTIONS_DESCRIPTION,
     BuilderMessage,
     Slot,
     history_prompt_section,
@@ -270,11 +269,11 @@ RESPONSE_SCHEMA: Dict[str, Any] = {
             },
             "additionalProperties": False,
         },
-        "suggestions": {
-            "type": "array",
-            "description": SUGGESTIONS_DESCRIPTION,
-            "items": {"type": "string"},
-        },
+        # No `suggestions`. Every builder page stopped rendering the model's
+        # follow-up chips — a chip is a command whose effect cannot be known
+        # before the click — so asking for them spent tokens on three sentences
+        # nothing displays. The response envelope still carries the key (empty),
+        # so no caller breaks.
     },
     "required": ["reply"],
     "additionalProperties": False,
@@ -446,13 +445,11 @@ def _stub_turn_body(message: str, config: Dict[str, Any], knowledge: List[Dict[s
             + (f"Grounded it in {knowledge[0]['name']}. " if knowledge else "It has no data yet. ")
             + "Anything it should refuse to answer?"
         )
-        suggestions = ["It should never guess a number", "Add a second data source", "Make the tone friendlier"]
     else:
         reply = "Updated the instructions with that. Try it in Preview when you are ready."
         instructions = (config.get("instructions") or "").rstrip()
         patch["instructions"] = (instructions + "\n\n" + message.strip()).strip()
-        suggestions = ["Show me a preview", "Change the greeting"]
-    return {"reply": reply, "patch": patch, "suggestions": suggestions}
+    return {"reply": reply, "patch": patch, "suggestions": []}
 
 
 def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None = None) -> Dict[str, Any]:

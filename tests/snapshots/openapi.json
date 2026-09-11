@@ -1478,6 +1478,30 @@
         "title": "BootstrapRequest",
         "type": "object"
       },
+      "BuilderAttachment": {
+        "description": "One file the author attached to this turn, already read as text.\n\nThe page reads the file \u2014 it is the only party that HAS it \u2014 and sends\nthe text. Nothing is stored: the material exists for the length of one\nmodel call and then only in whatever the author accepted into the panel.\n\nEvery field truncates rather than rejecting, for the same reason\n:class:`BuilderMessage` does. A file over the cap is a normal thing to\nattach, not a malformed request, and a 422 whose text blamed the author's\nlast message would be a lie about what went wrong.\n\n``total_chars`` is what the file actually held before the page clipped it,\nso the prompt (and the reply) can say \"the first N of M\" instead of\nquietly reasoning about a fragment. It is untrusted like everything else\nhere and is used for one sentence of display.",
+        "properties": {
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          },
+          "total_chars": {
+            "default": 0,
+            "maximum": 524288.0,
+            "minimum": 0.0,
+            "title": "Total Chars",
+            "type": "integer"
+          }
+        },
+        "title": "BuilderAttachment",
+        "type": "object"
+      },
       "BuilderMessage": {
         "description": "One turn of the transcript, as the page replays it.\n\n``text`` is TRUNCATED rather than rejected. It used to carry\n``max_length``, which is right for a field the author types and wrong for\none the page replays: a single reply over the cap made every later turn in\nthat conversation 422 \u2014 a conversation with no way out, and the page had\nno idea why. The author's own message is still capped where it is typed\n(``MAX_MESSAGE_CHARS`` on each builder's request model); this cap only\nbounds what the transcript costs to resend.",
         "properties": {
@@ -4803,6 +4827,14 @@
       },
       "EntityTurnRequest": {
         "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderAttachment"
+            },
+            "maxItems": 1,
+            "title": "Attachments",
+            "type": "array"
+          },
           "draft": {
             "anyOf": [
               {

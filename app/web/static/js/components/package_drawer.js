@@ -1385,7 +1385,7 @@
      The form is MOVED into the shell's configuration slot rather than
      re-authored, so every cached node in `els` and every handler bound to it
      keeps working untouched. */
-  var conv = [], convBusy = false, convErr = null, convDraft = '', convChips = [], convEngine = null;
+  var conv = [], convBusy = false, convErr = null, convDraft = '', convEngine = null;
 
   /* Has the author said anything in this transcript? The opening turn is the
      builder talking to itself, so it does not count. */
@@ -1522,11 +1522,18 @@
            last turn" put them back mid-conversation, so a nearly-finished
            package could be offered a fresh-start brief — one click from
            landing on top of real work. */
-        chips: (convBusy || llmUnavailable) ? []
-          : (convChips.length ? convChips
-             // Starters describe a package that does not exist yet. On an
-             // edit they would offer to start over on top of real work.
-             : ((authorHasSpoken() || (st && st.mode === 'edit')) ? [] : STARTERS)),
+        /* STARTERS ONLY — the model's follow-up suggestions are gone. "Add
+           the invoice tables" does not say what it will do until after it has
+           done it, and pre-filling made that safer without making it clearer.
+           The starters are a different thing: page-authored, an example of
+           what to BUILD, and shown only on a package that does not exist yet.
+           Same rule on every builder — see skills.html. */
+        chips: (convBusy || llmUnavailable || authorHasSpoken() || (st && st.mode === 'edit'))
+          ? [] : STARTERS,
+        prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
     var el = els.convHost.querySelector('#pdw-conv-scroll');
     if (el) el.scrollTop = el.scrollHeight;
@@ -1544,7 +1551,7 @@
   function sendTurn(text) {
     if (convBusy) return;
     conv = conv.concat([{ role: 'user', text: text }]);
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     renderConv();
     /* Through the shell: the message cap, the history trim, the 60s deadline
        and the typed failure are the same ones every other builder gets. This
@@ -1572,12 +1579,14 @@
       conv = conv.concat([{ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') }]);
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
-      convChips = (body.suggestions && body.suggestions.length) ? body.suggestions : [];
       applyPatch(body.patch || {});
     }).catch(function (err) {
       console.error('package drawer: turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = (err && err.message) || 'The assistant could not answer.';
+      /* The author's own doing, not a failure to report back at them — the
+         composer coming alive with their work in it says everything. */
+      if (err.kind === 'stopped') convErr = null;
       // Hand the message back — it was cleared optimistically and existed
       // nowhere the admin could retrieve it.
       if (text) {
@@ -1690,7 +1699,7 @@
     els.root.classList.toggle('ds-drawer--builder', st.builder);
     // Reset either way: a transcript from a previous open must not be sitting
     // there when the drawer is next used, in either size.
-    conv = []; convBusy = false; convErr = null; convDraft = ''; convChips = []; convEngine = null;
+    conv = []; convBusy = false; convErr = null; convDraft = ''; convEngine = null;
     if (st.builder) {
       enterBuilderLayout();
       renderConv();
@@ -1789,9 +1798,14 @@
         else close();
         return;
       }
-      var t = e.target.closest('[data-ag-send],[data-ag-chip]');
+      var t = e.target.closest('[data-ag-send],[data-ag-stop],[data-ag-chip]');
       if (!t) return;
-      if (t.hasAttribute('data-ag-chip')) { sendTurn(t.getAttribute('data-ag-chip')); return; }
+      if (t.hasAttribute('data-ag-stop')) { BuilderShell.abortTurn(); return; }
+      if (t.hasAttribute('data-ag-chip')) {
+        /* Pre-fills, never sends — same as every other builder. */
+        convDraft = BuilderShell.prefillComposer(root, 'create', t.getAttribute('data-ag-chip'));
+        return;
+      }
       var box = root.querySelector('[data-ag-comp]');
       var text = box ? box.value.trim() : '';
       if (text) sendTurn(text);
