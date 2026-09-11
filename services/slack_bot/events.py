@@ -154,10 +154,25 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
     or post failure here must never block or fail the turn it decorates.
     """
     try:
-        from app.api.agents_builder_shared import _decode
+        from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
         from app.services.agent_ingredients import policy_disclosure_for_knowledge
 
+        # HYDRATED, not read raw. `agent_for_scope_item` returns the agents row
+        # as stored (`SELECT a.*`), and the two writers disagree about where a
+        # scope lives: the builder writes the `knowledge` JSON column, while
+        # `/api/v1/agents` and `agnes agent scope set` write `agent_scope` rows
+        # and never touch it. So for a governance-created agent this column is
+        # empty, the early return fired, and the thread lost the disclosure
+        # notice telling people the answer used the agent OWNER's data access
+        # rather than their own — silently, for exactly the agents an
+        # administrator set up deliberately.
+        #
+        # Only read when the column is empty: once the builder has written a
+        # declaration it is the truth, and this saves a scope read on the
+        # common path.
         knowledge = _decode(bound_agent.get("knowledge"), [])
+        if not knowledge:
+            knowledge, _ = _hydrate_builder_axes(bound_agent.get("id"), knowledge, [])
         if not knowledge:
             return
         policied = policy_disclosure_for_knowledge(knowledge, owner)
