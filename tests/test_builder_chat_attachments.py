@@ -1056,3 +1056,43 @@ class TestTheWriteUploadSwitchActuallySwitches:
         assert "is still here \u2014 ' +" in page or "is still here — ' +" in page
         assert "Choosing a file replaces it (you will be asked first)" in page
         assert 'data-sk-mode="write">go back to writing<' in page
+
+
+class TestTheHeaderNeverClaimsReadyOverADeadSave:
+    """Three states where the progress line said one thing and the primary
+    button said another. Found by walking the builder, not by reading it.
+    """
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    def test_the_count_denominator_is_the_required_set(self, page):
+        """The numerator was filtered to required and the denominator was
+        not, so a skill with four required slots read "0 of 5"."""
+        block = page.split("function progressHtml()")[1].split("function jumpTo")[0]
+        assert "known + ' of ' + required.length" in block
+        # `!slots.length` is the legitimate "no slots at all" guard; what must
+        # not come back is the full list as the denominator.
+        assert "' of ' + slots.length" not in block
+
+    def test_every_type_marks_its_optional_slot(self, page):
+        """A whitespace-sensitive edit reached two of the three rule sets, so
+        the plugin kept counting its optional category as required."""
+        assert page.count("optional: true") == 3
+
+    def test_a_settled_save_repaints_the_progress_line(self, page):
+        """`settle` resynced the buttons and not the line, so "With the
+        reviewer · saving is closed until the verdict lands" sat above a
+        banner reading "✓ Saved to your private Library"."""
+        block = page.split("if (kind === 'ok' || state.filed) {")[1].split("if (kind === 'err')")[0]
+        assert "syncProgress();" in block
+
+    def test_a_held_edit_does_not_read_as_ready(self, page):
+        """The third one: editing an item whose update a review queue blocks,
+        where the line said "Ready" over a disabled Save changes."""
+        block = page.split("function progressHtml()")[1].split("function jumpTo")[0]
+        assert "if (editing && editing.blockedReason) {" in block
+        assert "esc(editing.blockedReason)" in block

@@ -2092,7 +2092,7 @@
     plugin: [
       { key: 'what',     label: 'what it carries', any: [['description', 60]] },
       { key: 'name',     label: 'a name',          any: [['name', 1]] },
-      { key: 'category', label: 'a category',      any: [['category', 1]] }
+      { key: 'category', label: 'a category',      any: [['category', 1]], optional: true }
     ]
   };
   function localSlots() {
@@ -2164,6 +2164,14 @@
         '<span class="ag-prog-n">Saved</span>' +
         '<span class="ag-prog-t">it is in your Library — edit it here and Save changes</span></div>';
     }
+    /* Editing something whose update is held back. The third way this line
+       could claim "Ready" over a Save nobody can press — the first two were a
+       review in flight and an item already saved. `blockedReason` is the same
+       sentence the disabled button carries, so the two cannot drift. */
+    if (editing && editing.blockedReason) {
+      return '<div class="ag-prog"><span class="ag-prog-n">Held</span>' +
+        '<span class="ag-prog-t">' + esc(editing.blockedReason) + '</span></div>';
+    }
     var done = canPublish() && !open.length;
     var tail;
     /* The blocker, spelled out, instead of a slot label. `publishBlocker()`
@@ -2183,7 +2191,7 @@
     done = canPublish() && !open.length;
     return '<div class="ag-prog' + (done ? ' ag-prog--done' : '') + '" title="' + esc(full) + '">' +
       (done ? BuilderShell.TICK_SVG : '') +
-      '<span class="ag-prog-n">' + (done ? 'Ready' : known + ' of ' + slots.length) + '</span>' +
+      '<span class="ag-prog-n">' + (done ? 'Ready' : known + ' of ' + required.length) + '</span>' +
       /* "nothing left to settle" is only true when nothing is. With an
          optional slot still open it says what could still be added. */
       '<span class="ag-prog-t">' + (done ? (optionalOpen.length
@@ -3767,9 +3775,16 @@
           reviewInProgress = false;
           justSaved = { id: created.id, label: cfg().label.toLowerCase() };
           syncHeadActions();
+          /* The progress line reads those two flags too, and was painted
+             before the verdict — so a settled save left "With the reviewer ·
+             saving is closed until the verdict lands" sitting above a banner
+             saying "✓ Saved to your private Library". The buttons were
+             resynced here and the line was not. */
+          syncProgress();
           return;
         }
         if (kind === 'err') {
+          // `render()` below repaints everything, progress included.
           /* Blocked. The row exists, but the author is not finished: give the
              form back and KEEP the draft. Saving again posts a new entity, so
              the name has to change — which the banner says, rather than
