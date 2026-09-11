@@ -185,7 +185,7 @@ save applies after the app process restarts):
 
 | Setting | Default |
 |---|---|
-| Concurrent sessions per user | 3 |
+| Concurrent sessions per user (`chat.concurrency_per_user`) | 3 |
 | Idle TTL | 30 min |
 | LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`) | $20 / day (`0` disables) |
 | Tokens billed per conversation, cumulative (`chat.max_session_tokens`) | 2 M (`0` disables) |
@@ -203,6 +203,22 @@ broker accumulates each session's provider-reported usage and the manager
 folds it into the turn at persist (see the provider notes below).
 Message-rate and concurrency caps apply everywhere. `0` disables either
 token-derived cap.
+
+**`chat.concurrency_per_user` is the one limit here that applies without a
+restart.** It is admin-editable in the same "Chat access" section, and every
+process resolves it per new conversation from the merged config, so a save
+reaches a gateway nobody bounced. That is deliberate: the operator raising it
+has somebody being refused a conversation right now, and restarting the app to
+apply a limit would kill every conversation already running. It caps LIVE
+sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
+`chat:{id}` routing leases), so a conversation that goes idle
+(`chat.idle_ttl_seconds`) frees its slot; reaching the cap refuses the NEXT new
+conversation with `429 concurrency_cap` and never cuts a running one short. A
+value below 1 is ignored with a warning and refused by the panel — turning chat
+off is `chat.enabled: false`. Raising it also raises how many of one person's
+agents write the same workspace directory at once (see *Workspace:
+bind-mounted, and durable*), and on the docker provider the host-wide
+`chat.docker_max_total_sandboxes` ceiling still applies on top.
 
 **`chat.max_session_tokens` is a budget, not a context window.** It sums
 the tokens *billed* over a conversation's whole life — input, output and

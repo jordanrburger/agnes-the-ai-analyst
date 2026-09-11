@@ -2639,6 +2639,41 @@ let _currentAgentId = null;
  * exist", because a session row exists the moment you click "+ New chat". */
 let _sessionHasTurns = false;
 
+/** Whether we have actually SEEN this conversation's history and it was
+ * empty — not merely "we have not seen a turn yet".
+ *
+ * `_sessionHasTurns` conflates two different states, and one of the two
+ * places that reads it must not: `_releaseEmptyCurrentSession` archives the
+ * conversation we are leaving, and a conversation whose history request
+ * FAILED (offline, a 500, a superseded open) looks exactly like an empty one
+ * through that flag. It archived real conversations for that reason — they
+ * left the history rail while their transcript kept growing, recoverable
+ * only via /chats → Archived → Restore, if you knew to look.
+ *
+ * So: `false` means "empty, unknown, or unreadable" and only a successful
+ * history fetch of zero messages sets it. Archiving needs proof, not the
+ * absence of contrary evidence. */
+let _sessionEmptyConfirmed = false;
+
+/** A frame just proved this conversation is under way — so it is no longer a
+ * candidate for `_releaseEmptyCurrentSession`.
+ *
+ * `_sessionEmptyConfirmed` records what the history fetch saw at ONE moment,
+ * and turns can start without this tab sending anything: in a co-drive session
+ * the peer's first message begins a shared turn, and the frames of it stream in
+ * here. Without this the flag stayed true through the whole turn, and this
+ * tab's next "+ New chat" archived — and killed — a conversation somebody else
+ * was in the middle of (Devin review on this PR). The local-send path clears it
+ * through `_markConversationStarted`; this is the same statement for turns we
+ * did not start.
+ *
+ * Cheap enough to call per token: `_markConversationStarted` only re-asserts
+ * flags, the thread title and the `?session=` param, all idempotent. */
+function _noteIncomingActivity() {
+  if (_sessionHasTurns && !_sessionEmptyConfirmed) return;
+  _markConversationStarted();
+}
+
 /** The conversation has started: settle the agent AND raise the thread
  * header.
  *
@@ -2657,6 +2692,7 @@ let _sessionHasTurns = false;
  * empty-state layout it had before the switch. */
 function _markConversationStarted() {
   _sessionHasTurns = true;
+  _sessionEmptyConfirmed = false;
   _syncAgentIdentity();
   const meta = _sessionsCache.find(s => s.id === currentChatId);
   setThreadTitle(meta && meta.title ? meta.title : "Untitled chat");
@@ -3069,9 +3105,18 @@ function _agentStartMessage(err) {
  * Only ever an EMPTY session, and only the one we are leaving: a conversation
  * with a single turn in it is somebody's work. Best-effort — a failure here
  * must never be the reason a new chat cannot start, so the create runs either
- * way and the cap simply behaves as it did before. */
+ * way and the cap simply behaves as it did before.
+ *
+ * "Empty" means CONFIRMED empty (`_sessionEmptyConfirmed`): a successful
+ * history fetch that came back with nothing. `!_sessionHasTurns` alone was not
+ * that — a history request that failed or was superseded leaves the same
+ * absence of turns, and this function then archived a real conversation out of
+ * its owner's history rail (the transcript kept growing; the way back was
+ * /chats → Archived → Restore, if you knew to look). A slot we fail to release
+ * costs one refused "+ New chat" until it goes idle; a conversation we archive
+ * by mistake costs the conversation. */
 async function _releaseEmptyCurrentSession() {
-  if (!currentChatId || _sessionHasTurns) return;
+  if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
   const leaving = currentChatId;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
@@ -3158,6 +3203,10 @@ async function loadAndRenderHistory(chatId) {
     return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };
   }
   if (history.length === 0) {
+    // Proof, not assumption: the fetch above came back and this conversation
+    // genuinely has nothing in it, which is the only state
+    // `_releaseEmptyCurrentSession` may archive.
+    _sessionEmptyConfirmed = true;
     // A conversation with an agent opens with that agent introducing itself —
     // the `greeting` its owner authored in the builder (agents.greeting, v110),
     // which until now was only ever shown in the builder's preview bubble.
@@ -3427,6 +3476,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // Only a genuinely different conversation starts out "no turns yet";
   // loadAndRenderHistory raises the flag again if this one has messages.
   if (_switchingSession) _sessionHasTurns = false;
+  // ...and nothing is known about the new conversation's emptiness until its
+  // history request answers. Cleared on EVERY open, switch or not: a
+  // `full_refresh` re-opens the same conversation and its fetch can fail too.
+  _sessionEmptyConfirmed = false;
   // #1914: mirror `_sessionHasTurns` into the URL right away rather than
   // waiting on loadAndRenderHistory below — a history/sidebar/palette/
   // deep-link open of an ALREADY-started conversation (the common case,
@@ -3642,9 +3695,11 @@ function handleFrame(frame) {
       if (resolveServerReady) resolveServerReady();
       break;
     case "token":
+      _noteIncomingActivity();
       appendToken(frame.text);
       break;
     case "tool_call":
+      _noteIncomingActivity();
       // Data-app preview/refresh/close/credentials tools drive the split
       // pane instead of the generic "running…" tool block — suppress the
       // usual start-render for them (see handlePreviewDirective below), and
@@ -3709,6 +3764,7 @@ function handleFrame(frame) {
       break;
     }
     case "assistant_message":
+      _noteIncomingActivity();
       // A turn that COMPLETED proves the connection, so the next drop starts
       // with a full retry budget again. Deliberately not the `ready` frame: a
       // socket that merely opened proves nothing, and refilling on it would

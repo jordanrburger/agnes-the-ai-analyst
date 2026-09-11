@@ -1223,6 +1223,12 @@ chat:
   # (app/chat/harness.py) so an alternative can plug in behind the same
   # frame protocol. Unknown values refuse chat at boot.
   harness: "claude-code"
+  # How many conversations ONE person may have live at once, across every
+  # surface. Admin-editable in /admin/server-config → Chat access, and the one
+  # chat limit that does NOT need a restart: it is resolved per new
+  # conversation from the merged config, so a save reaches every process. Caps
+  # LIVE sessions only — an idle one frees its slot after idle_ttl_seconds —
+  # and a value below 1 is ignored (use `enabled: false` to turn chat off).
   concurrency_per_user: 3
   idle_ttl_seconds: 1800              # 30 min
   per_tool_call_seconds: 90

@@ -112,6 +112,155 @@ def test_create_session_web_does_not_archive_sessions_with_messages(
     asyncio.run(_run())
 
 
+def test_create_session_web_spares_an_empty_session_that_is_open(manager: ChatManager):
+    """The GC collects ORPHANS, and an empty session somebody has open is not
+    one.
+
+    A second browser tab holds a session that has not been typed into yet;
+    the sweep archived it, the tab then filled it with real turns, and
+    nothing un-archives a row — so the conversation grew in the transcript
+    store while never appearing in its owner's history again. Everything the
+    manager can see as live is excluded now.
+    """
+
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+
+    async def _run():
+        a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        # What attaching does: the session joins the live registry. States
+        # NEW/ACTIVE/IDLE are "somebody is holding this" — the same predicate
+        # the concurrency cap counts.
+        manager._live[a.id] = LiveSession(
+            chat_id=a.id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+        b = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        ar = manager._repo.get_session(a.id)
+        br = manager._repo.get_session(b.id)
+        assert ar is not None and ar.archived is False, "a session someone has open was archived"
+        assert br is not None and br.archived is False
+
+    asyncio.run(_run())
+
+
+def test_create_session_web_still_collects_an_empty_session_nobody_holds(
+    manager: ChatManager,
+):
+    """The other half of the same rule: a DEAD live entry is a tab that is
+    gone, so its empty session is exactly the orphan this sweep was written
+    for — the fix must not turn the GC off."""
+
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+
+    async def _run():
+        a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._live[a.id] = LiveSession(
+            chat_id=a.id,
+            user_email="u@x",
+            state=SessionState.DEAD,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        ar = manager._repo.get_session(a.id)
+        assert ar is not None and ar.archived is True
+
+    asyncio.run(_run())
+
+
+def test_create_session_enforces_the_cap_an_admin_just_saved(manager: ChatManager, tmp_path, monkeypatch):
+    """The cap is resolved per create, so raising it in /admin/server-config
+    hands out the next slot without a restart — restarting to apply a limit
+    would kill every conversation currently running, which is the opposite of
+    what the operator is trying to do.
+
+    The manager's own config still says 2 throughout: what changes is the
+    overlay file the panel writes.
+    """
+    import app.instance_config as ic
+    from app.chat.manager import ConcurrencyCapHit, LiveSession
+    from app.chat.types import SessionState
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+
+    def _hold(chat_id: str) -> None:
+        """Make `chat_id` count against the cap, the way an attach does."""
+        from datetime import datetime, timezone
+
+        manager._live[chat_id] = LiveSession(
+            chat_id=chat_id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+
+    async def _run():
+        (state / "instance.yaml").write_text("instance:\n  name: test\n")
+        ic.reset_cache()
+        # Nothing saved → the cap this process booted with (2) is in force.
+        _hold((await manager.create_session(user_email="u@x", surface=Surface.WEB)).id)
+        _hold((await manager.create_session(user_email="u@x", surface=Surface.WEB)).id)
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        # The admin raises it. No restart, no new ChatManager.
+        (state / "instance.yaml").write_text("chat:\n  concurrency_per_user: 3\n")
+        ic.reset_cache()
+        third = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold(third.id)
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    try:
+        asyncio.run(_run())
+    finally:
+        ic.reset_cache()
+
+
+def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: ChatManager, monkeypatch):
+    """The sweep fails CLOSED.
+
+    The cap fails open on a coordination outage — refusing to start a
+    conversation because a lease store is down is the worse error. This sweep
+    cannot: an incomplete "what is live" answer is a list of rows to ARCHIVE,
+    and the row it cannot see is a conversation somebody is holding on another
+    gateway. Some `Untitled chat` rows until the next create is the cheaper
+    failure (Devin review on this PR).
+    """
+    import app.chat.manager as manager_mod
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("coordination is down")
+
+    monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", _boom)
+
+    async def _run():
+        abandoned = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        row = manager._repo.get_session(abandoned.id)
+        assert row is not None and row.archived is False, (
+            "the sweep ran on a partial view of what is live"
+        )
+
+    asyncio.run(_run())
+
+
 def test_create_session_slack_dm_does_not_run_empty_gc(manager: ChatManager):
     """The empty-session GC is web-only — Slack DM/thread surfaces
     de-dupe via channel/thread id at the manager layer and their
@@ -469,6 +618,67 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path):
             await mgr.send_user_message(s.id, "msg3")
         kinds = [c.args[0].get("kind") for c in ws.send_json.call_args_list]
         assert "rate_limit" in kinds
+
+    asyncio.run(_run())
+
+
+def test_send_user_message_restores_a_session_that_was_archived_under_it(tmp_path):
+    """A conversation that receives a question belongs in its owner's history.
+
+    The empty-session GC decides "no messages" for one instant and can lose
+    the race with the message about to arrive; the row is then archived AND
+    has turns, which is in no list and which nothing ever puts back. So the
+    user-message path un-archives it — the self-heal for a race that would
+    otherwise cost the conversation.
+    """
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    mgr = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(
+            enabled=True,
+            concurrency_per_user=5,
+            daily_anthropic_spend_usd=10**6,
+            max_session_tokens=10**9,
+        ),
+    )
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = MagicMock()
+        ws.send_json = AsyncMock()
+        mgr._live[s.id] = LiveSession(
+            chat_id=s.id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=FakeHandle(),
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+            sinks=[SinkEntry(participant_email="u@x", sink=ws)],
+        )
+        # What losing the race looks like: the row is archived while the tab
+        # holding it is still very much alive.
+        repo.archive_session(s.id)
+        assert repo.get_session(s.id).archived is True
+
+        await mgr.send_user_message(s.id, "still here?")
+
+        restored = repo.get_session(s.id)
+        assert restored.archived is False, "an archived session that got a turn stayed hidden"
+        assert restored.message_count >= 1
+        # And it is back where its owner looks for it.
+        assert s.id in {row.id for row in repo.list_sessions("u@x")}
 
     asyncio.run(_run())
 

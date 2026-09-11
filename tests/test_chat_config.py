@@ -399,3 +399,142 @@ def test_no_doc_or_dockerfile_names_an_egress_mode_config_does_not_accept():
                 f"_parse_docker_egress_mode does not accept — it would silently "
                 f"fall back to 'open' at runtime instead of doing what the doc says"
             )
+
+
+# --- the per-user session cap: resolved live, not only at boot --------------
+#
+# Every other chat.* limit is read into `app.state.chat_config` once at boot,
+# which is why the panel tells the operator to restart. This one must not need
+# one: the operator raising it has somebody being refused a conversation right
+# now, and a restart to apply it kills every conversation already running.
+
+
+def _reset_instance_config_cache():
+    import app.instance_config as ic
+
+    ic.reset_cache()
+
+
+def _write_overlay(tmp_path: Path, body: str) -> None:
+    """Write the writable server-config overlay `load_instance_config` merges
+    on top of the static base — the file /admin/server-config saves to."""
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(body)
+
+
+def test_concurrency_cap_falls_back_to_what_the_process_booted_with(tmp_path, monkeypatch):
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, "instance:\n  name: test\n")
+    _reset_instance_config_cache()
+
+    # Nothing in the config says anything about the cap, so the value this
+    # ChatConfig carries stands — including a value a caller injected, which
+    # is what keeps every existing ChatConfig(concurrency_per_user=N) honest.
+    assert concurrency_cap(ChatConfig()) == 3
+    assert concurrency_cap(ChatConfig(concurrency_per_user=7)) == 7
+
+
+def test_concurrency_cap_reads_an_admin_save_without_a_restart(tmp_path, monkeypatch):
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, "chat:\n  concurrency_per_user: 6\n")
+    _reset_instance_config_cache()
+
+    # The boot config still says 3 — this process was started before the save.
+    assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 6
+
+    # And a later save is picked up on the next call: `load_instance_config`
+    # re-checks the overlay's fingerprint, so no reset_cache() here on purpose
+    # (that is what makes the knob live in a gateway process nobody bounced).
+    _write_overlay(tmp_path, "chat:\n  concurrency_per_user: 9\n")
+    assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 9
+
+
+def test_concurrency_cap_ignores_a_value_that_would_refuse_everything(tmp_path, monkeypatch):
+    """0 or a negative number would 429 every new conversation on the
+    instance, reading like a quota bug rather than a setting. Turning chat off
+    is `chat.enabled: false`, so the runtime keeps the cap it had."""
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    for bad in ("0", "-2"):
+        _write_overlay(tmp_path, f"chat:\n  concurrency_per_user: {bad}\n")
+        _reset_instance_config_cache()
+        assert concurrency_cap(ChatConfig(concurrency_per_user=4)) == 4
+
+
+def test_concurrency_cap_ignores_an_unparseable_value(tmp_path, monkeypatch):
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    for bad in ("'many'", "", "null"):
+        _write_overlay(tmp_path, f"chat:\n  concurrency_per_user: {bad}\n")
+        _reset_instance_config_cache()
+        assert concurrency_cap(ChatConfig(concurrency_per_user=4)) == 4
+
+
+def test_concurrency_cap_survives_an_unreadable_config(monkeypatch):
+    """It runs on the session-create path, so a config read that blows up must
+    cost the operator's newest setting, not the conversation."""
+    import app.chat.config as chat_config
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(chat_config, "get_value", _boom)
+    assert concurrency_cap(ChatConfig(concurrency_per_user=4)) == 4
+
+
+def test_concurrency_cap_refuses_a_boolean(tmp_path, monkeypatch):
+    """`concurrency_per_user: true` is a typo, and `int(True)` is 1 — a cap
+    that refuses everyone their second conversation. The admin panel rejects
+    non-integers outright; this is the same verdict for the YAML source (Devin
+    review on PR #2445)."""
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    for bad in ("true", "false"):
+        _write_overlay(tmp_path, f"chat:\n  concurrency_per_user: {bad}\n")
+        _reset_instance_config_cache()
+        assert concurrency_cap(ChatConfig(concurrency_per_user=4)) == 4
+
+
+def test_concurrency_cap_still_reads_a_hand_written_number(tmp_path, monkeypatch):
+    """The other half of that contract: a YAML file is hand-written, so a
+    quoted number means the number. Coercion stays; only values the runtime
+    would otherwise honour as nonsense are refused."""
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, 'chat:\n  concurrency_per_user: "6"\n')
+    _reset_instance_config_cache()
+    assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 6
+
+
+def test_concurrency_cap_never_returns_a_boot_value_that_refuses_everyone(tmp_path, monkeypatch):
+    """An instance whose overlay already held `concurrency_per_user: 0` booted
+    a ChatConfig carrying that zero — so rejecting the merged zero and then
+    returning the boot one handed back the same zero and refused every
+    conversation anyway, while logging that it had been ignored (Devin review
+    on PR #2445). A cap below 1 is in force from NO source."""
+    from app.chat.config import DEFAULT_CONCURRENCY_PER_USER, ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, "chat:\n  concurrency_per_user: 0\n")
+    _reset_instance_config_cache()
+
+    # Both the merged value and the boot value say 0 — the shape a real
+    # upgrade of such an instance has.
+    assert concurrency_cap(ChatConfig(concurrency_per_user=0)) == DEFAULT_CONCURRENCY_PER_USER
+
+    # And with nothing in the config at all, a broken boot value alone is
+    # still not honoured.
+    _write_overlay(tmp_path, "instance:\n  name: test\n")
+    _reset_instance_config_cache()
+    assert concurrency_cap(ChatConfig(concurrency_per_user=0)) == DEFAULT_CONCURRENCY_PER_USER
+    assert concurrency_cap(ChatConfig(concurrency_per_user=-5)) == DEFAULT_CONCURRENCY_PER_USER
