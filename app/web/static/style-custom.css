@@ -6573,7 +6573,7 @@ details.section-card > summary {
     justify-content: center;
     flex-wrap: wrap;
     gap: 6px 10px;
-    margin: 12px 0 0;
+    margin: var(--space-3) 0 0;
     font-size: 12.5px;
     color: var(--ds-text-muted);
 }
@@ -6610,7 +6610,7 @@ details.section-card > summary {
 /* The line stops being a list of names and becomes a sentence — an agent with
    nothing assigned, or nothing readable. Prose, so it drops the dot markers
    and the row gap that separated chips. */
-.cld-reach.is-note { gap: 4px 6px; }
+.cld-reach.is-note { gap: var(--space-1) 6px; }
 .cld-reach-note { color: var(--ds-text-muted); }
 .cld-reach-act {
     color: var(--ds-primary);

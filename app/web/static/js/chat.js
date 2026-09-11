@@ -2941,7 +2941,7 @@ function _paintReach(reach, reachData) {
   reach.textContent = "";
   reach.classList.remove("is-note");
   const isAdmin = !!(_capabilitySnapshot() || {}).is_admin;
-  const items = (reachData && (reachData.reach || reachData.items)) || [];
+  const items = (reachData && reachData.reach) || [];
   const state = (reachData && reachData.state) || null;
   const ready = items.filter((i) => (i.status ? i.status === "ready" : !i.blocked));
   const unreadable = items.filter((i) => i.status === "source_unreadable");
@@ -3119,7 +3119,6 @@ function _renderAgentHero({ animate = false } = {}) {
   const hero = $("chat-hero");
   const desc = $("chat-agent-desc");
   const reach = $("chat-agent-reach");
-  const sugg = $("chat-suggested");
   if (!hero) return;
 
   const agent = _selectedAgent();
