@@ -13066,10 +13066,15 @@ async def chat_page(
     # previewing rather than what they could do.
     _as_member = "member" in _forced or not _caps.get("is_admin")
     home_no_reach = bool(
-        not admin_notice
-        and _as_member
-        and ((_caps.get("tables_total") or 0) == 0 or "empty" in _forced)
+        not admin_notice and _as_member and ((_caps.get("tables_total") or 0) == 0 or "empty" in _forced)
     )
+    # …and the tools offer is withheld from them too, for the same reason it is
+    # withheld from an admin whose instance has nothing registered: "use THIS
+    # SAME KNOWLEDGE in your editor" names nothing a reader with nothing shared
+    # with them has. It sat directly under the sentence saying so.
+    # Resolved here rather than at the flag above, which is computed before this
+    # number is known.
+    home_offer_tools = home_offer_tools and not home_no_reach
 
     # The first move an admin can actually make, named after the connector this
     # instance is configured for. `openWizard(connector)` in
@@ -13158,12 +13163,16 @@ async def chat_page(
     # ONE readiness resolution per render. Both resolvers below need it, and
     # each call is a full member scan plus a three-way join plus a vault
     # query — paying that twice for an identical answer is the landing page's
-    # own N+1.
-    _ready = _chat_ready_packages()
-    ctx["chat_agent_reach"] = _chat_agent_reach(user, _ready)
+    # own N+1. Same for the tool floor, which is a module import.
+    _pkg_status = _chat_package_status()
+    _ready = _chat_ready_packages(_pkg_status)
+    _tools = _chat_tool_floor()
+    ctx["chat_agent_reach"] = _chat_agent_reach(user, _ready, conn=conn, status=_pkg_status, tools=_tools)
     # The plain chat's own entry, under a reserved key — its reach is the
     # caller's reach, so it takes the same shape as a named agent's.
-    ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(conn, user, _ready)
+    ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(
+        conn, user, _ready, status=_pkg_status, tools=_tools
+    )
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
@@ -13181,6 +13190,29 @@ async def chat_page(
         # suggestions that all need data — a combination no real instance can be
         # in. No repo read is bypassed and nothing is written.
         ctx["chat_capabilities"] = {**ctx["chat_capabilities"], "tables_total": 0, "tables_by_source": {}}
+        # The same coherence for the reach line: an instance with nothing
+        # registered has no packages to be degraded, so the forced render must
+        # not say "Nothing connected yet — Support Ops unavailable". Render
+        # only, like the rest of the switch.
+        _blank = dict(ctx["chat_agent_reach"].get(CHAT_DEFAULT_REACH_KEY) or {})
+        _blank["reach"] = []
+        ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _blank
+    # WHO is reading and WHICH state this is, resolved once and named — after
+    # the preview overrides above, so the switch moves the whole page and not
+    # only the half of it that reads the snapshot. Rendered onto the hero as
+    # data attributes: the template's own branches, the state tests and the
+    # screenshot harness then all name the same four states instead of each
+    # re-deriving them from `admin_notice` / `home_no_reach` / `home_returning`.
+    ctx["landing_role"] = _chat_landing_role(
+        is_admin=bool(ctx["chat_capabilities"].get("is_admin")),
+        owns_agents=any(k != CHAT_DEFAULT_REACH_KEY for k in ctx["chat_agent_reach"]),
+    )
+    ctx["landing_state"] = _chat_landing_state(
+        role=ctx["landing_role"],
+        nothing_registered=bool(admin_notice),
+        reachable_tables=ctx["chat_capabilities"].get("tables_total"),
+        returning=home_returning,
+    )
     # Deep link: /chat?session=<id>. We DO NOT validate the id here (no
     # 404 on unknown/forbidden) — the page always renders and RBAC is
     # enforced when chat.js calls the session-scoped endpoints
@@ -13222,7 +13254,54 @@ def _chat_instance_org() -> str:
 CHAT_DEFAULT_REACH_KEY = "__default__"
 
 
-def _chat_ready_packages() -> set[str] | None:
+#: Why a package's questions are being withheld. A CLOSED vocabulary — the
+#: reach line and the tests both switch on it, and an unknown value must not
+#: be inventable at a call site.
+#:
+#: The two failures are not the same message and must not collapse into one.
+#: ``no_tables`` is unfinished setup (somebody authored a package and never put
+#: anything in it); ``source_unreadable`` is a live outage on data that was
+#: there yesterday. An admin can act on both, differently, and a reader told
+#: "unavailable right now" about a package that has never held a table is being
+#: told to wait for something that is not coming.
+CHAT_PKG_READY = "ready"
+CHAT_PKG_NO_TABLES = "no_tables"
+CHAT_PKG_SOURCE_UNREADABLE = "source_unreadable"
+#: Not a readiness outcome — resolved per CALLER, further down (`_chat_agent_reach`).
+#: The package is fine; this reader's grant on it is gone.
+CHAT_PKG_NOT_GRANTED = "not_granted"
+
+
+def _chat_package_status() -> dict[str, str] | None:
+    """Per-package readiness, as one of the ``CHAT_PKG_*`` reasons above.
+
+    See :func:`_chat_ready_packages` for why each condition is checked and
+    why a failure to FIND OUT returns ``None`` rather than "nothing is ready".
+    """
+    try:
+        from app.services.admin_dashboard import readable_connection_ids
+        from src.repositories import data_packages_repo
+
+        repo = data_packages_repo()
+        members = repo.list_member_ids_bulk()
+        pinned = repo.list_connection_ids_bulk()
+        readable = readable_connection_ids()
+    except Exception:
+        logger.exception("chat empty state: package readiness lookup failed")
+        return None
+
+    status: dict[str, str] = {}
+    for pkg_id, table_ids in members.items():
+        if not table_ids:
+            status[pkg_id] = CHAT_PKG_NO_TABLES
+        elif all(cid in readable for cid in pinned.get(pkg_id, ())):
+            status[pkg_id] = CHAT_PKG_READY
+        else:
+            status[pkg_id] = CHAT_PKG_SOURCE_UNREADABLE
+    return status
+
+
+def _chat_ready_packages(status: dict[str, str] | None = None) -> set[str] | None:
     """Ids of the data packages whose questions are worth offering.
 
     A package's ``example_questions`` are admin-authored and specific, which
@@ -13252,30 +13331,131 @@ def _chat_ready_packages() -> set[str] | None:
     turned a monitoring problem into a product one. The narrower failures —
     an unreadable connection, an empty package — are still caught, because
     those are answers, not outages.
+
+    Thin over :func:`_chat_package_status`, which carries WHICH of the two
+    conditions a withheld package failed. Kept as the set-shaped read for the
+    call sites that only need the gate.
+    """
+    if status is None:
+        status = _chat_package_status()
+    if status is None:
+        return None
+    return {pkg_id for pkg_id, state in status.items() if state == CHAT_PKG_READY}
+
+
+#: What a suggested question NEEDS before it may be offered, keyed by the kind
+#: of thing it came from. The kind implies the capability, so no per-question
+#: tagging is needed and an author cannot forget to declare one.
+#:
+#: This is the second half of the offer rule. The first half is "the data is
+#: there" (`_chat_package_status`); this is "the agent can act on it". A
+#: question is only shown when both hold, so a suggestion can never be a
+#: prompt the selected agent would have to refuse.
+CHAT_STARTER_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    "data_package": ("query",),
+    "collection": ("collection_get",),
+    "memory_domain": ("knowledge_search",),
+    "metric": ("glossary_search",),
+}
+
+
+def _chat_tool_floor() -> frozenset[str] | None:
+    """The tool names any chat on this instance can call.
+
+    ``FOUNDATION_TOOL_NAMES`` is the instance-wide floor — every chat session
+    gets it, and an agent's ``plugins_mode`` narrows MARKETPLACE PLUGINS
+    rather than this set, so the floor is what a starter's ``requires`` is
+    checked against. That makes the check pass in the ordinary case and fail
+    for real when an instance ships without a family: `query` is what every
+    data-package question needs, and an instance whose query tool is not
+    registered must not be offering four questions that begin "What was".
+
+    ``None`` when the registry cannot be read — "do not gate", the same
+    direction as an unknown readiness. A landing page that hides every
+    suggestion because an import failed has turned its own bug into the
+    reader's.
     """
     try:
-        from app.services.admin_dashboard import readable_connection_ids
-        from src.repositories import data_packages_repo
+        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-        repo = data_packages_repo()
-        members = repo.list_member_ids_bulk()
-        pinned = repo.list_connection_ids_bulk()
-        readable = readable_connection_ids()
+        return frozenset(FOUNDATION_TOOL_NAMES)
     except Exception:
-        logger.exception("chat empty state: package readiness lookup failed")
+        logger.exception("chat empty state: tool floor lookup failed")
         return None
 
-    ready: set[str] = set()
-    for pkg_id, table_ids in members.items():
-        if not table_ids:
-            continue
-        if all(cid in readable for cid in pinned.get(pkg_id, ())):
-            ready.add(pkg_id)
-    return ready
+
+def _chat_starter(text: str, *, kind: str, name: str) -> dict:
+    """One offerable question, with the provenance and the requirement that
+    let a reader (and a test) see WHY it is offerable.
+
+    ``source`` is the governed set the question came from — the reader's cue
+    for whether to trust the answer before they have one. ``requires`` is the
+    capability the kind implies; it rides along so the client never has to
+    re-derive it and so a starter that reached the page can be shown to have
+    passed the gate.
+    """
+    return {
+        "text": text,
+        "source": {"kind": kind, "name": name},
+        "requires": list(CHAT_STARTER_REQUIREMENTS.get(kind, ())),
+    }
 
 
-def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict, ready: set[str] | None) -> dict:
-    """Starters for the plain chat: questions this caller's own data supports.
+def _chat_starter_offerable(starter: dict, tools: frozenset[str] | None) -> bool:
+    """Whether this instance can actually run the question.
+
+    ``tools is None`` means the floor could not be read, which gates nothing
+    (see :func:`_chat_tool_floor`). A requirement not in a KNOWN floor drops
+    the question — fail closed, because the alternative is a confident
+    question whose first tool call does not exist.
+    """
+    if tools is None:
+        return True
+    return all(req in tools for req in starter.get("requires") or ())
+
+
+def _chat_round_robin(pools: list[tuple[str, list[str]]], tools: frozenset[str] | None) -> list[dict]:
+    """Up to four questions, one per source per pass.
+
+    ROUND-ROBIN rather than draining each source in turn: an agent scoped to a
+    well-authored package and a sparse one showed four questions from the
+    first and none from the second, so the row advertised one dataset instead
+    of the reach — which is the more useful thing for four slots to say.
+
+    ``pools`` is ``(source name, questions)``; every entry is a data package
+    today, and the kind is passed explicitly rather than assumed so the
+    metric fallback can share this.
+    """
+    out: list[dict] = []
+    seen: set[str] = set()
+    depth = 0
+    while len(out) < 4 and any(len(pool) > depth for _, pool in pools):
+        for name, pool in pools:
+            if len(out) >= 4:
+                break
+            if len(pool) <= depth:
+                continue
+            q = (pool[depth] or "").strip()
+            if not q or q in seen:
+                continue
+            starter = _chat_starter(q, kind="data_package", name=name)
+            if not _chat_starter_offerable(starter, tools):
+                continue
+            seen.add(q)
+            out.append(starter)
+        depth += 1
+    return out
+
+
+def _chat_default_starters(
+    conn: duckdb.DuckDBPyConnection,
+    user: dict,
+    ready: set[str] | None,
+    *,
+    status: dict[str, str] | None = None,
+    tools: frozenset[str] | None = None,
+) -> dict:
+    """The plain chat's block: questions this caller's own data supports.
 
     The four that stood here were CATEGORIES — "Summarize a document",
     "Compare revenue trends" — and a category cannot be answered, only
@@ -13286,13 +13466,16 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict, ready: s
 
     What replaces them is authored, not generated: the ``example_questions``
     an admin wrote on each data package, filtered to the packages this caller
-    can actually reach. Two properties follow for free —
+    can actually reach. Three properties follow —
 
       * every question is answerable AS TYPED, so nothing has to interview;
       * a question can never reference data the reader cannot see, because the
         package it came from is in their accessible set by construction. That
         is the RBAC constraint met by the source of the content rather than by
-        remembering to check.
+        remembering to check;
+      * a question can never need a capability this instance does not have,
+        because the kind of its source implies the requirement and the
+        requirement is checked (`_chat_starter_offerable`).
 
     Ordered STACK-FIRST. The stack is the packages this person actually works
     with (admin-granted plus their own subscriptions), so it is a better
@@ -13301,11 +13484,21 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict, ready: s
 
     Falls back to the METRIC catalog when no package in reach has authored
     questions: a canonical definition is specific, answerable, and exists
-    without anyone writing prose for it. Returns nothing at all when neither
-    is available — an empty slot beats four questions this instance cannot
-    answer, which is the standard the zero-data sets already hold.
+    without anyone writing prose for it. Returns ``state='unauthored'`` when
+    neither is available — an empty slot beats four questions this instance
+    cannot answer, and the state says which empty this is so the page can be
+    deliberate about it rather than falling through to silence.
     """
-    out: dict = {"items": [], "starters": []}
+    out: dict = {
+        "reach": [],
+        "starters": [],
+        "skills": [],
+        # The plain chat declares no scope: it reaches whatever the caller
+        # reaches. Kept explicit so the client can read every block the same
+        # way instead of special-casing the reserved key.
+        "scoped": False,
+        "state": "unauthored",
+    }
     try:
         from app.resource_types import ResourceType
         from src.rbac import get_accessible_ids
@@ -13315,6 +13508,7 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict, ready: s
         packages = data_packages_repo().list()
     except Exception:
         logger.exception("chat empty state: default starters lookup failed")
+        out["state"] = "unknown"
         return out
 
     # `None` is admin god-mode — every package, no filter.
@@ -13324,8 +13518,23 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict, ready: s
     # still have nothing behind it, and its questions are the most confident
     # unanswerable ones on the page. `None` from the gate means it could not
     # tell, in which case nothing is withheld.
-    if ready is not None:
-        reachable = [p for p in reachable if p.get("id") in ready]
+    usable = reachable if ready is None else [p for p in reachable if p.get("id") in ready]
+
+    # DEGRADED, and only degraded. A package that has lost its credential is a
+    # live outage on data that answered yesterday; one that has never held a
+    # table is an unfinished authoring job. Only the first is reported here —
+    # an admin told "4 unavailable" about four empty test packages learns
+    # nothing and stops reading the line.
+    if status is not None:
+        for p in reachable:
+            if status.get(p.get("id")) == CHAT_PKG_SOURCE_UNREADABLE:
+                out["reach"].append(
+                    {
+                        "kind": "data_package",
+                        "name": (p.get("name") or "").strip(),
+                        "status": CHAT_PKG_SOURCE_UNREADABLE,
+                    }
+                )
 
     # Stack first. Best-effort: an ordering aid, never a gate — if the resolver
     # blips the questions are the same ones in a different order.
@@ -13337,47 +13546,60 @@ def _chat_default_starters(conn: duckdb.DuckDBPyConnection, user: dict, ready: s
         in_stack = {e.id for e in StackResolver(conn).stack(user["id"], _RT.DATA_PACKAGE)}
     except Exception:
         logger.debug("chat empty state: stack ordering unavailable", exc_info=True)
-    reachable.sort(key=lambda p: (p.get("id") not in in_stack, (p.get("name") or "").lower()))
+    usable.sort(key=lambda p: (p.get("id") not in in_stack, (p.get("name") or "").lower()))
 
-    # ROUND-ROBIN, one question per package per pass. Draining each package in
-    # turn gave three of four slots to whichever package happened to be first
-    # and authored the most — so the row advertised one dataset instead of the
-    # reader's reach, which is the more useful thing for four slots to say.
-    pools = [list(p.get("example_questions") or []) for p in reachable]
-    names = [(p.get("name") or "") for p in reachable]
-    depth = 0
-    while len(out["starters"]) < 4 and any(len(pool) > depth for pool in pools):
-        for pool, name in zip(pools, names):
-            if len(out["starters"]) >= 4:
-                break
-            if len(pool) <= depth:
-                continue
-            q = (pool[depth] or "").strip()
-            if not q or q in out["starters"]:
-                continue
-            out["starters"].append(q)
-            # The package is the provenance: it says which governed set the
-            # question comes from, which is the reader's cue for whether to
-            # trust the answer before they have one.
-            out["items"].append({"kind": "data_package", "name": name})
-        depth += 1
+    out["starters"] = _chat_round_robin(
+        [((p.get("name") or "").strip(), list(p.get("example_questions") or [])) for p in usable],
+        tools,
+    )
+    if out["starters"]:
+        out["state"] = "ready"
+        return out
 
-    if not out["starters"]:
-        try:
-            for m in (metric_repo().list() or [])[:4]:
-                name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
-                if name:
-                    out["starters"].append(f"How is {name} defined here, and how is it calculated?")
-                    out["items"].append({"kind": "metric", "name": name})
-        except Exception:
-            logger.exception("chat empty state: metric fallback failed")
+    # The metric fallback. A canonical definition is specific and answerable
+    # and nobody had to write prose for it — but it still needs the capability
+    # its kind implies, so it goes through the same gate as everything else.
+    try:
+        for m in (metric_repo().list() or [])[:4]:
+            name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
+            if not name:
+                continue
+            starter = _chat_starter(
+                f"How is {name} defined here, and how is it calculated?",
+                kind="metric",
+                name=name,
+            )
+            if _chat_starter_offerable(starter, tools):
+                out["starters"].append(starter)
+    except Exception:
+        logger.exception("chat empty state: metric fallback failed")
 
     out["starters"] = out["starters"][:4]
-    out["items"] = out["items"][:4]
+    if out["starters"]:
+        out["state"] = "ready"
+    elif usable:
+        # Data in reach, and not one offerable question behind it. The distinct
+        # state matters: this is the one empty the reader could not have
+        # guessed from the reach line, and the only one an admin can fix by
+        # authoring rather than by connecting.
+        out["state"] = "unauthored"
+    elif reachable:
+        # Everything in reach is withheld by readiness — the instance-wide
+        # version of an agent's all-blocked scope.
+        out["state"] = "all_blocked"
+    else:
+        out["state"] = "no_reach"
     return out
 
 
-def _chat_agent_reach(user: dict, ready: set[str] | None) -> dict:
+def _chat_agent_reach(
+    user: dict,
+    ready: set[str] | None,
+    *,
+    conn: duckdb.DuckDBPyConnection | None = None,
+    status: dict[str, str] | None = None,
+    tools: frozenset[str] | None = None,
+) -> dict:
     """What each of the caller's agents REACHES, and the starters that follow.
 
     The chat landing recomposes around whichever agent is selected, and two of
@@ -13385,44 +13607,76 @@ def _chat_agent_reach(user: dict, ready: set[str] | None) -> dict:
     of the knowledge it is scoped to, and the questions worth suggesting under
     its name. Both are one lookup away and neither may be invented.
 
-      * ``items`` — the agent's ``knowledge`` ids resolved to (kind, name).
-        The ids are all this side has; the kind is re-derived by probing the
-        three registries a knowledge id can belong to, exactly as
-        ``_classify_knowledge`` does for the write path.
+      * ``reach`` — the agent's ``knowledge`` ids resolved to
+        ``(kind, name, status)``. The ids are all this side has; the kind is
+        re-derived by probing the three registries a knowledge id can belong
+        to, exactly as ``_classify_knowledge`` does for the write path.
+      * ``skills`` — the agent's own declared skills, when it declares any.
+        "What this agent can access" has two halves and the tool half was
+        missing: an agent narrowed to two skills looked identical to one with
+        every skill its owner has.
       * ``starters`` — the ``example_questions`` of the DATA PACKAGES in that
-        scope. Admin-authored, per package, so a starter under an agent's name
-        is a question that agent can actually answer. An empty list means
-        "nothing specific to say", and the client falls back to the
-        deployment-wide task set.
+        scope, each gated four ways (below). Admin-authored, per package, so a
+        starter under an agent's name is a question that agent can actually
+        answer.
+      * ``state`` — WHICH of the several empties this is, when there is
+        nothing to offer. They are not interchangeable: an agent nobody
+        finished, an agent whose package was deleted, an agent whose
+        credential expired and an agent whose reader lost the grant all show
+        no suggestions, and the reader can only tell which from this.
 
-    This is why the landing used to withhold suggestions from a named agent
-    altogether: the deployment-wide set is computed from what the INSTANCE
-    holds and offered to everyone, so under an agent's name it read as the
-    agent's own with nothing behind it. Now there is something behind it.
+    The four gates a starter passes:
 
-    An agent whose scope mode is ``all`` reaches whatever its owner reaches, so
-    it gets no items and no starters — the generic set is already the honest
-    answer for it, and naming "everything" as a list of chips would be a
-    different claim.
+      1. its package resolves at all (not deleted);
+      2. this CALLER can still reach it — ``get_accessible_ids``. An agent's
+         declaration is not authority: a package can be un-granted after the
+         agent was built, and the runtime intersects the agent's scope with
+         the caller's own (``src/agent_scope_intersection.py``), so a question
+         from a revoked package is one the session would refuse;
+      3. the package is READY (holds tables, sources readable);
+      4. this instance has the capability the question needs.
+
+    An agent whose scope mode is ``all`` reaches whatever its owner reaches,
+    so it gets no reach list and no starters of its own — the caller's own
+    block is already the honest answer for it, and naming "everything" as a
+    list of chips would be a different claim.
 
     Embedded at render like ``chat_capabilities`` rather than fetched: the
     switch has to recompose without a blink, and a per-switch round-trip is
     exactly a blink. Keyed by slug; a slug the client does not find here (an
-    agent created since this page loaded) falls back to the generic set.
+    agent created since this page loaded) falls back to the caller's own block.
 
     Best-effort throughout — a landing page must not fail because one registry
     read did.
     """
     out: dict = {}
     try:
-        import json
-
-        from src.repositories import agents_repo, data_packages_repo, file_corpora_repo, memory_domains_repo
+        from src.repositories import (
+            agents_repo,
+            data_packages_repo,
+            file_corpora_repo,
+            memory_domains_repo,
+        )
 
         rows = agents_repo().list_for_user(user["id"]) or []
     except Exception:
         logger.exception("chat empty state: agent reach lookup failed")
         return out
+
+    # Gate 2's input. `None` is admin god-mode — no filter, and no way for an
+    # admin to lose a grant they never needed.
+    accessible: set | None = None
+    try:
+        from app.resource_types import ResourceType as _RT2
+        from src.rbac import get_accessible_ids as _accessible
+
+        accessible = _accessible(user, _RT2.DATA_PACKAGE.value, conn)
+    except Exception:
+        # Could not tell → do not gate. Same direction as an unknown
+        # readiness: a landing page must not accuse a working grant of being
+        # revoked because one read failed.
+        logger.exception("chat empty state: accessible package lookup failed")
+        accessible = None
 
     # One cache per render: several agents commonly share a package, and each
     # miss is a repo read.
@@ -13451,64 +13705,240 @@ def _chat_agent_reach(user: dict, ready: set[str] | None) -> dict:
         slug = (row.get("slug") or "").strip()
         if not slug:
             continue
-        items: list = []
-        pools: list[list[str]] = []
-        # `knowledge` is stored as JSON text by the builder; the list endpoint
-        # decodes it, this one may see either shape.
-        raw = row.get("knowledge") or []
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw) or []
-            except Exception:
-                raw = []
+        reach: list = []
+        pools: list[tuple[str, list[str]]] = []
+        # `knowledge` is the BUILDER's declaration, and it is not the only
+        # place a scope can live: `/api/v1/agents` and `agnes agent scope set`
+        # write `agent_scope` rows and never touch the JSON column. Reading
+        # the column alone made a governance-scoped agent claim it reached
+        # "everything you can reach" — the opposite of what the runtime
+        # enforces for it — and then offered it the caller's whole default
+        # set, questions it would refuse. Hydrated through the same helper the
+        # agents API reads with, so the landing and the builder agree.
+        raw = _chat_agent_knowledge(row)
         for item_id in raw[:12]:
             hit = _resolve((item_id or "").strip())
             if not hit:
+                # Declared, and gone. Distinguished below from "never
+                # assigned" — the owner should not be sent looking for a step
+                # they already did.
                 continue
             kind, obj = hit
             name = (obj.get("name") or obj.get("title") or "").strip()
-            blocked = kind == "data_package" and ready is not None and obj.get("id") not in ready
+            item_status = CHAT_PKG_READY
+            if kind == "data_package":
+                pkg_id = obj.get("id")
+                if accessible is not None and pkg_id not in accessible:
+                    item_status = CHAT_PKG_NOT_GRANTED
+                elif status is not None:
+                    # ABSENT means no_tables, not ready. The status map is keyed
+                    # off `list_member_ids_bulk`, which documents that it omits
+                    # empty packages — so defaulting a miss to "ready" told the
+                    # reader an agent pointed at an empty package was fine and
+                    # reported the state as `unauthored` (nobody wrote a
+                    # question) instead of `scope_empty` (there is nothing to
+                    # write one against).
+                    item_status = status.get(pkg_id) or CHAT_PKG_NO_TABLES
+                elif ready is not None and pkg_id not in ready:
+                    item_status = CHAT_PKG_SOURCE_UNREADABLE
             if name:
-                items.append({"kind": kind, "name": name, "blocked": blocked})
-            if kind == "data_package" and not blocked:
-                pools.append([(q or "").strip() for q in (obj.get("example_questions") or [])])
-        # ROUND-ROBIN across the agent's packages, like the generic set. This
-        # drained each package in turn, so an agent scoped to a well-authored
-        # package and a sparse one showed four questions from the first and
-        # none from the second — the row advertising one dataset instead of
-        # the agent's reach, which is the more useful thing for four slots to
-        # say about an agent whose whole point is what it is pointed at.
-        starters: list[str] = []
-        depth = 0
-        while len(starters) < 4 and any(len(pool) > depth for pool in pools):
-            for pool in pools:
-                if len(starters) >= 4:
-                    break
-                if len(pool) <= depth:
-                    continue
-                q = pool[depth]
-                if q and q not in starters:
-                    starters.append(q)
-            depth += 1
+                reach.append({"kind": kind, "name": name, "status": item_status})
+            if kind == "data_package" and item_status == CHAT_PKG_READY:
+                pools.append(
+                    (
+                        name,
+                        [(q or "").strip() for q in (obj.get("example_questions") or [])],
+                    )
+                )
 
+        starters = _chat_round_robin(pools, tools)
+        resolved = len(reach)
+        blocked = [i for i in reach if i["status"] != CHAT_PKG_READY]
         out[slug] = {
-            "items": items,
-            "starters": starters[:4],
-            # The reach line needs to distinguish "this agent has nothing
-            # assigned" from "what it has cannot be read right now". They look
-            # identical from the starter list alone — both are empty — and
-            # they are opposite messages: one is unfinished setup, the other
-            # is a broken credential.
-            "blocked": sum(1 for i in items if i.get("blocked")),
-            # Declared scope, not RESOLVED scope. `knowledge` is a plain id
-            # list with no mode column, so an empty list means "reaches
-            # whatever its owner reaches" and a non-empty one means the agent
-            # was pointed at something. Reading this off `items` instead would
-            # collapse the two: an agent scoped to three packages that have
-            # all been deleted would claim to reach everything.
+            "reach": reach,
+            "skills": _chat_agent_skills(row),
+            "starters": starters,
+            # Declared scope, not RESOLVED scope. An empty declaration means
+            # "reaches whatever its owner reaches" and a non-empty one means
+            # the agent was pointed at something. Reading this off `reach`
+            # instead would collapse the two: an agent scoped to three
+            # packages that have all been deleted would claim to reach
+            # everything.
             "scoped": bool(raw),
+            "state": _chat_agent_state(
+                declared=len(raw),
+                resolved=resolved,
+                blocked=blocked,
+                starters=starters,
+            ),
         }
     return out
+
+
+def _chat_agent_knowledge(row: dict) -> list[str]:
+    """The agent's knowledge ids, from wherever its scope was written.
+
+    The builder writes the JSON column; the governance API and the CLI write
+    ``agent_scope`` rows and leave the column at ``[]``. Both are real scopes
+    and the runtime enforces either, so the landing has to read either.
+    """
+    import json
+
+    raw = row.get("knowledge") or []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) or []
+        except Exception:
+            raw = []
+    raw = [str(i) for i in raw if str(i or "").strip()]
+    if raw:
+        return raw
+    try:
+        from src.repositories import agents_repo
+
+        scope = agents_repo().get_scope(row["id"]) or []
+    except Exception:
+        logger.debug("chat empty state: agent scope hydrate unavailable", exc_info=True)
+        return raw
+    return [r["item_id"] for r in scope if r.get("item_type") in ("data_package", "memory_domain", "collection")]
+
+
+def _chat_agent_skills(row: dict) -> list[str]:
+    """The agent's declared skills, by name, or ``[]`` when it narrows none.
+
+    The stored ids are ``<marketplace>/<plugin>`` grant ids, so the readable
+    half is the last segment and no lookup is needed. An agent that declares
+    nothing is not narrowed, and an empty list is how the client knows to say
+    nothing rather than "0 skills".
+    """
+    import json
+
+    raw = row.get("plugins") or []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) or []
+        except Exception:
+            raw = []
+    names = [str(p).rsplit("/", 1)[-1].strip() for p in raw if str(p or "").strip()]
+    if names:
+        return names[:12]
+    try:
+        from src.repositories import agents_repo
+
+        scope = agents_repo().get_scope(row["id"]) or []
+    except Exception:
+        logger.debug("chat empty state: agent skill hydrate unavailable", exc_info=True)
+        return []
+    return [r["item_id"].rsplit("/", 1)[-1] for r in scope if r.get("item_type") == "plugin"][:12]
+
+
+def _chat_agent_state(*, declared: int, resolved: int, blocked: list[dict], starters: list[dict]) -> str:
+    """Which of the agent states this is. One name per reachable outcome.
+
+    Every branch of the landing's agent half reads this instead of
+    re-deriving the condition from whatever is at hand, which is how the
+    client and the server came to disagree about what an empty starter list
+    meant. The names are the matrix's own.
+    """
+    if not declared:
+        return "unscoped"
+    if not resolved:
+        # Declared, and nothing resolves: the packages it was given are gone.
+        return "scope_gone"
+    if len(blocked) == resolved:
+        reasons = {i["status"] for i in blocked}
+        if reasons == {CHAT_PKG_NOT_GRANTED}:
+            return "all_revoked"
+        if reasons == {CHAT_PKG_NO_TABLES}:
+            return "scope_empty"
+        return "all_blocked"
+    if starters:
+        return "ready"
+    return "unauthored"
+
+
+# ── The landing's own audience and page state ───────────────────────────────
+#
+# There is no user-role enum in this product and there is no "business admin":
+# the model is GROUP MEMBERSHIP, `Admin` is a god-mode short-circuit rather
+# than a tier, and `users.role` was nulled out in v13. So the three audiences
+# this screen has to serve are derived from what a reader can actually DO, and
+# each name below is one permission boundary that exists in code:
+#
+#   admin        `is_user_admin()` — connecting a source, registering a table,
+#                creating a data package and authoring its `example_questions`
+#                are all admin-gated at the API. Every setup action this page
+#                could offer belongs to exactly this audience.
+#                (Naming the dependency in full here would be read by
+#                `tests/test_web_nav_user_parity.py`'s static route sweep — it
+#                windows a route's body to the next decorator and drops any
+#                route whose body carries that identifier, so a COMMENT
+#                mentioning it makes /chat look admin-only and disappear from
+#                the guide's liveness check. Hence the paraphrase.)
+#                NOTE `is_user_admin()` is EFFECTIVE authority: it is False for
+#                the subject of a view-as and for an admin who paused their own
+#                elevation, so both resolve to one of the two below and see
+#                what they are previewing rather than what they could do.
+#
+#   agent_owner  not an admin, and owns at least one agent. Agent creation is
+#                `require_session_token` (`app/api/agents_admin.py`), so any
+#                signed-in person can build one, and `first_inaccessible_data_
+#                item` stops them scoping it past their own access. They
+#                administer agents and nothing else: they can point an agent at
+#                data, and they cannot connect a source or author a question.
+#                This is what the brief calls a business admin, mapped onto the
+#                only permission boundary the code actually has for it.
+#
+#   user         neither. Every agent-shaped state is unreachable for them by
+#                construction — `agents_repo().list_for_user()` is
+#                `WHERE owner_user_id = ?`, so a reader who owns no agents only
+#                ever sees the plain chat.
+CHAT_ROLE_ADMIN = "admin"
+CHAT_ROLE_AGENT_OWNER = "agent_owner"
+CHAT_ROLE_USER = "user"
+
+
+def _chat_landing_role(*, is_admin: bool, owns_agents: bool) -> str:
+    """Which of the three audiences above is reading. See that comment."""
+    if is_admin:
+        return CHAT_ROLE_ADMIN
+    return CHAT_ROLE_AGENT_OWNER if owns_agents else CHAT_ROLE_USER
+
+
+def _chat_landing_state(
+    *,
+    role: str,
+    nothing_registered: bool,
+    reachable_tables: int | None,
+    returning: bool,
+) -> str:
+    """The page-level state, resolved in ONE place and named.
+
+    Four outcomes, mutually exclusive, first match wins:
+
+      ``setup``     an admin on an instance with nothing registered. The only
+                    state where an action outranks the composer.
+      ``no_reach``  a reader who can reach no data. For an admin that is the
+                    line above; for everyone else it is a fact with no action,
+                    because connecting a source is admin-gated and a button
+                    to somewhere they get a 403 is worse than the sentence.
+      ``first``     data in reach, and this reader has never asked anything
+                    (`user_journey_state.first_asked`).
+      ``returning``  data in reach, and they have.
+
+    Exists so the template, the tests and the screenshots name the same thing.
+    The conditions were spread across three `{% if %}`s and two JS branches,
+    which is how the page came to have two slot orders depending on instance
+    state.
+
+    ``reachable_tables`` is ``None`` when the count could not be established;
+    that is not evidence of emptiness, so it does not produce ``no_reach``.
+    """
+    if role == CHAT_ROLE_ADMIN and nothing_registered:
+        return "setup"
+    if role != CHAT_ROLE_ADMIN and reachable_tables == 0:
+        return "no_reach"
+    return "returning" if returning else "first"
 
 
 def _chat_capability_snapshot(conn: duckdb.DuckDBPyConnection, user: dict) -> dict:

@@ -7,7 +7,7 @@ import {
   noteTurnStarted as onboardingNoteTurnStarted,
   noteTurnEnded as onboardingNoteTurnEnded,
 } from "./chat_onboarding.js";
-import { initChatDashboard, updateDashboardSuggestions } from "./chat_dashboard.js";
+import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { chatErrorCopy, chatErrorTone, requestErrorCopy, requestErrorTone, SAY } from "./chat_errors.js";
 
@@ -2912,24 +2912,42 @@ function _capabilitySnapshot() {
 
 /** The reach line: what this agent can see, or why it can see nothing.
  *
- *  Four outcomes, and they are not interchangeable — an agent nobody finished
- *  setting up and an agent whose credential expired both show no suggestions,
- *  and the reader can only tell which from this line.
+ *  Seven outcomes, and they are not interchangeable — an agent nobody
+ *  finished setting up, an agent whose packages were deleted, an agent whose
+ *  credential expired and an agent whose reader lost the grant all show no
+ *  suggestions, and the reader can only tell which from this line.
  *
- *  A blocked package is an infrastructure fact. An admin gets the count and
- *  the names, because they can go and fix it. A member does not: they cannot
- *  act on it, and a landing page is not where someone learns that a source
- *  they have never heard of lost its token. They still get told the agent
- *  cannot answer, because the alternative — a named agent, a description and
- *  a silent empty page — reads as broken rather than as temporarily
- *  unavailable. */
+ *  WHICH one it is comes from the server (`block.state`, resolved by
+ *  `_chat_agent_state`); this function only renders it. The condition used to
+ *  be re-derived here from whatever was at hand, which is how the client and
+ *  the server came to disagree about what an empty starter list meant.
+ *
+ *  A blocked package is an infrastructure fact. An admin gets the names,
+ *  because they can go and fix it. A member does not: they cannot act on it,
+ *  and a landing page is not where someone learns that a source they have
+ *  never heard of lost its token. They still get told the agent cannot
+ *  answer, because the alternative — a named agent, a description and a
+ *  silent empty page — reads as broken rather than as temporarily
+ *  unavailable.
+ *
+ *  A REVOKED package is the one exception to that split, and it is the
+ *  reader's own fact rather than the instance's: their grant on data this
+ *  agent was pointed at is gone. Everyone is told, because it is about them
+ *  and because it is the one cause that will not fix itself.
+ *
+ *  Everything is written with textContent: names, roles and package names are
+ *  user- and admin-authored. */
 function _paintReach(reach, reachData) {
   reach.textContent = "";
   reach.classList.remove("is-note");
   const isAdmin = !!(_capabilitySnapshot() || {}).is_admin;
-  const items = (reachData && reachData.items) || [];
-  const ready = items.filter((i) => !i.blocked);
-  const blocked = items.filter((i) => i.blocked);
+  const items = (reachData && (reachData.reach || reachData.items)) || [];
+  const state = (reachData && reachData.state) || null;
+  const ready = items.filter((i) => (i.status ? i.status === "ready" : !i.blocked));
+  const unreadable = items.filter((i) => i.status === "source_unreadable");
+  const revoked = items.filter((i) => i.status === "not_granted");
+  const empty = items.filter((i) => i.status === "no_tables");
+  const withheld = items.filter((i) => (i.status ? i.status !== "ready" : i.blocked));
 
   const note = (text, link) => {
     reach.classList.add("is-note");
@@ -2970,18 +2988,27 @@ function _paintReach(reach, reachData) {
       s.textContent = "Nothing shared with you yet";
     }
     reach.appendChild(s);
+    // DEGRADED, on the plain chat. The default block carries the packages in
+    // this caller's reach whose source cannot be read right now — an outage on
+    // data that answered yesterday, and the reason some of the questions they
+    // are used to seeing are missing. Admin-only: it is an infrastructure
+    // fact, and nobody else can act on it.
+    if (isAdmin && unreadable.length) {
+      const d = document.createElement("span");
+      d.className = "cld-reach-item is-blocked";
+      d.textContent = `${_listNames(unreadable)} unavailable`;
+      reach.appendChild(d);
+    }
     return;
   }
 
-  // Scoped, but there is nothing in the scope. Agents are owner-only today
-  // (agents_repo().list_for_user is WHERE owner_user_id = ?), so the person
-  // reading this is the person who built it and the fix is one click away.
-  if (!items.length) {
-    // `scoped` is the DECLARED scope and `items` is what still resolves, so
-    // this branch is "it was pointed at something, and that something is no
-    // longer there" — a deleted package, not an unfinished agent. Telling
-    // the owner nothing was ever assigned would send them looking for a step
-    // they already did.
+  // Scoped, and nothing in the scope resolves any more. Agents are owner-only
+  // today (agents_repo().list_for_user is WHERE owner_user_id = ?), so the
+  // person reading this is the person who built it and the fix is one click
+  // away. `scope_gone` is deliberately NOT "nothing was ever assigned":
+  // telling the owner that would send them looking for a step they already
+  // did.
+  if (state === "scope_gone" || (!items.length && reachData.scoped)) {
     note("The data this agent was given is no longer available.", {
       href: "/agents",
       label: "Choose data",
@@ -2989,10 +3016,32 @@ function _paintReach(reach, reachData) {
     return;
   }
 
-  // Everything it has is unreadable.
-  if (!ready.length) {
-    if (isAdmin) {
-      note(`Its data is unavailable — ${_listNames(blocked)} can't be read right now.`);
+  // Everything it has is withheld. Four causes, four sentences — the reader
+  // acts differently on each, and three of the four used to read identically.
+  if (!ready.length && withheld.length) {
+    if (state === "all_revoked" || revoked.length === withheld.length) {
+      // Theirs, not the instance's. Named for everyone: an agent they built
+      // against data they can no longer reach is a thing only they can
+      // resolve, and only by asking.
+      note(
+        `You no longer have access to the data this agent uses — ${_listNames(revoked)}.`,
+        { href: "/agents", label: "Choose data" },
+      );
+    } else if (state === "scope_empty" || empty.length === withheld.length) {
+      // Authored and empty: a plan, not a dataset. The owner's own move.
+      note("The data this agent points at has nothing in it yet.", {
+        href: "/agents",
+        label: "Choose data",
+      });
+    } else if (isAdmin) {
+      // The one person who can fix it, and the page they fix it on. A
+      // degraded source is the only blocked state with a real admin move
+      // behind it — a revoked grant is the reader's own, an empty package is
+      // the agent owner's — so this is the only branch that offers one.
+      note(`Its data is unavailable — ${_listNames(withheld)} can't be read right now.`, {
+        href: "/admin/data-sources",
+        label: "Check the source",
+      });
     } else {
       note("Its data isn't available right now.");
     }
@@ -3005,16 +3054,56 @@ function _paintReach(reach, reachData) {
     s.textContent = it.name;
     reach.appendChild(s);
   }
-  if (blocked.length && isAdmin) {
-    // The NAME, not a count with the name hidden in a `title`. A tooltip on
-    // a non-interactive span is unreachable by keyboard, absent on touch and
-    // unreliably announced, so "1 unavailable" was the whole message for
-    // most admins — a number with no referent, about a source they are the
-    // only person who can fix.
+  // Partly degraded. The NAME, not a count with the name hidden in a `title`:
+  // a tooltip on a non-interactive span is unreachable by keyboard, absent on
+  // touch and unreliably announced, so "1 unavailable" was the whole message
+  // for most admins — a number with no referent, about a source they are the
+  // only person who can fix.
+  if (revoked.length) {
+    // Their own grant, so it is not admin-gated (an admin cannot be in this
+    // branch anyway — god-mode never loses a grant).
     const s = document.createElement("span");
     s.className = "cld-reach-item is-blocked";
-    s.textContent = `${_listNames(blocked)} unavailable`;
+    s.textContent = `${_listNames(revoked)} no longer shared with you`;
     reach.appendChild(s);
+  }
+  const infra = [...unreadable, ...empty];
+  if (infra.length && isAdmin) {
+    const s = document.createElement("span");
+    s.className = "cld-reach-item is-blocked";
+    s.textContent = `${_listNames(infra)} unavailable`;
+    reach.appendChild(s);
+  }
+}
+
+/** The agent's own SKILLS, when it narrows them — the other half of "what can
+ *  this agent access", and the half that was missing: an agent restricted to
+ *  two skills looked identical to one carrying every skill its owner has.
+ *
+ *  Rendered only when the agent declares any. An agent that declares none is
+ *  not narrowed, and "0 skills" would be a claim about a restriction that does
+ *  not exist. */
+function _paintSkills(el, reachData) {
+  if (!el) return;
+  el.textContent = "";
+  const skills = (reachData && reachData.skills) || [];
+  el.hidden = !skills.length;
+  if (!skills.length) return;
+  const label = document.createElement("span");
+  label.className = "cld-skills-label";
+  label.textContent = "Skills";
+  el.appendChild(label);
+  for (const name of skills.slice(0, 4)) {
+    const s = document.createElement("span");
+    s.className = "cld-skills-item";
+    s.textContent = name;
+    el.appendChild(s);
+  }
+  if (skills.length > 4) {
+    const more = document.createElement("span");
+    more.className = "cld-skills-item is-more";
+    more.textContent = `+${skills.length - 4}`;
+    el.appendChild(more);
   }
 }
 
@@ -3047,6 +3136,11 @@ function _renderAgentHero({ animate = false } = {}) {
   const unscoped = !!agent && !(reachData && reachData.scoped);
   const source = unscoped ? _reachFor("__default__") : reachData;
   const starters = (source && source.starters) || [];
+  // WHICH empty, when there is nothing to offer — from whichever block the
+  // starters came from, so an unscoped agent inherits the caller's own state
+  // along with the caller's own questions rather than reporting "unscoped" at
+  // a row that is showing the default set.
+  const state = (source && source.state) || null;
 
   const paint = () => {
     _syncAgentSelect();
@@ -3059,12 +3153,27 @@ function _renderAgentHero({ animate = false } = {}) {
     if (reach) {
       _paintReach(reach, reachData);
     }
+    // What else this agent can access. Named agents only: the plain chat has
+    // its owner's whole skill set by definition, so there is no restriction
+    // to state.
+    _paintSkills($("chat-agent-skills"), agent ? reachData : null);
+    // The one-time "use this same knowledge in your editor" offer is resolved
+    // server-side, per reader, and cannot know which agent is selected — so on
+    // an agent whose data is gone it read "use this same knowledge" directly
+    // under a line saying the data is not available. Withheld while the
+    // selected agent cannot reach anything; it comes back on the next agent,
+    // and nothing about the offer's own lifecycle is touched (it is not
+    // dismissed, just not shown in a state where it contradicts the page).
+    const extras = $("chat-empty-extras");
+    if (extras) {
+      extras.hidden = ["scope_gone", "scope_empty", "all_blocked", "all_revoked"].includes(state);
+    }
     // The product line belongs under a NAMED agent's description, which talks
     // about the agent, and not under the default one's, which is already the
     // product sentence. Only rendered at all on a first visit.
     const lede = $("chat-lede");
     if (lede) lede.hidden = !agent;
-    updateDashboardSuggestions(null, starters, { named: !!agent });
+    updateDashboardSuggestions(null, starters, { named: !!agent, state });
   };
 
   // Paint FIRST and always, synchronously. An earlier version deferred the
@@ -3080,7 +3189,7 @@ function _renderAgentHero({ animate = false } = {}) {
   // the list: they do not change between agents, and holding them still is
   // what makes this read as one screen recomposing rather than two screens
   // swapping.
-  const settling = [$("chat-agent-select-label"), desc, reach, $("rdb-actions-list")];
+  const settling = [$("chat-agent-select-label"), desc, reach, $("chat-agent-skills"), $("rdb-actions-list")];
   for (const el of settling) {
     if (!el) continue;
     el.classList.remove("cld-settle");
@@ -7433,6 +7542,19 @@ async function submitUserMessage(text) {
     // back with the dashboard. Otherwise a chat backend that is down strands
     // the reader in thread chrome for a conversation that never began.
     _markConversationNotStarted();
+    // …and say so where the reader is actually looking. On the landing the
+    // status bar is a pill in the far top-right corner of the surface, ~700px
+    // from the suggestion they just pressed and the composer they just used,
+    // so on its own it reads as nothing having happened at all. The retry
+    // re-runs this same submit with the same text.
+    //
+    // LAST, deliberately: `_markConversationNotStarted` repaints the hero,
+    // which repaints the suggestion row, which clears any failure showing
+    // under it — so a failure raised before that line is wiped by it.
+    showSuggestionFailure(
+      `Couldn't start the conversation — ${err.message}`,
+      () => submitUserMessage(text),
+    );
     return;
   }
   // 3. Now ``#chat-messages`` is stable — render the user bubble and
@@ -9845,6 +9967,10 @@ const ChatAttachments = (() => {
     // the first paint is the fallback set and the row visibly re-lays out
     // once the agent list lands.
     starters: (_reachFor("__default__") || {}).starters,
+    // …and WHICH empty it is, when there are none. The row has to be able to
+    // tell "nobody has authored a question for this data" from the five other
+    // empties, and that is decided server-side.
+    state: (_reachFor("__default__") || {}).state,
   });
   // Pre-seeded question (/chat?q=… — the detail pages' "Ask Agnes" links):
   // prefill the composer and focus, but never auto-send — a GET must stay

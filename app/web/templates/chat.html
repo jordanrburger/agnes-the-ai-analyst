@@ -282,7 +282,17 @@
          reaches nothing yet, and "who is answering" is not the question — the
          branch below states the job and offers the move. Two identity blocks on
          one screen is the duplication this redesign exists to remove. #}
-      <div class="cld-hero{% if admin_notice %} is-setup{% elif home_no_reach %} is-bare{% endif %}" id="chat-hero">
+      {# `data-landing-state` / `data-landing-role` are the page's own answer to
+         "which cell of the matrix is this" — resolved once in the route
+         (`_chat_landing_state`, `_chat_landing_role`) instead of being
+         re-derived from `admin_notice` / `home_no_reach` / `home_returning` by
+         every branch that needs it. The template's classes still drive the
+         layout; these drive nothing, and that is the point: they are what the
+         state tests assert on and what the screenshot harness labels each
+         capture with, so a state can never be "verified" by reading the code
+         that produced it. #}
+      <div class="cld-hero{% if admin_notice %} is-setup{% elif home_no_reach %} is-bare{% endif %}" id="chat-hero"
+           data-landing-state="{{ landing_state }}" data-landing-role="{{ landing_role }}">
         {# The orb, with a halo built from the two tokens whose arc matches its
            own gradient — violet through sky, which is what the raster orb runs
            (sampled: indigo #001860 → #4860c0 → teal #189090). The halo is the
@@ -321,6 +331,19 @@
              three sessions, and the concurrency cap refuses the third. One line
              before the list is the cheapest place to be honest about that. #}
           <div id="chat-agent-select-menu" class="cloud-chat-agent-select-menu" hidden>
+            {# The consequence, stated before the list, because the trigger
+               cannot state it: picking a row calls `newChat(slug)` — it POSTs a
+               new session immediately, abandons the one on screen, and the
+               binding is permanent (scope, memory notebook, pinned model and
+               token budget are all fixed at session creation). Everything about
+               this control's form says "this sets a value" — a caret, a tick on
+               the current row, a persistent label — so a reader will reasonably
+               browse it to see what fits, and browsing costs a session each
+               time. One line before the rows is the cheapest place to be
+               honest about that.
+               `.cloud-chat-agent-select-note` has been in the stylesheet since
+               the panel was built (chat.css) with nothing rendering it. #}
+            <p class="cloud-chat-agent-select-note">Picking an agent starts a new conversation.</p>
             <input type="text" id="chat-agent-select-filter"
                    class="cloud-chat-agent-select-filter"
                    placeholder="Filter agents" aria-label="Filter agents" hidden>
@@ -346,6 +369,14 @@
            so, because naming "everything" as a list of chips would be a
            different claim. See `_chat_agent_reach` in the router. #}
         <p id="chat-agent-reach" class="cld-reach"></p>
+        {# The other half of "what can this agent access": the skills it is
+           narrowed to, when it is narrowed at all. Written by chat.js from the
+           agent's own declaration (`plugins` / its `agent_scope` rows — see
+           `_chat_agent_skills`), and `hidden` whenever the agent narrows none,
+           because "0 skills" would be a claim about a restriction that does
+           not exist. Never rendered for the plain chat, which carries its
+           owner's whole set by definition. #}
+        <p id="chat-agent-skills" class="cld-skills" hidden></p>
       </div>
       {% if admin_notice %}
       {# ZERO STATE, admin. The ordinary heading, "Ask {brand} anything", invites

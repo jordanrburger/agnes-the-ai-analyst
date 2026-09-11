@@ -411,8 +411,20 @@ class TestChatEmptyStatePill:
             assert landing.index('id="chat-agent-select"') < landing.index('id="chat-agent-desc"')
             assert landing.index('id="chat-agent-desc"') < landing.index('id="chat-form"')
             assert landing.index('id="chat-form"') < landing.index('id="rdb-actions"')
-            assert landing.index('id="rdb-actions"') < landing.index('id="chat-empty-extras"')
-            assert landing.index('id="chat-empty-extras"') < landing.index("cloud-chat-empty-foot")
+            if 'id="chat-empty-extras"' in landing:
+                assert landing.index('id="rdb-actions"') < landing.index('id="chat-empty-extras"')
+                assert landing.index('id="chat-empty-extras"') < landing.index("cloud-chat-empty-foot")
+            else:
+                # The offer is WITHHELD from a reader with nothing shared with
+                # them — "use this same knowledge in your editor" names nothing
+                # they have, and it sat directly under the sentence saying so.
+                # This seeded member reaches no tables, so its absence here is
+                # the state matrix holding, not a missing slot: the admin half
+                # of this loop still places it.
+                assert 'data-landing-state="no_reach"' in landing, (
+                    f"{who}: the contextual slot is missing in a state that should offer it"
+                )
+                assert landing.index('id="rdb-actions"') < landing.index("cloud-chat-empty-foot")
             # And the dead hero slot is gone with them — an empty <div> at
             # order 0 carrying a 12px margin above the page's own introduction,
             # which no state could ever fill and nothing referenced.
@@ -592,7 +604,11 @@ class TestChatEmptyStatePill:
         payload = json.loads(blob[blob.index(">") + 1 :])
         assert isinstance(payload, dict), "the reach blob must be keyed by slug"
         for entry in payload.values():
-            assert set(entry) == {"items", "starters"}, entry
+            # One shape per block, the reserved `__default__` key included —
+            # the client reads every one the same way, and `state` is which of
+            # the several empties this is when `starters` is empty.
+            assert set(entry) == {"reach", "skills", "starters", "scoped", "state"}, entry
+            assert isinstance(entry["state"], str) and entry["state"], entry
 
     def test_a_registry_read_failure_leaves_the_landing_standing(self, seeded_app, monkeypatch):
         """A landing page must not fail because one repo read did.
@@ -631,10 +647,15 @@ class TestChatEmptyStatePill:
             "the plain chat has no entry, so it falls back to the generic set"
         )
         entry = payload["__default__"]
-        assert set(entry) == {"items", "starters"}, entry
+        assert set(entry) == {"reach", "skills", "starters", "scoped", "state"}, entry
         # Whatever is offered, each question names the package it came from —
-        # that is the reader's cue for whether to trust the answer.
-        assert len(entry["items"]) == len(entry["starters"])
+        # that is the reader's cue for whether to trust the answer — and
+        # declares the capability its kind implies, which is what the offer
+        # rule is checked against.
+        for starter in entry["starters"]:
+            assert starter["text"].strip(), starter
+            assert starter["source"]["name"], starter
+            assert starter["requires"], starter
 
     def test_a_reachable_package_the_caller_LOSES_stops_being_suggested(self, seeded_app, monkeypatch):
         """Access changes between renders, and a question about a package the
@@ -657,8 +678,11 @@ class TestChatEmptyStatePill:
         # set standing in for one.
         monkeypatch.setattr(rbac, "get_accessible_ids", lambda *a, **k: frozenset())
         narrowed = _load()
-        assert all(i["kind"] != "data_package" for i in narrowed["items"]), (
+        assert all(s["source"]["kind"] != "data_package" for s in narrowed["starters"]), (
             "a package question survived the caller losing access to every package"
+        )
+        assert all(i["status"] == "source_unreadable" for i in narrowed["reach"]), (
+            "the reach list may only report degraded sources, never every package"
         )
 
     def test_requires_login(self, seeded_app):

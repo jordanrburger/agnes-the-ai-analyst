@@ -607,9 +607,18 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
 
         dash = Path("app/web/static/js/chat_dashboard.js").read_text(encoding="utf-8")
         assert "export function updateDashboardSuggestions(sessions, agentStarters, opts)" in dash
-        assert "const namedWithNothing = _lastNamed" in dash, (
-            "a named agent with nothing offerable can still fall back to the "
-            "instance-wide task set, which is where the governance card came from"
+        # There is no client-side fallback left to guard. The row renders the
+        # starters the server resolved for the SELECTED agent and nothing else
+        # — the only client-side content is the two product questions for a
+        # reader who can reach no data at all — so a named agent with nothing
+        # offerable can no longer inherit the instance's own tasks, which is
+        # where the admin governance card came from.
+        code = "\n".join(ln for ln in dash.splitlines() if not ln.lstrip().startswith("//"))
+        assert "buildSuggestedActions" not in code, (
+            "the client is deriving its own suggestion set again"
+        )
+        assert "zeroInstanceActions(isAdmin)" in code, (
+            "the zero-reach product questions are the one client-side set"
         )
         css = self._css()
         assert ".cloud-chat-main.has-agent-intro > #chat-suggested" not in css, (
@@ -882,9 +891,18 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
             '"Compare revenue trends"',
         ):
             assert retired not in code, f"a generic category card is back: {retired}"
-        assert "const TASKS = [];" in code, (
-            "the generic fallback must stay EMPTY — four questions this "
+        # …and nothing took their place. `TASKS` (their empty successor) is
+        # gone with the client-side builder that fell through to it: the only
+        # content defined here is the two product questions for a reader who
+        # can reach no data, and every data question comes from the server
+        # having checked that it can be answered.
+        assert "const TASKS" not in code, (
+            "a client-side generic fallback set is back — four questions this "
             "deployment cannot answer are worse than an empty slot"
+        )
+        assert "ADMIN_TASKS" not in code, (
+            "the admin governance cards are back; no tool on the agent surface "
+            "can answer them (see the note where they were removed)"
         )
 
     def test_picking_an_agent_spends_no_session(self):

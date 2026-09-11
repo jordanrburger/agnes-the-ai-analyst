@@ -100,28 +100,36 @@ const ICONS = {
 //
 // What replaces them is authored per deployment and resolved server-side —
 // the `example_questions` an admin wrote on each data package, filtered to the
-// packages this caller can reach (`_chat_default_starters` in the router,
-// embedded as `__default__`). Every one is answerable as typed, and none can
-// name data the reader cannot see, because the package it came from is in
-// their accessible set by construction.
+// packages this caller can reach and gated on the capability the question
+// needs (`_chat_default_starters` / `_chat_agent_reach` in the router,
+// embedded per agent). Every one is answerable as typed, and none can name
+// data the reader cannot see, because the package it came from is in their
+// accessible set by construction.
 //
-// `TASKS` is kept as an empty list rather than deleted: `buildSuggestedActions`
-// still falls through to it, and an instance where no admin has authored a
-// question shows NOTHING rather than four questions it cannot answer — the
-// same standard the zero-data sets below already hold.
-const TASKS = [];
+// NOTHING is defined client-side any more except the two sets below, which are
+// questions about the PRODUCT rather than about data — the only kind that
+// survives on an instance with no data at all. There is no generic fallback:
+// an instance where no admin has authored a question shows no suggestions,
+// which is the whole standard this row is held to.
 
 // ---- Zero-data starters ---------------------------------------------------
 //
-// Every entry in TASKS above needs company data to succeed: "Compare revenue
-// trends" against an instance with no reachable tables cannot do anything but
-// apologise. Offering all four anyway is the page's last dishonest offer, so
-// when the caller can reach nothing these take their place.
+// Every data question needs data: "Compare revenue trends" against an
+// instance with no reachable tables cannot do anything but apologise. When the
+// caller can reach nothing, these take their place.
 //
 // Split by what the caller can actually DO about it. An admin can connect a
-// source; a member cannot, and telling them to would be a dead end — their
-// route is asking whoever can. Both sets stay answerable with no data at all:
-// they ask Agnes about itself and about this workspace, not about numbers.
+// source; nobody else can — connecting a source, registering a table and
+// creating a data package are all `require_admin` — and telling them to would
+// be a dead end. Their route is asking whoever can.
+//
+// Both sets stay answerable with NO data and with only the instance-wide tool
+// floor: they ask Agnes about itself and about this workspace, which
+// `documentation_api`, `catalog`, `collections_list`, `stack_browse` and
+// `effective_access` all serve, and every one of those is in
+// `FOUNDATION_TOOL_NAMES`. That is the same offer rule the authored questions
+// pass — a suggestion is only shown when the selected agent could complete it
+// — applied to the one case where the content is not authored.
 
 // The openers here are what the READER appears to have typed.
 //
@@ -130,8 +138,7 @@ const TASKS = [];
 // instance up and nothing is connected yet. Walk me through… Be concrete
 // about the order."). A click now sends, so that paragraph renders in the
 // user's own bubble, in their own voice, telling the assistant how to behave.
-// Nobody types that. The governance card was rewritten to a short human
-// question for exactly this reason; the zero-state four had been left behind.
+// Nobody types that.
 //
 // Short, and the same sentence the card shows wherever the card's title is
 // already a whole question — a bubble that matches the button you pressed is
@@ -174,138 +181,55 @@ const MEMBER_ZERO_TASKS = [
   },
 ];
 
-// ---- Admin starters, on an instance that HAS data -------------------------
+// The four ADMIN GOVERNANCE cards that stood here are gone, including the one
+// that still reached the landing ("Who can see what? — Which groups can reach
+// which data packages, and how many people are in each?").
 //
-// The four member starters are about the numbers; an admin's own questions are
-// about who can reach them. These are the governance gaps that actually bite —
-// a table in no package cannot be shared or pulled, and a package granted to
-// nobody is invisible to every analyst — both of which instances discover late.
+// Not because it was off-topic — it was, on the landing page of a
+// data-analysis product, but that was survivable. Because **no tool can answer
+// it.** The instance-wide tool floor (`FOUNDATION_TOOL_NAMES`) carries
+// `effective_access`, which reports the CALLER's own visibility and whose own
+// docstring says the admin variant — auditing someone else's grant graph — is
+// deliberately not exposed to an agent. There is no groups-to-packages read on
+// the agent surface at all. So the one suggestion an admin was reliably
+// offered could only be answered by inventing the answer or by refusing, and
+// a page that offers a question its own agent must refuse is worse than a page
+// that offers nothing. The three unreferenced siblings went with it ("What can
+// nobody reach?", "What are we missing definitions for?", "What would an
+// analyst see?") — same problem, and they had no caller.
 //
-// Each opener tells Agnes to CHECK rather than assert, and to say so when it
-// cannot: an admin acting on an invented access answer is worse served than one
-// told the question needs the admin pages.
-//
-// Only the FIRST of these reaches the chat landing (see buildSuggestedActions):
-// an admin there is a person about to ask a data question, and four governance
-// chores in the page's best space told them this product is an access console.
-// The rest are kept as a set because they belong together and are the obvious
-// content for an admin-side surface to offer.
+// That answer belongs at /admin/access, which the rail already carries.
 
-const ADMIN_TASKS = [
-  {
-    id: "admin-who-sees-what",
-    title: "Who can see what?",
-    description: "Which groups reach which packages, and who is in them",
-    icon: ICONS.person,
-    available: true,
-    // The card PREFILLS this, so it has to read as something a person would
-    // type. It was a 46-word instruction to the model ("Check the real state
-    // rather than guessing, and tell me plainly if you cannot read some of
-    // it") — fine when the card auto-sent and nobody saw it, unreadable
-    // sitting in the composer. The hedges went with it: telling the reader, in
-    // their own words, that the assistant invents things unless nagged is an
-    // expensive thing to put in their input box.
-    opener: "Which groups can reach which data packages, and how many people are in each?",
-  },
-  {
-    id: "admin-unreachable",
-    title: "What can nobody reach?",
-    description: "Tables in no package, and packages granted to no group",
-    icon: ICONS.search,
-    available: true,
-    opener:
-      "Find the things nobody can reach in this instance: registered tables that are in no data "
-      + "package, and packages that are granted to no group. Both are invisible to analysts. List "
-      + "what you find and say which fix each one needs — and if you cannot check, say so.",
-  },
-  {
-    id: "admin-definitions",
-    title: "What are we missing definitions for?",
-    description: "Metrics people will ask about that have no canonical answer",
-    icon: ICONS.chart,
-    available: true,
-    opener:
-      "Look at what data is registered here and tell me which important metrics have no canonical "
-      + "definition in the catalog yet — the ones where two people would compute a different "
-      + "number. Do not invent definitions; just tell me where the gaps are.",
-  },
-  {
-    id: "admin-try-as-analyst",
-    title: "What would an analyst see?",
-    description: "The same workspace from a member's side",
-    icon: ICONS.compare,
-    available: true,
-    opener:
-      "Describe what someone on my team with ordinary (non-admin) access would find in this "
-      + "workspace right now — what they could ask about, and what they would hit a wall on. Base "
-      + "it on the real grants, not on what is theoretically installed.",
-  },
-];
-
-// ---- Suggested next actions — the personalization boundary -----------------
+// ---- Suggested next actions — the shape the renderer reads ----------------
 //
-// TODO(personalization): replace buildSuggestedActions() with a backend
-// recommendation source (e.g. GET /api/me/suggested-actions) that ranks
-// actions from the caller's Stack (knowledge sources, skills) and accessible
-// company context. The renderer only consumes the typed shape — swapping the
-// source requires no UI change.
+// Two kinds reach the renderer and they are not interchangeable:
 //
-// Today it is the fixed set of guided-task defaults (honest capability
-// statements, NOT presented as AI-generated recommendations).
+//   kind: "prompt"  an AUTHORED question, resolved and gated server-side. The
+//                   question is the whole card; `source` names the governed
+//                   set it came from.
+//   kind: "task"    one of the two zero-data product questions above. A short
+//                   title over a line saying what it does.
 //
-// Suggested-action shape (what the renderer reads):
 //   id           stable slug
-//   kind         "task" (dialog-backed prompt)
-//   title        card title
-//   reason       short description (muted, under the title)
+//   title        the question, or the task's title
+//   reason       relevance line (muted, under the title)
+//   source       {kind, name} — provenance, prompts only
 //   icon         inline SVG string
 //   priority     ascending sort rank
 //   available    false → disabled card with an unavailable hint
-//   task         the TASKS entry to run
+//   task         the zero-data entry to run, tasks only
+//
+// There is no client-side ranking, no generation and no fallback set. What is
+// offerable was decided by the router, which is the only side that can see
+// grants, readiness and the tool floor.
 
-/** Named subset of a task list, in the order asked for. Missing ids are
- *  dropped rather than throwing: a set that has lost an entry should offer
- *  three questions, not none. */
-function _pickTasks(list, ids) {
-  return ids.map((id) => list.find((t) => t.id === id)).filter(Boolean);
-}
-
-/** Build the caller's suggested-action list — the four guided
- *  conversation-starter cards. `sessions` is accepted for signature
- *  compatibility with chat.js but no longer consumed: the dashboard row is a
- *  fixed set of guided tasks, and resuming a past conversation lives in the
- *  rail's Chats history, so there is no per-session "resume" card here. */
-function buildSuggestedActions(_sessions) {
-  // With no reachable tables the data starters cannot succeed, so the honest
-  // set depends on who is looking. `_capabilities` is null when the snapshot
-  // was absent or unparseable — that is not evidence of an empty instance, so
-  // it falls through to the normal set rather than accusing a working
-  // workspace of being empty.
-  const total = _capabilities ? (_capabilities.tables_total || 0) : null;
-  const isAdmin = !!(_capabilities && _capabilities.is_admin);
-  let tasks;
-  if (total === 0) {
-    // Nothing reachable: the data starters can only apologise. Split by what
-    // the caller can act on — an admin can connect a source, a member cannot.
-    tasks = isAdmin ? ADMIN_ZERO_TASKS : MEMBER_ZERO_TASKS;
-  } else if (isAdmin) {
-    // Data exists, but nothing authored reached us — see the note on TASKS.
-    // An admin still has one question that needs no authoring and is always
-    // answerable: which groups reach which packages. A table in no package is
-    // invisible to every analyst, and instances discover that late.
-    //
-    // Four governance chores used to stand here, on the landing page of a
-    // data-analysis product, under a heading saying "Ask Agnes anything". One
-    // is a useful specialism; four made the page contradict itself about what
-    // Agnes is for, to the reader who runs the internal demo.
-    tasks = _pickTasks(ADMIN_TASKS, ["admin-who-sees-what"]);
-  } else {
-    // A member with no authored questions gets NOTHING rather than a generic
-    // set — `TASKS` is empty by design. Four questions this deployment cannot
-    // answer are worse than an empty slot.
-    tasks = TASKS;
-  }
-  return tasks.map((task, i) => ({
+/** The product questions for a caller who can reach no data at all.
+ *
+ *  The ONLY client-side content left, and the only kind that survives with no
+ *  data: they ask about Agnes and about this workspace. Split by what the
+ *  reader can act on — see the note on the two sets. */
+function zeroInstanceActions(isAdmin) {
+  return (isAdmin ? ADMIN_ZERO_TASKS : MEMBER_ZERO_TASKS).map((task, i) => ({
     id: task.id,
     kind: "task",
     task,
@@ -373,7 +297,15 @@ function _runAction(action) {
   // is the only case, it is declared in the content rather than inferred
   // here, and every plain question is unaffected.
   const text = action.prompt || action.task?.opener;
-  if (!text) return;
+  // A card with nothing behind it cannot happen from the server's own
+  // starters (a blank question never reaches the block) but CAN from a
+  // malformed embed, and returning here silently is a button that does
+  // nothing when pressed — the exact failure this screen is not allowed to
+  // have. Say so, where the click was.
+  if (!text) {
+    showSuggestionFailure("That suggestion is missing its question. Type what you need instead.");
+    return;
+  }
 
   const slot = action.kind === "prompt" ? resolvePlaceholders(text) : null;
   if (slot) {
@@ -381,10 +313,14 @@ function _runAction(action) {
     // card and visible in the composer for the reader to work through.
     if (_fillComposer) _fillComposer(slot.text, { select: slot.spans[0] });
     else if (_submitPrompt) _submitPrompt(slot.text);
+    else showSuggestionFailure("The composer isn't ready yet. Reload the page and try again.");
     return;
   }
   if (_submitPrompt) _submitPrompt(text);
   else if (_fillComposer) _fillComposer(text); // no submit wired — old behaviour
+  // Neither handler wired means chat.js never finished booting. The reader
+  // pressed a button; something has to answer.
+  else showSuggestionFailure("The chat isn't ready yet. Reload the page and try again.");
 }
 
 /** One guided-task row: pale-mint icon tile + bold title, centred under the
@@ -462,23 +398,95 @@ function _renderActionCard(action) {
   return li;
 }
 
+/** The deliberate EMPTY. One quiet line where the cards would be, for the one
+ *  state the reach line above cannot explain.
+ *
+ *  Every other empty has a cause the hero already states — nothing connected,
+ *  nothing shared with you, this agent has no data, its data cannot be read,
+ *  your grant on it is gone — and repeating it here would be the page saying
+ *  one thing twice. `unauthored` is the exception: reach is fine, the reader
+ *  can see the package names, and the absence of questions under them is
+ *  otherwise indistinguishable from a row that never finished loading.
+ *
+ *  No call to action, for anybody. `example_questions` has no authoring
+ *  surface in the web UI at all (`PATCH /api/data-packages/{id}` is the only
+ *  writer), so a button here would land an admin on a page that cannot do the
+ *  thing it promised. Recorded as blocked rather than papered over. */
+function _renderSuggestionNote(list, state) {
+  if (state !== "unauthored") return false;
+  const li = document.createElement("li");
+  li.className = "rdb-action-note";
+  li.textContent = "No suggested questions for this data yet.";
+  list.appendChild(li);
+  return true;
+}
+
+/** A clicked suggestion that could not start. The composer's own failures show
+ *  in the status pill at the top of the surface; a suggestion's cannot, because
+ *  the reader is looking at the bottom of a 700px column and the pill is off in
+ *  the opposite corner. So the failure lands where the click did.
+ *
+ *  Never a silent return: every path out of `_runAction` that does not start a
+ *  turn comes through here. */
+export function showSuggestionFailure(message, onRetry) {
+  const section = $("rdb-actions");
+  const list = $("rdb-actions-list");
+  if (!section || !list) return;
+  section.hidden = false;
+  let box = $("rdb-actions-failure");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "rdb-actions-failure";
+    box.className = "rdb-actions-failure";
+    box.setAttribute("role", "alert");
+    section.appendChild(box);
+  }
+  box.textContent = "";
+  const text = document.createElement("span");
+  text.className = "rdb-actions-failure-text";
+  text.textContent = message;
+  box.append(text);
+  if (onRetry) {
+    const again = document.createElement("button");
+    again.type = "button";
+    again.className = "rdb-actions-failure-retry";
+    again.textContent = "Try again";
+    again.addEventListener("click", () => {
+      _clearSuggestionFailure();
+      onRetry();
+    });
+    box.append(again);
+  }
+  box.hidden = false;
+}
+
+function _clearSuggestionFailure() {
+  const box = $("rdb-actions-failure");
+  if (box) {
+    box.textContent = "";
+    box.hidden = true;
+  }
+}
+
 /** Render the Suggested-next-actions card row. Idempotent — safe to call on
  *  init and again from chat.js. `sessions` is unused (kept for the chat.js
  *  call signature).
  *
- *  `agentStarters` is the selected agent's OWN questions — the
- *  `example_questions` of the data packages in its scope, resolved server-side
- *  (see `_chat_agent_reach`). When there are any they replace the
- *  deployment-wide task set, which is the whole reason the landing used to
- *  withhold suggestions from a named agent: that set is computed from what the
- *  INSTANCE holds and offered to everyone, so under an agent's name it read as
- *  the agent's own with nothing behind it. These are admin-authored, per
- *  package, and in scope by construction.
+ *  `agentStarters` is the selected agent's OWN offerable questions, resolved
+ *  and gated server-side (`_chat_agent_reach`): authored per data package, in
+ *  the agent's scope, in the caller's grants, behind a readable source, and
+ *  needing only a capability this instance has. Each is
+ *  `{text, source, requires}` — the client neither derives nor filters them,
+ *  because only the server can see any of those four things.
  *
- *  An agent with no named scope passes none and falls back to the generic set,
- *  which is the honest answer for it — it reaches whatever its owner does. */
+ *  `opts.state` is which of the agent's outcomes this is (`ready`,
+ *  `unscoped`, `unauthored`, `scope_empty`, `scope_gone`, `all_blocked`,
+ *  `all_revoked`, `no_reach`). The row used to infer it from "the starter
+ *  list is empty", which cannot tell six different empties apart — and the
+ *  client's guess disagreed with the server's more than once. */
 let _lastStarters = null;
 let _lastNamed = false;
+let _lastState = null;
 
 export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // STICKY. Two other callers repaint this row without knowing anything about
@@ -488,59 +496,64 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // whatever is current"; passing an explicit array (including `[]`) sets it.
   if (agentStarters === undefined) agentStarters = _lastStarters;
   else _lastStarters = agentStarters;
-  // Whether a NAMED agent is selected, sticky alongside the starters for the
-  // same reason. Not derivable from the starters: an agent whose data cannot
-  // be read, an agent nobody finished, and the plain chat on a bare instance
-  // all arrive here as an empty array, and only the last of them may fall
-  // back to the instance-wide task set.
+  // Whether a NAMED agent is selected, and which state it is in — sticky
+  // alongside the starters for the same reason.
   if (opts && "named" in opts) _lastNamed = !!opts.named;
+  if (opts && "state" in opts) _lastState = opts.state || null;
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");
   if (!section || !list) return; // topnav, or dashboard markup not on this page
   const loading = $("rdb-actions-loading");
   if (loading) loading.hidden = true;
+  // A repaint is a new state; last turn's failure is not part of it.
+  _clearSuggestionFailure();
 
   // P1. An agent's starters used to win outright, which walked straight past
-  // the `total === 0` guard inside buildSuggestedActions — so an instance with
-  // nothing connected rendered "Nothing is connected yet" directly above four
-  // confident questions about revenue. `tables_total` is RBAC-filtered per
-  // caller, so this catches the case the server-side readiness gate cannot
-  // see: data exists, but not for THIS reader.
+  // the zero-reach guard — so an instance with nothing connected rendered
+  // "Nothing is connected yet" directly above four confident questions about
+  // revenue. `tables_total` is RBAC-filtered per caller, so this catches the
+  // case the server-side readiness gate cannot see: data exists, but not for
+  // THIS reader.
+  //
+  // `_capabilities` is null when the snapshot was absent or unparseable —
+  // that is not evidence of an empty instance, so it gates nothing.
   const reachable = _capabilities ? (_capabilities.tables_total || 0) : null;
-  const useAgentStarters = !!(agentStarters && agentStarters.length) && reachable !== 0;
+  const isAdmin = !!(_capabilities && _capabilities.is_admin);
+  const starters = (agentStarters || []).filter((s) => s && (s.text || typeof s === "string"));
 
-  // A NAMED agent with nothing to offer offers nothing. The fallback below
-  // belongs to the plain chat alone: under an agent's name it produced the
-  // admin governance card "Who can see what?" for an agent that has nothing
-  // to do with access control — the page answering a question about this
-  // agent with a task belonging to the instance. The reach line above
-  // already says why the list is empty, and it can be specific about this
-  // agent in a way a generic card cannot.
-  const namedWithNothing = _lastNamed && !useAgentStarters && reachable !== 0;
-
-  const actions = namedWithNothing
-    ? []
-    : useAgentStarters
-    ? agentStarters.map((q, i) => ({
+  let actions = [];
+  if (reachable === 0) {
+    // Nothing this reader can reach, whichever agent is selected: the only
+    // answerable questions left are about the product.
+    actions = zeroInstanceActions(isAdmin);
+  } else if (starters.length) {
+    actions = starters.map((s, i) => {
+      const text = typeof s === "string" ? s : s.text;
+      const src = (typeof s === "string" ? null : s.source) || null;
+      return {
         id: `agent-starter-${i}`,
         kind: "prompt",
-        title: q,
-        // No `reason`: the question IS the whole content here, where a guided
-        // task has a title and a separate line saying what it does. Padding it
-        // with a derived subtitle would be inventing copy.
-        reason: "",
+        title: text,
+        // PROVENANCE, not a derived subtitle. It says which governed set the
+        // question comes from, which is the reader's cue for whether to trust
+        // the answer before they have one — and it is the visible half of an
+        // agent switch: the same slot, different sources under it.
+        reason: src && src.name ? `from ${src.name}` : "",
         icon: ICONS.chat,
         priority: 10 + i,
         available: true,
-        prompt: q,
-      }))
-    : buildSuggestedActions(sessions);
+        prompt: text,
+      };
+    });
+  }
 
   list.innerHTML = "";
   for (const action of actions) list.appendChild(_renderActionCard(action));
-  // Nothing to suggest collapses the whole section rather than swapping in a
-  // panel that announces the absence. The hero's reach line says why.
-  section.hidden = actions.length === 0;
+  const noted = actions.length === 0 && _renderSuggestionNote(list, _lastState);
+  // Nothing to suggest and nothing to say about it collapses the whole section
+  // rather than swapping in a panel that announces the absence. The hero's
+  // reach line says why.
+  section.hidden = actions.length === 0 && !noted;
 }
 
 // ---- init ---------------------------------------------------------------------
@@ -550,19 +563,22 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
  *  guided-action cards immediately so they paint with the page (no loading
  *  flash); chat.js may call updateDashboardSuggestions() again — it's
  *  idempotent. `openSession` is accepted for call-site compatibility. */
-export function initChatDashboard({ submitPrompt, fillComposer, capabilities, starters }) {
+export function initChatDashboard({ submitPrompt, fillComposer, capabilities, starters, state }) {
   if (!$("rdb-actions")) return;
   _submitPrompt = submitPrompt;
   _fillComposer = fillComposer || null;
   _capabilities = capabilities || null;
   fixGreeting();
-  // Seed from the embedded default set, not from nothing.
+  // Seed from the embedded default block, not from nothing.
   //
-  // This painted `buildSuggestedActions()` first — one governance card for an
-  // admin, none for a member — and swapped to the four real questions once
+  // This painted a generic set first and swapped to the real questions once
   // /api/v1/agents resolved. On localhost that is 12ms; on a deployment it is
   // a network round trip, and the reader watches the block under the composer
   // jump from one card to four. The right answer is already in the DOM when
   // the page arrives, so there is nothing to wait for.
-  updateDashboardSuggestions(null, starters || undefined, starters ? { named: false } : undefined);
+  updateDashboardSuggestions(
+    null,
+    starters || undefined,
+    starters || state ? { named: false, state: state || null } : undefined,
+  );
 }
