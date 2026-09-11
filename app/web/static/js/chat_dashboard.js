@@ -193,7 +193,22 @@ const MEMBER_ZERO_TASKS = [
 // nobody reach?", "What are we missing definitions for?", "What would an
 // analyst see?") — same problem, and they had no caller.
 //
-// That answer belongs at /admin/access, which the rail already carries.
+// That answer belongs at /admin/access, which the rail already carries — and
+// as of `admin_access_picture` (app/api/mcp/foundation_tools.py, added on main
+// while this branch was open) it also belongs to an agent: the tool folds
+// packages -> granted groups -> member counts plus what nobody can reach, and
+// its own docstring names the three questions it answers. So the premise this
+// deletion rested on ("no tool can answer it") is no longer true, and the
+// three starters it backs are offered again.
+//
+// What does NOT come back is the static list that used to live here. A
+// client-side array cannot check whether this instance registers that tool,
+// and the rule for this page is that nothing is offered unless it can be
+// completed — so the three ride the same server-side gate as every data
+// question (`CHAT_STARTER_REQUIREMENTS["instance_access"]` in router.py) and
+// arrive in the same shape. The fourth ("What are we missing definitions
+// for?") stays deleted: no single tool on the floor answers it, and a gate
+// needs something to check.
 
 // ---- Suggested next actions — the shape the renderer reads ----------------
 //
@@ -552,7 +567,12 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
         reason: _lastProvenance && src && src.name ? `from ${src.name}` : "",
         icon: ICONS.chat,
         available: true,
-        prompt: text,
+        // What the row SAYS is not always what gets sent. An authored data
+        // question is sent as typed; an instance-access starter is a short
+        // question over a long instruction ("check the real grants, and say so
+        // if you cannot read some of it") and only the server side knows the
+        // difference, so it ships both.
+        prompt: s.opener || text,
       };
     });
   }

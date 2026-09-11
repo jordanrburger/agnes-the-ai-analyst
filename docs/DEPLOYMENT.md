@@ -1058,14 +1058,32 @@ tables land directly in the target database's `public` schema and would
 otherwise mix with app-state tables), created via
 `deploy/postgres/init-ducklake-db.sql` on first boot.
 
-**Postgres catalog sizing.** Every DuckLake ATTACH from a Postgres-catalog
-target opens exactly one libpq connection (verified directly against DuckDB
-1.5.2 — no per-query connection churn). Each `api`/`gateway` replica holds
-one long-lived reader connection; each `worker` process holds one writer
-connection (opened lazily on first rebuild or maintenance run). Size the
-catalog Postgres instance's `max_connections` for **N api/gateway replicas +
-M worker processes**, plus normal headroom — not per-request, and not
-per-uvicorn-worker beyond the one connection each role process itself opens.
+**Postgres catalog sizing.** The count is **per attach, not per process**,
+and it is a pool, not a single connection (verified against DuckDB 1.5.2):
+
+- The ATTACH itself opens exactly one libpq connection.
+  `src/ducklake_session.py::_attach_ducklake` disables the postgres
+  extension's per-thread connection cache to make that deterministic — with
+  the cache on, an attach opened a second backend whenever DuckDB's worker
+  thread ran the nested catalog attach, and a closed session's cached
+  connection outlived it.
+- Every further backend is a pooled connection borrowed by a transaction on
+  the metadata catalog. A statement that enumerates catalogs
+  (`duckdb_tables()`, `information_schema` — routine on the read path) runs a
+  second transaction on the metadata catalog beside DuckLake's own and
+  borrows a second backend; statements running concurrently on one attach
+  each borrow one for their duration. Pooled connections stay open once
+  opened, until the session closes.
+- So each `api`/`gateway` replica's long-lived reader attach settles at two
+  and grows with its peak request concurrency, capped by the extension's
+  `pg_pool_max_connections` (default `max(8, CPU count)`). Each `worker`
+  process holds one writer attach (opened lazily on first rebuild or
+  maintenance run), which rebuilds serially.
+
+Size the catalog Postgres instance's `max_connections` for **N api/gateway
+replicas × that pool cap + M worker processes**, plus normal headroom — not
+per-request, and not per-uvicorn-worker beyond the one attach each role
+process itself opens.
 
 **Maintenance job.** A daily `ducklake-maintenance` job (`app/worker/kinds.py`,
 LIGHT lane; see [`jobs-classification.md`](jobs-classification.md)) runs
@@ -1244,6 +1262,16 @@ for the Caddy snippet to append to your reverse proxy.
   whatever data the app fetches under the owner's rights, even where their
   own grants are narrower (spec §10). Deactivating the owner revokes the
   app's token until an admin reassigns ownership.
+- Every proxied request also carries a **viewer identity assertion**
+  (`X-Agnes-Viewer`, always on, a signed short-lived header the app can read
+  via the scaffold's `agnesViewer.ts`) so an app can personalize or gate a
+  section by who is actually looking, independent of data access. Owners can
+  additionally opt an app into `data_identity: viewer`
+  (`PATCH /api/data-apps/{slug}`, `agnes app set-identity`, Postgres-backed
+  instances only — `501` on DuckDB) so its REST calls run as **owner ∩
+  viewer** instead of the owner alone, narrowing rather than widening
+  access. Full design:
+  [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
 **Draft iteration.** A draft is a registry sibling of a prod app pinned to an
 iteration branch on the *same* git repo (no second repo, no copy) — create one
@@ -1326,6 +1354,42 @@ analyst on the instance should get the authoring skill.
 the shared skill's authoring flow maps onto Agnes's `data_app_*` MCP tools and
 `/apps/<slug>/` hosting. Once the upstream PR lands, the overlay shrinks to a
 one-line pointer at the shared doc.
+
+#### App-owned tables
+
+A hosted app can declare tables and append rows to them via
+`agnes app tables …` / the REST `/api/data-apps/{slug}/tables*` routes / MCP
+`data_app_table*` — see [`architecture.md`](architecture.md#hosted-data-apps)
+→ *App-owned tables* for the full design (storage layout, RBAC, identity,
+Postgres-only posture). Nothing here needs enabling beyond `data_apps.enabled`
+itself; the feature shares that flag. Nine flat integer keys under the
+`data_apps:` block cap it (defaults shown, all present in
+`config/instance.yaml.example`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `tables_max_tables_per_app` | 20 | declared tables per app |
+| `tables_max_columns_per_table` | 200 | declared columns per table |
+| `tables_max_rows_per_request` | 1000 | rows per `POST .../rows` call |
+| `tables_max_request_bytes` | 5242880 | 5 MiB — JSON size of one rows request |
+| `tables_max_bytes_per_app` | 2147483648 | 2 GiB — soft cap on an app's total parquet bytes: an append is refused when the recorded parquet bytes of all its tables plus the JSON size of the incoming batch would exceed it (approximate by design — the batch's eventual parquet size is only known after the write) |
+| `tables_inline_compact_threshold` | 256 | parts before an append triggers inline compaction |
+| `tables_max_parts_per_table` | 4096 | hard cap even after inline compaction |
+| `tables_compact_after_hours` | 6 | nightly sweep: merge parts older than this |
+| `tables_compact_max_bytes` | 4294967296 | 4 GiB — nightly sweep candidate-set cap per table |
+
+The scheduler runs a daily `data-app-tables-compact` job (06:15,
+`POST /api/data-apps/compact-tables`) that merges old parquet parts per
+table and refreshes their row/size counts — this is the same mechanism an
+append triggers inline once a table crosses `tables_inline_compact_threshold`
+parts, just on a fixed schedule instead of on the hot append path. See
+[`jobs-classification.md`](jobs-classification.md) for where it sits among
+the other scheduled jobs.
+
+This feature is **Postgres-only** (app-state, A3 ratchet): on an instance
+still running the DuckDB app-state backend, every route under
+`/api/data-apps/{slug}/tables*` answers the typed
+`501 requires_postgres_backend` rather than a raw error.
 
 ### Metrics (Prometheus)
 

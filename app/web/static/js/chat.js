@@ -328,6 +328,40 @@ const WS_CLOSE_REJECTED = new Set([4404]);
 // caller's. Anything else — 408/429, a 5xx, a refused connection — is the
 // transient case retrying exists for.
 const WS_MINT_FATAL_STATUS = new Set([401, 403, 404]);
+
+/** A 401 anywhere in the chat path means the BROWSER'S SESSION is gone, not
+ *  that chat is broken — and the two need opposite reactions from the reader.
+ *  Rendering the raw status left them with "Could not start chat: 401" and
+ *  nothing to do; the actual fix was to sign in again, which nobody has a
+ *  reason to guess from a number.
+ *
+ *  Says what happened, then goes to the login they need, carrying the page
+ *  they were on in `?next=` so signing in returns them here instead of the
+ *  dashboard.
+ *
+ *  403 is the OTHER half and must NOT be answered the same way. That caller
+ *  IS signed in — `require_chat_access` refuses them because their group's
+ *  grant on chat was revoked or never made. Sending them to a login they will
+ *  pass and bounce straight off again is a loop that hides the real cause, so
+ *  403 gets its own sentence, naming who can undo it, and stays on the page.
+ *
+ *  Returns true when it handled the error, so a caller can skip its generic
+ *  branch — and false for every other failure, which is still a real chat
+ *  error and must keep its own message. */
+function handleExpiredSession(err) {
+  const status = err && err.status;
+  if (status === 403) {
+    setStatus("You do not have access to chat — ask an administrator to grant it.", "error");
+    return true;
+  }
+  if (status !== 401) return false;
+  setStatus("Your session expired — taking you to sign in\u2026", "error");
+  const next = encodeURIComponent(location.pathname + location.search);
+  // A beat before navigating: the sentence above is the only explanation the
+  // reader gets, and a redirect fired in the same tick renders it unread.
+  setTimeout(() => { location.href = `/login?next=${next}`; }, 1200);
+  return true;
+}
 let _wsReconnectAttempts = 0;
 let _wsReconnectTimer = null;
 // Invalidates a recovery already past its `setTimeout`. Clearing the timer
@@ -1681,6 +1715,32 @@ const _NEXT_ACTIONS_OPEN_RE = /```next_actions[ \t]*\r?\n/i;
 const _NEXT_ACTIONS_CLOSE = "```";
 const _NEXT_ACTIONS_MAX = 3;
 
+//: Every chip PRE-FILLS the composer and stops there — it never sends. Two
+//: live incidents in two days, both from the same one-click submit:
+//:
+//: 1. (2026-09-09) The model wrote a suggestion with fill-in-the-blank
+//:    brackets left in — `Client is [name], [industry], <engagement type>` —
+//:    and the chip sent the template back to the model verbatim. Three lost
+//:    round-trips in one session, the model's own reply naming the mechanism
+//:    ("those one-click suggestions send verbatim").
+//: 2. (2026-09-10) A reader clicked a chip under an answer they had left open
+//:    for two hours. The suggestion went out as THEIR message — persisted as a
+//:    plain `user` row under their address, indistinguishable in the transcript
+//:    from a sentence they typed — and started an eight-minute agentic turn
+//:    they had to stop twice. The report: "Agnes made up a query from me. This
+//:    was not my query."
+//:
+//: The first was patched by detecting placeholders and pre-filling only those.
+//: The second says the distinction was never the point: what the reader is
+//: owed is not a better guess at which suggestions are safe to send, but the
+//: chance to SEE the sentence in the composer before it becomes theirs. So the
+//: guarded branch is now the only branch, and the placeholder regex it needed
+//: is gone with the send it guarded.
+//:
+//: The chip still does its job in one click: the text is in the composer, the
+//: cursor is in it, and Enter sends. That keystroke is the whole cost, and it
+//: buys back authorship of every message in the thread.
+
 function extractNextActions(markdown) {
   let out = markdown || "";
   const actions = [];
@@ -1817,24 +1877,32 @@ function renderNextActions(bubble, actions, pending = false) {
     btn.appendChild(text);
     // `pending` is the mid-stream draw: the trailer has closed but the turn
     // has not. Showing the row there is the point — the reader learns the
-    // follow-ups exist while the tail is still arriving — but CLICKING it
-    // must not be possible yet. The click submits, submitUserMessage has no
-    // in-flight guard (typing into the composer mid-turn is already allowed
-    // and the runner buffers the second user_msg), and it calls
-    // _resetStreamingState(), which drops the stream pointers: the old
-    // turn's remaining frames — the sources verdict, the final
-    // assistant_message — would then land in a fresh bubble BELOW the new
-    // user message. Finalize re-renders this same row enabled a moment
-    // later. (Copilot review on this PR.)
+    // follow-ups exist while the tail is still arriving — but it must not be
+    // usable yet: the suggestions belong to an answer that has not finished
+    // saying what it wanted to suggest, and finalize re-renders this same row
+    // enabled a moment later. (It also used to be a correctness gate, back
+    // when the click submitted: submitUserMessage calls _resetStreamingState(),
+    // which drops the stream pointers, so the old turn's remaining frames
+    // landed in a fresh bubble below the new user message. Pre-filling the
+    // composer cannot do that — this is now UX only.)
     btn.disabled = pending;
     btn.addEventListener("click", () => {
       if (btn.disabled) return;
       const ta = $("chat-input");
       if (!ta) return;
+      // Pre-fill and stop. NEVER submit from here — see the note above
+      // `extractNextActions` for the two live incidents that bought this rule.
+      // The reader sees the sentence in their own composer and presses Enter,
+      // which is what makes the resulting message theirs.
       ta.value = action;
       ta.focus();
-      const form = $("chat-form");
-      if (form) form.dispatchEvent(new SubmitEvent("submit", { cancelable: true }));
+      // The assignment above is programmatic and does not fire the textarea's
+      // own "input" listener — the one that owns autosizing, prompt-history
+      // reset, and slash-menu sync — so a chip clicked while e.g. the slash
+      // menu was open left the menu open and the box at its old height.
+      // Dispatch it ourselves so that one synchronisation path runs instead of
+      // a second, duplicated one here.
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
     });
     row.appendChild(btn);
   }
@@ -3516,10 +3584,25 @@ async function loadAndRenderHistory(chatId) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
-    setStatus(`Could not load history: ${err.message}`, "warn");
+    // Same split as every other entry path: a signed-out reader gets the
+    // login, not a warning about history they cannot reach either way.
+    const authHandled = handleExpiredSession(err);
+    if (!authHandled) {
+      setStatus(`Could not load history: ${err.message}`, "warn");
+    }
     // #1973: the outcome is the caller's to act on — a RESTORE that cannot
     // read its own history must show an error, not the empty-state hero.
-    return { ok: false, error: err.message, count: 0 };
+    //
+    // `authHandled` is what stops the caller overwriting the sentence just
+    // written: a 401 is mid-redirect and its explanation is the only thing
+    // the reader gets to read before the page goes, and a 403 is a grant
+    // they lack, not the "deleted, archived, or someone else's" that
+    // `_renderRestoreFailure` would claim (Devin Review on 8906f735).
+    // The STATUS travels with the flag: the caller has to tell the two
+    // handled cases apart. A 401 is mid-redirect and the page is about to be
+    // replaced, so it must be left exactly as it is; a 403 stays, and a
+    // caller that treats it the same way leaves the reader on a blank chat.
+    return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };
   }
   if (history.length === 0) {
     // A conversation with an agent opens with that agent introducing itself —
@@ -3631,7 +3714,18 @@ function scrollToLatestMessage() {
  *  Leaves the page in a usable pre-conversation state: no session pointer, no
  *  socket, the dashboard back, the dead id out of the URL so a reload does not
  *  re-run the same failure. */
-function _renderRestoreFailure(detail) {
+/** Put the page back to a usable, sessionless state after a restore that
+ *  cannot proceed.
+ *
+ *  Factored out because there are now TWO such endings — the conversation
+ *  could not be READ (`_renderRestoreFailure`) and the reader is not allowed
+ *  to read it (`_renderAccessDeniedRestore`) — and they differ only in what
+ *  they SAY. Everything below is what makes the page usable again, and the
+ *  two must not drift apart: leaving any of it out is what left a denied
+ *  restore on a blank chat with the inaccessible id still current, the
+ *  `?session=` URL still pointing at it, its row still lit in the sidebar and
+ *  the capability panel still hidden (Devin Review on 9526b6e4). */
+function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
   _syncSessionUrl(null);
@@ -3641,6 +3735,31 @@ function _renderRestoreFailure(detail) {
   const host = $("chat-messages");
   if (host) host.innerHTML = "";
   showCapabilities();
+}
+
+/** A deep-linked restore the reader is not permitted to open (403).
+ *
+ *  Terminal HERE, unlike a 401: no redirect is coming — signing in again
+ *  cannot conjure a grant — so this is the reader's final state and it has to
+ *  be a page they can use. Says what `_renderRestoreFailure` must not say
+ *  ("deleted, or belongs to someone else" is wrong and alarming when the
+ *  truth is a missing grant), and re-states the sentence
+ *  `handleExpiredSession` already set so this state reads the same however it
+ *  was reached. */
+function _renderAccessDeniedRestore() {
+  _clearInaccessibleRestore();
+  renderSystemNote(
+    "You do not have access to that conversation. Nothing was lost from it — " +
+      "ask an administrator to grant you chat access, then open it again. " +
+      "This is a new chat in the meantime.",
+    "error",
+  );
+  setStatus("You do not have access to chat — ask an administrator to grant it.", "error");
+  showToast("You do not have access to that conversation.", "error", { durationMs: 6000 });
+}
+
+function _renderRestoreFailure(detail) {
+  _clearInaccessibleRestore();
   renderSystemNote(
     "That conversation could not be opened — it may have been deleted, or it " +
       "belongs to someone else. Nothing was lost from it; this is a new chat." +
@@ -3781,7 +3900,17 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // rather than dropping the reader on the "Ask anything" hero with the
   // conversation they asked for silently missing (#1973).
   if (restoring && !hydrated.ok) {
-    _renderRestoreFailure(hydrated.error);
+    // An auth failure has already been explained accurately by
+    // `handleExpiredSession`; every ORDINARY restore failure (404, a 5xx)
+    // still gets the panel, which is the case it was written for.
+    if (!hydrated.authHandled) {
+      _renderRestoreFailure(hydrated.error);
+    } else if (hydrated.authStatus !== 401) {
+      // Handled, but nothing is coming to replace the page: a 403 is the
+      // reader's final state here, so it needs the cleanup too or the
+      // inaccessible session stays current over an empty transcript.
+      _renderAccessDeniedRestore();
+    }
     return;
   }
   // A recovery nobody asked for must not cost the reader their transcript.
@@ -3819,6 +3948,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       // review). Keep the transcript, the id and the URL, and say it is
       // retryable: sending a message re-mints a ticket via ensureWsReady,
       // and so does a reload of this same URL.
+      // An expired login cannot be retried by sending another message, which
+      // is what the resume copy tells the reader to do — so it is handled
+      // first and the retryable-failure panel is skipped.
+      if (handleExpiredSession(err)) return;
       _renderResumeFailure(err.message);
       return;
     }
@@ -4345,6 +4478,16 @@ function attachMessageActions(article, copyText) {
   };
   wrap.appendChild(copy);
 
+  // Thumbs up/down on a completed assistant turn (LLM observability design
+  // §3.5) — only when the article carries the turn id the client learns
+  // from the WS frames (finalizeAssistantMessage / renderMessage stamp it
+  // onto `article.dataset.turnId`). A row with no turn id (a synthetic
+  // system card, an orphaned/interrupted turn) gets no thumbs — there is
+  // nothing to key the rating on.
+  if (article.classList.contains("msg-assistant") && article.dataset.turnId) {
+    wrap.appendChild(buildFeedbackControls(article.dataset.turnId));
+  }
+
   // "↻ Ask again" — only meaningful on assistant turns; CSS keeps
   // it hidden on every assistant message except .is-latest-assistant
   // so the user sees one button at a time at the bottom of the
@@ -4372,6 +4515,107 @@ function attachMessageActions(article, copyText) {
   }
 
   appendRow();
+}
+
+/** Build the thumbs up/down control for one completed assistant turn (LLM
+ *  observability design §3.5). Verdict POSTs on click; a thumbs-down also
+ *  reveals a one-line optional comment box whose Enter/blur re-submits WITH
+ *  the comment — server-side this is the SAME `(turn_id, user_id)` row,
+ *  upserted, never a second opinion. */
+function buildFeedbackControls(turnId) {
+  const wrap = document.createElement("div");
+  wrap.className = "msg-feedback";
+  let commentInput = null;
+
+  const removeComment = () => {
+    if (commentInput) {
+      commentInput.remove();
+      commentInput = null;
+    }
+  };
+  const select = (verdict) => {
+    up.classList.toggle("is-selected", verdict === "up");
+    down.classList.toggle("is-selected", verdict === "down");
+  };
+
+  const up = document.createElement("button");
+  up.type = "button";
+  up.className = "msg-feedback-btn";
+  up.dataset.verdict = "up";
+  up.title = "Good answer";
+  up.setAttribute("aria-label", "Good answer");
+  up.innerHTML =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M2 14h2.5V6.5H2V14Z"/>' +
+    '<path d="M6 6.5l1-4a1.4 1.4 0 0 1 2.75.4V6H12a1.5 1.5 0 0 1 1.46 1.82l-.9 4.5A2 2 0 0 1 10.6 14H6V6.5Z"/>' +
+    "</svg>";
+  up.onclick = async (e) => {
+    e.stopPropagation();
+    removeComment();
+    if (await submitFeedback(turnId, "up")) select("up");
+  };
+  wrap.appendChild(up);
+
+  const down = document.createElement("button");
+  down.type = "button";
+  down.className = "msg-feedback-btn";
+  down.dataset.verdict = "down";
+  down.title = "Bad answer";
+  down.setAttribute("aria-label", "Bad answer");
+  down.innerHTML =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M14 2h-2.5v7.5H14V2Z"/>' +
+    '<path d="M10 9.5l-1 4a1.4 1.4 0 0 1-2.75-.4V10H4a1.5 1.5 0 0 1-1.46-1.82l.9-4.5A2 2 0 0 1 5.4 2H10v7.5Z"/>' +
+    "</svg>";
+  down.onclick = async (e) => {
+    e.stopPropagation();
+    if (!(await submitFeedback(turnId, "down"))) return;
+    select("down");
+    if (commentInput) return;
+    commentInput = document.createElement("input");
+    commentInput.type = "text";
+    commentInput.className = "msg-feedback-comment";
+    commentInput.maxLength = 2000;
+    commentInput.placeholder = "What was wrong? (optional)";
+    const resend = () => {
+      const comment = commentInput.value.trim();
+      if (comment) submitFeedback(turnId, "down", comment);
+    };
+    commentInput.addEventListener("click", (ev) => ev.stopPropagation());
+    commentInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        commentInput.blur();
+      }
+    });
+    commentInput.addEventListener("blur", resend);
+    wrap.appendChild(commentInput);
+    commentInput.focus();
+  };
+  wrap.appendChild(down);
+
+  return wrap;
+}
+
+/** POST one turn's verdict (LLM observability design §3.5). Resolves true on
+ *  success — callers gate the ``is-selected`` state on it so a failed submit
+ *  never shows a rating that did not actually land. */
+async function submitFeedback(turnId, verdict, comment) {
+  const body = { turn_id: turnId, verdict };
+  if (comment) body.comment = comment;
+  try {
+    await api(`/api/chat/sessions/${currentChatId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return true;
+  } catch (err) {
+    showToast(
+      err.status === 501 ? "Feedback needs the Postgres app-state backend." : "Couldn't send feedback.",
+      "warn",
+    );
+    return false;
+  }
 }
 
 /** Whether a persisted assistant row is a partial-save of an interrupted turn
@@ -4494,6 +4738,12 @@ function renderMessage(m) {
   // of the answer on reload too, not a tail stapled after its first segment.
   const tailBubble = tailArticle.querySelector(".msg-bubble");
   if (m.role === "assistant") renderSourcesChips(tailBubble, m.sources);
+
+  // The feedback thumbs (attachMessageActions, below) key off this — a
+  // history row from GET /sessions/{id}/messages carries the same `turn_id`
+  // the live frame does (§3.2), NULL for a pre-migration row or the frozen
+  // DuckDB backend, in which case the thumbs simply don't render.
+  if (m.role === "assistant" && m.turn_id) tailArticle.dataset.turnId = m.turn_id;
 
   // Copy keeps the sources fence — provenance is record, hidden from the eye
   // only (see the note on stripSourcesFence) — but drops the next_actions
@@ -4679,16 +4929,20 @@ function maybeMakeCollapsible(article) {
     toggle.type = "button";
     toggle.className = "msg-toggle-collapse";
     toggle.textContent = "Show more";
+    toggle.setAttribute("aria-expanded", "false");
     toggle.onclick = (e) => {
       e.stopPropagation();
       const expanded = bubble.classList.toggle("is-expanded");
       toggle.textContent = expanded ? "Show less" : "Show more";
+      toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
     };
-    // Insert the toggle before the actions row so the actions sit
-    // beneath it visually.
-    const actions = bubble.querySelector(".msg-actions");
-    if (actions) bubble.insertBefore(toggle, actions);
-    else bubble.appendChild(toggle);
+    // The toggle sits DIRECTLY under the clipped body, not in the tail. It
+    // used to go before the actions row, which put it under the sources and
+    // assumptions rows — two rows and ~150px below the fade it undoes, where
+    // it read as a control of the assumptions list, and a reader reported the
+    // clipped answer as having "no way to expand". A control belongs next to
+    // the thing it controls: the cut is here, so the button is here.
+    body.insertAdjacentElement("afterend", toggle);
   });
 }
 
@@ -5411,6 +5665,8 @@ function finalizeAssistantMessage(frame) {
     renderSourcesChips(bubble, frame && frame.sources);
     renderNextActions(bubble, extractNextActions(content).actions);
     renderFactsScopeLine(bubble);
+    // Before attachMessageActions renders the feedback thumbs off it (§3.5).
+    if (frame && frame.turn_id) article.dataset.turnId = frame.turn_id;
     attachMessageActions(article, stripNextActionsFence(content));
     _markLatestAssistant(article);
     // Every other finish path caps an over-long answer; this one must too, or
@@ -5435,6 +5691,8 @@ function finalizeAssistantMessage(frame) {
     renderSourcesChips(currentAssistantBody.closest(".msg-bubble"), frame && frame.sources);
     renderNextActions(currentAssistantBody.closest(".msg-bubble"), extractNextActions(content).actions);
     renderFactsScopeLine(currentAssistantBody.closest(".msg-bubble"));
+    // Before attachMessageActions renders the feedback thumbs off it (§3.5).
+    if (frame && frame.turn_id) currentAssistantArticle.dataset.turnId = frame.turn_id;
     // The copy row hands over the WHOLE answer — the bubble shows the tail,
     // but nobody copying "the answer" wants it cut at the last tool card.
     attachMessageActions(currentAssistantArticle, stripNextActionsFence(content));
@@ -5453,6 +5711,8 @@ function finalizeAssistantMessage(frame) {
       tool_calls: frame && frame.tool_calls,
       sources: frame && frame.sources,
       created_at: new Date().toISOString(),
+      // renderMessage stamps this onto the article for the feedback thumbs.
+      turn_id: frame && frame.turn_id,
     });
     // This fallback path (no streamed article — e.g. a tokenless turn) must
     // end in the same state as the streamed one: chips under the answer.
@@ -7634,13 +7894,18 @@ async function submitUserMessage(text) {
     // mid-send. The session is new; the conversation is not.
     _markConversationStarted();
   } catch (err) {
-    // NO status pill on this path. It is the thread's error surface — a pill
-    // at the top-right of the chat area — and this catch always hands the
-    // reader back to the EMPTY STATE (both calls below), where that corner is
-    // ~700px from the composer they just used. So the pill and the inline
-    // failure fired together for one failure, in two different wordings, both
-    // quoting a raw HTTP status at a business reader. The inline one is the
-    // one that gets read, and it is the one that carries the retry.
+    // An expired or refused login is not a broken chat, and it is the one
+    // failure here whose answer is not "try again": 401 shows its own sentence
+    // and redirects to sign-in, 403 says the reader has no chat access at all.
+    // Both own the status pill legitimately, so this stays.
+    const authFailed = handleExpiredSession(err);
+    // For every OTHER failure, no status pill. It is the thread's error
+    // surface — a pill at the top-right of the chat area — and this catch
+    // always hands the reader back to the EMPTY STATE (the calls below), where
+    // that corner is ~700px from the composer they just used. The pill and the
+    // inline failure fired together for one failure, in two different wordings,
+    // both quoting a raw HTTP status at a business reader. The inline one is
+    // the one that gets read, and it is the one that carries the retry.
     //
     // The detail is not lost: `err` is still logged, and a reader who needs it
     // has the console. What the screen owes them is what happened and how to
@@ -7672,10 +7937,16 @@ async function submitUserMessage(text) {
     // LAST, deliberately: `_markConversationNotStarted` repaints the hero,
     // which repaints the suggestion row, which clears any failure showing
     // under it — so a failure raised before that line is wiped by it.
-    showSuggestionFailure(
-      "Agnes couldn't be reached just now. Your question is back in the box.",
-      () => submitUserMessage(text),
-    );
+    //
+    // Not on the auth paths: 401 is already navigating to sign-in, and 403
+    // means the reader cannot chat at all — a retry under the row is an
+    // invitation to press the same wall twice.
+    if (!authFailed) {
+      showSuggestionFailure(
+        "Agnes couldn't be reached just now. Your question is back in the box.",
+        () => submitUserMessage(text),
+      );
+    }
     return;
   }
   // 3. Now ``#chat-messages`` is stable — render the user bubble and
@@ -7869,7 +8140,9 @@ async function startNewChatFromGesture() {
     _endToolGroup();
     showCapabilities();
     setThreadTitle(null);
-    setStatus(chatErrorCopy(err.message, err.code || "session_create_failed"), "error");
+    if (!handleExpiredSession(err)) {
+      setStatus(chatErrorCopy(err.message, err.code || "session_create_failed"), "error");
+    }
   }
 }
 
@@ -10145,7 +10418,7 @@ const ChatAttachments = (() => {
     hideCapabilities();
     newChat(_agentSlug).catch((err) => {
       console.error("chat: could not start a session as agent", err);
-      if (window.appToast) {
+      if (!handleExpiredSession(err) && window.appToast) {
         window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
       }
       // Put the page back. The dashboard was hidden one line up in anticipation

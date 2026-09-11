@@ -369,7 +369,16 @@ class _Nothing:
 def reach(monkeypatch):
     """Drive `_chat_agent_reach` over fake registries."""
 
-    def run(agent_rows, packages, *, accessible=None, status=None, scope=None, tools=frozenset({"query"})):
+    def run(
+        agent_rows,
+        packages,
+        *,
+        accessible=None,
+        status=None,
+        scope=None,
+        tools=frozenset({"query"}),
+        is_admin=False,
+    ):
         # Import EVERY module the resolver reaches lazily before patching the
         # factory. `app/api/agents_builder_shared.py` binds `agents_repo` at
         # module level (`from src.repositories import agents_repo`), so a first
@@ -390,7 +399,9 @@ def reach(monkeypatch):
         monkeypatch.setattr(repos, "memory_domains_repo", lambda: _Nothing())
         monkeypatch.setattr(repos, "file_corpora_repo", lambda: _Nothing())
         monkeypatch.setattr(rbac, "get_accessible_ids", lambda *a, **k: accessible)
-        return web_router._chat_agent_reach({"id": "u1"}, None, conn=None, status=status, tools=tools)
+        return web_router._chat_agent_reach(
+            {"id": "u1"}, None, conn=None, status=status, tools=tools, is_admin=is_admin
+        )
 
     return run
 
@@ -602,3 +613,115 @@ def test_an_agents_scope_is_read_at_most_once_per_render(reach):
         scope={"a1": [{"item_type": "data_package", "item_id": "p1"}]},
     )
     assert reach.agents.scope_reads == ["a1"], reach.agents.scope_reads
+
+
+# ---------------------------------------------------------------------------
+# The admin's own questions
+# ---------------------------------------------------------------------------
+
+
+class TestTheAdminsOwnQuestions:
+    """Governance questions, and the two things that have to be true first.
+
+    These were deleted from this page earlier on this branch, with a reason:
+    no tool on the agent surface could answer "who has access to which data",
+    so the one suggestion an admin was reliably offered could only be answered
+    by inventing it. `admin_access_picture` landed on main while the branch was
+    open and it answers exactly these three — so the deletion's premise is
+    gone and the questions come back, through the same gate as every other
+    starter rather than as the static client-side list they used to be.
+
+    The gate is two-sided and both sides are load-bearing: the instance must
+    register the tool, and the reader must hold EFFECTIVE admin authority (the
+    tool's own routes 403 a non-admin, so offering it to one would be a
+    suggestion that cannot be completed — the thing this page exists to stop).
+    """
+
+    FLOOR = frozenset({"query", "admin_access_picture"})
+
+    def test_a_non_admin_is_never_offered_them(self):
+        assert web_router._chat_admin_instance_starters(is_admin=False, tools=self.FLOOR) == []
+
+    def test_an_instance_without_the_tool_offers_none_of_them(self):
+        """Fail closed on a KNOWN floor: three confident governance questions
+        whose first tool call does not exist is worse than an empty row."""
+        assert web_router._chat_admin_instance_starters(is_admin=True, tools=frozenset({"query"})) == []
+
+    def test_an_admin_on_an_instance_with_the_tool_gets_all_three(self):
+        out = web_router._chat_admin_instance_starters(is_admin=True, tools=self.FLOOR)
+        assert [s["text"] for s in out] == [
+            "Who has access to which data?",
+            "What is shared with no one?",
+            "What does a non-admin see?",
+        ]
+        for s in out:
+            assert s["requires"] == ["admin_access_picture"]
+            # A short question over a long instruction. The row shows the
+            # question; what gets sent tells Agnes to CHECK rather than assert.
+            assert s["opener"] and s["opener"] != s["text"]
+            # An instruction, not a restatement of the row. (That each one
+            # tells Agnes to CHECK rather than assert is a property of the
+            # copy, documented where the copy lives — asserting it by keyword
+            # here would pin the words and not the property.)
+            assert len(s["opener"]) > len(s["text"]) * 3
+            # No "from X" under these: they are about the instance, not about a
+            # governed set the reader might not recognise. The client prints
+            # the provenance line only when `source.name` is non-empty.
+            assert s["source"]["name"] == ""
+
+    def test_an_unreadable_tool_floor_gates_nothing(self):
+        """`None` is "could not read the registry", which concludes nothing —
+        the same direction every other gate on this page takes. A landing that
+        hides suggestions because an import failed has turned its own bug into
+        the reader's."""
+        out = web_router._chat_admin_instance_starters(is_admin=True, tools=None)
+        assert len(out) == 3
+
+    def test_they_fill_an_agents_unauthored_row(self, reach):
+        out = reach(
+            [_agent()],
+            [{**PKG, "example_questions": []}],
+            status={"p1": "ready"},
+            tools=self.FLOOR,
+            is_admin=True,
+        )
+        block = out["revenue"]
+        assert [s["text"] for s in block["starters"]][0] == "Who has access to which data?"
+        # The STATE still describes the data, which has no questions either
+        # way. Reading `ready` off a row filled with governance questions would
+        # tell the reach line that somebody authored something.
+        assert block["state"] == "unauthored"
+
+    def test_a_member_looking_at_the_same_agent_gets_an_empty_row(self, reach):
+        out = reach(
+            [_agent()],
+            [{**PKG, "example_questions": []}],
+            status={"p1": "ready"},
+            tools=self.FLOOR,
+        )
+        assert out["revenue"]["starters"] == []
+        assert out["revenue"]["state"] == "unauthored"
+
+    def test_they_never_compete_with_a_real_data_question(self, reach):
+        """An admin on a well-authored package has four questions about their
+        business. A governance question in that row is the page talking about
+        itself."""
+        out = reach([_agent()], [PKG], status={"p1": "ready"}, tools=self.FLOOR, is_admin=True)
+        block = out["revenue"]
+        assert block["state"] == "ready"
+        assert block["starters"]
+        assert all(s["source"]["kind"] == "data_package" for s in block["starters"])
+
+    def test_they_do_not_fill_a_broken_agents_row(self, reach):
+        """`scope_gone` is not an empty waiting to be filled — the hero says
+        the agent's data is gone and offers the one fix. Three governance
+        questions under that sentence answer a question nobody asked."""
+        out = reach(
+            [_agent(knowledge=json.dumps(["ghost"]))],
+            [PKG],
+            status={"p1": "ready"},
+            tools=self.FLOOR,
+            is_admin=True,
+        )
+        assert out["revenue"]["state"] == "scope_gone"
+        assert out["revenue"]["starters"] == []

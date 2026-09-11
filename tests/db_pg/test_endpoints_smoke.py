@@ -1810,6 +1810,18 @@ class TestFleaUploadSmoke:
         assert r.status_code == 422, r.text
 
     def test_pending_entity_not_visible_to_other_user(self, seeded_app_both, monkeypatch):
+        # The entity is expected to STAY `pending`, which needs the guardrail
+        # runner to hold it: `src.store_guardrails.runner` reads
+        # ANTHROPIC_API_KEY / LLM_API_KEY straight from the process env, and
+        # with either present the (mock-approving) review below actually runs
+        # and the entity goes visible — so the analyst sees it and the
+        # assertions here fail. That env var is process-global state this test
+        # does not set, and something in the same xdist worker can leave it
+        # behind with a bare `os.environ[...] =` that no monkeypatch reverts
+        # (app/chat/runner.py's broker dummy). Pinning it makes the test say
+        # what it means instead of flaking on the test distribution.
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
         monkeypatch.setattr(
             "src.store_guardrails.llm_review.review_bundle",
             lambda *a, **kw: {
@@ -2397,7 +2409,130 @@ class TestViewAsSmoke:
         assert r.status_code == 403, r.text
 
 
+# ---------------------------------------------------------------------------
+# Issue reports (issue reporting step 1) — PG-only per the A3 ratchet
+# ---------------------------------------------------------------------------
+
+_ISSUE_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def _assert_issue_501(r):
+    assert r.status_code == 501, r.text
+    assert r.json()["error"] == "requires_postgres_backend", r.text
+
+
+class TestIssueReportsSmoke:
+    """Every issue route answers on Postgres and fails clean on DuckDB.
+
+    Asserted per backend, never as ``in (200, 501)``: the report channel is
+    open to any signed-in caller, the queue and resolve are admin-only, and a
+    DuckDB-backed instance must answer the TYPED 501 before it ever validates
+    a body — a raw 500 or a 422 would be a different bug wearing the same
+    colour. Behaviour depth (ownership 404, PNG magic bytes, webhook mirror,
+    number sequence) lives in tests/db_pg/test_issues_api_pg.py.
+    """
+
+    COVERED_ROUTES = {
+        "POST /api/issues",
+        "GET /api/issues/mine",
+        "GET /api/issues/{issue_id}",
+        "POST /api/issues/{issue_id}/comments",
+        "PUT /api/issues/{issue_id}/screenshot",
+        "GET /api/issues/{issue_id}/screenshot",
+        "GET /api/admin/issues",
+        "POST /api/admin/issues/{issue_id}/resolve",
+    }
+
+    def _file(self, s, title="Smoke: tables render raw while streaming"):
+        return s["client"].post(
+            "/api/issues",
+            json={"title": title, "body": "smoke", "kind": "bug", "page_url": "/chat"},
+            headers=_analyst_headers(s),
+        )
+
+    def test_report_and_mine(self, seeded_app_both):
+        s = seeded_app_both
+        r = self._file(s)
+        if s["backend"] != "pg":
+            _assert_issue_501(r)
+            _assert_issue_501(s["client"].get("/api/issues/mine", headers=_analyst_headers(s)))
+            return
+        assert r.status_code == 201, r.text
+        row = r.json()
+        assert row["status"] == "open" and row["kind"] == "bug" and isinstance(row["number"], int)
+        mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
+        assert mine.status_code == 200, mine.text
+        body = mine.json()
+        assert set(body) == {"data", "count", "truncated"}
+        assert any(x["id"] == row["id"] for x in body["data"])
+
+    def test_show_and_comment(self, seeded_app_both):
+        s = seeded_app_both
+        if s["backend"] != "pg":
+            _assert_issue_501(s["client"].get("/api/issues/iss_x", headers=_analyst_headers(s)))
+            _assert_issue_501(
+                s["client"].post("/api/issues/iss_x/comments", json={"body": "more"}, headers=_analyst_headers(s))
+            )
+            return
+        row = self._file(s).json()
+        c = s["client"].post(
+            f"/api/issues/{row['id']}/comments", json={"body": "more detail"}, headers=_analyst_headers(s)
+        )
+        assert c.status_code == 201, c.text
+        assert c.json()["author_kind"] == "reporter"
+        show = s["client"].get(f"/api/issues/{row['number']}", headers=_analyst_headers(s))
+        assert show.status_code == 200, show.text
+        assert [x["body"] for x in show.json()["comments"]] == ["more detail"]
+        # an admin reads any issue; a reply by the admin is tagged as such
+        assert s["client"].get(f"/api/issues/{row['id']}", headers=_admin_headers(s)).status_code == 200
+        reply = s["client"].post(f"/api/issues/{row['id']}/comments", json={"body": "on it"}, headers=_admin_headers(s))
+        assert reply.status_code == 201 and reply.json()["author_kind"] == "admin", reply.text
+
+    def test_screenshot_roundtrip(self, seeded_app_both, tmp_path, monkeypatch):
+        s = seeded_app_both
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        png_headers = {**_analyst_headers(s), "Content-Type": "image/png"}
+        if s["backend"] != "pg":
+            _assert_issue_501(s["client"].put("/api/issues/iss_x/screenshot", content=_ISSUE_PNG, headers=png_headers))
+            _assert_issue_501(s["client"].get("/api/issues/iss_x/screenshot", headers=_analyst_headers(s)))
+            return
+        row = self._file(s).json()
+        put = s["client"].put(f"/api/issues/{row['id']}/screenshot", content=_ISSUE_PNG, headers=png_headers)
+        assert put.status_code == 204, put.text
+        got = s["client"].get(f"/api/issues/{row['id']}/screenshot", headers=_analyst_headers(s))
+        assert got.status_code == 200, got.text
+        assert got.headers["content-type"].startswith("image/png")
+        assert got.content == _ISSUE_PNG
+
+    def test_admin_queue_and_resolve(self, seeded_app_both):
+        s = seeded_app_both
+        # the gate answers before the backend does, on both backends
+        assert s["client"].get("/api/admin/issues", headers=_analyst_headers(s)).status_code == 403
+        assert (
+            s["client"].post("/api/admin/issues/iss_x/resolve", json={}, headers=_analyst_headers(s)).status_code == 403
+        )
+        if s["backend"] != "pg":
+            _assert_issue_501(s["client"].get("/api/admin/issues", headers=_admin_headers(s)))
+            _assert_issue_501(s["client"].post("/api/admin/issues/iss_x/resolve", json={}, headers=_admin_headers(s)))
+            return
+        row = self._file(s).json()
+        queue = s["client"].get("/api/admin/issues", headers=_admin_headers(s))
+        assert queue.status_code == 200, queue.text
+        assert any(x["id"] == row["id"] for x in queue.json()["data"])
+        done = s["client"].post(
+            f"/api/admin/issues/{row['id']}/resolve", json={"resolution_note": "fixed"}, headers=_admin_headers(s)
+        )
+        assert done.status_code == 200 and done.json()["status"] == "resolved", done.text
+        again = s["client"].post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_admin_headers(s))
+        assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved", again.text
+
+
 KNOWN_UNTESTED = {
+    # Admin agent governance (TCRD-282): both admin-gated, both need an agent
+    # id, both behaviorally covered in tests/test_admin_agents_page.py (admin
+    # gate, default-agent refusal, PAT revocation, grant cleanup, audit row).
+    "DELETE /api/admin/agents/{agent_id}",
+    "POST /api/admin/agents/{agent_id}/revoke-tokens",
     # Semantic-layer coverage + auto-draft sweep (semantic-phase5) — both
     # admin-gated, behaviorally covered outside this parameter-free smoke
     # sweep: GET /api/admin/semantic-coverage in tests/test_semantic_coverage.py
@@ -2708,6 +2843,27 @@ KNOWN_UNTESTED = {
     # tests/test_data_apps_preview.py (TestPreviewGrantEndpoint) and
     # tests/test_data_apps_proxy.py (proxy accept/reject).
     "POST /api/data-apps/{slug}/preview-grant",
+    # App-owned tables (data-apps write-back path, task C) — needs a real
+    # `data_apps` row + owner/Admin/service-token RBAC + a real Postgres
+    # backend (PG-only repo), so none of these are parameter-free either.
+    # Full coverage lives in tests/db_pg/test_data_app_tables_api_pg.py; the
+    # DuckDB-instance typed-501 contract lives in
+    # tests/test_data_app_tables_endpoint_duckdb.py.
+    "GET /api/data-apps/{slug}/tables",
+    "GET /api/data-apps/{slug}/tables/{table}",
+    "PUT /api/data-apps/{slug}/tables/{table}",
+    "POST /api/data-apps/{slug}/tables/{table}/rows",
+    "DELETE /api/data-apps/{slug}/tables/{table}",
+    # Nightly compaction sweep (task G) — same "needs a real Postgres backend
+    # (data_app_tables is PG-only)" non-goal as the block above; also needs
+    # real, dated parquet parts to exercise merge/skip/lock-busy behavior, so
+    # it's not parameter-free in any meaningful sense either. Full coverage
+    # (PG-side merge/skip/lock-busy/rebuild behavior, plus the RBAC/feature-
+    # gate/DuckDB typed-501 contract) lives in
+    # tests/db_pg/test_data_app_tables_compaction.py — under db_pg/ (not
+    # top-level) because the PG-side cases need this directory's own
+    # `state_backend`/`seeded_app_both`/`pg_engine` fixtures.
+    "POST /api/data-apps/compact-tables",
     # Data apps web UI (Task 12) — HTML pages, not part of the parameter-free
     # API smoke sweep (same convention as the other `GET /admin/*` / `GET
     # /library*` web routes above). RBAC/rendering/feature-flag/route-collision
@@ -2867,6 +3023,7 @@ KNOWN_UNTESTED = {
     "GET /admin/activity",
     "GET /admin/adoption",
     "GET /admin/adoption/users/{user_id}",
+    "GET /admin/agents",  # tests/test_admin_agents_page.py
     "GET /admin/agent-prompt",
     "GET /admin/chat",
     "GET /admin/chat/readiness",
@@ -2899,6 +3056,7 @@ KNOWN_UNTESTED = {
     "GET /admin/telemetry",
     "GET /admin/tokens",
     "GET /admin/usage",
+    "GET /admin/issues",  # queue page shell; rendering + admin gate in tests/test_issue_pages.py
     "GET /admin/users",
     "GET /admin/users/{user_id}",
     "GET /admin/workspace-prompt",
@@ -2969,6 +3127,7 @@ KNOWN_UNTESTED = {
     "GET /me/ai-connector",
     "GET /me/connections",  # per-user MCP connect page tested in tests/test_me_connections_page.py
     "GET /me/cowork",
+    "GET /me/issues",  # reporter page shell; rendering + PG gate in tests/test_issue_pages.py
     "GET /me/mcp",
     "GET /me/profile",
     "GET /me/stats",
@@ -3204,6 +3363,16 @@ KNOWN_UNTESTED = {
     # actually ran, cached reads priced as cached, unrecorded cache reported
     # as unavailable rather than as zero.
     "GET /api/admin/telemetry/chat-cost",
+    # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) — all
+    # three are admin-gated and resolve a Postgres-only repo (llm_calls /
+    # chat_message_feedback, A3 ratchet) as a FastAPI dependency, so this
+    # sweep's DuckDB-backed instance would only ever exercise the typed 501,
+    # not the actual grouping/paging/filtering. Behaviourally covered in
+    # tests/db_pg/test_admin_llm_cost_pg.py (grouping, paging, 400s) and
+    # tests/test_admin_llm_cost_api.py (admin gate, typed 501).
+    "GET /api/admin/telemetry/llm-cost",
+    "GET /api/admin/telemetry/llm-calls",
+    "GET /api/admin/telemetry/feedback",
     "GET /api/admin/telemetry/export",
     "GET /api/admin/telemetry/facets",
     "GET /api/admin/telemetry/kpis",
@@ -3353,6 +3522,13 @@ KNOWN_UNTESTED = {
     "GET /api/chat/sessions/{chat_id}/files/preview",
     "GET /api/chat/sessions/{chat_id}/files/raw",
     "POST /api/chat/sessions/{chat_id}/files/save-artefact",
+    # Thumbs feedback on a chat turn (LLM observability design §3.5) — a
+    # PG-only repo resolved as a dependency (typed 501 on DuckDB) rating a
+    # live turn on the caller's own session, same class as the sibling
+    # `{chat_id}` routes above; covered end to end in
+    # tests/test_chat_feedback_api.py (DuckDB gate/501/validation) and
+    # tests/db_pg/test_chat_feedback_pg.py (upsert, audit, log, span event).
+    "POST /api/chat/sessions/{chat_id}/feedback",
     "POST /api/chat/sessions/{chat_id}/ticket",
     "POST /api/chat/{session_id}/fork",
     "POST /api/chat/{session_id}/invite",
@@ -3927,6 +4103,15 @@ KNOWN_UNTESTED = {
     # in the list, and agreement with the sync manifest for the same
     # caller); not duplicated here.
     "GET /api/knowledge/digests",
+    # Conversation corpus export (design 2026-09-08 §3.12) — admin-gated,
+    # Postgres-only, keyset-paginated jsonl/json stream: not
+    # parameter-free-GET shaped for this smoke sweep (`since` is required,
+    # `format`/`cursor` vary the response shape). Covered instead by
+    # tests/test_conversation_export.py (pure record builder), tests/
+    # test_conversation_export_api.py (admin gate + DuckDB typed 501), and
+    # tests/db_pg/test_conversation_export_pg.py (admin gate, policy gate,
+    # cursor pagination across pages, format=json, audit row).
+    "GET /api/admin/conversations/corpus",
 }
 
 

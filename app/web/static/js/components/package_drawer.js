@@ -51,6 +51,7 @@
     keboola: 'Keboola', bigquery: 'BigQuery', jira: 'Jira',
     databricks: 'Databricks', snowflake: 'Snowflake',
     internal: 'Agnes internal', local: 'Uploaded files',
+    data_app: 'Data app',
   };
   function sourceLabel(t) {
     if (!t) return 'Other';

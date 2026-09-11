@@ -140,11 +140,7 @@ def _files_to_scan() -> list[Path]:
                 # The resolver's own modules (src/access_policy.py,
                 # src/access_policy_validate.py, ...) reference their own
                 # target primitives throughout -- see _SCAN_ROOTS's comment.
-                if (
-                    root == src_root
-                    and path.parent == src_root
-                    and path.stem.startswith(_EXCLUDED_SRC_MODULE_PREFIX)
-                ):
+                if root == src_root and path.parent == src_root and path.stem.startswith(_EXCLUDED_SRC_MODULE_PREFIX):
                     continue
                 out.append(path)
         else:
@@ -306,6 +302,28 @@ COVERED: frozenset[str] = frozenset(
 
 EXEMPT: frozenset[str] = frozenset(
     {
+        # ── app-owned tables write-back store (src/data_apps/tables_store.py) ──
+        # A server-side PARQUET WRITER, not a read surface: it creates the
+        # per-app extract.duckdb inner view (`read_parquet(<glob>)` appears
+        # only as DDL TEXT written into that file — the orchestrator's master
+        # view over it is what `/api/query` reads, through `rewrite_sql` like
+        # any other table), merges an app's own parquet parts during
+        # compaction, and recounts them for `_meta`/stats. No row content is
+        # ever returned to a caller from these functions; every user-facing
+        # read of an app-owned table goes through `/api/query` (policy-wired)
+        # and the tables routes in app/api/data_apps_tables.py return only
+        # declarations/counters (owner/Admin/the app's own service token).
+        "src/data_apps/tables_store.py::<module>",
+        "src/data_apps/tables_store.py::_escape",
+        "src/data_apps/tables_store.py::bootstrap_table",
+        "src/data_apps/tables_store.py::compact_parts",
+        "src/data_apps/tables_store.py::recount",
+        # Row COUNT of one part the app itself published earlier (idempotent
+        # replay of a keyed append) — a number, never row content.
+        "src/data_apps/tables_store.py::part_row_count",
+        # Additive evolve re-creates the same inner glob view (DDL text only).
+        "src/data_apps/tables_store.py::write_schema_part",
+        "src/data_apps/tables_store.py::_recreate_inner_view",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
         # PUT /registry/{id} -- the get_analytics_db_readonly() call is

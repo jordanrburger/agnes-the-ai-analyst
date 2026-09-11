@@ -606,6 +606,37 @@ client, via an owner-scoped token injected as `AGNES_TOKEN` — never through a
 mounted parquet. See spec §8 for the full rationale and the owner-inherited
 access model this implies for sharing.
 
+**Viewer identity assertion** (always on): every proxied HTTP request and WS
+handshake also carries `X-Agnes-Viewer` — a compact HS256 JWT signed with a
+per-app secret (`AGNES_VIEWER_SECRET`, derived from the server's signing key
+plus the current deploy's service-token id, so it rotates in lockstep with
+`AGNES_TOKEN` without being separately stored), claims `sub`/`email`/`name?`/
+`groups` (capped at 200, `groups_truncated` when capped)/`aud`
+(`data-app:<slug>`)/`iat`/`exp` (5 min)/`via`. Any inbound `X-Agnes-Viewer*`
+header from the browser is stripped first, so the header is trustworthy only
+because the signature verifies — the apps share one docker network, so an
+unsigned header would be forgeable by a sibling app. The baked scaffold's
+`server/agnesViewer.ts` (`getViewer`/`requireViewer`/`viewerTokenFrom`) is
+the sanctioned way to read it; new container env `AGNES_APP_SLUG` carries the
+`aud` value it checks against.
+
+**Opt-in viewer data identity** (`data_identity: viewer`, a Postgres-only
+column per the A3 PG-first ratchet — `501 requires_postgres_backend` on a
+DuckDB-backed instance): when set, the proxy additionally adds
+`X-Agnes-Viewer-Token`, a short-lived (10 min) server-signed bearer token the
+app may forward as `Authorization: Bearer …` in place of `AGNES_TOKEN`.
+Agnes then evaluates RBAC as **owner ∩ viewer**, live per request — never a
+straight swap to the viewer's own grants, and no admin god-mode on either
+side — and binds a table access policy's `$user_email`/`$user_id`/
+`$user_groups` (see [`docs/table-access-policies.md`](table-access-policies.md))
+to the viewer rather than the owner. Default mode (`owner`) is unchanged from
+today's behavior: no such header is ever sent. Switching modes redeploys the
+app (the new
+`AGNES_DATA_IDENTITY` env is baked into the container spec, same as
+`AGNES_TOKEN`) via `PATCH /api/data-apps/{slug}`, `agnes app set-identity`,
+or MCP `data_app_set_data_identity`. Full rationale:
+[`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
+
 That token's `data-app:<slug>` scope is enforced fail-closed in
 `app/auth/pat_resolver.py`: it is admitted only on the app data surface —
 `/api/query`, `/api/data`, the `/api/catalog` read routes, `/api/metrics`,
@@ -673,9 +704,10 @@ Python `StaticFiles`/`send_from_directory`/`app.static_folder`); <a
 id="da003"></a>`DA003` an nginx `root`/`alias` serving `/`, `/app`, or a
 bare top-level mount, or `autoindex on`; <a id="da004"></a>`DA004` the whole
 process environment serialized into a response; <a id="da005"></a>`DA005`
-the injected `AGNES_TOKEN` echoed back on a response line (v1 checks that
-name only — arbitrary per-app secret names are noisier to match safely and
-are tracked for a v2); and <a id="da006"></a>`DA006` (informational) debug
+the injected `AGNES_TOKEN`, `AGNES_VIEWER_SECRET`, or the
+`X-Agnes-Viewer-Token` header value echoed back on a response line (beyond
+these three named credentials, arbitrary per-app secret names are noisier to
+match safely and are tracked for a v2); and <a id="da006"></a>`DA006` (informational) debug
 mode left on. `agnes app deploy` prints any findings under the `State:`
 line; `POST .../deploy`'s response carries them as an additive
 `deploy_check` key whenever the scan ran. An externally-hosted repo
@@ -712,6 +744,143 @@ network recreation. For a non-Terraform host
 (resolve the subnet with `docker network inspect agnes-apps`). Least-privilege
 the VM service account regardless — the firewall rule is defense-in-depth, not a
 substitute for a narrowly-scoped SA.
+
+### App-owned tables
+
+A hosted app can declare tables and append rows to them, giving a
+survey/form app somewhere Agnes-governed to write its collected data —
+`PUT /api/data-apps/{slug}/tables/{table}` (declare/evolve) and
+`POST /api/data-apps/{slug}/tables/{table}/rows` (append); CLI `agnes app
+tables …`, MCP `data_app_table*`. Rows are **append-only**: the server stamps
+`_submission_id` (UUID), `_submitted_at` (timestamp) and `_submitted_by`
+(identity, see below) on every row — an app never updates or deletes a row
+it already wrote.
+
+Storage reuses the existing `extract.duckdb` contract, one source directory
+per app:
+
+```
+${DATA_DIR}/extracts/data_app_<app_id>/
+├── extract.duckdb                        # _meta row + inner view per table
+├── .locks/<view>.lock                    # fcntl advisory lock, one per table
+└── data/<view>/
+    ├── _schema.parquet                   # 0-row typed part, rewritten on column add
+    ├── 20260909T101500123456Z-3f9c2a1b.parquet   # one part per append request
+    └── compact-20260910T061500Z-7e4d1a2b.parquet # nightly merge output
+```
+
+`<view>` is `app_<slug.replace("-","_")>_<table>` (slugs never contain `_`,
+so the mapping is injective) and is, by construction, the SAME string as the
+`table_registry` id/name, the inner view, and the master view an analyst
+queries — `SELECT * FROM app_<slug>_<table>` works from `agnes query`, chat,
+or MCP exactly like any other table. The registry row is
+`source_type="data_app"`, `query_mode="local"`, `server_only=true` — it never
+reaches `agnes pull`'s manifest, since a respondent's raw answers are not
+something to hand out as a laptop parquet by default (see RBAC below). The
+view name budget is 64 characters (`src/identifier_validation.py`); a
+declaration that would exceed it is refused (`422 table_id_too_long`,
+reporting the remaining budget) rather than silently truncated.
+
+A declare writes the schema part and the `extract.duckdb` `_meta` row/inner
+view synchronously, then triggers one `SyncOrchestrator().rebuild_source()`
+so the new master view exists immediately. An append publishes its parquet
+part and then bumps the declaration's counters in Postgres; if that second
+step fails the part is withdrawn again (under the table lock) so the failed
+request leaves nothing behind, and a client-chosen `idempotency_key` makes a
+retry replay the earlier part — the part's filename carries a tag derived from
+the key, so the guarantee survives a crash between the two steps and lasts
+until compaction merges the part away. An append does **not** rebuild:
+it writes one new parquet part under `data/<view>/` and the inner view (a
+glob over `data/<view>/*.parquet` with `union_by_name=true`) picks it up at
+query time on the legacy DuckDB backend — the `_meta` row's `rows`/`size_bytes`
+refresh is best-effort (a same-process RW open of `extract.duckdb` can
+transiently collide with the read path's own attach; the nightly compaction
+sweep is the authoritative refresh). On the **DuckLake** analytics backend,
+which is copy-ingest rather than ATTACH, an append instead schedules a
+debounced per-source `rebuild_source()` (at most once per 60 s per source) —
+so a just-appended row can lag briefly before it is queryable there. Every
+rebuild the platform still *owes* (a declare/append/delete whose refresh
+failed, or a debounce timer a worker restart discarded) is also recorded as a
+marker file under `extracts/.data_app_rebuild_pending/<source>`: the next
+append or declaration on that source and the nightly compaction sweep pick the
+marker up and clear it once a rebuild succeeds, and the declare/delete
+responses and audit rows report `"rebuild": "pending"` rather than a silent
+success.
+Declaring too many tables, too many columns, too large a request, or too
+much total data all fail with a typed error (`tables_quota_exceeded`,
+`too_many_columns`, `request_too_large`, …) rather than silently degrading.
+
+**Compaction** runs once daily (06:15, `POST /api/data-apps/compact-tables`,
+scheduler job `data-app-tables-compact`): parts older than
+`data_apps.tables_compact_after_hours` are merged into one `compact-*.parquet`
+part per table (a table already larger than `data_apps.tables_compact_max_bytes`
+is skipped for that sweep), which also corrects any drift in the
+`_meta` row counts and the declaration's `row_count`/`size_bytes`/`part_count`
+(a compaction interrupted between publishing its merged part and unlinking
+the inputs is finished by the next locked operation on the table — append or
+sweep — which recounts the stats right away, since the running counters still
+describe the pre-merge part set; the commit manifest is fsync'd before the
+merged part is published and the same candidate list is stored in the merged
+parquet's key-value metadata, so an unreadable manifest is repaired from the
+committed artifact — and if even that is missing, the manifest is kept and
+compaction of that table refuses with `CompactionRecoveryError` until an
+operator resolves it, rather than merging the duplicates for good). Declarations, appends, deletes and
+compaction serialize on per-app/per-table `fcntl` advisory locks under
+`<source>/.locks/`, which are **host-local**: the assumption is one shared
+`DATA_DIR` per host (the compose topology, the same assumption the Jira
+connector's month-file locks make). A role-split deployment whose API
+replicas write the same `DATA_DIR` from different hosts must not enable
+app-owned tables until that lock is moved onto the coordination lease
+(`try_acquire_op_lease`); the Postgres `UNIQUE(app_id, table_name)` on
+declarations is the only cross-host guard today. An append additionally runs the same merge *inline*, on the
+oldest half of a table's parts, once it crosses
+`data_apps.tables_inline_compact_threshold` parts — a table that still can't
+be brought under `tables_max_parts_per_table` even after that fails the
+append with `429 too_fragmented` rather than growing without bound between
+nightly sweeps.
+
+**Access:** only the app's owner and an Admin can read a table's declaration,
+stats, or rows (`GET`/`PUT`/`POST rows`) — a `resource_grants` DATA_APP grant
+that lets someone open the app does **not** also let them read what other
+people submitted to it. Wider sharing goes through the normal path: an admin
+adds the (`server_only`) table to a data package and grants that package to
+a group, the same as any other table. Because the row is `server_only`, a
+[table access policy](table-access-policies.md) can still be attached on top
+for row/column filtering.
+
+**Identity.** In *owner* data-identity mode the only credential in the
+container is the owner-scoped `AGNES_TOKEN`, so `_submitted_by` is populated
+only when the app forwards the `X-Agnes-Viewer` request header it received
+back as the append's `viewer_assertion` body field — an HS256 JWT the proxy
+already attaches to every inbound request, verified server-side but naming
+an identity the APP OWNER could forge for their own app (never absent
+without the app cooperating). In *viewer* data-identity mode the app instead
+forwards a server-signed, short-lived viewer token as its own bearer
+credential, which resolves to a verified `_submitted_by` with no
+forgery surface. Either way a caller who supplies a `viewer_assertion` that
+fails verification gets `422 invalid_viewer_assertion` — never a silent
+anonymous row.
+
+**Postgres-only.** Declarations, stats and column lists live in the
+`data_app_tables` table (migration `0116`,
+`src/repositories/data_app_tables_pg.py`) — there is no DuckDB app-state
+sibling (A3 ratchet). On an instance still running the DuckDB app-state
+backend every route under `/api/data-apps/{slug}/tables*` answers the typed
+`501 requires_postgres_backend` rather than a raw crash.
+
+**Deploy-time declaration.** `agnes-config/tables.json` in an internal app
+repo is applied on every `POST /api/data-apps/{slug}/deploy` (soft-fail: a
+malformed or conflicting entry is reported in the deploy response, never
+blocks the deploy) — the REST API and this file are both first-class ways to
+declare a schema, so an app can ship its schema as code instead of (or in
+addition to) declaring it at startup.
+
+**Lifecycle.** Deleting a draft purges its tables with it (drafts have their
+own namespace, so nothing else is affected). Deleting the app itself does
+**not** delete its tables — an admin/owner deletes them explicitly
+(`DELETE /api/data-apps/{slug}/tables/{table}`), and an admin can also purge
+an orphaned declaration (the app row already gone) once there is no owner
+left to authorize against.
 
 ---
 
@@ -790,7 +959,15 @@ both app-state backends, and polled by the crawl at the SAME two points the
 timeout already checks (unconditionally between delta pages, every 10
 completed items between files), recording `interrupted_reason: "stopped"`.
 A stale flag left over from a previous run is cleared at the START of the
-next one, so a stop can never reach forward past the run it was meant for.
+next one — by comparing the job the flag names (`stop_job_id`) against the
+job that is triggering, so a stop can never reach forward past the run it was
+meant for, and one aimed at a trigger that was merely still queued is never
+mistaken for stale. A separate, monotonic per-connection **run generation**
+(claimed atomically by every trigger, re-checked by the inline crawl, the
+shard planner and every shard child before their own side effects) is what
+stops a handler that outlived its own force-cancelled job: unlike the stop
+flag, which a legitimate retrigger deliberately clears, a generation cannot
+be cleared out from under a zombie.
 Those three reasons, and only those three, mean the persisted state
 describes exactly what was ingested, so a reader may promise that the next
 run resumes. The live checkpoint also carries an `activity` block (current
@@ -983,7 +1160,8 @@ load-bearing.
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |
 | Run observability | `extraction_runs` (PG), `app/api/admin_extraction.py` | keyed by `connection_id` only — any connector's runs land here |
-| Cooperative stop | `config.extraction.stop_requested_at` on `source_connections` | generic column, generic endpoint mechanics |
+| Cooperative stop | `config.extraction.stop_requested_at`/`stop_job_id` on `source_connections` | generic column, generic endpoint mechanics |
+| Run ownership | `config.extraction.run_generation` on `source_connections` | generic **storage** (any connector's row already has the column, no schema work), but only the SharePoint crawl claims and checks it today — another connector inherits the counter, not the protection, until its own trigger claims a generation and its own checkpoints re-check it |
 | Configuration | instance-wide `extraction.*` (timeouts, concurrency, LLM stages) | not namespaced per source |
 | Cost accounting | stage-keyed `usage` (`ner`/`ocr`/`facts`), `src/llm_pricing.py` | per run, source-blind |
 | UI | the data-sources card's Run / Run history / activity / preview panels | render the generic endpoints above |

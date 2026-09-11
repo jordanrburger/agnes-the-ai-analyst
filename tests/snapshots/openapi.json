@@ -2012,6 +2012,20 @@
         "title": "CommandEntry",
         "type": "object"
       },
+      "CommentCreate": {
+        "properties": {
+          "body": {
+            "maxLength": 8000,
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "CommentCreate",
+        "type": "object"
+      },
       "ConfigSurfaceResponse": {
         "properties": {
           "infra_repo_url": {
@@ -4913,7 +4927,7 @@
                 "type": "null"
               }
             ],
-            "description": "Re-run ONLY these 1-based shard indices from this connection's last persisted shard plan, instead of an ordinary trigger \u2014 the supported way to retry a shard that failed without re-planning or re-crawling the whole site (design \u00a74.4, replaces the retired manual-split 're-run one clone' escape hatch). Opens a fresh parent run covering only the named shards. Every other field above (except `resync`/`force_reprocess`/`retry_failed`/`retry_empty`, which still fan out to the re-run shards) is ignored when this is set. 404 `no_shard_plan` when the connection has never sharded; 400 `unknown_shard_index` for an index the last plan doesn't have.",
+            "description": "Re-run ONLY these 1-based shard indices from this connection's last persisted shard plan, instead of an ordinary trigger \u2014 the supported way to retry a shard that failed without re-planning or re-crawling the whole site (design \u00a74.4, replaces the retired manual-split 're-run one clone' escape hatch). Opens a fresh parent run covering only the named shards. Every other field above (except `resync`/`force_reprocess`/`retry_failed`/`retry_empty`, which still fan out to the re-run shards) is ignored when this is set. 404 `no_shard_plan` when the connection has never sharded; 400 `unknown_shard_index` for an index the last plan doesn't have; 409 `stale_shard_plan` when the last plan predates the remainder-scope fix and cannot be executed safely - trigger an ordinary run to re-plan.",
             "title": "Shards"
           },
           "timeout_s": {
@@ -5450,6 +5464,42 @@
           }
         },
         "title": "FactsSearchRequest",
+        "type": "object"
+      },
+      "FeedbackBody": {
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "turn_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "up",
+              "down"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "verdict"
+        ],
+        "title": "FeedbackBody",
         "type": "object"
       },
       "FeedbackCreate": {
@@ -6401,6 +6451,92 @@
           "text"
         ],
         "title": "InvokeResponse",
+        "type": "object"
+      },
+      "IssueCreate": {
+        "description": "One report. Only the title is required.\n\nThe caps are the point of declaring these at all: ``context`` is\nclient-captured (browser, recent errors) and an uncapped field is an\ninvitation to store megabytes of paste per row.",
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "expect_screenshot": {
+            "default": false,
+            "title": "Expect Screenshot",
+            "type": "boolean"
+          },
+          "kind": {
+            "default": "bug",
+            "enum": [
+              "bug",
+              "wrong_answer",
+              "request",
+              "question",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url"
+          },
+          "title": {
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "IssueCreate",
+        "type": "object"
+      },
+      "IssueResolve": {
+        "properties": {
+          "resolution_note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          }
+        },
+        "title": "IssueResolve",
         "type": "object"
       },
       "ItemListResponse": {
@@ -8267,6 +8403,39 @@
           "password"
         ],
         "title": "PasswordSetupRequest",
+        "type": "object"
+      },
+      "PatchDataAppRequest": {
+        "description": "Body of ``PATCH /{slug}``. Both fields optional; an empty body is a\n400 ``nothing_to_update`` rather than a silent no-op (or, as before this\nmodel grew a second field, a silent description WIPE \u2014 ``description``\nused to default to ``\"\"``).",
+        "properties": {
+          "data_identity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "owner",
+                  "viewer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Identity"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "title": "PatchDataAppRequest",
         "type": "object"
       },
       "PatchItemRequest": {
@@ -10947,17 +11116,6 @@
         "title": "SessionFilesResponse",
         "type": "object"
       },
-      "SetDescriptionRequest": {
-        "properties": {
-          "description": {
-            "default": "",
-            "title": "Description",
-            "type": "string"
-          }
-        },
-        "title": "SetDescriptionRequest",
-        "type": "object"
-      },
       "SetPasswordRequest": {
         "properties": {
           "password": {
@@ -12000,6 +12158,11 @@
         "properties": {
           "policy": {
             "$ref": "#/components/schemas/TablePolicyDiagnosis"
+          },
+          "readable": {
+            "default": true,
+            "title": "Readable",
+            "type": "boolean"
           },
           "table_id": {
             "title": "Table Id",
@@ -14292,6 +14455,40 @@
         "title": "VoteRequest",
         "type": "object"
       },
+      "_AppendRowsBody": {
+        "properties": {
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "rows": {
+            "default": [],
+            "items": {},
+            "title": "Rows",
+            "type": "array"
+          },
+          "viewer_assertion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Assertion"
+          }
+        },
+        "title": "_AppendRowsBody",
+        "type": "object"
+      },
       "_ContributeRequest": {
         "properties": {
           "grant_group": {
@@ -14308,6 +14505,46 @@
           "skill_md"
         ],
         "title": "_ContributeRequest",
+        "type": "object"
+      },
+      "_DeclareTableBody": {
+        "properties": {
+          "columns": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "primary_key": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Key"
+          }
+        },
+        "title": "_DeclareTableBody",
         "type": "object"
       },
       "_GotchaItem": {
@@ -14666,7 +14903,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.97.0"
+    "version": "0.101.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -15015,6 +15252,56 @@
           }
         },
         "summary": "Admin Agent Prompt Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/admin/agents": {
+      "get": {
+        "description": "Every agent on the instance, whoever owns it \u2014 Content \u2192 Agents\n(TCRD-282 / TCRD-283 item 5).\n\n`/agents` lists the CALLER's agents; `agent` has long been a grantable\n`ResourceType`, so an admin could grant what they could not list, and a\nleaver's agents \u2014 with the agent PATs minted for them \u2014 were invisible.\nServer-rendered from one batched projection\n(`app.services.admin_agents_inventory.build_inventory`); the two admin\nactions the rows offer live in `app/api/admin_agents.py`.\n\nReading other people's agents is new admin reach, so the route declares\na real audit action (`admin.agents_browse`) rather than an exemption.\nNot gated on the agent-profiles toggle: a disabled instance still holds\nseeded default agents and their tokens, and governance must reach them.\n\nPlain ``def``, not ``async def`` \u2014 the inventory is a stack of synchronous\nrepository reads with zero ``await``s, so FastAPI offloads it to the worker\npool instead of blocking the event loop (Tier-1 convention,\n`tests/test_event_loop_offload_guard.py`).",
+        "operationId": "admin_agents_page_admin_agents_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Agents Page",
         "tags": [
           "web"
         ]
@@ -16275,6 +16562,56 @@
           }
         },
         "summary": "Admin Initial Workspace Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/admin/issues": {
+      "get": {
+        "description": "The issue-report queue across every reporter \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see ``/me/issues`` above and\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nSame static-shell shape as ``/me/issues``: list, filter, detail, reply\nand resolve all run against the EXISTING JSON API (``GET\n/api/admin/issues``, ``GET /api/issues/{id}``, ``POST\n/api/issues/{id}/comments``, ``POST /api/admin/issues/{id}/resolve``) via\n``issue_pages.js`` in its admin mode \u2014 no new REST surface. Same\nPostgres-only gate as ``/me/issues``: a DuckDB-backed instance redirects\nhome rather than rendering a queue that would 501 on load.",
+        "operationId": "admin_issues_page_admin_issues_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Issues Page",
         "tags": [
           "web"
         ]
@@ -18618,6 +18955,25 @@
             }
           },
           {
+            "description": "Pagination continuation floor \u2014 required together with a complete cursor_ts + cursor_id, carried verbatim from a prior page's next_cursor.since_ts. Rejected on a fresh (uncursored) read. since_minutes computes a floor relative to 'now', which drifts forward between calls \u2014 passing the pinned since_ts back keeps a multi-page read over the same window the first call saw, so a row near the window's edge cannot fall out between pages. Bounded to at most since_minutes before cursor_ts, so a hand-built cursor cannot widen a single read's scan beyond what since_minutes already allows. The server computes the floor from since_minutes on a fresh call and returns it in next_cursor.since_ts for the caller to carry forward on the next page.",
+            "in": "query",
+            "name": "since_ts",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pagination continuation floor \u2014 required together with a complete cursor_ts + cursor_id, carried verbatim from a prior page's next_cursor.since_ts. Rejected on a fresh (uncursored) read. since_minutes computes a floor relative to 'now', which drifts forward between calls \u2014 passing the pinned since_ts back keeps a multi-page read over the same window the first call saw, so a row near the window's edge cannot fall out between pages. Bounded to at most since_minutes before cursor_ts, so a hand-built cursor cannot widen a single read's scan beyond what since_minutes already allows. The server computes the floor from since_minutes on a fresh call and returns it in next_cursor.since_ts for the caller to carry forward on the next page.",
+              "title": "Since Ts"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -19393,6 +19749,131 @@
         "summary": "Adoption User Top Tools",
         "tags": [
           "admin-adoption"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}": {
+      "delete": {
+        "description": "The owner's delete, performed by an admin \u2014 same cascade, own audit action.",
+        "operationId": "admin_delete_agent_api_admin_agents__agent_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Delete Agent",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/revoke-tokens": {
+      "post": {
+        "description": "Revoke every live agent PAT minted for this agent; the agent stays.",
+        "operationId": "admin_revoke_agent_tokens_api_admin_agents__agent_id__revoke_tokens_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Revoke Agent Tokens Api Admin Agents  Agent Id  Revoke Tokens Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Revoke Agent Tokens",
+        "tags": [
+          "admin-agents"
         ]
       }
     },
@@ -20199,6 +20680,174 @@
         ]
       }
     },
+    "/api/admin/conversations/corpus": {
+      "get": {
+        "description": "The evaluation-corpus pull (spec 3.12). Admin-only, Postgres-only,\ncontent-export-policy-gated. The default ``until`` lags by\n``SETTLE_WINDOW`` so an in-flight turn is not exported half-written;\nan explicit ``until`` is used as given. ``since`` is required \u2014 a caller that omits\nit gets a typed 400, not an unbounded scan of every conversation ever\nheld.",
+        "operationId": "export_conversations_api_admin_conversations_corpus_get",
+        "parameters": [
+          {
+            "description": "ISO date/datetime, inclusive lower bound. Required.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO date/datetime, inclusive lower bound. Required.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "ISO date/datetime, exclusive upper bound. Default: five minutes ago, so a turn still being written is left for a later call. An explicit value is honoured as given.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO date/datetime, exclusive upper bound. Default: five minutes ago, so a turn still being written is left for a later call. An explicit value is honoured as given.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Filter to one chat surface (web, slack_dm, api, ...).",
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to one chat surface (web, slack_dm, api, ...).",
+              "title": "Surface"
+            }
+          },
+          {
+            "description": "Filter to one shared agent's sessions.",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to one shared agent's sessions.",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "description": "jsonl (default, streamed) or json (one array).",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "jsonl",
+              "description": "jsonl (default, streamed) or json (one array).",
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Records per page, at most 500.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Records per page, at most 500.",
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque token from a prior page's next_cursor / X-Next-Cursor.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque token from a prior page's next_cursor / X-Next-Cursor.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Conversations",
+        "tags": [
+          "admin-conversations-export"
+        ]
+      }
+    },
     "/api/admin/dashboard/signals": {
       "get": {
         "description": "Signals in the \"Needs fixing\" zone that currently have something to say.\n\nClear signals are omitted entirely rather than returned with ``count: 0``\n\u2014 an empty ``signals`` list IS the healthy state, and the page renders it\nas such. A signal whose resolver raised is returned with ``failed: true``\nso the page can say \"couldn't check\" instead of implying all-clear.",
@@ -20286,6 +20935,20 @@
               "default": false,
               "title": "Include Table Ids",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Page size. The repository always had one (default 200); exposing it lets a composed reader ask for the whole inventory instead of silently losing every package past the 200th.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Page size. The repository always had one (default 200); exposing it lets a composed reader ask for the whole inventory instead of silently losing every package past the 200th.",
+              "maximum": 5000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           },
           {
@@ -23145,6 +23808,159 @@
         "summary": "Admin Sync If Configured",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/admin/issues": {
+      "get": {
+        "description": "The full queue across every reporter (admin only).",
+        "operationId": "list_issue_queue_api_admin_issues_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Issue Queue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/admin/issues/{issue_id}/resolve": {
+      "post": {
+        "description": "Close one report, on the record (admin only).\n\n404 when it does not exist; 409 when somebody already resolved it \u2014 the\nrepository's guarded transition refuses to overwrite the first admin's\nnote, so the queue never loses who actually fixed the thing.",
+        "operationId": "resolve_issue_api_admin_issues__issue_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Issue",
+        "tags": [
+          "issues"
         ]
       }
     },
@@ -26978,7 +27794,7 @@
     },
     "/api/admin/observability/facets": {
       "get": {
-        "description": "Return the distinct facet values present across the unified timeline\n(audit_log + sync_history + llm_usage + agent_scope_snapshots) for the\nselected window, each with a count \u2014 under the SAME filters the\ntimeline uses, so dropdown counts always describe rows the table can\nactually show. `include_self_reads` defaults to False: the Activity\nCenter's own `activity.read` audit rows are hidden unless asked for.\n\nCounts are capped at 50 per facet (largest first). 50 is comfortable in\na dropdown; tighter windows usually have <20 anyway.",
+        "description": "Return the distinct facet values present across the unified timeline\n(audit_log + sync_history + llm_usage + agent_scope_snapshots) for the\nselected window, each with a count \u2014 under the SAME filters the\ntimeline uses, so dropdown counts always describe rows the table can\nactually show. `include_self_reads` defaults to False: the Activity\nCenter's own `activity.read` audit rows are hidden unless asked for.\n\nCounts are capped at 50 per facet (largest first). 50 is comfortable in\na dropdown; tighter windows usually have <20 anyway.\n\n``resource_prefixes`` is the bucket the Resource dropdown reads \u2014\neverything before the first ``:`` in a row's ``resource``, which is\nwhat the timeline's ``resource_prefix`` filter matches against.",
         "operationId": "facets_api_admin_observability_facets_get",
         "parameters": [
           {
@@ -29047,7 +29863,7 @@
     },
     "/api/admin/registry": {
       "get": {
-        "description": "Get full table registry.\n\nEach table row is enriched with its `sync_state` counterpart (#754) so\nthe admin dashboard (`admin_sync.html`) and `agnes admin list-tables`\ncan explain a \"N total, 0 synced\" run without trawling scheduler logs:\n\n  - `last_sync_status`: 'ok' | 'error' | 'skipped' | 'pending' (never\n    synced). Mirrors `sync_state.status`, defaulted to 'pending' when\n    no sync_state row exists yet.\n  - `last_sync_error`: the persisted error/skip-reason string when\n    `last_sync_status` is 'error' or 'skipped'; None otherwise.\n  - `last_sync`: full ISO timestamp of the last successful sync, or\n    None if never synced. (`last_sync_display` below is the\n    pre-existing truncated \"YYYY-MM-DD HH:MM\" form, kept for backward\n    compatibility with any existing consumer.)\n  - `rows` / `file_size_bytes`: the last successful sync's row count /\n    parquet size, so the dashboard's \"Rows\" / \"Size\" columns aren't\n    silently blank for tables that DID sync.\n  - `packaged`: is this table in ANY data package. A table in no package\n    reaches nobody \u2014 the product's central distribution rule \u2014 so it is\n    the one condition worth filtering a registry by, and the package\n    builder's picker offers it as a toggle. One batched membership read,\n    like the sync_state join above; False for every row if that read\n    fails, since a filter that silently claims everything is unpackaged\n    is worse than one that offers nothing.\n  - `policy_mapping_status` (#2147): present only on a row with a\n    policy attached (`access_policy_sql`). A list of\n    `{\"mapping_table\": <id>, \"state\": \"ok\"|\"empty\"|\"never_synced\"|\n    \"remote_unknown\", \"last_sync\": ...}`, one entry per\n    `policy_mapping=true` table the policy body joins (excluding the\n    row's own mandatory self-reference) \u2014 the same read-only,\n    `sync_state`-derived state `src.access_policy.policy_mapping_\n    statuses` computes for the live-read fail-closed check\n    (`raise_if_policy_mapping_empty`), never a live `COUNT(*)`, so this\n    never disagrees with (or is more expensive than) what a real query\n    through the policy would do. Absent entirely on an unpolicied row.",
+        "description": "Get full table registry.\n\nEach table row is enriched with its `sync_state` counterpart (#754) so\nthe admin dashboard (`admin_sync.html`) and `agnes admin list-tables`\ncan explain a \"N total, 0 synced\" run without trawling scheduler logs:\n\n  - `last_sync_status`: 'ok' | 'error' | 'skipped' | 'pending' (never\n    synced). Mirrors `sync_state.status`, defaulted to 'pending' when\n    no sync_state row exists yet.\n  - `last_sync_error`: the persisted error/skip-reason string when\n    `last_sync_status` is 'error' or 'skipped'; None otherwise.\n  - `last_sync`: full ISO timestamp of the last successful sync, or\n    None if never synced. (`last_sync_display` below is the\n    pre-existing truncated \"YYYY-MM-DD HH:MM\" form, kept for backward\n    compatibility with any existing consumer.)\n  - `rows` / `file_size_bytes`: the last successful sync's row count /\n    parquet size, so the dashboard's \"Rows\" / \"Size\" columns aren't\n    silently blank for tables that DID sync.\n  - `packaged`: is this table in ANY data package. A table in no package\n    reaches nobody \u2014 the product's central distribution rule \u2014 so it is\n    the one condition worth filtering a registry by, and the package\n    builder's picker offers it as a toggle. One batched membership read,\n    like the sync_state join above; False for every row if that read\n    fails, since a filter that silently claims everything is unpackaged\n    is worse than one that offers nothing. The top-level\n    `packaged_read_ok` says whether that read succeeded, so a consumer\n    can tell \"genuinely unpackaged\" from \"the stamp is a fallback\".\n  - `policy_mapping_status` (#2147): present only on a row with a\n    policy attached (`access_policy_sql`). A list of\n    `{\"mapping_table\": <id>, \"state\": \"ok\"|\"empty\"|\"never_synced\"|\n    \"remote_unknown\", \"last_sync\": ...}`, one entry per\n    `policy_mapping=true` table the policy body joins (excluding the\n    row's own mandatory self-reference) \u2014 the same read-only,\n    `sync_state`-derived state `src.access_policy.policy_mapping_\n    statuses` computes for the live-read fail-closed check\n    (`raise_if_policy_mapping_empty`), never a live `COUNT(*)`, so this\n    never disagrees with (or is more expensive than) what a real query\n    through the policy would do. Absent entirely on an unpolicied row.",
         "operationId": "list_registry_api_admin_registry_get",
         "parameters": [
           {
@@ -30497,7 +31313,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, and ``agent_scope_snapshots``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml`` and defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml`` and defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -36738,7 +37554,7 @@
     },
     "/api/admin/sharepoint/extraction/runs/{run_id}/cancel": {
       "post": {
-        "description": "Force-close a run the cooperative Stop cannot reach \u2014 a crawl whose\nloop is genuinely stuck (no I/O yielding, never reaching a checkpoint)\nnever observes ``config.extraction.stop_requested_at`` either, so the\nrun stays ``running`` with an ever-extending lease until an operator\nintervenes by hand (the 2026-09-02 incident this endpoint answers: two\nmanual SQL updates and a re-trigger to end one dead crawl).\n\nCancel = stop + force-close, reusing rather than duplicating the\ncooperative path:\n\n1. :func:`connectors.sharepoint.crawler.request_stop` \u2014 the SAME signal\n   the Stop button sets. If the crawl loop is merely slow (not truly\n   stuck), it notices at its next checkpoint and exits cleanly on its\n   own, exactly like a normal stop.\n2. The owning job (when known) is force-finalized to ``failed`` via\n   ``JobsRepository.cancel``/``JobsPgRepository.cancel`` \u2014 an\n   admin-initiated override that needs no lease token (the admin never\n   claimed the job). Clearing the lease is what stops the worker's\n   heartbeat loop on its own: the next ``heartbeat()`` call re-checks\n   ``status = 'running'``, finds it false, returns ``False``, and\n   ``app/worker/runtime.py``'s ``_heartbeat_loop`` stops extending \u2014\n   no separate mechanism needed on the worker side. A zombie handler\n   thread may keep running a while longer (Python cannot force-kill a\n   thread), but its eventual ``complete()``/``fail()`` call carries the\n   now-stale lease token and is a guaranteed no-op against the state\n   this call just wrote \u2014 the same reclaim-race guard every stale\n   worker call already respects.\n3. The ``extraction_runs`` row is closed HERE, immediately, as\n   ``interrupted`` with ``interrupted_reason: \"cancelled\"`` \u2014 never\n   waiting on the crawl to notice, because a genuinely stuck loop might\n   not. Whatever the last checkpoint recorded stays exactly what it\n   recorded; only the outcome and the finish timestamp change. Resumable\n   by the same rule every ``interrupted`` run is (:func:`_is_resumable`):\n   the per-item state on disk is durable as of the last checkpoint\n   regardless of how the run ended.\n\n``404 run_not_found`` for an unknown run id. ``409 run_not_active`` when\nthe run's STORED status is not ``running`` \u2014 a finished run (including\none already cancelled) is not cancellable again; the caller sees the\ncurrent state in the error body rather than a silent no-op. Returns\n``{connection_id, ...}`` where the rest is the run's new projection\n(:func:`_run_out`), the same shape every other run read in this module\nreturns, so the caller can repaint immediately without a second fetch.\n\nHandler writes its own audit row (more than the fallback middleware\ncould say: the connection id, the job id, and whether a job was\nactually force-finalized vs. there being none to touch) \u2014 see\n``sharepoint_extraction_run.cancel`` in ``src/audit_events.py``.",
+        "description": "Force-close a run the cooperative Stop cannot reach \u2014 a crawl whose\nloop is genuinely stuck (no I/O yielding, never reaching a checkpoint)\nnever observes ``config.extraction.stop_requested_at`` either, so the\nrun stays ``running`` with an ever-extending lease until an operator\nintervenes by hand (the 2026-09-02 incident this endpoint answers: two\nmanual SQL updates and a re-trigger to end one dead crawl).\n\nCancel = stop + force-close, reusing rather than duplicating the\ncooperative path:\n\n1. :func:`connectors.sharepoint.crawler.request_stop` \u2014 the SAME signal\n   the Stop button sets. If the crawl loop is merely slow (not truly\n   stuck), it notices at its next checkpoint and exits cleanly on its\n   own, exactly like a normal stop.\n2. The owning job (when known) is force-finalized to ``failed`` via\n   ``JobsRepository.cancel``/``JobsPgRepository.cancel`` \u2014 an\n   admin-initiated override that needs no lease token (the admin never\n   claimed the job). Clearing the lease is what stops the worker's\n   heartbeat loop on its own: the next ``heartbeat()`` call re-checks\n   ``status = 'running'``, finds it false, returns ``False``, and\n   ``app/worker/runtime.py``'s ``_heartbeat_loop`` stops extending \u2014\n   no separate mechanism needed on the worker side. A zombie handler\n   thread may keep running a while longer (Python cannot force-kill a\n   thread), but its eventual ``complete()``/``fail()`` call carries the\n   now-stale lease token and is a guaranteed no-op against the state\n   this call just wrote \u2014 the same reclaim-race guard every stale\n   worker call already respects.\nA zombie handler that keeps running past this call is bounded by the\nconnection's run generation, not by this call: the NEXT trigger claims\na new one and the zombie raises ``CrawlSuperseded`` at its next\ncheckpoint (``connectors.sharepoint.crawler.claim_run_generation`` \u2014\nissue #2333). Until such a trigger arrives it is the cooperative flag\nset in step 1 that stops it, exactly as for an ordinary stop.\n\n3. The ``extraction_runs`` row is closed HERE, immediately, as\n   ``interrupted`` with ``interrupted_reason: \"cancelled\"`` \u2014 never\n   waiting on the crawl to notice, because a genuinely stuck loop might\n   not. Whatever the last checkpoint recorded stays exactly what it\n   recorded; only the outcome and the finish timestamp change. Resumable\n   by the same rule every ``interrupted`` run is (:func:`_is_resumable`):\n   the per-item state on disk is durable as of the last checkpoint\n   regardless of how the run ended.\n\n``404 run_not_found`` for an unknown run id. ``409 run_not_active`` when\nthe run's STORED status is not ``running`` \u2014 a finished run (including\none already cancelled) is not cancellable again; the caller sees the\ncurrent state in the error body rather than a silent no-op. Returns\n``{connection_id, ...}`` where the rest is the run's new projection\n(:func:`_run_out`), the same shape every other run read in this module\nreturns, so the caller can repaint immediately without a second fetch.\n\nHandler writes its own audit row (more than the fallback middleware\ncould say: the connection id, the job id, and whether a job was\nactually force-finalized vs. there being none to touch) \u2014 see\n``sharepoint_extraction_run.cancel`` in ``src/audit_events.py``.",
         "operationId": "cancel_extraction_run_api_admin_sharepoint_extraction_runs__run_id__cancel_post",
         "parameters": [
           {
@@ -37484,7 +38300,7 @@
     },
     "/api/admin/source-connections/{connection_id}/secret": {
       "delete": {
-        "description": "Clear the vault secret for a connection (idempotent).\n\n``kind`` is a query param: ``storage`` (default) or ``master``.",
+        "description": "Clear the vault secret for a connection (idempotent).\n\n``kind`` is a query param: ``storage`` (default), ``master``, or\n``passphrase`` (a Snowflake key-pair passphrase).\n\nDeliberately more permissive than the PUT about the connection's TYPE\n(Devin Review on #2438's PR noted the asymmetry): PUT refuses\n``master`` off a Keboola row and ``passphrase`` off a Snowflake one,\nbecause storing a secret nothing will ever read is a mistake worth\nnaming. A DELETE of a slot that cannot exist is a no-op \u2014 refusing it\nwould turn idempotent cleanup into an error the caller has to\nspecial-case by source type, and grant nothing in exchange. ``master``\nhas worked this way since it was added; ``passphrase`` follows it rather\nthan introducing a second rule.",
         "operationId": "delete_connection_secret_api_admin_source_connections__connection_id__secret_delete",
         "parameters": [
           {
@@ -37550,7 +38366,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the vault secret for a connection token.\n\n``kind=\"storage\"`` (default): the plain Storage API token used for pulls.\nFor a Keboola connection it is preflighted like the master token, and the\nproject it opens (``owner.id``/``owner.name``) is recorded on the\nconnection \u2014 that identity is what later tokens are checked against.\n400 ``project_mismatch`` if the token opens a different project than the\none this connection is already bound to; a connection is one project.\n``kind=\"master\"``: a *separate* slot for a Keboola master (owner) Storage\nAPI token, required by the semantic-layer sync (Metastore API rejects\nnon-master tokens). 400 if the connection isn't ``source_type=\"keboola\"``,\nif the token fails a live ``verify_token`` preflight (not a master token),\nor if the Storage API refuses the token outright (an expired, revoked or\nwrong-stack token is the admin's to fix, not a gateway failure). 502 only\nwhen the Storage API is unreachable or answers 5xx for a reason that is\nnot a refusal.\n\n``detail`` is a plain string on every branch EXCEPT that refusal, which\nanswers the structured ``{error, message, upstream}`` shape: ``message``\nis the sentence to show a human, ``upstream`` the raw wire text kept for\nlogs and bug reports and shown to nobody (``_detail_text`` server-side,\n``detailMessage()`` on the page, ``_fail`` in the CLI). Readers must\nhandle both shapes \u2014 see :func:`_preflight_error`.\n\n409 if AGNES_VAULT_KEY is not configured on the server \u2014 checked FIRST, so\nan instance that cannot store secrets says so instead of spending an\nupstream round-trip and reporting a token problem it never had.",
+        "description": "Store (or rotate) the vault secret for a connection token.\n\n``kind=\"storage\"`` (default): the plain Storage API token used for pulls.\nFor a Keboola connection it is preflighted like the master token, and the\nproject it opens (``owner.id``/``owner.name``) is recorded on the\nconnection \u2014 that identity is what later tokens are checked against.\n400 ``project_mismatch`` if the token opens a different project than the\none this connection is already bound to; a connection is one project.\n``kind=\"master\"``: a *separate* slot for a Keboola master (owner) Storage\nAPI token, required by the semantic-layer sync (Metastore API rejects\nnon-master tokens). 400 if the connection isn't ``source_type=\"keboola\"``,\nif the token fails a live ``verify_token`` preflight (not a master token),\nor if the Storage API refuses the token outright (an expired, revoked or\nwrong-stack token is the admin's to fix, not a gateway failure). 502 only\nwhen the Storage API is unreachable or answers 5xx for a reason that is\nnot a refusal.\n\n``kind=\"passphrase\"``: a *third* slot, holding the passphrase that\ndecrypts a Snowflake key-pair connection's private key. 400 if the\nconnection isn't ``source_type=\"snowflake\"``. No preflight \u2014 the\npassphrase never leaves the server as a credential; it only decrypts\n``private_key`` locally before the ATTACH. Per connection, which is the\npoint: the instance-global ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource\nsecret it replaces meant a second key-pair connection overwrote the\nfirst one's passphrase (#2438). That named secret stays readable as the\nfallback for rows saved before this slot existed.\n\n``detail`` is a plain string on every branch EXCEPT that refusal, which\nanswers the structured ``{error, message, upstream}`` shape: ``message``\nis the sentence to show a human, ``upstream`` the raw wire text kept for\nlogs and bug reports and shown to nobody (``_detail_text`` server-side,\n``detailMessage()`` on the page, ``_fail`` in the CLI). Readers must\nhandle both shapes \u2014 see :func:`_preflight_error`.\n\n409 if AGNES_VAULT_KEY is not configured on the server \u2014 checked FIRST, so\nan instance that cannot store secrets says so instead of spending an\nupstream round-trip and reporting a token problem it never had.",
         "operationId": "set_connection_secret_api_admin_source_connections__connection_id__secret_put",
         "parameters": [
           {
@@ -38647,7 +39463,7 @@
     },
     "/api/admin/store/submissions/{submission_id}": {
       "delete": {
-        "description": "Hard-delete a submission record + its linked bundle (if any).\n\nUse this for spam / accidental uploads after override-publish is the\nwrong call. The audit_log row preserves what was deleted in case\ntriage needs the evidence trail later.",
+        "description": "Delete a spam / accidental upload, bundle and all.\n\nOnly for an upload nobody depends on \u2014 never published, nothing\ninstalled, no versions beyond this submission. Anything else returns\n409 ``item_has_dependents``: removing an item people rely on is done\nfrom the item itself (``DELETE /api/store/entities/{id}?hard=true``),\nnot from the review queue.\n\nRemoves the item, its bundle and its votes / lint findings. Submission\nrows are kept as ``status='deleted'`` tombstones, so the verdict, size\nand sha256 stay readable. 204 on success.",
         "operationId": "admin_delete_store_submission_api_admin_store_submissions__submission_id__delete",
         "parameters": [
           {
@@ -39093,7 +39909,7 @@
     },
     "/api/admin/telemetry/chat-cost": {
       "get": {
-        "description": "Measured cost of chat sessions, split by cached vs uncached tokens.\n\nThe point of this route is that it MEASURES rather than models. A cost\ncomparison between two agent workflows (say, one that loads business\ndefinitions from a governed semantic layer once per session against one\nthat carries them by hand) turns almost entirely on how a re-read of a\nlarge cached prefix is priced: at the full input rate it dominates the\nbill, at the real cached rate (~0.1x) it nearly vanishes. Both figures\ncome from ``chat_messages`` here, per model, so nobody has to guess.\n\n``cache_accounting`` per row, and ``notes`` overall, say out loud when a\nzero is not a measurement: rows written before migration 0092 carry no\ncache figures at all, and a \"0 cached tokens\" that means \"unrecorded\" is\nexactly the mistake this route exists to stop.",
+        "description": "Measured cost of chat sessions, split by cached vs uncached tokens.\n\nThe point of this route is that it MEASURES rather than models. A cost\ncomparison between two agent workflows (say, one that loads business\ndefinitions from a governed semantic layer once per session against one\nthat carries them by hand) turns almost entirely on how a re-read of a\nlarge cached prefix is priced: at the full input rate it dominates the\nbill, at the real cached rate (~0.1x) it nearly vanishes. Both figures\ncome from ``chat_messages`` here, per model, so nobody has to guess.\n\n``cache_accounting`` per row, and ``notes`` overall, say out loud when a\nzero is not a measurement: rows written before migration 0092 carry no\ncache figures at all, and a \"0 cached tokens\" that means \"unrecorded\" is\nexactly the mistake this route exists to stop.\n\nThe same rows carry the session's measured LLM latency \u2014 ``llm_calls``,\n``llm_duration_ms`` (request start \u2192 last upstream byte, summed) and\n``llm_ttfb_ms`` (request start \u2192 first upstream byte, summed), as the\nsecret broker measured them per completion \u2014 with the per-call\naverages derived here and ``timing_accounting`` playing the same\nhonesty role for them (migration 0117: NULL is unknown, not instant).",
         "operationId": "chat_cost_api_admin_telemetry_chat_cost_get",
         "parameters": [
           {
@@ -39399,6 +40215,102 @@
         ]
       }
     },
+    "/api/admin/telemetry/feedback": {
+      "get": {
+        "description": "The chat-turn thumbs feedback queue \u2014 every ``chat_message_feedback``\nrow in the window, newest first, optionally narrowed to one verdict.\nPostgres-backed instances only (typed 501 otherwise).",
+        "operationId": "feedback_api_admin_telemetry_feedback_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d|all",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d|all",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "description": "up|down",
+            "in": "query",
+            "name": "verdict",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "up|down",
+              "title": "Verdict"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Feedback",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
     "/api/admin/telemetry/kpis": {
       "get": {
         "description": "Four headline numbers, scoped to the same filters as /query \u2014 plus what\nthe window cost.\n\nThe cards on /admin/usage echo these as clickable quick-filters, so the\nserver applies the same WHERE the table will see \u2014 otherwise the cards\nand the table tell different stories at the same time.\n\n``cost_usd`` is the one figure here NOT read from ``usage_events``: token\ncounts live on session summaries, so it comes from the shared read model\n(``app.services.usage_stats``) over the same user and window, rounded up to\nwhole days. The narrower event filters (tool/source/event_type/only_errors)\ndo not apply to it \u2014 it prices everything the selected user spent in the\nwindow, which is the same number /me/activity and the adoption drill-down\nreport for them. It is ``null`` when it cannot be computed rather than a\nzero that would read as \"free\": an unresolvable ``username``, or an\ninstance-wide read on a backend without the Postgres-only ``usage_turns``\ntable.",
@@ -39550,6 +40462,250 @@
           }
         },
         "summary": "Usage Kpis",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/llm-calls": {
+      "get": {
+        "description": "Detail rows for one session/turn/job/user from the ``llm_calls``\nledger, newest first \u2014 the drill-down under ``llm-cost``'s aggregates.\n\nRequires at least one of ``session_id``/``turn_id``/``job_id``/\n``user_id`` so this never becomes an unbounded dump of every call the\ninstance ever made. ``before``/``before_id`` are the pagination cursor:\npass the previous page's ``next_before``/``next_before_id`` together to\nfetch the next older page via the composite keyset \u2014 rows sharing the\nexact boundary timestamp are never skipped between pages. ``before``\nalone still works (single-column cursor, kept for compatibility).",
+        "operationId": "llm_calls_api_admin_telemetry_llm_calls_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "turn_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Turn Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "ISO timestamp cursor; fetch rows older than this.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO timestamp cursor; fetch rows older than this.",
+              "title": "Before"
+            }
+          },
+          {
+            "description": "Row-id tiebreaker for `before`; pass the previous page's `next_before_id`.",
+            "in": "query",
+            "name": "before_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Row-id tiebreaker for `before`; pass the previous page's `next_before_id`.",
+              "title": "Before Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Llm Calls",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/llm-cost": {
+      "get": {
+        "description": "Cost of every LLM call this instance made, by workload / agent / user /\nmodel / purpose \u2014 measured on-instance from ``llm_calls`` (priced at\nwrite time, the rates stored beside each row), so the same figure the\nexported span carries. ``chat-cost`` stays the per-session chat view;\nthis is the cross-workload one. Postgres-backed instances only (typed\n501 otherwise, since the repo dependency above is resolved first).",
+        "operationId": "llm_cost_api_admin_telemetry_llm_cost_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d|all",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d|all",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "description": "workload|agent|user|model|purpose",
+            "in": "query",
+            "name": "by",
+            "required": false,
+            "schema": {
+              "default": "workload",
+              "description": "workload|agent|user|model|purpose",
+              "title": "By",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Llm Cost",
         "tags": [
           "admin-telemetry"
         ]
@@ -41958,7 +43114,7 @@
     },
     "/api/broker/otlp/v1/{signal}": {
       "post": {
-        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch, forwarded byte-for-byte with its\nwire-format and compression headers; the collector's 2xx body comes back\nas-is (the OTLP success response), its error text never does \u2014 the status\n(and ``Retry-After``, which the exporter's retry honours) is enough.",
+        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialised uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
         "operationId": "otlp_proxy_api_broker_otlp_v1__signal__post",
         "parameters": [
           {
@@ -42608,9 +43764,82 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/feedback": {
+      "post": {
+        "description": "Thumbs up/down on one completed chat turn (LLM observability design \u00a73.5).\n\nKeyed on the TURN, not the message: the client learns ``turn_id`` from the\nframes it already receives (\u00a73.2), while the assistant row is written only\nafter the frame is broadcast. One row per ``(turn_id, user_id)`` \u2014 a second\nsubmit for the same turn UPDATEs it rather than piling up a second opinion.\nGated like the session's other routes (owner or a live participant, 404\nfor a stranger \u2014 never 403, matching the sibling routes above), and the\nturn itself must be one of THIS session's turns (a message of the\nsession carries it) \u2014 a caller-supplied ``turn_id`` from some other\nsession is a 404 too, so being allowed to rate one conversation never\nlets anyone attach feedback to another's turns. The feedback repo is\nresolved as a FastAPI dependency so a DuckDB-backed instance answers\nthe typed 501 before the body is even validated. Audited as\n``chat.feedback`` with the verdict, never the comment.",
+        "operationId": "submit_feedback_api_chat_sessions__chat_id__feedback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Feedback",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/files": {
       "get": {
-        "description": "List files in this chat session's workspace, newest-first.\n\nAnswers from two sources, harvested first (#2268): every file this\nsession's turns wrote to ``outputs/`` was copied out of the sandbox as it\nwas produced, so it is listed whether or not the sandbox still exists.\nThe live sandbox is merged on top \u2014 it wins for a file it still holds\n(fresher bytes, real mtime) and contributes everything outside\n``outputs/``, which is never harvested.\n\nThe live half walks the session dir (including the\n``.claude``/``snapshots``/\u2026 links into your workspace, where skills write\ntheir deliverables), skipping machine noise (``.git``, ``__pycache__``,\n\u2026) and anything resolving outside your own session/workspace. Returns at\nmost 300 entries, deliverables first; ``truncated`` reports when more\nexisted. Sessions on an engine-sandbox provider (``kai-agent``) never\nwalk the host dir \u2014 see the module docstring; they report\n``source=\"engine\"``.",
+        "description": "List files in this chat session's workspace, newest-first.\n\nAnswers from two sources, harvested first (#2268): every file this\nsession's turns wrote to ``outputs/`` was copied out of the sandbox as it\nwas produced, so it is listed whether or not the sandbox still exists.\nThe live sandbox is merged on top \u2014 it wins for a file it still holds\n(fresher bytes, real mtime) and contributes everything outside\n``outputs/``, which is never harvested.\n\nThe live half walks the session dir (including the\n``.claude``/``snapshots``/\u2026 links into your workspace, where skills write\ntheir deliverables), skipping machine noise (``.git``, ``__pycache__``,\n\u2026) and anything resolving outside your own session/workspace. Returns at\nmost 300 entries, deliverables first; ``truncated`` reports when more\nexisted. Sessions on an engine-sandbox provider (``kai-agent``) never\nwalk the host dir \u2014 see the module docstring; they report\n``source=\"engine\"``.\n\nAn engine-sandbox session with no ``sandbox_id`` yet (a brand-new chat,\nor one whose sandbox was torn down) never asks the engine at all: this\nroute is polled the instant a conversation opens, well before the first\nturn can mint a sandbox, and the engine has no way to know a chat id it\nhas never seen \u2014 every such poll used to land a \"chat not found\" 404 on\nthe engine's own log for no reason. The answer is the same shape a 404\nfrom the engine gives today, just without the round trip.\n\n``supported`` in that no-sandbox answer is always ``True`` \u2014 not a claim\nthat this engine is known to expose the files channel, but the honest\nabsence of a claim that it does not. Nothing available before a sandbox\nexists can establish the negative (see the block comment above\n``_ENGINE_LISTING_FAILURE_LOGGED``), so the drawer shows \"no files here\nyet\" rather than an unearned \"upgrade your engine\" warning. A genuinely\noutdated engine still surfaces that warning honestly once THIS chat has\nits own sandbox and its own listing fails \u2014 see ``_list_engine_files``.",
         "operationId": "list_session_files_api_chat_sessions__chat_id__files_get",
         "parameters": [
           {
@@ -43880,7 +45109,7 @@
     },
     "/api/collections/search": {
       "get": {
-        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviours that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice. A search backend outage answers a\ntyped ``503 search_unavailable`` instead of an anonymous server error.",
+        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviours that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".",
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
@@ -43916,6 +45145,22 @@
                 }
               ],
               "title": "Corpus Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path_prefix",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Path Prefix"
             }
           },
           {
@@ -44422,7 +45667,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/move": {
       "post": {
-        "description": "Move a file into another collection \u2014 the Library's drag-and-drop.\n\nGated on BOTH ends: the path dependency proves access to the source, and\nthe target is re-checked here (otherwise a caller could push a file into\nsomeone else's collection).\n\nWhen the source collection is left empty it is soft-deleted: a single-file\nartifact IS its file in the Library, so dragging that file into a folder\nmust not strand an empty husk in the listing.",
+        "description": "Move a file into another collection \u2014 the Library's drag-and-drop.\n\nGated on BOTH ends: the path dependency proves access to the source, and\nthe target is re-checked here (otherwise a caller could push a file into\nsomeone else's collection).\n\nWhen the source collection is left empty it is soft-deleted: a single-file\nartifact IS its file in the Library, so dragging that file into a folder\nmust not strand an empty husk in the listing.\n\nThe file's body and its extracted facts move with it, so search and the\nfact graph follow the file into the target collection rather than\ncontinuing to answer under the one it left. A move either completes or\nleaves the file and its content together where they were; it never\nreports success having applied only part of that.\n\nAnswers ``409 move_conflict`` when someone else moved the same file while\nthis request was in flight. The response names the collection the file\nactually ended up in, so a client can re-target or refresh rather than\nretry blindly into the same race.",
         "operationId": "move_file_api_collections__collection_id__files__file_id__move_post",
         "parameters": [
           {
@@ -44504,7 +45749,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/preview": {
       "get": {
-        "description": "What to show for this file, and how \u2014 the modal's single fetch.\n\nReturns a `kind` the client renders directly:\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url`` and let the browser draw it.\n* ``text`` \u2014 ``text`` holds the preview (source for textual uploads, the\n  ingested text for formats whose bytes aren't readable), ``truncated``\n  says a glance is all this is.\n* ``none`` \u2014 nothing to show yet; ``reason`` says why, in the words the\n  modal shows the caller.\n\nDeliberately one endpoint for every format: the client should not have to\nknow which extensions are streamable, which are text and which are only\npreviewable once ingestion has run.",
+        "description": "What to show for this file, and how \u2014 the modal's single fetch.\n\nReturns a `kind` the client renders directly:\n\n* ``image`` / ``pdf`` \u2014 fetch ``raw_url`` and let the browser draw it.\n* ``text`` \u2014 ``text`` holds the preview (source for textual uploads, the\n  ingested text for formats whose bytes aren't readable), ``truncated``\n  says this response is not the end of the text.\n* ``none`` \u2014 nothing to show yet; ``reason`` says why, in the words the\n  modal shows the caller.\n\nThe text is paged. ``offset`` (characters, default ``0``) and ``limit``\n(default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)\nselect one page; the response echoes the ``offset`` it used and adds\n``next_offset`` (``null`` when the page reaches the end) and\n``total_chars``. A caller wanting the whole file chains\n``offset=next_offset`` until it is ``null``. The modal sends no\nparameters and gets the first page, exactly as before. For a textual\nupload the text is what fits in ``_PREVIEW_READ_MAX_BYTES`` of the\nfile: ``total_chars`` counts that window and, when the file continues\npast it, the last page is still ``truncated: true`` with no\n``next_offset`` \u2014 the byte cap is reported, never hidden by paging.\n\nDeliberately one endpoint for every format: the client should not have to\nknow which extensions are streamable, which are text and which are only\npreviewable once ingestion has run.",
         "operationId": "preview_file_api_collections__collection_id__files__file_id__preview_get",
         "parameters": [
           {
@@ -44523,6 +45768,26 @@
             "schema": {
               "title": "File Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20000,
+              "title": "Limit",
+              "type": "integer"
             }
           },
           {
@@ -45041,6 +46306,60 @@
         ]
       }
     },
+    "/api/data-apps/compact-tables": {
+      "post": {
+        "description": "Nightly (or manually-triggered) compaction sweep over EVERY declared\napp-owned table across every app \u2014 called by the scheduler\n(``services/scheduler/__main__.py``'s ``data-app-tables-compact`` row),\nwhose bearer resolves to a synthetic Admin, same shape as\n``reap_idle_data_apps``.\n\nA per-row ``try/except`` mirrors ``reap_idle_data_apps``: one table's\nfailure never aborts the sweep. A table over\n``tables_compact_max_bytes`` is skipped outright (``too_large``) rather\nthan attempting a merge whose read-back verification would itself be\nexpensive; a table whose lock is already held (a concurrent append) is\nskipped (``lock_busy``) rather than blocking \u2014 this sweep must never\ncontend with a live append. One ``SyncOrchestrator().rebuild()`` runs\nafter the loop, only if a rebuild is owed \u2014 at least one table actually\ncompacted, or an earlier declare/append/delete left a durable\npending-rebuild marker (``tables_service.rebuild_if_owed``) \u2014 so the\nmaster views pick up the new ``compact-*`` parts without a rebuild on\nevery no-op nightly tick. ``rebuild_pending`` lists the sources still\nowed one after the sweep (non-empty only when the rebuild failed).",
+        "operationId": "compact_data_app_tables_api_data_apps_compact_tables_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compact Data App Tables",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/reap-idle": {
       "post": {
         "description": "Admin-only idle sweep (called by the scheduler, whose synthetic user\nis Admin). `idle_timeout_s` is per-app, so each `running` row is\ncompared, in Python, against its *own* configured threshold rather than\none shared value \u2014 a single `repo.list(state=\"running\", ...)` scan\n(`list_idle` stays on the repo for callers that want SQL-side filtering\nagainst one shared threshold \u2014 e.g. any future admin/ops tooling \u2014 and\nremains contract-tested, but reap-idle itself no longer calls it per row).\n\nA runner failure on one app is recorded (state -> \"error\",\nstate_detail carries the runner's message) and does not abort the rest\nof the sweep \u2014 one dead container must not wedge every other reap.\n\nAlso checks `deploying` rows stuck longer than `_DEPLOY_STALE_TIMEOUT_S`\n(a wake or operator-deploy that never finished \u2014 e.g. the ingress\nproxy's backgrounded `_spawn_wake` task died without anything left to\nobserve it, or a `POST .../deploy` request process crashed mid-flight)\nagainst the runner before declaring the app dead: if the runner reports\nthe container is actually up and ready, the row is recovered to\n`running` (reported as `recovered`) rather than errored out from under\na deploy that in fact succeeded; only when the runner says otherwise\n(or can't be reached) is the row flipped to `error` (reported as\n`timed_out`).",
@@ -45272,8 +46591,8 @@
         ]
       },
       "patch": {
-        "description": "Set an app's description \u2014 hosted or linked.\n\nFor a **linked** app the stored ``description`` is refreshed by the ingest\nsync, and this writes an override the sync won't clobber. For a **hosted**\napp there is no sync, so the same column simply holds its current\ndescription: ``POST /api/data-apps`` seeds one at create time and this is\nthe only way to change it afterwards. (Hosted rows were refused here with\n``409 not_managed`` until this release, which made the description\nwrite-once \u2014 a typo could only be fixed by recreating the app.)\n\nOne column serves both because every data-app reader already resolves\nthrough ``effective_description`` (``description_override or description``)\n\u2014 ``_serialize`` here, and the library/RBAC projection in\n``app/resource_types.py``. The column keeps its ``_override`` name, which\nreads oddly for a hosted app with nothing to override; renaming it is a\nmigration for no behavioural gain, and the API surface exposes\n``effective_description`` rather than either raw column.\n\nOwner or Admin only, both cases.",
-        "operationId": "set_data_app_description_api_data_apps__slug__patch",
+        "description": "Update an app's description and/or its data identity \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner may flip it\nthemselves. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_\nidentity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).",
+        "operationId": "patch_data_app_api_data_apps__slug__patch",
         "parameters": [
           {
             "in": "path",
@@ -45305,7 +46624,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SetDescriptionRequest"
+                "$ref": "#/components/schemas/PatchDataAppRequest"
               }
             }
           },
@@ -45337,7 +46656,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Set Data App Description",
+        "summary": "Patch Data App",
         "tags": [
           "data-apps"
         ]
@@ -45929,6 +47248,363 @@
           }
         },
         "summary": "Stop Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/tables": {
+      "get": {
+        "operationId": "list_data_app_tables_api_data_apps__slug__tables_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Tables",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/tables/{table}": {
+      "delete": {
+        "operationId": "delete_data_app_table_api_data_apps__slug__tables__table__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Data App Table",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "get": {
+        "operationId": "get_data_app_table_api_data_apps__slug__tables__table__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Table",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "declare_data_app_table_api_data_apps__slug__tables__table__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_DeclareTableBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Declare Data App Table",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/tables/{table}/rows": {
+      "post": {
+        "operationId": "append_data_app_table_rows_api_data_apps__slug__tables__table__rows_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table",
+            "required": true,
+            "schema": {
+              "title": "Table",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_AppendRowsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Append Data App Table Rows",
         "tags": [
           "data-apps"
         ]
@@ -46805,7 +48481,7 @@
     },
     "/api/facts/search": {
       "post": {
-        "description": "Search typed subjects (facts) by ``type`` and attribute ``filters``.\n\nVisibility (spec \u00a74/\u00a75) is enforced entirely in the repository: a\nsubject is returned only if the caller can read at least one of its\nclaims (or ALL of them, under `facts.visibility_mode: all_evidence`),\nor it carries an active `revealed` correction. ``attrs`` are projected\nfrom readable claims only, per-key latest-document_date-wins with a\n`conflicted` marker on a genuine tie \u2014 the projection runs in SQL so\n`filters` evaluate against it BEFORE the `limit` is applied (never a\nPython post-filter, which would leak a shortfall signal). ``q`` is an\nOPTIONAL free-text name lookup matched against alias natural keys ONLY\n(never claim text) \u2014 see :meth:`FactsPgRepository.search` for the\nnormalization and ranking rules. Response: ``{\"subjects\": [{\"id\",\n\"type\", \"aliases\", \"attrs\", \"claim_count\", \"quote_count\", \"revealed\"}],\n\"limit_applied\"}`` \u2014 `limit_applied` is True only when the CALLER'S OWN\nreadable result set exceeds `limit`, never a signal that grants hid\nadditional matches.",
+        "description": "Search typed subjects (facts) by ``type`` and attribute ``filters``.\n\nVisibility (spec \u00a74/\u00a75) is enforced entirely in the repository: a\nsubject is returned only if the caller can read at least one of its\nclaims (or ALL of them, under `facts.visibility_mode: all_evidence`),\nor it carries an active `revealed` correction. ``attrs`` are projected\nfrom readable claims only, per-key latest-document_date-wins with a\n`conflicted` marker on a genuine tie \u2014 the projection runs in SQL so\n`filters` evaluate against it BEFORE the `limit` is applied (never a\nPython post-filter, which would leak a shortfall signal). ``q`` is an\nOPTIONAL free-text name lookup matched against alias natural keys ONLY\n(never claim text) \u2014 see :meth:`FactsPgRepository.search` for the\nnormalization and ranking rules; a normalized `q` shorter than four\ncharacters must start a name token of the alias (``llr`` matches\n``llr-corp`` and ``acme-llr``, not ``fullrange``), longer ones match as\na substring. Response: ``{\"subjects\": [{\"id\", \"type\", \"aliases\",\n\"attrs\", \"claim_count\", \"quote_count\", \"revealed\"}], \"limit_applied\",\n\"candidates_capped\"?}`` \u2014 `limit_applied` is True only when the CALLER'S\nOWN readable result set exceeds `limit`, never a signal that grants hid\nadditional matches; the additive `candidates_capped: true` (present only\nwhen true) says more readable names matched `q` than the server ranks\nper call, so the page is the best-ranked matches and the caller should\nnarrow `q` or add `type` (`filters` are evaluated after that cap and\ncannot reach a match it excluded). A search that outlives the server's\nstatement timeout\nanswers `504 {\"reason\": \"facts_search_timeout\", \"hint\": ...}` with the\nnext step, never the raw database error.",
         "operationId": "facts_search_api_facts_search_post",
         "parameters": [
           {
@@ -47468,6 +49144,405 @@
         "summary": "Analyst Applied",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/issues": {
+      "post": {
+        "description": "Report a problem (any signed-in caller). Stored in the instance; a text\nsummary is mirrored to ``issues.webhook_url`` in the background.",
+        "operationId": "create_issue_api_issues_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Issue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/mine": {
+      "get": {
+        "description": "The caller's own reports, newest activity first.",
+        "operationId": "list_my_issues_api_issues_mine_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Issues",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}": {
+      "get": {
+        "description": "One report and its comment thread \u2014 the reporter's own, or any as admin.",
+        "operationId": "get_issue_api_issues__issue_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Issue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/comments": {
+      "post": {
+        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.",
+        "operationId": "add_comment_api_issues__issue_id__comments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Comment",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/screenshot": {
+      "get": {
+        "description": "Stream the attached screenshot back \u2014 the reporter, or any admin.",
+        "operationId": "get_screenshot_api_issues__issue_id__screenshot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Screenshot",
+        "tags": [
+          "issues"
+        ]
+      },
+      "put": {
+        "description": "Attach a PNG screenshot to a report \u2014 owner only, never an admin on\nsomeone else's behalf: the screenshot is what the REPORTER saw.",
+        "operationId": "put_screenshot_api_issues__issue_id__screenshot_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Screenshot",
+        "tags": [
+          "issues"
         ]
       }
     },
@@ -67598,6 +69673,56 @@
           }
         },
         "summary": "Me Mcp Redirect",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/me/issues": {
+      "get": {
+        "description": "A reporter's own \"Report a problem\" filings \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nThe page itself is a static shell: list, filter and detail are all\nfetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,\n``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by\n``issue_pages.js`` \u2014 no new REST surface. Gated the same way the rail's\n\"Report a problem\" button and dialog are: issue reports are a\nPostgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed\ninstance redirects home rather than rendering a page that fetches a\n501 on load.",
+        "operationId": "me_issues_page_me_issues_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Me Issues Page",
         "tags": [
           "web"
         ]

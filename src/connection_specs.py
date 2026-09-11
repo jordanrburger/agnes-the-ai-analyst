@@ -8,14 +8,67 @@ see a denormalized config (e.g. a trailing-slash stack URL).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Callable, Dict
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Mapping, Tuple
 
 
 @dataclass(frozen=True)
 class ConnectionSpec:
+    """One source type's ``config`` contract.
+
+    ``validate`` is the authority — it is what the admin API runs, and it
+    returns the normalized config. The three descriptive fields beside it
+    exist so a client can say what a type needs WITHOUT re-deriving it from
+    the validator body: ``agnes admin connection add --source-type X
+    --config '<json>'`` pre-validates locally and, on a miss, prints these
+    (see ``agnes admin connection specs``). They are kept honest rather than
+    decorative by ``tests/test_connection_specs_fields.py``, which drops each
+    declared ``required`` key from an otherwise-complete config and asserts
+    ``validate`` actually rejects it — so a required key added to a validator
+    without being declared here fails CI.
+    """
+
     source_type: str
     validate: Callable[[Dict[str, Any]], Dict[str, Any]]  # returns normalized config
+    #: Keys ``validate`` refuses to run without.
+    required: Tuple[str, ...] = ()
+    #: Keys ``validate`` accepts and defaults; not exhaustive for
+    #: server-written shapes (e.g. sharepoint ``scopes``) or secret-ref NAME
+    #: fields, which the admin API's own allowlist guard owns.
+    optional: Tuple[str, ...] = ()
+    #: Per-key one-liner for ``--help``-style output. Sparse by design: a key
+    #: whose name says it all needs no entry.
+    hints: Mapping[str, str] = field(default_factory=dict)
+    #: What to store with ``agnes admin connection secret`` afterwards — the
+    #: "not done yet" half of creating a connection.
+    secret_help: str = ""
+    #: Whether this type's credential lives in the CONNECTION's own vault
+    #: slot (``PUT .../{id}/secret``). False for a type authenticated
+    #: instance-wide instead: ``bigquery`` reads ADC and then the
+    #: ``BIGQUERY_SERVICE_ACCOUNT_JSON`` datasource secret, and nothing under
+    #: ``connectors/bigquery/`` ever reads a connection slot — so a secret
+    #: written there is dead storage that badges as SET and authenticates
+    #: nothing. The admin API does not type-restrict ``kind="storage"``, so
+    #: this is what lets a client refuse the write instead of reporting a
+    #: false success (Devin Review on #2438's PR).
+    uses_connection_secret: bool = True
+    #: Whether this type's settings resolver only ever consults the DEFAULT
+    #: row. True for exactly the three that resolve with a bare
+    #: ``resolve_source_connection(type)`` — i.e. ``repo.get_default(type)``
+    #: — so a non-default row of those types is registered, listed, and never
+    #: consulted, and the command that created it reported success for a
+    #: connection that cannot serve a query (Devin Review on #2438's PR).
+    #:
+    #: Defaults to FALSE, and each of those three opts IN. The first cut had
+    #: it the other way round, which made the flag an assumption about every
+    #: type rather than a fact about three: SharePoint resolves an explicit
+    #: row (``resolve_sharepoint_settings(connection)``) and was warned about
+    #: anyway (Devin Review, next round). A wrong False is a missing warning;
+    #: a wrong True tells an operator their working connection is broken, so
+    #: the default belongs on the quieter side. Kept honest by
+    #: ``tests/test_connection_specs_fields.py``, which derives the true set
+    #: from the source tree rather than restating it.
+    resolver_uses_default_only: bool = False
 
 
 def _validate_keboola(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -109,16 +162,131 @@ def _validate_sharepoint(config: Dict[str, Any]) -> Dict[str, Any]:
 
 
 _SPECS: Dict[str, ConnectionSpec] = {
-    "keboola": ConnectionSpec("keboola", _validate_keboola),
-    "bigquery": ConnectionSpec("bigquery", _validate_bigquery),
-    "databricks": ConnectionSpec("databricks", _validate_databricks),
-    "snowflake": ConnectionSpec("snowflake", _validate_snowflake),
-    "sharepoint": ConnectionSpec("sharepoint", _validate_sharepoint),
+    "keboola": ConnectionSpec(
+        "keboola",
+        _validate_keboola,
+        required=("stack_url",),
+        hints={"stack_url": "https:// URL of the Keboola stack"},
+        secret_help="agnes admin connection secret <id>  (the Storage API token; "
+        "--kind master for the semantic-layer owner token)",
+    ),
+    "bigquery": ConnectionSpec(
+        "bigquery",
+        _validate_bigquery,
+        required=("project",),
+        optional=("location",),
+        hints={"location": "BigQuery location, defaults to 'us'"},
+        secret_help="instance-wide, not per connection: set BIGQUERY_SERVICE_ACCOUNT_JSON under "
+        "/admin/datasource-credentials (or give the server ADC)",
+        uses_connection_secret=False,
+        resolver_uses_default_only=True,
+    ),
+    "databricks": ConnectionSpec(
+        "databricks",
+        _validate_databricks,
+        required=("host", "warehouse_id"),
+        optional=("catalog",),
+        hints={"host": "https:// workspace URL", "warehouse_id": "SQL warehouse id"},
+        secret_help="agnes admin connection secret <id>  (the workspace PAT)",
+        resolver_uses_default_only=True,
+    ),
+    "snowflake": ConnectionSpec(
+        "snowflake",
+        _validate_snowflake,
+        required=("account", "user", "database", "warehouse"),
+        optional=("role", "auth_type"),
+        hints={
+            "account": "account identifier, no .snowflakecomputing.com suffix",
+            "user": "service user name",
+            "auth_type": "password | key_pair (default password; prefer key_pair "
+            "— Snowflake is removing single-factor password auth for service users)",
+        },
+        secret_help="agnes admin connection secret <id> --from-file key.pem  (the private key, "
+        "or the password for auth_type=password); --kind passphrase for an encrypted key's passphrase",
+        resolver_uses_default_only=True,
+    ),
+    "sharepoint": ConnectionSpec(
+        "sharepoint",
+        _validate_sharepoint,
+        required=("tenant_id", "client_id"),
+        optional=("auth_method",),
+        hints={"auth_method": "certificate | client_secret (default certificate)"},
+        secret_help="agnes admin connection secret <id> --from-file cert.pem  "
+        "(the certificate AND its private key in one PEM), or the Entra client secret "
+        "for auth_method=client_secret",
+    ),
 }
 
 
-def validate_connection_config(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
+def connection_source_types() -> Tuple[str, ...]:
+    """Every source type that has a spec, i.e. every type the admin API will
+    create a connection for. Sorted, so a client's ``--help`` text is stable.
+    """
+    return tuple(sorted(_SPECS))
+
+
+def connection_spec(source_type: str) -> ConnectionSpec:
+    """The spec for ``source_type``. Raises ``ValueError`` with the same
+    message :func:`validate_connection_config` uses for an unknown type, so
+    a client can surface one sentence for both.
+    """
     spec = _SPECS.get(source_type)
     if spec is None:
         raise ValueError(f"unknown source_type: {source_type!r}")
+    return spec
+
+
+#: Field names that would hold a secret VALUE rather than a coordinate or a
+#: secret-ref NAME. `config` is stored as-is on the row and is readable by
+#: every admin surface that lists connections, so a credential put here is
+#: persisted in the clear and — via `agnes admin connection add --config` —
+#: also lands on argv, which is the exposure `--token` was removed to close
+#: (Copilot on #2438's PR). The vault slots are the only place a credential
+#: belongs: `PUT /api/admin/source-connections/{id}/secret`.
+#:
+#: Names ending `_env` are deliberately NOT here: those are secret-ref NAMES
+#: (`token_env`, `private_key_env`, `private_key_passphrase_env`), which are
+#: the supported way to point at a credential and are separately gated by
+#: `app.api.admin_source_connections._reject_disallowed_config_token_envs`.
+_SECRET_VALUE_FIELDS: frozenset[str] = frozenset(
+    {
+        "password",
+        "token",
+        "secret",
+        "api_key",
+        "apikey",
+        "private_key",
+        "passphrase",
+        "private_key_passphrase",
+        "client_secret",
+        "storage_token",
+        "access_token",
+        "refresh_token",
+        "service_account_json",
+        "cert_private_key",
+    }
+)
+
+
+def reject_secret_values(config: Dict[str, Any]) -> None:
+    """Raise ``ValueError`` if ``config`` carries a credential VALUE.
+
+    Applies to every source type, before that type's own validator, because
+    the rule is about where secrets live rather than about any one shape.
+    Runs inside :func:`validate_connection_config`, so the admin API and the
+    CLI's local pre-validation enforce it from one definition rather than
+    two that can drift.
+    """
+    offenders = sorted(k for k in config if k.lower() in _SECRET_VALUE_FIELDS)
+    if offenders:
+        raise ValueError(
+            f"config must not contain credential values ({', '.join(offenders)}) — "
+            "config is stored in the clear and travels on argv; store the credential with "
+            "`agnes admin connection secret <id>` (or PUT .../{id}/secret) instead"
+        )
+
+
+def validate_connection_config(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
+    spec = connection_spec(source_type)
+    reject_secret_values(config)
     return spec.validate(config)

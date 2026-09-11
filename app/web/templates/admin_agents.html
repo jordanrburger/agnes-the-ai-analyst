@@ -1,0 +1,392 @@
+{% extends "base_admin_page.html" %}
+{% from "macros/_catalog_card.html" import kind_glyph %}
+{% block title %}Agents — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block container_modifier %}container--full{% endblock %}
+
+{# Content → Agents. Every agent people built, whoever owns it. It lives in the
+   Maintain half with the other user-made things admins curate — beside Store
+   moderation, where agent SHARE approvals already land, and the Library kinds
+   that hold agent TEMPLATES. It is not a People page: People lists accounts,
+   and an agent is something a person made. Access keeps the group-side view
+   (who was granted an agent) and stays the place to change that. #}
+{% set page_hero_eyebrow = "Content" %}
+{% set page_hero_title = "Agents" %}
+{% set page_hero_plain = True %}
+{% set page_hero_subtitle = "Every agent people have built on this instance, whoever owns it. An agent runs on its owner's access, never on its own — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves." %}
+
+{% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+<style>
+  /* /admin/agents — the admin inventory of agents. Page chrome only; every
+     colour rides a --ds-* token. The table is the shared `.data-table`
+     (admin_page.css), the toolbar the shared `.fbar` (filter_toolbar.css). */
+  .adm-ag-wrap { overflow-x: auto; }
+  .adm-ag-table { table-layout: fixed; width: 100%; }
+  .adm-ag-col--agent { width: 30%; }
+  .adm-ag-col--owner { width: 18%; }
+  .adm-ag-col--reach { width: 17%; }
+  .adm-ag-col--who { width: 15%; }
+  .adm-ag-col--tokens { width: 8%; }
+  .adm-ag-col--act { width: 12%; }
+  .adm-ag-name { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+  .adm-ag-glyph { flex: 0 0 26px; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; background: var(--ds-kind-agent-soft); color: var(--ds-kind-agent); }
+  .adm-ag-glyph svg { width: 16px; height: 16px; }
+  .adm-ag-text { min-width: 0; }
+  .adm-ag-text b { display: block; font-weight: 600; color: var(--ds-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .adm-ag-role { display: block; font-size: 12.5px; color: var(--ds-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .adm-ag-pill { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .2px; padding: 1px 7px; border-radius: var(--ds-radius-pill); border: 1px solid var(--ds-border); color: var(--ds-text-secondary); background: var(--ds-surface-sunken); vertical-align: middle; margin-left: 6px; }
+  .adm-ag-pill--ready { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); }
+  .adm-ag-pill--left { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border-color: var(--ds-accent-warn-line); margin-left: 0; }
+  .adm-ag-pill--gone { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); margin-left: 0; }
+  .adm-ag-owner a { color: var(--ds-text-primary); text-decoration: none; font-weight: 500; }
+  .adm-ag-owner a:hover { text-decoration: underline; }
+  .adm-ag-owner small { display: block; color: var(--ds-text-muted); font-size: 12px; margin-top: 2px; }
+  .adm-ag-muted { color: var(--ds-text-muted); }
+  .adm-ag-num { font-variant-numeric: tabular-nums; }
+  .adm-ag-num a { color: inherit; }
+  .adm-ag-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .adm-ag-acts .btn { white-space: nowrap; }
+  .adm-ag-row.is-target td { background: var(--ds-primary-light); }
+  .adm-ag-row.is-gone { opacity: .45; }
+  .adm-ag-noresults { padding: 28px 12px; text-align: center; color: var(--ds-text-muted); }
+  .adm-ag-empty { padding: 36px 20px; text-align: center; border: 1px dashed var(--ds-border); border-radius: 14px; color: var(--ds-text-secondary); }
+  .adm-ag-empty h3 { margin: 0 0 6px; color: var(--ds-text-primary); font-size: 16px; }
+</style>
+{% endblock %}
+
+{% block page %}
+
+{# ── The leaver strip ─────────────────────────────────────────────────────
+   The standing fact worth acting on, said above the table in the strip every
+   Data lens uses (`.apg-strip--warn`), with the fix pinned to its end: agents
+   whose owner has been deactivated (or whose account is gone) still exist,
+   and any agent PAT minted for them still authenticates until an admin acts.
+   The link applies the Owner facet so the table shows exactly those rows. #}
+{% if inventory.leaver_count %}
+<div class="apg-strip apg-strip--warn" id="adm-ag-leavers">
+  <span class="apg-strip__mark" aria-hidden="true">!</span>
+  <span id="adm-ag-leavers-text">
+    <strong>{{ inventory.leaver_count }} agent{{ '' if inventory.leaver_count == 1 else 's' }} belong{{ 's' if inventory.leaver_count == 1 else '' }} to people who have left</strong>
+    — deactivating an account does not touch its agents.
+    {% if inventory.leaver_tokens %}{{ inventory.leaver_tokens }} agent token{{ '' if inventory.leaver_tokens == 1 else 's' }} minted for them {{ 'is' if inventory.leaver_tokens == 1 else 'are' }} still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.{% else %}None of them holds a live token.{% endif %}
+  </span>
+  <span class="apg-strip__end"><a href="/admin/agents?owner=left" data-adm-ag-filter-leavers>Show only these →</a></span>
+</div>
+{% endif %}
+
+<div class="apg-sechead">
+  <h2 class="apg-sechead__title">On this instance</h2>
+  <span class="apg-sechead__count" id="adm-ag-summary">{{ inventory.total }} agent{{ '' if inventory.total == 1 else 's' }} · {{ inventory.owners }} owner{{ '' if inventory.owners == 1 else 's' }}</span>
+</div>
+<p class="apg-sec-desc">
+  An agent reaches only what its owner can reach, narrowed to what the owner attached — sharing one with a group
+  lends the owner's access, never the group's. Change who can use an agent on <a href="/admin/access">Access</a>;
+  the agent itself is edited by its owner on their own Agents page.
+</p>
+
+{% if not inventory.rows %}
+<div class="adm-ag-empty">
+  <h3>No agents yet</h3>
+  <p>Nobody has built one. Each person's first web chat seeds their default agent, which will appear here.</p>
+</div>
+{% else %}
+<div class="fbar" role="group" aria-label="Search and filter agents">
+  <div class="fbar__search" role="search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="search" id="adm-ag-search" placeholder="Search agents, owners…" autocomplete="off" aria-label="Search agents">
+  </div>
+  <div class="fbar-filter">
+    <button type="button" class="fbar-filter__btn" id="adm-ag-filter-btn" aria-haspopup="true" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"/></svg>
+      Filter
+      <span class="fbar-filter__n" hidden>0</span>
+    </button>
+    <div class="fbar-menu fbar-menu--cats" id="adm-ag-filter-menu" role="menu" aria-label="Filter agents" hidden>
+      {% for cat_key, cat_label, options in [
+           ('owner', 'Owner', ['Active', 'Left', 'Account gone', 'System', 'Unknown']),
+           ('status', 'State', ['Ready', 'Draft']),
+           ('shared', 'Who can use it', ['Shared with a group', 'Owner only']),
+           ('tokens', 'Tokens', ['Has live tokens', 'No live tokens']),
+           ('reach', 'Reach', ['Everything the owner has', 'Narrowed']),
+         ] %}
+      <div class="fbar-cat" data-cat="{{ cat_key }}">
+        <button type="button" class="fbar-cat__btn" aria-haspopup="true" aria-expanded="false">
+          <span class="fbar-cat__label">{{ cat_label }}</span>
+          <span class="fbar-cat__end">
+            <span class="fbar-cat__n" data-cat-count="{{ cat_key }}" hidden>0</span>
+            <svg class="fbar-cat__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+        </button>
+        <div class="fbar-cat__pop" hidden>
+          {% for value in options %}
+          <label class="fbar-menu__opt"><input type="checkbox" data-facet="{{ cat_key }}" value="{{ value }}"><span class="fbar-menu__opt-text">{{ value }}</span></label>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+      {# A toggle, so it sits directly in the menu rather than behind a
+         category button — there is nothing to choose BETWEEN. #}
+      <label class="fbar-menu__opt"><input type="checkbox" data-facet="leaver" value="on"><span class="fbar-menu__opt-text">Left behind only</span></label>
+      <div class="fbar-menu__foot">
+        <button type="button" data-fbar-clear>Clear</button>
+        <button type="button" data-fbar-done>Done</button>
+      </div>
+    </div>
+  </div>
+  <span class="fbar__end"><span class="fbar__count" id="adm-ag-count"></span></span>
+</div>
+<div class="fbar-chips" id="adm-ag-chips" hidden></div>
+
+{# A TABLE, for the same reason /admin/data-packages is one: the questions are
+   comparative — which agents belong to leavers, which still hold tokens, which
+   are shared — and a column answers each down the page in one pass. #}
+<div class="adm-ag-wrap">
+  <table class="data-table adm-ag-table data-table--pinned-actions">
+    <colgroup>
+      <col class="adm-ag-col--agent"><col class="adm-ag-col--owner"><col class="adm-ag-col--reach">
+      <col class="adm-ag-col--who"><col class="adm-ag-col--tokens"><col class="adm-ag-col--act">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>Agent</th>
+        <th title="The person whose access this agent runs on">Owner</th>
+        <th title="How much of the owner's access the agent can reach">Reach</th>
+        <th title="Groups granted this agent — they use it on the owner's access">Who can use it</th>
+        <th title="Agent tokens still live for this agent">Tokens</th>
+        <th class="adm-ag-cell--act">Actions</th>
+      </tr>
+    </thead>
+    <tbody id="adm-ag-rows">
+      {% for r in inventory.rows %}
+      {% set owner_facet = {'active': 'Active', 'deactivated': 'Left', 'missing': 'Account gone', 'system': 'System', 'unknown': 'Unknown'}[r.owner_state] %}
+      <tr class="adm-ag-row{% if r.owner_state == 'missing' %} is-gone{% endif %}" id="agent-{{ r.id }}"
+          data-agent-id="{{ r.id }}" data-agent-name="{{ r.name }}" data-is-default="{{ 'yes' if r.is_default else 'no' }}"
+          data-owner-id="{{ r.owner_id }}" data-live="{{ r.live_tokens }}"
+          {# The SAME predicate `admin_agents_inventory` counts the strip with
+             (`leaver_rows`): a departed owner, and either a non-default agent
+             or one still holding a live token. Carried on the row so the
+             strip's "Show only these" filters on the verdict itself rather
+             than re-deriving it — ticking the two Owner facets pulled in the
+             tokenless default agents the count deliberately leaves out, and
+             the table then showed more rows than the strip claimed. #}
+          data-leaver="{{ 'on' if r.owner_state in ('deactivated', 'missing') and (not r.is_default or r.live_tokens) else '' }}"
+          data-search="{{ (r.name ~ ' ' ~ r.role ~ ' ' ~ (r.owner_name or '') ~ ' ' ~ (r.owner_email or '') ~ ' ' ~ (r.slug or '')) | lower }}"
+          data-owner="{{ owner_facet }}"
+          data-status="{{ 'Ready' if r.status == 'ready' else 'Draft' }}"
+          data-shared="{{ 'Shared with a group' if r.shares else 'Owner only' }}"
+          data-tokens="{{ 'Has live tokens' if r.live_tokens else 'No live tokens' }}"
+          data-reach="{{ 'Narrowed' if r.reach.kind == 'narrowed' else 'Everything the owner has' }}">
+        <td>
+          <div class="adm-ag-name">
+            <span class="adm-ag-glyph" aria-hidden="true">{{ kind_glyph('agent') }}</span>
+            <span class="adm-ag-text">
+              <b>{{ r.name }}{% if r.is_default %}{% if r.name | lower != 'default' %}<span class="adm-ag-pill" title="Seeded with the owner's first web chat — it is the plain chat's identity and cannot be deleted">Default</span>{% endif %}{% elif r.status == 'ready' %}<span class="adm-ag-pill adm-ag-pill--ready">Ready</span>{% else %}<span class="adm-ag-pill">Draft</span>{% endif %}</b>
+              {% if r.role %}<span class="adm-ag-role" title="{{ r.role }}">{{ r.role }}</span>{% elif r.is_default %}<span class="adm-ag-role">The plain chat, as this person</span>{% else %}<span class="adm-ag-role adm-ag-muted">No role yet</span>{% endif %}
+            </span>
+          </div>
+        </td>
+        <td class="adm-ag-owner">
+          {% if r.owner_state == 'unknown' %}
+            <span class="adm-ag-pill" title="The users table could not be read, so nothing can be said about this owner right now — reload to try again">Owner unknown</span>
+            <small>{{ r.owner_id }}</small>
+          {% elif r.owner_state == 'missing' %}
+            <span class="adm-ag-pill adm-ag-pill--gone" title="The owner's account no longer exists; nothing can authenticate as it">Account gone</span>
+            <small>{{ r.owner_id }}</small>
+          {% else %}
+            <a href="/admin/users/{{ r.owner_id | urlencode }}">{{ r.owner_name }}</a>
+            {% if r.owner_state == 'deactivated' %}<span class="adm-ag-pill adm-ag-pill--left" title="Deactivated account — its agents, tokens and shares stay until an admin acts">Left</span>{% elif r.owner_state == 'system' %}<span class="adm-ag-pill" title="A built-in service account, not a person — this agent is part of the platform">System</span>{% endif %}
+            {% if r.owner_email and r.owner_email != r.owner_name %}<small>{{ r.owner_email }}</small>{% endif %}
+          {% endif %}
+        </td>
+        <td>
+          {% if r.reach.kind == 'all' %}
+            <span title="No knowledge or capability attached and every scope mode is open — the agent reaches exactly what the owner does">Everything the owner has</span>
+          {% else %}
+            <span title="The owner narrowed this agent — a scope mode is pinned or something is attached; the agent reaches that subset of the owner's access">Narrowed</span>
+            {% if r.reach.knowledge or r.reach.plugins %}<small class="adm-ag-muted"> · {{ r.reach.knowledge }} source{{ '' if r.reach.knowledge == 1 else 's' }}, {{ r.reach.plugins }} tool{{ '' if r.reach.plugins == 1 else 's' }}</small>{% else %}<small class="adm-ag-muted" title="A scope mode is pinned to a selection and nothing has been selected — on that axis the agent reaches nothing"> · pinned scope, nothing selected</small>{% endif %}
+          {% endif %}
+        </td>
+        <td>
+          {% if not r.shares_known %}<span class="adm-ag-muted" title="The grants table could not be read">Unknown</span>
+          {% elif r.shares %}
+            <a href="/admin/access" title="{{ r.shares | map(attribute='group') | join(', ') }}">{% if r.shares | length == 1 %}{{ r.shares[0].group }}{% else %}{{ r.shares | length }} groups{% endif %}</a>
+            {% if r.owner_state == 'deactivated' %}<small class="adm-ag-muted" title="A shared agent answers on its owner's access; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted"> · paused while the owner is deactivated</small>{% endif %}
+          {% else %}<span class="adm-ag-muted">Owner only</span>{% endif %}
+        </td>
+        <td class="adm-ag-num" data-live-tokens="{{ r.live_tokens }}" data-owner-email="{{ r.owner_email or '' }}">
+          {% if not r.tokens_known %}<span class="adm-ag-muted" title="The token table could not be read">?</span>
+          {% elif r.live_tokens %}<a href="/admin/tokens{% if r.owner_email %}?user={{ r.owner_email | urlencode }}{% endif %}" title="Live agent tokens — open the owner's tokens on the Tokens tab">{{ r.live_tokens }}</a>
+          {% else %}<span class="adm-ag-muted">0</span>{% endif %}
+        </td>
+        <td class="adm-ag-cell--act">
+          <div class="adm-ag-acts">
+            {% if r.live_tokens %}
+            <button type="button" class="btn btn-secondary btn-sm" data-adm-ag-revoke="{{ r.id }}"
+                    title="Revoke every live token minted for this agent; the agent stays">Revoke tokens</button>
+            {% endif %}
+            {% if r.is_default %}
+            <span class="adm-ag-muted" title="The seeded default agent is the plain chat's identity; it lives and dies with the account">Default · stays with the account</span>
+            {% elif r.owner_state == 'system' %}
+            <span class="adm-ag-muted" title="A platform component running as an agent — not a person's to delete">Part of the platform</span>
+            {% else %}
+            <button type="button" class="btn btn-secondary btn-sm" data-adm-ag-delete="{{ r.id }}"
+                    title="Soft-delete the agent, revoke its tokens, drop its sharing grants">Delete</button>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="adm-ag-noresults" id="adm-ag-none" hidden>No agents match these filters.</div>
+</div>
+{% endif %}
+
+<script src="{{ static_url('js/filter_toolbar.js') }}"></script>
+<script>
+(function () {
+  'use strict';
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); };
+  var filter = null;
+  if (window.FilterToolbar && document.getElementById('adm-ag-rows')) {
+    filter = window.FilterToolbar.init({
+      rows: '#adm-ag-rows tr',
+      search: { el: '#adm-ag-search', attr: 'data-search' },
+      facets: [
+        { key: 'owner', attr: 'data-owner', label: 'Owner', multi: true },
+        { key: 'status', attr: 'data-status', label: 'State' },
+        { key: 'shared', attr: 'data-shared', label: 'Who can use it' },
+        { key: 'tokens', attr: 'data-tokens', label: 'Tokens' },
+        { key: 'reach', attr: 'data-reach', label: 'Reach' },
+        /* A binary condition over the other facets, not an alternative to
+           them: on = only what a departed owner left that an admin can act
+           on. Its value is the server's own `leaver_rows` verdict, carried
+           per row, so the strip's count and this filter cannot disagree. */
+        { key: 'leaver', attr: 'data-leaver', label: 'Left behind only', toggle: true },
+      ],
+      filterBtn: '#adm-ag-filter-btn',
+      menu: '#adm-ag-filter-menu',
+      chips: '#adm-ag-chips',
+      count: { el: '#adm-ag-count', noun: 'agent' },
+      noResults: '#adm-ag-none',
+    });
+  }
+
+  /* `?owner=left` (the strip's link) ticks the single "Left behind" facet,
+     whose value is the server's own `leaver_rows` verdict carried on each
+     row — so the strip's number and the table agree by construction. Done by
+     ticking the real checkbox and dispatching change, so the engine's own
+     chips and count follow — no second filter path.
+
+     It ticked the two non-active Owner facets before, which is a WIDER set:
+     a departed owner's tokenless default agent has an Owner of `Left` but is
+     not something the admin can act on, so the strip excludes it — and the
+     table listed it anyway. One agent claimed, two shown. */
+  function applyLeaverFilter() {
+    var box = document.querySelector('#adm-ag-filter-menu input[data-facet="leaver"][value="on"]');
+    if (box && !box.checked) { box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); }
+  }
+  if (new URLSearchParams(location.search).get('owner') === 'left') applyLeaverFilter();
+  var strip = document.querySelector('[data-adm-ag-filter-leavers]');
+  if (strip) strip.addEventListener('click', function (e) { e.preventDefault(); applyLeaverFilter(); history.replaceState(null, '', '/admin/agents?owner=left'); });
+
+  /* `#agent-<id>` — the deep link /admin/users/<id>'s Shares section and
+     /admin/access use to land on ONE agent. Highlight it so the reader can
+     tell which row the link meant. */
+  if (location.hash && location.hash.indexOf('#agent-') === 0) {
+    var target = document.getElementById(location.hash.slice(1));
+    if (target) { target.classList.add('is-target'); target.scrollIntoView({ block: 'center' }); }
+  }
+
+  function toast(kind, msg) { if (window.appToast) window.appToast({ kind: kind, msg: msg }); }
+
+  /* The head count and the leaver strip are derived from the rows; after a
+     revoke or a delete they are recomputed from what is on screen — the same
+     rules the server used to render them — so they never read stale next to a
+     table that just changed. A default agent of a leaver counts only while it
+     still holds a live token, exactly as the server counts it. */
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function recount() {
+    var rows = [].slice.call(document.querySelectorAll('#adm-ag-rows tr'));
+    var owners = {};
+    rows.forEach(function (r) { owners[r.getAttribute('data-owner-id')] = 1; });
+    var summary = document.getElementById('adm-ag-summary');
+    if (summary) summary.textContent = plural(rows.length, 'agent', 'agents') + ' · ' + plural(Object.keys(owners).length, 'owner', 'owners');
+    var leavers = rows.filter(function (r) {
+      var o = r.getAttribute('data-owner');
+      var live = Number(r.getAttribute('data-live')) || 0;
+      return (o === 'Left' || o === 'Account gone') && (r.getAttribute('data-is-default') !== 'yes' || live > 0);
+    });
+    var tokens = leavers.reduce(function (n, r) { return n + (Number(r.getAttribute('data-live')) || 0); }, 0);
+    var strip = document.getElementById('adm-ag-leavers');
+    if (!strip) return;
+    if (!leavers.length) { strip.hidden = true; return; }
+    var text = document.getElementById('adm-ag-leavers-text');
+    if (text) {
+      text.innerHTML = '<strong>' + plural(leavers.length, 'agent belongs', 'agents belong') + ' to people who have left</strong>' +
+        ' — deactivating an account does not touch its agents. ' +
+        (tokens
+          ? plural(tokens, 'agent token', 'agent tokens') + ' minted for them ' + (tokens === 1 ? 'is' : 'are') +
+            ' still live. They are refused while the account is deactivated and would work again the day it is reactivated — revoke them here to close that.'
+          : 'None of them holds a live token.');
+    }
+  }
+  // modal.js is loaded by the shared _app_scripts.html on every page, so the
+  // promise-based dialog is always there; no native-dialog fallback (#497 §1).
+  function ask(opts) { return window.confirmModal(opts); }
+  function rowFor(id) { return document.querySelector('#adm-ag-rows tr[data-agent-id="' + id + '"]'); }
+
+  document.addEventListener('click', function (e) {
+    var revoke = e.target.closest('[data-adm-ag-revoke]');
+    var del = e.target.closest('[data-adm-ag-delete]');
+    if (!revoke && !del) return;
+    var id = (revoke || del).getAttribute(revoke ? 'data-adm-ag-revoke' : 'data-adm-ag-delete');
+    var row = rowFor(id);
+    var name = row ? row.getAttribute('data-agent-name') : 'this agent';
+    var live = row ? Number(row.querySelector('[data-live-tokens]').getAttribute('data-live-tokens')) : 0;
+    if (revoke) {
+      ask({
+        title: 'Revoke the tokens of “' + name + '”?',
+        message: live + ' live agent token' + (live === 1 ? '' : 's') + ' will stop working immediately. The agent itself stays, and its owner can mint new ones.',
+        confirmText: 'Revoke tokens', cancelText: 'Keep them', danger: true
+      }).then(function (ok) {
+        if (!ok) return;
+        revoke.disabled = true;
+        fetch('/api/admin/agents/' + encodeURIComponent(id) + '/revoke-tokens', { method: 'POST', credentials: 'same-origin' })
+          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .then(function (d) {
+            var cell = row && row.querySelector('[data-live-tokens]');
+            if (cell) { cell.setAttribute('data-live-tokens', '0'); cell.innerHTML = '<span class="adm-ag-muted">0</span>'; }
+            if (row) { row.setAttribute('data-tokens', 'No live tokens'); row.setAttribute('data-live', '0'); }
+            revoke.remove();
+            if (filter && filter.apply) filter.apply();
+            recount();
+            toast('success', 'Revoked ' + d.revoked + ' token' + (d.revoked === 1 ? '' : 's') + ' of “' + name + '”.');
+          })
+          .catch(function (err) { revoke.disabled = false; toast('error', 'Could not revoke the tokens: ' + err.message); });
+      });
+      return;
+    }
+    ask({
+      title: 'Delete “' + name + '”?',
+      message: 'The agent is removed from its owner\'s list' +
+        (live ? ', its ' + live + ' live token' + (live === 1 ? '' : 's') + ' stop' + (live === 1 ? 's' : '') + ' working' : '') +
+        ', and every group that could use it loses it. Its chats stay in the archive.',
+      confirmText: 'Delete agent', cancelText: 'Keep it', danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      del.disabled = true;
+      fetch('/api/admin/agents/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); })
+        .then(function () {
+          if (row) row.remove();
+          if (filter && filter.apply) filter.apply();
+          recount();
+          toast('success', 'Deleted “' + esc(name) + '”.');
+        })
+        .catch(function (err) { del.disabled = false; toast('error', 'Could not delete the agent: ' + err.message); });
+    });
+  });
+})();
+</script>
+{% endblock %}

@@ -19,6 +19,7 @@ def test_scaffold_has_runtime_contract():
     assert (ROOT / "keboola-config" / "setup.sh").is_file()
     assert (ROOT / "server" / "index.ts").is_file()
     assert (ROOT / "server" / "agnesQuery.ts").is_file()
+    assert (ROOT / "server" / "agnesViewer.ts").is_file()
     assert (ROOT / "supervisord.conf").is_file()
     assert (ROOT / "src" / "App.tsx").is_file()
     assert (ROOT / "src" / "main.tsx").is_file()
@@ -40,9 +41,72 @@ def test_agnesquery_uses_env_token():
     assert "/api/query" in src
 
 
+def test_agnesquery_exports_table_write_back_helpers():
+    """`declareTable`/`appendRows` are the ONLY sanctioned write path a hosted
+    app has back into Agnes (app-owned tables) — both must exist, use the
+    app's own slug from `AGNES_APP_SLUG`, and hit the documented REST routes
+    via the existing `agnesFetch` helper (never a bespoke fetch call)."""
+    src = (ROOT / "server" / "agnesQuery.ts").read_text()
+
+    assert "export async function declareTable(" in src
+    assert "export async function appendRows(" in src
+    assert "process.env.AGNES_APP_SLUG" in src
+    assert "AGNES_APP_SLUG" in src.split("export async function declareTable(", 1)[1]
+    assert "AGNES_APP_SLUG" in src.split("export async function appendRows(", 1)[1]
+    # Safe retries: the helper forwards a client idempotency key as the API's body field.
+    assert "idempotencyKey" in src and "body.idempotency_key = opts.idempotencyKey" in src
+    assert "/tables/${" in src
+    assert "/rows" in src
+    assert "viewer_assertion" in src
+    # Viewer data-identity mode (#2383): a write must carry the viewer token
+    # or `authHeaders` refuses it, so the helpers accept `viewerToken` and the
+    # request-derived convenience wraps both headers for the submit handler.
+    assert "export async function appendRowsFromRequest(" in src
+    assert "viewerTokenFrom(req)" in src
+    assert 'import { viewerTokenFrom } from "./agnesViewer.js"' in src
+    # Declaring a table is app-level schema management → always the owner
+    # token, also in viewer mode (the 4th `agnesFetch` arg is `asOwner`).
+    assert (
+        "undefined,\n    true,\n  );" in src.split("export async function declareTable(", 1)[1].split("export ", 1)[0]
+    )
+    # Both new exports route through `agnesFetch`, never a bare `fetch(`.
+    declare_body = src.split("export async function declareTable(", 1)[1].split("\n\n", 1)[0]
+    append_body = src.split("export async function appendRows(", 1)[1].split("\n\n", 1)[0]
+    assert "agnesFetch(" in declare_body
+    assert "agnesFetch(" in append_body
+
+
 def test_no_keboola_design_dependency():
     pkg = (ROOT / "package.json").read_text()
     assert "@keboola/design" not in pkg
+
+
+def test_agnes_viewer_uses_node_crypto_only():
+    """agnesViewer.ts verifies the signed viewer header with node:crypto
+    alone — no JWT library, no new npm dependency."""
+    src = (ROOT / "server" / "agnesViewer.ts").read_text()
+    import_lines = [line for line in src.splitlines() if line.strip().startswith("import ")]
+    assert import_lines, "expected at least one import statement"
+    for line in import_lines:
+        assert '"node:crypto"' in line or '"express"' in line, f"unexpected import: {line}"
+    assert "createHmac" in src
+    assert "timingSafeEqual" in src
+
+    pkg = (ROOT / "package.json").read_text()
+    assert '"jsonwebtoken"' not in pkg
+    assert '"jose"' not in pkg
+    assert "jwt" not in pkg.lower()
+
+
+def test_agnesquery_prefers_viewer_token():
+    """runQuery must send the viewer token (when present) rather than always
+    falling back to the owner-scoped AGNES_TOKEN — see agnes-query.md
+    "X-Agnes-Viewer-Token"."""
+    src = (ROOT / "server" / "agnesQuery.ts").read_text()
+    assert "viewerToken" in src
+    assert "viewerToken ?? AGNES_TOKEN" in src
+    assert "AGNES_DATA_IDENTITY" in src
+    assert "DATA_IDENTITY" in src
 
 
 def test_nginx_routes_8888_to_3000():
