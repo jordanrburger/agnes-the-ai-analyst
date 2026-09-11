@@ -3,7 +3,8 @@
   0 = off).** A create otherwise pays for a container start plus envd's TLS
   boot while a user waits on their first message; with a pool the sidecar keeps
   N pre-started containers and a create adopts one with a `docker rename`.
-  Measured against the real sandbox image: 338 ms → 58 ms median. Docker cannot
+  Measured on a dev VM against the real sandbox image: **640 ms → 48 ms**
+  median over 8 creates each way. Docker cannot
   re-label a running container, so the rename is the whole mechanism — a spare
   is minted with the sandbox id it will keep, so its `agnes.kai-sandbox.id`
   label and `KAI_SANDBOX_ID` need no rewriting. The pool starts at most one

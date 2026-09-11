@@ -313,6 +313,7 @@ def reset_state() -> None:
     """Forget every in-memory record (tests; the files and containers stay)."""
     _registry.clear()
     _pool_lock_holder["lock"], _pool_lock_holder["loop"] = None, None
+    _reset_pool_cache()
 
 
 def _lock(rec: Sandbox) -> asyncio.Lock:
@@ -916,6 +917,47 @@ def _list_spare_containers(cfg: GatewayConfig) -> list:
     return spares
 
 
+#: What the last pool pass saw: the image ``KAI_SANDBOX_IMAGE`` resolved to, and
+#: the spares it left behind, oldest first. A create reads this instead of
+#: asking the daemon, because asking is most of what a warm create would cost —
+#: measured on a dev VM, `images.get` is 77 ms and the labelled `containers.list`
+#: 40 ms, against 11 ms for the rename that is the actual work. The pass refills
+#: it every tick under the pool lock.
+#:
+#: Nothing here is trusted on its own. Every candidate is re-fetched by name and
+#: re-checked (ours, this sandbox's, this image, running, old enough) before it
+#: is renamed, so a stale entry costs a skipped candidate and never a wrong
+#: adoption. An EMPTY cache means "no pass has run yet" and a create simply
+#: starts its own container — which is also what closes the window after an
+#: image bump delivered the normal way: the process is recreated for the new
+#: `.env`, so its cache starts empty and the first pass is what fills it.
+#:
+#: The one thing a create takes on trust is WHICH image is current, and it is
+#: at most one tick (5 s) out of date — the case being a mutable tag re-pulled
+#: under a running sidecar, which `agnes-auto-upgrade` does every tick. The
+#: exposure is one create adopting a spare of the image that was current a
+#: moment ago; the pass then retires the rest. Resolving it per create instead
+#: costs 77 ms of the ~100 ms a warm create takes (measured on a dev VM), which
+#: is a poor trade for closing a five-second window on a self-correcting fault.
+_pool_cache: dict[str, Any] = {"image_id": "", "spares": [], "at": 0.0}
+
+
+def _reset_pool_cache() -> None:
+    _pool_cache.update({"image_id": "", "spares": [], "at": 0.0})
+
+
+def _spare_is_ours(container, cfg: GatewayConfig, sandbox_id: str) -> bool:
+    """Whether this really is this gateway's pool container for this id.
+
+    The cache holds names, and a name can be reused. These three labels are
+    written by ``_run_container`` and cannot be changed afterwards, so they are
+    what makes the answer ours to give."""
+    labels = getattr(container, "labels", None) or (container.attrs or {}).get("Config", {}).get("Labels") or {}
+    return (
+        labels.get(OWNER_LABEL) == "1" and labels.get(ID_LABEL) == sandbox_id and labels.get(SCOPE_LABEL) == cfg.scope
+    )
+
+
 def _claim_spare(cfg: GatewayConfig) -> tuple[str, Any] | None:
     """Rename the oldest usable pool container into a sandbox and return it.
 
@@ -931,44 +973,59 @@ def _claim_spare(cfg: GatewayConfig) -> tuple[str, Any] | None:
     import docker.errors  # type: ignore[import-untyped]
 
     now = time.time()
-    wanted_image = _wanted_image_id(cfg)
-    for container in _list_spare_containers(cfg):
-        name = str(getattr(container, "name", "") or "")
+    wanted_image = str(_pool_cache["image_id"] or "")
+    candidates: list[str] = list(_pool_cache["spares"] or [])
+    if not wanted_image or not candidates:
+        return None  # no pass has run yet, or it left nothing — start a container
+    for name in candidates:
         sandbox_id = _spare_id(name)
-        age = _container_age_s(container, now)
-        if wanted_image and _container_image_id(container) != wanted_image:
-            # A deploy bumped the image. Cold creates would already be running
-            # the new one, so adopting this would serve the previous sandbox
-            # build to a chat for as long as the pool's max age — the
-            # deployment would look applied and not be.
-            logger.info("kai-sandbox pool: removing spare %s — it runs the previous image", sandbox_id or name)
-            _remove_container(container)
-            continue
         if not sandbox_id:
-            logger.warning("kai-sandbox pool: removing spare %s — its name carries no usable id", name)
-            _remove_container(container)
+            _pool_cache["spares"].remove(name)
             continue
-        if age is not None and age >= cfg.spare_max_age_s:
-            logger.info("kai-sandbox pool: removing spare %s — older than %.0fs", sandbox_id, cfg.spare_max_age_s)
-            _remove_container(container)
-            continue
-        if age is not None and age < _SPARE_CLAIMABLE_AFTER_S:
-            continue  # still booting; leave it for a later create
         try:
-            container.reload()  # the list endpoint carries no Config.Env / IP
+            # By name, not from the cached object: the cache is a hint, and one
+            # inspect is what turns it back into a fact. Also the only place the
+            # container's env and IP come from — a listing carries neither.
+            container = _docker().containers.get(name)
+            if not _spare_is_ours(container, cfg, sandbox_id):
+                # A name we no longer own. Not ours to remove, only to forget.
+                _pool_cache["spares"].remove(name)
+                continue
+            age = _container_age_s(container, now)
+            if _container_image_id(container) != wanted_image:
+                # A deploy bumped the image. Cold creates would already be on
+                # the new one, so adopting this would serve the previous sandbox
+                # build to a chat — the deployment would look applied and not be.
+                _retire(name, sandbox_id, "it runs the previous image", container)
+                continue
+            if age is not None and age >= cfg.spare_max_age_s:
+                _retire(name, sandbox_id, f"older than {cfg.spare_max_age_s:.0f}s", container)
+                continue
+            if age is not None and age < _SPARE_CLAIMABLE_AFTER_S:
+                continue  # still booting; leave it for a later create
             if str(container.status or "") != STATE_RUNNING:
-                logger.info("kai-sandbox pool: removing spare %s — it is %s", sandbox_id, container.status)
-                _remove_container(container)
+                _retire(name, sandbox_id, f"it is {container.status}", container)
                 continue
             container.rename(CONTAINER_NAME_PREFIX + sandbox_id)
-            container.reload()
         except docker.errors.NotFound:
-            continue  # it went away under us; the next one will do
+            _pool_cache["spares"].remove(name)  # gone under us; the next one will do
+            continue
         except docker.errors.APIError:
             logger.warning("kai-sandbox pool: could not claim spare %s", sandbox_id, exc_info=True)
             continue
+        # Claimed. Out of the cache under the same lock that put it there, so a
+        # second create cannot pick it up between here and the next pass.
+        _pool_cache["spares"].remove(name)
         return sandbox_id, container
     return None
+
+
+def _retire(name: str, sandbox_id: str, reason: str, container) -> None:
+    """Remove a spare and forget it, from either the claim path or a pass."""
+    logger.info("kai-sandbox pool: removing spare %s — %s", sandbox_id or name, reason)
+    with contextlib.suppress(ValueError):
+        _pool_cache["spares"].remove(name)
+    _remove_container(container)
 
 
 async def _adopt_spare(cfg: GatewayConfig) -> Sandbox | None:
@@ -1033,6 +1090,7 @@ async def maintain_pool() -> None:
     changed ``KAI_SANDBOX_WARM_POOL`` reaches this process."""
     cfg = _cfg()
     if cfg.warm_pool <= 0:
+        _reset_pool_cache()
         return
     now = time.time()
     async with _pool_lock():
@@ -1041,8 +1099,8 @@ async def maintain_pool() -> None:
         except Exception:
             logger.warning("kai-sandbox pool: could not list spares; retrying next pass", exc_info=True)
             return
-        wanted_image = _wanted_image_id(cfg)
-        alive = []
+        wanted_image = await asyncio.to_thread(_wanted_image_id, cfg)
+        alive: list[str] = []
         for container in spares:
             name = str(getattr(container, "name", "") or "")
             age = _container_age_s(container, now)
@@ -1054,7 +1112,7 @@ async def maintain_pool() -> None:
             elif status and status != STATE_RUNNING:
                 reason = f"it is {status}"
             else:
-                alive.append(container)
+                alive.append(name)
                 continue
             logger.info("kai-sandbox pool: removing spare %s — %s", _spare_id(name) or name, reason)
             try:
@@ -1064,6 +1122,11 @@ async def maintain_pool() -> None:
                 # pass, let alone the loop this runs in. The spare stays, and
                 # the next pass tries again.
                 logger.warning("kai-sandbox pool: could not remove spare %s", _spare_id(name) or name, exc_info=True)
+        # What a create will read instead of asking the daemon itself. Only ever
+        # written here, under the lock, and only with what this pass just
+        # verified — an unresolvable image leaves the id empty, which reads as
+        # "do not adopt" rather than "adopt anything".
+        _pool_cache.update({"image_id": wanted_image, "spares": alive, "at": now})
         short = cfg.warm_pool - len(alive)
     if short <= 0:
         return

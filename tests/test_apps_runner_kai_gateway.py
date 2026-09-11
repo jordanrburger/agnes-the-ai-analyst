@@ -1047,12 +1047,17 @@ def _age_container(container, seconds: float):
 
 
 def _fill_pool(gateway, n: int = 1, *, age_s: float = 60.0) -> list:
-    """Run the pool's own maintenance until it has started `n` spares, then
-    backdate them past the claimable age — a spare is built by the code under
-    test, never hand-assembled, so a change to how one is minted shows up here.
+    """Run the pool's own maintenance until it has started `n` spares, then once
+    more so the pass has seen them, then backdate them past the claimable age.
+
+    A spare is built by the code under test, never hand-assembled, so a change
+    to how one is minted shows up here. The extra pass is not bookkeeping: a
+    pass starts its container AFTER writing what it saw, so a brand-new spare
+    is claimable only from the next one — which in a running sidecar is 5 s
+    later, the same moment it clears the boot-age gate.
     """
     _client, fake, _envd, _state = gateway
-    for _ in range(n):
+    for _ in range(n + 1):
         _run(gw.maintain_pool())
     spares = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
     assert len(spares) == n, [c.name for c in spares]
@@ -1250,36 +1255,57 @@ def test_another_gateways_spares_are_never_touched(gateway, monkeypatch):
 
 
 def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch):
-    """An image bump reaches this process as a recreate, and reconcile leaves
-    the pool alone — so without this the deployment would look applied while
-    chats kept getting sandboxes built from the previous image, for as long as
-    the pool's max age. Cold creates would already be on the new one."""
+    """An image bump reaches this process as a container recreate, and reconcile
+    leaves the pool alone — so without this rule the deployment would look
+    applied while chats kept getting sandboxes built from the previous image,
+    for as long as the pool's max age. Cold creates would already be on the new
+    one.
+
+    Enforced in both places a spare is looked at: the pass retires it, and a
+    claim refuses it against the image id that pass recorded.
+    """
     client, fake, _envd, _state = gateway
     monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
     (spare,) = _fill_pool(gateway)
     # The same mutable tag, re-pulled: the name did not change, the id did.
     fake.images.by_ref[IMAGE] = "sha256:" + "2" * 64
 
-    body = _create(client).json()
-    assert spare.removed is True
-    assert body["sandboxID"] != spare.name.removeprefix("agnes-kaisbx-spare-")
-    # and the pool replaces it with one of the image in force now
     _run(gw.maintain_pool())
+    assert spare.removed is True
     fresh = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
     assert len(fresh) == 1 and fresh[0].attrs["Image"] == "sha256:" + "2" * 64
 
+    # And the claim refuses one that slipped past a pass — the image id it
+    # checks against is the one the pass recorded, so a spare whose image
+    # changed under it is removed on the spot rather than handed over.
+    stale = fresh[0]
+    stale_id = gw._spare_id(stale.name)
+    _age_container(stale, 60.0)
+    _run(gw.maintain_pool())
+    stale.attrs["Image"] = "sha256:" + "9" * 64
+    body = _create(client).json()
+    assert stale.removed is True
+    assert body["sandboxID"] != stale_id
 
-def test_an_unresolvable_image_never_throws_the_pool_away(gateway, monkeypatch):
-    """A lookup that failed is a reason to skip the check, not to destroy
-    working containers."""
+
+def test_an_unresolvable_image_pauses_adoption_without_emptying_the_pool(gateway, monkeypatch):
+    """A lookup that failed is not a reason to destroy working containers — nor
+    to hand one out. With no answer to "which image is current", the safe move
+    is the one that is always correct: start a container."""
     client, fake, _envd, _state = gateway
     monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
     (spare,) = _fill_pool(gateway)
+    spare_id = gw._spare_id(spare.name)  # the rename below takes it out of the name
     fake.images.by_ref.pop(IMAGE)
 
     _run(gw.maintain_pool())
-    assert spare.removed is False
-    assert _create(client).json()["sandboxID"] == spare.name.removeprefix("agnes-kaisbx-")
+    assert spare.removed is False  # kept
+    assert _create(client).json()["sandboxID"] != spare_id  # but not adopted
+
+    # It is adoptable again as soon as the image resolves.
+    fake.images.by_ref[IMAGE] = spare.attrs["Image"]
+    _run(gw.maintain_pool())
+    assert _create(client).json()["sandboxID"] == spare_id
 
 
 def test_reconcile_cannot_sweep_a_container_a_create_just_adopted(gateway, monkeypatch):
@@ -1290,7 +1316,7 @@ def test_reconcile_cannot_sweep_a_container_a_create_just_adopted(gateway, monke
     The window is real: `background_loop` runs reconcile while the app is
     already serving, so a create can land inside the sidecar's first pass.
     """
-    client, fake, _envd, state_dir = gateway
+    client, _fake, _envd, state_dir = gateway
     monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
     (spare,) = _fill_pool(gateway, age_s=600.0)
 
