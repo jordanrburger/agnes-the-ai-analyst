@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 import docker.errors
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -653,3 +654,83 @@ def test_sidecar_lifespan_runs_the_gateway_loop_only_when_enabled(monkeypatch, t
         while not listed and time.time() < deadline:
             time.sleep(0.05)
     assert listed and listed[0].get("filters") == {"label": "agnes.kai-sandbox=1"}  # reconcile ran once enabled
+
+
+# --- review follow-ups (Devin on #2449) -----------------------------------------
+
+
+def test_a_cached_record_notices_its_container_exited(gateway):
+    """No restart in between: the record is still in memory when envd dies.
+    Every control-plane call must still read through to the daemon, or connect
+    answers 200 for a corpse and the engine never gets the 404 that lets it
+    build a fresh sandbox."""
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    fake.containers.by_name["agnes-kaisbx-" + sid].status = "exited"
+    assert client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH).status_code == 404
+    assert "agnes-kaisbx-" + sid not in fake.containers.by_name  # the corpse is removed
+    assert not (state_dir / f"{sid}.json").exists()
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 502
+
+
+def test_a_cached_record_adopts_a_pause_done_outside_the_gateway(gateway):
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    fake.containers.by_name["agnes-kaisbx-" + sid].status = "paused"  # an operator's `docker pause`
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).json()["state"] == "paused"
+    r = client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH)
+    assert r.status_code == 201 and fake.containers.by_name["agnes-kaisbx-" + sid].status == "running"
+
+
+def test_create_removes_the_container_when_its_record_cannot_be_written(gateway, monkeypatch):
+    client, fake, _envd, _state_dir = gateway
+
+    def broken_save(_cfg, _rec):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(gw, "_save", broken_save)
+    r = _create(client)
+    assert r.status_code == 500 and r.json() == {"code": 500, "message": "failed to create sandbox"}
+    assert fake.containers.run_calls, "the container was started..."
+    assert fake.containers.by_name == {}, "...and removed again: nothing can address it"
+    assert gw._registry == {}
+
+
+def test_connect_racing_the_deadline_reaper_ends_running(gateway, monkeypatch):
+    """The reaper is pausing the sandbox exactly as a new turn connects. The
+    connect must wait for the pause to finish, then resume — never observe
+    'running', extend the lease, and be paused underneath."""
+    import asyncio
+
+    from services.apps_runner import api
+
+    _client, fake, _envd, _state_dir = gateway
+    real_pause = gw._pause_container
+
+    def slow_pause(rec):
+        time.sleep(0.3)  # the daemon takes its time
+        return real_pause(rec)
+
+    monkeypatch.setattr(gw, "_pause_container", slow_pause)
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=api.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://gateway") as c:
+            created = await c.post("/e2b/sandboxes", json={"templateID": "kai", "timeout": 1}, headers=AUTH)
+            assert created.status_code == 201, created.text
+            sid = created.json()["sandboxID"]
+            reap = asyncio.create_task(gw.reap_once(time.time() + 5))
+            await asyncio.sleep(0.05)  # the reaper is inside the (slow) pause now
+            connect = await c.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+            await reap
+            return sid, connect
+
+    sid, connect = asyncio.run(scenario())
+    assert connect.status_code == 201, connect.text  # it saw the pause complete, then resumed
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    assert container.status == "running"
+    assert gw._registry[sid].state == "running"
+    assert gw._registry[sid].expires_at > time.time() + 3000

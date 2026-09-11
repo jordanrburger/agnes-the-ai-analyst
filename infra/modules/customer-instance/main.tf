@@ -925,7 +925,7 @@ resource "google_compute_instance" "vm" {
     # silent-fallback class the dispatcher's policies check exists to catch.
     precondition {
       condition = !each.value.kai_agent_enabled || (
-        var.kai_agent_image != "" &&
+        (each.value.kai_agent_image != "" || var.kai_agent_image != "") &&
         var.kai_agent_jwt_secret != "" &&
         var.kai_agent_e2b_key_secret != "" &&
         contains(keys(var.kai_agent_env), "HOST_AGENT_IDENTITY") &&
@@ -935,7 +935,7 @@ resource "google_compute_instance" "vm" {
           contains(keys(var.kai_agent_env), "ANTHROPIC_UPSTREAM_API_KEY")
         ))
       )
-      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires kai_agent_image, kai_agent_jwt_secret and kai_agent_e2b_key_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
+      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret and kai_agent_e2b_key_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
     }
 
     # The docker sandbox backend has two halves that only work together: the

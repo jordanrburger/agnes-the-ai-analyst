@@ -640,6 +640,19 @@ if [ -n "$DATA_APPS_RUNTIME_IMAGE" ]; then
     esac
 fi
 
+# Same for the kai sandbox image (the engine's docker sandbox backend): not a
+# compose service either, so the pull above never sees it. The startup script
+# pre-pulls it at boot; pulling here too means a host whose boot-time pull
+# failed catches up on the next tick instead of on the first chat (inline,
+# inside the gateway's Docker call), and a KAI_SANDBOX_IMAGE bump that reached
+# .env lands without waiting for the first chat either. Gated on the gateway
+# key like the `apps` profile above; same best-effort posture.
+KAI_SANDBOX_IMAGE="$(_env_get KAI_SANDBOX_IMAGE)"
+if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; then
+    docker pull "$KAI_SANDBOX_IMAGE" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
+fi
+
 # Retry the optional kai-agent engine on EVERY tick it is found down, not
 # only when drift is detected: an engine that failed at boot (bad image,
 # failed migrate) would otherwise stay down until something unrelated about

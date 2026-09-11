@@ -58,6 +58,7 @@ memory; ``reconcile()`` rebuilds the registry from labels + state files.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import hmac
 import json
@@ -232,6 +233,11 @@ class Sandbox:
     ip: str = ""
     client: httpx.AsyncClient | None = field(default=None, repr=False)
     client_loop: asyncio.AbstractEventLoop | None = field(default=None, repr=False)
+    # Serializes the record's mutations (connect / timeout / delete / the
+    # reaper) so a deadline pause can never land on top of a connect that just
+    # extended the lease. Loop-bound like the client.
+    lock: asyncio.Lock | None = field(default=None, repr=False)
+    lock_loop: asyncio.AbstractEventLoop | None = field(default=None, repr=False)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -255,15 +261,29 @@ def reset_state() -> None:
     _registry.clear()
 
 
+def _lock(rec: Sandbox) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    if rec.lock is None or rec.lock_loop is not loop:
+        rec.lock, rec.lock_loop = asyncio.Lock(), loop
+    return rec.lock
+
+
 def _state_path(cfg: GatewayConfig, sandbox_id: str) -> Path:
     return cfg.state_dir / f"{sandbox_id}.json"
 
 
 def _save(cfg: GatewayConfig, rec: Sandbox) -> None:
     cfg.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = _state_path(cfg, rec.id).with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(rec.to_json()))
-    os.replace(tmp, _state_path(cfg, rec.id))
+    # A private temp name per write: two writers must never race on one
+    # `<id>.json.tmp` (the loser's os.replace would find it gone).
+    tmp = cfg.state_dir / f"{rec.id}.{secrets.token_hex(4)}.tmp"
+    try:
+        tmp.write_text(json.dumps(rec.to_json()))
+        os.replace(tmp, _state_path(cfg, rec.id))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
 
 
 def _forget(cfg: GatewayConfig, sandbox_id: str) -> None:
@@ -320,11 +340,53 @@ def _remove_container(container) -> None:
         pass
 
 
+def _inspect(cfg: GatewayConfig, rec: Sandbox) -> str | None:
+    """The live status of ``rec``'s container — ``running`` or ``paused`` — or
+    ``None`` once it is not ours to serve any more, with the cleanup done:
+
+    - gone, or a same-named container that is not the one we started (never
+      addressed, never removed): the record is dropped;
+    - exited/dead (envd left, OOM, crash): removed. The home is not reachable
+      through the SDK any more, so it IS gone — the engine's next connect gets
+      the 404 that tells it to build a fresh sandbox.
+
+    Reads through to the daemon every time, like the operator gateway reads
+    through to the API server: a cached record must never outlive its
+    container. Sync; call via ``to_thread``."""
+    import docker.errors  # type: ignore[import-untyped]
+
+    try:
+        container = _docker().containers.get(rec.container_name)
+    except docker.errors.NotFound:
+        logger.info("kai-sandbox %s: container is gone; dropping its record", rec.id)
+        _forget(cfg, rec.id)
+        return None
+    if str(container.id) != rec.container_id:
+        logger.warning("kai-sandbox %s: container id changed under its record; dropping the record", rec.id)
+        _forget(cfg, rec.id)
+        return None
+    status = str(container.status or "")
+    if status not in (STATE_RUNNING, STATE_PAUSED):
+        logger.info("kai-sandbox %s: container is %s; removing it", rec.id, status or "absent")
+        _remove_container(container)
+        _forget(cfg, rec.id)
+        return None
+    _hydrate(rec, container, cfg)
+    return status
+
+
+def _adopt_status(rec: Sandbox, status: str) -> None:
+    """Make the record agree with what the daemon says (a pause or unpause
+    that happened outside this process — an operator's hand, a restart)."""
+    if status == STATE_PAUSED and rec.state != STATE_PAUSED:
+        rec.state, rec.paused_at = STATE_PAUSED, rec.paused_at or time.time()
+    elif status == STATE_RUNNING and rec.state != STATE_RUNNING:
+        rec.state, rec.paused_at = STATE_RUNNING, None
+
+
 def _recover(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
     """Rebuild one record from its state file + the live container, or clean up
     what is left when either half is gone. Sync; call via ``to_thread``."""
-    import docker.errors  # type: ignore[import-untyped]
-
     path = _state_path(cfg, sandbox_id)
     try:
         raw = json.loads(path.read_text())
@@ -341,29 +403,10 @@ def _recover(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
         template_id=str(raw.get("template_id") or DEFAULT_TEMPLATE_ID),
         paused_at=(float(raw["paused_at"]) if raw.get("paused_at") is not None else None),
     )
-    try:
-        container = _docker().containers.get(rec.container_name)
-    except docker.errors.NotFound:
-        logger.info("kai-sandbox %s: container is gone; dropping its record", sandbox_id)
-        _forget(cfg, sandbox_id)
-        return None
-    if str(container.id) != rec.container_id:
-        # A same-named container that is not ours: never address it, never
-        # remove it. Drop the record so the id answers 404 / 502.
-        logger.warning("kai-sandbox %s: container id changed under its record; dropping the record", sandbox_id)
-        _forget(cfg, sandbox_id)
-        return None
-    status = str(container.status or "")
-    if status not in (STATE_RUNNING, STATE_PAUSED):
-        # envd exited (OOM, crash): the home is not recoverable through the
-        # SDK any more, so it IS gone — the engine's connect gets the 404 that
-        # tells it to build a fresh sandbox.
-        logger.info("kai-sandbox %s: container is %s; removing it", sandbox_id, status or "absent")
-        _remove_container(container)
-        _forget(cfg, sandbox_id)
+    status = _inspect(cfg, rec)
+    if status is None:
         return None
     rec.state = STATE_PAUSED if status == STATE_PAUSED else STATE_RUNNING
-    _hydrate(rec, container, cfg)
     return rec
 
 
@@ -373,6 +416,13 @@ async def _get(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
         rec = await asyncio.to_thread(_recover, cfg, sandbox_id)
         if rec is not None:
             _registry[sandbox_id] = rec
+        return rec
+    # Cached is not trusted: a container can exit under a live record, and a
+    # connect that then answered 200 would deny the engine the 404 it needs.
+    status = await asyncio.to_thread(_inspect, cfg, rec)
+    if status is None:
+        return None
+    _adopt_status(rec, status)
     return rec
 
 
@@ -779,8 +829,16 @@ async def create_sandbox(request: Request, x_api_key: str | None = Header(defaul
         envd_token=creds.envd_token,
         ip=_container_ip(container, cfg.network),
     )
+    try:
+        await asyncio.to_thread(_save, cfg, rec)
+    except Exception:
+        # Nothing can address a sandbox whose record was never written, and
+        # the engine never learned its id: remove it now rather than leave a
+        # running container per retry until the next restart's reconcile.
+        logger.exception("kai-sandbox %s: could not persist its record; removing the container", sandbox_id)
+        await asyncio.to_thread(_remove_by_record, rec)
+        raise _ApiError(500, "failed to create sandbox") from None
     _registry[sandbox_id] = rec
-    await asyncio.to_thread(_save, cfg, rec)
     logger.info("kai-sandbox %s: created (container %s)", sandbox_id, rec.container_id[:12])
     if not await _await_ready(rec, cfg, cfg.ready_timeout_s):
         logger.warning("kai-sandbox %s: envd not ready after %.0fs; answering anyway", sandbox_id, cfg.ready_timeout_s)
@@ -800,8 +858,9 @@ async def delete_sandbox(sandbox_id: str, x_api_key: str | None = Header(default
     # A gone sandbox answers 404, which the SDK turns into ``false`` — what the
     # engine's fire-and-forget teardown expects. Never an error.
     rec = await _require(cfg, sandbox_id)
-    await asyncio.to_thread(_remove_by_record, rec)
-    _forget(cfg, sandbox_id)
+    async with _lock(rec):
+        await asyncio.to_thread(_remove_by_record, rec)
+        _forget(cfg, sandbox_id)
     logger.info("kai-sandbox %s: deleted", sandbox_id)
     return Response(status_code=204)
 
@@ -817,20 +876,24 @@ async def connect_sandbox(
     body = await _json_body(request, optional=True)
     timeout_s = _int_field(body, "timeout", required=False)
     rec = await _require(cfg, sandbox_id)
-    was_paused = rec.state == STATE_PAUSED
-    if was_paused:
-        try:
-            await asyncio.to_thread(_unpause_container, rec)
-        except docker.errors.NotFound:
-            _forget(cfg, sandbox_id)
-            raise _ApiError(404, "sandbox not found") from None
-        rec.state, rec.paused_at = STATE_RUNNING, None
-    # Outwards only: connect must never shorten a deadline setTimeout armed;
-    # the engine re-arms its real TTL right afterwards anyway.
-    want = _deadline(cfg, timeout_s)
-    if want is not None and (rec.expires_at is None or want > rec.expires_at):
-        rec.expires_at = want
-    await asyncio.to_thread(_save, cfg, rec)
+    async with _lock(rec):
+        # Under the lock: a reaper pass that was pausing this sandbox has
+        # finished (and left it paused for us to resume) or has not started
+        # (and will see the extended lease).
+        was_paused = rec.state == STATE_PAUSED
+        if was_paused:
+            try:
+                await asyncio.to_thread(_unpause_container, rec)
+            except docker.errors.NotFound:
+                _forget(cfg, sandbox_id)
+                raise _ApiError(404, "sandbox not found") from None
+            rec.state, rec.paused_at = STATE_RUNNING, None
+        # Outwards only: connect must never shorten a deadline setTimeout
+        # armed; the engine re-arms its real TTL right afterwards anyway.
+        want = _deadline(cfg, timeout_s)
+        if want is not None and (rec.expires_at is None or want > rec.expires_at):
+            rec.expires_at = want
+        await asyncio.to_thread(_save, cfg, rec)
     await _await_ready(rec, cfg, cfg.ready_timeout_s)
     return JSONResponse(_response(cfg, rec), status_code=201 if was_paused else 200)
 
@@ -841,10 +904,12 @@ async def set_timeout(sandbox_id: str, request: Request, x_api_key: str | None =
     body = await _json_body(request, optional=False)
     timeout_s = _int_field(body, "timeout", required=True)
     rec = await _require(cfg, sandbox_id)
-    # Absolute overwrite from now — what lets the engine SHORTEN a deadline it
-    # already armed (its 60 s end-of-turn grace is the only pause it knows).
-    rec.expires_at = _deadline(cfg, timeout_s)
-    await asyncio.to_thread(_save, cfg, rec)
+    async with _lock(rec):
+        # Absolute overwrite from now — what lets the engine SHORTEN a deadline
+        # it already armed (its 60 s end-of-turn grace is the only pause it
+        # knows).
+        rec.expires_at = _deadline(cfg, timeout_s)
+        await asyncio.to_thread(_save, cfg, rec)
     return Response(status_code=204)
 
 
@@ -968,18 +1033,26 @@ async def reap_once(now: float | None = None) -> None:
     now = time.time() if now is None else now
     for rec in list(_registry.values()):
         try:
-            if rec.state == STATE_RUNNING and rec.expires_at is not None and rec.expires_at <= now:
-                if await asyncio.to_thread(_pause_container, rec):
-                    rec.state, rec.paused_at = STATE_PAUSED, now
-                    await asyncio.to_thread(_save, cfg, rec)
-                    logger.info("kai-sandbox %s: paused at deadline", rec.id)
-                else:
-                    # Not there to pause: re-read through _recover on next use.
-                    _registry.pop(rec.id, None)
-            elif rec.state == STATE_PAUSED and rec.paused_at is not None and now - rec.paused_at > cfg.paused_max_age_s:
-                await asyncio.to_thread(_remove_by_record, rec)
-                _forget(cfg, rec.id)
-                logger.info("kai-sandbox %s: removed after %.0f days paused", rec.id, (now - rec.paused_at) / 86400)
+            async with _lock(rec):
+                # Re-read under the lock: a connect or timeout that ran while
+                # we waited may have extended the lease, and then there is
+                # nothing to pause.
+                if rec.state == STATE_RUNNING and rec.expires_at is not None and rec.expires_at <= now:
+                    if await asyncio.to_thread(_pause_container, rec):
+                        rec.state, rec.paused_at = STATE_PAUSED, now
+                        await asyncio.to_thread(_save, cfg, rec)
+                        logger.info("kai-sandbox %s: paused at deadline", rec.id)
+                    else:
+                        # Not there to pause: re-read through _recover on next use.
+                        _registry.pop(rec.id, None)
+                elif (
+                    rec.state == STATE_PAUSED
+                    and rec.paused_at is not None
+                    and now - rec.paused_at > cfg.paused_max_age_s
+                ):
+                    await asyncio.to_thread(_remove_by_record, rec)
+                    _forget(cfg, rec.id)
+                    logger.info("kai-sandbox %s: removed after %.0f days paused", rec.id, (now - rec.paused_at) / 86400)
         except Exception:
             logger.warning("kai-sandbox %s: reaper pass failed", rec.id, exc_info=True)
 
