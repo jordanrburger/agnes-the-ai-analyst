@@ -13199,7 +13199,7 @@ async def chat_page(
     _tools = _chat_tool_floor()
     # …and ONE accessible-package resolution, for the same reason: both
     # resolvers gate on it, and it is a member scan plus a grant join.
-    _pkgs = _chat_accessible_packages(user, conn)
+    _pkgs = _chat_accessible_packages(user=user, conn=conn)
     ctx["chat_agent_reach"] = _chat_agent_reach(
         user, _ready, conn=conn, status=_pkg_status, tools=_tools, accessible=_pkgs
     )
@@ -13497,7 +13497,7 @@ def _chat_round_robin(pools: list[tuple[str, list[str]]], tools: frozenset[str] 
 _CHAT_UNRESOLVED = object()
 
 
-def _chat_accessible_packages(conn: duckdb.DuckDBPyConnection, user: dict):
+def _chat_accessible_packages(*, user: dict, conn: duckdb.DuckDBPyConnection | None):
     """The data packages this caller can reach — ``None`` for god mode.
 
     Read ONCE per render and handed to both resolvers. Each used to resolve it
@@ -13508,6 +13508,14 @@ def _chat_accessible_packages(conn: duckdb.DuckDBPyConnection, user: dict):
     direction as every other unknown on this page. It is indistinguishable from
     god mode here, which is the safe way round — the alternative accuses a
     working grant of being revoked.
+
+    KEYWORD-ONLY, and not for style. The two resolvers either side of it take
+    ``(conn, user)`` and ``(user, …)`` respectively, and the first version of
+    this helper was called with the pair swapped: `get_accessible_ids` raised,
+    the except returned ``None``, and ``None`` is god mode — so gate 2 was
+    silently off for every reader and a revoked package's questions came back.
+    Nothing failed loudly; the capture harness caught it because one agent's
+    reach line named a package the seeded owner cannot reach.
     """
     try:
         from app.resource_types import ResourceType
@@ -13575,7 +13583,9 @@ def _chat_default_starters(
         "scoped": False,
         "state": "unauthored",
     }
-    allowed = _chat_accessible_packages(user, conn) if accessible is _CHAT_UNRESOLVED else accessible
+    allowed = (
+        _chat_accessible_packages(user=user, conn=conn) if accessible is _CHAT_UNRESOLVED else accessible
+    )
     try:
         from src.repositories import data_packages_repo
 

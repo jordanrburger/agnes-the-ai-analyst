@@ -776,6 +776,42 @@ class TestChatEmptyStatePill:
         )
         assert narrowed["blocked"] == 0
 
+    def test_the_route_hands_the_grant_gate_a_user_and_a_connection(self, seeded_app, monkeypatch):
+        """The wiring, not the logic — because a permissive fake cannot see it.
+
+        The test above monkeypatches `get_accessible_ids` with a
+        `lambda *a, **k: frozenset()`, which answers the same whatever it is
+        handed. So when the route called the resolver with its two arguments
+        SWAPPED (`(user, conn)` into a `(conn, user)` signature), that test
+        still passed: the fake returned an empty set either way. The real
+        function raises on a connection where it wants a user, the resolver
+        answers `None`, and `None` is god mode — so gate 2 was silently off
+        for every reader and a revoked package's questions came back.
+
+        A fake that CHECKS what it was handed is the only thing that catches
+        it, and the assertion has to be outside the call (the route swallows
+        resolver failures on purpose, so an assert inside the fake would be
+        caught and turn into a silent pass).
+        """
+        _enable_rail_chat(seeded_app, monkeypatch)
+        import src.rbac as rbac
+        from app.resource_types import ResourceType
+
+        seen: list = []
+
+        def _strict(user, resource_type, conn=None):
+            if isinstance(user, dict) and user.get("id") and isinstance(resource_type, str):
+                seen.append(resource_type)
+            return frozenset()
+
+        monkeypatch.setattr(rbac, "get_accessible_ids", _strict)
+        resp = seeded_app["client"].get("/chat", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200
+        assert ResourceType.DATA_PACKAGE.value in seen, (
+            "the accessible-package gate never ran with a user and a resource type — "
+            "check the resolver's argument order"
+        )
+
     def test_requires_login(self, seeded_app):
         """Same auth gate as every other authenticated page — unauthenticated
         requests redirect to /login rather than rendering (TestClient
