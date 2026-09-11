@@ -70,11 +70,20 @@ Surface (all gated by ``Depends(require_admin)``):
                                                        ``snowflake`` opens a session against the account
                                                        and reads one row of metadata
                                                        (``_test_snowflake_connection``, bounded by
-                                                       ``_SNOWFLAKE_PROBE_TIMEOUT_S``); every other type
-                                                       answers ``{ok: false, status: "unsupported"}``
-                                                       naming the type. Failure is HTTP 200 with
-                                                       ``ok: false`` throughout — only an unknown
-                                                       connection is a status code (404).
+                                                       ``_SNOWFLAKE_PROBE_TIMEOUT_S``); ``databricks``
+                                                       reads the warehouse's own state and, only when
+                                                       it is RUNNING, confirms with a ``SELECT 1``
+                                                       (``_test_databricks_connection`` /
+                                                       ``connectors.databricks.discovery.probe_
+                                                       connection``, bounded by
+                                                       ``_DATABRICKS_PROBE_TIMEOUT_S`` — a STARTING/
+                                                       STOPPED warehouse is a PASS carrying
+                                                       ``wait: true``, never a submitted statement,
+                                                       since that would auto-start it); every other
+                                                       type answers ``{ok: false, status:
+                                                       "unsupported"}`` naming the type. Failure is
+                                                       HTTP 200 with ``ok: false`` throughout — only
+                                                       an unknown connection is a status code (404).
   GET    /api/admin/source-connections/{id}/tables  — list buckets/tables for the "add data
                                                        source" wizard; keboola only, REST-only
                                                        admin-UI helper (see _EXEMPT classification
@@ -141,6 +150,14 @@ CHAT_TOOLS_INTROSPECT_TIMEOUT_S = 300.0
 # cold container has to INSTALL and LOAD a community extension before it can
 # dial at all (`discovery._default_attach_fn`), which the HTTP probe does not.
 _SNOWFLAKE_PROBE_TIMEOUT_S = 45.0
+
+# Ceiling on the Databricks connectivity probe behind `POST .../{id}/test`
+# (connectors/databricks/discovery.py). Plain HTTPS throughout — no cold
+# extension install, unlike Snowflake's 45s — and the SQL half only ever
+# runs against a warehouse the first stage just reported RUNNING, so 20s
+# comfortably covers both stages without ever waiting out a cold start
+# (STARTING/STOPPED skip the SQL stage entirely — see the module docstring).
+_DATABRICKS_PROBE_TIMEOUT_S = 20.0
 
 # The exact keyword surface of the repos' `upsert`s. A rollback replays rows it
 # read with `get`/`list_for_source`, and those carry `created_at`/`updated_at`
@@ -2403,6 +2420,112 @@ async def _test_snowflake_connection(connection_id: str, row: Dict[str, Any]) ->
     return {"ok": True, "project_name": f"{probe['account']}/{probe['database']}"}
 
 
+async def _test_databricks_connection(connection_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+    """Connectivity check for a ``source_type='databricks'`` row.
+
+    Two-stage probe (``connectors.databricks.discovery.probe_connection`` —
+    see its module docstring for the full design): reads the warehouse's own
+    state with no compute, then confirms with ``SELECT 1`` ONLY when that
+    state is RUNNING. A STARTING/STOPPED warehouse is a PASS carrying
+    ``wait: true`` — never a submitted statement, which would auto-start it
+    and turn a form validation into a multi-minute cold start.
+
+    Bounded by ``_DATABRICKS_PROBE_TIMEOUT_S``, same rationale as the
+    Snowflake branch: the abandoned worker thread keeps dialling on its own
+    timeout after this gives up on the WAIT.
+
+    Failure classes, kept apart on purpose (mirrors ``_test_snowflake_
+    connection``'s docstring):
+
+    - :class:`~connectors.databricks.discovery.RemoteAttachHostNotAllowed`
+      — an operator misconfiguration whose message already names the env
+      var to fix, passed through verbatim.
+    - a wait timeout — its own sentence; "we gave up waiting" and "the
+      workspace said no" point the operator at different things.
+    - a stage-1 (warehouse GET) :class:`~connectors.databricks.client.
+      DatabricksApiError` — classified by ``.status``, since that attribute
+      is exactly what ``DatabricksStatementClient._request_json`` sets for
+      transport failure (``None``) vs an HTTP error (the code): no answer
+      at all reads as a possible typo, 401/403 as a bad token, 404 as a
+      wrong warehouse id, anything else as a generic classified failure —
+      never the raw driver text.
+    - everything else — classified to one sentence, full text to the log
+      only.
+
+    A failing OR passing-with-a-wait probe still answers ``{ok: ...}`` at
+    HTTP 200, same convention as every other branch of this endpoint.
+    """
+    from connectors.databricks import discovery
+    from connectors.databricks.client import DatabricksApiError
+    from connectors.databricks.discovery import RemoteAttachHostNotAllowed
+
+    try:
+        probe = await asyncio.wait_for(
+            run_in_threadpool(discovery.probe_connection, row),
+            timeout=_DATABRICKS_PROBE_TIMEOUT_S,
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "connection test for %s (databricks): timed out after %gs",
+            connection_id,
+            _DATABRICKS_PROBE_TIMEOUT_S,
+        )
+        return {
+            "ok": False,
+            "error": (
+                f"connection test timed out after {_DATABRICKS_PROBE_TIMEOUT_S:g}s — the workspace did "
+                "not answer. Check the host and warehouse id, then try again."
+            ),
+        }
+    except RemoteAttachHostNotAllowed as exc:
+        logger.info("connection test for %s (databricks): refused — %s", connection_id, exc)
+        return {"ok": False, "error": str(exc)[:300]}
+    except DatabricksApiError as exc:
+        logger.warning("connection test for %s (databricks): failed — %s", connection_id, exc)
+        return {"ok": False, "error": _classify_databricks_error(exc)}
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        logger.warning("connection test for %s (databricks): failed — %s", connection_id, exc)
+        return {"ok": False, "error": "connection test failed — see server log for detail"}
+
+    if probe is None:
+        logger.info("connection test for %s (databricks): not configured", connection_id)
+        return {
+            "ok": False,
+            "error": (
+                "no credential available for this connection (vault empty, no allowlisted "
+                "secret-ref env var) — store one via PUT .../secret, or complete "
+                "config.host/warehouse_id"
+            ),
+        }
+
+    if not probe.ok:
+        logger.info("connection test for %s (databricks): failed — %s", connection_id, probe.error)
+        return {"ok": False, "error": probe.error or f"warehouse is {probe.state.lower()}"}
+
+    logger.info("connection test for %s (databricks): ok (state=%s, wait=%s)", connection_id, probe.state, probe.wait)
+    result: Dict[str, Any] = {"ok": True, "project_name": probe.warehouse_name or row.get("name") or connection_id}
+    if probe.wait:
+        result["wait"] = True
+        result["detail"] = f"warehouse is {probe.state.lower()} — the first query will wait for it to start"
+    return result
+
+
+def _classify_databricks_error(exc: "DatabricksApiError") -> str:
+    """Map a stage-1 (warehouse GET) failure's ``.status`` to the sentence
+    the failure-mode table (TCRD-277 plan) names for it. ``.status`` is
+    exactly what ``DatabricksStatementClient._request_json`` already sets —
+    ``None`` for a transport failure, the HTTP code for anything the
+    workspace answered with.
+    """
+    if exc.status is None:
+        return "workspace host did not answer — check the host for a typo"
+    if exc.status in (401, 403):
+        return "workspace rejected the token — it may be expired or revoked"
+    if exc.status == 404:
+        return "no warehouse with that id in this workspace"
+    return f"connection test failed (HTTP {exc.status}) — see server log for detail"
+
+
 @router.post("/{connection_id}/test")
 async def test_connection(
     connection_id: str,
@@ -2454,6 +2577,8 @@ async def test_connection(
     source_type = (row.get("source_type") or "").strip().lower()
     if source_type == "snowflake":
         return await _test_snowflake_connection(connection_id, row)
+    if source_type == "databricks":
+        return await _test_databricks_connection(connection_id, row)
     if source_type != "keboola":
         named = source_type or "unknown"
         logger.info("connection test for %s: unsupported source_type %s", connection_id, named)
