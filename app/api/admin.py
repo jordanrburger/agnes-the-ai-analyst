@@ -4607,6 +4607,35 @@ def _databricks_default_catalog(connection_id: str | None) -> str:
     return get_value("data_source", "databricks", "catalog", default="") or ""
 
 
+def _unpinned_catalog_remedy() -> str:
+    """The remedy to offer an UNPINNED row whose catalog resolved to nothing.
+
+    An unpinned row takes its catalog from the type's DEFAULT connection —
+    both here and in materialization (`resolve_source_connection` is
+    `get_default` too), so the two agree. But `registered` counts any
+    connection of the type, so an instance holding Databricks connections
+    where none is marked default answers `registered` and then lands here.
+    Telling that operator to edit instance.yaml points at the wrong lever:
+    the catalog they want is already on a connection row, it is just not the
+    default one. Name that when it is the case, and keep the legacy config
+    advice for an instance with no Databricks connection at all.
+    """
+    try:
+        from src.repositories import source_connections_repo
+
+        repo = source_connections_repo()
+        rows = repo.list(source_type="databricks") or []
+        if rows and repo.get_default("databricks") is None:
+            names = ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
+            return (
+                f"a default Databricks connection ({len(rows)} registered, none marked default: "
+                f"{names}) — an unpinned table resolves its catalog from the default one, or "
+            )
+    except Exception:  # noqa: BLE001 — the remedy hint must never replace the real error
+        logger.exception("databricks: could not inspect connections for the catalog remedy hint")
+    return "data_source.databricks.catalog in instance.yaml / /admin/server-config, or "
+
+
 def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
     """Enforce Databricks-specific shape on a register/update request.
 
@@ -4659,7 +4688,7 @@ def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
                 + (
                     f"catalog on connection '{req.connection_id}', or "
                     if req.connection_id
-                    else "data_source.databricks.catalog in instance.yaml / /admin/server-config, or "
+                    else _unpinned_catalog_remedy()
                 )
                 + "use a dotted bucket 'catalog.schema'"
             ),

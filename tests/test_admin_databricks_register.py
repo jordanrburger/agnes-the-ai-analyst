@@ -429,3 +429,49 @@ def test_unpinned_schema_only_bucket_falls_back_to_legacy_catalog_without_any_co
     listed = c.get("/api/admin/registry", headers=_auth(token)).json()
     row = next(t for t in listed["tables"] if t["name"] == "dbx_legacy_cat")
     assert row["source_query"] == "SELECT * FROM `legacy_ws`.`sales`.`orders`", row["source_query"]
+
+
+class TestTheUnpinnedCatalogErrorNamesTheRightLever:
+    """`registered` counts ANY connection of the type; an unpinned row
+    resolves its catalog from the DEFAULT one. An instance holding Databricks
+    connections with none marked default therefore answers `registered` and
+    then 422s — and the error used to send that operator to instance.yaml,
+    which is not where their catalog is."""
+
+    def _register(self, seeded_app, **overrides):
+        payload = {
+            "name": "unpinned_dbx",
+            "source_type": "databricks",
+            "bucket": "sales",  # schema only — needs a catalog from somewhere
+            "source_table": "orders",
+            "query_mode": "materialized",
+        }
+        payload.update(overrides)
+        return seeded_app["client"].post(
+            "/api/admin/register-table",
+            json=payload,
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+
+    def test_a_non_default_connection_is_named_instead_of_instance_yaml(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        source_connections_repo().create(
+            id="dbx-not-default",
+            name="warehouse-eu",
+            source_type="databricks",
+            config={"host": "https://dbc.example.com", "warehouse_id": "w1"},
+            token_env="DATABRICKS_TOKEN",
+            is_default=False,
+        )
+        r = self._register(seeded_app)
+        assert r.status_code == 422, r.text
+        detail = r.json()["detail"]
+        assert "none marked default" in detail, detail
+        assert "'warehouse-eu'" in detail, detail
+        assert "instance.yaml" not in detail, "the catalog is on a connection row, not in the config file"
+
+    def test_with_no_connection_at_all_the_legacy_config_is_still_the_advice(self, seeded_app):
+        r = self._register(seeded_app, name="unpinned_dbx_noconn")
+        assert r.status_code == 422, r.text
+        assert "data_source.databricks.catalog" in r.json()["detail"]
