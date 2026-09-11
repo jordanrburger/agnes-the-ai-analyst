@@ -39,6 +39,7 @@ from app.api.builder_core import (
     ATTACHMENT_JOB,
     ENGINE_MODEL,
     ENGINE_STUB,
+    MAX_ATTACHMENTS,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
     SUGGESTIONS_DESCRIPTION,
@@ -124,7 +125,12 @@ class EntityTurnRequest(BaseModel):
     #: message would make one attachment the permanent cost of the
     #: conversation. What survives is whatever the author accepted into the
     #: panel, which the prompt shows them anyway.
-    attachments: List[BuilderAttachment] = Field(default_factory=list)
+    #
+    # Capped HERE, not only in `clamp_attachments`: that trim runs after
+    # Pydantic has already built and length-clipped every element, so an
+    # array of thousands of near-cap entries would be allocated in full and
+    # then thrown away — cost with no answer at the end of it.
+    attachments: List[BuilderAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
 
 SYSTEM = """You are the builder inside Agnes, a governed data platform, helping
@@ -331,10 +337,20 @@ def _prompt(
     lines += attachments_prompt_section(attachments or [])
     lines.append("")
     lines.append(OPENING_JOB if is_opening_turn(message, history) else f"Author: {message}")
-    if attachments:
-        lines.append("")
-        lines.append(ATTACHMENT_JOB)
     return "\n".join(lines)
+
+
+def _system(attachments: Optional[List[BuilderAttachment]] = None) -> str:
+    """The system channel for this turn.
+
+    ``ATTACHMENT_JOB`` rides here rather than in the prompt on purpose: it is
+    the rule for how to treat a third-party document, and the document is in
+    the prompt. A rule concatenated onto the same untrusted string it governs
+    is a rule the document is allowed to argue with.
+    """
+    if not attachments:
+        return SYSTEM
+    return SYSTEM + "\n" + ATTACHMENT_JOB
 
 
 def _sanitize_patch(raw: Any, *, entity_type: str, categories: List[str]) -> Dict[str, Any]:
@@ -455,7 +471,12 @@ def _open_slot_label(entity_type: str, draft: Dict[str, Any]) -> Optional[str]:
 
 
 def _llm_turn(
-    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+    prompt: str,
+    schema: Dict[str, Any],
+    *,
+    system: str = SYSTEM,
+    user_id: str | None = None,
+    subject_id: str | None = None,
 ) -> Dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from app.instance_config import load_instance_config
@@ -473,7 +494,7 @@ def _llm_turn(
             max_tokens=4000,
             json_schema=schema,
             schema_name="entity_builder_turn",
-            system=SYSTEM,
+            system=system,
         )
 
 
@@ -524,7 +545,9 @@ async def entity_builder_turn(
         try:
             # No subject_id: an entity draft has no row until Save — there is
             # nothing yet to attribute this turn's calls to.
-            result = await asyncio.to_thread(_llm_turn, prompt, schema, user_id=user["id"])
+            result = await asyncio.to_thread(
+                _llm_turn, prompt, schema, system=_system(attachments), user_id=user["id"]
+            )
         except ValueError as e:
             # Nothing configured — say so in a way the page can act on, and
             # keep the hand-editable panel as the working path.

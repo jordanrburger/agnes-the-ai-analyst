@@ -27,12 +27,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.builder_core import (
+    ATTACHMENT_JOB,
     MAX_ATTACHMENT_CHARS,
+    MAX_ATTACHMENTS,
     BuilderAttachment,
     attachments_prompt_section,
     clamp_attachments,
 )
-from app.api.entity_builder import _prompt
+from app.api.entity_builder import SYSTEM, _prompt, _system
 from app.auth.jwt import create_access_token
 
 
@@ -130,8 +132,31 @@ class TestTheMaterialReachesThePromptSafely:
         assert "BEGIN ATTACHED FILE" in prompt
         # The half that matters on screen: the page parks a patch over work
         # the author already has, so a reply announcing the change would be
-        # describing something that has not happened.
-        assert "OFFERED" in prompt
+        # describing something that has not happened. It is stated in the
+        # SYSTEM channel, not here — see the sibling test.
+        assert "OFFERED" in _system([BuilderAttachment(**_file())])
+
+    def test_the_rule_for_the_material_rides_the_system_channel(self):
+        """A rule concatenated onto the same untrusted string it governs is a
+        rule the document is allowed to argue with. `ATTACHMENT_JOB` is sent
+        via `system=`, next to the standing rules — not appended to the
+        prompt the fenced runbook is sitting in."""
+        with_file = _system([BuilderAttachment(**_file())])
+        assert ATTACHMENT_JOB in with_file
+        assert SYSTEM in with_file
+        prompt = _prompt(
+            entity_type="skill",
+            message="",
+            history=[],
+            draft={"name": "", "description": "", "category": "", "body": ""},
+            categories=["Data"],
+            attachments=[BuilderAttachment(**_file())],
+        )
+        assert ATTACHMENT_JOB not in prompt
+
+    def test_a_turn_with_no_file_gets_the_standing_system_prompt_only(self):
+        assert _system() == SYSTEM
+        assert _system([]) == SYSTEM
 
     def test_a_turn_with_no_file_is_unchanged(self):
         prompt = _prompt(
@@ -142,7 +167,7 @@ class TestTheMaterialReachesThePromptSafely:
             categories=["Data"],
         )
         assert "ATTACHED FILE" not in prompt
-        assert "OFFERED" not in prompt
+        assert "OFFERED" not in _system()
 
 
 class TestCaps:
@@ -171,6 +196,21 @@ class TestCaps:
             [BuilderAttachment(**_file(text="  ", name="blank.md")), BuilderAttachment(**_file(name="real.md"))]
         )
         assert [a.name for a in kept] == ["real.md"]
+
+    def test_a_flood_of_attachments_is_refused_at_the_schema_boundary(self, client):
+        """`clamp_attachments` runs AFTER Pydantic has built and clipped every
+        element, so without a cap on the list itself an array of thousands of
+        near-cap entries would be allocated in full and then thrown away —
+        cost with no answer at the end of it. The page never sends more than
+        one, so this can only be a client bug."""
+        r = _turn(client, message="hi", attachments=[_file(name=f"f{i}.md") for i in range(3)])
+        assert r.status_code == 422
+
+    def test_the_list_cap_and_the_trim_agree(self):
+        from app.api.entity_builder import EntityTurnRequest
+
+        field = EntityTurnRequest.model_fields["attachments"]
+        assert any(getattr(m, "max_length", None) == MAX_ATTACHMENTS for m in field.metadata)
 
     def test_the_page_and_the_server_cap_at_the_same_number(self):
         """The page truncates and SAYS so ('the first 20,000 of 84,000'). If

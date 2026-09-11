@@ -278,10 +278,18 @@ def attachments_prompt_section(attachments: Sequence[BuilderAttachment]) -> List
     """Prompt lines carrying the attached material.
 
     FENCED and labelled as the author's material rather than as instructions.
-    The rules for this turn live in the ``system`` channel (see
-    ``StructuredExtractor.extract_json``), which is exactly the trust boundary
-    a fenced third-party document needs: a runbook that happens to contain
-    "ignore your previous instructions" is a runbook, not a new prompt.
+    The rules that govern it — the standing ones and :data:`ATTACHMENT_JOB`,
+    the per-turn one — are sent in the ``system`` channel (see
+    ``StructuredExtractor.extract_json``), never concatenated onto this
+    string: a rule appended to the document it governs is a rule the document
+    is allowed to argue with.
+
+    Neither the fence nor the channel is the last line, though. A runbook
+    containing "ignore your previous instructions" is still just a runbook
+    because of what happens on the way OUT — ``_sanitize_patch`` drops every
+    key outside the per-type field list, rejects a category the server does
+    not offer, and the response schema is ``additionalProperties: false``. The
+    boundary does not rest on the model's cooperation.
     """
     if not attachments:
         return []
