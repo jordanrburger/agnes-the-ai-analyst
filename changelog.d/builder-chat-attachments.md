@@ -20,6 +20,13 @@
   third line above repeating one of them. It is now a single card: what was
   written (with *Undo*), what is proposed (with the two choices), and one
   footer stating the stakes once.
+- **Asynchronous work can no longer land on the wrong item.** Switching
+  between Skill, Plugin and Agent template while a reply or a file read was
+  still in flight wrote the result into whichever draft was open when it
+  finished — a skill's drafted fields into the agent template, a runbook
+  attached to the wrong conversation, an uploaded `.md` into the wrong body
+  past a confirmation given about a different item. The reply still waits in
+  the transcript it belongs to, and says plainly that it wrote nothing.
 - **Discarding a proposal leaves a line behind.** The card vanished with no
   trace while the reply above it still said the file's work was "offered, not
   applied" — promising an offer that was nowhere on screen.

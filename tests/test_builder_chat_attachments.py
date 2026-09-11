@@ -1318,3 +1318,49 @@ class TestSavingActuallyEndsInTheSavedState:
         assert "justSaved = { id: created.id" in block, (
             "nothing sets justSaved, so touchDraft can never stand the banner down"
         )
+
+
+class TestAsyncWorkNeverLandsOnTheWrongType:
+    """Found by Devin on PR #2451. `chooseType` REPLACES `draft` with a fresh
+    object, so anything asynchronous that writes through the global `draft` or
+    `type` after a switch writes into the wrong item — and `persist()` stores
+    it there. Three such handlers: the turn, the conversation's file read, and
+    the panel upload's file read."""
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    def test_a_turn_that_outlives_its_type_writes_no_panel(self, page):
+        """The reply still files under `sentType` — it is waiting when the
+        author switches back. What must not happen is the patch landing on
+        whatever draft is open now: every blank field on the incoming item
+        reads as free to overwrite, because the "did they touch it" test
+        compares against a snapshot of a different item entirely."""
+        block = page.split("}).then(function (body) {")[1].split("}).catch(function (err)")[0]
+        assert "if (sentType !== type) {" in block
+        guard = block.index("if (sentType !== type) {")
+        assert guard < block.index("var patch = body.patch || {};"), (
+            "the patch is applied before the type is checked"
+        )
+        assert "replyRow.note =" in block[guard:block.index("var patch = body.patch")], (
+            "the reply claims it drafted something and nothing says otherwise"
+        )
+
+    def test_both_file_readers_check_the_type_they_started_on(self, page):
+        """Reading is asynchronous. A switch landing inside it put the chat's
+        runbook on the other type's composer, and the panel's upload into the
+        other type's body — past a confirmation given about a different item."""
+        assert page.count("var readType = type;") == 2, (
+            "a FileReader lost its type capture, or a third one was added without one"
+        )
+        for marker in ("function takeChatFile(file, droppedCount, otherNames) {", "function takeFile(file) {"):
+            body = page.split(marker)[1].split("\n  }\n")[0]
+            assert "var readType = type;" in body, f"{marker}: no type captured before the read"
+            assert "if (readType !== type) {" in body, f"{marker}: onload does not check the type"
+
+    def test_the_chat_file_is_filed_under_the_type_it_was_dropped_on(self, page):
+        body = page.split("function takeChatFile(file, droppedCount, otherNames) {")[1].split("\n  }\n")[0]
+        assert "convFiles[readType] = {" in body, "the attachment is filed under the global type"

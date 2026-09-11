@@ -2432,6 +2432,26 @@
          same rule; this is the half that survives a model which, unlike the
          stub, actually returns some. */
       convEngine = body.engine || null;
+      /* The author switched type while this turn was in the air. The reply is
+         already filed under `sentType` above, so it is waiting for them when
+         they switch back — but everything below this line writes the PANEL,
+         and the panel is now a different item. `chooseType` REPLACES `draft`
+         with a fresh object, so `draft[k] = patch[k]` would write a skill's
+         patch into the agent draft, and `persist()` would store it there.
+         Worse, the "has the author touched this field" test compares `draft`
+         against `sentDraft` — two unrelated items once the type moves — so
+         every blank field on the incoming draft reads as free to overwrite.
+         Stop here; `.finally` still clears `convBusy` and repaints.
+
+         Say so on the reply. The model's prose claims it drafted something
+         ("Drafted that into the panel"), and the panel it meant was not
+         changed — so without this the transcript tells the author, on their
+         return, that work was done that was not. */
+      if (sentType !== type) {
+        replyRow.note = 'Nothing was written — you moved to another type while this was answering. ' +
+          'Ask again and it will draft into the panel.';
+        return;
+      }
       /* Applying a patch used to be `draft[k] = patch[k]` for every key, then
          a wholesale rebuild of the panel — so a reply landing while someone
          typed took their caret and, if it touched that field, their text.
@@ -4265,8 +4285,21 @@
       return;
     }
 
+    /* The type this file was dropped ON. Reading is asynchronous, and a
+       switch landing before `onload` would file the runbook under whatever is
+       open now: `convFiles[type]` and `draft.pending_file_name` both read the
+       GLOBAL, so the wrong composer would show the card and the wrong turn
+       would send its text. */
+    var readType = type;
     var reader = new FileReader();
     reader.onload = function () {
+      if (readType !== type) {
+        /* Not silently. A card that never appears reads as a broken drop, and
+           the author would try again rather than understand what happened. */
+        toast('Did not attach ' + file.name + ' — you switched to ' + cfg().label.toLowerCase() +
+              ' while it was being read. Drop it again if you want it here.', 'info', 9000);
+        return;
+      }
       var text = String(reader.result == null ? '' : reader.result);
       if (!text.trim()) { toast('That file read as empty.', 'error'); return; }
       /* Read as UTF-8. A CSV exported from a spreadsheet on Windows is often
@@ -4281,7 +4314,7 @@
       }
       var total = text.length;
       var truncated = total > MAX_ATTACH_CHARS;
-      convFiles[type] = {
+      convFiles[readType] = {
         name: file.name,
         text: truncated ? text.slice(0, MAX_ATTACH_CHARS) : text,
         totalChars: total,
@@ -4374,8 +4407,19 @@
       return;
     }
 
+    /* Same rule as the conversation's own reader above: reading is
+       asynchronous, `draft` is replaced wholesale by a type switch, and this
+       handler writes the BODY. Landing after a switch would drop the uploaded
+       document into the other item — past a confirmation the author gave
+       about a different one. */
+    var readType = type;
     var reader = new FileReader();
     reader.onload = function () {
+      if (readType !== type) {
+        toast('Did not load ' + file.name + ' — you switched to ' + cfg().label.toLowerCase() +
+              ' while it was being read. Choose it again if you want it here.', 'info', 9000);
+        return;
+      }
       draft.body = String(reader.result == null ? '' : reader.result);
       draft.source_mode = 'upload';
       draft.source_file = { name: file.name, size: file.size };
