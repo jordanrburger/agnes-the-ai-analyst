@@ -796,3 +796,56 @@ class TestWholeItemSweepCleansLikeTheAdminPath:
         assert row["status"] == "blocked_llm", "the sweep keeps the candidate's verdict, it does not tombstone it"
         assert row["bundle_purged_at"] is not None
 
+
+
+def test_the_sweep_hands_the_record_cleanup_every_repo_it_resolved():
+    """Partial injection is the footgun: the sweep used to pass three repos
+    into ``purge_entity_records`` and leave votes, lint and grants to the
+    factory. A caller holding its own repos (a test on a tmp database, an
+    admin path on one connection) would then clean half the records
+    somewhere else than the entity. Whatever the sweep resolves, it hands
+    over — asserted on the call itself, since production resolves every repo
+    the same way and cannot show the difference."""
+    from unittest.mock import patch
+
+    import src.store_guardrails.purge as purge_mod
+
+    sentinels = {name: object() for name in ("subs", "ents", "installs", "votes", "lint", "grants")}
+
+    class _Subs:
+        def find_purge_candidates(self, **_):
+            return [("sub-1", "entity-1")]
+
+        def mark_bundle_purged(self, *a, **k):
+            return None
+
+    subs = _Subs()
+    seen: dict = {}
+
+    def _fake_purge(entity_id, **kwargs):
+        seen.update(kwargs)
+        seen["entity_id"] = entity_id
+        return {"installs_removed": 0, "submissions_tombstoned": 0, "votes_removed": 0}
+
+    with (
+        patch.object(purge_mod, "safe_to_remove_whole_item", return_value=True),
+        patch.object(purge_mod, "_rmtree", return_value=True),
+        patch.object(purge_mod, "purge_entity_records", _fake_purge),
+    ):
+        purge_mod.purge_blocked_bundles(
+            ttl_days=1,
+            store_dir_resolver=lambda: Path("/nonexistent"),
+            subs_repo=subs,
+            ents_repo=sentinels["ents"],
+            installs_repo=sentinels["installs"],
+            votes_repo=sentinels["votes"],
+            lint_repo=sentinels["lint"],
+            grants_repo=sentinels["grants"],
+        )
+
+    assert seen.get("entity_id") == "entity-1", seen
+    for name in ("ents", "installs", "votes", "lint", "grants"):
+        assert seen.get(f"{name}_repo") is sentinels[name], (
+            f"{name}_repo was not handed to purge_entity_records — it would fall back to the factory"
+        )
+    assert seen.get("subs_repo") is subs

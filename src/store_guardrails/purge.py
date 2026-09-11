@@ -88,6 +88,9 @@ def purge_blocked_bundles(
     subs_repo: Any = None,
     ents_repo: Any = None,
     installs_repo: Any = None,
+    votes_repo: Any = None,
+    lint_repo: Any = None,
+    grants_repo: Any = None,
 ) -> Dict[str, Any]:
     """Remove bundle bytes for terminal-blocked submissions older than TTL.
 
@@ -106,6 +109,12 @@ def purge_blocked_bundles(
         installs_repo: injectable ``user_store_installs`` repo (tests);
             defaults to ``user_store_installs_repo()``. Needed to tell an
             upload nobody has from one people are depending on.
+        votes_repo, lint_repo, grants_repo: the rest of what the record
+            cleanup touches. The sweep does not use them itself, but it
+            resolves them so ``purge_entity_records`` gets EVERY repo from
+            one place. Injecting a subset would leave the remainder to the
+            factory, so a caller holding repos on its own connection would
+            clean votes, lint and grants somewhere else than the entity.
 
     Returns dict with ``purged`` (int), ``ids`` (list[str]),
     ``items_spared`` (int — candidates whose item was left standing) and
@@ -138,6 +147,18 @@ def purge_blocked_bundles(
         from src.repositories import user_store_installs_repo
 
         installs_repo = user_store_installs_repo()
+    if votes_repo is None:
+        from src.repositories import store_entity_votes_repo
+
+        votes_repo = store_entity_votes_repo()
+    if lint_repo is None:
+        from src.repositories import store_lint_repo
+
+        lint_repo = store_lint_repo()
+    if grants_repo is None:
+        from src.repositories import resource_grants_repo
+
+        grants_repo = resource_grants_repo()
 
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(days=int(ttl_days))
@@ -190,6 +211,9 @@ def purge_blocked_bundles(
                             subs_repo=subs_repo,
                             ents_repo=ents_repo,
                             installs_repo=installs_repo,
+                            votes_repo=votes_repo,
+                            lint_repo=lint_repo,
+                            grants_repo=grants_repo,
                         )
                     except Exception as e:
                         # The directory is already gone, but the entity row
