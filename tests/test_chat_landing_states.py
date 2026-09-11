@@ -335,11 +335,13 @@ class TestPerPackageReadiness:
 class _AgentsRepo:
     def __init__(self, rows, scope=None):
         self._rows, self._scope = rows, scope or {}
+        self.scope_reads: list[str] = []
 
     def list_for_user(self, user_id):
         return self._rows
 
     def get_scope(self, agent_id):
+        self.scope_reads.append(agent_id)
         return self._scope.get(agent_id, [])
 
 
@@ -364,7 +366,9 @@ def reach(monkeypatch):
         import src.rbac as rbac
         import src.repositories as repos
 
-        monkeypatch.setattr(repos, "agents_repo", lambda: _AgentsRepo(agent_rows, scope))
+        agents = _AgentsRepo(agent_rows, scope)
+        run.agents = agents
+        monkeypatch.setattr(repos, "agents_repo", lambda: agents)
         monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages(packages))
         monkeypatch.setattr(repos, "memory_domains_repo", lambda: _Nothing())
         monkeypatch.setattr(repos, "file_corpora_repo", lambda: _Nothing())
@@ -511,3 +515,16 @@ class TestWhatAnAgentMayOffer:
 
         monkeypatch.setattr(repos, "agents_repo", _boom)
         assert web_router._chat_agent_reach({"id": "u1"}, None) == {}
+
+
+def test_an_agents_scope_is_read_at_most_once_per_render(reach):
+    """Both hydration helpers need the `agent_scope` rows and each used to
+    fetch its own, so an owner with ten agents paid up to twenty reads for ten
+    answers — on every /chat render."""
+    reach(
+        [_agent(knowledge="[]", plugins="[]")],
+        [PKG],
+        status={"p1": "ready"},
+        scope={"a1": [{"item_type": "data_package", "item_id": "p1"}]},
+    )
+    assert reach.agents.scope_reads == ["a1"], reach.agents.scope_reads

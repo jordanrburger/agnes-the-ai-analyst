@@ -13681,6 +13681,9 @@ def _chat_agent_reach(
     # One cache per render: several agents commonly share a package, and each
     # miss is a repo read.
     _seen: dict = {}
+    # …and one `agent_scope` read per agent at most, shared by both hydration
+    # helpers below rather than one each.
+    _scope_cache: dict = {}
 
     def _resolve(item_id: str):
         if item_id in _seen:
@@ -13715,7 +13718,8 @@ def _chat_agent_reach(
         # enforces for it — and then offered it the caller's whole default
         # set, questions it would refuse. Hydrated through the same helper the
         # agents API reads with, so the landing and the builder agree.
-        raw = _chat_agent_knowledge(row)
+        _scope = _chat_agent_scope_rows(row, _scope_cache)
+        raw = _chat_agent_knowledge(row, _scope)
         for item_id in raw[:12]:
             hit = _resolve((item_id or "").strip())
             if not hit:
@@ -13756,7 +13760,7 @@ def _chat_agent_reach(
         blocked = [i for i in reach if i["status"] != CHAT_PKG_READY]
         out[slug] = {
             "reach": reach,
-            "skills": _chat_agent_skills(row),
+            "skills": _chat_agent_skills(row, _scope),
             "starters": starters,
             # Declared scope, not RESOLVED scope. An empty declaration means
             # "reaches whatever its owner reaches" and a non-empty one means
@@ -13775,35 +13779,67 @@ def _chat_agent_reach(
     return out
 
 
-def _chat_agent_knowledge(row: dict) -> list[str]:
-    """The agent's knowledge ids, from wherever its scope was written.
+def _chat_agent_scope_rows(row: dict, cache: dict) -> list[dict]:
+    """This agent's ``agent_scope`` rows, read at most once per render.
 
-    The builder writes the JSON column; the governance API and the CLI write
-    ``agent_scope`` rows and leave the column at ``[]``. Both are real scopes
-    and the runtime enforces either, so the landing has to read either.
+    Both hydration helpers below need them and each used to fetch its own, so
+    an owner with ten agents paid up to twenty reads for ten answers. Keyed by
+    agent id, with the failure memoized too — a registry that cannot answer
+    must not be asked again per helper.
+    """
+    agent_id = row.get("id")
+    if agent_id in cache:
+        return cache[agent_id]
+    rows: list[dict] = []
+    try:
+        from src.repositories import agents_repo
+
+        rows = agents_repo().get_scope(agent_id) or []
+    except Exception:
+        logger.debug("chat empty state: agent scope hydrate unavailable", exc_info=True)
+    cache[agent_id] = rows
+    return rows
+
+
+def _chat_decode_list(value) -> list[str]:
+    """A builder JSON-text column as a list of non-blank ids.
+
+    The column is TEXT that the list endpoint decodes and this path may see
+    either shape; a malformed value is an empty declaration, never a crash.
     """
     import json
 
-    raw = row.get("knowledge") or []
+    raw = value or []
     if isinstance(raw, str):
         try:
             raw = json.loads(raw) or []
         except Exception:
             raw = []
-    raw = [str(i) for i in raw if str(i or "").strip()]
-    if raw:
-        return raw
-    try:
-        from src.repositories import agents_repo
-
-        scope = agents_repo().get_scope(row["id"]) or []
-    except Exception:
-        logger.debug("chat empty state: agent scope hydrate unavailable", exc_info=True)
-        return raw
-    return [r["item_id"] for r in scope if r.get("item_type") in ("data_package", "memory_domain", "collection")]
+    if not isinstance(raw, list):
+        return []
+    return [str(i).strip() for i in raw if str(i or "").strip()]
 
 
-def _chat_agent_skills(row: dict) -> list[str]:
+def _chat_agent_knowledge(row: dict, scope_rows: list[dict]) -> list[str]:
+    """The agent's knowledge ids, from wherever its scope was written.
+
+    The builder writes the JSON column; the governance API and the CLI write
+    ``agent_scope`` rows and leave the column at ``[]``. Both are real scopes
+    and the runtime enforces either, so the landing has to read either — the
+    same "only fill an EMPTY declaration" contract the agents API hydrates
+    with, so an axis the owner deliberately cleared stays cleared.
+    """
+    declared = _chat_decode_list(row.get("knowledge"))
+    if declared:
+        return declared
+    return [
+        str(r["item_id"])
+        for r in scope_rows
+        if r.get("item_type") in ("data_package", "memory_domain", "collection") and r.get("item_id")
+    ]
+
+
+def _chat_agent_skills(row: dict, scope_rows: list[dict]) -> list[str]:
     """The agent's declared skills, by name, or ``[]`` when it narrows none.
 
     The stored ids are ``<marketplace>/<plugin>`` grant ids, so the readable
@@ -13811,25 +13847,14 @@ def _chat_agent_skills(row: dict) -> list[str]:
     nothing is not narrowed, and an empty list is how the client knows to say
     nothing rather than "0 skills".
     """
-    import json
-
-    raw = row.get("plugins") or []
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw) or []
-        except Exception:
-            raw = []
-    names = [str(p).rsplit("/", 1)[-1].strip() for p in raw if str(p or "").strip()]
-    if names:
-        return names[:12]
-    try:
-        from src.repositories import agents_repo
-
-        scope = agents_repo().get_scope(row["id"]) or []
-    except Exception:
-        logger.debug("chat empty state: agent skill hydrate unavailable", exc_info=True)
-        return []
-    return [r["item_id"].rsplit("/", 1)[-1] for r in scope if r.get("item_type") == "plugin"][:12]
+    declared = [p.rsplit("/", 1)[-1] for p in _chat_decode_list(row.get("plugins"))]
+    if declared:
+        return declared[:12]
+    return [
+        str(r["item_id"]).rsplit("/", 1)[-1]
+        for r in scope_rows
+        if r.get("item_type") == "plugin" and r.get("item_id")
+    ][:12]
 
 
 def _chat_agent_state(*, declared: int, resolved: int, blocked: list[dict], starters: list[dict]) -> str:
