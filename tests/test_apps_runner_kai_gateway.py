@@ -923,3 +923,53 @@ def test_readyz_names_what_a_create_needs(gateway, monkeypatch):
     r = client.get("/e2b/readyz")
     assert r.status_code == 503 and r.json()["checks"] == {"api_key": True, "image": False, "network": False}
     assert client.get("/e2b/healthz").status_code == 200  # liveness stays liveness
+
+
+# --- review follow-ups, round 4 --------------------------------------------------
+
+
+def test_recovery_stamps_paused_at_for_a_container_paused_before_the_save(gateway, monkeypatch):
+    """Sidecar died between `docker pause` and `_save`: the file says running,
+    the daemon says paused. Recovery must stamp paused_at or the paused-age
+    reaper never retires the sandbox."""
+    client, fake, _envd, _state_dir = gateway
+    monkeypatch.setenv("KAI_SANDBOX_PAUSED_MAX_AGE_S", "100")
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    fake.containers.by_name["agnes-kaisbx-" + sid].status = "paused"
+    gw.reset_state()
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).json()["state"] == "paused"
+    rec = gw._registry[sid]
+    assert rec.paused_at is not None
+    _run(gw.reap_once(time.time() + 200))
+    assert "agnes-kaisbx-" + sid not in fake.containers.by_name  # retired after the max age
+
+
+def test_forget_closes_the_envd_client_on_its_own_loop_from_a_worker_thread():
+    import asyncio
+
+    closed = asyncio.Event()
+
+    class FakeClient:
+        async def aclose(self):
+            closed.set()
+
+    async def scenario():
+        rec = gw.Sandbox(
+            id="kai" + "c" * 12,
+            container_id="x" * 64,
+            container_name="agnes-kaisbx-kai" + "c" * 12,
+            created_at=time.time(),
+            expires_at=None,
+            state="running",
+            metadata={},
+            template_id="kai",
+        )
+        rec.client, rec.client_loop = FakeClient(), asyncio.get_running_loop()
+        gw._registry[rec.id] = rec
+        # The path _inspect takes: a sync worker thread drops the record.
+        await asyncio.to_thread(gw._forget, gw._cfg(), rec.id)
+        await asyncio.wait_for(closed.wait(), 2)
+        assert rec.client is None and rec.id not in gw._registry
+
+    _run(scenario())

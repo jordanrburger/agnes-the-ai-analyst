@@ -308,15 +308,23 @@ def _save(cfg: GatewayConfig, rec: Sandbox) -> None:
         raise
 
 
+def _close_client(rec: Sandbox) -> None:
+    """Close the record's pooled envd client on the loop that owns its
+    sockets — callable from that loop, another loop or a worker thread alike
+    (``_forget`` runs inside ``to_thread`` when an inspection finds the
+    container gone). Nothing to do when the owning loop is already closed."""
+    client, loop = rec.client, rec.client_loop
+    rec.client, rec.client_loop = None, None
+    if client is None or loop is None or loop.is_closed():
+        return
+    with contextlib.suppress(RuntimeError):
+        asyncio.run_coroutine_threadsafe(client.aclose(), loop)
+
+
 def _forget(cfg: GatewayConfig, sandbox_id: str) -> None:
     rec = _registry.pop(sandbox_id, None)
-    if rec is not None and rec.client is not None:
-        client, rec.client = rec.client, None
-        # Fire-and-forget close; the loop may be gone in a sync caller.
-        try:
-            asyncio.get_running_loop().create_task(client.aclose())
-        except RuntimeError:
-            pass
+    if rec is not None:
+        _close_client(rec)
     try:
         _state_path(cfg, sandbox_id).unlink()
     except FileNotFoundError:
@@ -434,7 +442,11 @@ def _recover(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
     status = _inspect(cfg, rec)
     if status is None:
         return None
-    rec.state = STATE_PAUSED if status == STATE_PAUSED else STATE_RUNNING
+    # Authoritative: nothing else holds this record yet. Also stamps paused_at
+    # for a container the daemon paused but whose record was never saved as
+    # such (sidecar gone between `docker pause` and `_save`) — without the
+    # stamp the paused-age reaper could never retire it.
+    _adopt_status(rec, status, authoritative=True)
     return rec
 
 
@@ -635,12 +647,7 @@ def _client(rec: Sandbox) -> httpx.AsyncClient:
     # touch sockets a closed loop owns.
     loop = asyncio.get_running_loop()
     if rec.client is not None and rec.client_loop is not loop:
-        stale, stale_loop = rec.client, rec.client_loop
-        rec.client = None
-        if stale_loop is not None and not stale_loop.is_closed():
-            # Its sockets belong to that loop; close them there, not here.
-            with contextlib.suppress(RuntimeError):
-                asyncio.run_coroutine_threadsafe(stale.aclose(), stale_loop)
+        _close_client(rec)  # its sockets belong to that loop; close them there
     if rec.client is None:
         rec.client_loop = loop
         rec.client = httpx.AsyncClient(
