@@ -1628,6 +1628,38 @@ function _registerErrorText(b) {{ return (b && b.detail) || "error"; }}
         for s in out["statuses"]:
             assert s["text"] == "✓ registered"
 
+    def test_two_rows_naming_the_same_table_register_it_once(self):
+        """Duplicate rows derive the same registry id: the first POST
+        registers, the second comes back 409, and a MATCHING 409 counts as
+        already-registered — so the same table id went to the bundle board
+        twice. Deduplicated before posting, like the Snowflake editor."""
+        out = self._run(
+            [
+                {"schema": "sales", "table": "orders"},
+                {"schema": "sales", "table": "orders"},
+                {"schema": "marketing", "table": "orders"},
+            ]
+        )
+        names = [c["name"] for c in out["postCalls"]]
+        assert names == ["sales_orders", "marketing_orders"], names
+        ids = [entry["id"] for entry in out["result"]["ok"]]
+        assert ids == ["sales_orders", "marketing_orders"], ids
+        assert len(set(ids)) == len(ids), f"the bundle board received a duplicate table id: {ids}"
+        assert out["result"]["failed"] == 0
+        assert out["registryCalls"] == 0, "a deduplicated row never collides, so no 409 lookup is needed"
+        # The dropped row says why instead of sitting blank.
+        assert "same table as an earlier row" in out["statuses"][1]["text"], out["statuses"]
+
+    def test_case_and_spacing_differences_still_count_as_the_same_table(self):
+        out = self._run(
+            [
+                {"schema": "Sales", "table": "Orders"},
+                {"schema": "sales", "table": "orders"},
+            ]
+        )
+        assert len(out["postCalls"]) == 1, out["postCalls"]
+        assert len(out["result"]["ok"]) == 1
+
     def test_409_with_matching_existing_row_is_treated_as_already_registered(self):
         out = self._run(
             [{"schema": "sales", "table": "orders"}],

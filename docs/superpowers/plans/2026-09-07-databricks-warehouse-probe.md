@@ -183,8 +183,13 @@ passes against an unprobed source is the bug reproduced. For each of the three:
 2. Then restore and confirm green.
 
 Tests mock the Databricks HTTP layer — no test reaches a real workspace.
-`tests/databricks_fake_warehouse.py` already exists on `main`; extend it rather
-than adding a second fake. Cases: each row of the failure table above, with
+Two fakes, deliberately: `tests/databricks_fake_warehouse.py` serves the
+Statement Execution API over real TLS and stays the wire-level fake, while the
+probe's own tests use the duck-typed `FakeWarehouseClient` in
+`tests/test_databricks_discovery.py`. The probe assertions are about which
+calls the probe makes — that a `STOPPED` warehouse costs no `execute_rows` —
+so standing up an HTTPS server to prove a call did NOT happen would buy
+nothing and make the cheap-probe test the slowest in the suite. Cases: each row of the failure table above, with
 `STOPPED`/`STARTING` asserted as **passes** and asserted to make **no**
 statement call (that assertion is what pins "cheap"). Tests take
 `shared_app`/`seeded_app`; no function-scoped fixture calls `create_app()`.

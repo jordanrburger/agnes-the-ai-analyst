@@ -429,4 +429,3 @@ def test_unpinned_schema_only_bucket_falls_back_to_legacy_catalog_without_any_co
     listed = c.get("/api/admin/registry", headers=_auth(token)).json()
     row = next(t for t in listed["tables"] if t["name"] == "dbx_legacy_cat")
     assert row["source_query"] == "SELECT * FROM `legacy_ws`.`sales`.`orders`", row["source_query"]
-

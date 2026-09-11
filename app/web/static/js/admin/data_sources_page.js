@@ -4374,7 +4374,7 @@ function _dbxRowHtml() {
 }
 
 async function _registerDbxRows() {
-  const rows = [...document.querySelectorAll("#ds-dbxrows .ds-dbxrow")]
+  const filled = [...document.querySelectorAll("#ds-dbxrows .ds-dbxrow")]
     .map((row) => ({
       row,
       schema: row.querySelector("[data-dbx-schema]").value.trim(),
@@ -4382,6 +4382,25 @@ async function _registerDbxRows() {
       statusEl: row.querySelector(".ds-table-status"),
     }))
     .filter((r) => r.schema || r.table);
+  // Same seen-set the Snowflake editor uses. Two rows naming the same
+  // schema + table derive the same registry id: the first POST registers,
+  // the second comes back 409, and a matching 409 counts as registered —
+  // so the same table id was handed to the bundle board twice. Keyed on the
+  // normalized coordinates, so "orders" in two DIFFERENT schemas (or
+  // catalogs) stays two distinct tables.
+  const seen = new Set();
+  const rows = filled.filter((r) => {
+    const key = `${r.schema.toLowerCase()}.${r.table.toLowerCase()}`;
+    if (seen.has(key)) {
+      // Say so on the row rather than leaving it blank — a silently
+      // skipped row reads as one the wizard forgot.
+      r.statusEl.textContent = "· same table as an earlier row";
+      r.statusEl.className = "ds-table-status";
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
   const errEl = document.getElementById("ds-dbx-rows-error");
   errEl.textContent = "";
   if (!rows.length) {

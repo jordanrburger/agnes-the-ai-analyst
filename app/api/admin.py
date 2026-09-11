@@ -5207,6 +5207,14 @@ def _source_type_has_real_configuration(source_type: str | None) -> bool:
     A bare/None ``source_type`` reads as configured (True) — legacy CLI
     scripts that omit it are a pre-existing tolerance, not this predicate's
     concern.
+
+    Deliberately EXISTENCE, not readiness: a ``source_connections`` row of
+    the type counts even if its credentials are wrong or its coordinates
+    incomplete. Proving readiness costs a round-trip to the warehouse, which
+    this predicate — called on every register — must not pay. That is the
+    probe's job (TCRD-277 item 1), and it is why the status it feeds reads
+    ``registered`` / ``registered_unverified`` rather than anything claiming
+    the source was reached.
     """
     if not source_type:
         return True
@@ -5315,6 +5323,15 @@ def _validate_connection_id_coherence(connection_id: str | None, source_type: st
             status_code=400,
             detail=f"connection_id '{connection_id}' not found in source_connections",
         )
+    if source_type is None:
+        # No source_type was declared for this row, so there is no type for
+        # the connection to disagree with. `RegisterTableRequest.source_type`
+        # is nullable for legacy clients, and comparing a concrete connection
+        # type against `None` rejected every one of them — a legacy
+        # `{"name": ..., "connection_id": "conn-kbc"}` started returning
+        # "is a 'keboola' connection, not None". Existence (checked above) is
+        # what that path always enforced; keep it at that.
+        return
     conn_source_type = conn.get("source_type")
     if conn_source_type != source_type:
         raise HTTPException(
@@ -6515,6 +6532,16 @@ def register_table_precheck(
     if not request.name or not request.name.strip():
         raise HTTPException(status_code=422, detail="Table name cannot be empty")
 
+    # Same connection_id FK + source_type coherence the real register route
+    # runs, and for the same reason it runs there before the per-source-type
+    # validators. The CLI's `--dry-run` reports this response as whether
+    # registration can proceed, so leaving the check out of the early
+    # validation-only returns below made the dry run say OK for a payload
+    # the real POST then 400s on — `register-table --source-type databricks
+    # --connection-id conn-kbc --dry-run` passed, and the same payload
+    # without `--dry-run` failed.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
+
     if request.source_type == "snowflake":
         # Snowflake precheck is validation-only (no round-trip to the
         # warehouse in M1), but we still run the shape validator so the UI
@@ -7535,9 +7562,28 @@ async def update_table(
         _effective_connection_id = (
             request.connection_id if "connection_id" in request.model_fields_set else existing.get("connection_id")
         )
+        # `source_type` needs the same omitted-vs-explicit-null split as
+        # `connection_id` above. Reading it as `request.source_type is not
+        # None` judged an explicit `source_type: null` against the type the
+        # row is LEAVING, while `exclude_unset=True` below then persisted the
+        # null — the row ended up with no source_type at all, coherent with
+        # nothing, and every source-specific sync path skips it. A row
+        # without a source_type is not a state the registry can act on, so
+        # refuse it rather than inventing a meaning for it.
+        if "source_type" in request.model_fields_set and request.source_type is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "source_type cannot be cleared: a row with no source_type is skipped by every "
+                    "sync path. Omit the field to keep the current one, or send a different source_type."
+                ),
+            )
+        _effective_source_type = (
+            request.source_type if "source_type" in request.model_fields_set else existing.get("source_type")
+        )
         _validate_connection_id_coherence(
             _effective_connection_id,
-            request.source_type if request.source_type is not None else existing.get("source_type"),
+            _effective_source_type,
         )
 
         # `exclude_unset=True` honors the PUT-shape distinction between

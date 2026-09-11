@@ -344,3 +344,116 @@ def test_update_table_with_unknown_connection_id(seeded_app, snowflake_instance,
     )
     assert r.status_code == 400
     assert "does-not-exist" in r.json().get("detail", "")
+
+
+# ---------------------------------------------------------------------------
+# source_type coherence: omitted vs explicit null vs a different type
+# ---------------------------------------------------------------------------
+
+
+def test_a_legacy_payload_that_omits_source_type_still_registers(seeded_app, _conn_id):
+    """`RegisterTableRequest.source_type` is nullable for legacy clients, and
+    pinning a connection never used to require declaring one — only that the
+    connection existed. Comparing the connection's concrete type against the
+    omitted `None` rejected every such payload with "is a 'keboola'
+    connection, not None"."""
+    c = seeded_app["client"]
+    payload = _base_payload("legacy_no_source_type")
+    payload.pop("source_type")
+    payload["connection_id"] = _conn_id
+
+    r = c.post("/api/admin/register-table", json=payload, headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 201, r.text
+
+
+def test_a_wrong_type_connection_is_still_refused_when_the_type_is_declared(seeded_app, _sf_conn_id):
+    """The check the omitted-type tolerance must not weaken: declaring
+    `keboola` while pinning a snowflake connection stays a 400."""
+    c = seeded_app["client"]
+    payload = _base_payload("mismatched_conn")
+    payload["connection_id"] = _sf_conn_id
+
+    r = c.post("/api/admin/register-table", json=payload, headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 400, r.text
+    assert "connection" in r.json()["detail"]
+
+
+def test_the_dry_run_precheck_refuses_what_the_real_register_refuses(seeded_app, _sf_conn_id):
+    """`--dry-run` posts this payload and reports the answer as whether
+    registration can proceed. The non-bigquery precheck returned OK before
+    reaching any coherence check, so the dry run passed and the identical
+    POST without `--dry-run` came back 400."""
+    c = seeded_app["client"]
+    payload = _base_payload("precheck_mismatched_conn")
+    payload["connection_id"] = _sf_conn_id
+    headers = _auth(seeded_app["admin_token"])
+
+    pre = c.post("/api/admin/register-table/precheck", json=payload, headers=headers)
+    real = c.post("/api/admin/register-table", json=payload, headers=headers)
+    assert pre.status_code == real.status_code == 400, (pre.text, real.text)
+    assert pre.json()["detail"] == real.json()["detail"]
+
+
+def test_a_valid_pairing_still_prechecks_ok(seeded_app, _conn_id):
+    """The precheck must not start refusing coherent payloads."""
+    c = seeded_app["client"]
+    payload = _base_payload("precheck_ok_conn")
+    payload["connection_id"] = _conn_id
+
+    r = c.post("/api/admin/register-table/precheck", json=payload, headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+
+
+class TestUpdateTableSourceTypeIsNotCleared:
+    """PUT distinguishes "field omitted" from "field sent as null" for every
+    other field; `source_type` read both as "keep existing", then persisted
+    the null anyway."""
+
+    def _register(self, c, headers, name, conn_id):
+        payload = _base_payload(name)
+        payload["connection_id"] = conn_id
+        r = c.post("/api/admin/register-table", json=payload, headers=headers)
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    def test_omitted_source_type_keeps_the_row_on_its_current_type(self, seeded_app, _conn_id):
+        c = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        tid = self._register(c, headers, "upd_omitted", _conn_id)
+
+        r = c.put(f"/api/admin/registry/{tid}", json={"description": "touched"}, headers=headers)
+        assert r.status_code == 200, r.text
+
+        from src.repositories import table_registry_repo
+
+        assert table_registry_repo().get(tid)["source_type"] == "keboola"
+
+    def test_explicit_null_source_type_is_refused(self, seeded_app, _conn_id):
+        """Pre-fix this validated against the type the row was LEAVING and
+        then wrote the null, so the row ended up with no source_type at all
+        and every source-specific sync path skipped it."""
+        c = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        tid = self._register(c, headers, "upd_nulled", _conn_id)
+
+        r = c.put(f"/api/admin/registry/{tid}", json={"source_type": None}, headers=headers)
+        assert r.status_code == 400, r.text
+        assert "source_type cannot be cleared" in r.json()["detail"]
+
+        from src.repositories import table_registry_repo
+
+        assert table_registry_repo().get(tid)["source_type"] == "keboola", (
+            "the refused PUT must not have written anything"
+        )
+
+    def test_a_different_source_type_is_judged_against_the_new_type(self, seeded_app, _conn_id):
+        """Re-pinning the row to snowflake while it keeps its keboola
+        connection must fail against the NEW type, not the one it leaves."""
+        c = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        tid = self._register(c, headers, "upd_retyped", _conn_id)
+
+        r = c.put(f"/api/admin/registry/{tid}", json={"source_type": "snowflake"}, headers=headers)
+        assert r.status_code == 400, r.text
+        assert "not 'snowflake'" in r.json()["detail"]
