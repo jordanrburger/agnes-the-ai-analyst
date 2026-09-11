@@ -321,6 +321,12 @@ services:
       - KAI_SANDBOX_READY_TIMEOUT_S=${KAI_SANDBOX_READY_TIMEOUT_S:-}
       - KAI_SANDBOX_PROXY_READY_TIMEOUT_S=${KAI_SANDBOX_PROXY_READY_TIMEOUT_S:-}
       - KAI_SANDBOX_ENVD_PORT=${KAI_SANDBOX_ENVD_PORT:-}
+      # Warm pool: how many pre-started sandbox containers to keep so a chat's
+      # first turn is a rename instead of a container start. 0 (the default)
+      # is off — each spare holds its share of the host's memory whether or
+      # not anyone chats, so it is sized per deployment.
+      - KAI_SANDBOX_WARM_POOL=${KAI_SANDBOX_WARM_POOL:-}
+      - KAI_SANDBOX_SPARE_MAX_AGE_S=${KAI_SANDBOX_SPARE_MAX_AGE_S:-}
       # This sidecar configures logging itself (services/apps_runner/__main__.py)
       # and reads the same two vars the app does. Without them here every line
       # it writes would land at the default level in the default format, on the
