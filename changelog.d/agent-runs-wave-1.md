@@ -50,3 +50,10 @@
 - **A run started with a user PAT is recorded as `api`, not `manual`** — the
   classification now reads the verified token type rather than only detecting
   an agent PAT.
+- **A run whose job finished before the two were bound no longer sticks at
+  `queued`.** A job enqueue wakes an idle worker immediately, so a short run
+  could be claimed and completed in the window before its run row knew the job
+  id — the worker's close then found nothing to close. Both dispatch paths now
+  reconcile against the job's own state once the binding exists.
+- `agnes agent runs` / `agnes agent run` label their result origin, like every
+  other read surface.

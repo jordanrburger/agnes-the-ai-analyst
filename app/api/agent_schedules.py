@@ -303,6 +303,13 @@ def _open_run_for_schedule(row: Dict[str, Any], agent: Dict[str, Any], job_id: s
         logger.warning(
             "agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True
         )
+        return
+    # The job was enqueued BEFORE this row existed, and an enqueue wakes an
+    # idle worker at once — so a short run can already be finished by now,
+    # its close having found no row. See `reconcile_run_with_job`.
+    from app.chat.agent_run_close import reconcile_run_with_job
+
+    reconcile_run_with_job(job_id)
 
 
 def _dispatch_if_due(row: Dict[str, Any], now: datetime) -> bool:

@@ -413,142 +413,15 @@ def _notify_agent_response_webhooks(job: dict, status: str) -> None:
         logger.warning("worker: agent_response webhook notify failed for job %s (non-fatal)", job["id"], exc_info=True)
 
 
-#: Worker terminal vocabulary -> ``agent_runs`` status vocabulary. The two
-#: differ deliberately: a job is ``completed`` (it ran to the end) while a run
-#: ``succeeded`` (it produced an answer), and later waves add run statuses
-#: (``needs_input``, ``expired``) that have no job counterpart at all.
-_RUN_STATUS_FOR_JOB_STATUS = {"completed": "succeeded", "failed": "failed"}
+#: Re-exported so existing importers (and tests) keep one name to reach.
+#: The implementation lives in `app/chat/agent_run_close.py` because the
+#: DISPATCH paths need the same logic — see that module's docstring for the
+#: enqueue/bind race it also closes.
+from app.chat.agent_run_close import RUN_STATUS_FOR_JOB_STATUS as _RUN_STATUS_FOR_JOB_STATUS
+from app.chat.agent_run_close import close_agent_run_for_job as _close_agent_run_for_job
+from app.chat.agent_run_close import parse_schema_validation_error as _parse_schema_validation_error
 
-
-def _close_agent_run_for_job(
-    job: dict, status: str, *, result: dict | None = None, error: str | None = None
-) -> None:
-    """Close the ``agent_runs`` row for a terminal ``agent_response`` job.
-
-    Called beside :func:`_notify_agent_response_webhooks` at every site that
-    reaches a terminal ``agent_response`` outcome, and gated identically
-    (wrong kind -> no-op). That co-location is deliberate: those four sites
-    are already the one funnel every terminal outcome passes through, and
-    the repo's own close is guarded on the row being non-terminal, so a
-    late shutdown-drain notify cannot overwrite a result already committed.
-
-    ``result`` is the handler's own return value (``{answer, session_id,
-    usage, timed_out}``) rather than something re-read from the job row: at
-    the success site the worker has it in hand and the local ``job`` dict
-    predates ``complete()`` merging it into ``payload_json``.
-
-    Best-effort for the same two reasons as the webhook fan-out beside it —
-    ``agent_runs`` is Postgres-only (A3 ratchet) so the factory raises on a
-    DuckDB-backed instance, and a bookkeeping failure must never be able to
-    un-finalize a job whose outcome is already durably persisted.
-    """
-    if job.get("kind") != "agent_response":
-        return
-    run_status = _RUN_STATUS_FOR_JOB_STATUS.get(status)
-    if run_status is None:
-        return
-    try:
-        from src.agent_runs import summarize_answer
-        from src.repositories import agent_runs_repo
-
-        result = result or {}
-        error_code = "job_failed" if run_status == "failed" else None
-        error_message = (error or job.get("error") or None) if run_status == "failed" else None
-
-        # A schema-validation failure is the one failure that still holds a
-        # finished, PAID turn: `_run_agent_response` raises with a JSON body
-        # carrying the session, the usage and the raw answer. Passing only
-        # `str(exc)` through would file that run with null usage, null cost
-        # and no session — the most expensive run shape recorded as the
-        # emptiest one.
-        if run_status == "failed" and error:
-            parsed = _parse_schema_validation_error(error)
-            if parsed is not None:
-                result = {**parsed, **result}
-                error_code = "schema_validation_failed"
-                error_message = str(parsed.get("message") or error)
-
-        usage = result.get("usage") or {}
-        session_id = result.get("session_id") or result.get("chat_id")
-
-        # A `timed_out` result does NOT mean the turn finished: the job
-        # bounds one WAIT leg and `_run_agent_response` documents that the
-        # turn keeps generating server-side. Closing it `succeeded` would
-        # file a still-running turn as a completed one, usually with an
-        # empty answer, and would make the row terminal so the continuation
-        # leg could never close it truthfully. Leave it `running` and let
-        # that leg finish the job.
-        if run_status == "succeeded" and result.get("timed_out") and not result.get("answer"):
-            agent_runs_repo().close_run(
-                _run_id_for_job(job["id"]) or "",
-                "running",
-                session_id=session_id,
-                tokens_input=usage.get("input"),
-                tokens_output=usage.get("output"),
-                tokens_cache_read=usage.get("cache_read"),
-                tokens_cache_creation=usage.get("cache_creation"),
-            )
-            return
-
-        cost = None
-        agent_id = (job.get("payload_json") or {}).get("agent_id")
-        if agent_id and session_id:
-            # Priced per `llm_usage` row at the model each call actually
-            # used. Pricing the summed tokens at the agent's CURRENT model
-            # instead would reprice a finished run whenever its owner edits
-            # the agent — recording a cost that never happened.
-            from app.chat.agent_usage import cost_usd_for_session
-
-            cost = cost_usd_for_session(agent_id, session_id)
-        agent_runs_repo().close_by_job_id(
-            job["id"],
-            run_status,
-            summary=summarize_answer(result.get("answer")),
-            session_id=session_id,
-            error_code=error_code,
-            error_message=error_message,
-            tokens_input=usage.get("input"),
-            tokens_output=usage.get("output"),
-            tokens_cache_read=usage.get("cache_read"),
-            tokens_cache_creation=usage.get("cache_creation"),
-            cost_usd=cost,
-        )
-    except Exception:
-        logger.warning("worker: could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
-
-
-def _parse_schema_validation_error(error: str) -> dict | None:
-    """The structured body behind a `schema_validation_failed` job error.
-
-    `None` for any other error, or a malformed payload — the caller then
-    keeps the plain message rather than inventing fields.
-    """
-    from app.worker.kinds import SCHEMA_VALIDATION_ERROR_PREFIX
-
-    idx = error.find(SCHEMA_VALIDATION_ERROR_PREFIX)
-    if idx == -1:
-        return None
-    try:
-        import json as _json
-
-        payload = _json.loads(error[idx + len(SCHEMA_VALIDATION_ERROR_PREFIX) :])
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    return {
-        "session_id": payload.get("session_id"),
-        "usage": payload.get("usage") or {},
-        "answer": payload.get("raw_answer"),
-        "message": payload.get("message"),
-    }
-
-
-def _run_id_for_job(job_id: str) -> str | None:
-    from src.repositories import agent_runs_repo
-
-    row = agent_runs_repo().get_by_job_id(job_id)
-    return row["id"] if row else None
+__all__ = ["_RUN_STATUS_FOR_JOB_STATUS", "_close_agent_run_for_job", "_parse_schema_validation_error"]
 
 
 def _mark_agent_run_running(job: dict) -> None:

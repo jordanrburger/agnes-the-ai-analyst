@@ -59,6 +59,7 @@ from app.auth.access import can_access, is_user_admin, require_agent_profiles_en
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.agent_run_close import reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, cost_usd_for_session, usage_for_session
 from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
@@ -556,6 +557,10 @@ async def _create_agent_response_impl(
         result_body: dict = {"job_id": job["id"]}
         if run_id:
             _run_repo_best_effort("attach_job", agent_runs_repo().attach_job, run_id, job["id"])
+            # The enqueue above wakes an idle worker at once, so this short
+            # job may already be finished — in which case its close found no
+            # run to close. See `reconcile_run_with_job`.
+            reconcile_run_with_job(job["id"])
     else:
         manager = get_current_chat_manager()
         if manager is None:
@@ -600,6 +605,7 @@ async def _create_agent_response_impl(
             result_body = {"job_id": job["id"]}
             if run_id:
                 _run_repo_best_effort("attach_job", agent_runs_repo().attach_job, run_id, job["id"])
+                reconcile_run_with_job(job["id"])
         else:
             # Either the turn genuinely completed, OR the wait timed out but
             # the sink had already collected an answer beforehand (e.g. the
