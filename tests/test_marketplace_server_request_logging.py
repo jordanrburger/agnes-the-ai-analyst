@@ -95,15 +95,33 @@ def logging_env(e2e_env, shared_app):
     }
 
 
+_LOGGER = "app.marketplace_server.router"
+
+
+def _outcomes(caplog, message: str):
+    """The outcome records for one branch.
+
+    Filtered by message, not just by logger: the handlers promise exactly ONE
+    outcome record per return branch, and ``records[-1]`` would accept a
+    duplicate (or an unrelated later record that happens to carry matching
+    fields) without noticing.
+    """
+    return [r for r in caplog.records if r.name == _LOGGER and r.getMessage() == message]
+
+
+def _one(caplog, message: str):
+    recs = _outcomes(caplog, message)
+    assert len(recs) == 1, f"expected exactly one {message!r} record, got {len(recs)}"
+    return recs[0]
+
+
 class TestMarketplaceZipLogging:
     def test_success_logs_bytes_and_build_ms(self, logging_env, caplog):
         c = logging_env["client"]
         with caplog.at_level(logging.INFO, logger="app.marketplace_server.router"):
             resp = c.get("/marketplace.zip", headers=_auth(logging_env["admin_token"]))
         assert resp.status_code == 200
-        records = [r for r in caplog.records if r.name == "app.marketplace_server.router"]
-        assert records, "no log record emitted for a successful /marketplace.zip"
-        rec = records[-1]
+        rec = _one(caplog, "marketplace_zip served")
         assert getattr(rec, "status", None) == 200
         assert getattr(rec, "user_id", None) == "admin1"
         assert isinstance(getattr(rec, "build_ms", None), (int, float))
@@ -115,16 +133,17 @@ class TestMarketplaceZipLogging:
         headers = _auth(logging_env["admin_token"])
         first = c.get("/marketplace.zip", headers=headers)
         etag = first.headers["etag"].strip('"')
+        caplog.clear()  # drop the priming request's own outcome record
         with caplog.at_level(logging.INFO, logger="app.marketplace_server.router"):
             second = c.get(
                 "/marketplace.zip",
                 headers={**headers, "If-None-Match": f'"{etag}"'},
             )
         assert second.status_code == 304
-        records = [r for r in caplog.records if r.name == "app.marketplace_server.router"]
-        assert records
-        rec = records[-1]
+        rec = _one(caplog, "marketplace_zip not modified")
         assert getattr(rec, "status", None) == 304
+        # A revalidation must not also emit the "served" record.
+        assert not _outcomes(caplog, "marketplace_zip served")
 
 
 class TestCoworkZipLogging:
@@ -136,9 +155,7 @@ class TestCoworkZipLogging:
                 headers=_auth(logging_env["admin_token"]),
             )
         assert resp.status_code == 404
-        records = [r for r in caplog.records if r.name == "app.marketplace_server.router"]
-        assert records
-        rec = records[-1]
+        rec = _one(caplog, "cowork_plugin_zip not found")
         assert getattr(rec, "status", None) == 404
         assert getattr(rec, "user_id", None) == "admin1"
         # admin1 has exactly one grant ('mkt/demo') in this fixture.
@@ -152,9 +169,7 @@ class TestCoworkZipLogging:
                 headers=_auth(logging_env["nope_token"]),
             )
         assert resp.status_code == 404
-        records = [r for r in caplog.records if r.name == "app.marketplace_server.router"]
-        assert records
-        rec = records[-1]
+        rec = _one(caplog, "cowork_plugin_zip not found")
         assert getattr(rec, "plugin_count", None) == 0
 
     def test_cowork_zip_error_logs_which_cap_exceeded(self, logging_env, caplog, monkeypatch):
@@ -172,9 +187,7 @@ class TestCoworkZipLogging:
                 headers=_auth(logging_env["admin_token"]),
             )
         assert resp.status_code == 422
-        records = [r for r in caplog.records if r.name == "app.marketplace_server.router"]
-        assert records
-        rec = records[-1]
+        rec = _one(caplog, "cowork_plugin_zip build rejected")
         assert getattr(rec, "status", None) == 422
         assert "5000-file cap" in getattr(rec, "reason", "")
 
@@ -186,9 +199,7 @@ class TestCoworkZipLogging:
                 headers=_auth(logging_env["admin_token"]),
             )
         assert resp.status_code == 200
-        records = [r for r in caplog.records if r.name == "app.marketplace_server.router"]
-        assert records
-        rec = records[-1]
+        rec = _one(caplog, "cowork_plugin_zip served")
         assert getattr(rec, "status", None) == 200
         assert getattr(rec, "prefixed_name", None) == "mkt-demo"
         assert getattr(rec, "bytes", None) == len(resp.content)
@@ -200,16 +211,16 @@ class TestCoworkZipLogging:
         headers = _auth(logging_env["admin_token"])
         first = c.get("/marketplace/cowork/mkt-demo.zip", headers=headers)
         etag = first.headers["etag"].strip('"')
+        caplog.clear()  # drop the priming request's own outcome record
         with caplog.at_level(logging.INFO, logger="app.marketplace_server.router"):
             second = c.get(
                 "/marketplace/cowork/mkt-demo.zip",
                 headers={**headers, "If-None-Match": f'"{etag}"'},
             )
         assert second.status_code == 304
-        records = [r for r in caplog.records if r.name == "app.marketplace_server.router"]
-        assert records
-        rec = records[-1]
+        rec = _one(caplog, "cowork_plugin_zip not modified")
         assert getattr(rec, "status", None) == 304
+        assert not _outcomes(caplog, "cowork_plugin_zip served")
 
 
 class TestSlowBuildWarning:
@@ -231,18 +242,73 @@ class TestSlowBuildWarning:
         monkeypatch.setattr(router_mod, "SLOW_BUILD_THRESHOLD_SECONDS", 0.0)
 
         c = logging_env["client"]
-        with caplog.at_level(logging.WARNING, logger="app.marketplace_server.router"):
+        with caplog.at_level(logging.INFO, logger="app.marketplace_server.router"):
             resp = c.get(
                 "/marketplace/cowork/mkt-demo.zip",
                 headers=_auth(logging_env["admin_token"]),
             )
         assert resp.status_code == 200
-        warnings = [
-            r
-            for r in caplog.records
-            if r.name == "app.marketplace_server.router" and r.levelno == logging.WARNING
-        ]
-        assert warnings, "no WARNING logged for a slow Cowork build"
-        rec = warnings[-1]
+        rec = _one(caplog, "cowork_plugin_zip slow build")
+        assert rec.levelno == logging.WARNING
         assert getattr(rec, "cache_hit", None) is False
         assert getattr(rec, "build_ms", 0) > 0
+        # The warning is additional to — not instead of — the outcome record.
+        assert _one(caplog, "cowork_plugin_zip served").levelno == logging.INFO
+
+
+class TestMarketplaceInfoLogging:
+    def test_info_logs_outcome_record(self, logging_env, caplog):
+        c = logging_env["client"]
+        with caplog.at_level(logging.INFO, logger="app.marketplace_server.router"):
+            resp = c.get("/marketplace/info", headers=_auth(logging_env["admin_token"]))
+        assert resp.status_code == 200
+        rec = _one(caplog, "marketplace_info served")
+        assert getattr(rec, "status", None) == 200
+        assert getattr(rec, "user_id", None) == "admin1"
+        assert isinstance(getattr(rec, "build_ms", None), (int, float))
+        assert getattr(rec, "plugin_count", None) == resp.json()["plugin_count"]
+
+
+class TestSafeLogName:
+    """The only point where a raw, unvalidated path param enters a log line."""
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("mkt-demo", "mkt-demo"),
+            ("mkt\rdemo", "mktdemo"),
+            ("mkt\ndemo", "mktdemo"),
+            ("mkt\tdemo", "mktdemo"),
+            ("mkt\x00demo", "mktdemo"),
+            ("mkt\x1bdemo", "mktdemo"),
+            # A forged second log line must not survive sanitization.
+            ('a\r\n{"severity": "ERROR"}', 'a{"severity": "ERROR"}'),
+        ],
+    )
+    def test_control_characters_are_stripped(self, raw, expected):
+        from app.marketplace_server.router import _safe_log_name
+
+        assert _safe_log_name(raw) == expected
+
+    def test_length_is_bounded(self):
+        from app.marketplace_server.router import _MAX_LOGGED_NAME_CHARS, _safe_log_name
+
+        out = _safe_log_name("x" * (_MAX_LOGGED_NAME_CHARS + 500))
+        assert len(out) == _MAX_LOGGED_NAME_CHARS
+
+
+class TestCacheHitReporting:
+    def test_second_request_is_logged_as_a_cache_hit(self, logging_env, caplog):
+        """A regression here would silently label every cached download a
+        fresh build, which is exactly the number an operator would trust."""
+        c = logging_env["client"]
+        headers = _auth(logging_env["admin_token"])
+        with caplog.at_level(logging.INFO, logger="app.marketplace_server.router"):
+            first = c.get("/marketplace/cowork/mkt-demo.zip", headers=headers)
+            assert first.status_code == 200
+            assert _one(caplog, "cowork_plugin_zip served").cache_hit is False
+            caplog.clear()
+            second = c.get("/marketplace/cowork/mkt-demo.zip", headers=headers)
+        assert second.status_code == 200
+        assert second.content == first.content
+        assert _one(caplog, "cowork_plugin_zip served").cache_hit is True
