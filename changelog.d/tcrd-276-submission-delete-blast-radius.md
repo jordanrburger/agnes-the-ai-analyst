@@ -126,6 +126,15 @@
   inheriting an exhausted one. When it stops it says so and offers **Check
   again** — going quiet would leave a settled queue and one that gave up
   watching looking identical.
+- **A deleted upload no longer collects review errors it cannot act on.**
+  Making `deleted` terminal means a background review that finishes afterwards
+  is refused by the compare-and-swap — but the three failure branches
+  (missing bundle, LLM config unavailable, error verdict) audit-logged
+  `store.submission.review_error` regardless, so the tombstone's activity
+  timeline reported a review failure on content that was already gone. They now
+  check the write the way the `approved` and `blocked_llm` branches already did
+  and record `store.submission.bg_verdict_skipped` when it is refused, keeping
+  what the review would have said under `suppressed_error`.
 
 ### Internal
 - Tests for the two paths this change made more complex but nothing asserted:

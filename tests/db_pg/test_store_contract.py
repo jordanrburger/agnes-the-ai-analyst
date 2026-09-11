@@ -1119,3 +1119,94 @@ def test_deleted_tombstone_is_terminal_against_late_verdicts(store_repos):
         assert written is False, f"late {late!r} overwrote a deleted tombstone"
         assert repos["submissions"].get(sub_id)["status"] == "deleted"
 
+
+
+@pytest.mark.parametrize(
+    "failure,expected_reason",
+    [
+        ("missing_bundle", "plugin_dir_missing"),
+        ("config_error", "llm_config_unavailable"),
+        ("error_verdict", None),
+    ],
+)
+def test_review_error_after_delete_does_not_reach_the_timeline(
+    store_repos,
+    tmp_path,
+    failure,
+    expected_reason,
+):
+    """A background review that FAILS after the admin deleted the submission
+    must not announce a review error on the tombstone.
+
+    ``update_status`` refuses terminal rows, so the failure never lands on
+    the row — but the three error branches used to audit-log
+    ``store.submission.review_error`` unconditionally, putting a failure the
+    operator can no longer act on into the deleted row's activity timeline.
+    The suppression is recorded as ``bg_verdict_skipped`` instead, matching
+    what the ``approved`` / ``blocked_llm`` branches already do."""
+    from src.store_guardrails.runner import run_llm_review
+
+    repos, conn, backend = store_repos
+    repos["users"].create(id="user-1", email="alice@x.com", name="Alice")
+    _make_entity(repos["entities"])
+    sub_id = repos["submissions"].create(
+        submitter_id="user-1",
+        submitter_email="alice@x.com",
+        type="skill",
+        name="deleted-then-failed",
+        version="1.0.0",
+        status="pending_llm",
+        entity_id="entity-1",
+        inline_checks={"manifest": {"status": "pass"}},
+    )
+    assert repos["submissions"].mark_deleted_for_entity("entity-1") == 1
+
+    plugin_dir = tmp_path / "bundle"
+    api_key_loader = lambda: "sk-test"  # noqa: E731
+    review_bundle = {
+        "risk_level": "unknown",
+        "summary": "",
+        "findings": [],
+        "template_placeholders_found": 0,
+        "reviewed_by_model": "claude-haiku-4-5-20251001",
+        "error": "anthropic_timeout",
+    }
+    if failure == "missing_bundle":
+        pass  # plugin_dir deliberately never created
+    else:
+        plugin_dir.mkdir()
+        (plugin_dir / "SKILL.md").write_text("# Test\nbody " * 30)
+    if failure == "config_error":
+
+        def api_key_loader():  # noqa: F811
+            raise RuntimeError("ANTHROPIC_API_KEY unset")
+
+    audit = _audit_for_backend(repos, conn, backend)
+    with patch(
+        "src.store_guardrails.runner.llm_review.review_bundle",
+        return_value=review_bundle,
+    ):
+        run_llm_review(
+            sub_id,
+            plugin_dir=plugin_dir,
+            api_key_loader=api_key_loader,
+            model_loader=lambda: "claude-haiku-4-5-20251001",
+            subs_repo=repos["submissions"],
+            ents_repo=repos["entities"],
+            audit=audit,
+        )
+
+    assert repos["submissions"].get(sub_id)["status"] == "deleted"
+    timeline = audit.query_for_resources([f"store_submission:{sub_id}"])
+    actions = [row["action"] for row in timeline]
+    assert "store.submission.review_error" not in actions, (
+        f"a deleted submission gained a review error on {backend}: {actions}"
+    )
+    assert actions.count("store.submission.bg_verdict_skipped") == 1, actions
+    skipped = next(r for r in timeline if r["action"] == "store.submission.bg_verdict_skipped")
+    assert skipped["params"]["attempted_verdict"] == "review_error"
+    assert skipped["params"]["reason"].startswith("submission already at terminal status")
+    if expected_reason is not None:
+        assert skipped["params"]["suppressed_error"]["reason"] == expected_reason
+    else:
+        assert skipped["params"]["suppressed_error"]["verdict"]["error"] == "anthropic_timeout"

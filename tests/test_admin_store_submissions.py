@@ -3247,8 +3247,14 @@ class TestAuditLogResourcePrefix:
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="aud-runner")
         conn = get_system_db()
-        sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
+        subs = StoreSubmissionsRepository(conn)
+        sub_id = subs.latest_for_entity(eid)["id"]
         plugin_dir = Path(get_store_dir()) / eid / "plugin"
+        # The upload leaves the row at 'approved' — a terminal status the
+        # compare-and-swap refuses. A review error arriving at a settled row
+        # is now audited as bg_verdict_skipped, not review_error, so drive
+        # this from the state the review-error path actually runs in.
+        subs.update_status(sub_id, status="pending_llm", allow_terminal_overwrite=True)
         conn.close()
 
         def boom() -> str:
