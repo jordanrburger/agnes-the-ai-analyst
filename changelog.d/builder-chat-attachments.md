@@ -1,4 +1,19 @@
 ### Fixed
+- **Editing what you just published no longer disappears.** After a save the
+  panel stayed live and the assistant kept writing to it, but nothing was
+  stored and Save had been replaced by "Open in Library" — every keystroke
+  was discarded in silence. Editing now becomes an edit *of* the saved item,
+  with Save changes; where a review queue blocks that, the button says so
+  instead of failing on the press.
+- **Any turn that rewrites a field can be undone**, not only one carrying a
+  file. A suggested chip is one click and its wording does not say which
+  fields it will rewrite.
+- **A kept proposal can be thrown away.** "Show it again" was the only
+  control on it, so a reader who had finished deciding could not clear the
+  row.
+- **A turn that changes nothing says so.** The receipt was suppressed
+  whenever a proposal existed — including a dismissed one — so a suggested
+  action could be clicked and leave the screen silent.
 - **Refusing a file now says what to do instead.** A PDF or `.docx` — the
   likeliest first drop, and the one the feature's own pitch names — got the
   same "only text files" list as everything else, with no next move. Each

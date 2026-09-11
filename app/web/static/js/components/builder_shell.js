@@ -295,7 +295,13 @@
              a disabled Send plus a separate Stop elsewhere would be two
              answers to "can I get out of this", and the author is looking at
              this corner already. */
-          (o.busy && o.onStop !== false
+          /* `stoppable`, not `busy`. Two callers use `busy: true` to mean
+             "this composer is not usable yet" rather than "a turn is in the
+             air" — the Preview tab with nothing written yet is one — and
+             gating on `busy` alone put a Stop button in a state with nothing
+             to stop. Only a caller whose turn actually goes through
+             `BuilderShell.turn` can offer to abort it. */
+          (o.busy && o.stoppable
             ? '<button type="button" class="ag-send ag-send--stop" data-ag-stop="' + esc(o.kind) + '" ' +
               'aria-label="Stop">' +
               '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +

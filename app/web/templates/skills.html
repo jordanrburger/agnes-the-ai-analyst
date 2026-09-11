@@ -1609,6 +1609,9 @@
         // stay READABLE: `disabled` is unselectable in Chrome, which made a
         // restored message impossible to copy back out.
         busy: convBusy,
+        // This composer's turn goes through BuilderShell.turn, so it can be
+        // aborted — see the `stoppable` note in the shell.
+        stoppable: true,
         readOnly: llmUnavailable,
         /* Starters belong to the empty state — before the author has said
            anything. Keying on "no chips from the last turn" put them back
@@ -1755,11 +1758,17 @@
          instructions" with its article, and a possessive in front of that
          reads "ledger.md's the instructions". Reopening names the field
          again anyway. */
+      /* Two ways out, not one. "Show it again" was the only control, so a
+         reader who had finished deciding had no way to clear the row and it
+         sat under the composer for the rest of the session — a reminder
+         about a question they had already answered. */
       return '<div class="ag-offer ag-offer--shut">' +
         '<span class="ag-offer-shut-txt">Kept yours. ' +
           (convOffer.file ? 'The version from ' + esc(convOffer.file) : 'That version') +
           ' is still here.</span>' +
         '<button type="button" class="ag-offer-act" data-sk-offer="show">Show it again</button>' +
+        '<button type="button" class="ag-offer-x" data-sk-offer="drop" ' +
+          'aria-label="Discard that version">&times;</button>' +
       '</div>';
     }
     var many = convOffer.names.length > 1;
@@ -2123,7 +2132,7 @@
           offeredNames.push(k);
           return;
         }
-        if (sentFile) appliedBefore[k] = draft[k];
+        appliedBefore[k] = draft[k];
         draft[k] = patch[k];
         applied.push(k);
       });
@@ -2133,9 +2142,16 @@
          both a preview and an undo. Same gesture, two behaviours, and
          nothing on screen explaining the difference. A turn that carried a
          file is reversible either way now. */
-      if (sentFile && applied.length) {
-        convUndo = { fields: appliedBefore, names: applied.slice(), file: sentFile.name, offer: null };
-        if (applied.indexOf('body') >= 0) draft.drafted_from = sentFile.name;
+      /* EVERY turn that wrote something, not only one carrying a file.
+         A suggested chip is one click, its wording does not say which fields
+         it will rewrite, and "Tighten it into steps" replacing an afternoon's
+         instructions with no way back is the same loss the file path was
+         given a preview and an undo to prevent. Asking first would be wrong
+         here — the author asked for the change — but they still have to be
+         able to take it back. */
+      if (applied.length) {
+        convUndo = { fields: appliedBefore, names: applied.slice(), file: sentFile && sentFile.name, offer: null };
+        if (sentFile && applied.indexOf('body') >= 0) draft.drafted_from = sentFile.name;
       }
       if (offeredNames.length) {
         // This turn made its own proposal; it replaces any earlier one.
@@ -2165,7 +2181,14 @@
       /* "Nothing changed in the panel." directly above an offer saying
          something WOULD change reads as two answers to one question. When
          the turn's whole result is the offer, the offer is the receipt. */
-      convPatchNote = (opening || (convOffer && !applied.length && !kept.length))
+      /* Suppressed only while the offer is OPEN — that is the case where
+         "Nothing changed in the panel." sits above a card asking about a
+         change and reads as two answers to one question. A SHUT offer asks
+         nothing, so a turn that did nothing has to say so; without this a
+         suggested action could be clicked and leave the screen completely
+         silent. */
+      var offerIsOpen = convOffer && !convOffer.dismissed;
+      convPatchNote = (opening || (offerIsOpen && !applied.length && !kept.length))
         ? null
         : patchNote(applied, kept);
       // A card that disappeared is the more surprising of the two facts, so
@@ -4000,6 +4023,16 @@
         return;
       }
 
+      /* Done with it. The proposal is thrown away for good — the file it came
+         from is long gone, so there is nothing to reopen afterwards, which is
+         why it is a quiet × rather than a third button competing with the
+         two that decide something. */
+      if (act === 'drop') {
+        convOffer = null;
+        convPatchNote = null;
+        renderLeftPane();
+        return;
+      }
       if (act === 'show' && convOffer) {
         convOffer.dismissed = false;
         convPatchNote = null;
@@ -4253,7 +4286,49 @@
     }
     var f = e.target.getAttribute && e.target.getAttribute('data-sk-field');
     if (!f || !draft) return;
+    var wasSaved = justSaved;
     draft[f] = e.target.value;
+    /* Typing into the panel after a save used to go nowhere at all: the form
+       stayed live and inviting, `persist()` refused to write a draft (the
+       item exists), and Save had been replaced by "Open in Library" — so
+       every keystroke was discarded silently, with nothing on screen saying
+       so. Editing what you just published is the most ordinary thing in the
+       world; it becomes an edit OF that item, which is the surface the
+       builder already has for exactly this. */
+    if (wasSaved) {
+      /* `reviewInProgress` is NOT cleared. An item saved into a review queue
+         cannot be edited until the verdict lands — the server answers a PUT
+         with 409 `under_review` — so clearing it here showed an enabled
+         Save changes that could only fail, and on an instance whose review
+         never runs automatically it would fail every time. Carried across,
+         the button is disabled and says which. The banner stays for the same
+         reason: it is the only thing on screen explaining the wait. */
+      /* Two ways a just-saved item refuses an edit, and the page can predict
+         both. `reviewInProgress` is the live one. `NO_REVIEW` is the standing
+         one: with guardrails on and no model to run them, every save lands in
+         a queue nothing will ever drain, and the server answers the PUT with
+         409 `under_review` every time. Saying so on a disabled button beats
+         letting them write, press, and read it off a failure. */
+      var heldBack = reviewInProgress
+        ? 'This item is with the reviewer — your edit is kept here until the verdict lands.'
+        : (NO_REVIEW
+            ? 'This instance has no automated review, so what you just saved is queued for an ' +
+              'administrator. Your edit is kept here, and saves once they clear it.'
+            : '');
+      editing = {
+        id: wasSaved.id, type: type, name: (draft.name || '').trim(),
+        blockedReason: heldBack,
+      };
+      justSaved = null;
+      syncHeadActions();
+      render();
+      // The field the author was typing in is a new node after `render()`.
+      var back = document.querySelector('[data-sk-field="' + f + '"]');
+      if (back) { back.focus(); back.setSelectionRange(back.value.length, back.value.length); }
+      toast('Now editing ' + ((draft.name || '').trim() || 'the ' + (wasSaved.label || 'item')) +
+            ' — Save changes to update what you published.', 'info', 8000);
+      return;
+    }
     withdrawOffer([f]);
     /* Typing into a body a file wrote makes it the author's now. Leaving the
        line up would credit a file for text it did not write. */

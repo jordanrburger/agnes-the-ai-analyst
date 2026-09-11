@@ -670,8 +670,11 @@ class TestWhatTheWalkthroughFound:
         """Filling an empty panel takes nothing away, so it rightly does not
         stop to ask — but it left that path with no way back, while the path
         that asks had both a preview and an undo."""
-        assert "if (sentFile) appliedBefore[k] = draft[k];" in page
+        assert "appliedBefore[k] = draft[k];" in page
         assert "convUndo = { fields: appliedBefore" in page
+        # Widened since: EVERY writing turn is reversible now, not only one
+        # carrying a file — see TestWalkingTheBuilderEndToEnd.
+        assert "if (applied.length) {" in page
 
     def test_an_unsent_file_is_named_after_a_reload(self, page):
         """Only the NAME is persisted — parking 20 KB of someone's runbook in
@@ -703,3 +706,72 @@ class TestWhatTheWalkthroughFound:
     def test_editing_the_body_drops_the_provenance(self, page):
         """Typing into a body a file wrote makes it the author's."""
         assert "if (f === 'body' && draft.drafted_from) draft.drafted_from = null;" in page
+
+
+class TestWalkingTheBuilderEndToEnd:
+    """A second walkthrough, this time of the whole builder rather than the
+    attachment path — what a person can do at each step, and what happens to
+    their work when they do it.
+    """
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    @pytest.fixture(scope="class")
+    def shell(self) -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js"
+        ).read_text(encoding="utf-8")
+
+    def test_a_kept_proposal_can_be_thrown_away(self, page):
+        """"Show it again" was the only control on the shut row, so a reader
+        who had finished deciding could not clear it and it sat under the
+        composer for the rest of the session."""
+        assert 'data-sk-offer="drop"' in page
+        assert "aria-label=\"Discard that version\"" in page
+
+    def test_any_turn_that_writes_can_be_taken_back(self, page):
+        """A suggested chip is one click, its wording does not say which
+        fields it will rewrite, and "Tighten it into steps" replacing an
+        afternoon's instructions had no way back — the protection stopped at
+        turns that carried a file."""
+        merge = page.split("var patch = body.patch || {};")[1].split("syncProgress();")[0]
+        assert "appliedBefore[k] = draft[k];" in merge
+        assert "if (applied.length) {" in merge
+        assert "if (sentFile) appliedBefore" not in merge
+
+    def test_a_turn_that_changes_nothing_still_says_so(self, page):
+        """The receipt was suppressed whenever an offer existed — including a
+        SHUT one, which asks nothing. So a suggested action could be clicked
+        and leave the screen completely silent."""
+        assert "var offerIsOpen = convOffer && !convOffer.dismissed;" in page
+
+    def test_stop_is_offered_only_where_a_turn_can_be_stopped(self, shell):
+        """Two callers pass `busy: true` to mean "not usable yet" rather than
+        "a turn is running" — the Preview tab with nothing written is one —
+        so gating on `busy` put a Stop button over nothing."""
+        assert "o.busy && o.stoppable" in shell
+
+    def test_only_the_create_composer_opts_into_stop(self, page):
+        assert page.count("stoppable: true,") == 1
+
+    def test_editing_after_a_save_becomes_an_edit_of_what_was_saved(self, page):
+        """The form stayed live and inviting after a save, `persist()` refused
+        to write a draft (the item exists), and Save had been replaced by
+        "Open in Library" — so every keystroke was discarded in silence."""
+        assert "var wasSaved = justSaved;" in page
+        assert "editing = {" in page.split("if (wasSaved) {")[1].split("syncHeadActions();")[0]
+
+    def test_that_transition_keeps_the_reason_an_edit_cannot_land(self, page):
+        """An item saved into a review queue answers a PUT with 409. Clearing
+        the review state showed an enabled Save changes that could only fail,
+        and on an instance whose review never runs it would fail every time."""
+        block = page.split("if (wasSaved) {")[1].split("syncHeadActions();")[0]
+        assert "reviewInProgress = false" not in block
+        assert "NO_REVIEW" in block
+        assert "blockedReason: heldBack," in block
