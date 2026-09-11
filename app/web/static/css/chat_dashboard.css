@@ -340,6 +340,131 @@ html[data-ui-layout="rail"] .rdb {
     opacity: 0.75;
 }
 
+/* ── On the LANDING: a column of quiet lines, not a grid of cards ────────
+   The chip's own note above makes the argument for its box — "in a row, four
+   floating icon+label pairs read as one run-on sentence; the box is what makes
+   them countable" — and then states the converse: "in a column that was right
+   [borderless], a stack of outlined rows under an input reads as a result
+   set."
+
+   The landing is the column case. The suggestions sit under the composer in
+   one 720px column, and the page has exactly one focal element (the orb) and
+   one primary affordance (the field). Four bordered, filled boxes directly
+   under that field are a second set of controls competing with it: at rest
+   they draw as much of the eye as the composer, and the row they form is the
+   widest object on the screen.
+
+   So on this surface they lose the box and become what they are — ways to
+   fill the field, offered quietly. One column (so a question is never cut into
+   two words per line, and the set holds at any width with no breakpoint), the
+   composer's own left edge, and provenance trailing on the same line. The
+   in-answer follow-up chips keep the box: they sit in a ROW inside an answer,
+   which is the case their note is about, and they are reached through the same
+   shared class deliberately — so this override is scoped to `#chat-suggested`
+   rather than written into the component. */
+#chat-suggested .rdb-actions { text-align: left; }
+#chat-suggested .rdb-actions-list {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
+    gap: 0;
+}
+#chat-suggested .rdb-action {
+    align-items: baseline;
+    gap: var(--space-2);
+    /* The row's own hit area. Vertically generous enough to be a target
+       (~36px at this type size) without the boxes' visual weight; the leading
+       inset stays small so the glyph keeps the column's left edge. */
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-1);
+    border-color: transparent;
+    background: none;
+}
+/* Hover is the whole affordance now, so it has to be unmistakable and still
+   quieter than the composer: the row's own tint, no border appearing from
+   nowhere (a box that materializes on hover is the worst of both). */
+#chat-suggested .rdb-action:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--ds-primary-light);
+}
+#chat-suggested .rdb-action-icon {
+    /* Muted, not `--ds-primary`. Four identical accent glyphs in a column
+       become a stripe down the left margin, which is exactly the attention the
+       composer above should be getting. */
+    color: var(--ds-text-muted);
+}
+/* Question and provenance on ONE line — "…last quarter?  from Revenue Core".
+   Stacked (the card's own shape) they made each row two lines tall and turned
+   four suggestions into a 160px block. Wraps to two lines only when the
+   question genuinely needs it. */
+#chat-suggested .rdb-action-txt {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+}
+#chat-suggested .rdb-action-title {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    font-weight: var(--font-medium);
+}
+#chat-suggested .rdb-action--prompt .rdb-action-title { font-weight: var(--font-medium); }
+
+/* ── The deliberate empty, and the failure ───────────────────────────────
+   Two things the row has to be able to say, and neither is a card.
+
+   The NOTE is the one absence the hero cannot explain: reach is fine, the
+   reader can see the package names, and nobody has written a question against
+   them. It spans the grid so it reads as a statement about the row rather than
+   as a single empty cell, and it carries no action — `example_questions` has
+   no authoring surface in the web UI, so a button here would land even an
+   admin on a page that cannot do it. */
+.rdb-action-note {
+    grid-column: 1 / -1;
+    margin: 0;
+    text-align: center;
+    font-size: var(--text-base);
+    line-height: 1.45;
+    color: var(--ds-text-muted);
+}
+
+/* The FAILURE is a clicked suggestion that did not start a conversation. It
+   lands here, under the row, because that is where the reader's attention is:
+   the status pill lives in the opposite corner of the surface and on a landing
+   page ~700px away from the button they pressed, so on its own it reads as
+   nothing having happened at all.
+
+   Danger tones from the shared accent set — the same vocabulary the status bar
+   and the transcript's system notes use, so a failure looks like a failure
+   everywhere. Not a toast: this one is anchored to the thing that failed. */
+.rdb-actions-failure {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: var(--cld-gap-inner, 10px) 0 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--ds-accent-danger-line);
+    border-radius: var(--ds-radius-btn, var(--radius-lg));
+    background: var(--ds-accent-danger-bg);
+    font-size: var(--text-base);
+    line-height: 1.45;
+    text-align: left;
+    color: var(--ds-accent-danger-ink);
+}
+.rdb-actions-failure-retry {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: var(--font-semibold);
+    color: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.rdb-actions-failure-retry:hover { text-decoration: none; }
+
 /* ── Responsive ──────────────────────────────────────────────────── */
 
 @media (max-width: 680px) {

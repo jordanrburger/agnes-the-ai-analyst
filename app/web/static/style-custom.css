@@ -6619,6 +6619,45 @@ details.section-card > summary {
 }
 .cld-reach-act:hover { text-decoration: underline; }
 
+/* ---- What else it can reach: the skills it is narrowed to ----
+   The reach line above is the DATA half of "what can this agent access"; this
+   is the tool half, and it renders only when the agent narrows it (chat.js
+   hides the element otherwise — see `_paintSkills`). One step smaller and
+   quieter than the reach line: a reader scanning for a dataset name must not
+   have to read past a list of skill slugs to find it.
+
+   A label rather than a leading dot, because unlike the reach line these are
+   all one kind of thing and the question a reader has is "narrowed to what". */
+.cld-skills {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-sm);
+    color: var(--ds-text-muted);
+}
+.cld-skills-label {
+    font-weight: var(--font-medium);
+    text-transform: uppercase;
+    font-size: var(--text-xs);
+}
+.cld-skills-item {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--ds-border);
+    border-radius: var(--radius-full);
+    line-height: calc(var(--text-md) + var(--space-1));
+}
+.cld-skills-item.is-more { border-style: dashed; }
+/* Same treatment as the reach line in the two states that drop the identity:
+   an agent's own restrictions are not the subject when there is no data at
+   all. */
+.cld-hero.is-setup .cld-skills,
+.cld-hero.is-bare .cld-skills { display: none; }
+
 /* ---- The recompose ----
    Switching agents must not blink between two unrelated layouts. The orb and
    the composer never move; the four things that DO change — the name, the
@@ -6662,6 +6701,12 @@ details.section-card > summary {
    otherwise. */
 .cld-hero.is-bare .cld-desc,
 .cld-hero.is-bare .cld-reach { display: none; }
+/* Both states drop two elements from the hero and keep its bottom margin, so
+   the gap under the identity became the hero's margin PLUS the following
+   paragraph's own — ~100px of nothing between a name and the sentence
+   explaining it, which reads as a failed render rather than as breathing
+   room. One step from the scale, in both. */
+.cld-hero.is-bare { margin-bottom: var(--cld-gap-block, 26px); }
 
 /* The greeting locates the reader; it must not compete with the heading. */
 .cld-greet {
