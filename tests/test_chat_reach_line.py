@@ -94,8 +94,12 @@ def _node(script: str) -> dict:
     return json.loads(out.stdout)
 
 
-def paint(block, *, is_admin: bool, tables_total=7) -> dict:
-    """Run `_paintReach` over `block` and report what a reader would see."""
+def paint(block, *, is_admin: bool, tables_total=7, brand: str | None = None) -> dict:
+    """Run `_paintReach` over `block` and report what a reader would see.
+
+    ``brand`` registers a `#chat-agent-select` carrying `data-brand`, which is
+    what a white-labelled instance renders — the copy that names the product
+    reads it from there."""
     src = CHAT.read_text(encoding="utf-8")
     script = "\n".join(
         [
@@ -104,8 +108,19 @@ def paint(block, *, is_admin: bool, tables_total=7) -> dict:
             src[src.index("const AGENT_BLOCKED_STATES = {") : src.index("/** The reach line")],
             _slice(src, "function _paintReach(reach, block) {"),
             _slice(src, "function _listNames(items) {"),
+            # Names the product in the degraded copy, and reads the brand off
+            # `#chat-agent-select` — absent from this document, so these
+            # assertions see the "Agnes" fallback. `TestWhoseNameIsInTheCopy`
+            # registers one.
+            _slice(src, "function _brandName() {"),
             "const _capabilitySnapshot = () => (%s);"
             % json.dumps({"is_admin": is_admin, "tables_total": tables_total}),
+            ""
+            if brand is None
+            else (
+                "REGISTRY['chat-agent-select'] = mkEl('div');"
+                "REGISTRY['chat-agent-select'].dataset.brand = %s;" % json.dumps(brand)
+            ),
             "const el = mkEl('p');",
             "_paintReach(el, %s);" % json.dumps(block),
             """console.log(JSON.stringify({
@@ -189,7 +204,7 @@ class TestWhatTheReachLineSays:
 class TestTheAdminSplitOnAFailingSource:
     def test_an_admin_gets_the_source_and_the_page_that_fixes_it(self):
         got = paint(_block("all_blocked", [_pkg("Support Ops", "source_unreadable")]), is_admin=True)
-        assert got["text"].startswith("Support Ops can't be read right now.")
+        assert got["text"].startswith("Agnes can't sign in to Support Ops right now.")
         assert got["links"] == [{"href": "/admin/data-sources", "label": "Check the source"}]
 
     def test_everyone_else_is_told_it_is_unavailable_and_who_to_ask(self):
@@ -214,7 +229,7 @@ class TestTheAdminSplitOnAFailingSource:
             is_admin=True,
         )
         assert "Marketing Attribution" not in got["text"]
-        assert "Some of its data can't be read right now." in got["text"]
+        assert "Agnes can't sign in to some of its sources right now." in got["text"]
 
 
 class TestWhenNamingThemAllWouldBeAParagraph:
@@ -226,7 +241,7 @@ class TestWhenNamingThemAllWouldBeAParagraph:
             _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]),
             is_admin=True,
         )
-        assert got["marks"] == ["Support Ops can't be read right now"]
+        assert got["marks"] == ["Agnes can't sign in to Support Ops right now"]
 
     def test_an_empty_package_keeps_its_own_wording_when_partly_ready(self):
         """The all-blocked branch got this right and the partial one collapsed
@@ -258,7 +273,7 @@ class TestWhenNamingThemAllWouldBeAParagraph:
             ),
             is_admin=True,
         )
-        assert got["marks"] == ["30 sources can't be read right now"]
+        assert got["marks"] == ["Agnes can't sign in to 30 sources right now"]
 
     def test_a_revoked_mark_is_the_readers_own_and_not_admin_gated(self):
         got = paint(
@@ -406,3 +421,34 @@ def test_the_glyph_and_the_question_share_one_line_box():
     )
     for rule in ("height: var(--cld-row-line)", "line-height: var(--cld-row-line)"):
         assert rule in landing, f"the icon and the title no longer share one line box: {rule}"
+
+
+class TestWhoseNameIsInTheCopy:
+    """The degraded line names the product, so on a white-labelled instance it
+    has to name THEIRS.
+
+    The hero above it already does: the heading, the description and the agent
+    switcher all render `instance.brand`. A sentence saying "Agnes can't sign
+    in to Support Ops" under a heading saying "Northwind AI" introduces a
+    second product to a reader who has only ever been shown one.
+    """
+
+    def test_an_unbranded_instance_says_agnes(self):
+        got = paint(_block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]), is_admin=True)
+        assert got["marks"] == ["Agnes can't sign in to Support Ops right now"]
+
+    def test_a_branded_instance_says_its_own_name(self):
+        got = paint(
+            _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]),
+            is_admin=True,
+            brand="Northwind AI",
+        )
+        assert got["marks"] == ["Northwind AI can't sign in to Support Ops right now"]
+
+    def test_the_all_blocked_sentence_carries_the_brand_too(self):
+        got = paint(
+            _block("all_blocked", [_pkg("Support Ops", "source_unreadable")]),
+            is_admin=True,
+            brand="Northwind AI",
+        )
+        assert "Northwind AI can't sign in to Support Ops right now." in got["text"]

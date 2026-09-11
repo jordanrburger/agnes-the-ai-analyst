@@ -246,13 +246,13 @@ class TestTheOfferRule:
         """The kind implies the capability, so an author cannot forget to
         declare one — and a kind with no entry would silently pass the gate.
 
-        Two of the four produce questions today (a data package's authored
-        `example_questions`, and the metric fallback); the other two are kinds
-        an agent's reach can contain that carry no authored questions yet.
-        Their entries are here so the first one wired in cannot arrive
-        ungated.
+        Three produce questions today (a data package's authored
+        `example_questions`, and the metric fallback's two capability tiers);
+        the other two are kinds an agent's reach can contain that carry no
+        authored questions yet. Their entries are here so the first one wired
+        in cannot arrive ungated.
         """
-        for kind in ("data_package", "collection", "memory_domain", "metric"):
+        for kind in ("data_package", "metric_value", "metric", "collection", "memory_domain"):
             starter = web_router._chat_starter("q?", kind=kind, name="X")
             assert starter["requires"], kind
 
@@ -359,6 +359,11 @@ class _Packages:
     def get(self, pkg_id):
         return self._rows.get(pkg_id)
 
+    def list(self):
+        """The plain chat walks every package; an agent looks its own up by
+        id. Both resolvers read the same repo, so the fake answers both."""
+        return list(self._rows.values())
+
 
 class _Nothing:
     def get(self, item_id):
@@ -369,16 +374,7 @@ class _Nothing:
 def reach(monkeypatch):
     """Drive `_chat_agent_reach` over fake registries."""
 
-    def run(
-        agent_rows,
-        packages,
-        *,
-        accessible=None,
-        status=None,
-        scope=None,
-        tools=frozenset({"query"}),
-        is_admin=False,
-    ):
+    def run(agent_rows, packages, *, accessible=None, status=None, scope=None, tools=frozenset({"query"})):
         # Import EVERY module the resolver reaches lazily before patching the
         # factory. `app/api/agents_builder_shared.py` binds `agents_repo` at
         # module level (`from src.repositories import agents_repo`), so a first
@@ -399,9 +395,7 @@ def reach(monkeypatch):
         monkeypatch.setattr(repos, "memory_domains_repo", lambda: _Nothing())
         monkeypatch.setattr(repos, "file_corpora_repo", lambda: _Nothing())
         monkeypatch.setattr(rbac, "get_accessible_ids", lambda *a, **k: accessible)
-        return web_router._chat_agent_reach(
-            {"id": "u1"}, None, conn=None, status=status, tools=tools, is_admin=is_admin
-        )
+        return web_router._chat_agent_reach({"id": "u1"}, None, conn=None, status=status, tools=tools)
 
     return run
 
@@ -616,115 +610,196 @@ def test_an_agents_scope_is_read_at_most_once_per_render(reach):
 
 
 # ---------------------------------------------------------------------------
-# The admin's own questions
+# Questions derived from a canonical metric definition
 # ---------------------------------------------------------------------------
 
 
-class TestTheAdminsOwnQuestions:
-    """Governance questions, and the two things that have to be true first.
+MRR = {
+    "name": "mrr",
+    "display_name": "Monthly Recurring Revenue",
+    "grain": "monthly",
+    "time_column": "billing_date",
+    "dimensions": ["plan_type", "region"],
+    "tables": ["subscriptions"],
+}
 
-    These were deleted from this page earlier on this branch, with a reason:
-    no tool on the agent surface could answer "who has access to which data",
-    so the one suggestion an admin was reliably offered could only be answered
-    by inventing it. `admin_access_picture` landed on main while the branch was
-    open and it answers exactly these three — so the deletion's premise is
-    gone and the questions come back, through the same gate as every other
-    starter rather than as the static client-side list they used to be.
 
-    The gate is two-sided and both sides are load-bearing: the instance must
-    register the tool, and the reader must hold EFFECTIVE admin authority (the
-    tool's own routes 403 a non-admin, so offering it to one would be a
-    suggestion that cannot be completed — the thing this page exists to stop).
+class TestWhatAMetricDefinitionCanBeAskedFor:
+    """The answer to "what do we suggest when nobody authored anything".
+
+    `example_questions` has no authoring surface in the product — the only
+    writers are `POST`/`PUT /api/data-packages` — so an instance where nobody
+    has used the API has none, which makes this the DEFAULT path rather than a
+    fallback. It used to offer one question per metric, about the definition
+    ("How is Monthly Recurring Revenue defined here?"): answerable, specific,
+    and still asking about a word on a page the reader came to ask about their
+    business with.
+
+    A definition carries a grain, a time column, the dimensions it is valid to
+    cut by and the SQL that computes it — enough for a question about the
+    NUMBER. These pin the shapes, and pin that nothing outside the declaration
+    is invented.
     """
 
-    FLOOR = frozenset({"query", "admin_access_picture"})
+    def test_a_timed_metric_leads_with_its_trend(self):
+        qs = web_router._chat_metric_questions(MRR)
+        assert qs[0] == "How has Monthly Recurring Revenue changed over the last 12 months?"
 
-    def test_a_non_admin_is_never_offered_them(self):
-        assert web_router._chat_admin_instance_starters(is_admin=False, tools=self.FLOOR) == []
+    def test_the_window_follows_the_declared_grain(self):
+        """One window per grain: a daily metric asked about 12 months returns
+        365 points nobody reads."""
+        got = {
+            g: web_router._chat_metric_questions({**MRR, "grain": g})[0]
+            for g in ("daily", "weekly", "monthly", "quarterly", "yearly")
+        }
+        assert "last 30 days" in got["daily"]
+        assert "last 12 weeks" in got["weekly"]
+        assert "last 12 months" in got["monthly"]
+        assert "last 8 quarters" in got["quarterly"]
+        assert "last 5 years" in got["yearly"]
 
-    def test_an_instance_without_the_tool_offers_none_of_them(self):
-        """Fail closed on a KNOWN floor: three confident governance questions
-        whose first tool call does not exist is worse than an empty row."""
-        assert web_router._chat_admin_instance_starters(is_admin=True, tools=frozenset({"query"})) == []
+    def test_it_asks_for_the_last_COMPLETE_period_not_this_one(self):
+        """"What was MRR this month" invites a number that is real, partial
+        and read as final."""
+        qs = web_router._chat_metric_questions(MRR)
+        assert "What was Monthly Recurring Revenue last month?" in qs
+        assert not any("this month" in q for q in qs)
 
-    def test_an_admin_on_an_instance_with_the_tool_gets_all_three(self):
-        out = web_router._chat_admin_instance_starters(is_admin=True, tools=self.FLOOR)
-        assert [s["text"] for s in out] == [
-            "Who has access to which data?",
-            "What is shared with no one?",
-            "What does a non-admin see?",
+    def test_breakdowns_come_only_from_the_declared_dimensions(self):
+        qs = web_router._chat_metric_questions(MRR)
+        assert "How does Monthly Recurring Revenue break down by plan type?" in qs
+        assert "How does Monthly Recurring Revenue break down by region?" in qs
+        # `plan_type` is a column name; the question is prose.
+        assert not any("plan_type" in q for q in qs)
+
+    def test_a_metric_with_six_dimensions_does_not_own_the_row(self):
+        qs = web_router._chat_metric_questions(
+            {**MRR, "dimensions": ["a", "b", "c", "d", "e", "f"]}
+        )
+        assert len([q for q in qs if "break down by" in q]) == 2
+
+    def test_an_untimed_metric_falls_to_its_dimensions(self):
+        qs = web_router._chat_metric_questions({**MRR, "time_column": None})
+        assert qs[0] == "How does Monthly Recurring Revenue break down by plan type?"
+        assert not any("changed over" in q for q in qs)
+
+    def test_a_grain_nobody_recognises_is_not_guessed_at(self):
+        """An unknown grain means the window would be invented, and a metric
+        whose declaration we cannot read is exactly where not to improvise."""
+        qs = web_router._chat_metric_questions({**MRR, "grain": "fortnightly"})
+        assert not any("changed over" in q or "last " in q for q in qs)
+        assert qs == ["How does Monthly Recurring Revenue break down by plan type?",
+                      "How does Monthly Recurring Revenue break down by region?"]
+
+    def test_a_bare_metric_can_still_be_asked_its_value(self):
+        qs = web_router._chat_metric_questions(
+            {"display_name": "Active Seats", "tables": ["seats"]}
+        )
+        assert qs == ["What is Active Seats right now?"]
+
+    def test_a_nameless_metric_produces_nothing(self):
+        assert web_router._chat_metric_questions({"tables": ["x"]}) == []
+
+    def test_postgres_hands_dimensions_back_as_json(self):
+        """`VARCHAR[]` on DuckDB, `JSONB` on Postgres — the read can answer
+        with a list or with a string, and a resolver that assumed one would
+        silently drop every breakdown on the other backend."""
+        qs = web_router._chat_metric_questions({**MRR, "dimensions": '["plan_type"]'})
+        assert "How does Monthly Recurring Revenue break down by plan type?" in qs
+
+    def test_junk_in_the_dimensions_column_is_dropped_not_rendered(self):
+        qs = web_router._chat_metric_questions({**MRR, "dimensions": ["", None, "plan_type", "plan_type"]})
+        assert len([q for q in qs if "break down by" in q]) == 1
+
+    def test_a_value_question_needs_the_query_tool_as_well_as_the_glossary(self):
+        """It looks the definition up and then RUNS its SQL. The definition
+        question needs only the lookup, which is why they are separate kinds:
+        an instance with no query tool keeps the second tier."""
+        value = web_router._chat_starter("q?", kind="metric_value", name="MRR")
+        assert set(value["requires"]) == {"glossary_search", "query"}
+        assert web_router._chat_starter_offerable(value, frozenset({"glossary_search", "query"}))
+        assert not web_router._chat_starter_offerable(value, frozenset({"glossary_search"}))
+        definition = web_router._chat_starter("q?", kind="metric", name="MRR")
+        assert web_router._chat_starter_offerable(definition, frozenset({"glossary_search"}))
+
+
+@pytest.fixture
+def plain(monkeypatch):
+    """Drive `_chat_default_starters` — the block the landing shows when no
+    agent is selected, which is what a reader sees first."""
+
+    def run(packages, metrics, *, tools=frozenset({"query", "glossary_search"})):
+        import app.api.metrics as api_metrics
+        import src.rbac as rbac
+        import src.repositories as repos
+
+        monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages(packages))
+        monkeypatch.setattr(web_router, "metric_repo", lambda: _Metrics(metrics))
+        # `None` is god mode, so every metric's tables are reachable — the
+        # grant gate has its own tests; this fixture is about the questions.
+        monkeypatch.setattr(rbac, "get_accessible_tables", lambda *a, **k: None)
+        monkeypatch.setattr(api_metrics, "_first_inaccessible_table", lambda m, allowed: None)
+        return web_router._chat_default_starters(
+            None, {"id": "u1"}, None, tools=tools, accessible=frozenset({"p1"})
+        )
+
+    return run
+
+
+class _Metrics:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def list(self):
+        return list(self._rows)
+
+
+class TestWhatTheFirstScreenOffersWhenNobodyAuthoredAnything:
+    def test_it_offers_the_numbers_not_the_definitions(self, plain):
+        out = plain([], [MRR])
+        texts = [s["text"] for s in out["starters"]]
+        assert texts[0] == "How has Monthly Recurring Revenue changed over the last 12 months?"
+        assert not any("defined here" in t for t in texts)
+        assert out["state"] == "ready", "questions were offered, so this is not an empty state"
+
+    def test_four_metrics_give_four_different_numbers(self, plain):
+        out = plain(
+            [],
+            [
+                {**MRR, "display_name": n, "name": n}
+                for n in ("Monthly Recurring Revenue", "Churn Rate", "Active Seats", "Gross Margin")
+            ],
+        )
+        leads = [s["source"]["name"] for s in out["starters"]]
+        assert leads == ["Monthly Recurring Revenue", "Churn Rate", "Active Seats", "Gross Margin"], (
+            "one metric took slots that belonged to the reader's other numbers"
+        )
+
+    def test_one_metric_fills_the_row_from_its_own_list(self, plain):
+        out = plain([], [MRR])
+        assert len(out["starters"]) == 4
+        assert len({s["text"] for s in out["starters"]}) == 4
+
+    def test_an_authored_question_still_wins(self, plain):
+        """A person who wrote a question knows something the schema does not.
+        Derivation is the floor, not a replacement."""
+        out = plain([{**PKG, "example_questions": ["Which accounts churned after the price change?"]}], [MRR])
+        assert [s["text"] for s in out["starters"]] == [
+            "Which accounts churned after the price change?"
         ]
-        for s in out:
-            assert s["requires"] == ["admin_access_picture"]
-            # A short question over a long instruction. The row shows the
-            # question; what gets sent tells Agnes to CHECK rather than assert.
-            assert s["opener"] and s["opener"] != s["text"]
-            # An instruction, not a restatement of the row. (That each one
-            # tells Agnes to CHECK rather than assert is a property of the
-            # copy, documented where the copy lives — asserting it by keyword
-            # here would pin the words and not the property.)
-            assert len(s["opener"]) > len(s["text"]) * 3
-            # No "from X" under these — they came from no governed set — but
-            # not a blank line either. The row sits under an agent's name and
-            # its reach ("Eval Explorer / Model Evaluations"), where an
-            # unlabelled "Who has access to which data?" reads as a question
-            # about THAT package.
-            assert s["source"]["name"] == ""
-            assert s["reason"] == "about this instance"
 
-    def test_an_unreadable_tool_floor_gates_nothing(self):
-        """`None` is "could not read the registry", which concludes nothing —
-        the same direction every other gate on this page takes. A landing that
-        hides suggestions because an import failed has turned its own bug into
-        the reader's."""
-        out = web_router._chat_admin_instance_starters(is_admin=True, tools=None)
-        assert len(out) == 3
+    def test_without_a_query_tool_the_definitions_are_what_is_left(self, plain):
+        out = plain([], [MRR], tools=frozenset({"glossary_search"}))
+        assert [s["text"] for s in out["starters"]] == [
+            "How is Monthly Recurring Revenue defined here, and how is it calculated?"
+        ]
 
-    def test_they_fill_an_agents_unauthored_row(self, reach):
-        out = reach(
-            [_agent()],
-            [{**PKG, "example_questions": []}],
-            status={"p1": "ready"},
-            tools=self.FLOOR,
-            is_admin=True,
-        )
-        block = out["revenue"]
-        assert [s["text"] for s in block["starters"]][0] == "Who has access to which data?"
-        # The STATE still describes the data, which has no questions either
-        # way. Reading `ready` off a row filled with governance questions would
-        # tell the reach line that somebody authored something.
-        assert block["state"] == "unauthored"
+    def test_with_neither_tool_nothing_is_offered(self, plain):
+        out = plain([], [MRR], tools=frozenset({"catalog"}))
+        assert out["starters"] == []
 
-    def test_a_member_looking_at_the_same_agent_gets_an_empty_row(self, reach):
-        out = reach(
-            [_agent()],
-            [{**PKG, "example_questions": []}],
-            status={"p1": "ready"},
-            tools=self.FLOOR,
-        )
-        assert out["revenue"]["starters"] == []
-        assert out["revenue"]["state"] == "unauthored"
-
-    def test_they_never_compete_with_a_real_data_question(self, reach):
-        """An admin on a well-authored package has four questions about their
-        business. A governance question in that row is the page talking about
-        itself."""
-        out = reach([_agent()], [PKG], status={"p1": "ready"}, tools=self.FLOOR, is_admin=True)
-        block = out["revenue"]
-        assert block["state"] == "ready"
-        assert block["starters"]
-        assert all(s["source"]["kind"] == "data_package" for s in block["starters"])
-
-    def test_they_do_not_fill_a_broken_agents_row(self, reach):
-        """`scope_gone` is not an empty waiting to be filled — the hero says
-        the agent's data is gone and offers the one fix. Three governance
-        questions under that sentence answer a question nobody asked."""
-        out = reach(
-            [_agent(knowledge=json.dumps(["ghost"]))],
-            [PKG],
-            status={"p1": "ready"},
-            tools=self.FLOOR,
-            is_admin=True,
-        )
-        assert out["revenue"]["state"] == "scope_gone"
-        assert out["revenue"]["starters"] == []
+    def test_no_metrics_and_no_questions_is_still_unauthored(self, plain):
+        """The honest dead end — and the one an authoring surface fixes."""
+        out = plain([{**PKG, "example_questions": []}], [])
+        assert out["starters"] == []
+        assert out["state"] == "unauthored"

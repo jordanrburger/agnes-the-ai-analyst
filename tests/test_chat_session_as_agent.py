@@ -901,17 +901,16 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
             "a client-side generic fallback set is back — four questions this "
             "deployment cannot answer are worse than an empty slot"
         )
-        # The governance questions themselves are BACK — `admin_access_picture`
-        # answers them, so the reason they were deleted is gone. What must stay
-        # gone is this static client-side array: a string defined here cannot be
-        # checked against the instance's tool floor or the reader's authority,
-        # and an ungated suggestion is the thing this page exists to stop. They
-        # arrive from the server now, through the same gate as every data
-        # question (`CHAT_ADMIN_INSTANCE_STARTERS` in router.py).
+        # `admin_access_picture` later made these ANSWERABLE, and they were
+        # offered again for one round before coming back out: answerable was
+        # never the whole test. This is the landing page of a data-analysis
+        # product, and a governance chore is not what it should ask on behalf
+        # of a reader who came to ask about their business. The state that held
+        # them takes metric-derived questions now.
         assert "ADMIN_TASKS" not in code, (
-            "the admin governance cards are hard-coded in the client again — "
-            "nothing here can check whether this instance registers the tool "
-            "that answers them, or whether the reader is still an admin"
+            "the admin governance cards are back on the landing; the access "
+            "picture belongs at /admin/access and to anyone who types the "
+            "question, not to the first screen's four slots"
         )
 
     def test_picking_an_agent_spends_no_session(self):

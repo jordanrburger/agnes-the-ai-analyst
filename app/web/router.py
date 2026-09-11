@@ -13583,22 +13583,13 @@ async def chat_page(
     # …and ONE accessible-package resolution, for the same reason: both
     # resolvers gate on it, and it is a member scan plus a grant join.
     _pkgs = _chat_accessible_packages(user=user, conn=conn)
-    # WHO is reading, for the RESOLVERS — the snapshot's own `is_admin` is
-    # patched for `?preview=member` a few lines below, and the starter gate has
-    # to move with the switch. Without this the one preview whose purpose is
-    # seeing the other audience's page still carried the admin's own
-    # governance questions. Read off the snapshot so there is one authority
-    # read per render, not one per resolver.
-    _landing_admin = bool(_caps.get("is_admin")) and "member" not in _forced
     ctx["chat_agent_reach"] = _chat_agent_reach(
-        user, _ready, conn=conn, status=_pkg_status, tools=_tools, accessible=_pkgs,
-        is_admin=_landing_admin,
+        user, _ready, conn=conn, status=_pkg_status, tools=_tools, accessible=_pkgs
     )
     # The plain chat's own entry, under a reserved key — its reach is the
     # caller's reach, so it takes the same shape as a named agent's.
     ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(
-        conn, user, _ready, status=_pkg_status, tools=_tools, accessible=_pkgs,
-        is_admin=_landing_admin,
+        conn, user, _ready, status=_pkg_status, tools=_tools, accessible=_pkgs
     )
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
@@ -13779,9 +13770,17 @@ def _chat_ready_packages(status: dict[str, str] | None = None) -> set[str] | Non
 #: question is only shown when both hold, so a suggestion can never be a
 #: prompt the selected agent would have to refuse.
 CHAT_STARTER_REQUIREMENTS: dict[str, tuple[str, ...]] = {
-    # The two kinds that produce questions today: an admin-authored
-    # `example_questions` entry on a data package, and the metric fallback.
+    # The kinds that produce questions today: an admin-authored
+    # `example_questions` entry on a data package, and the two tiers of the
+    # metric fallback.
     "data_package": ("query",),
+    # A question that reports a NUMBER — "How has MRR changed over the last 12
+    # months?" — looks the definition up and then RUNS its SQL, so it needs
+    # both tools. Separate from `metric` on purpose: on an instance with no
+    # query tool these drop and the definition questions below still stand,
+    # which is the capability gate doing something useful rather than emptying
+    # the row.
+    "metric_value": ("glossary_search", "query"),
     "metric": ("glossary_search",),
     # The other two kinds a knowledge id can be. They appear in an agent's
     # REACH (an agent can be scoped to a collection or a memory domain) and
@@ -13792,13 +13791,6 @@ CHAT_STARTER_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     # is the one failure mode the map exists to prevent.
     "collection": ("collection_get",),
     "memory_domain": ("knowledge_search",),
-    # Not a question about DATA — a question about this instance's access, for
-    # the one reader who can act on the answer. `admin_access_picture` folds
-    # packages -> granted groups -> member counts plus what nobody can reach,
-    # and requires an admin identity: a non-admin caller gets the underlying
-    # routes' own 403. So the gate is the tool AND the caller's authority, and
-    # both are checked (`_chat_admin_instance_starters`).
-    "instance_access": ("admin_access_picture",),
 }
 
 
@@ -13847,9 +13839,110 @@ def _chat_tool_floor() -> frozenset[str] | None:
         return None
 
 
-def _chat_starter(
-    text: str, *, kind: str, name: str, opener: str | None = None, reason: str | None = None
-) -> dict:
+#: How far back a trend question reaches, per the grain the metric declares.
+#: One window per grain rather than a single "over time": a daily metric asked
+#: about 12 months returns 365 points nobody reads, and a yearly one asked
+#: about 30 days returns one.
+CHAT_METRIC_TREND_WINDOW: dict[str, str] = {
+    "daily": "30 days",
+    "weekly": "12 weeks",
+    "monthly": "12 months",
+    "quarterly": "8 quarters",
+    "yearly": "5 years",
+}
+
+#: The most recent COMPLETE period, per grain — what "what was it recently"
+#: means for this metric. Deliberately not "this month": a partial period
+#: invites a number that is real and misleading.
+CHAT_METRIC_LAST_PERIOD: dict[str, str] = {
+    "daily": "yesterday",
+    "weekly": "last week",
+    "monthly": "last month",
+    "quarterly": "last quarter",
+    "yearly": "last year",
+}
+
+#: How many of a metric's declared dimensions become breakdown questions. Two,
+#: because the round-robin takes one question per source per pass and a metric
+#: with six dimensions would otherwise own the row.
+CHAT_METRIC_DIMENSION_CAP = 2
+
+
+def _chat_metric_dimensions(m: dict) -> list[str]:
+    """A metric's declared dimensions, phrased for a sentence.
+
+    Stored as ``VARCHAR[]`` on DuckDB and ``JSONB`` on Postgres, so the read
+    can hand back a list or a JSON string depending on the backend — both are
+    accepted rather than assumed. Underscores become spaces because the value
+    is a column name (`plan_type`) and the question is prose ("by plan type").
+    """
+    raw = m.get("dimensions")
+    if isinstance(raw, str):
+        try:
+            raw = _json.loads(raw)
+        except (ValueError, TypeError):
+            raw = None
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[str] = []
+    for d in raw:
+        label = str(d or "").strip().replace("_", " ")
+        if label and label not in out:
+            out.append(label)
+    return out
+
+
+def _chat_metric_questions(m: dict) -> list[str]:
+    """The questions one canonical metric definition can answer, best first.
+
+    This is the answer to "what do we suggest when nobody authored anything",
+    and it replaces `How is <X> defined here?` as the lead. That question was
+    answerable and specific and still the wrong thing to offer: it asks about
+    the DEFINITION, so the best case is a reader learning what a word means on
+    a page they came to ask about their business. A metric definition already
+    carries everything a real question needs — a display name, a grain, the
+    time column, the dimensions it is valid to cut by, and the SQL that
+    computes it — so the question can be about the number instead.
+
+    Every shape here is answerable by running the definition's own SQL, which
+    is what makes it offerable under this page's rule. `mrr.yml` in the starter
+    pack is the worked example: grain `monthly`, time column `billing_date`,
+    dimensions `plan_type` / `region`, and SQL that already returns a month
+    series — so "How has Monthly Recurring Revenue changed over the last 12
+    months?" is answered by reading that result, not by inventing a query.
+
+    Nothing is inferred about the BUSINESS. "Which accounts churned after the
+    price change" needs someone who knows the company and stays the job of an
+    authored question; this is the floor, not the ceiling.
+    """
+    name = (m.get("display_name") or m.get("name") or "").strip()
+    if not name:
+        return []
+    grain = str(m.get("grain") or "").strip().lower()
+    timed = bool(str(m.get("time_column") or "").strip())
+    dims = _chat_metric_dimensions(m)
+    out: list[str] = []
+    # A trend first: it is the question a metric with a time column is FOR, and
+    # the one whose answer a reader can check against what they expected.
+    if timed and grain in CHAT_METRIC_TREND_WINDOW:
+        out.append(f"How has {name} changed over the last {CHAT_METRIC_TREND_WINDOW[grain]}?")
+    # Then a cut the definition says is valid. Only the declared dimensions —
+    # inventing a breakdown by a column that happens to exist is how a
+    # confident answer becomes a wrong one.
+    if dims:
+        out.append(f"How does {name} break down by {dims[0]}?")
+    if timed and grain in CHAT_METRIC_LAST_PERIOD:
+        out.append(f"What was {name} {CHAT_METRIC_LAST_PERIOD[grain]}?")
+    for d in dims[1:CHAT_METRIC_DIMENSION_CAP]:
+        out.append(f"How does {name} break down by {d}?")
+    if not out:
+        # No time column and no dimensions: the SQL still runs, so the current
+        # value is still a real question.
+        out.append(f"What is {name} right now?")
+    return out
+
+
+def _chat_starter(text: str, *, kind: str, name: str) -> dict:
     """One offerable question, with the provenance and the requirement that
     let a reader (and a test) see WHY it is offerable.
 
@@ -13859,105 +13952,16 @@ def _chat_starter(
     re-derive it and so a starter that reached the page can be shown to have
     passed the gate.
 
-    ``opener`` splits what the row SAYS from what gets sent, and is set only
-    where those differ. An authored data question is sent as typed — it is a
-    question a person wrote and the reader is choosing to ask exactly it. An
-    instance-access starter is a short question over a long instruction
-    ("check the real grants, and say so if you cannot read some of it"), and
-    putting that instruction in the row would make the quiet column
-    unreadable.
+    Every starter is sent AS TYPED: the row the reader pressed is the message
+    that goes. A starter whose text is not the whole prompt (a short question
+    over a long instruction) was tried and removed — the row has to be the
+    question, or a reader cannot tell what they are about to ask.
     """
-    starter = {
+    return {
         "text": text,
         "source": {"kind": kind, "name": name},
         "requires": list(CHAT_STARTER_REQUIREMENTS.get(kind, ())),
     }
-    if opener:
-        starter["opener"] = opener
-    if reason:
-        starter["reason"] = reason
-    return starter
-
-
-#: The questions an admin can have answered when the DATA has none — title as
-#: the reader sees it, opener as Agnes receives it.
-#:
-#: Restored, with their wording, from the client-side list this page used to
-#: carry. That list was deleted here because nothing on the agent surface could
-#: answer it; `admin_access_picture` (added on main while this branch was open)
-#: now can, and its docstring names these three as what it answers. What did
-#: not come back is the client-side array — a static string cannot be checked
-#: against the tool floor, and the rule for this page is that nothing is
-#: offered unless it can be completed.
-#:
-#: Each opener tells Agnes to CHECK rather than assert, and to say so when it
-#: cannot: an admin acting on an invented access answer is worse served than
-#: one told the question needs the admin pages.
-#:
-#: The fourth of the original set ("What are we missing definitions for?") is
-#: not here. No single tool on the floor answers it, so there is nothing for
-#: the gate to check — and an ungated suggestion is the thing this page exists
-#: to stop.
-CHAT_ADMIN_INSTANCE_STARTERS: tuple[tuple[str, str], ...] = (
-    (
-        "Who has access to which data?",
-        "Give me an access picture of this instance: which data packages exist, which groups are "
-        "granted each one, and roughly how many people are in those groups. Check the real state "
-        "rather than guessing, and tell me plainly if you cannot read some of it.",
-    ),
-    (
-        "What is shared with no one?",
-        "Find the things nobody can reach in this instance: registered tables that are in no data "
-        "package, and packages that are granted to no group. Both are invisible to analysts. List "
-        "what you find and say which fix each one needs — and if you cannot check, say so.",
-    ),
-    (
-        "What does a non-admin see?",
-        "Describe what someone on my team with ordinary (non-admin) access would find in this "
-        "workspace right now — what they could ask about, and what they would hit a wall on. Base "
-        "it on the real grants, not on what is theoretically installed.",
-    ),
-)
-
-
-def _chat_admin_instance_starters(*, is_admin: bool, tools: frozenset[str] | None) -> list[dict]:
-    """The admin's own questions, for the ONE state where the data has none.
-
-    Offered only where the suggestion row would otherwise print "No suggested
-    questions for this data." — an admin looking at readable data nobody has
-    written a question against. That is a dead end today, and it is the one
-    empty where the reader can still be asking something real.
-
-    Not offered anywhere else, deliberately: an admin on a well-authored
-    package has four questions about their business, and a governance question
-    competing with those is the page talking about itself. Not offered on an
-    empty instance either — that state has its own setup actions.
-
-    ``is_admin`` is EFFECTIVE authority (`is_user_admin` is False under view-as
-    and under paused elevation) and it is passed in rather than resolved here,
-    so the `?preview=member` switch moves the starters too and one render costs
-    one authority read.
-    """
-    if not is_admin:
-        return []
-    out: list[dict] = []
-    for title, opener in CHAT_ADMIN_INSTANCE_STARTERS:
-        starter = _chat_starter(
-            title,
-            kind="instance_access",
-            name="",
-            opener=opener,
-            # WHAT it is about, because the row sits under an agent's name and
-            # its reach line. Rendered live under "Eval Explorer / Model
-            # Evaluations", "Who has access to which data?" reads as a question
-            # about THAT package — the exact class of misleading offer this
-            # page exists to prevent. The data questions beside it say "from
-            # Revenue Core"; this one says what it is really scoped to.
-            reason="about this instance",
-        )
-        if _chat_starter_offerable(starter, tools):
-            out.append(starter)
-    return out
 
 
 def _chat_starter_offerable(starter: dict, tools: frozenset[str] | None) -> bool:
@@ -13973,7 +13977,9 @@ def _chat_starter_offerable(starter: dict, tools: frozenset[str] | None) -> bool
     return all(req in tools for req in starter.get("requires") or ())
 
 
-def _chat_round_robin(pools: list[tuple[str, list[str]]], tools: frozenset[str] | None) -> list[dict]:
+def _chat_round_robin(
+    pools: list[tuple[str, list[str]]], tools: frozenset[str] | None, *, kind: str = "data_package"
+) -> list[dict]:
     """Up to four questions, one per source per pass.
 
     ROUND-ROBIN rather than draining each source in turn: an agent scoped to a
@@ -13981,9 +13987,10 @@ def _chat_round_robin(pools: list[tuple[str, list[str]]], tools: frozenset[str] 
     first and none from the second, so the row advertised one dataset instead
     of the reach — which is the more useful thing for four slots to say.
 
-    ``pools`` is ``(source name, questions)``; every entry is a data package
-    today, and the kind is passed explicitly rather than assumed so the
-    metric fallback can share this.
+    ``pools`` is ``(source name, questions)`` and ``kind`` says what those
+    sources ARE — a data package's authored questions, or the questions derived
+    from one canonical metric definition. It is passed rather than assumed
+    because the kind decides which capability the gate checks for.
     """
     out: list[dict] = []
     seen: set[str] = set()
@@ -13997,7 +14004,7 @@ def _chat_round_robin(pools: list[tuple[str, list[str]]], tools: frozenset[str] 
             q = (pool[depth] or "").strip()
             if not q or q in seen:
                 continue
-            starter = _chat_starter(q, kind="data_package", name=name)
+            starter = _chat_starter(q, kind=kind, name=name)
             if not _chat_starter_offerable(starter, tools):
                 continue
             seen.add(q)
@@ -14050,7 +14057,6 @@ def _chat_default_starters(
     status: dict[str, str] | None = None,
     tools: frozenset[str] | None = None,
     accessible=_CHAT_UNRESOLVED,
-    is_admin: bool = False,
 ) -> dict:
     """The plain chat's block: questions this caller's own data supports.
 
@@ -14191,21 +14197,33 @@ def _chat_default_starters(
 
         _accessible_tables = get_accessible_tables(user, conn)
         _allowed_tables = None if _accessible_tables is None else set(_accessible_tables)
+        pools: list[tuple[str, list[str]]] = []
+        reachable_metrics: list[str] = []
         for m in metric_repo().list() or []:
-            if len(out["starters"]) >= 4:
-                break
             name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
             if not name:
                 continue
             if _first_inaccessible_table(m, _allowed_tables) is not None:
                 continue
-            starter = _chat_starter(
-                f"How is {name} defined here, and how is it calculated?",
+            reachable_metrics.append(name)
+            questions = _chat_metric_questions(m)
+            if questions:
+                pools.append((name, questions))
+        # One question per metric per pass, like the packages above: four
+        # metrics give four different numbers rather than four angles on the
+        # first one, and a single metric still fills the row from its own list.
+        out["starters"] = _chat_round_robin(pools, tools, kind="metric_value")
+        if not out["starters"] and reachable_metrics:
+            # The capability tier. Reaching here means the value questions were
+            # withheld — an instance with the glossary but no query tool — and
+            # what a reader can still have answered is the definition. Offered
+            # only in that case: as the LEAD it asks about a word on a page
+            # they came to ask about their business.
+            out["starters"] = _chat_round_robin(
+                [(n, [f"How is {n} defined here, and how is it calculated?"]) for n in reachable_metrics],
+                tools,
                 kind="metric",
-                name=name,
             )
-            if _chat_starter_offerable(starter, tools):
-                out["starters"].append(starter)
     except Exception:
         logger.exception("chat empty state: metric fallback failed")
 
@@ -14218,11 +14236,6 @@ def _chat_default_starters(
         # guessed from the reach line, and the only one an admin can fix by
         # authoring rather than by connecting.
         out["state"] = "unauthored"
-        # …and the one empty where an ADMIN can still be asking something real.
-        # The state stays `unauthored` — it describes the DATA, which has no
-        # questions either way, and the client's "No suggested questions for
-        # this data." note only prints when the row is also empty.
-        out["starters"] = _chat_admin_instance_starters(is_admin=is_admin, tools=tools)
     elif reachable:
         # Everything in reach is withheld by readiness — the instance-wide
         # version of an agent's all-blocked scope.
@@ -14240,7 +14253,6 @@ def _chat_agent_reach(
     status: dict[str, str] | None = None,
     tools: frozenset[str] | None = None,
     accessible=_CHAT_UNRESOLVED,
-    is_admin: bool = False,
 ) -> dict:
     """What each of the caller's agents REACHES, and the starters that follow.
 
@@ -14439,14 +14451,6 @@ def _chat_agent_reach(
             "scoped": bool(raw),
             "state": _state,
         }
-        # The admin's own questions, in the one state where this agent's data
-        # has none — same rule and same reason as the plain chat's block
-        # (`_chat_admin_instance_starters`). AFTER the state, never before it:
-        # `_chat_agent_state` reads `starters` to tell `unauthored` from
-        # `ready`, so appending first would make an agent with no authored
-        # questions claim to have some.
-        if _state == "unauthored":
-            out[slug]["starters"] = _chat_admin_instance_starters(is_admin=is_admin, tools=tools)
     return out
 
 

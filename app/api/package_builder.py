@@ -60,7 +60,15 @@ router = APIRouter(
 #: Fields a turn may propose. `slug` is absent: it is derived from the name
 #: and the drawer already keeps them in step, so a model writing one directly
 #: could only desynchronise them.
-PATCHABLE = ("name", "description", "tables", "groups")
+PATCHABLE = ("name", "description", "tables", "groups", "example_questions")
+
+#: The caps `POST`/`PUT /api/data-packages` enforce on `example_questions`,
+#: mirrored here so a proposal cannot arrive in a shape the save would refuse.
+#: Imported rather than restated would be better; the endpoint keeps them
+#: private (`_EXAMPLE_*`), and duplicating two integers beats exporting a
+#: private name from a module this one does not otherwise depend on.
+MAX_QUESTIONS = 12
+MAX_QUESTION_CHARS = 200
 
 MAX_NAME_CHARS = 120
 #: Candidate lists sent to the model, capped so the prompt stays bounded. A
@@ -105,6 +113,7 @@ class PackageDraft(BaseModel):
     description: str = Field(default="", max_length=4000)
     tables: List[str] = Field(default_factory=list)
     groups: List[str] = Field(default_factory=list)
+    example_questions: List[str] = Field(default_factory=list)
 
 
 class PackageTurnRequest(BaseModel):
@@ -127,6 +136,16 @@ plainly if asked to do it for them.
 Be conservative with access. Suggest the narrowest set of groups that matches
 what they asked for, and if they have not said who it is for, ask rather than
 guessing. Widening access is the one mistake here that is expensive to undo.
+
+Once you know which tables it carries, propose `example_questions`. These are
+shown to analysts under the chat composer as the things worth asking of this
+package, and the rule for them is strict: a question may only be suggested if
+it can be answered from these tables alone. Write them as a colleague would
+ask them out loud, name the real columns' subject matter rather than the column
+names, and prefer three you are sure of to eight that sound right. If the
+tables and their descriptions do not tell you enough to write one, say so and
+leave the field out — an empty list is a good answer here, and a question that
+turns out to be unanswerable is worse than no suggestion at all.
 """
 
 
@@ -234,6 +253,17 @@ def _schema(tables: List[Dict[str, Any]], groups: List[Dict[str, Any]]) -> Dict[
                         if groups
                         else {"type": "string"},
                     },
+                    "example_questions": {
+                        "type": "array",
+                        "description": (
+                            "Questions to suggest to analysts under the chat composer. Each one "
+                            "must be answerable from THESE tables alone, phrased the way a "
+                            f"colleague would ask it, at most {MAX_QUESTION_CHARS} characters. "
+                            "Propose few and real rather than many and plausible; omit the field "
+                            "if the tables do not tell you enough to write one."
+                        ),
+                        "items": {"type": "string"},
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -313,6 +343,21 @@ def _sanitize_patch(raw: Any, *, table_ids: set, group_ids: set) -> Dict[str, An
         out["name"] = raw["name"].strip()[:MAX_NAME_CHARS]
     if isinstance(raw.get("description"), str):
         out["description"] = raw["description"].strip()[:4000]
+    # Questions are free text, so the boundary here is SHAPE rather than
+    # membership: the count and length the save endpoint will accept, blanks
+    # dropped (an empty string would reach the chat landing as a suggestion
+    # row with no words in it) and duplicates collapsed.
+    if isinstance(raw.get("example_questions"), list):
+        seen_q: set = set()
+        questions: List[str] = []
+        for item in raw["example_questions"]:
+            if not isinstance(item, str):
+                continue
+            q = item.strip()[:MAX_QUESTION_CHARS]
+            if q and q not in seen_q:
+                seen_q.add(q)
+                questions.append(q)
+        out["example_questions"] = questions[:MAX_QUESTIONS]
     for key, allowed in (("tables", table_ids), ("groups", group_ids)):
         value = raw.get(key)
         if not isinstance(value, list):

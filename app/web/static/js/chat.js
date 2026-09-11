@@ -3031,6 +3031,18 @@ const AGENT_BLOCKED_STATES = {
  *
  *  Everything is written with textContent: names, roles and package names are
  *  user- and admin-authored. */
+/** What this instance calls itself, for copy that names the product.
+ *
+ *  Same source as the agent switcher's own label (`#chat-agent-select`'s
+ *  `data-brand`, resolved server-side from `instance.brand`), so a
+ *  white-labelled instance does not say "Agnes" in one sentence and its own
+ *  name in the heading directly above it. "Agnes" when the node is absent,
+ *  which is the topnav chat and every non-branded instance. */
+function _brandName() {
+  const wrap = document.getElementById("chat-agent-select");
+  return (wrap && wrap.dataset && wrap.dataset.brand) || "Agnes";
+}
+
 function _paintReach(reach, block) {
   reach.textContent = "";
   reach.classList.remove("is-note");
@@ -3085,8 +3097,15 @@ function _paintReach(reach, block) {
       // Same words as the sentence the all-blocked state shows, so the two
       // readings of one fact match.
       s.textContent = many
-        ? `${total} sources can't be read right now`
-        : `${_listNames(list)} can't be read right now`;
+        // "can't be read" was asked what it meant twice by the person who
+        // commissioned this page, which is the whole evidence needed. The
+        // failure is always the same one — `readable_connection_ids()`
+        // excludes a connection with no stored secret and no `token_env`, so
+        // there is no working credential for it — and "can't sign in to" is
+        // that, in words a business reader already owns. It also points at
+        // the fix: this is a locked door, not an empty room.
+        ? `${_brandName()} can't sign in to ${total} sources right now`
+        : `${_brandName()} can't sign in to ${_listNames(list)} right now`;
     }
     reach.appendChild(s);
   };
@@ -3181,8 +3200,8 @@ function _paintReach(reach, block) {
     if (isAdmin && unreadable.length) {
       note(
         withheldTotal > unreadable.length
-          ? "Some of its data can't be read right now."
-          : `${_listNames(unreadable)} can't be read right now.`,
+          ? `${_brandName()} can't sign in to some of its sources right now.`
+          : `${_brandName()} can't sign in to ${_listNames(unreadable)} right now.`,
         { href: "/admin/data-sources", label: "Check the source" },
       );
     } else if (isAdmin) {

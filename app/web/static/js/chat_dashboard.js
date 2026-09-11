@@ -193,22 +193,23 @@ const MEMBER_ZERO_TASKS = [
 // nobody reach?", "What are we missing definitions for?", "What would an
 // analyst see?") — same problem, and they had no caller.
 //
-// That answer belongs at /admin/access, which the rail already carries — and
-// as of `admin_access_picture` (app/api/mcp/foundation_tools.py, added on main
-// while this branch was open) it also belongs to an agent: the tool folds
-// packages -> granted groups -> member counts plus what nobody can reach, and
-// its own docstring names the three questions it answers. So the premise this
-// deletion rested on ("no tool can answer it") is no longer true, and the
-// three starters it backs are offered again.
+// That answer belongs at /admin/access, which the rail already carries.
 //
-// What does NOT come back is the static list that used to live here. A
-// client-side array cannot check whether this instance registers that tool,
-// and the rule for this page is that nothing is offered unless it can be
-// completed — so the three ride the same server-side gate as every data
-// question (`CHAT_STARTER_REQUIREMENTS["instance_access"]` in router.py) and
-// arrive in the same shape. The fourth ("What are we missing definitions
-// for?") stays deleted: no single tool on the floor answers it, and a gate
-// needs something to check.
+// A tool that CAN answer it arrived later — `admin_access_picture`
+// (app/api/mcp/foundation_tools.py) folds packages -> granted groups ->
+// member counts plus what nobody can reach — so these are no longer
+// unanswerable, and for one round they were offered again. They came back out.
+// Answerable was never the whole test: this is the landing page of a
+// data-analysis product, and a governance chore is not what the first screen
+// should be asking on behalf of a reader who came to ask about their business.
+// Anyone who wants the access picture can type the question, and the tool
+// answers it.
+//
+// The state that used to hold them — readable data with no authored question
+// behind it — is filled by questions derived from the canonical METRIC
+// definitions instead (`_chat_metric_questions` in router.py): specific,
+// about the reader's own numbers, and answerable by running the definition's
+// own SQL.
 
 // ---- Suggested next actions — the shape the renderer reads ----------------
 //
@@ -564,21 +565,17 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
         // question comes from, which is the reader's cue for whether to trust
         // the answer before they have one — and it is the visible half of an
         // agent switch: the same slot, different sources under it.
-        // An explicit `reason` from the server wins: a starter that is not
-        // ABOUT a governed set says what it is about instead (the
-        // instance-access questions), and only the server knows which is
-        // which. The provenance switch stays off it — it exists to stop the
-        // row repeating the one source the reach line just named, and this
-        // line is not that source.
-        reason: s.reason || (_lastProvenance && src && src.name ? `from ${src.name}` : ""),
+        // …unless the question already says it. A metric-derived question
+        // NAMES its metric ("How has Monthly Recurring Revenue changed over
+        // the last 12 months?"), and "from Monthly Recurring Revenue" under
+        // that is the same words twice in two type sizes.
+        reason:
+          _lastProvenance && src && src.name && !text.includes(src.name)
+            ? `from ${src.name}`
+            : "",
         icon: ICONS.chat,
         available: true,
-        // What the row SAYS is not always what gets sent. An authored data
-        // question is sent as typed; an instance-access starter is a short
-        // question over a long instruction ("check the real grants, and say so
-        // if you cannot read some of it") and only the server side knows the
-        // difference, so it ships both.
-        prompt: s.opener || text,
+        prompt: text,
       };
     });
   }

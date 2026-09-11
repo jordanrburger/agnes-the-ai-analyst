@@ -99,30 +99,6 @@ class TestTheClickThatWorks:
         assert text[span[0] : span[1]] == "period"
         assert calls["failed"] == []
 
-    def test_what_the_row_says_and_what_gets_sent_can_differ(self):
-        """The instance-access starters ("Who has access to which data?") are a
-        short question over a long instruction, so the row and the message are
-        not the same string. Pinned here because the send path reads `prompt`
-        and the row reads `title`, and a handler that sent the title would look
-        right on every data question — where the two are equal — and quietly
-        ask the governance ones as three-word riddles."""
-        calls = _click(
-            _starter(
-                title="Who has access to which data?",
-                prompt=(
-                    "Give me an access picture of this instance: which data packages exist, "
-                    "which groups are granted each one, and roughly how many people are in "
-                    "those groups. Check the real state rather than guessing."
-                ),
-            )
-        )
-        assert calls["submitted"] == [
-            "Give me an access picture of this instance: which data packages exist, "
-            "which groups are granted each one, and roughly how many people are in "
-            "those groups. Check the real state rather than guessing."
-        ]
-        assert calls["filled"] == []
-
     def test_a_zero_data_task_sends_its_own_opener(self):
         calls = _click(
             {
