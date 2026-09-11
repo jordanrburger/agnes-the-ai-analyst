@@ -614,6 +614,40 @@ def test_the_gateway_key_is_never_proxied_into_a_sandbox(gateway):
     assert seen["x-access-token"] != sb["envdAccessToken"]  # swapped, as always
 
 
+def test_a_record_may_only_address_this_gateways_container_for_this_sandbox(gateway):
+    """The container id check answers "is this the one the file named", which
+    is a different question from "is this ours". A state file naming a
+    container by a name and id its writer knows would pass the first and fail
+    this one — and the container is let go of, never touched."""
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    container.labels = {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.scope": "someone-else"}
+    gw.reset_state()
+
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert container.removed is False  # not ours to remove
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 502
+
+
+def test_an_unusable_state_file_stops_blocking_the_sweep(gateway):
+    """`_sweepable` reads "a state file exists" as "a record addresses this
+    container". A file we refuse to load would therefore keep its container off
+    the sweep for good — an orphan nothing can address and nothing removes."""
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    (state_dir / f"{sid}.json").write_text("{ this is not json")
+    fake.containers.by_name["agnes-kaisbx-" + sid].attrs["Created"] = "2026-01-01T00:00:00Z"
+    gw.reset_state()
+
+    assert _run(gw.reconcile()) is True
+    assert fake.containers.by_name.get("agnes-kaisbx-" + sid) is None  # swept, not orphaned
+    assert not (state_dir / f"{sid}.json").exists()
+    assert (state_dir / f"{sid}.json.invalid").read_text() == "{ this is not json"  # kept for a look
+
+
 def test_a_state_file_naming_a_different_sandbox_is_ignored(gateway):
     """`_forget` builds a filesystem path out of the record's id, so the id has
     to be the filename and not whatever the file says. The state directory
@@ -629,6 +663,7 @@ def test_a_state_file_naming_a_different_sandbox_is_ignored(gateway):
 
     assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
     assert sid not in gw._registry
+    assert (state_dir / f"{sid}.json.invalid").exists()  # aside, so the sweep can see the container
 
 
 # --- primitives ----------------------------------------------------------------
