@@ -176,3 +176,183 @@ class TestTheDialogIsExcludedFromTheCaptureNotHidden:
         src = self._source()
         assert src.count('classList.add("is-open")') == 1
         assert src.count('classList.remove("is-open")') == 1
+
+
+class TestOperatorWidgetHandOff:
+    """When the instance injects a Marker.io widget (`instance.custom_scripts`),
+    the rail's "Report a problem" hands the report to THAT widget — one form,
+    the widget's, filed wherever the operator wired it — and carries every
+    context chip the native dialog used to show along as custom data. The
+    dialog + POST /api/issues path is the fallback for an instance without a
+    widget, and for a hand-off whose widget method throws.
+    """
+
+    def _source(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "issue_report.js").read_text(
+            encoding="utf-8"
+        )
+
+    def test_open_prefers_the_widget_and_falls_back_to_the_dialog(self):
+        src = self._source()
+        assert "window.Marker" in src
+        open_body = src[src.index("function open() {") : src.index("function openDialog() {")]
+        assert "if (!widget())" in open_body
+        assert "openWidget()" in open_body
+        # Both branches end in the dialog when there is no widget or the hand-off fails.
+        assert open_body.count("openDialog()") == 2
+        assert ".catch(" in open_body
+
+    def test_hand_off_sets_reporter_custom_data_then_captures(self):
+        src = self._source()
+        body = src[src.index("function openWidget() {") : src.index("function open() {")]
+        assert body.index("setReporter") < body.index("setCustomData") < body.index('capture("fullscreen")')
+        assert 'getAttribute("data-reporter-email")' in body
+
+    def test_widget_is_re_read_after_the_version_fetch(self):
+        """The loader may swap its queue for the SDK — draining the queue —
+        while the version fetch is in flight; calls sent to the abandoned
+        queue afterwards never replay (third Devin round). So the widget
+        object is taken AFTER the await, immediately before the calls, and a
+        widget that vanished meanwhile rejects into the dialog fallback."""
+        src = self._source()
+        body = src[src.index("function openWidget() {") : src.index("function open() {")]
+        assert body.index("version().then(") < body.index("var m = widget();") < body.index("setReporter")
+        assert 'if (!m) throw new Error("widget gone");' in body
+        # No click-time object is passed in — the signature takes nothing.
+        assert "function openWidget(m)" not in src
+
+    def test_custom_data_carries_every_dialog_chip(self):
+        """The chips the native dialog rendered — page, version, browser, chat
+        session, recent errors — must all reach the widget, under a prefix
+        that cannot collide with the operator's own snippet."""
+        src = self._source()
+        body = src[src.index("function widgetCustomData(env) {") : src.index("function openWidget() {")]
+        for key in (
+            "agnes_page",
+            "agnes_app_version",
+            "agnes_browser",
+            "agnes_chat_session_id",
+            "agnes_recent_errors_count",
+            "agnes_recent_errors",
+        ):
+            assert key in body, key
+        # Recent errors go through the bounded serializer, never a raw dump.
+        assert "boundedErrorsJson(errs)" in body
+
+    def test_recent_errors_json_is_bounded_by_dropping_entries_not_characters(self):
+        """Slicing the serialized string cuts a token in half and hands the
+        widget malformed JSON (Devin review on #2444). The budget is met by
+        dropping the OLDEST entries until the array fits."""
+        src = self._source()
+        body = src[src.index("function boundedErrorsJson(errs) {") : src.index("// Marker custom data is a flat map")]
+        assert "WIDGET_ERRORS_MAX" in body and "WIDGET_ERRORS_CHARS" in body
+        assert "items = items.slice(1)" in body
+        assert ".slice(0, WIDGET_ERRORS_CHARS)" not in src
+
+    def test_recent_errors_json_stays_parseable_under_node(self):
+        """Run the real serializer: seven 300-character errors overflow the
+        2 000-character budget; the result must still be a complete JSON array,
+        within budget, keeping the newest entries."""
+        import json
+        import shutil
+        import subprocess
+
+        import pytest
+
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        src = self._source()
+        snippet = src[src.index("  var WIDGET_ERRORS_MAX") : src.index("  // Marker custom data is a flat map")]
+        harness = snippet + (
+            'var big = "x".repeat(300); var errs = [];'
+            'for (var i = 0; i < 7; i++) errs.push({ts: "t" + i, kind: "error", message: big, source: big, status: 500});'
+            "var out = boundedErrorsJson(errs); var parsed = JSON.parse(out);"
+            'console.log(JSON.stringify({len: out.length, kept: parsed.length, newest: parsed[parsed.length - 1].ts,'
+            ' empty: boundedErrorsJson([])}));'
+        )
+        result = json.loads(subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True).stdout)
+        assert result["len"] <= 2000
+        assert 1 <= result["kept"] < 5
+        assert result["newest"] == "t6"
+        assert result["empty"] == "[]"
+
+    def test_queued_widget_falls_back_to_the_dialog_after_a_bounded_wait(self):
+        """Marker's loader stub queues every call and returns undefined, so a
+        blocked widget script used to leave the click with no UI at all (Devin
+        review on #2444). A queued capture now waits for the widget's own
+        `load` event, bounded, and the native dialog opens past the deadline."""
+        src = self._source()
+        body = src[src.index("function openWidget() {") : src.index("function open() {")]
+        # Queue vs loaded SDK is decided by the loader's `__cs` queue BEFORE
+        # the call — `capture`'s return value is void in both states, so it
+        # can never be the signal (second Devin round).
+        assert "var queued = widgetIsQueue(m);" in body
+        assert body.index("var queued = widgetIsQueue(m);") < body.index('m.capture("fullscreen")')
+        assert "if (!queued) return;" in body
+        assert "result.then" not in body
+        # A queued call waits for `load`, bounded by the timeout; at the
+        # deadline a widget that went live is left alone, only a still-absent
+        # one has its queued capture cancelled before the dialog opens.
+        assert "WIDGET_LOAD_TIMEOUT_MS" in body
+        assert 'm.on("load"' in body
+        assert "if (widgetWentLive(m))" in body
+        assert body.index("widgetWentLive(m)") < body.index("cancelCapture")
+        assert 'reject(new Error("widget did not load"))' in body
+
+    def test_queue_detection_under_node(self):
+        """Run the two detectors against a loader-shaped stub and an SDK-shaped
+        object: the stub is a queue, the SDK is not, and a stub that was
+        swapped for the SDK, lost its queue, or reports a visible UI counts as
+        live at the deadline — never to be cancelled."""
+        import json
+        import shutil
+        import subprocess
+
+        import pytest
+
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        src = self._source()
+        snippet = src[src.index("  function widgetIsQueue(m) {") : src.index("  var WIDGET_ERRORS_MAX")]
+        harness = (
+            "var window = {};" + snippet + "var noop = function () {};"
+            "var stub = {__cs: [], capture: noop, isVisible: noop};"
+            "var sdk = {capture: noop, isVisible: function () { return true; }};"
+            "window.Marker = stub;"
+            "var r = {q_stub: widgetIsQueue(stub), q_sdk: widgetIsQueue(sdk), still_queue: widgetWentLive(stub)};"
+            "window.Marker = sdk; r.swapped = widgetWentLive(stub);"
+            "var same = {__cs: [], capture: noop, isVisible: function () { return true; }};"
+            "window.Marker = same; r.visible = widgetWentLive(same);"
+            "delete same.__cs; same.isVisible = noop; r.lost_queue = widgetWentLive(same);"
+            "window.Marker = undefined; r.gone = widgetWentLive(stub);"
+            "console.log(JSON.stringify(r));"
+        )
+        r = json.loads(subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True).stdout)
+        assert r == {
+            "q_stub": True,
+            "q_sdk": False,
+            "still_queue": False,
+            "swapped": True,
+            "visible": True,
+            "lost_queue": True,
+            "gone": False,
+        }
+
+    def test_dialog_root_stamps_the_reporter(self, seeded_app, monkeypatch):
+        """The widget path needs the reporter client-side; the dialog root
+        carries the signed-in user's own email and name, nothing else."""
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        client = _auth_client(seeded_app, seeded_app["analyst_token"])
+        try:
+            resp = client.get("/library")
+        finally:
+            client.cookies.clear()
+        assert resp.status_code == 200, resp.text
+        html = resp.text
+        assert 'id="issue-dialog"' in html
+        assert 'data-reporter-email="' in html
+        assert 'data-reporter-name="' in html
