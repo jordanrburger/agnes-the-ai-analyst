@@ -53,14 +53,22 @@ class ConnectionSpec:
     #: false success (Devin Review on #2438's PR).
     uses_connection_secret: bool = True
     #: Whether this type's settings resolver only ever consults the DEFAULT
-    #: row. ``connectors/{snowflake,databricks,bigquery}`` resolve with a
-    #: bare ``resolve_source_connection(type)``, which is
-    #: ``repo.get_default(type)`` — so a non-default row of those types is
-    #: registered, listed, and never consulted, and the command that created
-    #: it reported success for a connection that cannot serve a query (Devin
-    #: Review on #2438's PR). ``keboola`` is False because a registration can
-    #: pin its own connection id, so a non-default Keboola row is reachable.
-    resolver_uses_default_only: bool = True
+    #: row. True for exactly the three that resolve with a bare
+    #: ``resolve_source_connection(type)`` — i.e. ``repo.get_default(type)``
+    #: — so a non-default row of those types is registered, listed, and never
+    #: consulted, and the command that created it reported success for a
+    #: connection that cannot serve a query (Devin Review on #2438's PR).
+    #:
+    #: Defaults to FALSE, and each of those three opts IN. The first cut had
+    #: it the other way round, which made the flag an assumption about every
+    #: type rather than a fact about three: SharePoint resolves an explicit
+    #: row (``resolve_sharepoint_settings(connection)``) and was warned about
+    #: anyway (Devin Review, next round). A wrong False is a missing warning;
+    #: a wrong True tells an operator their working connection is broken, so
+    #: the default belongs on the quieter side. Kept honest by
+    #: ``tests/test_connection_specs_fields.py``, which derives the true set
+    #: from the source tree rather than restating it.
+    resolver_uses_default_only: bool = False
 
 
 def _validate_keboola(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -161,9 +169,6 @@ _SPECS: Dict[str, ConnectionSpec] = {
         hints={"stack_url": "https:// URL of the Keboola stack"},
         secret_help="agnes admin connection secret <id>  (the Storage API token; "
         "--kind master for the semantic-layer owner token)",
-        # A Keboola registration can pin its own connection id, so a
-        # non-default row is reachable.
-        resolver_uses_default_only=False,
     ),
     "bigquery": ConnectionSpec(
         "bigquery",
@@ -174,6 +179,7 @@ _SPECS: Dict[str, ConnectionSpec] = {
         secret_help="instance-wide, not per connection: set BIGQUERY_SERVICE_ACCOUNT_JSON under "
         "/admin/datasource-credentials (or give the server ADC)",
         uses_connection_secret=False,
+        resolver_uses_default_only=True,
     ),
     "databricks": ConnectionSpec(
         "databricks",
@@ -182,6 +188,7 @@ _SPECS: Dict[str, ConnectionSpec] = {
         optional=("catalog",),
         hints={"host": "https:// workspace URL", "warehouse_id": "SQL warehouse id"},
         secret_help="agnes admin connection secret <id>  (the workspace PAT)",
+        resolver_uses_default_only=True,
     ),
     "snowflake": ConnectionSpec(
         "snowflake",
@@ -196,6 +203,7 @@ _SPECS: Dict[str, ConnectionSpec] = {
         },
         secret_help="agnes admin connection secret <id> --from-file key.pem  (the private key, "
         "or the password for auth_type=password); --kind passphrase for an encrypted key's passphrase",
+        resolver_uses_default_only=True,
     ),
     "sharepoint": ConnectionSpec(
         "sharepoint",

@@ -965,10 +965,12 @@ class TestANonDefaultRowThatNothingWouldConsult:
         assert result.exit_code == 0, result.output
         assert "never consulted" in result.output
 
-    def test_every_spec_declares_the_flag(self):
-        from src.connection_specs import connection_source_types, connection_spec
-
-        # keboola is the one type whose registrations can pin a connection.
-        assert connection_spec("keboola").resolver_uses_default_only is False
-        for name in set(connection_source_types()) - {"keboola"}:
-            assert connection_spec(name).resolver_uses_default_only is True, name
+    def test_sharepoint_does_not_warn(self):
+        """`resolve_sharepoint_settings(connection)` takes an explicit row —
+        SharePoint never asks for "the default" — so warning about it called
+        a working connection unreachable (Devin Review on the PR). The flag's
+        default was the wrong way round; `test_connection_specs_fields.py`
+        now derives the true set from the source tree."""
+        result = self._add("sharepoint", {"tenant_id": "t", "client_id": "c"})
+        assert result.exit_code == 0, result.output
+        assert "never consulted" not in result.output

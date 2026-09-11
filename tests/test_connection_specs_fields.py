@@ -21,6 +21,9 @@ this fails.
 
 from __future__ import annotations
 
+import pathlib
+import re
+
 import pytest
 
 from src.connection_specs import connection_source_types, connection_spec, validate_connection_config
@@ -193,3 +196,46 @@ class TestConfigCarriesNoCredentials:
     def test_a_clean_config_is_unaffected(self):
         for source_type in connection_source_types():
             validate_connection_config(source_type, dict(COMPLETE_CONFIGS[source_type]))
+
+
+class TestResolverUsesDefaultOnlyMatchesTheCode:
+    """`resolver_uses_default_only` is a claim about a connector, so derive
+    it from the connector rather than restating it here.
+
+    The first cut defaulted the flag to True and opted `keboola` out, which
+    made it an assumption about every type instead of a fact about three —
+    SharePoint resolves an explicit row and got warned about anyway (Devin
+    Review on the PR). A hand-maintained list would have encoded that
+    mistake just as happily, which is why this greps.
+    """
+
+    #: A type resolves "the default" iff something calls
+    #: `resolve_source_connection("<type>")` — that helper IS
+    #: `repo.get_default(source_type)`.
+    _CALL = re.compile(r'resolve_source_connection\(\s*["\']([a-z_]+)["\']')
+
+    def _types_resolved_by_default(self) -> set[str]:
+        root = pathlib.Path(__file__).resolve().parents[1]
+        found: set[str] = set()
+        for pkg in ("connectors", "src", "app", "services", "cli"):
+            for path in (root / pkg).rglob("*.py"):
+                # The helper's own definition and docstring name every type.
+                if path == root / "src" / "connection_resolver.py":
+                    continue
+                found.update(self._CALL.findall(path.read_text(encoding="utf-8")))
+        return found
+
+    def test_the_flag_matches_what_the_connectors_do(self):
+        resolved_by_default = self._types_resolved_by_default()
+        # Sanity: the grep found something, so a silent zero match cannot
+        # make this test vacuously green.
+        assert resolved_by_default, "no resolve_source_connection call sites found — the pattern is stale"
+
+        for source_type in connection_source_types():
+            declared = connection_spec(source_type).resolver_uses_default_only
+            actual = source_type in resolved_by_default
+            assert declared == actual, (
+                f"{source_type} declares resolver_uses_default_only={declared} but "
+                f"{'does' if actual else 'does not'} resolve via resolve_source_connection(). "
+                "A wrong True tells an operator their working connection is unreachable."
+            )

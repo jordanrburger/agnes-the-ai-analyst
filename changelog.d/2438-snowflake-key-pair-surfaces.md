@@ -90,7 +90,8 @@
 - **`agnes admin connection add` warns when a new connection will never be
   consulted.** Snowflake, Databricks and BigQuery resolve settings from the
   DEFAULT row, so a non-default one of those types is listed and ignored;
-  creating one without `--default` no longer reports plain success.
+  creating one without `--default` no longer reports plain success. Keboola and
+  SharePoint are unaffected — both resolve an explicitly identified connection.
 - **Switching a Snowflake connection's authentication mode requires the new
   credential.** The wizard showed one "credential stored" badge for both modes
   (the row has a single slot), so flipping the dropdown saved
