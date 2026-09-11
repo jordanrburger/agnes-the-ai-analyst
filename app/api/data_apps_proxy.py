@@ -460,26 +460,37 @@ def _readiness_poll_url(request: Request, slug: str) -> str:
     Relative by default — correct for the path-prefix form, and it avoids
     pinning a host into the page.
 
-    ABSOLUTE when the request arrived on an app subdomain.
+    ABSOLUTE when the request arrived on an app subdomain and an origin is
+    known — preferring the operator's explicit `server.public_url`, then
+    falling back to the deployment's own pinned origin (`SERVER_URL` /
+    `AGNES_BASE_URL`, the same env pair `app.auth.public_url` already
+    resolves OAuth/login redirects from), so most real deployments get a
+    real origin without an operator having to configure `public_url`
+    separately.
+
     `DataAppSubdomainMiddleware` rewrites EVERY path on `<slug>.<base>` to
     `/apps/<slug>/…`, with no carve-out for `/api/*` — so a relative poll
     became `/apps/<slug>/api/data-apps/<slug>/readiness`, landed back on the
     proxy, got the holding page's own HTML, threw in `r.json()`, was
     swallowed by the `catch`, and the page spun forever while the app was up
-    (Devin Review on this PR).
+    (Devin Review on this PR). A carve-out in the middleware would be the
+    wrong fix: an app may serve its own `/api/*` — the scaffolded dashboard
+    does exactly that — so diverting those to Agnes would break the app it
+    is hosting.
 
-    A carve-out in the middleware would be the wrong fix: an app may serve
-    its own `/api/*` — the scaffolded dashboard does exactly that — so
-    diverting those to Agnes would break the app it is hosting.
+    An instance with NO origin configured anywhere still gets the relative
+    form here (unchanged fallback) rather than guessing a host — safe only
+    because `proxy_app`'s own subdomain-readiness bypass (right below)
+    answers that relative poll correctly regardless of whether any origin
+    is configured, instead of relying on this function alone to prevent the
+    loop.
     """
     if not request.scope.get("agnes_data_app_subdomain"):
         return f"/api/data-apps/{slug}/readiness"
+    from app.auth.public_url import pinned_public_base_url
     from app.instance_config import get_public_url
 
-    base = (get_public_url() or "").rstrip("/")
-    # With no configured public URL there is nothing to point at but the
-    # subdomain itself, which is what swallows the poll. Keep the relative
-    # form (unchanged behaviour) rather than guessing a host.
+    base = (get_public_url() or pinned_public_base_url() or "").rstrip("/")
     return f"{base}/api/data-apps/{slug}/readiness" if base else f"/api/data-apps/{slug}/readiness"
 
 

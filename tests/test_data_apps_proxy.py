@@ -1540,17 +1540,44 @@ def test_the_waking_page_polls_an_absolute_url_on_a_subdomain(monkeypatch):
 
 
 def test_the_subdomain_poll_falls_back_rather_than_guessing_a_host(monkeypatch):
-    """With no configured public URL there is nothing to point at — keep the
-    previous (relative) behaviour instead of inventing an origin."""
+    """With no `server.public_url` AND no pinned deployment origin
+    (`SERVER_URL`/`AGNES_BASE_URL`) configured, there is nothing to point
+    at — keep the previous (relative) behaviour instead of inventing an
+    origin. Safe because `proxy_app`'s own subdomain-readiness bypass
+    answers this same relative poll correctly regardless (see its test in
+    this file), rather than this function alone having to prevent the loop."""
     import app.instance_config as public_url_mod
     from app.api.data_apps_proxy import _readiness_poll_url
 
     monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "", raising=True)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
 
     class _Req:
         scope = {"agnes_data_app_subdomain": "s"}
 
     assert _readiness_poll_url(_Req(), "s") == "/api/data-apps/s/readiness"
+
+
+@pytest.mark.parametrize("key", ["SERVER_URL", "AGNES_BASE_URL"])
+def test_the_subdomain_poll_uses_the_pinned_deployment_origin_when_public_url_is_unset(monkeypatch, key):
+    """`app.auth.public_url.pinned_public_base_url()` (Terraform's `SERVER_URL`,
+    or `AGNES_BASE_URL`) is a fallback source for the absolute poll URL, so a
+    deployment that already sets one of these for OAuth/login redirects gets a
+    working absolute readiness poll without also having to set
+    `server.public_url` separately."""
+    import app.instance_config as public_url_mod
+    from app.api.data_apps_proxy import _readiness_poll_url
+
+    monkeypatch.setattr(public_url_mod, "get_public_url", lambda: "", raising=True)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.setenv(key, "https://agnes.example.com/")
+
+    class _Req:
+        scope = {"agnes_data_app_subdomain": "s"}
+
+    assert _readiness_poll_url(_Req(), "s") == "https://agnes.example.com/api/data-apps/s/readiness"
 
 
 def test_relative_readiness_poll_still_resolves_on_the_apps_own_subdomain(client_granted, fake_runner, proxy_env):
