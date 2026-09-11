@@ -950,10 +950,11 @@ apps-runner container is recreated (the next auto-upgrade tick), not before —
 and only for the variables `docker-compose.yml` names in the apps-runner
 service, which has no `env_file` of its own.
 
-The sidecar logs in the same JSON shape and at the same `LOG_LEVEL` as every
-other Agnes process (`services/apps_runner/__main__.py`), so one create is one
-line per sandbox: `kai-sandbox <id>: created`, then `paused at deadline`,
-`deleted`, or `removed after N days paused`.
+The sidecar logs through the same setup as every other Agnes process
+(`services/apps_runner/__main__.py`): one JSON object per line in a
+deployment, the rich text handler under `DEBUG=1`, `LOG_LEVEL` either way. One
+create is one line per sandbox: `kai-sandbox <id>: created`, then `paused at
+deadline`, `deleted`, or `removed after N days paused`.
 
 **Not in this version:** a warm pool of pre-started containers, and any
 persistence beyond the container's own filesystem (a host rebuild loses paused
