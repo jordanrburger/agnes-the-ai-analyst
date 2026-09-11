@@ -2257,6 +2257,21 @@ def _artefact_format(first_file: dict | None) -> str:
 #: this slot ever says, and they are only true of a store entity. They are also
 #: why the slot must never be overwritten with an editability phrase like
 #: "Shared with you" — see ``_library_row_base`` callers below.
+#: What the ITEM is doing, for the review queue's "Item state" column
+#: (TCRD-276). Deliberately NOT `_SKILL_VISIBILITY`: that map answers a
+#: member's "who can see this?" on their own Library row, where "Everyone" is
+#: the audience and the right word. A reviewer is asking a different question
+#: — "did we block this, or did the author just not publish it?" — and
+#: "Everyone" is not an answer to it. `hidden` is absent on purpose: it needs
+#: the submission history to disambiguate, so the route resolves it.
+#: `pending` and `hidden` are deliberately absent: both are written by more
+#: than one path and need the submission history to disambiguate, so the route
+#: resolves them off `entity_has_adverse_verdict`.
+_QUEUE_ITEM_STATE: dict[str, str] = {
+    "approved": "Published",
+    "archived": "Archived",
+}
+
 _SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
     "approved": ("workspace", "Everyone"),
     "pending": ("private", "In review"),
@@ -12223,6 +12238,72 @@ async def admin_store_submissions_page(
         skip=skip,
     )
 
+    # TCRD-276: the queue could not tell a private draft from a publication
+    # candidate. `list_for_admin` has always carried the item's live
+    # `visibility_status` (its LEFT JOIN selects it as
+    # `entity_visibility_status`) and no column rendered it, so a row the
+    # author deliberately made Private sat in the Pending chip pulsing
+    # "awaiting review" and would never be published.
+    #
+    # `hidden` CANNOT be labelled off `visibility_status` alone. It is written
+    # by two opposite paths — the author choosing Private, and guardrail
+    # quarantine — and the submission history is the only thing that separates
+    # them (see `is_own_unflagged_private`, and #1177 / #1178 for the two bugs
+    # a visibility-only read already caused). On THIS page, of all pages,
+    # rendering a quarantined item as "Private" would misreport the state the
+    # queue exists to act on. So `hidden` splits on
+    # `entity_has_adverse_verdict` — the exported predicate the detail page
+    # uses, not a second copy of the rule.
+    #
+    # The split is exhaustive because `hidden` is never the default: an
+    # entity is created at `pending` (store_entities.create's default), and a
+    # normally-submitted item sits there until a verdict promotes it. `hidden`
+    # is written only by the author choosing Private at save time, or by
+    # quarantine. So a `hidden` row with a review still in flight is a private
+    # item whose review cannot publish it (`set_visibility_if_pending` only
+    # promotes from `pending`) — "Private draft" is right for it, not a gap.
+    #
+    # One call per DISTINCT item, not per row: a page of 50 submissions is
+    # usually far fewer items, and each call scans that item's whole
+    # submission chain.
+    from app.api.store import entity_has_adverse_verdict
+
+    _adverse: dict[str, bool] = {}
+    for _item in items:
+        _eid = _item.get("entity_id")
+        if not _eid:
+            # No item at all: the bundle was TTL-purged or predates entities.
+            # Any state word here would be a claim about something absent.
+            _item["entity_visibility_label"] = ""
+            continue
+        _vis = _item.get("entity_visibility_status") or ""
+        if _vis == "pending":
+            # `pending` is NOT only "awaiting a verdict". `pending_llm →
+            # blocked_llm` leaves the entity at `pending` (see the transition
+            # table in src/db.py), so a first upload that review REJECTED sat
+            # here reading "In review" — the verdict had landed and nothing
+            # was in flight. On the column added to stop this page misreporting
+            # state, and inconsistent with `blocked_inline`, which writes
+            # `hidden` and so correctly read "Quarantined".
+            if _eid not in _adverse:
+                _adverse[_eid] = entity_has_adverse_verdict(_eid)
+            _item["entity_visibility_label"] = "Rejected, not published" if _adverse[_eid] else "In review"
+        elif not _vis:
+            # The row points at an item that is GONE. A hard delete tombstones
+            # the submission (`status='deleted'`) and deliberately keeps its
+            # `entity_id` so the audit timeline and the sha256/size/verdict
+            # stay readable — so the LEFT JOIN finds no entity and yields
+            # NULL here, which is not the same as the row never having had an
+            # item. Falling through to the lookup rendered these "Unknown",
+            # on the queue's own Deleted filter where every row is one.
+            _item["entity_visibility_label"] = "Deleted"
+        elif _vis == "hidden":
+            if _eid not in _adverse:
+                _adverse[_eid] = entity_has_adverse_verdict(_eid)
+            _item["entity_visibility_label"] = "Quarantined" if _adverse[_eid] else "Private draft"
+        else:
+            _item["entity_visibility_label"] = _QUEUE_ITEM_STATE.get(_vis, "Unknown")
+
     # Resolve submitter_id → email for the active-filter chip when set.
     # (The submitter id is opaque to admins; show the human label instead.)
     submitter_email = ""
@@ -12278,11 +12359,21 @@ async def admin_store_submission_detail_page(
     # loop always picked v1, mislabeling every reupload as v1). Same
     # fix as PR #330 for the runner / override paths; we missed this
     # display site at the time.
+    # Initialised up front: the delete-scope resolver below reads `ent` on a
+    # path where it is bound, but only because of branch order.
+    ent = None
     entity_visibility_status = None
     entity_version_no = None
     submission_version_no = None
+    entity_installer_count = 0
     sibling_submissions: list = []
     if sub.get("entity_id"):
+        # How many people currently have this installed. The Delete button
+        # on this page removes the whole entity, so the confirm has to say
+        # out loud how many installs go with it (TCRD-276) — an admin
+        # triaging one queue row should never learn the blast radius after
+        # the fact.
+        entity_installer_count = user_store_installs_repo().installer_count(sub["entity_id"])
         ent = store_entities_repo().get(sub["entity_id"])
         if ent:
             entity_visibility_status = ent.get("visibility_status")
@@ -12324,6 +12415,106 @@ async def admin_store_submission_detail_page(
                         "is_current": row["id"] == submission_id,
                     }
                 )
+
+    # Which delete, if any, the queue may offer for this row (TCRD-276).
+    # Bounded to an upload nobody depends on — the spam case the button
+    # exists for. Anything published, installed or multi-version is an
+    # item-level decision, so the queue links out to the item's own page
+    # instead and triage is never one click from removing something people
+    # rely on. The 409 in app.api.admin.admin_delete_store_submission is the
+    # real guard; this only decides what to render, off the same predicate
+    # so the two cannot disagree.
+    from src.store_versions import LIVE_VISIBILITY_STATUSES, safe_to_remove_whole_item
+
+    entity_manage_url = ""
+    delete_blocked_reason = ""
+    if not sub.get("entity_id"):
+        submission_delete_scope = "record"
+    elif ent is None:
+        # The pointer is set but the item is GONE — a hard delete tombstones
+        # the submission and keeps `entity_id` for the audit timeline. Without
+        # this branch `safe_to_remove_whole_item` answered True (a missing
+        # entity row "counts as safe", which is right for the purge reclaiming
+        # debris and wrong as a UI scope signal), so the page rendered
+        # "entity gone" beside a "Delete item + all installs" button whose
+        # confirm itemised versions, bundles and votes that no longer exist.
+        # That is this ticket's own defect inverted: an action labelled for a
+        # whole item, describing the destruction of things that are not there.
+        submission_delete_scope = "gone"
+    elif safe_to_remove_whole_item(
+        sub["entity_id"],
+        subs_repo=store_submissions_repo(),
+        ents_repo=store_entities_repo(),
+        installs_repo=user_store_installs_repo(),
+    ):
+        submission_delete_scope = "item"
+    else:
+        submission_delete_scope = "elsewhere"
+        entity_manage_url = f"/marketplace/flea/{sub['entity_id']}"
+        # Say WHICH of the reasons apply, so the admin is not left guessing why
+        # Delete is absent from this row and present on another.
+        #
+        # Every reason that is true, not the first one found: an item can be
+        # published AND installed, and naming only "it is published" left the
+        # people out of a sentence whose whole job is naming who is affected —
+        # while `entity_installer_count` sat on the page already. Ordered by
+        # what an admin acts on: people first, then the public commitment,
+        # then history.
+        # Each reason carries a long form and a short one. Alone, a reason
+        # gets to explain itself ("it is published, so anyone can install
+        # it"); in a list that trailing clause turns the sentence into a
+        # run-on, because the joining commas collide with its own — "12
+        # people have it installed, it is published, so anyone can install it
+        # and it has versions...". In a list the clauses stay short and
+        # parallel, and the count already carries the weight.
+        reasons: list[tuple[str, str]] = []
+        if entity_installer_count:
+            people = (
+                f"{entity_installer_count} "
+                f"{'person has' if entity_installer_count == 1 else 'people have'} it installed"
+            )
+            reasons.append((people, people))
+        # A group grant lets its members install the item with no install
+        # row existing yet — the fifth half of the predicate, and the one
+        # an install count cannot see.
+        try:
+            from src.repositories import resource_grants_repo
+
+            granted_groups = {
+                g.get("group_id")
+                for g in resource_grants_repo().list_all(resource_type="store_entity")
+                if g.get("resource_id") == sub["entity_id"]
+            }
+        except Exception:
+            granted_groups = set()
+        if granted_groups:
+            shared = f"it is shared with {len(granted_groups)} {'group' if len(granted_groups) == 1 else 'groups'}"
+            reasons.append((f"{shared}, whose members can install it", shared))
+        if entity_visibility_status in LIVE_VISIBILITY_STATUSES:
+            if entity_visibility_status == "approved":
+                reasons.append(("it is published, so anyone can install it", "it is published"))
+            else:
+                reasons.append(
+                    (
+                        "it is archived, and people who installed it are still served it",
+                        "it is archived",
+                    )
+                )
+        # The remaining halves of `safe_to_remove_whole_item`'s bound. Only
+        # claimed when actually known — a version can exist with no submission
+        # row, so neither test implies the other.
+        if (entity_version_no or 1) > 1 or len(sibling_submissions) > 1:
+            reasons.append(("it has versions beyond this submission", "it has other versions"))
+        if len(reasons) > 1:
+            short = [r[1] for r in reasons]
+            delete_blocked_reason = ", ".join(short[:-1]) + f" and {short[-1]}"
+        elif reasons:
+            delete_blocked_reason = reasons[0][0]
+        else:
+            # The predicate refused for a reason this page cannot see (an
+            # unreadable history reads as unsafe, by design). Say that rather
+            # than inventing one.
+            delete_blocked_reason = "its history could not be read, so it is treated as depended on"
 
     other_count = store_submissions_repo().count_for_submitter(
         sub["submitter_id"],
@@ -12415,6 +12606,10 @@ async def admin_store_submission_detail_page(
         entity_visibility_status=entity_visibility_status,
         entity_version_no=entity_version_no,
         submission_version_no=submission_version_no,
+        entity_installer_count=entity_installer_count,
+        submission_delete_scope=submission_delete_scope,
+        entity_manage_url=entity_manage_url,
+        delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=sibling_submissions,
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
     )

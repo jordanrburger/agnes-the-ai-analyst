@@ -39283,7 +39283,7 @@
     },
     "/api/admin/store/submissions/{submission_id}": {
       "delete": {
-        "description": "Hard-delete a submission record + its linked bundle (if any).\n\nUse this for spam / accidental uploads after override-publish is the\nwrong call. The audit_log row preserves what was deleted in case\ntriage needs the evidence trail later.",
+        "description": "Delete a spam / accidental upload, bundle and all.\n\nOnly for an upload nobody depends on \u2014 never published, nothing\ninstalled, no versions beyond this submission. Anything else returns\n409 ``item_has_dependents``: removing an item people rely on is done\nfrom the item itself (``DELETE /api/store/entities/{id}?hard=true``),\nnot from the review queue.\n\nRemoves the item, its bundle and its votes / lint findings. Submission\nrows are kept as ``status='deleted'`` tombstones, so the verdict, size\nand sha256 stay readable. 204 on success.",
         "operationId": "admin_delete_store_submission_api_admin_store_submissions__submission_id__delete",
         "parameters": [
           {
