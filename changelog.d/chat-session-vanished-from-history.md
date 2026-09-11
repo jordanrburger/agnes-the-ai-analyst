@@ -52,6 +52,22 @@
   `docs/cloud-chat.md` → *Cost & limits*.
 
 ### Internal
+- Four follow-ups from Devin Review on this PR, all in the same fix. **A turn
+  this tab did not start now clears its emptiness verdict** — in a co-drive
+  session the peer's first message begins a shared turn, and while the verdict
+  stood this tab's next "+ New chat" archived and killed a conversation
+  somebody else was mid-way through. **The forwarded/role-split delivery path
+  restores unconditionally** rather than keying on the session row it read
+  before the limit checks, the claim and the append: the sweep can archive the
+  row anywhere in that window, and the stale `archived=False` recreated the
+  defect on exactly that path. **The sweep now fails CLOSED when it cannot see
+  what is live on other gateways** — the cap fails open there, because refusing
+  a conversation over a coordination outage is worse, but an incomplete answer
+  fed to a sweep is a list of rows to archive. And `chat.concurrency_per_user`
+  refuses a boolean (`int(True)` is 1, a cap that refuses everyone a second
+  conversation) to match the admin panel's contract, while still reading a
+  hand-written `"6"` as six.
+
 - `scripts/dev/chat_history_e2e_check.py` — the manual end-to-end check for the
   defect above: two Chromium tabs against a real server (kai-agent provider
   against the stub engine), so the create/live-session race travels the whole

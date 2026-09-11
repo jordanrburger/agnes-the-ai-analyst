@@ -232,6 +232,35 @@ def test_create_session_enforces_the_cap_an_admin_just_saved(manager: ChatManage
         ic.reset_cache()
 
 
+def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: ChatManager, monkeypatch):
+    """The sweep fails CLOSED.
+
+    The cap fails open on a coordination outage — refusing to start a
+    conversation because a lease store is down is the worse error. This sweep
+    cannot: an incomplete "what is live" answer is a list of rows to ARCHIVE,
+    and the row it cannot see is a conversation somebody is holding on another
+    gateway. Some `Untitled chat` rows until the next create is the cheaper
+    failure (Devin review on this PR).
+    """
+    import app.chat.manager as manager_mod
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("coordination is down")
+
+    monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", _boom)
+
+    async def _run():
+        abandoned = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        row = manager._repo.get_session(abandoned.id)
+        assert row is not None and row.archived is False, (
+            "the sweep ran on a partial view of what is live"
+        )
+
+    asyncio.run(_run())
+
+
 def test_create_session_slack_dm_does_not_run_empty_gc(manager: ChatManager):
     """The empty-session GC is web-only — Slack DM/thread surfaces
     de-dupe via channel/thread id at the manager layer and their

@@ -356,12 +356,21 @@ def concurrency_cap(config: ChatConfig) -> int:
     directly keeps exactly the cap it asked for, and step 1 can only ever
     override it with a value an operator actually wrote.
 
-    A value that is absent, blank, unparseable or below 1 falls through to the
-    next source instead of being honoured — a cap of 0 would refuse every
+    A boolean is refused outright (``chat.concurrency_per_user: true`` is a
+    typo, not a cap of 1) and so is a value that is absent, blank, unparseable
+    or below 1; each falls through to the next source instead of being honoured — a cap of 0 would refuse every
     conversation on the instance with a 429 that reads like a quota bug, and
     turning chat off is what ``chat.enabled`` is for. The boot fallback is
     deliberately NOT clamped the same way, so this function cannot change what
     an already-running instance enforces.
+
+    This is deliberately more forgiving than ``POST /api/admin/server-config``,
+    which refuses anything that is not an ``int`` (Devin review on this PR
+    asked for one contract): the panel validates a typed field a person just
+    filled in, where refusing is the helpful answer, while this reads a
+    hand-written YAML file where ``"5"`` means five and the alternative to
+    coercing is an instance quietly enforcing a number nobody wrote. The two
+    agree on every value either one accepts.
     """
     try:
         raw = get_value("chat", "concurrency_per_user", default=None)
@@ -375,6 +384,15 @@ def concurrency_cap(config: ChatConfig) -> int:
         )
         return config.concurrency_per_user
     if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return config.concurrency_per_user
+    if isinstance(raw, bool):
+        # int(True) is 1 — a cap that refuses everyone a second conversation,
+        # from what is plainly a typo.
+        logger.warning(
+            "chat.concurrency_per_user is a boolean (%r), not a count — keeping %d",
+            raw,
+            config.concurrency_per_user,
+        )
         return config.concurrency_per_user
     try:
         cap = int(raw)

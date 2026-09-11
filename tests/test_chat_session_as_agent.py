@@ -633,6 +633,29 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         opener = opener[: opener.index("await loadAndRenderHistory(")]
         assert "_sessionEmptyConfirmed = false;" in opener, "the flag survives into the next conversation"
 
+    def test_a_turn_this_tab_did_not_start_also_clears_the_verdict(self):
+        """Turns start without this tab sending anything: in a co-drive session
+        the peer's first message begins a shared turn and its frames stream in
+        here.
+
+        While the verdict stayed true through such a turn, this tab's next
+        "+ New chat" archived — and killed — a conversation somebody else was
+        in the middle of (Devin review on this PR). Every frame that proves a
+        turn exists has to say so.
+        """
+        js = self._js()
+        assert "function _noteIncomingActivity()" in js, "nothing clears the verdict for incoming turns"
+
+        handler = js[js.index("function handleFrame(") :]
+        handler = handler[: handler.index('case "full_refresh"')]
+        for kind in ("token", "assistant_message", "tool_call"):
+            case_at = handler.index(f'case "{kind}":')
+            # The call must be the first thing the case does — a frame that
+            # proves activity must not be able to return early past it.
+            assert "_noteIncomingActivity();" in handler[case_at : case_at + 220], (
+                f"an incoming {kind} frame leaves the conversation looking empty"
+            )
+
     def test_the_cap_failure_says_whose_problem_it_is(self):
         """"Could not start a chat with that agent" blamed the agent for a slot
         the reader is holding themselves.

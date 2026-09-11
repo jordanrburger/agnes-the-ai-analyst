@@ -488,3 +488,29 @@ def test_concurrency_cap_survives_an_unreadable_config(monkeypatch):
 
     monkeypatch.setattr(chat_config, "get_value", _boom)
     assert concurrency_cap(ChatConfig(concurrency_per_user=4)) == 4
+
+
+def test_concurrency_cap_refuses_a_boolean(tmp_path, monkeypatch):
+    """`concurrency_per_user: true` is a typo, and `int(True)` is 1 — a cap
+    that refuses everyone their second conversation. The admin panel rejects
+    non-integers outright; this is the same verdict for the YAML source (Devin
+    review on PR #2445)."""
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    for bad in ("true", "false"):
+        _write_overlay(tmp_path, f"chat:\n  concurrency_per_user: {bad}\n")
+        _reset_instance_config_cache()
+        assert concurrency_cap(ChatConfig(concurrency_per_user=4)) == 4
+
+
+def test_concurrency_cap_still_reads_a_hand_written_number(tmp_path, monkeypatch):
+    """The other half of that contract: a YAML file is hand-written, so a
+    quoted number means the number. Coercion stays; only values the runtime
+    would otherwise honour as nonsense are refused."""
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, 'chat:\n  concurrency_per_user: "6"\n')
+    _reset_instance_config_cache()
+    assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 6

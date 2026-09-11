@@ -2673,6 +2673,25 @@ let _sessionHasTurns = false;
  * absence of contrary evidence. */
 let _sessionEmptyConfirmed = false;
 
+/** A frame just proved this conversation is under way — so it is no longer a
+ * candidate for `_releaseEmptyCurrentSession`.
+ *
+ * `_sessionEmptyConfirmed` records what the history fetch saw at ONE moment,
+ * and turns can start without this tab sending anything: in a co-drive session
+ * the peer's first message begins a shared turn, and the frames of it stream in
+ * here. Without this the flag stayed true through the whole turn, and this
+ * tab's next "+ New chat" archived — and killed — a conversation somebody else
+ * was in the middle of (Devin review on this PR). The local-send path clears it
+ * through `_markConversationStarted`; this is the same statement for turns we
+ * did not start.
+ *
+ * Cheap enough to call per token: `_markConversationStarted` only re-asserts
+ * flags, the thread title and the `?session=` param, all idempotent. */
+function _noteIncomingActivity() {
+  if (_sessionHasTurns && !_sessionEmptyConfirmed) return;
+  _markConversationStarted();
+}
+
 /** The conversation has started: settle the agent AND raise the thread
  * header.
  *
@@ -3694,9 +3713,11 @@ function handleFrame(frame) {
       if (resolveServerReady) resolveServerReady();
       break;
     case "token":
+      _noteIncomingActivity();
       appendToken(frame.text);
       break;
     case "tool_call":
+      _noteIncomingActivity();
       // Data-app preview/refresh/close/credentials tools drive the split
       // pane instead of the generic "running…" tool block — suppress the
       // usual start-render for them (see handlePreviewDirective below), and
@@ -3761,6 +3782,7 @@ function handleFrame(frame) {
       break;
     }
     case "assistant_message":
+      _noteIncomingActivity();
       // A turn that COMPLETED proves the connection, so the next drop starts
       // with a full retry budget again. Deliberately not the `ready` frame: a
       // socket that merely opened proves nothing, and refilling on it would
