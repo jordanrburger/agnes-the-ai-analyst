@@ -1,4 +1,35 @@
 ### Fixed
+- **Suggested actions pre-fill the composer instead of sending themselves.**
+  A chip is the model's sentence in your voice, and one click made a
+  destructive rewrite cheaper than typing — measured on a real draft,
+  "Shorten the body" cut it by 73% and removed five rules. The chat made this
+  change after two live incidents; the builders had kept it. Applies to
+  `/skills` and `/agents`.
+- **A turn's receipt says how much changed, shows what changed, and stays.**
+  It was one sentence naming a field ("Wrote the instructions.") in a
+  variable the next turn overwrote. It now rides the message it describes,
+  carries the shape of the edit (`−5 +2 lines`), and opens a line diff.
+- **The header reports the state the page is in.** It read "Ready · nothing
+  left to settle" beside a Save disabled by a review, and again over an item
+  already published. The blocker is also visible now rather than hidden in a
+  tooltip on a disabled button, and the count covers what is required so
+  "4 of 5 · ready to save" cannot happen.
+- **"Build another" no longer hands back what you just published** (it wrote
+  the published item into the draft slot and read it straight back, then
+  409'd on the name).
+- **A review that is still running cannot settle against another draft.** Its
+  poll survived a type switch and would discard whichever draft was open when
+  the verdict landed.
+- **A failed share gives the page back** instead of leaving Save dead until a
+  reload.
+- **Editing a published item starts from that item.** It inherited the
+  unsaved draft's sharing, components and provenance; sharing is now shown
+  rather than offered, because the update endpoint cannot carry it; and an
+  existing item is no longer greeted as a blank page.
+- Jumping to a fault opens the section it is in, the access summary keeps its
+  group count, the review banner names the type it is about, and the
+  conversation no longer carries one type's receipt, chips, error and
+  half-typed message into another's.
 - **Editing what you just published no longer disappears.** After a save the
   panel stayed live and the assistant kept writing to it, but nothing was
   stored and Save had been replaced by "Open in Library" — every keystroke

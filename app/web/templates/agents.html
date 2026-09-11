@@ -1834,7 +1834,10 @@
       return;
     }
     if (t.hasAttribute('data-ag-chip')) {
-      sendBuilderTurn(t.getAttribute('data-ag-chip'));
+      /* Pre-fills, never sends — see `prefillComposer` in builder_shell.js
+         for why. These chips rewrite an agent's brief, so the one-click
+         submit costs the same here as it did in the chat. */
+      convDraft = BuilderShell.prefillComposer(document, 'create', t.getAttribute('data-ag-chip'));
       return;
     }
     if (t.hasAttribute('data-ag-send')) {

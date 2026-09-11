@@ -764,14 +764,167 @@ class TestWalkingTheBuilderEndToEnd:
         """The form stayed live and inviting after a save, `persist()` refused
         to write a draft (the item exists), and Save had been replaced by
         "Open in Library" — so every keystroke was discarded in silence."""
-        assert "var wasSaved = justSaved;" in page
-        assert "editing = {" in page.split("if (wasSaved) {")[1].split("syncHeadActions();")[0]
+        # The conversion lives in `touchDraft()` now, so EVERY write path
+        # reaches it — a chat turn, an accepted offer and the panel's own .md
+        # upload all wrote into a published item and went nowhere.
+        assert "function touchDraft()" in page
+        block = page.split("function touchDraft()")[1].split("function discardDraft")[0]
+        assert "var wasSaved = justSaved;" in block
+        assert "editing = {" in block
+        assert page.count("touchDraft();") >= 4, "every write path must convert"
 
     def test_that_transition_keeps_the_reason_an_edit_cannot_land(self, page):
         """An item saved into a review queue answers a PUT with 409. Clearing
         the review state showed an enabled Save changes that could only fail,
         and on an instance whose review never runs it would fail every time."""
-        block = page.split("if (wasSaved) {")[1].split("syncHeadActions();")[0]
+        block = page.split("function touchDraft()")[1].split("function discardDraft")[0]
         assert "reviewInProgress = false" not in block
         assert "NO_REVIEW" in block
         assert "blockedReason: heldBack," in block
+
+
+class TestTheUserAlwaysKnowsWhatHappened:
+    """Three independent reviews of the builder — the conversation pane, the
+    configuration panel, and the state machine — converged on one thing: the
+    page changed the author's work in ways it did not report, and reported
+    states it was not in. These pin the fixes.
+    """
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    @pytest.fixture(scope="class")
+    def shell(self) -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js"
+        ).read_text(encoding="utf-8")
+
+    # ── what a turn did, and what it did it to ───────────────────────────
+    def test_the_receipt_rides_the_message_it_describes(self, page, shell):
+        """It was one variable rendered outside the transcript, so turn
+        three's effect on the draft was unreadable by turn four — scrolling
+        back gave only the model's prose about itself."""
+        assert "replyRow.note = convPatchNote;" in page
+        assert "m.note" in shell
+
+    def test_the_receipt_is_not_printed_twice(self, page):
+        """The strip keeps only what is still live and has no message of its
+        own — a withdrawal, an undo, an offer."""
+        block = page.split("replyRow.note = convPatchNote;")[1].split("syncProgress();")[0]
+        assert "convPatchNote = null;" in block
+
+    def test_the_page_s_own_account_is_not_replayed_as_the_model_s_words(self, page):
+        assert "return { role: m.role, text: m.text };" in page
+
+    def test_a_chat_turn_invalidates_the_check_it_outdates(self, page):
+        """The assistant could replace the whole body and leave a green "No
+        findings" standing over text nothing had looked at."""
+        block = page.split("var patch = body.patch || {};")[1].split("function renderConfigPane")[0]
+        assert "check = null;" in block
+        assert "applied.forEach(function (k) { dropProblem(k); });" in block
+
+    # ── the page says which state it is in ───────────────────────────────
+    def test_the_progress_line_reports_the_state_not_just_the_form(self, page):
+        """It read "Ready · nothing left to settle" with a green tick eight
+        pixels from a Save disabled by a review."""
+        block = page.split("function progressHtml()")[1].split("function jumpTo")[0]
+        assert "if (reviewInProgress) {" in block
+        assert "if (justSaved) {" in block
+
+    def test_the_blocker_is_visible_not_hover_only(self, page):
+        """`publishBlocker()` writes the best sentence on the page and was
+        reachable only by hovering a DISABLED button, which many browsers do
+        not show a tooltip for at all."""
+        block = page.split("function progressHtml()")[1].split("function jumpTo")[0]
+        assert "'needs ' + esc(publishBlocker())" in block
+
+    def test_the_count_covers_what_is_required(self, page):
+        """"4 of 5 · ready to save · optional: a category" is a number saying
+        you are not finished beside prose saying you are."""
+        assert "optional: true" in page
+        block = page.split("function progressHtml()")[1].split("function jumpTo")[0]
+        assert "var required = slots.filter" in block
+
+    # ── nothing changes the draft in silence ─────────────────────────────
+    def test_every_write_path_converts_a_saved_item_to_an_edit(self, page):
+        assert "function touchDraft()" in page
+        assert page.count("touchDraft();") >= 4
+
+    def test_build_another_does_not_hand_back_what_was_just_published(self, page):
+        """`chooseType` persists before it reads the draft slot, so with
+        `justSaved` cleared first it wrote the published item into the slot
+        and read it straight back."""
+        block = page.split("t.id === 'sk-again'")[1].split("chooseType(type);")[0]
+        assert block.index("discardDraft(type);") < block.index("justSaved = null;")
+
+    def test_a_review_poll_cannot_settle_against_another_type(self, page):
+        """`settle()` runs `discardDraft(type)` against the GLOBAL type, so a
+        verdict landing after a switch deleted the other type's draft."""
+        assert "_reviewPoll = { timer: pollTimer" in page
+        assert "if (_reviewPoll) { clearInterval(_reviewPoll.timer); _reviewPoll = null; }" in page
+
+    def test_a_failed_share_gives_the_page_back(self, page):
+        """It returned without clearing `inFlight` or calling `done()`, so
+        Save stayed dead on every later keystroke until a reload."""
+        block = page.split("'Saved, but not shared'")[1].split("return;")[0]
+        assert "inFlight = false;" in block
+        assert "justSaved = {" in block
+
+    def test_a_type_switch_does_not_carry_the_other_type_s_pane(self, page):
+        """Transcripts are per-type and the rest of the pane was global, so a
+        switch left the outgoing type's receipt, chips, error and half-typed
+        message under the incoming conversation."""
+        block = page.split("function chooseType(k)")[1].split("render();")[0]
+        for v in ("convPatchNote = null", "convChips = []", "convErr = null", "convDraft = ''"):
+            assert v in block, v
+
+    # ── editing an existing item ─────────────────────────────────────────
+    def test_editing_starts_from_a_clean_draft(self, page):
+        """`chooseType` loads a half-written OTHER item, and only four fields
+        were overwritten — so access, groups, components and provenance all
+        survived from that draft onto someone's published skill."""
+        block = page.split("convFiles[k] = null;")[1].split("draft.description")[0]
+        assert "draft = makeDraft();" in block
+
+    def test_an_existing_item_is_not_greeted_as_a_blank_page(self, page):
+        assert "if (!editing && !llmUnavailable && !openedFor[k]" in page
+
+    def test_sharing_is_not_offered_where_it_cannot_be_saved(self, page):
+        """The picker was fully interactive and completely inert: the update
+        endpoint carries no sharing and the editing branch never calls
+        `shareAfterSave`."""
+        assert "function accessReadOnlyBody()" in page
+        assert "body: editing ? accessReadOnlyBody() : accessBody(c)," in page
+
+    def test_the_persistence_note_is_true_in_both_modes(self, page):
+        """`persist()` returns 'skipped' when editing, so "kept in this
+        browser as you type" was false there."""
+        assert "Nothing is kept in this browser while you edit a published item." in page
+
+    # ── smaller truths ──────────────────────────────────────────────────
+    def test_jump_opens_the_section_it_jumps_into(self, page):
+        """A collapsed section body is `display: none`, so the jump succeeded
+        and nothing happened — a refusal pointing at a fix nobody could see."""
+        assert "var FIELD_SECTION = {" in page
+        assert "if (sec && collapsed[sec]) {" in page
+
+    def test_the_access_summary_keeps_the_group_count(self, page):
+        """One keystroke after picking groups it relabelled itself "Private"
+        and lost the count."""
+        assert "draft.access === 'everyone' ? 'Everyone' : 'Private'" not in page
+
+    def test_the_review_banner_names_the_type_it_is_about(self, page):
+        """Save an agent template and it was announced as a skill."""
+        assert "the skill is live" not in page
+        assert "Your skill is under review." not in page
+
+    def test_the_trimmed_notice_says_what_actually_happened(self, page):
+        """Nothing "scrolled" — the rows are deleted from the page's own
+        array. And the draft being unaffected is the thing a reader wants."""
+        assert "Earlier turns have scrolled out" not in page
+        assert "Your draft on the right is unaffected." in page

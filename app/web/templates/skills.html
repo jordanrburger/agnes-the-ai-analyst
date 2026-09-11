@@ -719,6 +719,10 @@
   var convs = { skill: [], plugin: [], agent: [] };
   var convBusy = false, convErr = null, convDraft = '', convChips = [];
   var justSaved = null;       // {id, label} — set once a save actually landed
+  /* The in-flight review poll, as `{timer, type}`. Held at module level only
+     so a type switch can cancel it; `showReviewPanel` owns everything else
+     about it. */
+  var _reviewPoll = null;
   var convPatchNote = null;   // what the last reply wrote, and what it left alone
   var convTrimmed = false;    // the transcript has passed what the model can see
   /* ── Attachments ──
@@ -747,6 +751,11 @@
   /* Set the moment a NEW proposal is made, cleared by the render that shows
      it. Drives the one scroll — see `renderLeftPane`. */
   var convOfferArrived = false;
+  /* Whether the last turn's diff is expanded. Per-turn, not sticky: a new
+     receipt starts closed, because the shape line is usually the whole
+     answer and a diff open by default would push the composer down every
+     turn. */
+  var diffOpen = false;
   /* Has the author said anything in THIS type's transcript? The opening turn
      is the builder talking to itself, so it does not count. */
   function authorHasSpoken() {
@@ -911,6 +920,39 @@
     }
     return 'saved';
   }
+  /* Called by EVERY path that changes the draft, not only a keystroke.
+     After a save the panel stayed live: the assistant could rewrite the whole
+     body, the .md upload could replace it, an offer could be accepted, groups
+     could be picked — and `persist()` refused to store any of it while the
+     header offered no Save. The work was real on screen, unsaveable, and gone
+     on reload. Touching a published item turns the page into an EDIT of it,
+     which is the surface the builder already has for exactly this.
+     Returns the `justSaved` it converted, or null. */
+  function touchDraft() {
+    var wasSaved = justSaved;
+    if (!wasSaved) return null;
+    /* Two ways a just-saved item refuses an edit, and the page can predict
+       both. `reviewInProgress` is the live one. `NO_REVIEW` is the standing
+       one: with guardrails on and no model to run them, every save lands in a
+       queue nothing will ever drain, and the server answers the PUT with 409
+       `under_review` every time. Saying so on a disabled button beats letting
+       them write, press, and read it off a failure. */
+    var heldBack = reviewInProgress
+      ? 'This item is with the reviewer — your edit is kept here until the verdict lands.'
+      : (NO_REVIEW
+          ? 'This instance has no automated review, so what you just saved is queued for an ' +
+            'administrator. Your edit is kept here, and saves once they clear it.'
+          : '');
+    editing = {
+      id: wasSaved.id, type: type, name: (draft.name || '').trim(), blockedReason: heldBack,
+    };
+    justSaved = null;
+    syncHeadActions();
+    toast('Now editing ' + ((draft.name || '').trim() || 'the ' + (wasSaved.label || 'item')) +
+          ' — Save changes to update what you published.', 'info', 8000);
+    return wasSaved;
+  }
+
   function discardDraft(k) {
     delete drafts[k];
     try {
@@ -1377,7 +1419,7 @@
       // this entry once it is saved (app/services/artefact_access.py ::
       // VISIBILITY_LABELS). The preview is a promise about how the item will read
       // elsewhere, so it must not invent its own vocabulary for it.
-      '<div class="sk-pv-row"><span class="sk-pv-k">Visible to</span><span class="sk-pv-v" id="sk-pv-access">' + (draft.access === 'everyone' ? 'Everyone' : 'Private') + '</span></div>' +
+      '<div class="sk-pv-row"><span class="sk-pv-k">Visible to</span><span class="sk-pv-v" id="sk-pv-access">' + (accessSummary()) + '</span></div>' +
       '<div class="sk-pv-row"><span class="sk-pv-k">Status</span><span class="sk-pv-v" id="sk-pv-status">' + (canPublish() ? 'Ready to save' : 'Draft') + '</span></div>';
 
     return '<div>' +
@@ -1579,7 +1621,11 @@
       ? conv()
       : (llmUnavailable ? [] : [{ role: 'assistant', text: isBlank() ? openingMessage(c) : resumedMessage(c) }]);
     return engineNoticeHtml() +
-      (convTrimmed ? '<p class="sk-patch-note">Earlier turns have scrolled out of what the assistant can see.</p>' : '') +
+      /* Nothing "scrolled": the rows are deleted from the page's own array,
+         so they are gone from the screen too. And the draft being untouched
+         is the thing a reader wants to know at that moment. */
+      (convTrimmed ? '<p class="sk-patch-note">This conversation got long, so the earliest messages have been ' +
+        'dropped — from here and from what the assistant remembers. Your draft on the right is unaffected.</p>' : '') +
       BuilderShell.conversation({
         id: 'sk-conv',
         rows: rows,
@@ -1795,15 +1841,99 @@
     '</div>';
   }
 
+  /* ── What a turn actually did to the text ──
+     A receipt naming the FIELD ("Wrote the instructions.") answers the wrong
+     question. Measured on a real draft, one click on "Shorten the body" cut
+     412 characters to 113 and removed five business rules — and the only
+     signal was that sentence plus a highlight on a field that was off-screen
+     at the time. The author has to be able to see WHAT went.
+
+     A line diff, longest-common-subsequence, on the two versions the page
+     already holds (`convUndo.fields` is the before, the draft is the after).
+     Lines, not words: these bodies are numbered steps and headings, so a
+     line is the unit a reader thinks in. */
+  function lineDiff(before, after) {
+    var a = String(before || '').split('\n'), b = String(after || '').split('\n');
+    var n = a.length, m = b.length;
+    // Guard the O(n*m) table: a 20,000-character paste is ~500 lines, fine;
+    // anything wilder falls back to a plain replace-all summary.
+    if (n * m > 400000) return null;
+    var lcs = [];
+    for (var i = 0; i <= n; i++) lcs.push(new Array(m + 1).fill(0));
+    for (i = n - 1; i >= 0; i--) {
+      for (var j = m - 1; j >= 0; j--) {
+        lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+      }
+    }
+    var rows = [], added = 0, removed = 0;
+    i = 0; j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) { rows.push(['same', a[i]]); i++; j++; }
+      else if (lcs[i + 1][j] >= lcs[i][j + 1]) { rows.push(['del', a[i]]); removed++; i++; }
+      else { rows.push(['add', b[j]]); added++; j++; }
+    }
+    while (i < n) { rows.push(['del', a[i]]); removed++; i++; }
+    while (j < m) { rows.push(['add', b[j]]); added++; j++; }
+    return { rows: rows, added: added, removed: removed };
+  }
+
+  /* "−5 lines, +2" — the shape of the change, in the receipt, before anyone
+     opens anything. It is the number that would have told the author five
+     rules had gone. */
+  function diffShape(d) {
+    if (!d || (!d.added && !d.removed)) return '';
+    var bits = [];
+    if (d.removed) bits.push('\u2212' + d.removed);
+    if (d.added) bits.push('+' + d.added);
+    return bits.join(' ') + (d.removed + d.added === 1 ? ' line' : ' lines');
+  }
+
+  /* Unchanged runs collapse: three lines of context either side of a change
+     is what makes this scannable rather than a second copy of the document. */
+  function diffHtml(d) {
+    if (!d) return '';
+    var CONTEXT = 2, keep = {};
+    d.rows.forEach(function (r, idx) {
+      if (r[0] === 'same') return;
+      for (var k = idx - CONTEXT; k <= idx + CONTEXT; k++) keep[k] = true;
+    });
+    var out = [], gap = false;
+    d.rows.forEach(function (r, idx) {
+      if (r[0] === 'same' && !keep[idx]) { gap = true; return; }
+      if (gap) { out.push('<span class="ag-diff-gap">\u22ef</span>'); gap = false; }
+      var sign = r[0] === 'del' ? '\u2212' : r[0] === 'add' ? '+' : '\u00a0';
+      out.push('<span class="ag-diff-' + r[0] + '">' + sign + '\u00a0' + esc(r[1] || '') + '</span>');
+    });
+    return '<pre class="ag-diff" tabindex="0" role="region" aria-label="What changed">' +
+      out.join('\n') + '</pre>';
+  }
+
   /* The receipt for an accept, with the way back on it.
      Replacing a body is the one action here that can cost an afternoon, it
      writes straight through to localStorage, and the browser\u2019s own undo
      cannot help — `draft[k] = \u2026` leaves no entry in the textarea\u2019s
      undo stack. So the page has to keep the way back itself. */
+  /* The receipt block: what the turn did, how big it was, a way to look at
+     it, and a way out. One row, in that order, because that is the order the
+     questions arrive in — what happened, how much, show me, undo it. */
   function undoHtml() {
     if (!convUndo || convBusy) return '';
-    return '<button type="button" class="ag-undo" data-sk-offer="undo">' +
-      'Undo \u2014 put ' + esc(fieldWords(convUndo.names)) + ' back</button>';
+    var d = convUndo.names.indexOf('body') >= 0
+      ? lineDiff(convUndo.fields.body, draft.body)
+      : null;
+    var shape = diffShape(d);
+    return '<div class="ag-receipt">' +
+      '<div class="ag-receipt-row">' +
+        (shape ? '<span class="ag-receipt-shape">' + esc(shape) + '</span>' : '') +
+        (d && (d.added || d.removed)
+          ? '<button type="button" class="ag-receipt-link" data-sk-diff aria-expanded="' +
+            (diffOpen ? 'true' : 'false') + '">' + (diffOpen ? 'Hide' : 'Show what changed') + '</button>'
+          : '') +
+        '<button type="button" class="ag-receipt-link ag-undo" data-sk-offer="undo">' +
+          'Undo \u2014 put ' + esc(fieldWords(convUndo.names)) + ' back</button>' +
+      '</div>' +
+      (diffOpen && d ? diffHtml(d) : '') +
+    '</div>';
   }
 
   /* Written by the page, not the model: it costs nothing, it never fails, and
@@ -1850,13 +1980,28 @@
   /* Reuses the shared shell's field flash, so "the assistant just wrote here"
      looks the same on both builders. */
   function flashFields(keys) {
+    var first = null;
     keys.forEach(function (k) {
       var el = document.querySelector('[data-sk-field="' + k + '"]');
       if (!el) return;
+      if (!first) first = el;
       el.classList.remove('ag-touched');
       void el.offsetWidth;            // restart the animation on a repeat write
       el.classList.add('ag-touched');
     });
+    /* A highlight nobody can see is not a signal. The configuration pane
+       scrolls independently and the instructions sit well down it, so the one
+       "the assistant just wrote here" cue routinely fired below the fold —
+       measured on a 1440x900 window with the body field at y=907. Bring the
+       first written field into view, and only when it is actually out of it,
+       so a write to something already on screen does not move the page under
+       someone who is reading it. */
+    if (first) {
+      var box = first.getBoundingClientRect();
+      if (box.bottom < 0 || box.top > window.innerHeight) {
+        first.scrollIntoView({ block: 'center' });
+      }
+    }
   }
 
   /* The interview's slots, as the PANEL can evaluate them.
@@ -1873,14 +2018,14 @@
       { key: 'trigger',  label: 'the trigger',  any: [['description', 60]] },
       { key: 'steps',    label: 'the steps',    any: [['body', 200]] },
       { key: 'name',     label: 'a name',       any: [['name', 1]] },
-      { key: 'category', label: 'a category',   any: [['category', 1]] }
+      { key: 'category', label: 'a category',   any: [['category', 1]], optional: true }
     ],
     agent: [
       { key: 'role',        label: 'the role',      any: [['body', 200], ['description', 40]] },
       { key: 'description', label: 'what it is for', any: [['description', 60]] },
       { key: 'behaviour',   label: 'how it works',  any: [['body', 200]] },
       { key: 'name',        label: 'a name',        any: [['name', 1]] },
-      { key: 'category',    label: 'a category',    any: [['category', 1]] }
+      { key: 'category',    label: 'a category',    any: [['category', 1]], optional: true }
     ],
     plugin: [
       { key: 'what',     label: 'what it carries', any: [['description', 60]] },
@@ -1893,7 +2038,7 @@
       var known = rule.any.some(function (pair) {
         return ((draft && draft[pair[0]]) || '').trim().length >= pair[1];
       });
-      return { key: rule.key, label: rule.label, known: known };
+      return { key: rule.key, label: rule.label, known: known, optional: !!rule.optional };
     });
   }
 
@@ -1922,8 +2067,13 @@
   function progressHtml() {
     var slots = localSlots();
     if (!slots.length) return '';
-    var known = slots.filter(function (s) { return s.known; }).length;
-    var open = slots.filter(function (s) { return !s.known; });
+    /* The COUNT is of what is required. Counting the optional category in the
+       denominator produced "4 of 5 · ready to save · optional: a category" —
+       a number saying you are not finished beside prose saying you are. */
+    var required = slots.filter(function (s) { return !s.optional; });
+    var known = required.filter(function (s) { return s.known; }).length;
+    var open = required.filter(function (s) { return !s.known; });
+    var optionalOpen = slots.filter(function (s) { return s.optional && !s.known; });
     /* "nothing missing" is answerable only by the thing that actually gates
        the button. A plugin settles all three slots on name + description +
        category while Save stays disabled for want of contents — the panel
@@ -1937,16 +2087,46 @@
        an author looks to find out which one they are in. `canPublish()` is
        the real gate — a plugin can settle every slot while Save stays
        disabled for want of contents. */
+    /* The line reports the state the page is ACTUALLY in, not only how full
+       the form is. It read "Ready · nothing left to settle" with a green tick
+       eight pixels from a disabled Save while an item was with the reviewer,
+       and again over an item that had already been published. Those are not
+       "ready"; they are where the work stands, which is the one question this
+       line exists to answer. */
+    if (reviewInProgress) {
+      return '<div class="ag-prog"><span class="ag-prog-n">With the reviewer</span>' +
+        '<span class="ag-prog-t">saving is closed until the verdict lands</span></div>';
+    }
+    if (justSaved) {
+      return '<div class="ag-prog ag-prog--done">' + BuilderShell.TICK_SVG +
+        '<span class="ag-prog-n">Saved</span>' +
+        '<span class="ag-prog-t">it is in your Library — edit it here and Save changes</span></div>';
+    }
     var done = canPublish() && !open.length;
     var tail;
-    if (!canPublish()) tail = 'next: ' + esc(open.length ? open[0].label : (publishBlocker() || 'finish this item'));
-    else if (open.length) tail = 'ready to save · optional: ' + esc(open[0].label);
+    /* The blocker, spelled out, instead of a slot label. `publishBlocker()`
+       already writes the best sentence on the page — "Add 200 characters of
+       the instructions (you have 50) first." — and it was only reachable by
+       hovering a DISABLED button, which many browsers do not show a tooltip
+       for at all. The visible line said "next: the steps". */
+    if (!canPublish()) tail = publishBlocker() ? 'needs ' + esc(publishBlocker()) : 'next: ' + esc(open.length ? open[0].label : 'finish this item');
+    else if (optionalOpen.length) tail = 'ready to save · you could still add ' +
+      esc(optionalOpen.map(function (s) { return s.label; }).join(', '));
     else tail = 'ready to save';
+    /* Every open slot, not the first. The rest lived in a `title` nobody
+       hovers; the line already wraps. */
     var full = open.length ? 'Still open: ' + open.map(function (s) { return s.label; }).join(', ') : 'Nothing left to settle.';
+    /* DONE now means "required slots settled AND Save is live" — the two
+       claims the header conflated. */
+    done = canPublish() && !open.length;
     return '<div class="ag-prog' + (done ? ' ag-prog--done' : '') + '" title="' + esc(full) + '">' +
       (done ? BuilderShell.TICK_SVG : '') +
       '<span class="ag-prog-n">' + (done ? 'Ready' : known + ' of ' + slots.length) + '</span>' +
-      '<span class="ag-prog-t">' + (done ? 'nothing left to settle' : tail) + '</span>' +
+      /* "nothing left to settle" is only true when nothing is. With an
+         optional slot still open it says what could still be added. */
+      '<span class="ag-prog-t">' + (done ? (optionalOpen.length
+        ? 'you could still add ' + esc(optionalOpen.map(function (s) { return s.label; }).join(', '))
+        : 'nothing left to settle') : tail) + '</span>' +
     '</div>';
   }
 
@@ -2074,7 +2254,11 @@
       body: {
         type: type,
         message: text || '',
-        history: opening ? [] : conv().slice(0, -1),
+        // `note` is the page's account, not the model's speech — replaying it
+        // would hand the assistant its own receipt as something it said.
+        history: opening ? [] : conv().slice(0, -1).map(function (m) {
+          return { role: m.role, text: m.text };
+        }),
         attachments: sentFile
           ? [{ name: sentFile.name, text: sentFile.text, total_chars: sentFile.totalChars }]
           : [],
@@ -2085,7 +2269,8 @@
         },
       },
     }).then(function (body) {
-      convs[sentType] = (convs[sentType] || []).concat([{ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') }]);
+      var replyRow = { role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') };
+      convs[sentType] = (convs[sentType] || []).concat([replyRow]);
       // Keep the page's transcript and the model's the same length.
       var trimmed = BuilderShell.trimHistory(convs[sentType]);
       if (trimmed.length !== convs[sentType].length) { convs[sentType] = trimmed; convTrimmed = true; }
@@ -2151,6 +2336,7 @@
          able to take it back. */
       if (applied.length) {
         convUndo = { fields: appliedBefore, names: applied.slice(), file: sentFile && sentFile.name, offer: null };
+        diffOpen = false;
         if (sentFile && applied.indexOf('body') >= 0) draft.drafted_from = sentFile.name;
       }
       if (offeredNames.length) {
@@ -2196,11 +2382,28 @@
       if (withdrawnNote) {
         convPatchNote = convPatchNote ? withdrawnNote + ' ' + convPatchNote : withdrawnNote;
       }
+      /* The receipt goes ON the reply as well as into the live strip. The
+         strip is one variable that the next turn overwrites, so without this
+         a turn's effect on the draft is unreadable ten seconds later — the
+         transcript kept only the model's prose about itself. */
+      replyRow.note = convPatchNote;
+      /* And CLEAR the strip copy. The receipt now belongs to the message, so
+         leaving it in the live strip as well printed it twice, four lines
+         apart, for the same turn. The strip keeps only what is still live and
+         has no message of its own — a withdrawal, an undo, an offer. */
+      convPatchNote = null;
       /* AFTER the patch, always — it used to run before the merge, so the
          aside still listed "a name" as unsettled directly beneath a receipt
          saying the name had just been written. */
       syncProgress();
       if (applied.length) {
+        /* The same bookkeeping a keystroke and an accepted offer both do.
+           Without it the assistant could replace the whole body and leave a
+           green "No findings" standing over text nothing had looked at, and
+           a "name already taken" fault pinned under a name it just changed. */
+        check = null;
+        applied.forEach(function (k) { dropProblem(k); });
+        touchDraft();
         persist();
         // The form is the source of truth and stays hand-editable; re-render
         // it so the fields show what the turn wrote.
@@ -2420,12 +2623,26 @@
       BuilderShell.section({
         key: 'access',
         collapsed: !!collapsed['access'], no: 3, title: 'Access',
-        sub: 'Who can use this ' + c.label.toLowerCase() + ' once it is saved.',
+        sub: editing
+          ? 'Who can use this ' + c.label.toLowerCase() + '. Changed from the Library, not here.'
+          : 'Who can use this ' + c.label.toLowerCase() + ' once it is saved.',
         summary: accessSummary(),
-        body: accessBody(c),
+        /* READ-ONLY while editing. `UpdateFromMarkdownBody` carries name,
+           description, category and the markdown — nothing about sharing —
+           and the editing branch of `doSave` never calls `shareAfterSave`.
+           So the picker was fully interactive and completely inert: change
+           "Only me" to "Everyone", press Save changes, and it saved, said so,
+           and none of it happened. On the one irreversible choice on the
+           page. */
+        body: editing ? accessReadOnlyBody() : accessBody(c),
       }) +
-      '<div class="sk-note">Your work is kept in this browser as you type. ' +
-      '<strong>Save to Library</strong> publishes it with the access you chose above.</div>';
+      /* The persistence line is false in edit mode: `persist()` returns
+         'skipped' when `editing`, and the button says Save changes. */
+      (editing
+        ? '<div class="sk-note">Changes go live when you press <strong>Save changes</strong>. ' +
+          'Nothing is kept in this browser while you edit a published item.</div>'
+        : '<div class="sk-note">Your work is kept in this browser as you type. ' +
+          '<strong>Save to Library</strong> publishes it with the access you chose above.</div>');
   }
 
   /* ── Access ──
@@ -2434,6 +2651,17 @@
      item was accepted and read by nothing, so sharing a skill with your own
      team was impossible from any surface. Now a grant is access, and this is
      where an author says so while they are still thinking about it. */
+  /* What the sharing IS, with no controls — see the `editing` branch above. */
+  function accessReadOnlyBody() {
+    var groups = (draft.share_groups || []).map(function (g) {
+      return '<span class="sk-group-chip">' + esc(g.name || g.id) + '</span>';
+    }).join('');
+    return '<p class="sk-access-ro">' + esc(accessSummary()) + '</p>' +
+      (groups ? '<div class="sk-groups">' + groups + '</div>' : '') +
+      '<div class="ag-note">Sharing is changed from this item\u2019s page in the Library, ' +
+      'where it applies to what is already published rather than to a draft.</div>';
+  }
+
   function accessTier() {
     if (draft.access === 'everyone') return 'everyone';
     return (draft.share_groups && draft.share_groups.length) ? 'groups' : 'private';
@@ -2525,14 +2753,14 @@
       el.textContent = bodyStats();
     }
     if ((el = document.querySelector('[data-sec="access"] .ag-sec-sum'))) {
-      el.textContent = draft.access === 'everyone' ? 'Everyone' : 'Private';
+      el.textContent = accessSummary();
     }
     if ((el = document.getElementById('sk-pv-name'))) el.textContent = draft.name || ('your-' + type);
     if ((el = document.getElementById('sk-pv-cat'))) el.textContent = draft.category || c.label;
     if ((el = document.getElementById('sk-pv-desc'))) el.textContent = draft.description || c.descPreview;
     if ((el = document.getElementById('sk-pv-inv'))) el.textContent = invocationName() || '—';
     if ((el = document.getElementById('sk-pv-stats'))) el.textContent = bodyStats();
-    if ((el = document.getElementById('sk-pv-access'))) el.textContent = draft.access === 'everyone' ? 'Everyone' : 'Private';
+    if ((el = document.getElementById('sk-pv-access'))) el.textContent = accessSummary();
     if ((el = document.getElementById('sk-pv-status'))) el.textContent = canPublish() ? 'Ready to save' : 'Draft';
     if ((el = document.getElementById('sk-build-title'))) el.textContent = draft.name || c.newTitle;
     if ((el = document.getElementById('sk-name-hint'))) { el.textContent = ns.msg; el.className = 'sk-hint' + (ns.err ? ' err' : ''); }
@@ -2574,6 +2802,19 @@
        already (`convFiles`), like the transcripts. */
     convOffer = null;
     convUndo = null;
+    /* Everything else in this pane is global while the transcripts are
+       per-type, so switching type used to leave the OUTGOING type's receipt,
+       suggestion chips, error and half-typed message sitting under the
+       incoming one's conversation — and clicking one of those chips sent the
+       plugin's follow-up into the skill's thread. */
+    convPatchNote = null; convChips = []; convErr = null; convDraft = '';
+    convTrimmed = false; diffOpen = false;
+    /* Stop any review still polling for the OUTGOING type. Its `settle()`
+       would run against whichever type is current when the verdict lands —
+       discarding that draft and repainting its header at the other item. The
+       review itself carries on server-side; the Library is where its outcome
+       belongs once the author has left this builder. */
+    if (_reviewPoll) { clearInterval(_reviewPoll.timer); _reviewPoll = null; }
     // Clone rather than reuse the stored reference, so editing a resumed
     // draft doesn't mutate the persisted copy in place.
     draft = incoming ? JSON.parse(JSON.stringify(incoming)) : makeDraft();
@@ -2595,7 +2836,12 @@
     // resumed draft with work in it does not want to be greeted from scratch.
     // ...and not at all when there is no model to answer it: the turn would
     // fail, and the standing notice already says so from first paint.
-    if (!llmUnavailable && !openedFor[k] && !conv().length && isBlank()) {
+    /* Not when EDITING. The opening turn fires from here, before `openEdit`
+       has filled the fields, so an existing item was greeted with "Tell me
+       what this skill should do" — and the reply then reported having left
+       everything as the author had it. `resumedMessage()` is the line that
+       belongs on this path. */
+    if (!editing && !llmUnavailable && !openedFor[k] && !conv().length && isBlank()) {
       openedFor[k] = true;
       sendBuilderTurn('');
     }
@@ -3218,7 +3464,20 @@
   /* "Take me there" — the alert names a field, this puts the caret in it. A
      faulted body that is currently an ATTACHED file has no control to focus, so
      the content section itself is the target. */
+  /* Which section owns a field, so a jump can open it first. */
+  var FIELD_SECTION = { name: 'identity', description: 'identity', category: 'identity',
+                        body: 'content', bundle: 'content', components: 'content' };
+
   function jumpTo(field) {
+    /* OPEN the section first. A collapsed `.ag-sec-body` is `display: none`,
+       so the element existed, `scrollIntoView` and `focus` both succeeded,
+       and nothing happened on screen — a refusal pointing at a fix the
+       reader could not reach. */
+    var sec = FIELD_SECTION[field];
+    if (sec && collapsed[sec]) {
+      collapsed[sec] = false;
+      renderConfigPane();
+    }
     var el = document.querySelector('[data-sk-field="' + field + '"]');
     if (!el && (field === 'body' || field === 'bundle')) el = document.getElementById('sk-drop');
     if (!el) el = document.querySelector('[data-sk-err="' + field + '"]');
@@ -3375,6 +3634,15 @@
                 { text: 'The ' + cfg().label.toLowerCase() + ' was saved. Sharing it failed: ' + shareFailure },
                 { text: 'Open it from the Library and share it from there.' },
               ], true);
+              /* The item EXISTS — say so, and give the page back. This branch
+                 used to return without clearing `inFlight` or calling
+                 `done()`, so Save stayed disabled on every later keystroke
+                 with no explanation until a reload; and with `justSaved`
+                 never set, the next keystroke re-persisted the published
+                 plugin as a draft that could only ever 409 on its name. */
+              justSaved = { id: created.id, label: cfg().label.toLowerCase() };
+              inFlight = false;
+              done();
               render();
               return;
             }
@@ -3502,7 +3770,7 @@
       }
 
       if (!GUARDRAILS_ENABLED) {
-        updateBanner({ kind: 'ok', title: 'Published immediately.', hint: 'Content guardrails are disabled on this instance — the skill is live.' });
+        updateBanner({ kind: 'ok', title: 'Published immediately.', hint: 'Content guardrails are disabled on this instance — the ' + cfg().label.toLowerCase() + ' is live.' });
         return;
       }
       if (!GUARDRAILS_LLM_READY) {
@@ -3510,14 +3778,19 @@
           filed: true,
           kind: 'pending',
           title: 'Saved — waiting for admin review.',
-          hint: 'No LLM provider is configured, so the skill sits in the admin queue. An admin can approve it manually or configure an API key.',
+          hint: 'No LLM provider is configured, so the ' + cfg().label.toLowerCase() + ' sits in the admin queue. An admin can approve it manually or configure an API key.',
         });
         return;
       }
 
-      updateBanner({ kind: 'pending', title: 'Your skill is under review.', hint: 'The automated guardrail is checking the content. This usually takes less than a minute.' });
+      updateBanner({ kind: 'pending', title: 'Your ' + cfg().label.toLowerCase() + ' is under review.', hint: 'The automated guardrail is checking the content. This usually takes less than a minute.' });
 
       var pollTimer = null;
+      /* The type this review belongs to. `settle()` runs `discardDraft(type)`
+         and repaints the header against the GLOBAL type, so a verdict landing
+         after a switch deleted the other type's draft from localStorage and
+         pointed its header at this item's id. */
+      var reviewType = type;
       var pollCount = 0;
       function poll() {
         fetch('/api/store/entities/' + encodeURIComponent(created.id) + '/status', { credentials: 'same-origin' })
@@ -3528,15 +3801,15 @@
             var vis = data.visibility_status || '';
             var subStatus = sub.status || '';
             if (vis === 'approved' || subStatus === 'approved') {
-              clearInterval(pollTimer);
+              clearInterval(pollTimer); _reviewPoll = null;
               updateBanner({ kind: 'ok', title: 'Published! Your skill is live.', hint: data.hint || 'The review passed — your skill is now visible to everyone in the organization.' });
             } else if (subStatus === 'blocked_llm' || subStatus === 'blocked_inline' || vis === 'quarantined') {
-              clearInterval(pollTimer);
+              clearInterval(pollTimer); _reviewPoll = null;
               var errHint = data.hint || 'The review did not pass. Edit the skill and try saving again.';
               if (sub.summary) errHint = sub.summary + ' — ' + errHint;
               updateBanner({ kind: 'err', title: 'Review did not pass.', hint: errHint });
             } else if (subStatus === 'review_error') {
-              clearInterval(pollTimer);
+              clearInterval(pollTimer); _reviewPoll = null;
               updateBanner({ kind: 'err', title: 'Automated review errored.', hint: data.hint || 'Ask an admin to retry from the admin queue.' });
             }
           })
@@ -3544,7 +3817,7 @@
 
         pollCount++;
         if (pollCount > 75) {
-          clearInterval(pollTimer);
+          clearInterval(pollTimer); _reviewPoll = null;
           inFlight = false;
           // Entity is in DB — keep reviewInProgress=true so buttons stay locked.
           // Show a Library link so the user can track the outcome there.
@@ -3560,6 +3833,9 @@
         }
       }
       pollTimer = setInterval(poll, 4000);
+      /* Exposed so a type switch can stop it — see `chooseType`. A review the
+         author has navigated away from must not keep writing to the page. */
+      _reviewPoll = { timer: pollTimer, type: reviewType };
       poll();
     }
 
@@ -3933,6 +4209,7 @@
       // A programmatic write fires no `input` event, so the offer has to be
       // told here or it would sit there proposing to overwrite this upload.
       withdrawOffer(['body'].concat(filled));
+      touchDraft();
       if (!(draft.name || '').trim()) {
         var slug = slugFromFilename(file.name);
         if (slug) { draft.name = slug; filled.push('name'); }
@@ -3963,7 +4240,7 @@
                              '[data-ag-pick-close],' +
                              '[data-ag-back],[data-ag-toggle-sec],[data-sk-noreview-dismiss],' +
                              '[data-ag-tab],[data-ag-send],[data-ag-stop],[data-ag-chip],' +
-                             '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],' +
+                             '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],[data-sk-diff],' +
                              '#sk-check,#sk-save,#sk-draft,#sk-discard');
     if (!t) {
       // Outside the card but inside the overlay — the standard way out of a
@@ -3994,6 +4271,10 @@
     else if (t.hasAttribute('data-ag-attach-rm')) {
       if (type) convFiles[type] = null;
       if (draft) { draft.pending_file_name = null; persist(); }
+      renderLeftPane();
+    }
+    else if (t.hasAttribute('data-sk-diff')) {
+      diffOpen = !diffOpen;
       renderLeftPane();
     }
     else if (t.hasAttribute('data-sk-offer')) {
@@ -4064,12 +4345,14 @@
         check = null;
         names.forEach(function (k) { dropProblem(k); });
         if (draft.source_file) draft.source_file.edited = true;
+        touchDraft();
         persist();
         renderConfigPane();
         syncHeadActions();
         syncProgress();
         flashFields(names);
         convOffer = null;
+        diffOpen = false;
         convPatchNote = 'Wrote ' + fieldWords(names) + ' from ' + (convUndo.file || 'the file') + '.';
       } else {
         /* SHUT, not gone. The proposal stays reachable — see `offerHtml`. */
@@ -4091,7 +4374,18 @@
       if (builderTab === 'preview') preview.send(text); else sendBuilderTurn(text);
     }
     else if (t.hasAttribute('data-ag-chip')) {
-      sendBuilderTurn(t.getAttribute('data-ag-chip'));
+      /* PRE-FILLS the composer; it does not send.
+         These are the model's words in the author's voice ("Shorten the
+         body"), and sending them on one click makes a destructive rewrite
+         cheaper than typing one. Measured on a real draft: "Shorten the
+         body" cut 412 characters to 113 and removed five business rules,
+         from a single click, with the body field off-screen.
+         The chat made this exact change after a live incident — a reader
+         reported "Agnes made up a query from me. This was not my query"
+         when a next-actions chip auto-sent under their name (see
+         `fix: a suggested follow-up must not send itself as the reader's
+         message`). Same product, same pattern; this is the other half. */
+      convDraft = BuilderShell.prefillComposer(view, 'create', t.getAttribute('data-ag-chip'));
     }
     else if (t.hasAttribute('data-ag-back')) {
       /* Straight out, no confirmation — and that is NOT an oversight.
@@ -4212,6 +4506,13 @@
     }
     else if (t.id === 'sk-again') {
       // A clean slate of the same type: new draft, no transcript, no banner.
+      /* The stored draft goes FIRST. `chooseType` calls `persist()` before it
+         reads `drafts[k]`, and with `justSaved` already cleared that persist
+         no longer skips — so it wrote the published item into the draft slot
+         and the next line read it straight back. Pressing the primary button
+         on the post-save screen handed you your finished skill again, under
+         "Restored your saved skill draft", and saving it 409'd on the name. */
+      discardDraft(type);
       justSaved = null;
       _reviewBannerHtml = null;
       var wrap2 = document.getElementById('sk-review-banner-wrap');
@@ -4286,8 +4587,8 @@
     }
     var f = e.target.getAttribute && e.target.getAttribute('data-sk-field');
     if (!f || !draft) return;
-    var wasSaved = justSaved;
     draft[f] = e.target.value;
+    var wasSaved = touchDraft();
     /* Typing into the panel after a save used to go nowhere at all: the form
        stayed live and inviting, `persist()` refused to write a draft (the
        item exists), and Save had been replaced by "Open in Library" — so
@@ -4296,37 +4597,11 @@
        world; it becomes an edit OF that item, which is the surface the
        builder already has for exactly this. */
     if (wasSaved) {
-      /* `reviewInProgress` is NOT cleared. An item saved into a review queue
-         cannot be edited until the verdict lands — the server answers a PUT
-         with 409 `under_review` — so clearing it here showed an enabled
-         Save changes that could only fail, and on an instance whose review
-         never runs automatically it would fail every time. Carried across,
-         the button is disabled and says which. The banner stays for the same
-         reason: it is the only thing on screen explaining the wait. */
-      /* Two ways a just-saved item refuses an edit, and the page can predict
-         both. `reviewInProgress` is the live one. `NO_REVIEW` is the standing
-         one: with guardrails on and no model to run them, every save lands in
-         a queue nothing will ever drain, and the server answers the PUT with
-         409 `under_review` every time. Saying so on a disabled button beats
-         letting them write, press, and read it off a failure. */
-      var heldBack = reviewInProgress
-        ? 'This item is with the reviewer — your edit is kept here until the verdict lands.'
-        : (NO_REVIEW
-            ? 'This instance has no automated review, so what you just saved is queued for an ' +
-              'administrator. Your edit is kept here, and saves once they clear it.'
-            : '');
-      editing = {
-        id: wasSaved.id, type: type, name: (draft.name || '').trim(),
-        blockedReason: heldBack,
-      };
-      justSaved = null;
-      syncHeadActions();
+      // The conversion itself is `touchDraft`; this is the on-screen half —
+      // the field the author was typing in is a new node after `render()`.
       render();
-      // The field the author was typing in is a new node after `render()`.
       var back = document.querySelector('[data-sk-field="' + f + '"]');
-      if (back) { back.focus(); back.setSelectionRange(back.value.length, back.value.length); }
-      toast('Now editing ' + ((draft.name || '').trim() || 'the ' + (wasSaved.label || 'item')) +
-            ' — Save changes to update what you published.', 'info', 8000);
+      if (back) { back.focus(); try { back.setSelectionRange(back.value.length, back.value.length); } catch (err) { /* select */ } }
       return;
     }
     withdrawOffer([f]);
@@ -4612,6 +4887,14 @@
            without this it reappeared in the composer above someone else's
            saved item, as if it were about to be read into it. */
         convFiles[k] = null;
+        /* START FROM EMPTY. `chooseType` loads `drafts[k]` — a half-written
+           OTHER item — and only name/description/category/body were
+           overwritten below. So `access`, `share_groups`, `components`,
+           `plugin_source` and `drafted_from` all survived from that draft:
+           you opened your published skill and read "2 groups" belonging to
+           something else, over "Drafted from runbook.md." for a file this
+           body had never seen. */
+        draft = makeDraft();
         draft.name = String(body.name || '');
         draft.description = String(body.description || '');
         draft.category = String(body.category || '');

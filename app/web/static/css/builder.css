@@ -646,13 +646,46 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-offer-x:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
 .ag-offer-x:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
-/* The way back from an accept. Sits with the receipt it belongs to, reads as
-   a link rather than a third competing button. */
-.ag-undo { display: inline-block; margin: 2px 22px 0; padding: 0; border: none; background: none;
-  font-family: inherit; font-size: 12.5px; font-weight: 500; color: var(--ds-primary);
-  cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.ag-undo:hover { color: var(--ds-primary-dark, var(--ds-primary)); }
-.ag-undo:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+/* The page's own account of a turn, under the message it belongs to. Muted
+   and smaller than the reply: this is a margin note about the work, not more
+   speech from the assistant. It rides the message so it survives the next
+   turn — scrolling back should reconstruct what happened to the draft. */
+.ag-msg-note { display: block; margin-top: 5px; font-size: 12px; line-height: 1.5;
+  color: var(--ds-text-muted); }
+/* A row the PAGE wrote, not the model — a resumed draft, a routed .zip, a
+   file lost to a reload. Same shape, hollow dot, so a reader can tell which
+   sentences came from a model and which are the product talking. */
+.ag-msg--page .ag-msg-dot { background: none; border: 1.5px solid var(--ds-border); }
+
+/* What the turn did, how big it was, how to look at it, how to undo it —
+   one quiet row under the reply, in the order the questions arrive. */
+.ag-receipt { margin: 2px 22px 0; }
+.ag-receipt-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+/* The number that would have said five rules had gone. Monospaced so the
+   figure reads as a measurement rather than prose. */
+.ag-receipt-shape { font-family: var(--ds-font-mono); font-size: 11.5px; font-weight: 600;
+  color: var(--ds-text-secondary); background: var(--ds-surface-sunken);
+  border-radius: 5px; padding: 1px 7px; }
+.ag-receipt-link { padding: 0; border: none; background: none; font-family: inherit;
+  font-size: 12.5px; font-weight: 500; color: var(--ds-primary); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px; }
+.ag-receipt-link:hover { color: var(--ds-primary-dark, var(--ds-primary)); }
+.ag-receipt-link:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.ag-undo { display: inline-block; }
+
+/* The diff itself. Scrolls rather than grows, like the proposal preview, so
+   the composer stays where it was. Signs carry the meaning as well as the
+   tint — a diff that only works in colour does not work. */
+.ag-diff { margin: 9px 0 0; padding: 8px 10px; border-radius: 7px;
+  background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
+  font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.55;
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text-secondary);
+  max-height: min(34vh, 260px); overflow-y: auto; overscroll-behavior: contain; }
+.ag-diff:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
+.ag-diff-del { display: block; color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+.ag-diff-add { display: block; color: var(--ds-accent-success-ink, var(--ds-text-primary)); background: var(--ds-accent-success-bg, var(--ds-primary-light)); }
+.ag-diff-same { display: block; color: var(--ds-text-muted); }
+.ag-diff-gap { display: block; color: var(--ds-text-muted); text-align: center; letter-spacing: 2px; }
 .ag-offer-act { font-size: 12.5px; font-weight: 500; padding: 5px 12px; border-radius: var(--ds-radius-pill);
   border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);
   cursor: pointer; font-family: inherit; }
@@ -681,7 +714,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 
 /* What the last turn wrote — the page's own account, under the transcript.
    Muted and small: it is a receipt, not another thing said. */
-.sk-patch-note { font-size: 12px; color: var(--ds-text-muted); margin: 2px 22px 0; text-align: center; }
+.sk-patch-note { font-size: 12px; color: var(--ds-text-muted); margin: 2px 22px 0; text-align: left; }
 
 /* "writes" marker on an MCP tool row — a warning tint, not the accent, so it
    reads as a property of the tool rather than as decoration. */
@@ -851,3 +884,7 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
    caps each at `70vh` so it keeps its own scroll region (see the media block
    above) — which is exactly what `.la-prev-body` needs. An `overflow: visible`
    override here would defeat that cap and give the page one long scroll. */
+
+/* Sharing, stated rather than offered — the editing path cannot change it.
+   See `accessReadOnlyBody` in skills.html. */
+.sk-access-ro { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }

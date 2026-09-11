@@ -122,14 +122,26 @@
   /* One turn. Owner and assistant are told apart by alignment and surface,
      never by colour alone. Text only — `white-space: pre-wrap` in the sheet
      keeps the newlines, and a model reply is never trusted as HTML. */
+  /* A page-authored line under an assistant message saying what that turn did
+     to the configuration. It rides the ROW, not a single variable, so turn
+     three's effect is still readable after turn seven — scrolling back
+     through a conversation should reconstruct what happened to your work,
+     and the model's own prose about itself cannot do that. */
   function message(m) {
     if (m.role === 'user') {
       return '<div class="ag-msg ag-msg--me"><div class="ag-msg-text">' + esc(m.text) + '</div></div>';
     }
     return (
-      '<div class="ag-msg' + (m.busy ? ' ag-msg--busy' : '') + '">' +
+      '<div class="ag-msg' + (m.busy ? ' ag-msg--busy' : '') +
+        (m.page ? ' ag-msg--page' : '') + '">' +
         '<span class="ag-msg-dot" aria-hidden="true"></span>' +
-        '<div class="ag-msg-text">' + esc(m.text) + '</div>' +
+        '<div class="ag-msg-text">' + esc(m.text) +
+          /* `note` is the PAGE's account of what the turn did, not the
+             model's. Muted and one step smaller so it reads as a margin note
+             on the message rather than a second sentence from the
+             assistant. */
+          (m.note ? '<span class="ag-msg-note">' + esc(m.note) + '</span>' : '') +
+        '</div>' +
       '</div>'
     );
   }
@@ -260,7 +272,11 @@
       chips = attachedChip({ name: att.file.name, meta: att.file.meta, kind: o.kind });
     } else if (o.chips && o.chips.length) {
       chips = '<div class="ag-chips">' + o.chips.map(function (c) {
-        return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '">' + esc(c) + '</button>';
+        /* The accessible name says it fills the box rather than sends it —
+           the visible label is the sentence itself, which on its own reads
+           like a command. */
+        return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '" ' +
+          'aria-label="Put \u201c' + esc(c) + '\u201d in the message box">' + esc(c) + '</button>';
       }).join('') + '</div>';
     }
     var off = o.busy ? ' disabled' : '';
@@ -494,6 +510,30 @@
     return false;
   }
 
+  /* Put a suggestion in the composer instead of sending it.
+     Every builder rendered its chips as one-click sends of the MODEL'S own
+     sentence under the author's name. The chat removed that after two live
+     incidents in two days — one reader reported "Agnes made up a query from
+     me. This was not my query" — and the builders kept it. It matters more
+     here, not less: a builder chip like "Shorten the body" rewrites the
+     panel. Measured on a real draft, one click cut 412 characters to 113 and
+     removed five business rules, with the field off-screen.
+
+     The shortcut survives: the text lands in the box with the cursor after
+     it, and Enter sends. What changes is that the author sees the sentence
+     before it becomes theirs. Returns the text so a caller can keep its own
+     draft state in step. */
+  function prefillComposer(root, kind, text) {
+    var el = (root || document).querySelector('[data-ag-comp="' + kind + '"]');
+    if (!el) return text;
+    el.value = text;
+    el.focus();
+    try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* not a text input */ }
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+    return text;
+  }
+
   function turnError(kind, message) {
     var e = new Error(message);
     e.kind = kind;
@@ -643,6 +683,7 @@
     conversation: conversation,
     conversationEmpty: conversationEmpty,
     composer: composer,
+    prefillComposer: prefillComposer,
     abortTurn: abortTurn,
     tabs: tabs,
     head: head,
