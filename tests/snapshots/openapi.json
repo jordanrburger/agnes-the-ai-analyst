@@ -8234,6 +8234,13 @@
             "title": "Description",
             "type": "string"
           },
+          "example_questions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Example Questions",
+            "type": "array"
+          },
           "groups": {
             "items": {
               "type": "string"
