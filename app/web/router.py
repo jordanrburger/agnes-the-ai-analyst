@@ -13091,8 +13091,12 @@ async def chat_page(
     # an admin whose elevation is paused, so those see what they are
     # previewing rather than what they could do.
     _as_member = "member" in _forced or not _caps.get("is_admin")
+    # `is not None` before `== 0`: the count is None when the registry could
+    # not be read, and `or 0` would have turned that into "nothing is shared
+    # with you" — the one sentence a failed read must not produce.
+    _reachable = _caps.get("tables_total")
     home_no_reach = bool(
-        not admin_notice and _as_member and ((_caps.get("tables_total") or 0) == 0 or "empty" in _forced)
+        not admin_notice and _as_member and ((_reachable is not None and _reachable == 0) or "empty" in _forced)
     )
     # …and the tools offer is withheld from them too, for the same reason it is
     # withheld from an admin whose instance has nothing registered: "use THIS
@@ -13193,11 +13197,16 @@ async def chat_page(
     _pkg_status = _chat_package_status()
     _ready = _chat_ready_packages(_pkg_status)
     _tools = _chat_tool_floor()
-    ctx["chat_agent_reach"] = _chat_agent_reach(user, _ready, conn=conn, status=_pkg_status, tools=_tools)
+    # …and ONE accessible-package resolution, for the same reason: both
+    # resolvers gate on it, and it is a member scan plus a grant join.
+    _pkgs = _chat_accessible_packages(user, conn)
+    ctx["chat_agent_reach"] = _chat_agent_reach(
+        user, _ready, conn=conn, status=_pkg_status, tools=_tools, accessible=_pkgs
+    )
     # The plain chat's own entry, under a reserved key — its reach is the
     # caller's reach, so it takes the same shape as a named agent's.
     ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(
-        conn, user, _ready, status=_pkg_status, tools=_tools
+        conn, user, _ready, status=_pkg_status, tools=_tools, accessible=_pkgs
     )
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
@@ -13378,10 +13387,19 @@ def _chat_ready_packages(status: dict[str, str] | None = None) -> set[str] | Non
 #: question is only shown when both hold, so a suggestion can never be a
 #: prompt the selected agent would have to refuse.
 CHAT_STARTER_REQUIREMENTS: dict[str, tuple[str, ...]] = {
+    # The two kinds that produce questions today: an admin-authored
+    # `example_questions` entry on a data package, and the metric fallback.
     "data_package": ("query",),
+    "metric": ("glossary_search",),
+    # The other two kinds a knowledge id can be. They appear in an agent's
+    # REACH (an agent can be scoped to a collection or a memory domain) and
+    # cannot produce a starter yet, because neither carries authored questions
+    # — so these two entries are the declared requirement for a kind that does
+    # not reach the gate. Kept, rather than added later by whoever wires the
+    # first one: a kind missing from this map passes the gate silently, which
+    # is the one failure mode the map exists to prevent.
     "collection": ("collection_get",),
     "memory_domain": ("knowledge_search",),
-    "metric": ("glossary_search",),
 }
 
 
@@ -13473,6 +13491,34 @@ def _chat_round_robin(pools: list[tuple[str, list[str]]], tools: frozenset[str] 
     return out
 
 
+#: Sentinel for "the caller did not resolve the accessible-package set".
+#: `None` already means god mode (every package) and the empty set means
+#: nothing, so a third value is needed to mean "resolve it yourself".
+_CHAT_UNRESOLVED = object()
+
+
+def _chat_accessible_packages(conn: duckdb.DuckDBPyConnection, user: dict):
+    """The data packages this caller can reach — ``None`` for god mode.
+
+    Read ONCE per render and handed to both resolvers. Each used to resolve it
+    for itself, which is a member scan and a grant join twice over, directly
+    under a comment about paying for one readiness resolution.
+
+    A failed read returns ``None``: "could not tell" must not gate, the same
+    direction as every other unknown on this page. It is indistinguishable from
+    god mode here, which is the safe way round — the alternative accuses a
+    working grant of being revoked.
+    """
+    try:
+        from app.resource_types import ResourceType
+        from src.rbac import get_accessible_ids
+
+        return get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
+    except Exception:
+        logger.exception("chat empty state: accessible package lookup failed")
+        return None
+
+
 def _chat_default_starters(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
@@ -13480,6 +13526,7 @@ def _chat_default_starters(
     *,
     status: dict[str, str] | None = None,
     tools: frozenset[str] | None = None,
+    accessible=_CHAT_UNRESOLVED,
 ) -> dict:
     """The plain chat's block: questions this caller's own data supports.
 
@@ -13519,18 +13566,19 @@ def _chat_default_starters(
         "reach": [],
         "starters": [],
         "skills": [],
+        # How many things in reach are NOT ready — the count the reach line
+        # falls back to when naming them all would be a paragraph.
+        "blocked": 0,
         # The plain chat declares no scope: it reaches whatever the caller
         # reaches. Kept explicit so the client can read every block the same
         # way instead of special-casing the reserved key.
         "scoped": False,
         "state": "unauthored",
     }
+    allowed = _chat_accessible_packages(user, conn) if accessible is _CHAT_UNRESOLVED else accessible
     try:
-        from app.resource_types import ResourceType
-        from src.rbac import get_accessible_ids
         from src.repositories import data_packages_repo
 
-        allowed = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
         packages = data_packages_repo().list()
     except Exception:
         logger.exception("chat empty state: default starters lookup failed")
@@ -13552,15 +13600,22 @@ def _chat_default_starters(
     # an admin told "4 unavailable" about four empty test packages learns
     # nothing and stops reading the line.
     if status is not None:
-        for p in reachable:
-            if status.get(p.get("id")) == CHAT_PKG_SOURCE_UNREADABLE:
-                out["reach"].append(
-                    {
-                        "kind": "data_package",
-                        "name": (p.get("name") or "").strip(),
-                        "status": CHAT_PKG_SOURCE_UNREADABLE,
-                    }
-                )
+        _degraded = [p for p in reachable if status.get(p.get("id")) == CHAT_PKG_SOURCE_UNREADABLE]
+        # CAPPED, with the true count beside it. One dead connection can be
+        # pinned behind thirty packages, and for an admin `reachable` is every
+        # package on the instance — so this list went into one sentence in the
+        # hero, unbounded, in exactly the state the feature exists for. Four
+        # names is a sentence; past that the count is the message and the
+        # client says so instead of naming them.
+        out["reach"] = [
+            {
+                "kind": "data_package",
+                "name": (p.get("name") or "").strip(),
+                "status": CHAT_PKG_SOURCE_UNREADABLE,
+            }
+            for p in _degraded[:4]
+        ]
+        out["blocked"] = len(_degraded)
 
     # Stack first. Best-effort: an ordering aid, never a gate — if the resolver
     # blips the questions are the same ones in a different order.
@@ -13583,12 +13638,34 @@ def _chat_default_starters(
         return out
 
     # The metric fallback. A canonical definition is specific and answerable
-    # and nobody had to write prose for it — but it still needs the capability
-    # its kind implies, so it goes through the same gate as everything else.
+    # and nobody had to write prose for it — and it goes through the SAME gates
+    # as everything else, which it did not before: `metric_repo().list()` is
+    # unfiltered, so this branch offered metric names defined over tables the
+    # caller cannot query, phrased as a confident question about them. It was
+    # the one place the four-gate rule this page claims was provably false, and
+    # a metric-name disclosure besides.
+    #
+    # Gated with `_first_inaccessible_table`, which is the predicate every
+    # other metric surface in the app uses (`/library`'s Definitions strip,
+    # `app/api/metrics.py`) — a metric is offerable when the caller can reach
+    # every table it is defined over. `allowed=None` is admin/no-gating, the
+    # same three-valued convention as the rest of this resolver; a read that
+    # raises withholds the fallback rather than guessing, because unlike
+    # readiness there is nothing here to fail open FOR — the alternative is an
+    # empty slot, not a broken page.
     try:
-        for m in (metric_repo().list() or [])[:4]:
+        from app.api.metrics import _first_inaccessible_table
+        from src.rbac import get_accessible_tables
+
+        _accessible_tables = get_accessible_tables(user, conn)
+        _allowed_tables = None if _accessible_tables is None else set(_accessible_tables)
+        for m in metric_repo().list() or []:
+            if len(out["starters"]) >= 4:
+                break
             name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
             if not name:
+                continue
+            if _first_inaccessible_table(m, _allowed_tables) is not None:
                 continue
             starter = _chat_starter(
                 f"How is {name} defined here, and how is it calculated?",
@@ -13625,6 +13702,7 @@ def _chat_agent_reach(
     conn: duckdb.DuckDBPyConnection | None = None,
     status: dict[str, str] | None = None,
     tools: frozenset[str] | None = None,
+    accessible=_CHAT_UNRESOLVED,
 ) -> dict:
     """What each of the caller's agents REACHES, and the starters that follow.
 
@@ -13689,20 +13767,12 @@ def _chat_agent_reach(
         logger.exception("chat empty state: agent reach lookup failed")
         return out
 
-    # Gate 2's input. `None` is admin god-mode — no filter, and no way for an
-    # admin to lose a grant they never needed.
-    accessible: set | None = None
-    try:
-        from app.resource_types import ResourceType as _RT2
-        from src.rbac import get_accessible_ids as _accessible
-
-        accessible = _accessible(user, _RT2.DATA_PACKAGE.value, conn)
-    except Exception:
-        # Could not tell → do not gate. Same direction as an unknown
-        # readiness: a landing page must not accuse a working grant of being
-        # revoked because one read failed.
-        logger.exception("chat empty state: accessible package lookup failed")
-        accessible = None
+    # Gate 2's input, resolved by the caller so both resolvers share one read.
+    # `None` is admin god-mode — no filter, and no way for an admin to lose a
+    # grant they never needed; it is also what a failed read returns, because
+    # "could not tell" must not accuse a working grant of being revoked.
+    if accessible is _CHAT_UNRESOLVED:
+        accessible = _chat_accessible_packages(conn=conn, user=user)
 
     # One cache per render: several agents commonly share a package, and each
     # miss is a repo read.
@@ -13744,9 +13814,8 @@ def _chat_agent_reach(
         # enforces for it — and then offered it the caller's whole default
         # set, questions it would refuse. Hydrated through the same helper the
         # agents API reads with, so the landing and the builder agree.
-        _scope = _chat_agent_scope_rows(row, _scope_cache)
-        raw = _chat_agent_knowledge(row, _scope)
-        for item_id in raw[:12]:
+        raw, skills = _chat_agent_axes(row, _scope_cache)
+        for item_id in raw:
             hit = _resolve((item_id or "").strip())
             if not hit:
                 # Declared, and gone. Distinguished below from "never
@@ -13771,8 +13840,13 @@ def _chat_agent_reach(
                     item_status = status.get(pkg_id) or CHAT_PKG_NO_TABLES
                 elif ready is not None and pkg_id not in ready:
                     item_status = CHAT_PKG_SOURCE_UNREADABLE
-            if name:
-                reach.append({"kind": kind, "name": name, "status": item_status})
+            if not name:
+                # A registry row with no name cannot be shown OR counted: it
+                # would contribute starters the reach line has no way to
+                # attribute, and `_chat_agent_state` would then see fewer
+                # resolved items than there are pools. One list, one truth.
+                continue
+            reach.append({"kind": kind, "name": name, "status": item_status})
             if kind == "data_package" and item_status == CHAT_PKG_READY:
                 pools.append(
                     (
@@ -13782,12 +13856,18 @@ def _chat_agent_reach(
                 )
 
         starters = _chat_round_robin(pools, tools)
+        # `reach` is the one list both of these come from. `resolved` used to
+        # be `len(reach)` while `pools` was appended independently of whether
+        # the item had a name, so a nameless-but-resolving package contributed
+        # starters and not to the count — and `_chat_agent_state` then reported
+        # `scope_gone` for an agent that was showing four questions.
         resolved = len(reach)
         blocked = [i for i in reach if i["status"] != CHAT_PKG_READY]
         out[slug] = {
             "reach": reach,
-            "skills": _chat_agent_skills(row, _scope),
+            "skills": skills,
             "starters": starters,
+            "blocked": len(blocked),
             # Declared scope, not RESOLVED scope. An empty declaration means
             # "reaches whatever its owner reaches" and a non-empty one means
             # the agent was pointed at something. Reading this off `reach`
@@ -13805,80 +13885,65 @@ def _chat_agent_reach(
     return out
 
 
-def _chat_agent_scope_rows(row: dict, cache: dict) -> list[dict]:
-    """This agent's ``agent_scope`` rows, read at most once per render.
+def _chat_agent_axes(row: dict, cache: dict) -> tuple[list[str], list[str]]:
+    """This agent's knowledge ids and skill names, read the way the agents API
+    reads them — ONE place, because there is one contract.
 
-    Both hydration helpers below need them and each used to fetch its own, so
-    an owner with ten agents paid up to twenty reads for ten answers. Keyed by
-    agent id, with the failure memoized too — a registry that cannot answer
-    must not be asked again per helper.
+    The builder writes the JSON columns; ``/api/v1/agents`` and ``agnes agent
+    scope set`` write ``agent_scope`` rows and leave the columns at ``[]``.
+    Both are real scopes and the runtime enforces either, so the landing has to
+    read either — and it has to fill only an EMPTY axis, so an axis its owner
+    deliberately cleared stays cleared.
+
+    That is exactly ``_hydrate_builder_axes``, which the agents API and the
+    builder already share. This used to reimplement it, including its contract,
+    its item-type tuple and the ``scope_rows`` batching parameter that exists
+    because a previous review found this same N+1 — two copies of one rule,
+    one review away from drifting. Now there is one, and the read it skips
+    when both axes are declared comes back for free.
+
+    The scope rows are still cached per render: ``_hydrate_builder_axes``
+    fetches its own when not handed any, and several agents on one page would
+    each pay for that.
     """
-    agent_id = row.get("id")
-    if agent_id in cache:
-        return cache[agent_id]
-    rows: list[dict] = []
+    from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
+
+    declared_knowledge = _decode(row.get("knowledge"), [])
+    declared_plugins = _decode(row.get("plugins"), [])
+    scope_rows: list[dict] | None = None
+    # Only pay for the rows when an axis is actually empty — the helper's own
+    # early return does the same, and reading them unconditionally is what made
+    # this a read per agent even for builder-created agents that need none.
+    if not declared_knowledge or not declared_plugins:
+        agent_id = row.get("id")
+        if agent_id in cache:
+            scope_rows = cache[agent_id]
+        else:
+            try:
+                from src.repositories import agents_repo
+
+                scope_rows = agents_repo().get_scope(agent_id) or []
+            except Exception:
+                logger.debug("chat empty state: agent scope hydrate unavailable", exc_info=True)
+                scope_rows = []
+            cache[agent_id] = scope_rows
     try:
-        from src.repositories import agents_repo
-
-        rows = agents_repo().get_scope(agent_id) or []
+        knowledge, plugins = _hydrate_builder_axes(
+            row.get("id"),
+            list(declared_knowledge),
+            list(declared_plugins),
+            scope_rows=scope_rows,
+        )
     except Exception:
-        logger.debug("chat empty state: agent scope hydrate unavailable", exc_info=True)
-    cache[agent_id] = rows
-    return rows
-
-
-def _chat_decode_list(value) -> list[str]:
-    """A builder JSON-text column as a list of non-blank ids.
-
-    The column is TEXT that the list endpoint decodes and this path may see
-    either shape; a malformed value is an empty declaration, never a crash.
-    """
-    import json
-
-    raw = value or []
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw) or []
-        except Exception:
-            raw = []
-    if not isinstance(raw, list):
-        return []
-    return [str(i).strip() for i in raw if str(i or "").strip()]
-
-
-def _chat_agent_knowledge(row: dict, scope_rows: list[dict]) -> list[str]:
-    """The agent's knowledge ids, from wherever its scope was written.
-
-    The builder writes the JSON column; the governance API and the CLI write
-    ``agent_scope`` rows and leave the column at ``[]``. Both are real scopes
-    and the runtime enforces either, so the landing has to read either — the
-    same "only fill an EMPTY declaration" contract the agents API hydrates
-    with, so an axis the owner deliberately cleared stays cleared.
-    """
-    declared = _chat_decode_list(row.get("knowledge"))
-    if declared:
-        return declared
-    return [
-        str(r["item_id"])
-        for r in scope_rows
-        if r.get("item_type") in ("data_package", "memory_domain", "collection") and r.get("item_id")
-    ]
-
-
-def _chat_agent_skills(row: dict, scope_rows: list[dict]) -> list[str]:
-    """The agent's declared skills, by name, or ``[]`` when it narrows none.
-
-    The stored ids are ``<marketplace>/<plugin>`` grant ids, so the readable
-    half is the last segment and no lookup is needed. An agent that declares
-    nothing is not narrowed, and an empty list is how the client knows to say
-    nothing rather than "0 skills".
-    """
-    declared = [p.rsplit("/", 1)[-1] for p in _chat_decode_list(row.get("plugins"))]
-    if declared:
-        return declared[:12]
-    return [
-        str(r["item_id"]).rsplit("/", 1)[-1] for r in scope_rows if r.get("item_type") == "plugin" and r.get("item_id")
-    ][:12]
+        logger.debug("chat empty state: builder axes unavailable", exc_info=True)
+        knowledge, plugins = declared_knowledge, declared_plugins
+    ids = [str(i).strip() for i in knowledge if str(i or "").strip()]
+    # The readable half of a `<marketplace>/<plugin>` grant id is the last
+    # segment, so the skills need no lookup. An agent that declares none is not
+    # narrowed, and an empty list is how the client knows to say nothing rather
+    # than "0 skills".
+    skills = [str(p).rsplit("/", 1)[-1].strip() for p in plugins if str(p or "").strip()]
+    return ids[:12], skills[:12]
 
 
 def _chat_agent_state(*, declared: int, resolved: int, blocked: list[dict], starters: list[dict]) -> str:
@@ -14036,7 +14101,15 @@ def _chat_capability_snapshot(conn: duckdb.DuckDBPyConnection, user: dict) -> di
         tables_total = sum(by_source.values())
     except Exception:
         logger.exception("chat capability snapshot: tables query failed")
-        tables_total = 0
+        # `None`, not 0. Three consumers treat this number's absence as "we
+        # could not determine" and deliberately conclude nothing from it —
+        # `_chat_landing_state`, the reach line and the suggestion swap — and
+        # all three were unreachable, because a failed read reported zero. A
+        # registry blip therefore told every non-admin "nothing is shared with
+        # you yet", hid the reach line, and replaced their questions with the
+        # no-data product set: exactly the "turn our bug into the reader's"
+        # direction those branches exist to avoid.
+        tables_total = None
         by_source = {}
 
     try:

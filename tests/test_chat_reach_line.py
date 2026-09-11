@@ -1,0 +1,321 @@
+"""The reach line and the inline failure — rendered, not grepped.
+
+`_paintReach` is where seven server states become seven sentences, and it is
+the only thing on the page that tells a reader WHY an agent has nothing to
+suggest: an agent nobody finished, an agent whose package was deleted, an
+agent whose credential expired and an agent whose reader lost the grant all
+show no suggestions, and these sentences are the whole difference. Two of them
+are also the admin/non-admin split — an infrastructure fact for the person who
+can fix it, a different sentence for the person who cannot.
+
+None of that was tested. It is DOM code, so it runs here through node against
+a ~60-line fake document rather than through a browser: the functions only
+ever call `createElement`, `appendChild`, `classList` and `textContent`, and
+a fake that implements exactly those is cheaper than a headless browser and
+runs in the same suite as everything else.
+
+`showSuggestionFailure` is in the same file for the same reason — the guard
+over it was three `assert "…" in source` greps, which the module it tests says
+in its own docstring would pass with the call sitting behind `if (false)`.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+CHAT = Path("app/web/static/js/chat.js")
+DASH = Path("app/web/static/js/chat_dashboard.js")
+
+#: A document with just enough surface for these three functions. `text()`
+#: flattens an element to the string a reader would see, which is what every
+#: assertion below is about.
+_FAKE_DOM = r"""
+function mkEl(tag) {
+  const el = {
+    tagName: tag, children: [], _text: "", className: "", hidden: false,
+    id: "", href: "", type: "", dataset: {},
+    classList: {
+      _own: new Set(),
+      add(c) { this._own.add(c); },
+      remove(c) { this._own.delete(c); },
+      contains(c) { return this._own.has(c); },
+    },
+    appendChild(c) { this.children.push(c); return c; },
+    append(...cs) { for (const c of cs) this.children.push(c); },
+    addEventListener(name, fn) { (this._on ||= {})[name] = fn; },
+    setAttribute(k, v) { (this._attrs ||= {})[k] = v; },
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = String(v); this.children = []; },
+  };
+  return el;
+}
+// The painter sets `className` as a string for the chips and uses
+// `classList.add` for the note, so a probe that reads only one of the two
+// silently sees nothing.
+function hasClass(el, c) {
+  return el.classList.contains(c) || String(el.className || "").split(/\s+/).includes(c);
+}
+function text(el) {
+  if (!el) return "";
+  let out = el._text || "";
+  for (const c of el.children) out += (out && c._text ? " " : "") + text(c);
+  return out.trim();
+}
+const REGISTRY = {};
+const document = {
+  createElement: mkEl,
+  getElementById(id) { return REGISTRY[id] || null; },
+};
+"""
+
+
+def _slice(src: str, opener: str) -> str:
+    start = src.index(opener)
+    end = src.index("\n}\n", start) + 3
+    return src[start:end].replace("export function", "function", 1)
+
+
+def _node(script: str) -> dict:
+    node = shutil.which("node")
+    if not node:  # pragma: no cover - environment dependent
+        pytest.skip("node is not available")
+    out = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def paint(block, *, is_admin: bool, tables_total=7) -> dict:
+    """Run `_paintReach` over `block` and report what a reader would see."""
+    src = CHAT.read_text(encoding="utf-8")
+    script = "\n".join(
+        [
+            _FAKE_DOM,
+            # The vocabulary the painter switches on, sliced with it.
+            src[src.index("const AGENT_BLOCKED_STATES = {") : src.index("/** The reach line")],
+            _slice(src, "function _paintReach(reach, block) {"),
+            _slice(src, "function _listNames(items) {"),
+            "const _capabilitySnapshot = () => (%s);"
+            % json.dumps({"is_admin": is_admin, "tables_total": tables_total}),
+            "const el = mkEl('p');",
+            "_paintReach(el, %s);" % json.dumps(block),
+            """console.log(JSON.stringify({
+                 text: text(el),
+                 isNote: el.classList.contains('is-note'),
+                 links: el.children.filter(c => c.href).map(c => ({href: c.href, label: c._text})),
+                 marks: el.children.filter(c => hasClass(c, 'is-blocked')).map(c => c._text),
+               }));""",
+        ]
+    )
+    return _node(script)
+
+
+def _pkg(name: str, status: str) -> dict:
+    return {"kind": "data_package", "name": name, "status": status}
+
+
+def _block(state: str, reach: list, *, scoped=True, blocked=None) -> dict:
+    return {
+        "state": state,
+        "reach": reach,
+        "scoped": scoped,
+        "blocked": blocked if blocked is not None else sum(1 for i in reach if i["status"] != "ready"),
+        "skills": [],
+        "starters": [],
+    }
+
+
+class TestWhatTheReachLineSays:
+    def test_a_ready_agent_names_what_it_reaches(self):
+        got = paint(
+            _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Customer 360", "ready")]),
+            is_admin=True,
+        )
+        assert got["text"] == "Revenue Core Customer 360"
+        assert got["isNote"] is False
+        assert got["marks"] == []
+
+    def test_an_unscoped_block_claims_no_list(self):
+        got = paint(_block("unscoped", [], scoped=False), is_admin=False)
+        assert got["text"] == "Everything you can reach"
+
+    def test_an_unscoped_block_on_an_instance_with_nothing_says_so(self):
+        got = paint(_block("unscoped", [], scoped=False), is_admin=True, tables_total=0)
+        assert got["text"] == "Nothing connected yet"
+
+    def test_a_member_is_told_nothing_is_shared_not_that_nothing_exists(self):
+        """ "Nothing connected" is a claim about the INSTANCE, and a member with
+        no grants may be looking at a full one."""
+        got = paint(_block("unscoped", [], scoped=False), is_admin=False, tables_total=0)
+        assert got["text"] == "Nothing shared with you yet"
+
+    def test_an_unknown_table_count_concludes_nothing(self):
+        """`null` is "the registry could not be read". It must not produce the
+        emptiness sentence."""
+        got = paint(_block("unscoped", [], scoped=False), is_admin=False, tables_total=None)
+        assert got["text"] == "Everything you can reach"
+
+    def test_a_deleted_scope_does_not_read_as_never_assigned(self):
+        got = paint(_block("scope_gone", []), is_admin=False)
+        assert got["text"].startswith("The data this agent was given is no longer available.")
+        assert got["links"] == [{"href": "/agents", "label": "Choose data"}]
+        assert got["isNote"] is True
+
+    def test_an_empty_scope_says_empty_rather_than_unavailable(self):
+        """ "Unavailable right now" about a package that has never held a table
+        tells the reader to wait for something that is not coming."""
+        got = paint(_block("scope_empty", [_pkg("Pricing Experiments", "no_tables")]), is_admin=True)
+        assert "nothing in it yet" in got["text"]
+        assert "unavailable" not in got["text"].lower()
+
+    def test_a_revoked_scope_is_named_for_everyone(self):
+        got = paint(_block("all_revoked", [_pkg("Marketing Attribution", "not_granted")]), is_admin=False)
+        assert "You no longer have access" in got["text"]
+        assert "Marketing Attribution" in got["text"]
+        assert got["links"] == [{"href": "/agents", "label": "Choose data"}]
+
+
+class TestTheAdminSplitOnAFailingSource:
+    def test_an_admin_gets_the_source_and_the_page_that_fixes_it(self):
+        got = paint(_block("all_blocked", [_pkg("Support Ops", "source_unreadable")]), is_admin=True)
+        assert got["text"].startswith("Support Ops can't be read right now.")
+        assert got["links"] == [{"href": "/admin/data-sources", "label": "Check the source"}]
+
+    def test_everyone_else_is_told_it_is_unavailable_and_who_to_ask(self):
+        """They cannot act on an expired credential, and a landing page is not
+        where someone learns that an unfamiliar system lost its token — but
+        they still need the one route that ends this."""
+        got = paint(_block("all_blocked", [_pkg("Support Ops", "source_unreadable")]), is_admin=False)
+        assert "Support Ops" not in got["text"], "a member was told which source failed"
+        assert "isn't available right now" in got["text"]
+        assert "Ask your admin" in got["text"]
+        assert got["links"] == [], "a member was offered a page they cannot open"
+
+    def test_a_revoked_grant_is_never_named_as_an_unreadable_source(self):
+        """Mixed reasons resolve to `all_blocked` server-side. The client used
+        to re-derive the cause and named a revoked package as a source an admin
+        should go and check."""
+        got = paint(
+            _block(
+                "all_blocked",
+                [_pkg("Support Ops", "source_unreadable"), _pkg("Marketing Attribution", "not_granted")],
+            ),
+            is_admin=True,
+        )
+        assert "Marketing Attribution" not in got["text"]
+        assert "Some of its data can't be read right now." in got["text"]
+
+
+class TestWhenNamingThemAllWouldBeAParagraph:
+    def test_a_partly_degraded_agent_names_the_sources(self):
+        got = paint(
+            _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]),
+            is_admin=True,
+        )
+        assert got["marks"] == ["Support Ops unavailable"]
+
+    def test_an_empty_package_keeps_its_own_wording_when_partly_ready(self):
+        """The all-blocked branch got this right and the partial one collapsed
+        both into "unavailable"."""
+        got = paint(
+            _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Pricing Experiments", "no_tables")]),
+            is_admin=True,
+        )
+        assert got["marks"] == ["Pricing Experiments still empty"]
+
+    def test_a_member_is_not_shown_the_infrastructure_marks(self):
+        got = paint(
+            _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]),
+            is_admin=False,
+        )
+        assert got["marks"] == []
+        assert got["text"] == "Revenue Core"
+
+    def test_a_wide_outage_reports_the_count_rather_than_the_names(self):
+        """One dead connection can be pinned behind thirty packages, and for an
+        admin the caller's reach is every package on the instance — so the
+        names are capped server-side and the count is the message."""
+        got = paint(
+            _block(
+                "unscoped",
+                [_pkg("A", "source_unreadable"), _pkg("B", "source_unreadable")],
+                scoped=False,
+                blocked=30,
+            ),
+            is_admin=True,
+        )
+        assert got["marks"] == ["30 unavailable"]
+
+    def test_a_revoked_mark_is_the_readers_own_and_not_admin_gated(self):
+        got = paint(
+            _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Marketing", "not_granted")]),
+            is_admin=False,
+        )
+        assert got["marks"] == ["Marketing no longer shared with you"]
+
+
+def _failure(*, retry: bool) -> dict:
+    """Run `showSuggestionFailure` against the fake document."""
+    src = DASH.read_text(encoding="utf-8")
+    script = "\n".join(
+        [
+            _FAKE_DOM,
+            "const $ = (id) => document.getElementById(id);",
+            "REGISTRY['rdb-actions'] = mkEl('section');",
+            "REGISTRY['rdb-actions'].hidden = true;",
+            "REGISTRY['rdb-actions-list'] = mkEl('ul');",
+            _slice(src, "export function showSuggestionFailure(message, onRetry) {"),
+            _slice(src, "function _clearSuggestionFailure() {"),
+            "let retried = 0;",
+            "showSuggestionFailure('Agnes could not be reached.', %s);"
+            % ("() => { retried += 1; }" if retry else "null"),
+            # The box is created on first use and registered by id, exactly as
+            # the second call would find it.
+            "const section = REGISTRY['rdb-actions'];",
+            "const box = section.children.find(c => c.id === 'rdb-actions-failure');",
+            "REGISTRY['rdb-actions-failure'] = box;",
+            "const btn = box && box.children.find(c => c.tagName === 'button');",
+            "if (btn && btn._on && btn._on.click) btn._on.click();",
+            "showSuggestionFailure('Second failure.');",
+            """console.log(JSON.stringify({
+                 sectionShown: !section.hidden,
+                 boxes: section.children.filter(c => c.id === 'rdb-actions-failure').length,
+                 finalText: text(REGISTRY['rdb-actions-failure']),
+                 retried,
+                 hasRetryButton: !!btn,
+               }));""",
+        ]
+    )
+    return _node(script)
+
+
+class TestTheInlineFailure:
+    def test_it_shows_the_row_and_says_what_happened(self):
+        got = _failure(retry=True)
+        assert got["sectionShown"] is True, "the failure was appended to a hidden row"
+        assert "Second failure." in got["finalText"]
+
+    def test_the_retry_runs_the_callers_own_retry(self):
+        got = _failure(retry=True)
+        assert got["hasRetryButton"] is True
+        assert got["retried"] == 1, "the retry button did not call back"
+
+    def test_a_second_failure_reuses_the_one_box(self):
+        """Two failures in a row must not stack two bands under the
+        suggestions."""
+        got = _failure(retry=True)
+        assert got["boxes"] == 1
+
+    def test_a_failure_with_no_retry_still_says_what_happened(self):
+        got = _failure(retry=False)
+        assert got["hasRetryButton"] is False
+        assert "Second failure." in got["finalText"]

@@ -244,7 +244,14 @@ class TestTheOfferRule:
 
     def test_every_source_kind_declares_a_requirement(self):
         """The kind implies the capability, so an author cannot forget to
-        declare one — and a kind with no entry would silently pass the gate."""
+        declare one — and a kind with no entry would silently pass the gate.
+
+        Two of the four produce questions today (a data package's authored
+        `example_questions`, and the metric fallback); the other two are kinds
+        an agent's reach can contain that carry no authored questions yet.
+        Their entries are here so the first one wired in cannot arrive
+        ungated.
+        """
         for kind in ("data_package", "collection", "memory_domain", "metric"):
             starter = web_router._chat_starter("q?", kind=kind, name="X")
             assert starter["requires"], kind
@@ -363,6 +370,16 @@ def reach(monkeypatch):
     """Drive `_chat_agent_reach` over fake registries."""
 
     def run(agent_rows, packages, *, accessible=None, status=None, scope=None, tools=frozenset({"query"})):
+        # Import EVERY module the resolver reaches lazily before patching the
+        # factory. `app/api/agents_builder_shared.py` binds `agents_repo` at
+        # module level (`from src.repositories import agents_repo`), so a first
+        # import taken while the factory is patched captures the fake in that
+        # module's namespace for the rest of the session — and `_unique_slug`
+        # then calls it from every later agent-creating test in the run, which
+        # is how a patch that monkeypatch dutifully undid still broke eight
+        # tests two files later.
+        import app.api.agents_builder_shared  # noqa: F401
+        import app.api.metrics  # noqa: F401
         import src.rbac as rbac
         import src.repositories as repos
 
@@ -505,7 +522,7 @@ class TestWhatAnAgentMayOffer:
             status={"p1": "ready"},
         )
         for block in out.values():
-            assert set(block) == {"reach", "skills", "starters", "scoped", "state"}
+            assert set(block) == {"reach", "skills", "starters", "scoped", "state", "blocked"}
 
     def test_a_registry_that_cannot_be_read_leaves_the_landing_standing(self, reach, monkeypatch):
         import src.repositories as repos

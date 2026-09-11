@@ -301,14 +301,13 @@ html[data-ui-layout="rail"] .rdb {
     font-weight: 500;
     line-height: 1.4;
 }
-/* The reason line is empty on these — the question left nothing for it to say
+/* The reason line is empty on these whenever there is no provenance to give —
+   an unauthored source, or a row whose one source the line above already names
    — so the stack collapses to one item and the gap would be dead space. */
 .rdb-action--prompt .rdb-action-reason:empty { display: none; }
 .rdb-action--prompt .rdb-action-txt { gap: 0; }
 
 
-/* Description hidden — the title alone carries the action (kept in the DOM
-   for the button's aria-label). */
 /* The relevance line, VISIBLE again.
 
    It was `display: none` while its text stayed in the DOM and in the button's

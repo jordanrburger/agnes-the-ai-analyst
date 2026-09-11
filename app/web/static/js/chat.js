@@ -2963,17 +2963,22 @@ const AGENT_BLOCKED_STATES = {
  *
  *  Everything is written with textContent: names, roles and package names are
  *  user- and admin-authored. */
-function _paintReach(reach, reachData) {
+function _paintReach(reach, block) {
   reach.textContent = "";
   reach.classList.remove("is-note");
   const isAdmin = !!(_capabilitySnapshot() || {}).is_admin;
-  const items = (reachData && reachData.reach) || [];
-  const state = (reachData && reachData.state) || null;
-  const ready = items.filter((i) => (i.status ? i.status === "ready" : !i.blocked));
+  const items = (block && block.reach) || [];
+  const state = (block && block.state) || null;
   const unreadable = items.filter((i) => i.status === "source_unreadable");
   const revoked = items.filter((i) => i.status === "not_granted");
   const empty = items.filter((i) => i.status === "no_tables");
-  const withheld = items.filter((i) => (i.status ? i.status !== "ready" : i.blocked));
+  const ready = items.filter((i) => i.status === "ready");
+  // How many are withheld in TOTAL — the list of names is capped server-side,
+  // because one dead connection can be pinned behind thirty packages and a
+  // hero line is one sentence.
+  const withheldTotal = (block && typeof block.blocked === "number")
+    ? block.blocked
+    : items.length - ready.length;
 
   const note = (text, link) => {
     reach.classList.add("is-note");
@@ -2989,18 +2994,39 @@ function _paintReach(reach, reachData) {
       reach.appendChild(a);
     }
   };
+  /** A marker beside the ready names: "X unavailable", or the count once
+   *  naming them would be a paragraph. `kind` is the wording, because an
+   *  empty package and an unreadable one are opposite messages — one is
+   *  unfinished authoring, the other an outage. */
+  const mark = (list, total, kind) => {
+    if (!list.length) return;
+    const s = document.createElement("span");
+    s.className = "cld-reach-item is-blocked";
+    const many = total > list.length;
+    if (kind === "revoked") {
+      s.textContent = many
+        ? `${total} no longer shared with you`
+        : `${_listNames(list)} no longer shared with you`;
+    } else if (kind === "empty") {
+      s.textContent = many ? `${total} still empty` : `${_listNames(list)} still empty`;
+    } else {
+      s.textContent = many ? `${total} unavailable` : `${_listNames(list)} unavailable`;
+    }
+    reach.appendChild(s);
+  };
 
   // Declares no scope — the plain chat, or an agent pointed at nothing in
   // particular. Both reach whatever their owner reaches, and saying so beats
   // a silent gap where the other agents list two package names.
-  if (!reachData || !reachData.scoped) {
+  if (!block || !block.scoped) {
     const s = document.createElement("span");
     s.className = "cld-reach-all";
     // "Everything you can reach" is a claim about a set, and on an instance
     // where that set is EMPTY it is the page's most confident lie — it reads
     // as unrestricted access to data that is not there. The number is the
     // caller's own RBAC-filtered count, so this is also right for a member on
-    // a loaded instance nobody has granted them anything on.
+    // a loaded instance nobody has granted them anything on. `null` is "the
+    // registry could not be read", which concludes nothing.
     const caps = _capabilitySnapshot() || {};
     if (caps.tables_total !== 0) {
       s.textContent = "Everything you can reach";
@@ -3014,98 +3040,97 @@ function _paintReach(reach, reachData) {
       s.textContent = "Nothing shared with you yet";
     }
     reach.appendChild(s);
-    // DEGRADED, on the plain chat. The default block carries the packages in
-    // this caller's reach whose source cannot be read right now — an outage on
-    // data that answered yesterday, and the reason some of the questions they
-    // are used to seeing are missing. Admin-only: it is an infrastructure
-    // fact, and nobody else can act on it.
-    if (isAdmin && unreadable.length) {
-      const d = document.createElement("span");
-      d.className = "cld-reach-item is-blocked";
-      d.textContent = `${_listNames(unreadable)} unavailable`;
-      reach.appendChild(d);
-    }
+    // DEGRADED, on the caller's own reach: the packages whose source cannot be
+    // read right now — an outage on data that answered yesterday, and the
+    // reason some of the questions they are used to seeing are missing.
+    // Admin-only: it is an infrastructure fact, and nobody else can act on it.
+    if (isAdmin) mark(unreadable, withheldTotal, "unreadable");
     return;
   }
 
-  // Scoped, and nothing in the scope resolves any more. Agents are owner-only
-  // today (agents_repo().list_for_user is WHERE owner_user_id = ?), so the
-  // person reading this is the person who built it and the fix is one click
-  // away. `scope_gone` is deliberately NOT "nothing was ever assigned":
-  // telling the owner that would send them looking for a step they already
-  // did.
-  if (state === "scope_gone" || (!items.length && reachData.scoped)) {
+  // Scoped. WHICH of the outcomes this is comes from the server
+  // (`_chat_agent_state`) — the client used to re-derive each condition from
+  // whatever was at hand, and on an agent blocked for two different reasons
+  // at once the two disagreed: the server said `all_blocked` while the
+  // client's fallbacks named a revoked grant as an unreadable source.
+  if (state === "scope_gone") {
+    // Declared, and nothing resolves: the packages it was given are gone.
+    // Agents are owner-only today (agents_repo().list_for_user is WHERE
+    // owner_user_id = ?), so the person reading this is the person who built
+    // it and the fix is one click away. Deliberately NOT "nothing was ever
+    // assigned" — that would send them looking for a step they already did.
     note("The data this agent was given is no longer available.", {
       href: "/agents",
       label: "Choose data",
     });
     return;
   }
-
-  // Everything it has is withheld. Four causes, four sentences — the reader
-  // acts differently on each, and three of the four used to read identically.
-  if (!ready.length && withheld.length) {
-    if (state === "all_revoked" || revoked.length === withheld.length) {
-      // Theirs, not the instance's. Named for everyone: an agent they built
-      // against data they can no longer reach is a thing only they can
-      // resolve, and only by asking.
+  if (state === "all_revoked") {
+    // Theirs, not the instance's. Named for everyone: an agent they built
+    // against data they can no longer reach is a thing only they can resolve,
+    // and only by asking.
+    note(
+      withheldTotal > revoked.length
+        ? "You no longer have access to the data this agent uses."
+        : `You no longer have access to the data this agent uses — ${_listNames(revoked)}.`,
+      { href: "/agents", label: "Choose data" },
+    );
+    return;
+  }
+  if (state === "scope_empty") {
+    // Authored and empty: a plan, not a dataset. The owner's own move.
+    note("The data this agent points at has nothing in it yet.", {
+      href: "/agents",
+      label: "Choose data",
+    });
+    return;
+  }
+  if (state === "all_blocked") {
+    // Everything it has is withheld, for mixed or infrastructure reasons. The
+    // admin gets the source that failed — the only one of these outcomes with
+    // an admin move behind it — and only the UNREADABLE ones are named, since
+    // a revoked grant is not a source anyone can go and check.
+    if (isAdmin && unreadable.length) {
       note(
-        `You no longer have access to the data this agent uses — ${_listNames(revoked)}.`,
-        { href: "/agents", label: "Choose data" },
+        withheldTotal > unreadable.length
+          ? "Some of its data can't be read right now."
+          : `${_listNames(unreadable)} can't be read right now.`,
+        { href: "/admin/data-sources", label: "Check the source" },
       );
-    } else if (state === "scope_empty" || empty.length === withheld.length) {
-      // Authored and empty: a plan, not a dataset. The owner's own move.
-      note("The data this agent points at has nothing in it yet.", {
-        href: "/agents",
-        label: "Choose data",
-      });
     } else if (isAdmin) {
-      // The one person who can fix it, and the page they fix it on. A
-      // degraded source is the only blocked state with a real admin move
-      // behind it — a revoked grant is the reader's own, an empty package is
-      // the agent owner's — so this is the only branch that offers one.
-      // One clause, not two. "Its data is unavailable — Support Ops can't be
-      // read right now" says the same thing twice in one line; the half that
-      // names the source is the half worth keeping.
-      note(`${_listNames(withheld)} can't be read right now.`, {
+      note("Its data isn't available right now.", {
         href: "/admin/data-sources",
         label: "Check the source",
       });
     } else {
-      // The only branch that had nothing for the reader to do. They cannot see
-      // WHICH source failed (an infrastructure fact they cannot act on) but
-      // "ask your admin" is the same route the no-reach state already gives
-      // them, and it is the one that ends this.
+      // The only branch that had nothing for the reader to do. They cannot
+      // see WHICH source failed (an infrastructure fact they cannot act on)
+      // but "ask your admin" is the same route the no-reach state already
+      // gives them, and it is the one that ends this.
       note("Its data isn't available right now. Ask your admin to check the source.");
     }
     return;
   }
 
+  // Ready, or ready-but-unauthored: name what it reaches, then what it does
+  // not. Each kind keeps its own wording — see `mark`.
   for (const it of ready) {
     const s = document.createElement("span");
     s.className = "cld-reach-item";
     s.textContent = it.name;
     reach.appendChild(s);
   }
-  // Partly degraded. The NAME, not a count with the name hidden in a `title`:
-  // a tooltip on a non-interactive span is unreachable by keyboard, absent on
-  // touch and unreliably announced, so "1 unavailable" was the whole message
-  // for most admins — a number with no referent, about a source they are the
-  // only person who can fix.
-  if (revoked.length) {
-    // Their own grant, so it is not admin-gated (an admin cannot be in this
-    // branch anyway — god-mode never loses a grant).
-    const s = document.createElement("span");
-    s.className = "cld-reach-item is-blocked";
-    s.textContent = `${_listNames(revoked)} no longer shared with you`;
-    reach.appendChild(s);
-  }
-  const infra = [...unreadable, ...empty];
-  if (infra.length && isAdmin) {
-    const s = document.createElement("span");
-    s.className = "cld-reach-item is-blocked";
-    s.textContent = `${_listNames(infra)} unavailable`;
-    reach.appendChild(s);
+  // Their own grant, so it is not admin-gated — an admin cannot be in this
+  // branch anyway, since god mode never loses a grant.
+  mark(revoked, revoked.length, "revoked");
+  if (isAdmin) {
+    // The NAME, not a count with the name hidden in a `title`: a tooltip on a
+    // non-interactive span is unreachable by keyboard, absent on touch and
+    // unreliably announced, so "1 unavailable" was the whole message for most
+    // admins — a number with no referent, about a source they are the only
+    // person who can fix.
+    mark(unreadable, unreadable.length, "unreadable");
+    mark(empty, empty.length, "empty");
   }
 }
 
@@ -3183,7 +3208,13 @@ function _renderAgentHero({ animate = false } = {}) {
       else if (desc.dataset.fallback) desc.textContent = desc.dataset.fallback;
     }
     if (reach) {
-      _paintReach(reach, reachData);
+      // `source`, not `reachData`: an unscoped agent reaches whatever its
+      // owner reaches, and `source` is already that block (it is where its
+      // starters come from). Painting its own empty block instead dropped the
+      // degraded notice for exactly that case — the plain chat said "X
+      // unavailable" and an unscoped agent, showing the same questions from
+      // the same packages, said nothing.
+      _paintReach(reach, source);
     }
     // What else this agent can access. Named agents only: the plain chat has
     // its owner's whole skill set by definition, so there is no restriction

@@ -490,6 +490,17 @@ EXEMPT: frozenset[str] = frozenset(
         # take a `table_id` and produce a relation/SQL/schema for reading that
         # table's content, and this node reads no table.
         "app/web/router.py::_registry_href_for_metric",
+        # The chat landing's metric FALLBACK — the suggested questions it
+        # offers when no data package in reach has an authored one. Same shape
+        # as `_registry_href_for_metric` above and for the same reason: it
+        # calls `get_accessible_tables` only to resolve table IDS through
+        # `_first_inaccessible_table`, deciding whether a metric DEFINITION is
+        # visible to this caller at all before its name goes into a question.
+        # It reads no row, no column list and not even the metric's SQL — the
+        # resolver's four functions each take a `table_id` and produce a
+        # relation/SQL/schema for reading that table's content, and this node
+        # reads no table.
+        "app/web/router.py::_chat_default_starters",
         # ── estimate-only: a BQ dry-run byte/row/cost NUMBER, never row
         # content or a column list. select/where/order_by are validated
         # against `build_schema`'s (COVERED) effective schema via

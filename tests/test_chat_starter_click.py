@@ -172,9 +172,8 @@ class TestNoPathOutIsSilent:
         assert calls == {"submitted": [], "filled": [], "failed": []}
 
 
-def test_the_failure_offers_a_retry_rather_than_only_a_message():
-    """A failure the reader cannot act on is a status line, not a recovery."""
-    src = DASH.read_text(encoding="utf-8")
-    body = _slice(src, "export function showSuggestionFailure(message, onRetry) {")
-    assert "onRetry" in body and "Try again" in body
-    assert "box.hidden = false" in body, "the box is created and never shown"
+# What the failure LOOKS like — that it un-hides the row, reuses one box, and
+# that its retry calls back — is in `tests/test_chat_reach_line.py`, which runs
+# `showSuggestionFailure` against a fake document. It was three
+# `assert "…" in source` greps here, which is exactly what this file's own
+# docstring says would pass with the call sitting behind an `if (false)`.

@@ -70,21 +70,16 @@ function fixGreeting() {
 // / memory over generic model knowledge) and ask it to say so honestly when
 // something can't be found instead of inventing an answer.
 
+// Only the glyphs something renders. `chart`, `compare`, `calendar`, `bars`
+// and `x` went with the card sets that used them — the four generic
+// categories and the four admin governance questions.
 const ICONS = {
   doc: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14H6V3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3v4h4M9 12h6M9 16h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
   person:
     '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20c1.2-3.2 3.8-4.8 7-4.8s5.8 1.6 7 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
-  chart:
-    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 19h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="m5 14 4-4 3.5 3L18 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  compare:
-    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="7.5" height="14" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="5" width="7.5" height="14" rx="1.5" stroke="currentColor" stroke-width="1.7"/></svg>',
-  calendar:
-    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M4 9.5h16M8 3v4M16 3v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
   chat: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l1.6-3.2A8 8 0 1 1 21 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
-  bars: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 20h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="5.5" y="11" width="3.4" height="6" rx="1" stroke="currentColor" stroke-width="1.6"/><rect x="10.8" y="7" width="3.4" height="10" rx="1" stroke="currentColor" stroke-width="1.6"/><rect x="16.1" y="13" width="3.4" height="4" rx="1" stroke="currentColor" stroke-width="1.6"/></svg>',
   search:
     '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6" stroke="currentColor" stroke-width="1.7"/><path d="m20 20-3.4-3.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
-  x: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
 };
 
 // The four GENERIC task cards that stood here are gone: "Summarize a
@@ -215,7 +210,6 @@ const MEMBER_ZERO_TASKS = [
 //   reason       relevance line (muted, under the title)
 //   source       {kind, name} — provenance, prompts only
 //   icon         inline SVG string
-//   priority     ascending sort rank
 //   available    false → disabled card with an unavailable hint
 //   task         the zero-data entry to run, tasks only
 //
@@ -229,14 +223,13 @@ const MEMBER_ZERO_TASKS = [
  *  data: they ask about Agnes and about this workspace. Split by what the
  *  reader can act on — see the note on the two sets. */
 function zeroInstanceActions(isAdmin) {
-  return (isAdmin ? ADMIN_ZERO_TASKS : MEMBER_ZERO_TASKS).map((task, i) => ({
+  return (isAdmin ? ADMIN_ZERO_TASKS : MEMBER_ZERO_TASKS).map((task) => ({
     id: task.id,
     kind: "task",
     task,
     title: task.title,
     reason: task.description,
     icon: task.icon,
-    priority: 10 + i,
     available: task.available,
   }));
 }
@@ -345,10 +338,17 @@ function _renderActionCard(action) {
   btn.disabled = !action.available;
   const slotCount = ((action.kind === "prompt" && resolvePlaceholders(action.title)) || { spans: [] }).spans.length;
   const spoken = action.kind === "prompt" ? (resolvePlaceholders(action.title) || {}).text || action.title : action.title;
+  // The relevance line rides along. It is VISIBLE now — provenance under a
+  // question, what it does under a task — and a label built from the title
+  // alone reopens exactly the sighted/announced split that making the line
+  // visible was meant to close (see chat_dashboard.css).
+  const said = action.reason ? `${spoken} — ${action.reason}` : spoken;
   btn.setAttribute(
     "aria-label",
     action.available
-      ? (spoken === action.title ? spoken : `${spoken} — fill in the highlighted ${slotCount === 1 ? "word" : "words"} before sending`)
+      ? (spoken === action.title
+          ? said
+          : `${said} — fill in the highlighted ${slotCount === 1 ? "word" : "words"} before sending`)
       : `${spoken} — not available on this instance`,
   );
 
@@ -488,7 +488,6 @@ function _clearSuggestionFailure() {
  *  list is empty", which cannot tell six different empties apart — and the
  *  client's guess disagreed with the server's more than once. */
 let _lastStarters = null;
-let _lastNamed = false;
 let _lastState = null;
 let _lastProvenance = true;
 
@@ -500,9 +499,10 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // whatever is current"; passing an explicit array (including `[]`) sets it.
   if (agentStarters === undefined) agentStarters = _lastStarters;
   else _lastStarters = agentStarters;
-  // Whether a NAMED agent is selected, and which state it is in — sticky
-  // alongside the starters for the same reason.
-  if (opts && "named" in opts) _lastNamed = !!opts.named;
+  // WHICH state the selected agent is in — sticky alongside the starters for
+  // the same reason. (`opts.named` is accepted and ignored: it existed for the
+  // client-side fallback that decided whether a named agent could inherit the
+  // instance's task set, and there is no fallback left to decide.)
   if (opts && "state" in opts) _lastState = opts.state || null;
   // Whether the per-row "from X" is worth printing — false when the reach line
   // above already names the one source everything came from (see chat.js).
@@ -524,9 +524,13 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   //
   // `_capabilities` is null when the snapshot was absent or unparseable —
   // that is not evidence of an empty instance, so it gates nothing.
-  const reachable = _capabilities ? (_capabilities.tables_total || 0) : null;
+  // `?? null`, not `|| 0`: the server sends null when the registry could not
+  // be read, and reading that as zero swapped every reader's questions for the
+  // no-data set on a blip. Both null cases — no snapshot, unreadable
+  // registry — mean "do not conclude".
+  const reachable = _capabilities ? (_capabilities.tables_total ?? null) : null;
   const isAdmin = !!(_capabilities && _capabilities.is_admin);
-  const starters = (agentStarters || []).filter((s) => s && (s.text || typeof s === "string"));
+  const starters = (agentStarters || []).filter((s) => s && s.text);
 
   let actions = [];
   if (reachable === 0) {
@@ -535,8 +539,8 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
     actions = zeroInstanceActions(isAdmin);
   } else if (starters.length) {
     actions = starters.map((s, i) => {
-      const text = typeof s === "string" ? s : s.text;
-      const src = (typeof s === "string" ? null : s.source) || null;
+      const text = s.text;
+      const src = s.source || null;
       return {
         id: `agent-starter-${i}`,
         kind: "prompt",
@@ -547,7 +551,6 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
         // agent switch: the same slot, different sources under it.
         reason: _lastProvenance && src && src.name ? `from ${src.name}` : "",
         icon: ICONS.chat,
-        priority: 10 + i,
         available: true,
         prompt: text,
       };

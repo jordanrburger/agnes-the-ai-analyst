@@ -694,7 +694,7 @@ class TestChatEmptyStatePill:
             # One shape per block, the reserved `__default__` key included —
             # the client reads every one the same way, and `state` is which of
             # the several empties this is when `starters` is empty.
-            assert set(entry) == {"reach", "skills", "starters", "scoped", "state"}, entry
+            assert set(entry) == {"reach", "skills", "starters", "scoped", "state", "blocked"}, entry
             assert isinstance(entry["state"], str) and entry["state"], entry
 
     def test_a_registry_read_failure_leaves_the_landing_standing(self, seeded_app, monkeypatch):
@@ -734,7 +734,7 @@ class TestChatEmptyStatePill:
             "the plain chat has no entry, so it falls back to the generic set"
         )
         entry = payload["__default__"]
-        assert set(entry) == {"reach", "skills", "starters", "scoped", "state"}, entry
+        assert set(entry) == {"reach", "skills", "starters", "scoped", "state", "blocked"}, entry
         # Whatever is offered, each question names the package it came from —
         # that is the reader's cue for whether to trust the answer — and
         # declares the capability its kind implies, which is what the offer
@@ -768,9 +768,13 @@ class TestChatEmptyStatePill:
         assert all(s["source"]["kind"] != "data_package" for s in narrowed["starters"]), (
             "a package question survived the caller losing access to every package"
         )
-        assert all(i["status"] == "source_unreadable" for i in narrowed["reach"]), (
-            "the reach list may only report degraded sources, never every package"
+        # Not `all(... == "source_unreadable")`: with no grants the list is
+        # empty and that assertion is vacuously true — it would pass if the
+        # block named every package on the instance. Assert the emptiness.
+        assert narrowed["reach"] == [], (
+            "a reader who can reach nothing was told which of their sources is down"
         )
+        assert narrowed["blocked"] == 0
 
     def test_requires_login(self, seeded_app):
         """Same auth gate as every other authenticated page — unauthenticated
