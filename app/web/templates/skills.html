@@ -2043,7 +2043,10 @@
     return '<div class="ag-turn-row ag-turn-row--shut">' +
       '<span class="ag-turn-mark" aria-hidden="true">\u2014</span>' +
       '<div class="ag-turn-main">' +
-        '<p class="ag-turn-line">' + (convOffer.viaUndo ? 'Put back. ' : 'Kept yours. ') +
+        '<p class="ag-turn-line">' +
+          (convOffer.viaUndo
+            ? 'Put ' + esc(fieldWords(convOffer.names)) + ' back. '
+            : 'Kept yours. ') +
           (convOffer.file ? 'The version from <span class="ag-turn-src">' + esc(convOffer.file) + '</span>' : 'That version') +
           ' is still here.</p>' +
         '<div class="ag-turn-acts">' +
@@ -3819,6 +3822,22 @@
         view.appendChild(banner);
       }
 
+      /* The type this save belongs to. `settle()` runs `discardDraft()` and
+         repaints the header, so a verdict landing after a type switch would
+         otherwise delete the other type's draft from localStorage and point
+         its header at this item's id.
+
+         Declared HERE, above every `settle()` caller. It used to sit beside
+         the poll loop further down — below the private-save branch, which
+         reaches `settle` directly without ever polling. Hoisting made it
+         `undefined` on that path, so the default save silently fell through
+         `reviewType !== type`: the draft was never discarded (a reload handed
+         the author their published item back as a draft that could only 409
+         on its name), `justSaved` was never set, so the green "Saved to your
+         private Library" banner could never be stood down and the header
+         never became "Save changes". */
+      var reviewType = type;
+
       /* One place decides what a verdict does to the author's work and to the
          form, so a new verdict kind cannot forget one of the two. */
       function settle(state) {
@@ -3938,11 +3957,6 @@
       updateBanner({ kind: 'pending', title: 'Your ' + cfg().label.toLowerCase() + ' is under review.', hint: 'The automated guardrail is checking the content. This usually takes less than a minute.' });
 
       var pollTimer = null;
-      /* The type this review belongs to. `settle()` runs `discardDraft(type)`
-         and repaints the header against the GLOBAL type, so a verdict landing
-         after a switch deleted the other type's draft from localStorage and
-         pointed its header at this item's id. */
-      var reviewType = type;
       var pollCount = 0;
       function poll() {
         fetch('/api/store/entities/' + encodeURIComponent(created.id) + '/status', { credentials: 'same-origin' })
@@ -4466,7 +4480,10 @@
              never made. */
           convOffer.viaUndo = true;
         }
-        convPatchNote = 'Put ' + fieldWords(back.names) + ' back.';
+        /* The shut row says it, and names the file the version came from.
+           Only speak in the strip when there is no card to carry it — an
+           undo with nothing left to re-offer renders no row at all. */
+        convPatchNote = back.offer ? null : 'Put ' + fieldWords(back.names) + ' back.';
         persist();
         renderConfigPane();
         syncHeadActions();
@@ -4477,12 +4494,18 @@
       }
 
       /* Done with it. The proposal is thrown away for good — the file it came
-         from is long gone, so there is nothing to reopen afterwards, which is
-         why it is a quiet × rather than a third button competing with the
-         two that decide something. */
+         from is long gone, so there is nothing to reopen afterwards. It sits
+         on the SHUT row, beside "Show it again", so the pair reads as the two
+         ends of a decision already made rather than a third way out of an
+         open question.
+
+         Leave a line behind. Discarding removes the whole card, and the
+         reply above it still says the file's work "is offered, not applied"
+         — so with nothing in its place the transcript promised an offer that
+         was no longer anywhere on screen. */
       if (act === 'drop') {
+        convPatchNote = 'Discarded the version from ' + (convOffer.file || 'the file') + '.';
         convOffer = null;
-        convPatchNote = null;
         renderLeftPane();
         return;
       }
@@ -4526,7 +4549,10 @@
         flashFields(names);
         convOffer = null;
         diffOpen = false;
-        convPatchNote = 'Wrote ' + fieldWords(names) + ' from ' + (convUndo.file || 'the file') + '.';
+        /* The card's done row prints this exact sentence, with the line
+           count and Undo attached to it. Setting the strip as well put it on
+           screen twice, two lines apart, for the same click. */
+        convPatchNote = null;
       } else {
         /* SHUT, not gone. The proposal stays reachable — see `offerHtml`. */
         convOffer.dismissed = true;

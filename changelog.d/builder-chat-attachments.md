@@ -7,6 +7,22 @@
   change something. The turn no longer asks the model for suggestions either.
 
 ### Fixed
+- **Saving to the Library now actually ends in the saved state.** On the
+  default private save the page stayed in the create flow: the green "Saved
+  to your private Library" banner stuck around through any amount of further
+  editing, still offering *Open in Library* as its primary action; the header
+  never became *Save changes*, so an author who kept typing could only ever
+  create a second copy; and the finished item stayed in the browser's draft
+  slot, so a reload handed it back as unsaved work that could only be refused
+  for a duplicate name.
+- **One card per turn.** A turn that both wrote something and proposed
+  something drew two stacked cards with no relationship between them, plus a
+  third line above repeating one of them. It is now a single card: what was
+  written (with *Undo*), what is proposed (with the two choices), and one
+  footer stating the stakes once.
+- **Discarding a proposal leaves a line behind.** The card vanished with no
+  trace while the reply above it still said the file's work was "offered, not
+  applied" — promising an offer that was nowhere on screen.
 - **A chat attachment no longer leaves the panel naming the wrong file.**
   Upload a file in the Configuration panel, then attach a different one in
   the chat and take its version: the panel's file card kept the first file's

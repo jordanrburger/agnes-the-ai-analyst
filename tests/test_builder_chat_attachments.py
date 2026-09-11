@@ -1201,7 +1201,11 @@ class TestTheReviewRoundsFindings:
         """"Kept yours." beside "Put the instructions back." — two sentences
         about one event, one describing a decision never made."""
         assert "convOffer.viaUndo = true;" in page
-        assert "convOffer.viaUndo ? 'Put back. ' : 'Kept yours. '" in page
+        # The shut row names the field it put back, so the sentence is whole
+        # on its own — and the strip stays silent rather than printing a
+        # second copy of it two lines above the card.
+        assert "'Put ' + esc(fieldWords(convOffer.names)) + ' back. '" in page
+        assert "convPatchNote = back.offer ? null :" in page
 
     def test_the_chat_door_states_its_promise_before_the_turn(self, page, shell):
         """It was said in one place — the drag-over label — visible only
@@ -1245,3 +1249,69 @@ class TestTwoDoorsOneBody:
         was replaced and the author now has the text."""
         block = page.split("if (act === 'undo' && convUndo) {")[1].split("if (act === 'show'")[0]
         assert "draft.source_file" not in block
+
+
+class TestTheCardSpeaksOnceForEachThingItDid:
+    """Found by walking it: the merged card carries the same sentence the live
+    strip used to own, so every branch that writes both prints it twice, two
+    lines apart, for one click."""
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    def test_accepting_does_not_also_write_the_strip(self, page):
+        """The done row says "Wrote the instructions from X." with the line
+        count and Undo attached. A strip line saying it again, unattached to
+        either, reads as a second event."""
+        block = page.split("convOffer = null;\n        diffOpen = false;")[1].split("\n      }")[0]
+        assert "convPatchNote = null;" in block
+        assert "convPatchNote = 'Wrote '" not in page
+
+    def test_discarding_a_proposal_leaves_a_line_behind(self, page):
+        """Discard removes the whole card, and the reply above it still says
+        the file's work "is offered, not applied" — so with nothing in its
+        place the transcript promises an offer that is nowhere on screen."""
+        block = page.split("if (act === 'drop') {")[1].split("\n      }")[0]
+        assert "convPatchNote = 'Discarded the version from '" in block
+        assert block.index("convPatchNote") < block.index("convOffer = null;"), (
+            "the file name is read off convOffer after it is cleared"
+        )
+
+
+class TestSavingActuallyEndsInTheSavedState:
+    """The default save is PRIVATE, and that branch reaches `settle()` without
+    ever polling. Found by walking it: the page stayed in the create flow
+    afterwards — green "Saved to your private Library" banner stuck up through
+    any amount of further editing, header never offering "Save changes", and
+    the draft still in localStorage so a reload handed the author their
+    published item back as a draft that could only 409 on its name."""
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    def test_the_review_type_is_known_before_any_settle_runs(self, page):
+        """`var` hoists the declaration and not the assignment, so a
+        `reviewType` declared beside the poll loop reads `undefined` on every
+        path that settles without polling."""
+        decl = page.index("var reviewType = type;")
+        assert decl < page.index("function settle(state) {"), (
+            "reviewType is assigned after settle is defined — the private save "
+            "reaches settle first and compares against undefined"
+        )
+        assert decl < page.index("title: 'Saved to your private Library.'"), (
+            "the private-save branch runs before reviewType is assigned"
+        )
+        assert page.count("var reviewType = type;") == 1
+
+    def test_every_terminal_save_hands_the_page_the_saved_state(self, page):
+        block = page.split("if (kind === 'ok' || state.filed) {")[1].split("\n        if (kind === 'err')")[0]
+        assert "discardDraft(reviewType);" in block, "the saved item stays in the draft slot"
+        assert "justSaved = { id: created.id" in block, (
+            "nothing sets justSaved, so touchDraft can never stand the banner down"
+        )
