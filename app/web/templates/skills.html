@@ -610,7 +610,11 @@
     skill: {
       key: 'skill',
       convOpening: 'Hi! Tell me what this skill should do and I will draft it — the recipe, when an agent should reach for it, and a name. For example, “how to pull last quarter’s revenue by region”.',
-      convPlaceholder: 'Tell me what this skill should do…',
+      // Names the OTHER way in. A first-time author arrives with a
+      // runbook on disk and nothing on the page said the paperclip
+      // would read it — the greeting, the placeholder and all three
+      // starters asked them to type.
+      convPlaceholder: 'Tell me what this skill should do — or attach a file to draft from…',
       convStarters: ['A recipe for our weekly revenue report', 'How to check a pipeline is healthy', 'Our house rules for writing SQL'],
       label: 'Skill',
       kicker: 'Authoring skill',
@@ -637,7 +641,7 @@
     plugin: {
       key: 'plugin',
       convOpening: 'Hi! A plugin is one install that hands someone several things at once. Pick what it should carry on the right — skills and agent templates already in the Library — or upload a packaged .zip. Worth knowing: a skill you save here already ships on its own, so a plugin is only for bundling several together.',
-      convPlaceholder: 'Tell me what this plugin does…',
+      convPlaceholder: 'Tell me what this plugin does — or attach a file to draft from…',
       convStarters: ['It adds Jira commands', 'Describe it for someone who has not used it', 'Suggest a category'],
       label: 'Plugin',
       kicker: 'Authoring plugin',
@@ -660,7 +664,7 @@
     agent: {
       key: 'agent',
       convOpening: 'Hi! Describe the role this template should give an agent — who it is, what it does, what it should refuse — and I will draft the brief. Remember it carries no data access of its own.',
-      convPlaceholder: 'Describe the role this template gives…',
+      convPlaceholder: 'Describe the role this template gives — or attach a file to draft from…',
       convStarters: ['A careful finance analyst', 'Someone who triages support tickets', 'A reviewer that never guesses a number'],
       label: 'Agent Template',
       kicker: 'Authoring agent template',
@@ -865,6 +869,8 @@
   function isBlank() {
     return !(draft.name || '').trim() && !(draft.description || '').trim() &&
            !(draft.body || '').trim() && !draft.category && !bundle &&
+           /* A pending filename is a note to self about a file that was
+              never read into anything — not work worth resuming on its own. */
            !componentIds().length;
   }
   /* Returns what actually happened, because the button above it used to
@@ -935,6 +941,12 @@
              // ({id, name}) so a resumed draft renders its own chips.
              share_groups: [],
              source_mode: 'write', source_file: null,
+             // Name only — see `takeChatFile`. Cleared the moment the file is
+             // sent, removed, or announced on a resume.
+             pending_file_name: null,
+             // The file this body was drafted from, if one was. Draft-level:
+             // it survives a reload and dies at Save — see `bodyCountHtml`.
+             drafted_from: null,
              // Plugin only. `plugin_source` is how the contents are being
              // given; `components` is the Library selection, denormalized
              // ({id, type, name, title, description}) so a resumed draft can
@@ -1316,9 +1328,17 @@
      against the instance's own configured numbers. */
   function bodyCountHtml() {
     var n = (draft.body || '').trim().length;
+    /* Where this text came from, if a file wrote it. The conversation that
+       said so is memory-only and gone by the next visit, which left an
+       author with no way to answer "where did this come from" about their
+       own draft. Note the scope honestly: this rides the DRAFT, so it
+       survives a reload and dies at Save — the saved item carries no
+       provenance field, and giving it one is a server change this did not
+       make. */
+    var from = draft.drafted_from ? ' Drafted from ' + esc(draft.drafted_from) + '.' : '';
     if (!n) return 'Needs at least ' + MIN_BODY_CHARS + ' characters — shorter than this is refused at save.';
-    if (n < MIN_BODY_CHARS) return n + ' of at least ' + MIN_BODY_CHARS + ' characters — shorter than this is refused at save.';
-    return n + ' characters.';
+    if (n < MIN_BODY_CHARS) return n + ' of at least ' + MIN_BODY_CHARS + ' characters — shorter than this is refused at save.' + from;
+    return n + ' characters.' + from;
   }
   function descCountHtml() {
     var n = (draft.description || '').trim().length;
@@ -1649,6 +1669,30 @@
      commit. The panel's own upload shows a preview card AFTER it has
      overwritten your work; an offer can show it BEFORE, which is the whole
      advantage of asking first. */
+  /* Why a file was refused, in terms of what to do next.
+     One sentence for every unreadable type used to cover all of them —
+     "Only text files can be read here for now" — which is the wrong answer
+     for the likeliest drop of all. This feature's own pitch names a runbook
+     PDF, so refusing one with a list of formats it is not, and no next move,
+     tells a first-time author the feature does not work. Each branch names
+     the gap and the one thing that works today. */
+  var DOC_EXT_RE = /\.(pdf|docx?|pptx?|xlsx?|odt|odp|ods|rtf|epub|pages|key|numbers)$/i;
+  var IMG_EXT_RE = /\.(png|jpe?g|gif|webp|svg|heic|tiff?|bmp)$/i;
+  function refusalFor(file) {
+    var name = String(file.name || '');
+    var ext = (name.match(/\.([a-z0-9]+)$/i) || [null, ''])[1].toLowerCase();
+    if (DOC_EXT_RE.test(name) || /^application\/(pdf|msword|vnd\.)/.test(file.type || '')) {
+      return 'I cannot read ' + (ext ? '.' + ext + ' files' : 'that format') + ' yet — only text. ' +
+        'Copy the part that matters and paste it into the message, or save the file as .md.';
+    }
+    if (IMG_EXT_RE.test(name) || /^image\//.test(file.type || '')) {
+      return 'I cannot read images yet, only text. If the picture is of a document, ' +
+        'paste its words into the message instead.';
+    }
+    return 'I can only read text files here — ' + CHAT_FILE_KINDS + '. ' +
+      'If yours is text under another name, rename it to .txt and try again.';
+  }
+
   /* A leading `---` frontmatter block, as a [block, rest] pair.
      Frontmatter belongs in the saved body — a SKILL.md legitimately carries
      it, and the panel's own upload keeps it — but it is metadata, and
@@ -2000,7 +2044,7 @@
       }]);
     }
     // Spent on this turn. Restored below if the turn never lands.
-    if (sentFile) convFiles[sentType] = null;
+    if (sentFile) { convFiles[sentType] = null; if (draft) draft.pending_file_name = null; }
     /* The offer SURVIVES the next message. Asking a clarifying question
        before deciding — "what would that do to the numbers section?" — is
        exactly what a careful person does in front of a destructive choice,
@@ -2059,7 +2103,7 @@
          localStorage. A field the author is IN, or has changed since this
          turn was sent, is left alone and named in the note instead. */
       var patch = body.patch || {};
-      var applied = [], kept = [], offered = {}, offeredNames = [], withdrawnNote = null;
+      var applied = [], kept = [], offered = {}, offeredNames = [], withdrawnNote = null, appliedBefore = {};
       Object.keys(patch).forEach(function (k) {
         var el = document.querySelector('[data-sk-field="' + k + '"]');
         var mine = (el && document.activeElement === el) || (draft[k] || '') !== (sentDraft[k] || '');
@@ -2079,9 +2123,20 @@
           offeredNames.push(k);
           return;
         }
+        if (sentFile) appliedBefore[k] = draft[k];
         draft[k] = patch[k];
         applied.push(k);
       });
+      /* Undo for the fields the turn wrote WITHOUT asking. Filling an empty
+         panel takes nothing away, so it rightly does not stop to ask — but
+         it left the one path with no way back, while the path that asks had
+         both a preview and an undo. Same gesture, two behaviours, and
+         nothing on screen explaining the difference. A turn that carried a
+         file is reversible either way now. */
+      if (sentFile && applied.length) {
+        convUndo = { fields: appliedBefore, names: applied.slice(), file: sentFile.name, offer: null };
+        if (applied.indexOf('body') >= 0) draft.drafted_from = sentFile.name;
+      }
       if (offeredNames.length) {
         // This turn made its own proposal; it replaces any earlier one.
         convOffer = { fields: offered, names: offeredNames, file: sentFile && sentFile.name, also: applied.length > 0 };
@@ -2134,12 +2189,24 @@
       console.error('skills: builder turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = err.message;
+      /* A `stopped` turn is the author's own doing, not a failure to report
+         back at them — the composer coming alive with their work in it says
+         everything. */
+      if (err.kind === 'stopped') convErr = null;
       /* Hand the message back. It was cleared from the composer optimistically
          and, on a failure, existed nowhere the author could retrieve it. */
       /* Hand the FILE back too. It was cleared optimistically and exists
          nowhere else — the browser dropped the File object the moment it was
-         read, so "attach it again" means finding it on disk again. */
-      if (sentFile) convFiles[sentType] = sentFile;
+         read, so "attach it again" means finding it on disk again.
+         EXCEPT when the instance turns out to have no model: handing it back
+         parks a card above a composer that is now permanently disabled, with
+         nothing saying why it cannot be used. The standing notice explains
+         the instance; the file has to go with it. */
+      if (sentFile && !llmUnavailable) convFiles[sentType] = sentFile;
+      else if (sentFile) {
+        toast('Put ' + sentFile.name + ' aside — there is no model here to read it. ' +
+              'The panel on the right is still yours to fill in.', 'error', 9000);
+      }
       if (text || sentFile) {
         convDraft = text || '';
         var rows = convs[sentType] || [];
@@ -2520,6 +2587,24 @@
       // Only the .zip route loses anything on a reload; a composed draft is
       // whole, and telling its author to re-attach a file would be nonsense.
       toast('Draft restored — re-attach the .zip to save it.', 'info', 7000);
+    } else if (incoming && incoming.pending_file_name) {
+      /* A file attached and never sent is gone — only its name survived, and
+         saying nothing meant an author who got interrupted came back to a
+         composer that had quietly dropped their work.
+         In the CONVERSATION, not a toast. A toast clears itself after nine
+         seconds, and the person this sentence is for is by definition the
+         one who walked away — they come back to an empty composer and a
+         notice that expired while they were gone. The transcript keeps it
+         until they do something about it. */
+      convs[k] = conv().concat([{
+        role: 'assistant',
+        text: 'Picking your draft back up — it is on the right. You had ' +
+              incoming.pending_file_name + ' attached but never sent it, and a file cannot ' +
+              'survive a reload; attach it again if you still want it read.',
+      }]);
+      draft.pending_file_name = null;
+      persist();
+      renderLeftPane();
     } else if (incoming) {
       toast('Restored your saved ' + cfg().label.toLowerCase() + ' draft.');
     } else if (previous) {
@@ -3644,7 +3729,7 @@
      app/api/entity_builder.py), so offering it here would be offering
      something that can only fail. It goes to the slot that does take it, and
      the conversation says so. */
-  function takeChatFile(file, droppedCount) {
+  function takeChatFile(file, droppedCount, otherNames) {
     if (!file || !draft || !type) return;
     /* Refused while a turn is in the air, the same as the paperclip and the
        textarea beside it. A card that appeared over a composer nobody can
@@ -3691,7 +3776,7 @@
     }
 
     if (!CHAT_FILE_EXT_RE.test(file.name) && !/^text\//.test(file.type || '')) {
-      toast('Only text files can be read here for now — ' + CHAT_FILE_KINDS + '.', 'error', 8000);
+      toast(refusalFor(file), 'error', 10000);
       return;
     }
     /* Two numbers govern, and the one that bites is the SMALL one. The byte
@@ -3729,15 +3814,27 @@
         totalChars: total,
         truncated: truncated,
       };
+      /* The NAME rides the draft, so a reload can say what it lost. The text
+         deliberately does not: a file is a File, the browser dropped it the
+         moment it was read, and parking 20 KB of someone's runbook in
+         localStorage to survive a refresh is a different feature with a
+         different conversation about storage. The name costs nothing and
+         turns a silent disappearance into a sentence. */
+      draft.pending_file_name = file.name;
+      persist();
       renderLeftPane();
       var box = view.querySelector('[data-ag-comp="create"]');
       if (box) box.focus();
       // One file rides a turn — two sources in one answer is about neither.
       // Silently keeping the first and binning the rest looked like a bug.
       if (droppedCount > 1) {
-        toast('Took ' + file.name + ' — one file at a time, so the other ' +
-              (droppedCount === 2 ? 'one is' : (droppedCount - 1) + ' are') + ' not attached.',
-              'info', 7000);
+        /* NAMES the ones it did not take. "the other 2 are not attached"
+           left the author to work out which two, and to re-drop by trial. */
+        var ignored = (otherNames || []).join(', ');
+        toast('Took ' + file.name + ' — one file at a time' +
+              (ignored ? ', so ' + ignored + ' ' + (droppedCount === 2 ? 'was' : 'were') + ' not attached.'
+                       : '.') +
+              ' Drop another when this one is sent.', 'info', 9000);
       }
     };
     reader.onerror = function () { toast('Could not read that file.', 'error'); };
@@ -3761,7 +3858,11 @@
      a later turn has to know a file was discussed even though its contents
      are long gone from the conversation. */
   function attachTranscriptLine(f) {
-    return '[Attached ' + f.name + (f.truncated ? ' — first part only' : '') + ']';
+    /* The SIZE is what tells two files of the same name apart. Dropping a
+       revised `runbook.md` after the first one produced two identical lines,
+       and a transcript that cannot say which version drove which draft is
+       not a record of anything. */
+    return '[Attached ' + f.name + ' · ' + attachMeta(f) + ']';
   }
 
   function takeFile(file) {
@@ -3838,7 +3939,7 @@
                              '[data-sk-groups],[data-sk-group],[data-sk-ungroup],' +
                              '[data-ag-pick-close],' +
                              '[data-ag-back],[data-ag-toggle-sec],[data-sk-noreview-dismiss],' +
-                             '[data-ag-tab],[data-ag-send],[data-ag-chip],' +
+                             '[data-ag-tab],[data-ag-send],[data-ag-stop],[data-ag-chip],' +
                              '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],' +
                              '#sk-check,#sk-save,#sk-draft,#sk-discard');
     if (!t) {
@@ -3869,6 +3970,7 @@
     }
     else if (t.hasAttribute('data-ag-attach-rm')) {
       if (type) convFiles[type] = null;
+      if (draft) { draft.pending_file_name = null; persist(); }
       renderLeftPane();
     }
     else if (t.hasAttribute('data-sk-offer')) {
@@ -3882,6 +3984,8 @@
       if (act === 'undo' && convUndo) {
         var back = convUndo;
         back.names.forEach(function (k) { draft[k] = back.fields[k]; });
+        // The file no longer wrote anything here.
+        if (back.names.indexOf('body') >= 0) draft.drafted_from = null;
         check = null;
         back.names.forEach(function (k) { dropProblem(k); });
         convUndo = null;
@@ -3916,8 +4020,10 @@
         var previous = {};
         names.forEach(function (k) { previous[k] = draft[k]; });
         convUndo = { fields: previous, names: names, file: convOffer.file, offer: convOffer };
+        convOfferArrived = false;
 
         names.forEach(function (k) { draft[k] = convOffer.fields[k]; });
+        if (names.indexOf('body') >= 0 && convOffer.file) draft.drafted_from = convOffer.file;
         /* The same bookkeeping a keystroke in those fields does. Replacing a
            whole body and leaving a green Check verdict on screen would keep
            Save enabled over text nothing has looked at — and this is
@@ -3938,6 +4044,11 @@
         convPatchNote = null;
       }
       renderLeftPane();
+    }
+    else if (t.hasAttribute('data-ag-stop')) {
+      // The shell rejects the in-flight promise with kind `stopped`; the
+      // catch below hands the message and the file back like any failure.
+      BuilderShell.abortTurn();
     }
     else if (t.hasAttribute('data-ag-send')) {
       var box = view.querySelector('[data-ag-comp]');
@@ -4144,6 +4255,9 @@
     if (!f || !draft) return;
     draft[f] = e.target.value;
     withdrawOffer([f]);
+    /* Typing into a body a file wrote makes it the author's now. Leaving the
+       line up would credit a file for text it did not write. */
+    if (f === 'body' && draft.drafted_from) draft.drafted_from = null;
     if (f === 'category') {
       var staleRow = dropProblem('category');   // answered — stop faulting it, same as any field
       persist();
@@ -4275,7 +4389,7 @@
        Safari populates one and not the other depending on the gesture. */
     var dropped = filesFromTransfer(e.dataTransfer);
     if (z.id === 'sk-drop') takeFile(dropped[0]);
-    else takeChatFile(dropped[0], dropped.length);
+    else takeChatFile(dropped[0], dropped.length, dropped.slice(1).map(function (f) { return f.name; }));
   });
   // Page-level guard — dropping a file outside the zone must not navigate the
   // browser away. Mirrors the same guard on the /store/new upload wizard.
@@ -4330,7 +4444,7 @@
     var alsoText = !!(dt.getData && dt.getData('text/plain'));
     if (!alsoText) {
       e.preventDefault();
-      takeChatFile(files[0], files.length);
+      takeChatFile(files[0], files.length, files.slice(1).map(function (f) { return f.name; }));
     }
   });
 

@@ -1,3 +1,24 @@
+### Fixed
+- **Refusing a file now says what to do instead.** A PDF or `.docx` — the
+  likeliest first drop, and the one the feature's own pitch names — got the
+  same "only text files" list as everything else, with no next move. Each
+  refusal now names the gap and the one thing that works today.
+- **The composer says a file is an option.** Nothing on the page mentioned
+  attaching: the greeting, the placeholder and all three starters asked the
+  author to type, so the affordance was discoverable only by hovering an
+  unlabelled paperclip.
+- **An attachment lost to a reload is named.** A file attached and never sent
+  vanished silently; the conversation now says which one it was and that it
+  needs attaching again. (The name is kept, never the contents.)
+- **An instance with no model no longer strands the file.** A turn that came
+  back `503` handed the attachment back above a composer that was by then
+  permanently disabled.
+- **Filling an empty panel from a file is undoable too**, matching the path
+  that asks first. The draft also records which file it was drafted from,
+  and stops claiming it once the text is hand-edited.
+- Two files of the same name are distinguishable in the transcript, and a
+  multi-file drop names the ones it did not take.
+
 ### Added
 - **The builder's conversation takes files.** `/skills` (skill, plugin and
   agent template) now has a paperclip in its composer — plus drag-and-drop
@@ -24,6 +45,13 @@
   doors: the panel's *Upload a .md file* means "this IS the skill" and
   replacing is the point; dropping source material into a conversation is
   not a request to throw away what you already wrote.
+- **A turn can be stopped.** Send becomes Stop while the assistant is
+  answering; stopping hands back the message and the attachment and leaves
+  nothing changed. Previously the only way out was a 60-second deadline with
+  a dead composer. Applies to every builder, not just this one.
+- **Failures say something a person can act on.** A network error read
+  `Failed to fetch` and an HTTP 500 read `internal` — the browser's exception
+  text and an internal slug, shown as though they were answers.
 - **A `.zip` dropped on the plugin builder's conversation goes to Contents.**
   No turn can read inside a bundle or write one, so it is routed to the slot
   that does take it and the conversation says so, instead of being accepted

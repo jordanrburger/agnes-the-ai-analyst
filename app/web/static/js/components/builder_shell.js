@@ -291,11 +291,20 @@
              visible text (chat.html → .cloud-chat-send-btn). A labelled
              "Send →" pill next to a round arrow on the neighbouring page is
              two send buttons in one product. */
-          '<button type="button" class="ag-send" data-ag-send="' + esc(o.kind) + '"' +
-            (off || (ro ? ' disabled' : '')) + ' aria-label="Send">' +
-            '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-            '<path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" ' +
-            'stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
+          /* While a turn runs, Send becomes Stop. One control in one place:
+             a disabled Send plus a separate Stop elsewhere would be two
+             answers to "can I get out of this", and the author is looking at
+             this corner already. */
+          (o.busy && o.onStop !== false
+            ? '<button type="button" class="ag-send ag-send--stop" data-ag-stop="' + esc(o.kind) + '" ' +
+              'aria-label="Stop">' +
+              '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+              '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button>'
+            : '<button type="button" class="ag-send" data-ag-send="' + esc(o.kind) + '"' +
+              (off || (ro ? ' disabled' : '')) + ' aria-label="Send">' +
+              '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+              '<path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" ' +
+              'stroke-linecap="round" stroke-linejoin="round"/></svg></button>') +
         '</div>' +
       '</div></div>'
     );
@@ -467,6 +476,18 @@
     return list.length > MAX_HISTORY ? list.slice(-MAX_HISTORY) : list;
   }
 
+  /* The turn currently in flight, or null. One at a time per page — every
+     builder disables its composer while one runs. */
+  var _active = null;
+
+  /* End the turn in flight. The promise rejects with kind `stopped`, which
+     each page already treats like any other failure: message and attachment
+     handed back, composer live again. */
+  function abortTurn() {
+    if (_active && _active.ctl) { _active.stopped = true; _active.ctl.abort(); return true; }
+    return false;
+  }
+
   function turnError(kind, message) {
     var e = new Error(message);
     e.kind = kind;
@@ -490,6 +511,10 @@
     var timedOut = false;
     var ms = o.timeoutMs || TURN_TIMEOUT_MS;
     var timer = window.setTimeout(function () { timedOut = true; if (ctl) ctl.abort(); }, ms);
+    /* The handle behind `abortTurn`. Until now the only way out of a turn was
+       to wait the deadline out with a dead composer and no control — and the
+       controller that could end it early already existed, unreachable. */
+    _active = { ctl: ctl, stopped: false };
 
     var body = o.body || {};
     if (body.history) body.history = trimHistory(body.history);
@@ -512,20 +537,36 @@
         if (d.kind === 'builder_llm_unavailable') {
           throw turnError('llm_unavailable', d.hint || 'No AI credential is configured on this instance.');
         }
+        /* `d.kind` is an internal slug — "internal", "unknown_type". It went
+           out as the visible message whenever the server sent no hint, so an
+           HTTP 500 rendered as the single word "internal". It stays as the
+           `kind` the page branches on; what the author reads is a sentence. */
         throw turnError(d.kind || 'http',
-          d.hint || d.message || d.kind || ('The assistant could not answer (HTTP ' + r.status + ').'));
+          d.hint || d.message ||
+          ('The assistant could not answer (the server said ' + r.status +
+           (d.kind ? ', ' + d.kind : '') + '). Your message is still here — try again, ' +
+           'or fill the configuration on the right by hand.'));
       });
     }).catch(function (e) {
       if (timedOut) {
         throw turnError('timeout',
           'That turn took longer than ' + Math.round(ms / 1000) + ' seconds and was given up on. Try again.');
       }
-      throw (e && e.kind) ? e : turnError('http', (e && e.message) || 'The assistant could not answer.');
+      if (_active && _active.stopped) {
+        throw turnError('stopped', 'Stopped. Nothing was changed.');
+      }
+      if (e && e.kind) throw e;
+      /* A network failure arrives as a raw `TypeError: Failed to fetch` and
+         used to be rendered verbatim — a JS exception shown to an author as
+         if it were an answer. It is the one failure they can actually act
+         on, so it says so, and says their work is still here. */
+      throw turnError('offline',
+        'Could not reach the server. Nothing was sent, and your message is still here — try again.');
     }).then(function (payload) {
-      window.clearTimeout(timer);
+      window.clearTimeout(timer); _active = null;
       return payload;
     }, function (e) {
-      window.clearTimeout(timer);
+      window.clearTimeout(timer); _active = null;
       throw e;
     });
   }
@@ -596,6 +637,7 @@
     conversation: conversation,
     conversationEmpty: conversationEmpty,
     composer: composer,
+    abortTurn: abortTurn,
     tabs: tabs,
     head: head,
     workspace: workspace,

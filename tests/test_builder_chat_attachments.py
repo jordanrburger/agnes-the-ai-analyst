@@ -338,7 +338,7 @@ class TestThePageOffersRatherThanOverwrites:
     def test_a_failed_turn_hands_the_file_back(self, page):
         """The browser dropped the File object when it was read — 'attach it
         again' means finding it on disk again."""
-        assert "if (sentFile) convFiles[sentType] = sentFile;" in page
+        assert "if (sentFile && !llmUnavailable) convFiles[sentType] = sentFile;" in page
 
     def test_a_turn_files_its_result_under_the_type_it_was_sent_for(self, page):
         """`type` is global and a switch mid-flight moves it. Reading it in
@@ -593,3 +593,113 @@ class TestTheProposalCanBeReadAndTakenBack:
         assert "editing" in stakes
         assert "Save changes" in stakes
         assert "Save to Library" in stakes
+
+
+class TestWhatTheWalkthroughFound:
+    """Findings from using the builder as a first-time author rather than
+    reading its diff. Each of these was a thing the flow did that the person
+    doing it could not have predicted or recovered from.
+    """
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    @pytest.fixture(scope="class")
+    def shell(self) -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js"
+        ).read_text(encoding="utf-8")
+
+    def test_a_refused_pdf_says_what_to_do_instead(self, page):
+        """The feature's own pitch names a runbook PDF. Refusing one with a
+        list of formats it is not, and no next move, tells a first-time
+        author the feature does not work."""
+        assert "function refusalFor" in page
+        r = page.split("function refusalFor")[1].split("function splitFrontmatter")[0]
+        assert "DOC_EXT_RE" in page and "IMG_EXT_RE" in page
+        assert "paste it into the message" in r
+        assert "save the file as .md" in r
+
+    def test_images_get_their_own_sentence(self, page):
+        r = page.split("function refusalFor")[1].split("function splitFrontmatter")[0]
+        assert "cannot read images yet" in r
+
+    def test_the_composer_says_a_file_is_an_option(self, page):
+        """Nothing on the page mentioned attaching — the greeting, the
+        placeholder and all three starters asked the author to type, so the
+        one affordance for the feature's headline use case was discoverable
+        only by hovering an unlabelled glyph."""
+        for t in ("skill", "plugin", "template"):
+            assert t in page
+        assert page.count("or attach a file to draft from…") == 3
+
+    def test_a_turn_can_be_stopped(self, shell, page):
+        """The only way out of a turn was to wait out a 60-second deadline
+        with a dead composer — while the AbortController that could end it
+        early already existed, unreachable."""
+        assert "function abortTurn" in shell
+        assert "abortTurn: abortTurn," in shell
+        assert "data-ag-stop" in shell
+        assert "BuilderShell.abortTurn();" in page
+
+    def test_stopping_is_not_reported_as_a_failure(self, page):
+        assert "if (err.kind === 'stopped') convErr = null;" in page
+
+    def test_a_network_failure_is_a_sentence_not_an_exception(self, shell):
+        """It rendered the browser's own `TypeError: Failed to fetch` to the
+        author as though it were an answer."""
+        assert "Could not reach the server" in shell
+        assert "your message is still here" in shell.lower()
+
+    def test_an_error_without_a_hint_does_not_render_its_own_slug(self, shell):
+        """An HTTP 500 rendered as the single word "internal"."""
+        assert "the server said" in shell
+
+    def test_no_model_takes_the_file_with_it(self, page):
+        """Handing the file back parked a card above a composer that was now
+        permanently disabled, with nothing saying why it could not be used."""
+        assert "if (sentFile && !llmUnavailable) convFiles[sentType] = sentFile;" in page
+        assert "there is no model here to read it" in page
+
+    def test_an_attachment_turn_is_reversible_either_way(self, page):
+        """Filling an empty panel takes nothing away, so it rightly does not
+        stop to ask — but it left that path with no way back, while the path
+        that asks had both a preview and an undo."""
+        assert "if (sentFile) appliedBefore[k] = draft[k];" in page
+        assert "convUndo = { fields: appliedBefore" in page
+
+    def test_an_unsent_file_is_named_after_a_reload(self, page):
+        """Only the NAME is persisted — parking 20 KB of someone's runbook in
+        localStorage to survive a refresh is a different feature."""
+        assert "draft.pending_file_name = file.name;" in page
+        assert "never sent it, and a file cannot" in page
+
+    def test_the_lost_file_notice_is_in_the_transcript_not_a_toast(self, page):
+        """A toast clears itself after nine seconds, and the person this
+        sentence is for is by definition the one who walked away."""
+        block = page.split("incoming.pending_file_name) {")[1].split("} else if (incoming)")[0]
+        assert "convs[k] = conv().concat" in block
+        assert "toast(" not in block
+
+    def test_two_files_of_one_name_are_tellable_apart(self, page):
+        assert "'[Attached ' + f.name + ' · ' + attachMeta(f) + ']'" in page
+
+    def test_a_multi_file_drop_names_what_it_ignored(self, page):
+        assert "otherNames" in page
+        assert "was' : 'were') + ' not attached." in page
+
+    def test_the_draft_records_the_file_it_came_from(self, page):
+        """The conversation that said so is memory-only and gone by the next
+        visit, which left an author with no way to answer "where did this
+        come from" about their own draft."""
+        assert "draft.drafted_from = sentFile.name;" in page
+        assert "' Drafted from '" in page
+
+    def test_editing_the_body_drops_the_provenance(self, page):
+        """Typing into a body a file wrote makes it the author's."""
+        assert "if (f === 'body' && draft.drafted_from) draft.drafted_from = null;" in page
