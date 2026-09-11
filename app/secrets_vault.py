@@ -82,6 +82,36 @@ class VaultKeyState(enum.Enum):
     INVALID = "invalid"
 
 
+def master_secret_key(connection_id: str) -> str:
+    """Vault key for a connection's Keboola master (owner) Storage API token
+    — a separate slot from the plain storage token.
+
+    The ``connection_secrets`` store is keyed on ONE opaque string, so a
+    connection's extra slots are synthetic keys derived from its id. This is
+    the storage layout, not an API concern, which is why it lives beside the
+    vault rather than in the admin router that happens to be its busiest
+    caller: ``connectors/{keboola,snowflake}/`` resolve these keys too, and a
+    connector importing ``app.api.*`` for a string format is a dependency
+    pointing the wrong way (Devin Review on #2438's PR).
+    ``app.api.admin_source_connections`` re-exports both names, so its
+    existing importers are unaffected.
+    """
+    return f"{connection_id}:master"
+
+
+def passphrase_secret_key(connection_id: str) -> str:
+    """Vault key for a Snowflake connection's key-pair passphrase — a third
+    slot, alongside ``storage`` (the private key itself) and ``master``.
+
+    Same synthetic-key derivation as :func:`master_secret_key`. The slot has
+    three meaningful states (absent / non-empty / empty); they are documented
+    where they are enforced, on
+    ``app.api.admin_source_connections.passphrase_secret_key``'s re-export
+    and in ``connectors.snowflake.settings._resolve_row_passphrase``.
+    """
+    return f"{connection_id}:passphrase"
+
+
 def _is_local_dev_mode() -> bool:
     # Mirror app.auth.dependencies.is_local_dev_mode without importing it
     # (keeps app.secrets_vault free of an app.auth import edge).

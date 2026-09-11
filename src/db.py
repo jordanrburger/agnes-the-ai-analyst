@@ -3001,7 +3001,36 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
                 if extension == SF_EXTENSION:
                     install_snowflake_adbc_driver()
                 conn.execute(f"LOAD {extension};")
-                token = resolve_remote_attach_token(token_env)
+                token = ""
+                if token_env and extension == SF_EXTENSION:
+                    # The connection's OWN vault slot FIRST, then the generic
+                    # resolver — which reads the process environment and the
+                    # instance-wide named secret, neither of which is scoped
+                    # to a connection.
+                    #
+                    # Order is the security property, not a preference
+                    # (Devin Review on #2438's PR, CWE-668). Resolving the
+                    # shared secret first meant that on an instance which has
+                    # one, a connection with its own credential ATTACHed with
+                    # the SHARED one — so a connection could authenticate as
+                    # something other than itself, and rotating its slot
+                    # changed nothing until the shared secret was also
+                    # cleared. It also contradicted every other consumer:
+                    # `_resolve_row_secret` and `_resolve_row_passphrase` are
+                    # both slot-first, so the ATTACH path was the one place
+                    # that disagreed about which credential wins.
+                    #
+                    # Without any of this the ATTACH went out with no token
+                    # at all on a wizard-created connection, and every remote
+                    # Snowflake row returned nothing. Mirrors the rebuild
+                    # path in src/orchestrator.py. Gated on the extension: a
+                    # connector must not be handed another connector's
+                    # connection credential.
+                    from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
+
+                    token = resolve_snowflake_token_for_token_env(token_env)
+                if not token:
+                    token = resolve_remote_attach_token(token_env)
                 safe_url = escape_sql_string_literal(url)
 
                 # BQ-specific: refresh token from GCE metadata, create session-scoped

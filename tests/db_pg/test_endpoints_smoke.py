@@ -1810,6 +1810,18 @@ class TestFleaUploadSmoke:
         assert r.status_code == 422, r.text
 
     def test_pending_entity_not_visible_to_other_user(self, seeded_app_both, monkeypatch):
+        # The entity is expected to STAY `pending`, which needs the guardrail
+        # runner to hold it: `src.store_guardrails.runner` reads
+        # ANTHROPIC_API_KEY / LLM_API_KEY straight from the process env, and
+        # with either present the (mock-approving) review below actually runs
+        # and the entity goes visible — so the analyst sees it and the
+        # assertions here fail. That env var is process-global state this test
+        # does not set, and something in the same xdist worker can leave it
+        # behind with a bare `os.environ[...] =` that no monkeypatch reverts
+        # (app/chat/runner.py's broker dummy). Pinning it makes the test say
+        # what it means instead of flaking on the test distribution.
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
         monkeypatch.setattr(
             "src.store_guardrails.llm_review.review_bundle",
             lambda *a, **kw: {

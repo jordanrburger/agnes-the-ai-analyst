@@ -3925,6 +3925,12 @@ function _updateSfAuthUI() {
    2026-08-26-derived-connection-model.md). */
 let _sfConnId = null;
 
+/* The `auth_type` the loaded row actually carries, or null when there is no
+   row yet (a new connection, where no credential is stored under either
+   mode). Compared against the dropdown at save time — see the guard in
+   `_saveSnowflakeAndContinue`. */
+let _sfStoredAuthType = null;
+
 /* The connection's own vault slot (`kind="storage"`) holds ONE secret at a
    time — whichever auth_type is active. Both the password and key-pair
    badges below read the SAME status: there is nothing to tell apart, unlike
@@ -3944,12 +3950,39 @@ async function _loadSfConfigAndStatus() {
       document.getElementById("ds-sf-database").value = sf.database || "";
       document.getElementById("ds-sf-warehouse").value = sf.warehouse || "";
       document.getElementById("ds-sf-role").value = sf.role || "";
-      document.getElementById("ds-sf-auth-type").value = sf.auth_type || "password";
+      /* An EXISTING row keeps whatever it actually says, and an absent
+         `auth_type` on one IS password — that is how every resolver reads it
+         (connectors/snowflake/settings.py, src/connection_specs.py), so
+         defaulting it to key_pair here would misreport a live password
+         connection and rotate its credential into the wrong slot. With no row
+         at all this is a NEW connection, which defaults to key_pair with the
+         template (#2438). */
+      document.getElementById("ds-sf-auth-type").value = row ? sf.auth_type || "password" : "key_pair";
       _updateSfAuthUI();
+      /* The STORED mode, remembered so the save can tell a mode SWITCH from
+         an edit within one mode. The connection's single storage slot holds
+         whichever credential the stored mode uses, so after a switch the
+         stored secret is the OTHER mode's — see `_sfStoredAuthType`'s use in
+         the save guard. */
+      _sfStoredAuthType = row ? sf.auth_type || "password" : null;
       const hasSecret = !!(row && row.has_secret);
+      /* Both modes read the SAME `has_secret`, because the row has one
+         storage slot and the API cannot say which kind of credential is in
+         it. That is fine for rendering a badge and NOT fine as a
+         save-time guard on its own — hence the mode-switch check below. */
       _sfCredStatus = {
         password: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
         key: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
+        /* The passphrase has its OWN slot, so unlike the two above this is
+           not a guess from a shared flag. It carries THREE states, not two:
+           the slot exists-and-is-EMPTY to mean "this key is not encrypted",
+           which is what suppresses the instance-wide fallback. Reading mere
+           row existence showed a stored passphrase for an unencrypted key
+           and warned that rotating would clear one that does not exist
+           (Devin Review on #2438's PR, twice: first that the field was
+           never read at all, then that reading it as a boolean lost the
+           third state). */
+        passphrase: { state: (row && row.passphrase_state) || "absent" },
       };
       _sfConfigLoaded = true;
     } catch (e) {
@@ -3958,6 +3991,43 @@ async function _loadSfConfigAndStatus() {
   }
   _renderSfCredStatus(hostPassword, "password");
   _renderSfCredStatus(hostKey, "key");
+  _renderSfPassphraseStatus();
+}
+
+/* The passphrase gets its own renderer rather than a third `kind` in
+   `_renderSfCredStatus`: that one's empty state is a warning ("nothing can
+   query until it's stored"), which is wrong for a field that is optional by
+   design — an unencrypted key legitimately has none. The states this has to
+   tell apart are "this connection stores one", "one is typed and will
+   replace it", and "none stored", and only the last is ordinary. */
+function _renderSfPassphraseStatus() {
+  const host = document.getElementById("ds-sfcred-passphrase");
+  if (!host) return;
+  const state = (_sfCredStatus && _sfCredStatus.passphrase && _sfCredStatus.passphrase.state) || "absent";
+  const stored = state === "set";
+  const typed = document.getElementById("ds-sf-key-passphrase").value.length > 0;
+  const newKey = document.getElementById("ds-sf-private-key").value.trim().length > 0;
+  if (typed) {
+    host.innerHTML = `<span class="ds-badge badge-vault">passphrase · ready to save</span>`;
+  } else if (state === "unencrypted") {
+    /* The slot exists and is empty: this connection has RECORDED that its
+       key is not encrypted, which is a different thing from having said
+       nothing (that would let the instance-wide passphrase apply). Saying
+       "none stored" here would invite the operator to fix a non-problem. */
+    host.innerHTML = `<span class="ds-badge badge-vault">key recorded as not encrypted</span>`;
+  } else if (stored && newKey) {
+    /* The case the operator most needs told: the stored passphrase belongs
+       to the OLD key, and saving the new one with this box empty records
+       the new key as unencrypted. */
+    host.innerHTML = `<span class="ds-badge badge-unset">passphrase · stored</span>
+       <span style="font-size:12px; color:var(--ds-accent-warn-ink);">Saving the new key with this box empty
+       will clear it — re-enter the passphrase if the new key is encrypted.</span>`;
+  } else if (stored) {
+    host.innerHTML = `<span class="ds-badge badge-vault">passphrase · vault</span>`;
+  } else {
+    host.innerHTML = `<span class="ds-badge badge-unset">none stored</span>
+       <span style="font-size:12px; color:var(--ds-text-muted);">Leave empty if the key is not encrypted.</span>`;
+  }
 }
 
 function _renderSfCredStatus(host, kind) {
@@ -3977,13 +4047,26 @@ function _renderSfCredStatus(host, kind) {
   }
 }
 
-/* D2.3: the passphrase (key-pair auth only) has no slot on the connection
-   row's own vault — that slot holds ONE secret (the password OR the private
-   key, whichever `auth_type` is active) — so it keeps going through the
-   generic named-secret vault under its well-known default name, the same
-   fallback `connectors.snowflake.settings._resolve_secret` reads when the
-   row's `config` does not carry a custom `private_key_passphrase_env`. */
-const _SF_PASSPHRASE_ENV_DEFAULT = "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE";
+/* The passphrase (key-pair auth only) goes to this connection's OWN
+   `kind="passphrase"` vault slot — a third slot alongside `storage` (which
+   holds ONE secret: the password OR the private key, whichever `auth_type`
+   is active) and `master`, keyed `"{id}:passphrase"` the same way
+   `kind="master"` is.
+
+   It used to go to the single instance-global
+   `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` datasource secret. That is the bug
+   #2438 names: the private key was already per-connection, so adding a
+   second key-pair connection with a differently-encrypted key overwrote the
+   first one's passphrase, and the first connection then failed to decrypt
+   its key at attach time with nothing warning anyone — the symptom arrived
+   later as a sync/query PEM error. A per-connection ENV NAME could not fix
+   it (the name would have to clear three separate exact-membership
+   allowlists); a per-connection vault slot needs none of them.
+
+   `connectors.snowflake.settings._resolve_row_passphrase` reads the slot
+   first and still falls back to that named secret, so a connection saved
+   before this slot existed — or an instance that sets the passphrase in the
+   environment — keeps resolving unchanged. */
 
 /* Shared by the Snowflake and Databricks "also sync semantic views" opt-ins
    — the same shape as Keboola's own opt-in above, generalized to any
@@ -4059,6 +4142,45 @@ async function _connectSemanticSource(adapter, label, connectionId) {
   }
 }
 
+/* Put `auth_type` back after a credential write failed on a mode switch.
+   Best-effort and never throws: the caller is already reporting a failure,
+   and a rollback that fails must not replace that message with its own —
+   it appends instead, because "the mode is still switched and the
+   credential is the old one" is the state an operator has to be told about
+   explicitly. Sends `confirm_connection_change` because the repoint guard
+   would otherwise 409 on exactly the leaf being restored. */
+async function _rollbackSfAuthType(rollbackTo, config) {
+  if (!rollbackTo || !_sfConnId) return;
+  try {
+    const r = await fetch(`${API_CONNECTIONS}/${_sfConnId}`, {
+      method: "PUT", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        config: { ...config, auth_type: rollbackTo },
+        // A BODY field on this route (the query-param spelling is the
+        // DELETE's), and required: the repoint guard would otherwise 409 on
+        // exactly the leaf being restored.
+        confirm_connection_change: true,
+      }),
+    });
+    if (r.ok) {
+      document.getElementById("ds-sf-auth-type").value = rollbackTo;
+      _updateSfAuthUI();
+      return;
+    }
+  } catch (e) {
+    // fall through to the banner below
+  }
+  const err = document.getElementById("ds-wizard-error");
+  if (err) {
+    err.textContent =
+      `Could not restore auth_type=${rollbackTo} after the failed credential save — this connection now ` +
+      "says it uses the other authentication method than the credential it holds, and will fail every " +
+      "query until you re-save it.";
+    err.style.display = "block";
+  }
+}
+
 async function _saveSnowflakeAndContinue() {
   const err = document.getElementById("ds-wizard-error");
   const account = document.getElementById("ds-sf-account").value.trim();
@@ -4075,15 +4197,31 @@ async function _saveSnowflakeAndContinue() {
     err.style.display = "block";
     return;
   }
+  /* A stored credential only counts for the mode it was stored UNDER.
+     `has_secret` is one flag for one slot and both modes read it, so
+     switching the dropdown on a connection that already has a credential
+     used to satisfy the guard with no new one typed: the save then wrote
+     `auth_type=key_pair` while the slot still held the PASSWORD, and the
+     resolver handed that password to the key-pair path as a private key
+     (and symmetrically the other way). Requiring the new credential on a
+     switch is what keeps `auth_type` and the slot's contents describing the
+     same thing (Copilot on #2438's PR). */
+  const modeSwitched = _sfStoredAuthType !== null && _sfStoredAuthType !== authType;
   if (authType === "password") {
-    if ((!_sfCredStatus || !_sfCredStatus.password || !_sfCredStatus.password.has_value) && !password) {
-      err.textContent = "Snowflake password is required.";
+    const stored = !modeSwitched && _sfCredStatus && _sfCredStatus.password && _sfCredStatus.password.has_value;
+    if (!stored && !password) {
+      err.textContent = modeSwitched
+        ? "Switching to password authentication needs the password — the stored credential is the private key."
+        : "Snowflake password is required.";
       err.style.display = "block";
       return;
     }
   } else {
-    if ((!_sfCredStatus || !_sfCredStatus.key || !_sfCredStatus.key.has_value) && !privateKey) {
-      err.textContent = "Snowflake private key is required.";
+    const stored = !modeSwitched && _sfCredStatus && _sfCredStatus.key && _sfCredStatus.key.has_value;
+    if (!stored && !privateKey) {
+      err.textContent = modeSwitched
+        ? "Switching to key-pair authentication needs the private key — the stored credential is the password."
+        : "Snowflake private key is required.";
       err.style.display = "block";
       return;
     }
@@ -4107,13 +4245,38 @@ async function _saveSnowflakeAndContinue() {
     if (!saved.ok) throw new Error(window.apiDetailText(saved.data.detail, `connection save failed (${saved.status})`));
     _sfConnId = saved.data.id;
     if (!_sfCredStatus) _sfCredStatus = { password: { source: "unset", has_value: false }, key: { source: "unset", has_value: false } };
+
+    /* On a MODE SWITCH the config PUT above has already committed the new
+       `auth_type`, while the storage slot still holds the OTHER mode's
+       credential — so any failure between here and the credential write
+       leaves the two disagreeing, and the resolver then parses a password
+       as a PEM (or the reverse) (Devin Review on #2438's PR).
+       `_rollbackSfAuthType` puts `auth_type` back so the connection keeps
+       working on what it already had.
+
+       Reordering cannot fix this, which is why it is a compensating write
+       rather than a swap: credential-first would make a credential failure
+       safe but move the breakage onto the config PUT — including the
+       operator CANCELLING its 409 blast-radius confirmation, which would
+       then strand a PEM in a slot the row still calls a password. The only
+       complete fix is one endpoint that writes config and credential
+       together; that is a design change, not this PR. */
+    const rollbackTo = modeSwitched ? _sfStoredAuthType : null;
     if (authType === "password" && password) {
       const rp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: password, kind: "storage" }),
       });
-      if (!rp.ok) throw new Error("password secret save failed");
+      if (!rp.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          "password save failed" +
+          (rollbackTo
+            ? " — the authentication mode was put back to key-pair, so the connection keeps working on its stored key."
+            : ".")
+        );
+      }
       _sfCredStatus.password = { source: "vault", has_value: true };
       // Clear before redrawing: the badge reads "ready to save" off a
       // non-empty input, so rendering first shows a stored credential as
@@ -4122,24 +4285,98 @@ async function _saveSnowflakeAndContinue() {
       _renderSfCredStatus(null, "password");
     }
     if (authType === "key_pair" && privateKey) {
+      /* Key rotation is two writes — the passphrase and the key itself —
+         and the vault has no transaction spanning them, so the ORDER is
+         what decides how a half-done rotation looks.
+
+         Passphrase FIRST, and abort before touching the key if it fails
+         (Devin Review on #2438's PR). Key-first left the new key in the
+         storage slot beside the OLD passphrase whenever the second write
+         failed, which cannot decrypt and needs a repair the wizard never
+         reported. Passphrase-first leaves both CREDENTIAL slots untouched
+         instead, so the connection still authenticates with the key and
+         passphrase it already had.
+
+         Note what that does NOT cover: the config PUT above has already
+         landed, so a coordinate the operator changed in the same submit is
+         saved. The message says exactly that rather than "nothing was
+         changed", which was wrong for that case (Devin Review, later round
+         — an error message that overstates the rollback is worse than
+         none).
+
+         The remaining exposure — the KEY write failing after the passphrase
+         landed — is the pre-existing one, and the catch below names the
+         state instead of leaving the operator to infer it.
+
+         The passphrase belongs to THIS key, which is why it is written
+         whenever a new key is: an admin who re-opens the wizard to fix a
+         coordinate types neither field, and must not lose the passphrase of
+         the key still in place. A blank writes an EMPTY passphrase rather
+         than DELETEing the slot — empty says "this key is not encrypted",
+         absent says "this connection has no opinion" and lets the legacy
+         instance-wide SNOWFLAKE_PRIVATE_KEY_PASSPHRASE apply, which on an
+         instance that has one set would hand the stale global value to the
+         new unencrypted key (Copilot + Devin Review on the PR). */
+      const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
+        method: "PUT", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
+      });
+      if (!rpp.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          "passphrase save failed — the credential was not touched, so the connection still " +
+          "authenticates with its previous credential." +
+          (rollbackTo
+            ? " The authentication mode was put back to password."
+            : " Any coordinate you changed in this submit was already saved.")
+        );
+      }
+      document.getElementById("ds-sf-key-passphrase").value = "";
       const rk = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: privateKey, kind: "storage" }),
       });
-      if (!rk.ok) throw new Error("private key secret save failed");
+      if (!rk.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          rollbackTo
+            ? "private key save failed — the authentication mode was put back to password, so the " +
+              "connection keeps working on its stored password. Re-try the switch with the key to hand."
+            : "private key save failed AFTER its passphrase was stored — the connection now holds " +
+              "the previous key with the new passphrase and cannot decrypt it. Re-save the key, " +
+              "or re-enter the previous key with its own passphrase."
+        );
+      }
       _sfCredStatus.key = { source: "vault", has_value: true };
       document.getElementById("ds-sf-private-key").value = "";
       _renderSfCredStatus(null, "key");
-    }
-    if (authType === "key_pair" && passphrase) {
-      const rpp = await fetch(`/api/admin/datasource-secrets/${encodeURIComponent(_SF_PASSPHRASE_ENV_DEFAULT)}`, {
+    } else if (authType === "key_pair" && passphrase) {
+      /* No new key, but a passphrase typed on its own — the admin is fixing
+         a wrong passphrase for the key already stored. Guarded on a typed
+         value, unlike the branch above: with no new key AND no passphrase
+         there is nothing to say, and writing an empty one here would clear
+         the passphrase of a key that is still in place. */
+      const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value: passphrase }),
+        body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
       });
       if (!rpp.ok) throw new Error("passphrase secret save failed");
       document.getElementById("ds-sf-key-passphrase").value = "";
+    }
+    /* The save succeeded, so the slot now holds THIS mode's credential —
+       record it, or a second save in the same wizard session would still
+       read as a switch and demand a credential that is already stored. */
+    _sfStoredAuthType = authType;
+    if (authType === "key_pair" && (privateKey || passphrase)) {
+      /* Whatever the two branches above wrote, the slot now reflects the
+         passphrase box as it was submitted — and an empty box submitted
+         WITH a new key wrote the empty slot, i.e. "not encrypted", not
+         "nothing stored". */
+      _sfCredStatus.passphrase = { state: passphrase.length > 0 ? "set" : privateKey ? "unencrypted" : "absent" };
+      _renderSfPassphraseStatus();
     }
     _sfConfigLoaded = true;
     _setWizStep(2);
@@ -4515,6 +4752,7 @@ function openWizard(connector) {
   _bqCredStatus = null;
   _sfCredStatus = null;
   _sfConnId = null;
+  _sfStoredAuthType = null;
   _sfConfigLoaded = false;
   _dbxCredStatus = null;
   _dbxConnId = null;
@@ -4530,7 +4768,8 @@ function openWizard(connector) {
   document.getElementById("ds-new-semantic-databricks").checked = false;
   document.getElementById("ds-sf-account").value = "";
   document.getElementById("ds-sf-user").value = "";
-  document.getElementById("ds-sf-auth-type").value = "password";
+  // New-connection default, same as the template's own `selected` (#2438).
+  document.getElementById("ds-sf-auth-type").value = "key_pair";
   _updateSfAuthUI();
   document.getElementById("ds-sf-password").value = "";
   document.getElementById("ds-sf-private-key").value = "";
@@ -5866,7 +6105,11 @@ document.getElementById("ds-wizard-connect-btn").addEventListener("click", () =>
 });
 
 // Update the Snowflake credential status badges as the admin types.
-document.getElementById("ds-sf-auth-type").addEventListener("change", () => { _updateSfAuthUI(); _renderSfCredStatus(null, "password"); _renderSfCredStatus(null, "key"); });
+document.getElementById("ds-sf-auth-type").addEventListener("change", () => { _updateSfAuthUI(); _renderSfCredStatus(null, "password"); _renderSfCredStatus(null, "key"); _renderSfPassphraseStatus(); });
+/* The passphrase badge depends on BOTH boxes — typing a new key is what
+   turns "stored" into "about to be cleared" — so both drive it. */
+document.getElementById("ds-sf-key-passphrase").addEventListener("input", _renderSfPassphraseStatus);
+document.getElementById("ds-sf-private-key").addEventListener("input", _renderSfPassphraseStatus);
 document.getElementById("ds-sf-password").addEventListener("input", () => _renderSfCredStatus(null, "password"));
 document.getElementById("ds-sf-private-key").addEventListener("input", () => _renderSfCredStatus(null, "key"));
 

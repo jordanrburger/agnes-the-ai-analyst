@@ -174,6 +174,15 @@ class TestMasterTokenCardTooltip:
 class TestDataSourcesPageVaultBanner:
     def test_banner_shown_when_vault_key_unset(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
+        # The banner keys on `can_store_secrets()`, which is
+        # `vault_key_configured() or LOCAL_DEV_MODE` — so with LOCAL_DEV_MODE
+        # set the page correctly renders NO banner and this test's premise is
+        # gone. That env var is process-global state this test does not set,
+        # and something in the same xdist worker can leave it behind (the
+        # "LOCAL_DEV_MODE is ON" boot warning shows up mid-lane), which made
+        # this flake on any change to the test distribution and point at the
+        # wrong diff. Pinning it keeps the test about the vault key.
+        monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
         _reset_ephemeral_key_for_tests()
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -1370,18 +1379,22 @@ class TestSnowflakeWizardCredentialNames:
         assert 'method: "PUT"' in save or "method: 'PUT'" in save
 
     def test_the_credential_is_stored_on_the_connection_not_a_named_env_var(self):
-        """The password / private key both go through the connection's own
-        vault slot by id. The key-pair passphrase is the one exception —
-        the row has no second vault slot for it, so it keeps going through
-        the generic named-secret vault under its well-known default name
-        (`_SF_PASSPHRASE_ENV_DEFAULT`), the same fallback
-        `connectors.snowflake.settings._resolve_secret` reads."""
+        """Every secret this form writes goes to a slot on the connection
+        itself, by id — the password / private key to `kind="storage"`, and
+        (since #2438) the key-pair passphrase to its own `kind="passphrase"`
+        slot.
+
+        The passphrase used to be the exception: it went to the ONE
+        instance-global `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` named secret, so a
+        second key-pair connection overwrote the first one's. Nothing on this
+        form reaches the named-secret vault now, which is what the
+        `datasource-secrets` assertion below holds."""
         src = self._template()
         save = src[src.index("async function _saveSnowflakeAndContinue") : src.index("function openWizard")]
         assert "/secret" in save
         assert 'kind: "storage"' in save or "kind: 'storage'" in save
-        assert save.count("datasource-secrets") == 1, "only the passphrase should use the named-secret vault"
-        assert "_SF_PASSPHRASE_ENV_DEFAULT" in save
+        assert 'kind: "passphrase"' in save or "kind: 'passphrase'" in save
+        assert save.count("datasource-secrets") == 0, "every secret on this form is per-connection now"
 
     def test_role_is_always_sent_since_put_replaces_the_whole_config(self):
         """Unlike the old yaml-overlay POST (which deep-merged per leaf, so a
