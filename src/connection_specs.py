@@ -52,6 +52,15 @@ class ConnectionSpec:
     #: this is what lets a client refuse the write instead of reporting a
     #: false success (Devin Review on #2438's PR).
     uses_connection_secret: bool = True
+    #: Whether this type's settings resolver only ever consults the DEFAULT
+    #: row. ``connectors/{snowflake,databricks,bigquery}`` resolve with a
+    #: bare ``resolve_source_connection(type)``, which is
+    #: ``repo.get_default(type)`` — so a non-default row of those types is
+    #: registered, listed, and never consulted, and the command that created
+    #: it reported success for a connection that cannot serve a query (Devin
+    #: Review on #2438's PR). ``keboola`` is False because a registration can
+    #: pin its own connection id, so a non-default Keboola row is reachable.
+    resolver_uses_default_only: bool = True
 
 
 def _validate_keboola(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -152,6 +161,9 @@ _SPECS: Dict[str, ConnectionSpec] = {
         hints={"stack_url": "https:// URL of the Keboola stack"},
         secret_help="agnes admin connection secret <id>  (the Storage API token; "
         "--kind master for the semantic-layer owner token)",
+        # A Keboola registration can pin its own connection id, so a
+        # non-default row is reachable.
+        resolver_uses_default_only=False,
     ),
     "bigquery": ConnectionSpec(
         "bigquery",

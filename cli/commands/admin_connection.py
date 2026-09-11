@@ -221,6 +221,32 @@ def _strip_terminal_newline(raw: str) -> str:
     return raw.removesuffix("\n").removesuffix("\r")
 
 
+def _warn_if_unreachable_without_default(source_type: str, default: bool) -> None:
+    """Say when a freshly-created row will never be consulted.
+
+    ``connectors/{snowflake,databricks,bigquery}`` resolve their settings
+    with a bare ``resolve_source_connection(type)``, i.e. the DEFAULT row —
+    so a non-default row of those types is registered, listed, and ignored,
+    and reporting plain success for it is reporting success for a connection
+    that cannot serve a query (Devin Review on #2438's PR). A warning rather
+    than a refusal: pre-creating a row and promoting it later is a legitimate
+    thing to do, and `--default` is right there.
+    """
+    if default:
+        return
+    try:
+        if not connection_spec(source_type).resolver_uses_default_only:
+            return
+    except ValueError:
+        return
+    typer.echo(
+        f"Warning: {source_type} resolves its settings from the DEFAULT connection, and this one is not it "
+        "— it will be listed but never consulted.",
+        err=True,
+    )
+    typer.echo("  Pass --default to make it the one this instance uses.", err=True)
+
+
 def _read_add_credential(token_file: Optional[str], token_env: Optional[str]) -> Optional[str]:
     """The storage credential for ``add``, from a file or a named env var.
 
@@ -428,6 +454,7 @@ def add_connection(
             )
             _fail(secret_resp)
         typer.echo(f"Credential stored in vault for connection {conn_id}")
+        _warn_if_unreachable_without_default(source_type, default)
         return
     # A connection with no credential registers fine and cannot query
     # anything — say so, and say what to run, rather than reporting success
@@ -441,6 +468,7 @@ def add_connection(
         else f"A {source_type} connection carries no credential of its own."
     )
     typer.echo(lead + (f"\n  {spec.secret_help}" if spec.secret_help else ""))
+    _warn_if_unreachable_without_default(source_type, default)
 
 
 @admin_connection_app.command("rename")

@@ -163,3 +163,63 @@ class TestSwitchingAuthModeRequiresTheNewCredential:
         switch and demand a credential that is now stored."""
         src = _source()
         assert "_sfStoredAuthType = authType;" in src
+
+
+class TestAFailedModeSwitchRollsAuthTypeBack:
+    """The config PUT commits `auth_type` BEFORE either credential write, so
+    on a mode switch any failure in between leaves the row saying one thing
+    and the storage slot holding the other — and the resolver then parses a
+    password as a PEM, or the reverse (Devin Review on the PR).
+
+    Reordering cannot fix it, which is why this is a compensating write:
+    credential-first would make a credential failure safe but move the
+    breakage onto the config PUT, including the operator CANCELLING its 409
+    blast-radius confirmation. The complete fix is one endpoint writing
+    config and credential together — a design change, not this PR.
+    """
+
+    def test_a_rollback_helper_exists(self):
+        assert "async function _rollbackSfAuthType(" in _source()
+
+    def test_it_only_fires_on_a_mode_switch(self):
+        """A within-mode rotation has nothing to roll back — `auth_type` did
+        not change."""
+        src = _source()
+        assert "const rollbackTo = modeSwitched ? _sfStoredAuthType : null;" in src
+
+    def test_every_credential_write_failure_rolls_back(self):
+        """All three: the password write, the passphrase write, and the key
+        write — a switch can fail at any of them."""
+        src = _source()
+        save = src[src.index("async function _saveSnowflakeAndContinue") : src.index("function openWizard")]
+        assert save.count("await _rollbackSfAuthType(rollbackTo, config)") == 3
+
+    def test_the_rollback_confirms_the_repoint(self):
+        """`auth_type` is an identity leaf, so the guard 409s on exactly the
+        change being restored unless the confirm flag rides along — and it is
+        a BODY field on this route, not the DELETE's query param."""
+        src = _source()
+        block = src[
+            src.index("async function _rollbackSfAuthType") : src.index("async function _saveSnowflakeAndContinue")
+        ]
+        assert "confirm_connection_change: true" in block
+        assert "?confirm_connection_change=true" not in block
+
+    def test_a_failed_rollback_is_reported_not_swallowed(self):
+        """ "the mode is switched and the credential is the old one" is the
+        state an operator must be told about explicitly."""
+        src = _source()
+        block = src[
+            src.index("async function _rollbackSfAuthType") : src.index("async function _saveSnowflakeAndContinue")
+        ]
+        assert "will fail every" in block
+
+    def test_the_rollback_never_throws_over_the_original_error(self):
+        """The caller is already reporting a failure; a rollback that threw
+        would replace that message with its own."""
+        src = _source()
+        block = src[
+            src.index("async function _rollbackSfAuthType") : src.index("async function _saveSnowflakeAndContinue")
+        ]
+        assert "catch (e)" in block
+        assert "throw" not in block

@@ -4134,6 +4134,45 @@ async function _connectSemanticSource(adapter, label, connectionId) {
   }
 }
 
+/* Put `auth_type` back after a credential write failed on a mode switch.
+   Best-effort and never throws: the caller is already reporting a failure,
+   and a rollback that fails must not replace that message with its own —
+   it appends instead, because "the mode is still switched and the
+   credential is the old one" is the state an operator has to be told about
+   explicitly. Sends `confirm_connection_change` because the repoint guard
+   would otherwise 409 on exactly the leaf being restored. */
+async function _rollbackSfAuthType(rollbackTo, config) {
+  if (!rollbackTo || !_sfConnId) return;
+  try {
+    const r = await fetch(`${API_CONNECTIONS}/${_sfConnId}`, {
+      method: "PUT", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        config: { ...config, auth_type: rollbackTo },
+        // A BODY field on this route (the query-param spelling is the
+        // DELETE's), and required: the repoint guard would otherwise 409 on
+        // exactly the leaf being restored.
+        confirm_connection_change: true,
+      }),
+    });
+    if (r.ok) {
+      document.getElementById("ds-sf-auth-type").value = rollbackTo;
+      _updateSfAuthUI();
+      return;
+    }
+  } catch (e) {
+    // fall through to the banner below
+  }
+  const err = document.getElementById("ds-wizard-error");
+  if (err) {
+    err.textContent =
+      `Could not restore auth_type=${rollbackTo} after the failed credential save — this connection now ` +
+      "says it uses the other authentication method than the credential it holds, and will fail every " +
+      "query until you re-save it.";
+    err.style.display = "block";
+  }
+}
+
 async function _saveSnowflakeAndContinue() {
   const err = document.getElementById("ds-wizard-error");
   const account = document.getElementById("ds-sf-account").value.trim();
@@ -4198,13 +4237,38 @@ async function _saveSnowflakeAndContinue() {
     if (!saved.ok) throw new Error(window.apiDetailText(saved.data.detail, `connection save failed (${saved.status})`));
     _sfConnId = saved.data.id;
     if (!_sfCredStatus) _sfCredStatus = { password: { source: "unset", has_value: false }, key: { source: "unset", has_value: false } };
+
+    /* On a MODE SWITCH the config PUT above has already committed the new
+       `auth_type`, while the storage slot still holds the OTHER mode's
+       credential — so any failure between here and the credential write
+       leaves the two disagreeing, and the resolver then parses a password
+       as a PEM (or the reverse) (Devin Review on #2438's PR).
+       `_rollbackSfAuthType` puts `auth_type` back so the connection keeps
+       working on what it already had.
+
+       Reordering cannot fix this, which is why it is a compensating write
+       rather than a swap: credential-first would make a credential failure
+       safe but move the breakage onto the config PUT — including the
+       operator CANCELLING its 409 blast-radius confirmation, which would
+       then strand a PEM in a slot the row still calls a password. The only
+       complete fix is one endpoint that writes config and credential
+       together; that is a design change, not this PR. */
+    const rollbackTo = modeSwitched ? _sfStoredAuthType : null;
     if (authType === "password" && password) {
       const rp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: password, kind: "storage" }),
       });
-      if (!rp.ok) throw new Error("password secret save failed");
+      if (!rp.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          "password save failed" +
+          (rollbackTo
+            ? " — the authentication mode was put back to key-pair, so the connection keeps working on its stored key."
+            : ".")
+        );
+      }
       _sfCredStatus.password = { source: "vault", has_value: true };
       // Clear before redrawing: the badge reads "ready to save" off a
       // non-empty input, so rendering first shows a stored credential as
@@ -4251,10 +4315,13 @@ async function _saveSnowflakeAndContinue() {
         body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
       });
       if (!rpp.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
         throw new Error(
           "passphrase save failed — the credential was not touched, so the connection still " +
-          "authenticates with its previous key and passphrase. Any coordinate you changed in " +
-          "this submit was already saved."
+          "authenticates with its previous credential." +
+          (rollbackTo
+            ? " The authentication mode was put back to password."
+            : " Any coordinate you changed in this submit was already saved.")
         );
       }
       document.getElementById("ds-sf-key-passphrase").value = "";
@@ -4264,10 +4331,14 @@ async function _saveSnowflakeAndContinue() {
         body: JSON.stringify({ value: privateKey, kind: "storage" }),
       });
       if (!rk.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
         throw new Error(
-          "private key save failed AFTER its passphrase was stored — the connection now holds " +
-          "the previous key with the new passphrase and cannot decrypt it. Re-save the key, " +
-          "or re-enter the previous key with its own passphrase."
+          rollbackTo
+            ? "private key save failed — the authentication mode was put back to password, so the " +
+              "connection keeps working on its stored password. Re-try the switch with the key to hand."
+            : "private key save failed AFTER its passphrase was stored — the connection now holds " +
+              "the previous key with the new passphrase and cannot decrypt it. Re-save the key, " +
+              "or re-enter the previous key with its own passphrase."
         );
       }
       _sfCredStatus.key = { source: "vault", has_value: true };

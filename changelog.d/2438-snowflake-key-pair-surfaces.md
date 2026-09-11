@@ -82,6 +82,15 @@
   connection reports the slot as `passphrase_state`
   (`absent` | `unencrypted` | `set`), since a key explicitly recorded as
   unencrypted is neither "has a passphrase" nor "said nothing".
+- **A failed authentication-mode switch puts `auth_type` back.** The config is
+  saved before the credential, so a credential write that failed mid-switch left
+  the row calling itself key-pair while its slot still held the password — which
+  the resolver then parsed as a PEM. The wizard now restores the previous mode,
+  and says so if that restore itself fails.
+- **`agnes admin connection add` warns when a new connection will never be
+  consulted.** Snowflake, Databricks and BigQuery resolve settings from the
+  DEFAULT row, so a non-default one of those types is listed and ignored;
+  creating one without `--default` no longer reports plain success.
 - **Switching a Snowflake connection's authentication mode requires the new
   credential.** The wizard showed one "credential stored" badge for both modes
   (the row has a single slot), so flipping the dropdown saved

@@ -889,3 +889,86 @@ class TestSpecsCommand:
             result = runner.invoke(app, ["admin", "connection", "specs"])
         assert result.exit_code == 0, result.output
         get.assert_not_called()
+
+
+class TestANonDefaultRowThatNothingWouldConsult:
+    """`connectors/{snowflake,databricks,bigquery}` resolve their settings
+    with a bare `resolve_source_connection(type)` — the DEFAULT row — so a
+    non-default row of those types is registered, listed, and never
+    consulted. Reporting plain success for it reports success for a
+    connection that cannot serve a query (Devin Review on the PR).
+
+    A warning, not a refusal: pre-creating a row and promoting it later is
+    legitimate, and `--default` is right there.
+    """
+
+    def _add(self, source_type, config, *extra):
+        with patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})):
+            return runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "x",
+                    "--source-type",
+                    source_type,
+                    "--config",
+                    json.dumps(config),
+                    *extra,
+                ],
+            )
+
+    def test_a_default_only_type_warns(self):
+        result = self._add("snowflake", _SF_CONFIG)
+        assert result.exit_code == 0, result.output
+        assert "never consulted" in result.output
+        assert "--default" in result.output
+
+    def test_passing_default_silences_it(self):
+        result = self._add("snowflake", _SF_CONFIG, "--default")
+        assert result.exit_code == 0, result.output
+        assert "never consulted" not in result.output
+
+    def test_keboola_does_not_warn(self):
+        """A Keboola registration can pin its own connection id, so a
+        non-default row is reachable."""
+        result = self._add("keboola", {"stack_url": "https://connection.example.com"})
+        assert result.exit_code == 0, result.output
+        assert "never consulted" not in result.output
+
+    def test_it_also_fires_when_a_credential_was_stored(self, monkeypatch):
+        """The warning is about reachability, not about the credential — the
+        early-return success path needs it too."""
+        monkeypatch.setenv("SF_KEY", "pem")
+        with (
+            patch("cli.commands.admin_connection.api_post", return_value=_resp(201, {"id": "C"})),
+            patch("cli.commands.admin_connection.api_put", return_value=_resp(204)),
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "connection",
+                    "add",
+                    "--name",
+                    "sf",
+                    "--source-type",
+                    "snowflake",
+                    "--config",
+                    json.dumps(_SF_CONFIG),
+                    "--token-env",
+                    "SF_KEY",
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert "never consulted" in result.output
+
+    def test_every_spec_declares_the_flag(self):
+        from src.connection_specs import connection_source_types, connection_spec
+
+        # keboola is the one type whose registrations can pin a connection.
+        assert connection_spec("keboola").resolver_uses_default_only is False
+        for name in set(connection_source_types()) - {"keboola"}:
+            assert connection_spec(name).resolver_uses_default_only is True, name
