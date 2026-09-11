@@ -7,6 +7,8 @@ Bound on the internal compose network only; token-gated.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import functools
 import hmac
 import json
@@ -21,7 +23,26 @@ from services.apps_runner.audit_report import report_event
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="agnes-apps-runner", docs_url=None, redoc_url=None)
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Run the kai-sandbox gateway's reconcile + deadline reaper for the life of
+    the process — only when a deployment configured the gateway (a key is
+    set); the `/apps/*` and `/sandboxes/*` halves need no background work.
+    Imported lazily: the gateway module is mounted at the bottom of this file
+    and reaches back into it for the Docker seam."""
+    from services.apps_runner import kai_sandbox_gateway as _gw
+
+    task = asyncio.create_task(_gw.background_loop()) if _gw.enabled() else None
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+app = FastAPI(title="agnes-apps-runner", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
 
 # docker-py defaults every daemon call to a 60 s HTTP timeout. That is fine
@@ -403,3 +424,14 @@ def list_apps(x_runner_token: str | None = Header(default=None)):
 from services.apps_runner.sandbox_api import router as _sandbox_router
 
 app.include_router(_sandbox_router)
+
+# The E2B-wire-compatible gateway the kai-agent turn engine's `keboola` sandbox
+# backend talks to (`/e2b/*`): the engine's e2b SDK creates, connects to and
+# drives sandboxes that are plain Docker containers of the sandbox image on
+# this host. Mounted as a sub-application because its control plane also lives
+# under `/sandboxes` and its data plane is a catch-all; the engine is pointed
+# at `http://apps-runner:8600/e2b`. Auth is its own (`X-API-KEY`, the shared
+# gateway key), not `X-Runner-Token`. See kai_sandbox_gateway.py.
+from services.apps_runner.kai_sandbox_gateway import gateway_app as _kai_gateway_app
+
+app.mount("/e2b", _kai_gateway_app)

@@ -1463,13 +1463,15 @@ DISPYAML
 
 COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.dispatcher.yml"
 %{ endif ~}
-%{ if data_apps_enabled || chat_provider == "docker" ~}
-# --- apps-runner sidecar (data apps AND/OR chat.provider=docker) ---
-# Two features ride the same sidecar: hosted data apps, and web chat with
-# `chat_provider = "docker"`, whose sandboxes it creates (it is the only
-# process holding the Docker socket). The token + gid below are therefore
-# minted whenever EITHER is on; only the runtime-image lines further down are
-# data-apps-specific.
+%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
+# --- apps-runner sidecar (data apps, chat.provider=docker, kai sandbox gateway) ---
+# Three features ride the same sidecar: hosted data apps, web chat with
+# `chat_provider = "docker"`, whose sandboxes it creates, and the kai-agent
+# engine's local sandbox gateway (`kai_sandbox_gateway_enabled`, on whenever
+# `kai_sandbox_backend = "docker"`), the E2B-compatible gateway it serves (it
+# is the only process holding the Docker socket). The token + gid
+# below are therefore minted whenever ANY of them is on; only the
+# runtime-image lines further down are data-apps-specific.
 # APPS_RUNNER_TOKEN — shared secret between the app and the apps-runner sidecar
 # (both source the same .env). Preserve across reboots like SCHEDULER_API_TOKEN:
 # read back from an existing .env, mint fresh only on first boot.
@@ -1485,6 +1487,12 @@ fi
 # a supplementary group. Resolve the host socket's gid so uid 999 can talk to
 # the daemon (else every up()/stop() 502s with PermissionError(13)).
 DOCKER_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 999)
+%{ if kai_sandbox_gateway_enabled ~}
+# Defined up front (set -u): the engine section (4c) mints the real value, but
+# only on a boot that materializes the engine; the app .env write further down
+# names it either way, and an empty key makes the gateway fail closed.
+KAI_SANDBOX_GATEWAY_KEY=""
+%{ endif ~}
 %{ if data_apps_enabled ~}
 # The runner only pulls images under this prefix (everything before the last
 # ':' of the full runtime image); the app reads the full image via the env var.
@@ -1774,6 +1782,42 @@ if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
 # HOST_JWT_ISSUER/AUDIENCE mirror the app-side defaults in app/api/kai.py.
 # The caller's kai_agent_env is appended AFTER these lines: env_file gives
 # later duplicate keys precedence, so the map can override any derived value.
+%{ if kai_sandbox_gateway_enabled ~}
+# --- 4c'. Local Docker sandbox gateway for the engine ---
+# The engine's chat sandboxes can run as containers of ${kai_sandbox_image} on
+# THIS VM, created and proxied by the apps-runner sidecar's E2B-compatible
+# gateway (services/apps_runner/kai_sandbox_gateway.py) — no E2B microVM, no
+# Kubernetes. The engine keeps speaking the e2b SDK; only its target changes.
+# Two knobs, deliberately: the GATEWAY (this block: sidecar, key, URLs) stays
+# configured for every chat that already lives on it, while the DEFAULT for
+# new chats (SANDBOX_BACKEND_DEFAULT below) follows kai_sandbox_backend — so
+# rolling the default back to e2b never strands a chat whose sandbox is a
+# local container (the engine pins each chat to the backend it started on).
+#
+# KAI_SANDBOX_GATEWAY_KEY is the shared secret between the engine (its
+# SANDBOX_KEBOOLA_API_KEY) and the gateway. Same durability dance as
+# APPS_RUNNER_TOKEN: read back from an existing .env, mint fresh only on first
+# boot. The shape is the e2b SDK's own (`e2b_` + hex) — the SDK refuses any
+# other key format client-side before making a single call.
+if [ -f "$APP_DIR/.env" ]; then
+    KAI_SANDBOX_GATEWAY_KEY=$(grep -E '^KAI_SANDBOX_GATEWAY_KEY=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"' || true)
+fi
+if [ -z "$KAI_SANDBOX_GATEWAY_KEY" ]; then
+    KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl rand -hex 20)"
+fi
+# Pre-pull the sandbox image (best effort, same registry-auth posture as the
+# engine image above) so the first chat does not wait on a multi-GB fetch
+# inside the sidecar's Docker call; the gateway pulls on first use otherwise.
+KAI_SANDBOX_IMAGE_HOST="${kai_sandbox_image}"
+KAI_SANDBOX_IMAGE_HOST="$${KAI_SANDBOX_IMAGE_HOST%%/*}"
+case "$KAI_SANDBOX_IMAGE_HOST" in
+    *-docker.pkg.dev) gcloud auth configure-docker "$KAI_SANDBOX_IMAGE_HOST" --quiet \
+        || echo "WARN: gcloud auth configure-docker $KAI_SANDBOX_IMAGE_HOST failed — the sandbox image pull will likely fail" >&2 ;;
+esac
+docker pull "${kai_sandbox_image}" \
+    || echo "WARN: could not pre-pull the kai sandbox image ${kai_sandbox_image}; the gateway pulls it on the first chat instead" >&2
+%{ endif ~}
+
 cat > "$KAI_DIR/.env" <<KAIENVEOF
 HOST_MODULE=jwt
 HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET
@@ -1790,6 +1834,15 @@ HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp
 %{ endif ~}
 POSTGRES_URL=postgresql://kai:$KAI_AGENT_PG_PASSWORD@kai-agent-pg:5432/kai_agent
 E2B_API_KEY=$KAI_E2B_API_KEY
+%{ if kai_sandbox_gateway_enabled ~}
+SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b
+SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b
+SANDBOX_KEBOOLA_API_KEY=$KAI_SANDBOX_GATEWAY_KEY
+SANDBOX_KEBOOLA_TEMPLATE=kai
+%{ endif ~}
+%{ if kai_sandbox_backend == "docker" ~}
+SANDBOX_BACKEND_DEFAULT=keboola
+%{ endif ~}
 KAIENVEOF
 echo "${kai_agent_env_b64}" | base64 -d >> "$KAI_DIR/.env"
 chmod 600 "$KAI_DIR/.env"
@@ -1995,14 +2048,24 @@ APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN
 APPS_RUNNER_IMAGE_PREFIX=$APPS_RUNNER_IMAGE_PREFIX
 DOCKER_GID=$DOCKER_GID
 %{ endif ~}
-%{ if chat_provider == "docker" && !data_apps_enabled ~}
-# chat.provider=docker needs the same sidecar as data apps, but NOT the
-# data-apps feature itself: no AGNES_DATA_APPS_ENABLED here, so the app keeps
-# hosted apps off while the sandbox half of the sidecar's API stays reachable.
-# The negated guard exists only to keep these two keys from being written
-# twice when both features are on.
+%{ if !data_apps_enabled ~}
+%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
+# chat.provider=docker and the engine's docker sandbox backend need the same
+# sidecar as data apps, but NOT the data-apps feature itself: no
+# AGNES_DATA_APPS_ENABLED here, so the app keeps hosted apps off while the
+# sidecar's sandbox APIs stay reachable. The negated guard exists only to keep
+# these two keys from being written twice when several features are on.
 APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN
 DOCKER_GID=$DOCKER_GID
+%{ endif ~}
+%{ endif ~}
+%{ if kai_sandbox_gateway_enabled ~}
+# kai-sandbox gateway (apps-runner `/e2b/*`): the engine's chat sandboxes run
+# as containers of this image on this VM. The key is the engine's
+# SANDBOX_KEBOOLA_API_KEY — same value, written to the engine env in 4c above —
+# and agnes-auto-upgrade reads its presence as "keep --profile apps".
+KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY
+KAI_SANDBOX_IMAGE=${kai_sandbox_image}
 %{ endif ~}
 $CADDY_TLS_LINE
 $DOMAIN_ALIAS_LINE
@@ -2035,7 +2098,7 @@ COMPOSE_PROFILES_ARG=""
 if [ "$TLS_MODE" = "caddy" ] && [ -n "$DOMAIN" ]; then
     COMPOSE_PROFILES_ARG="--profile tls"
 fi
-%{ if data_apps_enabled || chat_provider == "docker" ~}
+%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
 # The `apps` profile MUST be a command-line --profile flag, not COMPOSE_PROFILES
 # in .env: docker compose does not merge the two — the moment ANY --profile flag
 # is passed (e.g. `--profile tls` on the default caddy/TLS instance) the
@@ -2207,6 +2270,19 @@ else
     done
 fi
 # --- container-metadata-hardening end ---
+%{ endif ~}
+%{ if kai_sandbox_gateway_enabled ~}
+# --- kai-sandbox-metadata-hardening begin (the helper is executed by tests/test_startup_kai_sandbox_metadata_hardening.py) ---
+# Same hardening for the kai sandbox bridge: a chat sandbox runs agent-authored
+# code, and the agnes-kai-sandbox network is deliberately NOT internal (the
+# sandbox reaches the LLM broker and package registries), so without this rule
+# it could read the VM's service-account token from the metadata server.
+# Shared helper rather than a copy of the block above so agnes-auto-upgrade can
+# re-apply it every tick — the rule follows the live subnet, so a recreated
+# network is covered again within one tick, not only at the next boot.
+"$APP_DIR/scripts/ops/agnes-metadata-harden.sh" agnes-kai-sandbox "kai sandbox" \
+    || echo "WARN: kai-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
+# --- kai-sandbox-metadata-hardening end ---
 %{ endif ~}
 %{ if kai_agent_enabled ~}
 # Now the engine, tolerantly: the base stack (incl. Caddy/TLS) is up, and the
