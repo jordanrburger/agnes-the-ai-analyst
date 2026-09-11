@@ -10,8 +10,8 @@
   admin API runs, so a missing key names the whole shape instead of costing a
   round-trip for one sentence. `agnes admin connection specs [--source-type X]
   [--json]` lists what each type needs. Keboola's `--stack-url` shorthand is
-  unchanged, and `--token` is now optional — prefer `agnes admin connection
-  secret <id>`, which reads the credential from a hidden prompt instead of argv.
+  unchanged; the credential is optional here and never travels on argv (see the
+  BREAKING note below).
   A credential is refused for a source type that has no slot of its own (a
   BigQuery connection authenticates instance-wide), and storing one anyway with
   `agnes admin connection secret` warns instead of reporting a success that
@@ -76,6 +76,21 @@
   `--token-file -`.** A process has one input stream, so the config read
   consumed all of it and the credential came back empty — the connection was
   never created and the error blamed the empty `-`.
+- **Switching a Snowflake connection's authentication mode requires the new
+  credential.** The wizard showed one "credential stored" badge for both modes
+  (the row has a single slot), so flipping the dropdown saved
+  `auth_type=key_pair` while the slot still held the password — which the
+  resolver then handed to the key-pair path as a private key, and symmetrically
+  the other way.
+- **A connection config cannot carry a credential value.** `config` is stored in
+  the clear and, via `agnes admin connection add --config`, travels on argv, so
+  fields like `password` / `private_key` / `client_secret` are refused for every
+  source type. Secret-ref NAMES (`*_env`) are unaffected — they are the
+  supported way to point at a credential.
+- **An undecryptable passphrase slot no longer falls back either.** A stored
+  passphrase that cannot be decrypted (rotated `AGNES_VAULT_KEY`) read as an
+  absent slot, which re-enabled the instance-wide fallback the previous fix
+  closed for read *errors*.
 - **A vault read error no longer selects the instance-wide passphrase.** A
   failed slot lookup was treated as "this connection has no passphrase", which
   enabled the legacy fallback — so a transient error handed a connection's key a

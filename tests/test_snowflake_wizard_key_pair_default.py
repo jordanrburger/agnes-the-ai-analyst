@@ -110,3 +110,56 @@ class TestResolverDefaultsAreUnchanged:
         )
         assert settings["auth_type"] == "password"
         assert settings["password"] == "pw"
+
+
+class TestSwitchingAuthModeRequiresTheNewCredential:
+    """A connection has ONE storage slot, holding whichever credential the
+    stored `auth_type` uses, and the API cannot say which kind is in it — so
+    the wizard shows the same `has_secret` for both modes.
+
+    Fine for a badge, not as a save-time guard: flipping the dropdown on a
+    connection that already had a credential satisfied it with nothing typed,
+    and the save then wrote `auth_type=key_pair` while the slot still held the
+    PASSWORD — which the resolver hands to the key-pair path as a private key
+    (and symmetrically the other way). Requiring the new credential on a
+    switch keeps `auth_type` and the slot describing the same thing (Copilot
+    on #2438's PR).
+    """
+
+    def test_the_stored_mode_is_remembered_from_the_row(self):
+        src = _source()
+        assert '_sfStoredAuthType = row ? sf.auth_type || "password" : null;' in src
+
+    def test_the_guard_compares_it_against_the_selected_mode(self):
+        src = _source()
+        assert "const modeSwitched = _sfStoredAuthType !== null && _sfStoredAuthType !== authType;" in src
+
+    def test_a_stored_credential_does_not_satisfy_the_other_mode(self):
+        """`modeSwitched` must gate BOTH branches — one alone leaves the
+        other direction of the switch open."""
+        src = _source()
+        start = src.index("const modeSwitched =")
+        block = src[start : src.index("const config = {", start)]
+        assert block.count("!modeSwitched &&") == 2
+
+    def test_the_switch_error_says_what_is_actually_stored(self):
+        """ "private key is required" on a connection that HAS a credential
+        reads as a bug; naming what the slot holds is what makes the demand
+        make sense."""
+        src = _source()
+        start = src.index("const modeSwitched =")
+        block = src[start : src.index("const config = {", start)]
+        assert "the stored credential is the private key" in block
+        assert "the stored credential is the password" in block
+
+    def test_a_new_connection_is_not_treated_as_a_switch(self):
+        """No row means no stored credential under either mode, so the
+        ordinary "required" path applies — `null`, not a mode string."""
+        src = _source()
+        assert "_sfStoredAuthType !== null" in src
+
+    def test_a_successful_save_updates_the_stored_mode(self):
+        """…or a second save in the same session would still read as a
+        switch and demand a credential that is now stored."""
+        src = _source()
+        assert "_sfStoredAuthType = authType;" in src

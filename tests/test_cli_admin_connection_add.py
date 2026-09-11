@@ -11,8 +11,14 @@ The chosen shape is a generic ``--config '<json>'`` (plus ``--config-file``),
 which needs no per-type CLI churn as connectors land, with the
 discoverability paid back by pre-validating locally against the SERVER's own
 spec and printing the whole shape on a miss (``agnes admin connection
-specs``). Keboola's ``--stack-url``/``--token`` shorthand still works
-unchanged — existing scripts are the reason it stays.
+specs``). Keboola's ``--stack-url`` shorthand still works unchanged.
+
+``--token`` does NOT: it was removed, because a secret on argv is readable by
+every process on the host, and ``TestTheCredentialNeverTravelsOnArgv`` below
+asserts that removal. The credential comes from ``--token-env NAME`` or
+``--token-file PATH`` — only the name or the path reaches argv — or from
+``agnes admin connection secret <id>``'s hidden prompt afterwards. Do not
+reintroduce a value-carrying flag.
 """
 
 from __future__ import annotations

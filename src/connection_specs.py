@@ -216,5 +216,57 @@ def connection_spec(source_type: str) -> ConnectionSpec:
     return spec
 
 
+#: Field names that would hold a secret VALUE rather than a coordinate or a
+#: secret-ref NAME. `config` is stored as-is on the row and is readable by
+#: every admin surface that lists connections, so a credential put here is
+#: persisted in the clear and — via `agnes admin connection add --config` —
+#: also lands on argv, which is the exposure `--token` was removed to close
+#: (Copilot on #2438's PR). The vault slots are the only place a credential
+#: belongs: `PUT /api/admin/source-connections/{id}/secret`.
+#:
+#: Names ending `_env` are deliberately NOT here: those are secret-ref NAMES
+#: (`token_env`, `private_key_env`, `private_key_passphrase_env`), which are
+#: the supported way to point at a credential and are separately gated by
+#: `app.api.admin_source_connections._reject_disallowed_config_token_envs`.
+_SECRET_VALUE_FIELDS: frozenset[str] = frozenset(
+    {
+        "password",
+        "token",
+        "secret",
+        "api_key",
+        "apikey",
+        "private_key",
+        "passphrase",
+        "private_key_passphrase",
+        "client_secret",
+        "storage_token",
+        "access_token",
+        "refresh_token",
+        "service_account_json",
+        "cert_private_key",
+    }
+)
+
+
+def reject_secret_values(config: Dict[str, Any]) -> None:
+    """Raise ``ValueError`` if ``config`` carries a credential VALUE.
+
+    Applies to every source type, before that type's own validator, because
+    the rule is about where secrets live rather than about any one shape.
+    Runs inside :func:`validate_connection_config`, so the admin API and the
+    CLI's local pre-validation enforce it from one definition rather than
+    two that can drift.
+    """
+    offenders = sorted(k for k in config if k.lower() in _SECRET_VALUE_FIELDS)
+    if offenders:
+        raise ValueError(
+            f"config must not contain credential values ({', '.join(offenders)}) — "
+            "config is stored in the clear and travels on argv; store the credential with "
+            "`agnes admin connection secret <id>` (or PUT .../{id}/secret) instead"
+        )
+
+
 def validate_connection_config(source_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
-    return connection_spec(source_type).validate(config)
+    spec = connection_spec(source_type)
+    reject_secret_values(config)
+    return spec.validate(config)

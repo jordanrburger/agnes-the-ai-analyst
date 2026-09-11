@@ -140,3 +140,56 @@ def test_optional_keys_are_accepted():
 def test_unknown_type_raises_the_same_message_as_validation():
     with pytest.raises(ValueError, match="unknown source_type"):
         connection_spec("oracle")
+
+
+class TestConfigCarriesNoCredentials:
+    """`config` is stored on the row as-is and is readable by every admin
+    surface that lists connections — and `agnes admin connection add
+    --config` also puts it on argv, the exact exposure `--token` was removed
+    to close. A credential belongs in a vault slot (Copilot on #2438's PR).
+
+    Enforced in `validate_connection_config`, which is what BOTH the admin
+    API and the CLI's local pre-validation call, so the two cannot drift.
+    """
+
+    @pytest.mark.parametrize(
+        "field",
+        ["password", "token", "private_key", "passphrase", "client_secret", "api_key", "secret"],
+    )
+    def test_a_credential_value_is_refused(self, field):
+        cfg = {**COMPLETE_CONFIGS["snowflake"], field: "s3cret"}
+        with pytest.raises(ValueError, match="must not contain credential values"):
+            validate_connection_config("snowflake", cfg)
+
+    def test_the_offending_field_is_named(self):
+        cfg = {**COMPLETE_CONFIGS["snowflake"], "private_key": "x"}
+        with pytest.raises(ValueError, match="private_key"):
+            validate_connection_config("snowflake", cfg)
+
+    def test_the_check_is_case_insensitive(self):
+        cfg = {**COMPLETE_CONFIGS["snowflake"], "PASSWORD": "x"}
+        with pytest.raises(ValueError, match="must not contain credential values"):
+            validate_connection_config("snowflake", cfg)
+
+    @pytest.mark.parametrize(
+        "field",
+        ["token_env", "private_key_env", "private_key_passphrase_env", "cert_private_key_env"],
+    )
+    def test_a_secret_REF_name_is_still_accepted(self, field):
+        """The supported way to point at a credential: a NAME, not a value.
+        Separately gated by the admin API's allowlist, so refusing it here
+        would break the mechanism rather than protect it."""
+        cfg = validate_connection_config("snowflake", {**COMPLETE_CONFIGS["snowflake"], field: "SNOWFLAKE_PASSWORD"})
+        assert cfg[field] == "SNOWFLAKE_PASSWORD"
+
+    @pytest.mark.parametrize("source_type", connection_source_types())
+    def test_it_applies_to_every_source_type(self, source_type):
+        """The rule is about where secrets live, not about any one shape, so
+        a new connector inherits it without opting in."""
+        cfg = {**COMPLETE_CONFIGS[source_type], "password": "s3cret"}
+        with pytest.raises(ValueError, match="must not contain credential values"):
+            validate_connection_config(source_type, cfg)
+
+    def test_a_clean_config_is_unaffected(self):
+        for source_type in connection_source_types():
+            validate_connection_config(source_type, dict(COMPLETE_CONFIGS[source_type]))

@@ -139,7 +139,29 @@ def _resolve_row_passphrase(connection: Dict[str, Any], env_name: str) -> str:
         from app.secrets_vault import passphrase_secret_key
         from src.repositories import connection_secrets_repo
 
-        slot_value = connection_secrets_repo().get(passphrase_secret_key(connection["id"]))
+        repo = connection_secrets_repo()
+        slot_key = passphrase_secret_key(connection["id"])
+        # `has()` and `get()`, not `get()` alone. `get()` funnels through
+        # `decrypt_optional`, which returns None for an UNREADABLE ciphertext
+        # (a rotated AGNES_VAULT_KEY, or a value written under the ephemeral
+        # fallback before a restart) exactly as it does for a missing row —
+        # so `get() is None` conflates "this connection has no passphrase"
+        # with "it has one and we cannot read it". Only the first may enable
+        # the shared fallback; the second is the failure this function exists
+        # to refuse (Copilot on #2438's PR, sharpening the earlier round's
+        # fix, which closed the raises-an-exception path and left this one).
+        slot_present = repo.has(slot_key)
+        slot_value = repo.get(slot_key) if slot_present else None
+        if slot_present and slot_value is None:
+            logger.warning(
+                "snowflake: connection %s HAS a key-pair passphrase slot but its ciphertext "
+                "could not be decrypted (rotated AGNES_VAULT_KEY, or written under the "
+                "ephemeral fallback?); NOT falling back to %s, which may hold another key's "
+                "passphrase. An encrypted key will now fail to decrypt",
+                connection.get("id"),
+                env_name or SF_PRIVATE_KEY_PASSPHRASE_ENV,
+            )
+            return ""
     except Exception:
         # A failed read is NOT a confirmed absence, and only a confirmed
         # absence may enable the shared fallback (Devin Review on #2438's

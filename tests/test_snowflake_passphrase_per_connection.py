@@ -462,3 +462,75 @@ class TestTheReadFailurePath:
         monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
 
         assert _resolve("sf-none")["private_key_passphrase"] == "legacy-pass"
+
+
+class TestAnUndecryptableSlotIsNotAnAbsentOne:
+    """`ConnectionSecretsRepository.get()` funnels through
+    `decrypt_optional`, which returns None for an UNREADABLE ciphertext — a
+    rotated AGNES_VAULT_KEY, or a value written under the ephemeral fallback
+    before a restart — exactly as it does for a missing row.
+
+    So `get() is None` conflated "this connection has no passphrase" with
+    "it has one and we cannot read it", and the second fell through to the
+    instance-wide secret: the very failure the earlier round's fix was meant
+    to close, reached by a different path (Copilot on the PR). Presence now
+    comes from `has()`.
+    """
+
+    def _corrupt_the_slot(self, conn_id: str) -> None:
+        """Store a passphrase, then make it undecryptable by rotating the
+        vault key — the realistic way this happens."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests, passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        connection_secrets_repo().upsert(passphrase_secret_key(conn_id), "real-pass")
+        import os
+
+        os.environ["AGNES_VAULT_KEY"] = Fernet.generate_key().decode()
+        _reset_ephemeral_key_for_tests()
+
+    def test_it_does_not_fall_back_to_the_shared_secret(self, sf_env, monkeypatch):
+        from app.secrets_vault import passphrase_secret_key
+        from src.repositories import connection_secrets_repo
+
+        _key_pair_row("sf-corrupt", is_default=True)
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
+        self._corrupt_the_slot("sf-corrupt")
+
+        # The premise: the row is THERE, but unreadable.
+        assert connection_secrets_repo().has(passphrase_secret_key("sf-corrupt")) is True
+        assert connection_secrets_repo().get(passphrase_secret_key("sf-corrupt")) is None
+
+        from connectors.snowflake.settings import _resolve_row_passphrase
+        from src.repositories import source_connections_repo
+
+        row = source_connections_repo().get("sf-corrupt")
+        assert _resolve_row_passphrase(row, "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE") == ""
+
+    def test_the_attach_path_agrees(self, sf_env, monkeypatch):
+        """Rotating the key makes EVERY slot on the row unreadable, including
+        the private key, and a row whose key cannot be read resolves to no
+        settings at all — a different path. So this puts the key in the
+        environment (a documented, supported fallback) and leaves only the
+        passphrase in the slot, which is the state the fix is about."""
+        from connectors.snowflake.settings import (
+            SF_PRIVATE_KEY_ENV,
+            resolve_snowflake_passphrase_for_token,
+        )
+
+        _key_pair_row("sf-corrupt", is_default=True)
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
+        self._corrupt_the_slot("sf-corrupt")
+        monkeypatch.setenv(SF_PRIVATE_KEY_ENV, "-----BEGIN PRIVATE KEY-----\nenv\n-----END PRIVATE KEY-----")
+
+        assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) is None
+
+    def test_a_genuinely_absent_slot_still_falls_back(self, sf_env, monkeypatch):
+        """The distinction that makes the above meaningful — absence is
+        still the one state that enables the fallback."""
+        _key_pair_row("sf-none", is_default=True)
+        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
+
+        assert _resolve("sf-none")["private_key_passphrase"] == "legacy-pass"

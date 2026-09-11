@@ -3917,6 +3917,12 @@ function _updateSfAuthUI() {
    2026-08-26-derived-connection-model.md). */
 let _sfConnId = null;
 
+/* The `auth_type` the loaded row actually carries, or null when there is no
+   row yet (a new connection, where no credential is stored under either
+   mode). Compared against the dropdown at save time — see the guard in
+   `_saveSnowflakeAndContinue`. */
+let _sfStoredAuthType = null;
+
 /* The connection's own vault slot (`kind="storage"`) holds ONE secret at a
    time — whichever auth_type is active. Both the password and key-pair
    badges below read the SAME status: there is nothing to tell apart, unlike
@@ -3945,7 +3951,17 @@ async function _loadSfConfigAndStatus() {
          template (#2438). */
       document.getElementById("ds-sf-auth-type").value = row ? sf.auth_type || "password" : "key_pair";
       _updateSfAuthUI();
+      /* The STORED mode, remembered so the save can tell a mode SWITCH from
+         an edit within one mode. The connection's single storage slot holds
+         whichever credential the stored mode uses, so after a switch the
+         stored secret is the OTHER mode's — see `_sfStoredAuthType`'s use in
+         the save guard. */
+      _sfStoredAuthType = row ? sf.auth_type || "password" : null;
       const hasSecret = !!(row && row.has_secret);
+      /* Both modes read the SAME `has_secret`, because the row has one
+         storage slot and the API cannot say which kind of credential is in
+         it. That is fine for rendering a badge and NOT fine as a
+         save-time guard on its own — hence the mode-switch check below. */
       _sfCredStatus = {
         password: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
         key: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
@@ -4087,15 +4103,31 @@ async function _saveSnowflakeAndContinue() {
     err.style.display = "block";
     return;
   }
+  /* A stored credential only counts for the mode it was stored UNDER.
+     `has_secret` is one flag for one slot and both modes read it, so
+     switching the dropdown on a connection that already has a credential
+     used to satisfy the guard with no new one typed: the save then wrote
+     `auth_type=key_pair` while the slot still held the PASSWORD, and the
+     resolver handed that password to the key-pair path as a private key
+     (and symmetrically the other way). Requiring the new credential on a
+     switch is what keeps `auth_type` and the slot's contents describing the
+     same thing (Copilot on #2438's PR). */
+  const modeSwitched = _sfStoredAuthType !== null && _sfStoredAuthType !== authType;
   if (authType === "password") {
-    if ((!_sfCredStatus || !_sfCredStatus.password || !_sfCredStatus.password.has_value) && !password) {
-      err.textContent = "Snowflake password is required.";
+    const stored = !modeSwitched && _sfCredStatus && _sfCredStatus.password && _sfCredStatus.password.has_value;
+    if (!stored && !password) {
+      err.textContent = modeSwitched
+        ? "Switching to password authentication needs the password — the stored credential is the private key."
+        : "Snowflake password is required.";
       err.style.display = "block";
       return;
     }
   } else {
-    if ((!_sfCredStatus || !_sfCredStatus.key || !_sfCredStatus.key.has_value) && !privateKey) {
-      err.textContent = "Snowflake private key is required.";
+    const stored = !modeSwitched && _sfCredStatus && _sfCredStatus.key && _sfCredStatus.key.has_value;
+    if (!stored && !privateKey) {
+      err.textContent = modeSwitched
+        ? "Switching to key-pair authentication needs the private key — the stored credential is the password."
+        : "Snowflake private key is required.";
       err.style.display = "block";
       return;
     }
@@ -4208,6 +4240,10 @@ async function _saveSnowflakeAndContinue() {
       if (!rpp.ok) throw new Error("passphrase secret save failed");
       document.getElementById("ds-sf-key-passphrase").value = "";
     }
+    /* The save succeeded, so the slot now holds THIS mode's credential —
+       record it, or a second save in the same wizard session would still
+       read as a switch and demand a credential that is already stored. */
+    _sfStoredAuthType = authType;
     _sfConfigLoaded = true;
     _setWizStep(2);
     _renderSfRowsEditor();
@@ -4397,6 +4433,7 @@ function openWizard(connector) {
   _bqCredStatus = null;
   _sfCredStatus = null;
   _sfConnId = null;
+  _sfStoredAuthType = null;
   _sfConfigLoaded = false;
   _dbxCredStatus = null;
   _dbxConnId = null;

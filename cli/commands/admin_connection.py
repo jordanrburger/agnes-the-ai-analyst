@@ -40,7 +40,11 @@ from typing import Optional
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
-from src.connection_specs import connection_source_types, connection_spec
+from src.connection_specs import (
+    connection_source_types,
+    connection_spec,
+    validate_connection_config,
+)
 
 admin_connection_app = typer.Typer(help="Admin: named source-connection CRUD")
 
@@ -180,7 +184,14 @@ def _resolve_add_config(
         raise typer.Exit(1)
 
     try:
-        return connection_spec(source_type).validate(cfg)
+        # `validate_connection_config`, not `spec.validate` — the former also
+        # refuses a credential VALUE in `config` (see `reject_secret_values`),
+        # and calling the inner validator directly quietly opted this command
+        # out of it, which is exactly the surface that needed it: a `--config`
+        # carrying a password puts it on argv AND persists it in the clear
+        # (Copilot on #2438's PR). One entry point, so the CLI and the admin
+        # API cannot enforce different rules.
+        return validate_connection_config(source_type, cfg)
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
         typer.echo(_spec_help(source_type), err=True)
@@ -375,8 +386,8 @@ def add_connection(
         # source reads an instance-wide credential instead (Devin Review on
         # #2438's PR).
         typer.echo(
-            f"Error: a {source_type} connection has no credential of its own — --token would store a "
-            "secret nothing reads.",
+            f"Error: a {source_type} connection has no credential of its own — "
+            "--token-env/--token-file would store a secret nothing reads.",
             err=True,
         )
         typer.echo(f"  {connection_spec(source_type).secret_help}", err=True)
