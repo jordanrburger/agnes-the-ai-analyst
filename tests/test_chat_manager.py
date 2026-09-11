@@ -4214,6 +4214,85 @@ def test_replaying_a_pending_card_re_derives_who_is_attending(manager: ChatManag
     asyncio.run(_run())
 
 
+def test_confirmation_required_nudges_slack_when_no_web_client_is_watching(manager: ChatManager, monkeypatch):
+    """The silent-stall bug: when the runner stops a turn at its per-turn
+    tool-call budget, `app/web/static/js/chat.js` renders a visible system
+    note — but that only reaches a LIVE web browser. A session whose only
+    sink is the Slack bridge (no `supports_approvals` sink attached) used to
+    get nothing at all: the turn just parked forever waiting on a "continue"
+    nobody knew to send. The confirmation_required frame must now post a
+    visible, actionable nudge to the originating Slack thread."""
+
+    async def _run():
+        from services.slack_bot import sink as sink_mod
+
+        posts: list[str] = []
+
+        async def fake_send(ch, ts, text):
+            posts.append(text)
+
+        monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+        slack = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1", chat_id="chat_1")
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", slack, surface=Surface.SLACK_DM.value)
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await _wait_until(lambda: bool(posts))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+        assert posts, "the Slack-only session was told nothing when the turn stopped at its tool budget"
+        assert "continue" in posts[0].lower()
+        assert "50" in posts[0]
+
+    asyncio.run(_run())
+
+
+def test_confirmation_required_stays_quiet_when_a_web_client_is_watching(manager: ChatManager, monkeypatch):
+    """A live web browser already renders `chat.js`'s system note — nudging
+    the Slack thread too would be noise for someone actively watching."""
+
+    async def _run():
+        from services.slack_bot import sink as sink_mod
+
+        posts: list[str] = []
+
+        async def fake_send(ch, ts, text):
+            posts.append(text)
+
+        monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+        slack = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1", chat_id="chat_1")
+        web = FakeWS()
+        web.supports_approvals = True
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", slack, surface=Surface.SLACK_DM.value, extra_sinks=(web,)
+        )
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await _wait_until(lambda: any(f.get("type") == "confirmation_required" for f in web.sent))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+        assert posts == [], "a live web client is already showing the note; the Slack nudge is redundant"
+
+    asyncio.run(_run())
+
+
 def test_the_kill_switch_is_settable_again(manager: ChatManager):
     """`docs/cloud-chat.md` advertises `AGNES_APPROVALS=off` as the operator
     kill-switch and the runner still honours it, but the sandbox environment is
@@ -4781,7 +4860,9 @@ def test_a_resolved_approval_is_recorded_on_the_tool_call_it_gated():
     assert all("approval" not in f or f["tool_use_id"] == "call-2" for f in buffer if f["type"] == "tool_call")
 
     # A turn that ended before anyone answered says nothing on the row.
-    _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"})
+    _record_approval_on_tool_call(
+        buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"}
+    )
     assert "approval" not in buffer[1]
 
     # Denials and timeouts are recorded too — the row says what happened.

@@ -129,6 +129,8 @@ class SlackSinkBridge:
             await self._post_question_request(data)
         elif t == "question_resolved":
             await self._post_question_resolved(data)
+        elif t == "confirmation_required":
+            await self._post_confirmation_required(data)
         elif t == "done":
             await self._strip_stop_button()
         # ready, runner_ready, token, tool_call, tool_result: silently ignored
@@ -252,6 +254,28 @@ class SlackSinkBridge:
             "timeout": "_(question expired — the agent continued without an answer)_",
             "unattended": "_(nobody could answer — the agent continued without an answer)_",
         }.get(decision, "_(question closed)_")
+        await send_thread_reply(self._channel, self._thread_ts, text)
+
+    async def _post_confirmation_required(self, data: dict) -> None:
+        """The runner stopped the turn at its per-turn tool-call budget.
+
+        A web client renders a visible system note asking the user to send a
+        message to resume (see `app/web/static/js/chat.js`); a Slack-only
+        thread has no such note, so without this the turn would just park
+        forever waiting on a "continue" nobody knew to send — the silent
+        stall a heavy multi-tool-call task can hit well before anyone
+        notices anything is wrong. Silent when a live web sink is already
+        showing it (`attended`), the same posture as the approval/question
+        nudges above.
+        """
+        if data.get("attended"):
+            return
+        budget = data.get("budget")
+        suffix = f" ({budget})" if budget else ""
+        text = (
+            f"This task needs more tool calls than the default per-turn budget{suffix} "
+            "— reply `continue` to keep going."
+        )
         await send_thread_reply(self._channel, self._thread_ts, text)
 
     async def _strip_stop_button(self) -> None:

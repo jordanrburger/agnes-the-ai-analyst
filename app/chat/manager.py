@@ -2810,6 +2810,18 @@ class ChatManager:
                 # kind of interactive web card, so a sink that can draw one
                 # can draw the other.
                 frame["attended"] = _approval_attended(live)
+            if frame.get("type") == "confirmation_required":
+                # Same "is a human actually watching" question as the
+                # approval/question gate above: the runner's tool-budget note
+                # only reaches anyone through `chat.js` rendering a visible
+                # system note, so a session whose only sink is a bot/relay
+                # (Slack, or any other non-websocket surface) would otherwise
+                # park forever waiting on a "continue" nobody knows to send.
+                # Stamped BEFORE the fan-out for the same reason as above —
+                # every sink sees the same envelope — so a push-only sink
+                # (the Slack bridge) can decide whether to post its own
+                # actionable nudge.
+                frame["attended"] = _approval_attended(live)
             if frame.get("type") == "assistant_message":
                 # Stamp provenance BEFORE the fan-out, so the live turn and a
                 # later reload of the same thread agree — `GET
