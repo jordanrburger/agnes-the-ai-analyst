@@ -1789,14 +1789,10 @@
     var box = '<pre class="ag-offer-peek" tabindex="0" role="region" ' +
       'aria-label="The proposed text">' + esc(shown) + '</pre>' + meta;
     if (shown.split('\n').length <= OFFER_INLINE_LINES) return box;
-    /* Same idiom as the receipt's diff, so "look at it if you want" is one
-       gesture everywhere in this pane. The size is already in the sentence
-       above, so the closed card still answers "how much of my work is this
-       about" without opening anything. */
-    return '<button type="button" class="ag-receipt-link ag-offer-peek-toggle" data-sk-peek ' +
-      'aria-expanded="' + (peekOpen ? 'true' : 'false') + '">' +
-      (peekOpen ? 'Hide it' : 'Read it first') + '</button>' +
-      (peekOpen ? box : '');
+    /* The TOGGLE lives in the action row (see `offerHtml`) — a control for
+       the card belongs with the card's other controls, not floating above
+       them. This returns the text or nothing. */
+    return peekOpen ? box : '';
   }
 
   /* "38 lines" in the sentence above the box. The box scrolls, and on macOS
@@ -1854,16 +1850,36 @@
        sentence and a second box for it would be noise. */
     var proposed = convOffer.fields.body;
     var peek = proposed ? offerPeek(proposed) : '';
+    /* THE CLAIM, then the reassurance, then one row of actions.
+       It used to be a single sentence carrying four different things — which
+       file, what it would do, how big it is, and that nothing had happened
+       yet — with "Read it first" stranded on its own line above the buttons,
+       underlined and phrased as an instruction rather than named for what it
+       does. The two facts a reader scans for (the file, the size) are pulled
+       out; the reassurance gets its own quiet line because it is a different
+       kind of statement; and the third control joins the row it belongs to
+       instead of sitting above the pair like a warning. */
     return '<div class="ag-offer" role="group" aria-label="A proposal from the attached file">' +
-      '<p class="ag-offer-text">' + esc(convOffer.file || 'That file') + ' would ' +
-        (convOffer.also ? 'also ' : '') + 'rewrite ' + esc(what) +
-        (proposed ? ' (' + esc(sizeOf(proposed)) + ')' : '') + '. ' +
-        (many ? 'Yours are' : 'Yours is') + ' untouched.</p>' +
+      '<p class="ag-offer-text">' +
+        '<span class="ag-offer-src">' + esc(convOffer.file || 'That file') + '</span> would ' +
+        (convOffer.also ? 'also ' : '') + 'rewrite ' + esc(what) + '.' +
+      '</p>' +
+      /* Size and reassurance share a line. The chip led the claim's sentence
+         at first and wrapped to a line of its own whenever the pane narrowed,
+         where it read as a stray tag; here it always has words beside it. */
+      '<p class="ag-offer-reassure">' +
+        (proposed ? '<span class="ag-offer-size">' + esc(sizeOf(proposed)) + '</span> ' : '') +
+        (many ? 'Yours are' : 'Yours is') + ' untouched until you choose.</p>' +
       peek +
       '<div class="ag-offer-acts">' +
         '<button type="button" class="ag-offer-act ag-offer-act--go" data-sk-offer="take">' +
           'Replace ' + esc(what) + '</button>' +
         '<button type="button" class="ag-offer-act" data-sk-offer="keep">Keep mine</button>' +
+        (proposed && proposed.split('\n').length > OFFER_INLINE_LINES
+          ? '<button type="button" class="ag-offer-read" data-sk-peek ' +
+            'aria-expanded="' + (peekOpen ? 'true' : 'false') + '">' +
+            (peekOpen ? 'Hide the text' : 'Show the text') + '</button>'
+          : '') +
       '</div>' +
       '<p class="ag-offer-stakes">' + esc(offerStakes()) + '</p>' +
     '</div>';

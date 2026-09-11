@@ -604,8 +604,33 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    composer, in the same quiet register as the patch receipt it replaces —
    this is a receipt for something that has not happened. */
 .ag-offer { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
-  padding: 10px 12px; background: var(--ds-surface); }
-.ag-offer-text { font-size: 12.5px; line-height: 1.55; color: var(--ds-text-secondary); margin: 0 0 9px; }
+  padding: 12px 14px; background: var(--ds-surface); }
+/* The claim. One step up in size and colour from the rest of the card —
+   it is the sentence the decision is about, and it was set at the same
+   weight as the footnote under the buttons. */
+.ag-offer-text { font-size: 13.5px; line-height: 1.5; color: var(--ds-text-primary); margin: 0 0 5px; }
+/* The two things a reader scans this card for. The filename carries weight
+   because it answers "which file"; the size is a measurement, so it gets the
+   same mono chip the receipt's `−5 +2 lines` uses — one vocabulary for
+   "how much" across the pane. */
+.ag-offer-src { font-weight: 600; }
+.ag-offer-size { display: inline-block; margin-right: 4px; font-family: var(--ds-font-mono);
+  font-size: 11px; font-weight: 600; color: var(--ds-text-secondary);
+  background: var(--ds-surface-sunken); border-radius: 5px; padding: 1px 6px;
+  vertical-align: 0; }
+/* Reassurance is a different kind of statement from the claim, so it gets its
+   own quiet line instead of being appended to the sentence. */
+.ag-offer-reassure { font-size: 12.5px; line-height: 1.5; color: var(--ds-text-muted); margin: 0 0 11px; }
+/* The third control, in the row it belongs to. Named for what it does rather
+   than phrased as an instruction, and set as a quiet text button so the two
+   buttons that decide something keep the weight. `margin-left: auto` pushes
+   it to the far end: read is not a third option in the choice, it is the way
+   to inform the choice. */
+.ag-offer-read { margin-left: auto; padding: 5px 2px; border: none; background: none;
+  font-family: inherit; font-size: 12.5px; font-weight: 500; color: var(--ds-text-secondary);
+  cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ag-offer-read:hover { color: var(--ds-text-primary); }
+.ag-offer-read:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 /* What Replace would actually write, in full.
    SCROLLS rather than grows: the two buttons live directly under this box,
    and a card that expands to fit a 40-line proposal pushes them off a laptop
@@ -629,11 +654,13 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    rather than left to the scrollbar to imply. */
 .ag-offer-meta { margin: -4px 0 9px; font-size: 11.5px; color: var(--ds-text-muted); }
 /* What the button commits to, before it is pressed. */
-.ag-offer-stakes { margin: 9px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--ds-text-muted); }
+.ag-offer-stakes { margin: 11px 0 0; padding-top: 9px; border-top: 1px solid var(--ds-border);
+  font-size: 11.5px; line-height: 1.5; color: var(--ds-text-muted); }
 /* `scroll-margin-bottom` so the auto-scroll that reveals these (see
    renderLeftPane) leaves them a gutter rather than flush against the edge —
    and enough of it to clear the stakes line that sits under them. */
-.ag-offer-acts { display: flex; gap: 8px; flex-wrap: wrap; scroll-margin-bottom: 44px; }
+.ag-offer-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  scroll-margin-bottom: 44px; }
 
 /* "Keep mine", after the fact. The proposal is shut, not destroyed — one
    quiet line that can be reopened, rather than a card that has to be earned
@@ -892,6 +919,3 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
    See `accessReadOnlyBody` in skills.html. */
 .sk-access-ro { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
 
-/* The toggle that stands in for a long proposal. Sits where the text would
-   have been, so the card keeps its shape open or closed. */
-.ag-offer-peek-toggle { display: inline-block; margin: 0 0 9px; }

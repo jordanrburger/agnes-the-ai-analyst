@@ -976,3 +976,51 @@ class TestTheConversationStaysVisible:
 
     def test_a_new_proposal_arrives_collapsed(self, page):
         assert "peekOpen = false;" in page
+
+
+class TestTheOfferCardReadsAsACard:
+    """Layout of the proposal card itself."""
+
+    @pytest.fixture(scope="class")
+    def page(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/templates/skills.html").read_text(encoding="utf-8")
+
+    @pytest.fixture(scope="class")
+    def css(self) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app/web/static/css/builder.css").read_text(encoding="utf-8")
+
+    def test_the_two_scannable_facts_are_marked_up(self, page):
+        """Which file and how much were buried mid-sentence."""
+        assert '<span class="ag-offer-src">' in page
+        assert '<span class="ag-offer-size">' in page
+
+    def test_the_size_chip_always_has_words_beside_it(self, page):
+        """Leading the claim's sentence, it wrapped to a line of its own on a
+        narrow pane and read as a stray tag."""
+        block = page.split("function offerHtml()")[1].split("function undoHtml")[0]
+        assert "ag-offer-reassure" in block
+        i = block.index("ag-offer-reassure")
+        assert "ag-offer-size" in block[i:], "the chip belongs on the reassurance line"
+
+    def test_the_read_control_is_in_the_action_row(self, page):
+        """It was an underlined link stranded above the buttons, phrased as an
+        instruction rather than named for what it does."""
+        # The row is built across several concatenated strings, so take it up
+        # to the stakes line rather than to the first literal "</div>".
+        acts = page.split("'<div class=\"ag-offer-acts\">' +")[1].split("ag-offer-stakes")[0]
+        assert "data-sk-peek" in acts
+        assert "Show the text" in acts
+        # Only the comment explaining the change still says it.
+        assert "'Read it first'" not in page and '>Read it first<' not in page
+
+    def test_the_read_control_sits_apart_from_the_two_that_decide(self, css):
+        start = css.index(".ag-offer-read {")
+        assert "margin-left: auto" in css[start : css.index("}", start)]
+
+    def test_the_footnote_is_set_off_from_the_buttons(self, css):
+        start = css.index(".ag-offer-stakes {")
+        assert "border-top" in css[start : css.index("}", start)]
