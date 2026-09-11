@@ -361,6 +361,13 @@ html[data-ui-layout="rail"] .rdb {
    which is the case their note is about, and they are reached through the same
    shared class deliberately — so this override is scoped to `#chat-suggested`
    rather than written into the component. */
+#chat-suggested {
+    /* ONE line box for the row, named once and used by both halves.
+       The glyph and the question have to sit on the same line, and the only
+       way to guarantee that as the type changes is for the icon's height and
+       the title's line-height to be the same declaration. */
+    --cld-row-line: calc(var(--text-13) * 1.4);
+}
 #chat-suggested .rdb-actions { text-align: left; }
 #chat-suggested .rdb-actions-list {
     grid-template-columns: minmax(0, 1fr);
@@ -368,7 +375,14 @@ html[data-ui-layout="rail"] .rdb {
     gap: 0;
 }
 #chat-suggested .rdb-action {
-    align-items: baseline;
+    /* FLEX-START, not baseline. The icon is a box with no text in it, so its
+       baseline is its own bottom edge — `baseline` therefore aligned the
+       glyph's BOTTOM to the text's baseline and pushed the whole glyph up by
+       the descender space (measured: the icon's centre sat 3.1px above the
+       line's). Starting both at the top of the row and giving the icon the
+       line's own height puts the two centres on one axis, and keeps the glyph
+       on the FIRST line when a long question wraps. */
+    align-items: flex-start;
     gap: var(--space-2);
     /* The row's own hit area. Vertically generous enough to be a target
        (~36px at this type size) without the boxes' visual weight; the leading
@@ -389,6 +403,9 @@ html[data-ui-layout="rail"] .rdb {
        become a stripe down the left margin, which is exactly the attention the
        composer above should be getting. */
     color: var(--ds-text-muted);
+    /* The first line box exactly — see `--cld-row-line`. The component's own
+       17px was measured against a 1.3 line-height; this surface sets 1.4. */
+    height: var(--cld-row-line);
 }
 /* Question and provenance on ONE line — "…last quarter?  from Revenue Core".
    Stacked (the card's own shape) they made each row two lines tall and turned
@@ -405,6 +422,13 @@ html[data-ui-layout="rail"] .rdb {
     overflow: visible;
     text-overflow: clip;
     font-weight: var(--font-medium);
+    /* Same declaration as the icon's height, so the two cannot drift. */
+    line-height: var(--cld-row-line);
+}
+/* …and the provenance rides the same line, so a row with one is not a
+   fraction of a pixel taller than a row without. */
+#chat-suggested .rdb-action-reason {
+    line-height: var(--cld-row-line);
 }
 #chat-suggested .rdb-action--prompt .rdb-action-title { font-weight: var(--font-medium); }
 

@@ -377,3 +377,32 @@ class TestTheInlineFailure:
         got = _failure(retry=False)
         assert got["hasRetryButton"] is False
         assert "Second failure." in got["finalText"]
+
+
+# ---------------------------------------------------------------------------
+# The suggestion row's own geometry
+# ---------------------------------------------------------------------------
+
+
+def test_the_glyph_and_the_question_share_one_line_box():
+    """The icon sat 3.1px above the text's line centre.
+
+    `align-items: baseline` on a flex row aligns each item's baseline — and an
+    icon span holds no text, so its baseline IS its bottom edge. Aligning that
+    to the text's baseline lifts the whole glyph by the descender space.
+
+    The fix is one length used twice: the row starts both items at the top, and
+    the icon's height IS the title's line-height, so a centred glyph lands on
+    the first line's centre and stays there when a long question wraps.
+    Measured after: 0.01px. This pins the three declarations that produce it,
+    since a CSS geometry test cannot run in this suite.
+    """
+    css = Path("app/web/static/css/chat_dashboard.css").read_text(encoding="utf-8")
+    landing = css[css.index("#chat-suggested {") :]
+    assert "--cld-row-line:" in landing, "the shared line box is gone"
+    assert "align-items: flex-start" in landing, (
+        "the landing row is back on `baseline`, which lifts a text-less icon "
+        "box by the descender space"
+    )
+    for rule in ("height: var(--cld-row-line)", "line-height: var(--cld-row-line)"):
+        assert rule in landing, f"the icon and the title no longer share one line box: {rule}"
