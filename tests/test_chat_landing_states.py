@@ -664,10 +664,13 @@ class TestTheAdminsOwnQuestions:
             # copy, documented where the copy lives — asserting it by keyword
             # here would pin the words and not the property.)
             assert len(s["opener"]) > len(s["text"]) * 3
-            # No "from X" under these: they are about the instance, not about a
-            # governed set the reader might not recognise. The client prints
-            # the provenance line only when `source.name` is non-empty.
+            # No "from X" under these — they came from no governed set — but
+            # not a blank line either. The row sits under an agent's name and
+            # its reach ("Eval Explorer / Model Evaluations"), where an
+            # unlabelled "Who has access to which data?" reads as a question
+            # about THAT package.
             assert s["source"]["name"] == ""
+            assert s["reason"] == "about this instance"
 
     def test_an_unreadable_tool_floor_gates_nothing(self):
         """`None` is "could not read the registry", which concludes nothing —

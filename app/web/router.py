@@ -13847,7 +13847,9 @@ def _chat_tool_floor() -> frozenset[str] | None:
         return None
 
 
-def _chat_starter(text: str, *, kind: str, name: str, opener: str | None = None) -> dict:
+def _chat_starter(
+    text: str, *, kind: str, name: str, opener: str | None = None, reason: str | None = None
+) -> dict:
     """One offerable question, with the provenance and the requirement that
     let a reader (and a test) see WHY it is offerable.
 
@@ -13872,6 +13874,8 @@ def _chat_starter(text: str, *, kind: str, name: str, opener: str | None = None)
     }
     if opener:
         starter["opener"] = opener
+    if reason:
+        starter["reason"] = reason
     return starter
 
 
@@ -13938,7 +13942,19 @@ def _chat_admin_instance_starters(*, is_admin: bool, tools: frozenset[str] | Non
         return []
     out: list[dict] = []
     for title, opener in CHAT_ADMIN_INSTANCE_STARTERS:
-        starter = _chat_starter(title, kind="instance_access", name="", opener=opener)
+        starter = _chat_starter(
+            title,
+            kind="instance_access",
+            name="",
+            opener=opener,
+            # WHAT it is about, because the row sits under an agent's name and
+            # its reach line. Rendered live under "Eval Explorer / Model
+            # Evaluations", "Who has access to which data?" reads as a question
+            # about THAT package — the exact class of misleading offer this
+            # page exists to prevent. The data questions beside it say "from
+            # Revenue Core"; this one says what it is really scoped to.
+            reason="about this instance",
+        )
         if _chat_starter_offerable(starter, tools):
             out.append(starter)
     return out

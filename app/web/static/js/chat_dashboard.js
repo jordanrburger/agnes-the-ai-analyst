@@ -564,7 +564,13 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
         // question comes from, which is the reader's cue for whether to trust
         // the answer before they have one — and it is the visible half of an
         // agent switch: the same slot, different sources under it.
-        reason: _lastProvenance && src && src.name ? `from ${src.name}` : "",
+        // An explicit `reason` from the server wins: a starter that is not
+        // ABOUT a governed set says what it is about instead (the
+        // instance-access questions), and only the server knows which is
+        // which. The provenance switch stays off it — it exists to stop the
+        // row repeating the one source the reach line just named, and this
+        // line is not that source.
+        reason: s.reason || (_lastProvenance && src && src.name ? `from ${src.name}` : ""),
         icon: ICONS.chat,
         available: true,
         // What the row SAYS is not always what gets sent. An authored data
