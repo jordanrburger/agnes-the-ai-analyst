@@ -456,12 +456,26 @@ def _quarantine(path: Path, sandbox_id: str, reason: str) -> None:
     "a record addresses this container", so a file we refuse to load would keep
     its container off the sweep forever — an orphan that nothing can address
     and nothing will remove. The suffix takes it out of ``_list_state_ids``,
-    which only ever reads ``.json``."""
+    which only ever reads ``.json``.
+
+    Deleting is the fallback, because getting the file out of the way is the
+    part that matters and keeping a copy is only a convenience. If even that
+    fails the state directory itself is broken; say so loudly and name what it
+    costs, rather than leaving a silent orphan behind."""
     logger.warning("kai-sandbox %s: quarantining its state file — %s", sandbox_id, reason)
     try:
         path.replace(path.with_suffix(".json.invalid"))
+        return
     except OSError:
-        logger.warning("kai-sandbox %s: could not quarantine %s", sandbox_id, path, exc_info=True)
+        logger.warning("kai-sandbox %s: could not rename %s aside; deleting it", sandbox_id, path, exc_info=True)
+    try:
+        path.unlink()
+    except OSError:
+        logger.exception(
+            "kai-sandbox %s: could not move or delete %s — its container will stay unsweepable until this is fixed",
+            sandbox_id,
+            path,
+        )
 
 
 def _recover(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
@@ -480,20 +494,29 @@ def _recover(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
     # naming ``../../something`` would unlink outside the state directory. The
     # directory sits in the `/data` volume several containers share, so "only
     # we write here" is a property to enforce, not to assume.
-    if str(raw.get("id") or "") != sandbox_id:
-        _quarantine(path, sandbox_id, "it names a different sandbox")
+    if not isinstance(raw, dict) or str(raw.get("id") or "") != sandbox_id:
+        _quarantine(path, sandbox_id, "it is not this sandbox's record")
         return None
-    rec = Sandbox(
-        id=sandbox_id,
-        container_id=str(raw["container_id"]),
-        container_name=str(raw.get("container_name") or CONTAINER_NAME_PREFIX + sandbox_id),
-        created_at=float(raw.get("created_at") or 0),
-        expires_at=(float(raw["expires_at"]) if raw.get("expires_at") is not None else None),
-        state=str(raw.get("state") or STATE_RUNNING),
-        metadata={str(k): str(v) for k, v in (raw.get("metadata") or {}).items()},
-        template_id=str(raw.get("template_id") or DEFAULT_TEMPLATE_ID),
-        paused_at=(float(raw["paused_at"]) if raw.get("paused_at") is not None else None),
-    )
+    try:
+        rec = Sandbox(
+            id=sandbox_id,
+            container_id=str(raw["container_id"]),
+            container_name=str(raw.get("container_name") or CONTAINER_NAME_PREFIX + sandbox_id),
+            created_at=float(raw.get("created_at") or 0),
+            expires_at=(float(raw["expires_at"]) if raw.get("expires_at") is not None else None),
+            state=str(raw.get("state") or STATE_RUNNING),
+            metadata={str(k): str(v) for k, v in (raw.get("metadata") or {}).items()},
+            template_id=str(raw.get("template_id") or DEFAULT_TEMPLATE_ID),
+            paused_at=(float(raw["paused_at"]) if raw.get("paused_at") is not None else None),
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # Well-formed JSON is not the same as a record: a list, a string, a
+        # missing container_id, a non-numeric deadline all parse and then raise
+        # here. Unhandled, that propagates out of `reconcile`, which the
+        # background loop retries forever on the same file — no record ever
+        # recovered, no deadline ever enforced, and every orphan left unswept.
+        _quarantine(path, sandbox_id, "its fields are not readable")
+        return None
     status = _inspect(cfg, rec)
     if status is None:
         return None
