@@ -44235,6 +44235,7 @@
     },
     "/api/chat/sessions/{chat_id}/messages": {
       "get": {
+        "description": "Load one session's transcript \u2014 the route the web client's\n``loadAndRenderHistory()`` calls on every ``/chat?session=<id>`` open,\nincluding the owner's own reload.\n\nAlso admits a live co-drive participant, not just the owner (mirrors\n``reissue_ticket`` right above and ``GET /api/chat/{id}/messages`` in\n``app/api/chat_copresence.py``, which already did): a collaborator\ninvited into a co-session reaches this exact ``chat_id`` from the\n\"Shared with me\" rows on ``/chats`` (``_chats_rows`` in\n``app/web/router.py``), and that link 404ing here \u2014 even though the\nco-drive backend already supports them \u2014 is the reported symptom\n(\"your chat links still aren't working for me\").",
         "operationId": "list_messages_api_chat_sessions__chat_id__messages_get",
         "parameters": [
           {
@@ -44444,7 +44445,7 @@
     },
     "/api/chat/sessions/{chat_id}/ticket": {
       "post": {
-        "description": "Mint a fresh WS ticket for an EXISTING session.\n\nPOST /api/chat/sessions creates a new session every time. When the user\nclicks an old conversation in the sidebar after their WS dropped, the\nfrontend needs a way to re-attach to the SAME chat_id (so history\ncontext continues, message threading is preserved) rather than start\na new one. This endpoint is that path: 404 if the session doesn't\nexist or belongs to someone else, otherwise the same ticket+url shape\nthat ``create_session`` returns.",
+        "description": "Mint a fresh WS ticket for an EXISTING session.\n\nPOST /api/chat/sessions creates a new session every time. When the user\nclicks an old conversation in the sidebar after their WS dropped, the\nfrontend needs a way to re-attach to the SAME chat_id (so history\ncontext continues, message threading is preserved) rather than start\na new one. This endpoint is that path: 404 if the session doesn't\nexist or the caller is neither its owner nor a live co-drive\nparticipant, otherwise the same ticket+url shape that ``create_session``\nreturns.\n\nA live PARTICIPANT (invited via ``POST /api/chat/{id}/invite``, never the\nowner) gets a ``ws_url`` pointing at the participant join route\n(``/sessions/{id}/join``) rather than the owner's primary stream\n(``/sessions/{id}/stream``) \u2014 ``ws_join`` is the one path that calls\n``add_sink`` and fans a joiner's frames in alongside the owner's, while\n``ws_stream`` calls ``attach`` and assumes the single primary driver.\nThis is the ONLY session-open path the web client actually calls (see\n``openSession()`` in chat.js) \u2014 before this, a collaborator who followed\nthe working-looking \"Shared with me\" link on ``/chats`` (built from the\nexact same ``chat_id``, see ``_chats_rows``) 404'd here on every open,\neven though the co-drive backend (invite/join-ticket/leave/fork) already\nsupported them end to end.",
         "operationId": "reissue_ticket_api_chat_sessions__chat_id__ticket_post",
         "parameters": [
           {
