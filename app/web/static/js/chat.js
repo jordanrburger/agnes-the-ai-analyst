@@ -4859,15 +4859,18 @@ let _turnInFlight = false;
  *  running: the turn buffer already covers that case, and reloading now
  *  would wipe the streaming bubble it just started painting. */
 let _historyRecheckPending = false;
-/** True from before `submitUserMessage` can possibly open a socket until
- *  that submit's turn is genuinely tracked (or the submit gives up) — set
- *  ahead of `ensureWsReady()`, cleared alongside the real `setTurnInFlight
- *  (true, ...)` and in the connection-failure return. `_turnInFlight` alone
- *  arrives too late to guard the reconciliation above: a fresh submit draws
- *  its optimistic bubble right after `ensureWsReady()` resolves, but does
- *  not become `_turnInFlight` until AFTER settling attachments and the
- *  (network-round-trip) onboarding check — both let this exact `ready`
- *  arrive and see `_turnInFlight` still false. Never cleared on the
+/** True from the moment `submitUserMessage` draws its (unpersisted)
+ *  optimistic bubble until that submit's turn is genuinely tracked — set
+ *  right before the render, cleared alongside the real `setTurnInFlight
+ *  (true, ...)`. `_turnInFlight` alone arrives too late to guard the
+ *  reconciliation above: the render happens before the onboarding check
+ *  (a network round trip) that precedes `_turnInFlight` going true, and a
+ *  `ready` landing in that gap would otherwise see `_turnInFlight` still
+ *  false. Deliberately NOT armed any earlier (before `ensureWsReady`,
+ *  during attachment settlement) — nothing of THIS submit is on screen yet
+ *  at that point, so the reconciliation must stay free to recover a turn
+ *  that finished while this chat was disconnected, which is exactly what a
+ *  reconnecting submit's own `ready` is there to do. Never cleared on the
  *  onboarding-takeover return: that path's card is just as unpersisted as
  *  the bubble above it, and the one-shot reconciliation this guards has
  *  nothing left to protect against by the next open regardless. */
@@ -7461,9 +7464,6 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // implied by sending it), so an empty box is only empty when nothing came
   // with it.
   if (!text && !pendingAttachments.length) return;
-  // Armed before `ensureWsReady()` can possibly open the socket this submit's
-  // own `ready` will arrive on — see `_localSubmitPending`'s own comment.
-  _localSubmitPending = true;
   // 1. Clear the composer + hide the dashboard SYNCHRONOUSLY so the user
   //    gets immediate visual feedback that their submit was accepted.
   //    Without this they sit watching their typed "ahoj" + the
@@ -7533,10 +7533,6 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // back with the dashboard. Otherwise a chat backend that is down strands
     // the reader in thread chrome for a conversation that never began.
     _markConversationNotStarted();
-    // Nothing was ever drawn on this path (the bubble is step 3, below) —
-    // the reconciliation guard above has nothing of this submit's left to
-    // protect.
-    _localSubmitPending = false;
     return;
   }
   // 3. Now ``#chat-messages`` is stable — render the user bubble and
@@ -7575,6 +7571,14 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // answering — so re-running the whole function to send the message for real
   // drew the user's own text twice. One `user_msg` on the wire and one row
   // persisted, two bubbles on screen, and a reload made the second vanish.
+  //
+  // Armed here, immediately before the bubble it protects — not any earlier:
+  // a `ready` arriving anywhere before this line (waiting on `ensureWsReady`,
+  // settling attachments above) has nothing of THIS submit's on screen yet,
+  // so the reconciliation above must stay free to recover a genuinely
+  // unrelated turn that finished while this chat was disconnected. Only from
+  // here on is there an unpersisted bubble the reconciliation could wipe.
+  _localSubmitPending = true;
   if (echo) renderMessage({ role: "user", content: text });
   lastUserText = text;
   // History stores what the user TYPED. Recalling a prompt must not re-attach

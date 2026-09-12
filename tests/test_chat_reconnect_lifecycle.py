@@ -578,20 +578,34 @@ def _submit_user_message_head() -> str:
     return js[start:end]
 
 
-def test_submit_arms_local_submit_pending_before_the_socket_can_open():
+def test_submit_arms_local_submit_pending_right_before_the_bubble_it_protects():
+    """Arming the flag any earlier — before `ensureWsReady()`, during
+    attachment settlement — has nothing of THIS submit on screen yet to
+    protect, and wrongly suppresses the reconciliation for a genuinely
+    disconnected chat's own reconnect (a turn that finished while it was
+    away, which that `ready` exists to recover)."""
     head = _submit_user_message_head()
     assert "_localSubmitPending = true;" in head
-    assert head.index("_localSubmitPending = true;") < head.index("await ensureWsReady();")
+    arm_pos = head.index("_localSubmitPending = true;")
+    # After the socket is confirmed ready and any attachments are settled —
+    render_pos = head.index('if (echo) renderMessage({ role: "user", content: text });')
+    assert head.index("await ensureWsReady();") < arm_pos
+    if "await ChatAttachments.settle(pendingAttachments);" in head:
+        assert head.index("await ChatAttachments.settle(pendingAttachments);") < arm_pos
+    # — and immediately before the render it exists to protect, not later.
+    assert arm_pos < render_pos
+    assert render_pos - arm_pos < 400  # the render is the very next statement
 
 
-def test_submit_clears_it_on_a_connection_failure():
+def test_submit_does_not_touch_it_on_a_connection_failure():
+    """Nothing was ever drawn on this path, so the flag has nothing to
+    protect — and must stay untouched, so the reconciliation stays free to
+    recover an unrelated turn that finished while this reconnect attempt was
+    still in flight."""
     head = _submit_user_message_head()
-    # Inside the `catch` block, after the composer/attachments are restored —
-    # not before `ensureWsReady()`, which would clear it before it could ever
-    # do its job.
     catch_start = head.index("} catch (err) {")
-    clear_in_catch = head.index("_localSubmitPending = false;", catch_start)
-    assert clear_in_catch < head.index("return;", catch_start)
+    catch_end = head.index("return;", catch_start)
+    assert "_localSubmitPending" not in head[catch_start:catch_end]
 
 
 def test_submit_clears_it_once_the_turn_is_genuinely_tracked():
