@@ -122,8 +122,14 @@ _HOP_BY_HOP = frozenset(
 )
 #: Request headers the proxy never forwards. ``accept-encoding`` so envd never
 #: compresses a stream we flush chunk by chunk; ``x-access-token`` is replaced
-#: by the container's own; ``host`` is the upstream's.
-_REQUEST_DROP = _HOP_BY_HOP | frozenset({"host", "accept-encoding", "x-access-token"})
+#: by the container's own; ``host`` is the upstream's; ``x-api-key`` is the
+#: SHARED GATEWAY KEY — it belongs to the control plane, and the far end of
+#: this proxy is a container running the agent's own code. Nothing sends it on
+#: a data-plane call today (the SDK puts it on control-plane calls only), which
+#: is exactly why it must be dropped here rather than relied upon not to
+#: arrive: a caller that set its headers uniformly would ship the key that
+#: creates and kills every sandbox into every sandbox.
+_REQUEST_DROP = _HOP_BY_HOP | frozenset({"host", "accept-encoding", "x-access-token", "x-api-key"})
 #: Response headers dropped; the body is passed through raw, so ``content-length``
 #: and ``content-encoding`` stay correct and are kept.
 _RESPONSE_DROP = _HOP_BY_HOP
@@ -370,12 +376,29 @@ def _remove_container(container) -> None:
         pass
 
 
+def _is_ours(container, cfg: GatewayConfig, sandbox_id: str) -> bool:
+    """Whether this container is one THIS gateway started for THIS sandbox.
+
+    The record says which container to address, and the record comes from a
+    file in the `/data` volume several containers share. The container id check
+    alone answers "is this the one the file named", which is not the same
+    question: a file naming a container by a name and id its writer knows would
+    pass it. These three labels are written by ``_run_container`` and cannot be
+    changed afterwards, so they are what makes the answer ours to give."""
+    labels = getattr(container, "labels", None) or (container.attrs or {}).get("Config", {}).get("Labels") or {}
+    return (
+        labels.get(OWNER_LABEL) == "1" and labels.get(ID_LABEL) == sandbox_id and labels.get(SCOPE_LABEL) == cfg.scope
+    )
+
+
 def _inspect(cfg: GatewayConfig, rec: Sandbox) -> str | None:
     """The live status of ``rec``'s container — ``running`` or ``paused`` — or
     ``None`` once it is not ours to serve any more, with the cleanup done:
 
     - gone, or a same-named container that is not the one we started (never
       addressed, never removed): the record is dropped;
+    - one whose labels say it is not this gateway's container for this sandbox
+      (same: never addressed, never removed);
     - exited/dead (envd left, OOM, crash): removed. The home is not reachable
       through the SDK any more, so it IS gone — the engine's next connect gets
       the 404 that tells it to build a fresh sandbox.
@@ -393,6 +416,12 @@ def _inspect(cfg: GatewayConfig, rec: Sandbox) -> str | None:
         return None
     if str(container.id) != rec.container_id:
         logger.warning("kai-sandbox %s: container id changed under its record; dropping the record", rec.id)
+        _forget(cfg, rec.id)
+        return None
+    if not _is_ours(container, cfg, rec.id):
+        # Not ours to pause, remove or proxy to — so it is not touched, only
+        # let go of.
+        logger.warning("kai-sandbox %s: its container is not this gateway's; dropping the record", rec.id)
         _forget(cfg, rec.id)
         return None
     status = str(container.status or "")
@@ -420,25 +449,74 @@ def _adopt_status(rec: Sandbox, status: str, *, authoritative: bool) -> None:
         rec.state, rec.paused_at = STATE_RUNNING, None
 
 
+def _quarantine(path: Path, sandbox_id: str, reason: str) -> None:
+    """Move an unusable state file aside, keeping it for a look.
+
+    Leaving it is not an option: ``_sweepable`` reads "a state file exists" as
+    "a record addresses this container", so a file we refuse to load would keep
+    its container off the sweep forever — an orphan that nothing can address
+    and nothing will remove. The suffix takes it out of ``_list_state_ids``,
+    which only ever reads ``.json``.
+
+    Deleting is the fallback, because getting the file out of the way is the
+    part that matters and keeping a copy is only a convenience. If even that
+    fails the state directory itself is broken; say so loudly and name what it
+    costs, rather than leaving a silent orphan behind."""
+    logger.warning("kai-sandbox %s: quarantining its state file — %s", sandbox_id, reason)
+    try:
+        path.replace(path.with_suffix(".json.invalid"))
+        return
+    except OSError:
+        logger.warning("kai-sandbox %s: could not rename %s aside; deleting it", sandbox_id, path, exc_info=True)
+    try:
+        path.unlink()
+    except OSError:
+        logger.exception(
+            "kai-sandbox %s: could not move or delete %s — its container will stay unsweepable until this is fixed",
+            sandbox_id,
+            path,
+        )
+
+
 def _recover(cfg: GatewayConfig, sandbox_id: str) -> Sandbox | None:
     """Rebuild one record from its state file + the live container, or clean up
     what is left when either half is gone. Sync; call via ``to_thread``."""
     path = _state_path(cfg, sandbox_id)
     try:
         raw = json.loads(path.read_text())
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
         return None
-    rec = Sandbox(
-        id=str(raw["id"]),
-        container_id=str(raw["container_id"]),
-        container_name=str(raw.get("container_name") or CONTAINER_NAME_PREFIX + sandbox_id),
-        created_at=float(raw.get("created_at") or 0),
-        expires_at=(float(raw["expires_at"]) if raw.get("expires_at") is not None else None),
-        state=str(raw.get("state") or STATE_RUNNING),
-        metadata={str(k): str(v) for k, v in (raw.get("metadata") or {}).items()},
-        template_id=str(raw.get("template_id") or DEFAULT_TEMPLATE_ID),
-        paused_at=(float(raw["paused_at"]) if raw.get("paused_at") is not None else None),
-    )
+    except ValueError:
+        _quarantine(path, sandbox_id, "it is not readable JSON")
+        return None
+    # The filename IS the id. Without this, ``rec.id`` would be whatever the
+    # file says, and ``_forget`` builds a path out of it — so a state file
+    # naming ``../../something`` would unlink outside the state directory. The
+    # directory sits in the `/data` volume several containers share, so "only
+    # we write here" is a property to enforce, not to assume.
+    if not isinstance(raw, dict) or str(raw.get("id") or "") != sandbox_id:
+        _quarantine(path, sandbox_id, "it is not this sandbox's record")
+        return None
+    try:
+        rec = Sandbox(
+            id=sandbox_id,
+            container_id=str(raw["container_id"]),
+            container_name=str(raw.get("container_name") or CONTAINER_NAME_PREFIX + sandbox_id),
+            created_at=float(raw.get("created_at") or 0),
+            expires_at=(float(raw["expires_at"]) if raw.get("expires_at") is not None else None),
+            state=str(raw.get("state") or STATE_RUNNING),
+            metadata={str(k): str(v) for k, v in (raw.get("metadata") or {}).items()},
+            template_id=str(raw.get("template_id") or DEFAULT_TEMPLATE_ID),
+            paused_at=(float(raw["paused_at"]) if raw.get("paused_at") is not None else None),
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # Well-formed JSON is not the same as a record: a list, a string, a
+        # missing container_id, a non-numeric deadline all parse and then raise
+        # here. Unhandled, that propagates out of `reconcile`, which the
+        # background loop retries forever on the same file — no record ever
+        # recovered, no deadline ever enforced, and every orphan left unswept.
+        _quarantine(path, sandbox_id, "its fields are not readable")
+        return None
     status = _inspect(cfg, rec)
     if status is None:
         return None

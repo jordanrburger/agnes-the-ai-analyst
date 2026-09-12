@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import ClassVar
 
 import docker.errors
@@ -596,6 +597,112 @@ def test_reconcile_removes_labelled_containers_nothing_can_address(gateway):
     assert orphan.removed is True
     assert "agnes-kaisbx-" + sb["sandboxID"] in fake.containers.by_name
     assert sb["sandboxID"] in gw._registry
+
+
+# --- what the proxy must not carry, and what a state file may not claim ----------
+
+
+def test_the_gateway_key_is_never_proxied_into_a_sandbox(gateway):
+    """`X-API-KEY` creates and kills every sandbox on this gateway, and the far
+    end of the proxy is a container running the agent's own code. The SDK puts
+    it on control-plane calls only — which is why dropping it here has to be a
+    rule rather than an assumption about callers."""
+    client, *_ = gateway
+    sb = _create(client).json()
+    r = client.get("/e2b/echo", headers=_data_headers(sb, **AUTH))
+    assert r.status_code == 200
+    seen = r.json()  # the stand-in echoes the headers it was handed
+    assert "x-api-key" not in seen
+    assert seen["x-access-token"] != sb["envdAccessToken"]  # swapped, as always
+
+
+def test_a_record_may_only_address_this_gateways_container_for_this_sandbox(gateway):
+    """The container id check answers "is this the one the file named", which
+    is a different question from "is this ours". A state file naming a
+    container by a name and id its writer knows would pass the first and fail
+    this one — and the container is let go of, never touched."""
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    container.labels = {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.scope": "someone-else"}
+    gw.reset_state()
+
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert container.removed is False  # not ours to remove
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 502
+
+
+def test_an_unusable_state_file_stops_blocking_the_sweep(gateway):
+    """`_sweepable` reads "a state file exists" as "a record addresses this
+    container". A file we refuse to load would therefore keep its container off
+    the sweep for good — an orphan nothing can address and nothing removes."""
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    (state_dir / f"{sid}.json").write_text("{ this is not json")
+    fake.containers.by_name["agnes-kaisbx-" + sid].attrs["Created"] = "2026-01-01T00:00:00Z"
+    gw.reset_state()
+
+    assert _run(gw.reconcile()) is True
+    assert fake.containers.by_name.get("agnes-kaisbx-" + sid) is None  # swept, not orphaned
+    assert not (state_dir / f"{sid}.json").exists()
+    assert (state_dir / f"{sid}.json.invalid").read_text() == "{ this is not json"  # kept for a look
+
+
+def test_well_formed_json_that_is_not_a_record_is_quarantined_too(gateway):
+    """Parsing is not the same as being a record. A list, a string, a missing
+    `container_id`, a non-numeric deadline — all valid JSON that then raises
+    while the record is built. Unhandled, that propagates out of `reconcile`,
+    which the background loop retries forever on the same file: no record ever
+    recovered, no deadline ever enforced, every orphan left unswept."""
+    client, fake, _envd, state_dir = gateway
+    bodies = ["[]", '"a string"', "123", '{"id": "%s"}', '{"id": "%s", "container_id": 1, "expires_at": "soon"}']
+    for body in bodies:
+        sb = _create(client).json()
+        sid = sb["sandboxID"]
+        (state_dir / f"{sid}.json").write_text(body.replace("%s", sid))
+        fake.containers.by_name["agnes-kaisbx-" + sid].attrs["Created"] = "2026-01-01T00:00:00Z"
+        gw.reset_state()
+
+        assert _run(gw.reconcile()) is True  # never raises, never wedges the loop
+        assert fake.containers.by_name.get("agnes-kaisbx-" + sid) is None  # swept, not orphaned
+        assert (state_dir / f"{sid}.json.invalid").exists()
+
+
+def test_a_state_file_that_cannot_be_renamed_aside_is_deleted(gateway, monkeypatch):
+    """Getting the file out of the way is the part that matters; keeping a copy
+    is a convenience. A file left in place would pin its container out of the
+    sweep's reach for good."""
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    (state_dir / f"{sid}.json").write_text("{ not json")
+    fake.containers.by_name["agnes-kaisbx-" + sid].attrs["Created"] = "2026-01-01T00:00:00Z"
+    monkeypatch.setattr(Path, "replace", lambda self, target: (_ for _ in ()).throw(OSError("read-only")), raising=True)
+    gw.reset_state()
+
+    assert _run(gw.reconcile()) is True
+    assert not (state_dir / f"{sid}.json").exists()
+    assert fake.containers.by_name.get("agnes-kaisbx-" + sid) is None
+
+
+def test_a_state_file_naming_a_different_sandbox_is_ignored(gateway):
+    """`_forget` builds a filesystem path out of the record's id, so the id has
+    to be the filename and not whatever the file says. The state directory
+    lives in the `/data` volume several containers share, so this is enforced
+    rather than assumed."""
+    client, _fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    saved = json.loads((state_dir / f"{sid}.json").read_text())
+    saved["id"] = "../../../../tmp/kai000000000000"
+    (state_dir / f"{sid}.json").write_text(json.dumps(saved))
+    gw.reset_state()
+
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert sid not in gw._registry
+    assert (state_dir / f"{sid}.json.invalid").exists()  # aside, so the sweep can see the container
 
 
 # --- primitives ----------------------------------------------------------------
