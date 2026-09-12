@@ -411,10 +411,13 @@ def _feedback_repo() -> Any:
     return chat_message_feedback_repo()
 
 
-def _can_rate(repo: ChatRepository, session: Any, user: dict) -> bool:
+def _is_owner_or_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
     """Owner, or a live participant — the same authority `chat_copresence`
-    reads for a shared session. A repo that cannot answer the participants
-    question (e.g. no `_participants_pg` wired) fails toward "cannot rate"
+    reads for a shared session. Used everywhere a session-scoped route must
+    admit BOTH the owner and an invited co-drive collaborator (rating a
+    turn, minting a WS ticket, loading message history), while a stranger
+    still gets refused. A repo that cannot answer the participants question
+    (e.g. no `_participants_pg` wired) fails toward "cannot view/rate"
     rather than a 500."""
     if session.user_email == user["email"]:
         return True
@@ -422,7 +425,7 @@ def _can_rate(repo: ChatRepository, session: Any, user: dict) -> bool:
         return any(
             p.user_email == user["email"] and p.left_at is None for p in repo.get_session_participants(session.id)
         )
-    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "cannot rate", not a 500
+    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "cannot view/rate", not a 500
         return False
 
 
@@ -453,7 +456,7 @@ async def submit_feedback(
     _reject_restricted_principal(user, "rate an answer")
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or not _can_rate(repo, s, user):
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
         raise HTTPException(404)
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
@@ -716,12 +719,27 @@ async def reissue_ticket(
     frontend needs a way to re-attach to the SAME chat_id (so history
     context continues, message threading is preserved) rather than start
     a new one. This endpoint is that path: 404 if the session doesn't
-    exist or belongs to someone else, otherwise the same ticket+url shape
-    that ``create_session`` returns.
+    exist or the caller is neither its owner nor a live co-drive
+    participant, otherwise the same ticket+url shape that ``create_session``
+    returns.
+
+    A live PARTICIPANT (invited via ``POST /api/chat/{id}/invite``, never the
+    owner) gets a ``ws_url`` pointing at the participant join route
+    (``/sessions/{id}/join``) rather than the owner's primary stream
+    (``/sessions/{id}/stream``) — ``ws_join`` is the one path that calls
+    ``add_sink`` and fans a joiner's frames in alongside the owner's, while
+    ``ws_stream`` calls ``attach`` and assumes the single primary driver.
+    This is the ONLY session-open path the web client actually calls (see
+    ``openSession()`` in chat.js) — before this, a collaborator who followed
+    the working-looking "Shared with me" link on ``/chats`` (built from the
+    exact same ``chat_id``, see ``_chats_rows``) 404'd here on every open,
+    even though the co-drive backend (invite/join-ticket/leave/fork) already
+    supported them end to end.
     """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    is_participant = s is not None and s.user_email != user["email"] and _is_owner_or_live_participant(repo, s, user)
+    if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
@@ -735,10 +753,11 @@ async def reissue_ticket(
     # mints tickets, it just reports False and the client behaves as before.
     mgr = getattr(request.app.state, "chat_manager", None)
     turn_in_flight = bool(mgr is not None and mgr.is_turn_in_flight(chat_id))
+    ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
         "ws_ticket": ticket,
-        "ws_url": f"/api/chat/sessions/{chat_id}/stream?ticket={ticket}",
+        "ws_url": f"/api/chat/sessions/{chat_id}/{ws_path}?ticket={ticket}",
         "turn_in_flight": turn_in_flight,
     }
 
@@ -746,8 +765,10 @@ async def reissue_ticket(
 def _message_sources(m, user: dict) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
-    route is owner-only (a non-owner 404s above), so resolution is always
-    scoped to the same account the row belongs to."""
+    route admits only the owner or a live co-drive participant (a stranger
+    404s above), so resolution is always scoped to the CALLER's own access,
+    never the row owner's — a participant sees exactly the sources their own
+    grants would show them, same as the owner would for themselves."""
     sources = sources_verdict(m.content or "", m.tool_calls, parts_to_tool_results(m.parts)).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)
@@ -761,9 +782,22 @@ async def list_messages(
     after_id: str | None = None,
     user: dict = Depends(require_chat_access),
 ):
+    """Load one session's transcript — the route the web client's
+    ``loadAndRenderHistory()`` calls on every ``/chat?session=<id>`` open,
+    including the owner's own reload.
+
+    Also admits a live co-drive participant, not just the owner (mirrors
+    ``reissue_ticket`` right above and ``GET /api/chat/{id}/messages`` in
+    ``app/api/chat_copresence.py``, which already did): a collaborator
+    invited into a co-session reaches this exact ``chat_id`` from the
+    "Shared with me" rows on ``/chats`` (``_chats_rows`` in
+    ``app/web/router.py``), and that link 404ing here — even though the
+    co-drive backend already supports them — is the reported symptom
+    ("your chat links still aren't working for me").
+    """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
         raise HTTPException(404)
     msgs = repo.list_messages(chat_id, after_id=after_id)
     return [
@@ -783,8 +817,9 @@ async def list_messages(
             # prompt must not surface under the owner's history) and
             # `renderMessage`'s peer-attribution badge, which otherwise
             # disappears on every reload. `/api/chat/copresence` already
-            # exposes the field to participants and this route is owner-only
-            # (a non-owner 404s above), so it discloses nothing new.
+            # exposed the field to participants, and this route now admits
+            # them too (a stranger still 404s above), so it discloses
+            # nothing new.
             "sender_email": m.sender_email,
             # Raw datetime, not .isoformat() — the app's datetime encoder
             # (app/serialization.py) labels the naive-UTC value `+00:00`;
