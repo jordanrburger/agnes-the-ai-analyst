@@ -276,9 +276,14 @@ right when someone writes it, in order of how easy they are to get wrong:
 **The rare half — the VM recreate — is what §4-§7 describe, and it is not worth
 it.** Reasons, in order:
 
-1. **The frequency is low and entirely under our control.** A VM recreate
-   happens when the startup script changes: some deployments see that rarely,
-   the dev instance often, and on dev losing a chat's files is not expensive.
+1. **The frequency is low and entirely under our control — more so than it
+   first looks.** A module change does not recreate a VM on its own:
+   `lifecycle { ignore_changes = [metadata_startup_script] }`
+   (`infra/modules/customer-instance/main.tf:886`) means a startup-script
+   change never touches a running instance. A recreate happens only when an
+   operator asks for one by name — `terraform apply -replace=…`, or a
+   `recreate_targets` run. So the loss is never a surprise: somebody is at the
+   keyboard, and can look before they do it.
    The operator's k8s gateway needs snapshots because a Pod can be evicted or
    rescheduled at any moment by something that is not us — a single-host Docker
    deployment has no equivalent pressure, and the pressure it does have is the
