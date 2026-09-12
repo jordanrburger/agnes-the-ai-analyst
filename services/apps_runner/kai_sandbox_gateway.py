@@ -49,6 +49,14 @@ so an engine build that passes against one passes against the other:
   404 or 503: a 404 on a stream becomes ``Code.Unimplemented`` and a 503 on
   ``/files`` is unmapped, both of which the engine misreads.
 
+- ``KAI_SANDBOX_WARM_POOL`` (default 0, off) keeps that many pre-started
+  containers around so a create is a ``docker rename`` instead of a container
+  start plus envd's TLS boot. Docker cannot re-label a running container, so
+  unlike the operator's Pod adoption the rename is the whole mechanism: a
+  spare is minted with the sandbox id it will keep and is named
+  ``agnes-kaisbx-spare-<id>`` until a create renames it to
+  ``agnes-kaisbx-<id>``.
+
 State is the Docker daemon plus one small JSON per sandbox under
 ``KAI_SANDBOX_STATE_DIR`` (deadline, state, metadata). The sidecar container
 is replaced on every auto-upgrade tick, so nothing that matters lives only in
@@ -88,6 +96,15 @@ SANDBOX_ID_RE = re.compile(r"^kai[0-9a-f]{12}$")
 #: The e2b SDK refuses any other key shape client-side before it makes a call.
 API_KEY_RE = re.compile(r"^e2b_[0-9a-f]+$")
 CONTAINER_NAME_PREFIX = "agnes-kaisbx-"
+#: A warm-pool container is named ``agnes-kaisbx-spare-<id>`` and adoption
+#: renames it to ``agnes-kaisbx-<id>``. The name carries that distinction
+#: because on Docker it is the ONLY thing a running container can change:
+#: labels are fixed at create, so the k8s operator's trick of re-labelling a
+#: pre-started Pod has no counterpart here. Everything else about a spare is
+#: already its future self — the id below is minted when the spare starts, so
+#: ``ID_LABEL``, ``KAI_SANDBOX_ID`` in the container's env and the name after
+#: the rename all agree, and nothing has to be rewritten at adoption.
+SPARE_NAME_INFIX = "spare-"
 OWNER_LABEL = "agnes.kai-sandbox"
 ID_LABEL = "agnes.kai-sandbox.id"
 #: Which gateway a container belongs to. Docker labels are daemon-wide while
@@ -160,6 +177,8 @@ class GatewayConfig:
     proxy_ready_timeout_s: float
     paused_max_age_s: float
     envd_port: int
+    warm_pool: int
+    spare_max_age_s: float
 
     @property
     def api_key_valid(self) -> bool:
@@ -201,6 +220,11 @@ def _cfg() -> GatewayConfig:
         proxy_ready_timeout_s=_env_float("KAI_SANDBOX_PROXY_READY_TIMEOUT_S", 120, minimum=0, maximum=600),
         paused_max_age_s=_env_float("KAI_SANDBOX_PAUSED_MAX_AGE_S", 14 * 24 * 3600, minimum=60),
         envd_port=int(_env_float("KAI_SANDBOX_ENVD_PORT", 49983, minimum=1, maximum=65535)),
+        # Off by default, like the operator's own pool: a spare is a container
+        # of the sandbox image sitting on the host's memory budget, so an
+        # operator opts in per deployment rather than inheriting it.
+        warm_pool=int(_env_float("KAI_SANDBOX_WARM_POOL", 0, minimum=0, maximum=64)),
+        spare_max_age_s=_env_float("KAI_SANDBOX_SPARE_MAX_AGE_S", 6 * 3600, minimum=60),
     )
 
 
@@ -283,10 +307,19 @@ class Sandbox:
 
 _registry: dict[str, Sandbox] = {}
 
+#: Serializes warm-pool claims and retirements. A record's own lock cannot do
+#: this job: a spare has no record until the create that adopts it, and the
+#: thing two concurrent creates would race for is the choice of WHICH
+#: container to rename. Loop-bound like the per-record lock, for the same
+#: reason (tests drive the app through a fresh portal per request).
+_pool_lock_holder: dict[str, Any] = {"lock": None, "loop": None}
+
 
 def reset_state() -> None:
     """Forget every in-memory record (tests; the files and containers stay)."""
     _registry.clear()
+    _pool_lock_holder["lock"], _pool_lock_holder["loop"] = None, None
+    _reset_pool_cache()
 
 
 def _lock(rec: Sandbox) -> asyncio.Lock:
@@ -294,6 +327,34 @@ def _lock(rec: Sandbox) -> asyncio.Lock:
     if rec.lock is None or rec.lock_loop is not loop:
         rec.lock, rec.lock_loop = asyncio.Lock(), loop
     return rec.lock
+
+
+def _pool_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    if _pool_lock_holder["lock"] is None or _pool_lock_holder["loop"] is not loop:
+        _pool_lock_holder["lock"], _pool_lock_holder["loop"] = asyncio.Lock(), loop
+    return _pool_lock_holder["lock"]
+
+
+def _new_sandbox_id() -> str:
+    """``kai`` + 48 random bits — the operator's own shape, and a DNS-1123
+    label once the container-name prefix is in front of it."""
+    return "kai" + secrets.token_hex(6)
+
+
+def _spare_name(sandbox_id: str) -> str:
+    return CONTAINER_NAME_PREFIX + SPARE_NAME_INFIX + sandbox_id
+
+
+def _is_spare_name(name: str) -> bool:
+    return name.startswith(CONTAINER_NAME_PREFIX + SPARE_NAME_INFIX)
+
+
+def _spare_id(name: str) -> str:
+    """The sandbox id a spare container was minted with, or ``""`` if its name
+    is not one this gateway wrote."""
+    sandbox_id = name[len(CONTAINER_NAME_PREFIX) + len(SPARE_NAME_INFIX) :]
+    return sandbox_id if SANDBOX_ID_RE.match(sandbox_id) else ""
 
 
 def _state_path(cfg: GatewayConfig, sandbox_id: str) -> Path:
@@ -590,6 +651,14 @@ def _sweepable(cfg: GatewayConfig, container, known: set[str], now: float) -> bo
     name = str(getattr(container, "name", "") or "")
     if not name.startswith(CONTAINER_NAME_PREFIX) or name in known:
         return False
+    if _is_spare_name(name):
+        # A pool container is deliberately nobody's sandbox, so the "no record
+        # can address it" test says nothing about it; `maintain_pool` retires
+        # it by age and state instead. It IS unaddressable once there is no
+        # pool, and that is also how a pool drains: `KAI_SANDBOX_WARM_POOL`
+        # reaches this process only on a container recreate, and reconcile
+        # runs once per start.
+        return cfg.warm_pool <= 0
     sandbox_id = name[len(CONTAINER_NAME_PREFIX) :]
     if sandbox_id in _registry or _state_path(cfg, sandbox_id).exists():
         return False
@@ -790,7 +859,11 @@ async def _await_ready(rec: Sandbox, cfg: GatewayConfig, timeout_s: float) -> bo
 # ---------------------------------------------------------------------------
 
 
-def _run_container(cfg: GatewayConfig, sandbox_id: str, creds: Credentials):
+def _run_container(cfg: GatewayConfig, sandbox_id: str, creds: Credentials, *, spare: bool = False):
+    """Start one sandbox container. A spare differs in its NAME and nothing
+    else — same image, same credentials, same limits, same labels including
+    ``ID_LABEL`` — because a rename is the only part of this a running
+    container can be made to change later."""
     client = _docker()
     nets = [n for n in client.networks.list(names=[cfg.network]) if getattr(n, "name", None) == cfg.network]
     if not nets:
@@ -798,7 +871,7 @@ def _run_container(cfg: GatewayConfig, sandbox_id: str, creds: Credentials):
         # here would leave the sidecar itself outside it. docker-compose.yml
         # defines the network and attaches apps-runner to it.
         raise _ApiError(503, f"sandbox network {cfg.network!r} does not exist; define it in docker-compose.yml")
-    name = CONTAINER_NAME_PREFIX + sandbox_id
+    name = _spare_name(sandbox_id) if spare else CONTAINER_NAME_PREFIX + sandbox_id
     container = client.containers.run(
         cfg.image,
         name=name,
@@ -860,6 +933,354 @@ def _unpause_container(rec: Sandbox) -> None:
         except docker.errors.APIError as exc:
             if exc.status_code != 409:  # 409 = a concurrent connect won the race
                 raise
+
+
+# ---------------------------------------------------------------------------
+# Warm pool — pre-started containers a create can adopt instead of starting one
+#
+# A create costs a container start plus envd's TLS boot (~1.5 s on a small VM),
+# and that whole cost is on the wire in front of a user who has just sent their
+# first message. The k8s operator answers this with pre-started Pods it adopts
+# by re-labelling; Docker cannot re-label a running container, so adoption here
+# is a RENAME — see SPARE_NAME_INFIX for why that is enough.
+#
+# Off by default (`KAI_SANDBOX_WARM_POOL=0`): a spare is a container of the
+# sandbox image holding its share of the host's memory whether or not anyone
+# chats.
+# ---------------------------------------------------------------------------
+
+
+#: A spare younger than this is not offered to a create. Its envd is probably
+#: still booting, and the create would then either wait for it (no faster than
+#: a cold start, but with a rename in front) or read the failed probe as a
+#: broken container and destroy one that was about to be fine. Below the
+#: pool's refill interval, so a replacement started right after a claim is
+#: claimable again by the tick after next.
+_SPARE_CLAIMABLE_AFTER_S = 5.0
+#: How many spares one create may try before giving up and starting its own.
+#: Every attempt past the first costs a health probe on the critical path.
+_SPARE_CLAIM_ATTEMPTS = 2
+
+
+def _wanted_image_id(cfg: GatewayConfig) -> str:
+    """The image id ``KAI_SANDBOX_IMAGE`` resolves to right now, or ``""`` when
+    the daemon cannot say.
+
+    Resolved, not compared by name: an image bump is delivered here as a new
+    `.env` value AND, on a mutable tag, as the same name pointing somewhere
+    else — ``agnes-auto-upgrade`` re-pulls the tag on every tick. Only the id
+    catches both."""
+    try:
+        return str(_docker().images.get(cfg.image).id or "")
+    except Exception:
+        # Never retire or refuse a pool on a lookup that failed: an unresolvable
+        # image is a problem for `containers.run`, not a reason to throw away
+        # working containers.
+        logger.warning(
+            "kai-sandbox pool: could not resolve image %r; skipping the image check", cfg.image, exc_info=True
+        )
+        return ""
+
+
+def _container_image_id(container) -> str:
+    return str((container.attrs or {}).get("Image") or "")
+
+
+def _list_spare_containers(cfg: GatewayConfig) -> list:
+    """This gateway's pool containers, oldest first (so the pool drains in the
+    order it filled and no spare quietly rots at the back). Sync."""
+    spares = [c for c in _list_labelled_containers(cfg) if _is_spare_name(str(getattr(c, "name", "") or ""))]
+    now = time.time()
+    spares.sort(key=lambda c: _container_age_s(c, now) or 0.0, reverse=True)
+    return spares
+
+
+#: What the last pool pass saw: the image ``KAI_SANDBOX_IMAGE`` resolved to, and
+#: the spares it left behind, oldest first. A create reads this instead of
+#: asking the daemon, because asking is most of what a warm create would cost —
+#: measured on a dev VM, `images.get` is 77 ms and the labelled `containers.list`
+#: 40 ms, against 11 ms for the rename that is the actual work. The pass refills
+#: it every tick under the pool lock.
+#:
+#: Nothing here is trusted on its own. Every candidate is re-fetched by name and
+#: re-checked (ours, this sandbox's, this image, running, old enough) before it
+#: is renamed, so a stale entry costs a skipped candidate and never a wrong
+#: adoption. An EMPTY cache means "no pass has run yet" and a create simply
+#: starts its own container — which is also what closes the window after an
+#: image bump delivered the normal way: the process is recreated for the new
+#: `.env`, so its cache starts empty and the first pass is what fills it.
+#:
+#: The one thing a create takes on trust is WHICH image is current, and it is
+#: at most one tick (5 s) out of date — the case being a mutable tag re-pulled
+#: under a running sidecar, which `agnes-auto-upgrade` does every tick. The
+#: exposure is one create adopting a spare of the image that was current a
+#: moment ago; the pass then retires the rest. Resolving it per create instead
+#: costs 77 ms of the ~100 ms a warm create takes (measured on a dev VM), which
+#: is a poor trade for closing a five-second window on a self-correcting fault.
+_pool_cache: dict[str, Any] = {"image_id": "", "spares": [], "at": 0.0}
+
+
+def _reset_pool_cache() -> None:
+    _pool_cache.update({"image_id": "", "spares": [], "at": 0.0})
+
+
+def _spare_is_ours(container, cfg: GatewayConfig, sandbox_id: str) -> bool:
+    """Whether this really is this gateway's pool container for this id.
+
+    The cache holds names, and a name can be reused. These three labels are
+    written by ``_run_container`` and cannot be changed afterwards, so they are
+    what makes the answer ours to give."""
+    labels = getattr(container, "labels", None) or (container.attrs or {}).get("Config", {}).get("Labels") or {}
+    return (
+        labels.get(OWNER_LABEL) == "1" and labels.get(ID_LABEL) == sandbox_id and labels.get(SCOPE_LABEL) == cfg.scope
+    )
+
+
+def _claim_spare(cfg: GatewayConfig) -> Sandbox | None:
+    """Rename the oldest usable pool container into a sandbox, register it, and
+    return its record.
+
+    The rename IS the claim, and it happens under the pool lock: two creates
+    must never rename the same container, which Docker would happily let them
+    do (docker-py renames by container id, so the loser would not even get a
+    conflict — it would just win, and one of the two records would point at a
+    container that is no longer named what the record says).
+
+    The record is built and registered HERE, in the same thread and before this
+    returns, because a container that has been renamed but is not yet in the
+    registry looks to ``reconcile`` like a sandbox whose record nobody wrote —
+    and the sweep's grace period cannot save it, since that reads the
+    container's AGE and a spare is old on purpose. Doing it in the caller once
+    the thread returns leaves a window: the loop is free to run the reconcile
+    task before this coroutine resumes.
+
+    Anything unusable found on the way is removed rather than skipped: a
+    container this function refuses is one nothing will ever address again.
+    Sync; call via ``to_thread`` while holding the lock."""
+    import docker.errors  # type: ignore[import-untyped]
+
+    now = time.time()
+    wanted_image = str(_pool_cache["image_id"] or "")
+    candidates: list[str] = list(_pool_cache["spares"] or [])
+    if not wanted_image or not candidates:
+        return None  # no pass has run yet, or it left nothing — start a container
+    for name in candidates:
+        sandbox_id = _spare_id(name)
+        if not sandbox_id:
+            _pool_cache["spares"].remove(name)
+            continue
+        try:
+            # By name, not from the cached object: the cache is a hint, and one
+            # inspect is what turns it back into a fact. Also the only place the
+            # container's env and IP come from — a listing carries neither.
+            container = _docker().containers.get(name)
+            if not _spare_is_ours(container, cfg, sandbox_id):
+                # A name we no longer own. Not ours to remove, only to forget.
+                _pool_cache["spares"].remove(name)
+                continue
+            age = _container_age_s(container, now)
+            if _container_image_id(container) != wanted_image:
+                # A deploy bumped the image. Cold creates would already be on
+                # the new one, so adopting this would serve the previous sandbox
+                # build to a chat — the deployment would look applied and not be.
+                _retire(name, sandbox_id, "it runs the previous image", container)
+                continue
+            if age is not None and age >= cfg.spare_max_age_s:
+                _retire(name, sandbox_id, f"older than {cfg.spare_max_age_s:.0f}s", container)
+                continue
+            if age is not None and age < _SPARE_CLAIMABLE_AFTER_S:
+                continue  # still booting; leave it for a later create
+            if str(container.status or "") != STATE_RUNNING:
+                _retire(name, sandbox_id, f"it is {container.status}", container)
+                continue
+            container.rename(CONTAINER_NAME_PREFIX + sandbox_id)
+        except docker.errors.NotFound:
+            _pool_cache["spares"].remove(name)  # gone under us; the next one will do
+            continue
+        except docker.errors.APIError:
+            logger.warning("kai-sandbox pool: could not claim spare %s", sandbox_id, exc_info=True)
+            continue
+        # Claimed. Out of the cache under the same lock that put it there, so a
+        # second create cannot pick it up between here and the next pass.
+        _pool_cache["spares"].remove(name)
+        rec = Sandbox(
+            id=sandbox_id,
+            container_id=str(container.id),
+            container_name=CONTAINER_NAME_PREFIX + sandbox_id,
+            created_at=time.time(),  # the sandbox starts now, whatever the container's age
+            expires_at=None,
+            state=STATE_RUNNING,
+            metadata={},
+            template_id=DEFAULT_TEMPLATE_ID,
+        )
+        _hydrate(rec, container, cfg)
+        # Registered before this returns — see the docstring. Nothing can
+        # address the id yet either way: the engine only learns it from the 201
+        # that has not been sent.
+        _registry[sandbox_id] = rec
+        return rec
+    return None
+
+
+def _retire(name: str, sandbox_id: str, reason: str, container) -> None:
+    """Remove a spare and forget it, from either the claim path or a pass.
+
+    Best-effort by design. This runs on the create path, and `_remove_container`
+    suppresses only ``NotFound`` — so a transient daemon error on a cleanup
+    nobody asked for would otherwise escape the claim and turn
+    ``POST /sandboxes`` into a 500. Forgetting it is the part that matters; the
+    next pass retires it again, and counts what it still holds."""
+    import docker.errors  # type: ignore[import-untyped]
+
+    logger.info("kai-sandbox pool: removing spare %s — %s", sandbox_id or name, reason)
+    with contextlib.suppress(ValueError):
+        _pool_cache["spares"].remove(name)
+    try:
+        _remove_container(container)
+    except docker.errors.DockerException:
+        logger.warning("kai-sandbox pool: could not remove spare %s", sandbox_id or name, exc_info=True)
+
+
+async def _adopt_spare(cfg: GatewayConfig) -> Sandbox | None:
+    """A pool container turned into a running sandbox record, or ``None`` when
+    the pool has nothing to give and the caller should start its own.
+
+    envd is verified AFTER the claim, not before: the claim has to be one
+    locked step, and a spare old enough to be offered has had well over a
+    second to finish booting — so a failed probe here means genuinely broken,
+    and the container is removed rather than handed to a chat that would find
+    nothing listening."""
+    for _ in range(_SPARE_CLAIM_ATTEMPTS):
+        try:
+            async with _pool_lock():
+                rec = await asyncio.to_thread(_claim_spare, cfg)
+        except Exception:
+            # The pool is an optimization and must never be the reason a chat
+            # fails to start. Anything it cannot handle — an unreachable daemon
+            # included — falls back to starting a container, which is what a
+            # deployment without a pool does anyway and which will surface the
+            # real error itself if the daemon truly is gone.
+            logger.warning("kai-sandbox pool: claim failed; falling back to a cold start", exc_info=True)
+            return None
+        if rec is None:
+            return None
+        if await _envd_healthy(rec, cfg):
+            return rec
+        logger.warning("kai-sandbox pool: spare %s has no working envd; removing it", rec.id)
+        _forget(cfg, rec.id)  # drops the record and closes its client
+        await asyncio.to_thread(_remove_by_record, rec)
+    return None
+
+
+def _remove_spare_by_name(name: str) -> bool:
+    """Remove one pool container by name. ``False`` when it is still there —
+    the daemon refused, and the caller has to account for what it still holds.
+    Sync; call via ``to_thread``."""
+    import docker.errors  # type: ignore[import-untyped]
+
+    try:
+        container = _docker().containers.get(name)
+    except docker.errors.NotFound:
+        return True  # already gone, which is what we wanted
+    except docker.errors.DockerException:
+        logger.warning("kai-sandbox pool: could not reach spare %s", name, exc_info=True)
+        return False
+    try:
+        _remove_container(container)
+    except docker.errors.DockerException:
+        logger.warning("kai-sandbox pool: could not remove spare %s", name, exc_info=True)
+        return False
+    return True
+
+
+def _start_spare(cfg: GatewayConfig) -> str:
+    """Start one pool container, already carrying the identity it will keep."""
+    sandbox_id = _new_sandbox_id()
+    _run_container(cfg, sandbox_id, mint_credentials(), spare=True)
+    return sandbox_id
+
+
+async def maintain_pool() -> None:
+    """One pool pass: retire what is not usable, then start at most one spare.
+
+    One per pass on purpose. A pool of three refills over three ticks instead
+    of pulling three containers of a ~1.2 GB image into memory at once, which
+    on the small VMs this runs on competes with the very chat the pool exists
+    to speed up. Does nothing at all when the pool is off — a leftover spare
+    is then removed by ``reconcile`` at the next start, which is also when a
+    changed ``KAI_SANDBOX_WARM_POOL`` reaches this process."""
+    cfg = _cfg()
+    if cfg.warm_pool <= 0:
+        _reset_pool_cache()
+        return
+    now = time.time()
+    async with _pool_lock():
+        try:
+            spares = await asyncio.to_thread(_list_spare_containers, cfg)
+        except Exception:
+            logger.warning("kai-sandbox pool: could not list spares; retrying next pass", exc_info=True)
+            return
+        wanted_image = await asyncio.to_thread(_wanted_image_id, cfg)
+        alive: list[str] = []
+        # Containers this pass wanted gone and could not remove. They are not
+        # offered to a create — the reason they are being retired has not gone
+        # away — but they are still holding their memory and CPU share, so they
+        # count against the budget. Without that, a daemon refusing one removal
+        # would have the pool start a replacement every pass and grow without
+        # bound, each one over the ceiling an operator set.
+        occupying = 0
+        for container in spares:
+            name = str(getattr(container, "name", "") or "")
+            age = _container_age_s(container, now)
+            status = str(getattr(container, "status", "") or "")
+            if wanted_image and _container_image_id(container) != wanted_image:
+                reason = "it runs the previous image"
+            elif age is not None and age >= cfg.spare_max_age_s:
+                reason = f"older than {cfg.spare_max_age_s:.0f}s"
+            elif status and status != STATE_RUNNING:
+                reason = f"it is {status}"
+            else:
+                alive.append(name)
+                continue
+            logger.info("kai-sandbox pool: removing spare %s — %s", _spare_id(name) or name, reason)
+            try:
+                await asyncio.to_thread(_remove_container, container)
+            except Exception:
+                # A transient daemon error on one retirement must not end the
+                # pass, let alone the loop this runs in. The spare stays, and
+                # the next pass tries again.
+                occupying += 1
+                logger.warning("kai-sandbox pool: could not remove spare %s", _spare_id(name) or name, exc_info=True)
+        # Over target — the knob was lowered. Shed from the oldest end: those
+        # are the ones closest to their max age, so the pool keeps the capacity
+        # that will last longest. Without this the excess would sit there until
+        # age retirement six hours later, well over the ceiling just set.
+        excess = len(alive) + occupying - cfg.warm_pool
+        for name in alive[:excess] if excess > 0 else []:
+            logger.info("kai-sandbox pool: removing spare %s — pool is over its target", _spare_id(name) or name)
+            if await asyncio.to_thread(_remove_spare_by_name, name):
+                alive.remove(name)
+            # If it could not be removed it simply stays in the pool: unlike a
+            # retirement, there is nothing wrong with this container — there
+            # are just too many of them, and the next pass tries again.
+        # What a create will read instead of asking the daemon itself. Only ever
+        # written here, under the lock, and only with what this pass just
+        # verified — an unresolvable image leaves the id empty, which reads as
+        # "do not adopt" rather than "adopt anything".
+        _pool_cache.update({"image_id": wanted_image, "spares": alive, "at": now})
+        short = cfg.warm_pool - len(alive) - occupying
+    if short <= 0:
+        return
+    # Outside the lock: starting a container takes about as long as the create
+    # this pool exists to shorten, and a create arriving meanwhile must not
+    # queue behind it. At worst the count is stale by one and the next pass
+    # corrects it — only ever downwards, since a pass starts one spare.
+    try:
+        sandbox_id = await asyncio.to_thread(_start_spare, cfg)
+    except Exception:
+        logger.warning("kai-sandbox pool: could not start a spare; retrying next pass", exc_info=True)
+        return
+    logger.info("kai-sandbox pool: started spare %s (%d of %d)", sandbox_id, cfg.warm_pool - short + 1, cfg.warm_pool)
 
 
 def _remove_by_record(rec: Sandbox) -> None:
@@ -999,22 +1420,31 @@ async def create_sandbox(request: Request, x_api_key: str | None = Header(defaul
     if not cfg.image:
         raise _ApiError(503, "gateway has no KAI_SANDBOX_IMAGE configured")
 
-    sandbox_id = "kai" + secrets.token_hex(6)
-    creds = mint_credentials()
-    container = await asyncio.to_thread(_run_container, cfg, sandbox_id, creds)
-    rec = Sandbox(
-        id=sandbox_id,
-        container_id=str(container.id),
-        container_name=CONTAINER_NAME_PREFIX + sandbox_id,
-        created_at=time.time(),
-        expires_at=_deadline(cfg, timeout_s),
-        state=STATE_RUNNING,
-        metadata=metadata,
-        template_id=template_id or DEFAULT_TEMPLATE_ID,
-        cert_pem=creds.cert_pem,
-        envd_token=creds.envd_token,
-        ip=_container_ip(container, cfg.network),
-    )
+    started = time.monotonic()
+    rec = await _adopt_spare(cfg) if cfg.warm_pool > 0 else None
+    warm = rec is not None
+    if rec is not None:
+        rec.metadata = metadata
+        rec.template_id = template_id or DEFAULT_TEMPLATE_ID
+        rec.expires_at = _deadline(cfg, timeout_s)
+    else:
+        sandbox_id = _new_sandbox_id()
+        creds = mint_credentials()
+        container = await asyncio.to_thread(_run_container, cfg, sandbox_id, creds)
+        rec = Sandbox(
+            id=sandbox_id,
+            container_id=str(container.id),
+            container_name=CONTAINER_NAME_PREFIX + sandbox_id,
+            created_at=time.time(),
+            expires_at=_deadline(cfg, timeout_s),
+            state=STATE_RUNNING,
+            metadata=metadata,
+            template_id=template_id or DEFAULT_TEMPLATE_ID,
+            cert_pem=creds.cert_pem,
+            envd_token=creds.envd_token,
+            ip=_container_ip(container, cfg.network),
+        )
+    sandbox_id = rec.id
     try:
         await asyncio.to_thread(_save, cfg, rec)
     except Exception:
@@ -1023,10 +1453,27 @@ async def create_sandbox(request: Request, x_api_key: str | None = Header(defaul
         # running container per retry until the next restart's reconcile.
         logger.exception("kai-sandbox %s: could not persist its record; removing the container", sandbox_id)
         await asyncio.to_thread(_remove_by_record, rec)
+        # An adopted spare is already in the registry (see `_adopt_spare`);
+        # a cold one never was, and `_forget` tolerates both.
+        _forget(cfg, sandbox_id)
         raise _ApiError(500, "failed to create sandbox") from None
     _registry[sandbox_id] = rec
-    logger.info("kai-sandbox %s: created (container %s)", sandbox_id, rec.container_id[:12])
-    if not await _await_ready(rec, cfg, cfg.ready_timeout_s):
+    # Logged before the readiness wait below, as it always was: a create that
+    # then sits for the full ready timeout must not be invisible while it does.
+    # The duration is therefore time-to-registered-sandbox — for an adopted
+    # spare that is the whole story (its envd answered inside the claim), for a
+    # cold start it excludes the envd boot the next line reports on.
+    logger.info(
+        "kai-sandbox %s: created (%s, %d ms, container %s)",
+        sandbox_id,
+        "adopted from the pool" if warm else "cold start",
+        (time.monotonic() - started) * 1000,
+        rec.container_id[:12],
+    )
+    # An adopted spare answered a health probe a moment ago, inside the claim —
+    # waiting for readiness again would only put another round trip on the very
+    # path the pool exists to shorten.
+    if not warm and not await _await_ready(rec, cfg, cfg.ready_timeout_s):
         logger.warning("kai-sandbox %s: envd not ready after %.0fs; answering anyway", sandbox_id, cfg.ready_timeout_s)
     return JSONResponse(_response(cfg, rec, template_id), status_code=201)
 
@@ -1263,10 +1710,22 @@ async def background_loop(interval_s: float = 5.0) -> None:
     restart — hence the retry."""
     reconciled = False
     while True:
+        # Each step is boundaried on its own. This task is the ONLY thing that
+        # enforces a deadline or maintains a pool, so one unhandled error from
+        # any of them would silently leave every sandbox running forever until
+        # the sidecar is next recreated. `except Exception` lets
+        # `CancelledError` through, which is how the lifespan stops us.
         if not reconciled:
             try:
                 reconciled = await reconcile()
             except Exception:
                 logger.warning("kai-sandbox reconcile failed; retrying", exc_info=True)
-        await reap_once()
+        try:
+            await reap_once()
+        except Exception:
+            logger.warning("kai-sandbox reaper pass failed; retrying", exc_info=True)
+        try:
+            await maintain_pool()
+        except Exception:
+            logger.warning("kai-sandbox pool pass failed; retrying", exc_info=True)
         await asyncio.sleep(interval_s)
