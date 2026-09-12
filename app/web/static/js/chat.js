@@ -3662,19 +3662,17 @@ function handleFrame(frame) {
       if (_historyRecheckPending) {
         _historyRecheckPending = false;
         // `_turnInFlight` (read AFTER the reattach-guess correction above, so
-        // a guess this frame just proved wrong doesn't count) is what keeps
-        // this from wiping a bubble `submitUserMessage` already drew: a fresh
-        // chat's own first send sets it true, synchronously, before this
-        // frame can possibly arrive over the socket that same send opened —
-        // `ensureWsReady` only waits for the WS to reach OPEN, not for this
-        // `ready`, so the render reliably lands first. `ready` reporting
-        // false there is that submit's own turn still waiting on the send
-        // (server has not received it yet), never proof nothing is running
-        // (Devin Review on #2446 — "First-send question bubble disappears").
+        // a guess this frame just proved wrong doesn't count) catches a
+        // submit whose turn has already started; `_localSubmitPending`
+        // catches one that hasn't yet — a fresh chat's own first send draws
+        // its bubble right after `ensureWsReady()` resolves, but settling any
+        // attachments and the (network-round-trip) onboarding check both run
+        // BEFORE `_turnInFlight` goes true, and either can let this exact
+        // `ready` land first with the server's honest "nothing running yet".
         // Every other case this reconciles — reopening a chat, reconnecting
-        // mid-idle — has no submit in flight, so `_turnInFlight` is already
-        // false and this still fires.
-        if (frame.turn_in_flight === false && currentChatId && !_turnInFlight) {
+        // mid-idle — has no submit of its own in flight, so both flags are
+        // already false and this still fires.
+        if (frame.turn_in_flight === false && currentChatId && !_turnInFlight && !_localSubmitPending) {
           loadAndRenderHistory(currentChatId);
         }
       }
@@ -4846,8 +4844,7 @@ let thinkingEl = null;
 let _reattachGuessedTurn = false;
 let _turnInFlight = false;
 /** Armed on every `openSession` open, consumed by the very first `ready`/
- *  `runner_ready` frame that follows (Devin Review on #2446 — "Completed
- *  answers vanish during reconnect"). `openSession` always reloads history
+ *  `runner_ready` frame that follows. `openSession` always reloads history
  *  from REST BEFORE the replacement socket attaches, and a turn that
  *  completes (and persists) in exactly that gap is invisible to both
  *  recovery paths: the REST snapshot already ran, and `last_seq`-based
@@ -4862,6 +4859,19 @@ let _turnInFlight = false;
  *  running: the turn buffer already covers that case, and reloading now
  *  would wipe the streaming bubble it just started painting. */
 let _historyRecheckPending = false;
+/** True from before `submitUserMessage` can possibly open a socket until
+ *  that submit's turn is genuinely tracked (or the submit gives up) — set
+ *  ahead of `ensureWsReady()`, cleared alongside the real `setTurnInFlight
+ *  (true, ...)` and in the connection-failure return. `_turnInFlight` alone
+ *  arrives too late to guard the reconciliation above: a fresh submit draws
+ *  its optimistic bubble right after `ensureWsReady()` resolves, but does
+ *  not become `_turnInFlight` until AFTER settling attachments and the
+ *  (network-round-trip) onboarding check — both let this exact `ready`
+ *  arrive and see `_turnInFlight` still false. Never cleared on the
+ *  onboarding-takeover return: that path's card is just as unpersisted as
+ *  the bubble above it, and the one-shot reconciliation this guards has
+ *  nothing left to protect against by the next open regardless. */
+let _localSubmitPending = false;
 
 /** The turn's running/stopped state, and the ONLY writer of it.
  *
@@ -7451,6 +7461,9 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // implied by sending it), so an empty box is only empty when nothing came
   // with it.
   if (!text && !pendingAttachments.length) return;
+  // Armed before `ensureWsReady()` can possibly open the socket this submit's
+  // own `ready` will arrive on — see `_localSubmitPending`'s own comment.
+  _localSubmitPending = true;
   // 1. Clear the composer + hide the dashboard SYNCHRONOUSLY so the user
   //    gets immediate visual feedback that their submit was accepted.
   //    Without this they sit watching their typed "ahoj" + the
@@ -7520,6 +7533,10 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // back with the dashboard. Otherwise a chat backend that is down strands
     // the reader in thread chrome for a conversation that never began.
     _markConversationNotStarted();
+    // Nothing was ever drawn on this path (the bubble is step 3, below) —
+    // the reconciliation guard above has nothing of this submit's left to
+    // protect.
+    _localSubmitPending = false;
     return;
   }
   // 3. Now ``#chat-messages`` is stable — render the user bubble and
@@ -7580,8 +7597,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // of that sentence. `composedText` (the SETTLED message, attachment
     // reference already merged in) rides along separately — the gap
     // resolver's resubmit sends that, not `rawText`, or an attachment-only
-    // prompt would resubmit empty and never reach the model (Devin Review on
-    // #2446 — "Onboarding resubmit drops attachments").
+    // prompt would resubmit empty and never reach the model.
     if (await onboardingOnUserMessage(rawText, { composedText: text })) {
       setTurnInFlight(false);
       return;
@@ -7592,6 +7608,8 @@ async function submitUserMessage(text, { echo = true } = {}) {
 
   _reattachGuessedTurn = false;   // this turn is the submit's, not a reattach's guess
   setTurnInFlight(true, { immediate: true });
+  // `_turnInFlight` now stands in for it on the reconciliation guard above.
+  _localSubmitPending = false;
   // Arm the long-run nudge here — AFTER the onboarding takeover check, so a
   // turn that never reaches the model (gap resolver, "add X") doesn't start a
   // clock, and BEFORE the runner-ready wait, because a slow runner is exactly

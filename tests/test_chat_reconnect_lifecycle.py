@@ -397,8 +397,7 @@ def test_the_ready_frame_marks_the_gate_settled():
 
 
 # --------------------------------------------------------------------------
-# The REST-fetch-to-attach reconciliation (Devin Review on #2446 — "Completed
-# answers vanish during reconnect")
+# The REST-fetch-to-attach reconciliation
 # --------------------------------------------------------------------------
 #
 # `openSession` always reloads history from REST BEFORE the replacement
@@ -431,6 +430,7 @@ def _run_ready_case(
     history_recheck_pending: bool,
     reattach_guessed_turn: bool = False,
     turn_in_flight_before: bool = False,
+    local_submit_pending: bool = False,
     current_chat_id: str | None = "c1",
 ) -> dict:
     node = shutil.which("node")
@@ -445,6 +445,7 @@ def _run_ready_case(
     function setTurnInFlight(on) {{ _turnInFlight = !!on; }}
     let _reattachGuessedTurn = {json.dumps(reattach_guessed_turn)};
     let _historyRecheckPending = {json.dumps(history_recheck_pending)};
+    let _localSubmitPending = {json.dumps(local_submit_pending)};
     let currentChatId = {json.dumps(current_chat_id)};
     let _serverReadySettled = false;
     let resolveServerReady = null;
@@ -472,9 +473,8 @@ def test_a_turn_that_quietly_finished_in_the_gap_is_reconciled():
 
 
 def test_a_fresh_submits_own_bubble_is_not_wiped_by_the_recheck():
-    """Devin Review on #2446 — "First-send question bubble disappears": a
-    brand-new chat's first `submitUserMessage` opens the socket, then renders
-    the user's bubble and sets `_turnInFlight` true — all synchronously,
+    """A brand-new chat's first `submitUserMessage` opens the socket, then
+    renders the user's bubble and sets `_turnInFlight` true — all synchronously,
     before this `ready` can arrive (`ensureWsReady` only waits for the socket
     to reach OPEN, never for `ready`). The server has not received that
     submit's message yet either way, so its own `ready` genuinely says
@@ -487,6 +487,24 @@ def test_a_fresh_submits_own_bubble_is_not_wiped_by_the_recheck():
     assert res["historyReloads"] == []
     # Still consumed — this `ready` was still the one `_historyRecheckPending`
     # was armed for; only the reload it would have triggered is suppressed.
+    assert res["_historyRecheckPending"] is False
+
+
+def test_a_fresh_submit_still_settling_attachments_is_not_wiped_either():
+    """`_turnInFlight` doesn't go true until AFTER `submitUserMessage` settles
+    any attachments and runs the (network round-trip) onboarding check, both
+    AFTER the optimistic bubble is drawn —
+    so a `ready` landing in that window saw `_turnInFlight` still false and
+    the earlier guard alone still wiped it. `_localSubmitPending`, armed
+    before `ensureWsReady()` can even open the socket, covers exactly this
+    gap."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+        turn_in_flight_before=False,
+        local_submit_pending=True,
+    )
+    assert res["historyReloads"] == []
     assert res["_historyRecheckPending"] is False
 
 
@@ -547,3 +565,41 @@ def test_open_session_arms_the_recheck_for_every_open():
     # created — so it is in place before any `ready` frame can possibly beat
     # it there.
     assert body.index("_historyRecheckPending = true;") < body.index("ws = new WebSocket(")
+
+
+def _submit_user_message_head() -> str:
+    """`submitUserMessage`, from its signature to the real turn-start —
+    covers both `_localSubmitPending` writes and everything that can
+    possibly run between them (the connection-failure return, attachment
+    settlement, the onboarding await)."""
+    js = _read()
+    start = js.index("async function submitUserMessage(text, { echo = true } = {}) {")
+    end = js.index("onboardingNoteTurnStarted();", start)
+    return js[start:end]
+
+
+def test_submit_arms_local_submit_pending_before_the_socket_can_open():
+    head = _submit_user_message_head()
+    assert "_localSubmitPending = true;" in head
+    assert head.index("_localSubmitPending = true;") < head.index("await ensureWsReady();")
+
+
+def test_submit_clears_it_on_a_connection_failure():
+    head = _submit_user_message_head()
+    # Inside the `catch` block, after the composer/attachments are restored —
+    # not before `ensureWsReady()`, which would clear it before it could ever
+    # do its job.
+    catch_start = head.index("} catch (err) {")
+    clear_in_catch = head.index("_localSubmitPending = false;", catch_start)
+    assert clear_in_catch < head.index("return;", catch_start)
+
+
+def test_submit_clears_it_once_the_turn_is_genuinely_tracked():
+    # The very next statement after the real `setTurnInFlight(true, ...)` —
+    # `_turnInFlight` itself is the guard from this point on (see the `ready`
+    # case), so this is the last place the flag needs to still be true.
+    assert (
+        "setTurnInFlight(true, { immediate: true });\n"
+        "  // `_turnInFlight` now stands in for it on the reconciliation guard above.\n"
+        "  _localSubmitPending = false;"
+    ) in _submit_user_message_head()
