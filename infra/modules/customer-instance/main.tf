@@ -977,9 +977,13 @@ resource "google_compute_instance" "vm" {
       error_message = "kai_sandbox_warm_pool on instance ${each.value.name} needs the local sandbox gateway (kai_sandbox_backend = \"docker\", or kai_sandbox_gateway_enabled = true) — without it nothing reads the setting and no spare is ever started."
     }
 
+    # 64 is the gateway's own ceiling (`_env_float(..., maximum=64)`), and it
+    # falls back to the DEFAULT when a value is out of range — so 100 would not
+    # clamp to 64, it would silently turn the pool off. Refuse it here, where
+    # the operator can still see why.
     precondition {
-      condition     = each.value.kai_sandbox_warm_pool >= 0 && floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool
-      error_message = "kai_sandbox_warm_pool on instance ${each.value.name} must be a whole number of containers, zero or more."
+      condition     = each.value.kai_sandbox_warm_pool >= 0 && each.value.kai_sandbox_warm_pool <= 64 && floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool
+      error_message = "kai_sandbox_warm_pool on instance ${each.value.name} must be a whole number of containers between zero and 64 — the gateway reads anything outside that range as 0 and runs no pool at all."
     }
   }
 

@@ -6,4 +6,7 @@
   that file from scratch on every boot, so a hand-set value silently drops back
   to 0 at the next one. Default 0 (off). Refused at plan time when the VM does
   not run the local sandbox gateway — nothing would read it — and when the
-  value is not a whole number of containers.
+  value is not a whole number of containers between 0 and 64 (the gateway's own
+  ceiling; it reads anything outside that range as 0, so an over-large value
+  would silently run no pool at all). Like every startup-script-owned value it
+  lands on VM recreate.

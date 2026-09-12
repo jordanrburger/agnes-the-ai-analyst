@@ -187,6 +187,12 @@ variable "prod_instance" {
     # Each spare holds its full per-sandbox memory ceiling whether or not
     # anyone chats, so this is a sizing decision: N spares reserve N times that
     # ceiling on top of the live sandboxes. Inert without the gateway.
+    #
+    # Lands on VM RECREATE only, like every other startup-script-owned value:
+    # it reaches the VM through metadata_startup_script, which the lifecycle
+    # block below excludes from updates, and nothing rewrites /opt/agnes/.env
+    # between boots. Changing it on a running VM does nothing until an apply
+    # with -replace on that instance.
     kai_sandbox_warm_pool = optional(number, 0)
     # Per-VM engine image override (full ref, immutable tag); "" = the
     # module-level kai_agent_image. Lets one VM run a newer engine build than

@@ -636,6 +636,14 @@ def test_the_warm_pool_is_a_per_vm_field_on_both_instance_types():
     # for a fractional or negative count.
     assert "each.value.kai_sandbox_warm_pool == 0 || coalesce(" in main
     assert "floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool" in main
+    # 64 is the gateway's own ceiling, and `_env_float` falls back to the
+    # DEFAULT outside its range — so an over-large value would not clamp, it
+    # would silently run no pool at all. Refused where the operator can see it.
+    assert "each.value.kai_sandbox_warm_pool <= 64" in main
+    gateway = Path("services/apps_runner/kai_sandbox_gateway.py").read_text()
+    assert 'KAI_SANDBOX_WARM_POOL", 0, minimum=0, maximum=64' in gateway, (
+        "the plan-time bound above mirrors the gateway's; move both together"
+    )
 
 
 def test_auto_upgrade_keeps_the_apps_profile_for_the_docker_backend():
