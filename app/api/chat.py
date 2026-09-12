@@ -411,22 +411,34 @@ def _feedback_repo() -> Any:
     return chat_message_feedback_repo()
 
 
-def _is_owner_or_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
-    """Owner, or a live participant — the same authority `chat_copresence`
-    reads for a shared session. Used everywhere a session-scoped route must
-    admit BOTH the owner and an invited co-drive collaborator (rating a
-    turn, minting a WS ticket, loading message history), while a stranger
-    still gets refused. A repo that cannot answer the participants question
-    (e.g. no `_participants_pg` wired) fails toward "cannot view/rate"
+def _is_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
+    """A live (non-left) co-drive participant of `session` — the same
+    authority `chat_copresence` reads for a shared session. Deliberately
+    does NOT also check ownership: callers that need to keep an explicit
+    `user["email"]` owner comparison in their own body (see
+    `TestEveryChatRouteRefusesARestrictedPrincipal` in
+    tests/test_chat_session_as_agent.py — a route that subscripts `user`
+    without first refusing a restricted principal is a tracked, not-yet-
+    resolved gap, and hiding the subscript inside a helper would make the
+    static ratchet think it had been fixed when it hasn't) call this
+    alongside their own owner check rather than through the combined
+    wrapper below. A repo that cannot answer the participants question
+    (e.g. no `_participants_pg` wired) fails toward "not a participant"
     rather than a 500."""
-    if session.user_email == user["email"]:
-        return True
     try:
         return any(
             p.user_email == user["email"] and p.left_at is None for p in repo.get_session_participants(session.id)
         )
-    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "cannot view/rate", not a 500
+    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "not a participant", not a 500
         return False
+
+
+def _is_owner_or_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
+    """Owner, or a live participant. Used where a route needs a single
+    combined check and already refuses a restricted principal earlier in
+    its body (e.g. `submit_feedback`) — see `_is_live_participant` above
+    for routes that must keep their own literal owner comparison."""
+    return session.user_email == user["email"] or _is_live_participant(repo, session, user)
 
 
 @router.post("/sessions/{chat_id}/feedback")
@@ -738,7 +750,7 @@ async def reissue_ticket(
     """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    is_participant = s is not None and s.user_email != user["email"] and _is_owner_or_live_participant(repo, s, user)
+    is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
     if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
@@ -797,7 +809,7 @@ async def list_messages(
     """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or not _is_owner_or_live_participant(repo, s, user):
+    if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
         raise HTTPException(404)
     msgs = repo.list_messages(chat_id, after_id=after_id)
     return [
