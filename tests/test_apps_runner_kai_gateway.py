@@ -1422,6 +1422,39 @@ def test_reconcile_cannot_sweep_between_the_rename_and_the_record(gateway, monke
     assert spare.removed is False
 
 
+def test_the_pool_can_never_be_the_reason_a_create_fails(gateway, monkeypatch):
+    """A cleanup nobody asked for must not turn POST /sandboxes into a 500.
+
+    `_remove_container` suppresses only `NotFound`, and the claim path retires
+    spares it refuses. The loop already catches `APIError`; a bare
+    `DockerException` — an unreachable daemon, a transport error — is not one,
+    and used to escape the claim entirely.
+    """
+    client, _fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    monkeypatch.setenv("KAI_SANDBOX_SPARE_MAX_AGE_S", "120")
+    (spare,) = _fill_pool(gateway, age_s=300.0)  # past its age: the claim will retire it
+    spare.remove = lambda force=False: (_ for _ in ()).throw(docker.errors.DockerException("daemon unreachable"))
+
+    r = _create(client)
+    assert r.status_code == 201  # a cold start, not a 500
+    assert r.json()["sandboxID"] != gw._spare_id(spare.name)
+
+
+def test_a_pool_that_raises_outright_still_lets_a_create_through(gateway, monkeypatch):
+    """The boundary of last resort: whatever the pool cannot handle, a create
+    still starts its own container — which is what a deployment without a pool
+    does anyway."""
+    client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    _fill_pool(gateway)
+    monkeypatch.setattr(gw, "_claim_spare", lambda cfg: (_ for _ in ()).throw(RuntimeError("pool exploded")))
+
+    r = _create(client)
+    assert r.status_code == 201
+    assert fake.containers.run_calls[-1]["name"] == "agnes-kaisbx-" + r.json()["sandboxID"]
+
+
 # --- the sidecar's own logs ------------------------------------------------------
 
 

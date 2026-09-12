@@ -1045,11 +1045,22 @@ def _claim_spare(cfg: GatewayConfig) -> Sandbox | None:
 
 
 def _retire(name: str, sandbox_id: str, reason: str, container) -> None:
-    """Remove a spare and forget it, from either the claim path or a pass."""
+    """Remove a spare and forget it, from either the claim path or a pass.
+
+    Best-effort by design. This runs on the create path, and `_remove_container`
+    suppresses only ``NotFound`` — so a transient daemon error on a cleanup
+    nobody asked for would otherwise escape the claim and turn
+    ``POST /sandboxes`` into a 500. Forgetting it is the part that matters; the
+    next pass retires it again, and counts what it still holds."""
+    import docker.errors  # type: ignore[import-untyped]
+
     logger.info("kai-sandbox pool: removing spare %s — %s", sandbox_id or name, reason)
     with contextlib.suppress(ValueError):
         _pool_cache["spares"].remove(name)
-    _remove_container(container)
+    try:
+        _remove_container(container)
+    except docker.errors.DockerException:
+        logger.warning("kai-sandbox pool: could not remove spare %s", sandbox_id or name, exc_info=True)
 
 
 async def _adopt_spare(cfg: GatewayConfig) -> Sandbox | None:
@@ -1062,8 +1073,17 @@ async def _adopt_spare(cfg: GatewayConfig) -> Sandbox | None:
     and the container is removed rather than handed to a chat that would find
     nothing listening."""
     for _ in range(_SPARE_CLAIM_ATTEMPTS):
-        async with _pool_lock():
-            rec = await asyncio.to_thread(_claim_spare, cfg)
+        try:
+            async with _pool_lock():
+                rec = await asyncio.to_thread(_claim_spare, cfg)
+        except Exception:
+            # The pool is an optimization and must never be the reason a chat
+            # fails to start. Anything it cannot handle — an unreachable daemon
+            # included — falls back to starting a container, which is what a
+            # deployment without a pool does anyway and which will surface the
+            # real error itself if the daemon truly is gone.
+            logger.warning("kai-sandbox pool: claim failed; falling back to a cold start", exc_info=True)
+            return None
         if rec is None:
             return None
         if await _envd_healthy(rec, cfg):
