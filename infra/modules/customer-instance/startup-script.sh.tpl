@@ -2066,6 +2066,7 @@ DOCKER_GID=$DOCKER_GID
 # and agnes-auto-upgrade reads its presence as "keep --profile apps".
 KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY
 KAI_SANDBOX_IMAGE=${kai_sandbox_image}
+KAI_SANDBOX_WARM_POOL=${kai_sandbox_warm_pool}
 %{ endif ~}
 $CADDY_TLS_LINE
 $DOMAIN_ALIAS_LINE
