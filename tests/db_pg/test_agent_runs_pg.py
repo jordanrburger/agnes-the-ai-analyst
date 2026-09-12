@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from src.repositories import agent_runs_pg
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _T0 = datetime(2026, 9, 10, 2, 0, tzinfo=UTC)
@@ -258,23 +260,31 @@ class TestListing:
         assert len(repo.list_for_agent("ag_1", limit=3)) == 3  # extra row absent -> last page
         assert len(repo.list_for_agent("ag_1", limit=2 + 1)) == 3  # extra row present -> more to come
 
-    def test_the_largest_page_can_still_prove_there_is_more_behind_it(self, repo):
+    def test_the_largest_page_can_still_prove_there_is_more_behind_it(self, repo, monkeypatch):
         # The sentinel above is only useful if it survives the clamp. Both
         # bounds used to be MAX_LIMIT, so a caller on the largest page asked
         # for MAX_LIMIT + 1 and got MAX_LIMIT back: `has_more` was then
         # always false and run MAX_LIMIT + 1 unreachable, forever.
-        from src.repositories.agent_runs_pg import MAX_FETCH, MAX_LIMIT
+        #
+        # The bounds are shrunk rather than inserting the real 201 rows: the
+        # clamp is what is under test, not the constant, and a 4-row page
+        # distinguishes `min(limit, MAX_LIMIT)` from `min(limit, MAX_FETCH)`
+        # exactly as well as a 200-row one — for a fortieth of the writes
+        # against a Postgres shared with every other test in the shard.
+        monkeypatch.setattr(agent_runs_pg, "MAX_LIMIT", 4)
+        monkeypatch.setattr(agent_runs_pg, "MAX_FETCH", 5)
 
-        for i in range(MAX_LIMIT + 1):
+        for i in range(5):
             _open(repo, f"run_{i:04d}", started=_T0 + timedelta(minutes=i))
-        assert len(repo.list_for_agent("ag_1", limit=MAX_FETCH)) == MAX_FETCH
+        assert len(repo.list_for_agent("ag_1", limit=5)) == 5
 
-    def test_a_caller_still_cannot_fetch_more_than_the_sentinel(self, repo):
-        from src.repositories.agent_runs_pg import MAX_FETCH, MAX_LIMIT
+    def test_a_caller_still_cannot_fetch_more_than_the_sentinel(self, repo, monkeypatch):
+        monkeypatch.setattr(agent_runs_pg, "MAX_LIMIT", 4)
+        monkeypatch.setattr(agent_runs_pg, "MAX_FETCH", 5)
 
-        for i in range(MAX_LIMIT + 5):
+        for i in range(8):
             _open(repo, f"run_{i:04d}", started=_T0 + timedelta(minutes=i))
-        assert len(repo.list_for_agent("ag_1", limit=10_000)) == MAX_FETCH
+        assert len(repo.list_for_agent("ag_1", limit=10_000)) == 5
 
     def test_limit_is_bounded_so_a_caller_cannot_ask_for_the_table(self, repo):
         from src.repositories.agent_runs_pg import MAX_FETCH, MAX_LIMIT
