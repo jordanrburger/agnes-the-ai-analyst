@@ -308,3 +308,66 @@ class TestADispatchFailureNeverStrandsARun:
         with pytest.raises(RuntimeError):
             with runtime._abandon_run_on_dispatch_failure(None):
                 raise RuntimeError("boom")
+
+
+class TestReconciliationCoversTheWholeBindingWindow:
+    """A job enqueue wakes an idle worker at once, so the worker can reach a
+    job before the run row knows its id. Reconciliation has to cover BOTH
+    states the job can already be in by then, not only the terminal one."""
+
+    def _repos(self, monkeypatch, job_status, *, payload=None):
+        import src.repositories as repositories
+
+        marked: list[str] = []
+        closed: list[dict] = []
+
+        class FakeJobs:
+            def get(self, job_id):
+                return {
+                    "id": job_id,
+                    "kind": "agent_response",
+                    "status": job_status,
+                    "payload_json": payload or {},
+                    "error": None,
+                }
+
+        class FakeRuns:
+            def mark_running_by_job_id(self, job_id):
+                marked.append(job_id)
+                return True
+
+            def close_by_job_id(self, job_id, status, **kw):
+                closed.append({"job_id": job_id, "status": status, **kw})
+                return True
+
+        monkeypatch.setattr(repositories, "jobs_repo", lambda: FakeJobs())
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRuns())
+        return marked, closed
+
+    def test_a_job_already_running_moves_its_run_off_queued(self, monkeypatch):
+        from app.chat.agent_run_close import reconcile_run_with_job
+
+        marked, closed = self._repos(monkeypatch, "running")
+        reconcile_run_with_job("job_1")
+        # Without this the run sits `queued` for the whole execution and
+        # then jumps straight to a terminal status: the worker's own
+        # mark_running fired before the binding existed and found no row.
+        assert marked == ["job_1"]
+        assert closed == [], "a running job must not be closed early"
+
+    def test_a_still_queued_job_is_left_alone(self, monkeypatch):
+        from app.chat.agent_run_close import reconcile_run_with_job
+
+        marked, closed = self._repos(monkeypatch, "queued")
+        reconcile_run_with_job("job_1")
+        assert marked == [] and closed == []
+
+    def test_a_finished_job_closes_its_run(self, monkeypatch):
+        from app.chat.agent_run_close import reconcile_run_with_job
+
+        marked, closed = self._repos(
+            monkeypatch, "done", payload={"result": {"answer": "done", "session_id": "sess_1"}}
+        )
+        reconcile_run_with_job("job_1")
+        assert marked == []
+        assert closed and closed[0]["status"] == "succeeded"

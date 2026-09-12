@@ -180,9 +180,12 @@ def reconcile_run_with_job(job_id: str) -> None:
     own close then found nothing, leaving a `queued` run attached to a
     finished job, with no later path able to repair it.
 
-    Safe to call unconditionally: for a job still queued or running this is
-    a no-op, and `close_run` is itself guarded on the row being non-terminal,
-    so racing the worker's close cannot double-write.
+    Safe to call unconditionally: a still-queued job is left alone, a
+    running one only has its run moved `queued` -> `running` (the same
+    window, one step earlier: the worker's own `mark_running_by_job_id`
+    fired before the binding existed and found nothing), and `close_run` is
+    itself guarded on the row being non-terminal, so racing the worker's
+    close cannot double-write.
     """
     try:
         from src.repositories import jobs_repo
@@ -190,9 +193,21 @@ def reconcile_run_with_job(job_id: str) -> None:
         job = jobs_repo().get(job_id)
         if job is None:
             return
-        worker_status = _WORKER_STATUS_FOR_ROW_STATUS.get(str(job.get("status") or ""))
+        job_status = str(job.get("status") or "")
+        worker_status = _WORKER_STATUS_FOR_ROW_STATUS.get(job_status)
         if worker_status is None:
-            return  # still queued/running — the worker will close it
+            # Still queued, or running. A job ALREADY running was claimed
+            # before the binding existed, so the worker's own
+            # `mark_running_by_job_id` found no row to move — the run would
+            # sit `queued` for its whole execution and then jump straight to
+            # a terminal status, with nothing revisiting it in between. The
+            # repository call is guarded on the row still being `queued`, so
+            # racing the worker cannot move a run backwards.
+            if job_status == "running":
+                from src.repositories import agent_runs_repo
+
+                agent_runs_repo().mark_running_by_job_id(job_id)
+            return  # the worker will close it
         result = (job.get("payload_json") or {}).get("result")
         close_agent_run_for_job(job, worker_status, result=result, error=job.get("error"))
     except Exception:
