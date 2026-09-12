@@ -200,6 +200,13 @@ that has no archive to restore:
    uploaded and generated files, and nothing on this wire binds a caller to a
    chat. The key needs an unforgeable engine-issued binding before it is usable
    at all, which is a change on the engine side rather than here — see §8.
+
+   And such a binding would settle *ownership*, not path safety: a `chatId`
+   that proves whose chat it is can still be `../../etc/x`. Both guards from
+   the security playbook are required on top of it, and neither implies the
+   other — validate the value as a single path component against an allowlisted
+   character set, **and** realpath the assembled path, refusing anything that
+   does not resolve under the archive directory.
 4. **The restore itself.** `POST /restore` to the fresh container, before the
    create answers 201. That puts a tar extract of an arbitrary-sized home on
    the create path — the path the warm pool (#2462) shortens from ~338 ms to
