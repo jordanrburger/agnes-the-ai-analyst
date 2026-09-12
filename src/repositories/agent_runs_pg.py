@@ -125,18 +125,24 @@ class AgentRunsPgRepository:
                 },
             )
 
-    def attach_job(self, id: str, job_id: str) -> None:
-        """Bind a run to the job that will execute it.
+    def attach_job(self, id: str, job_id: str) -> bool:
+        """Bind a run to the job that will execute it; False if none bound.
 
         Separate from ``open_run`` because the sync ``POST /responses`` path
         only learns its job id if the wait times out and degrades to a
         background job — the run was already open by then.
+
+        The return value matters: ``job_id`` is the ONLY link the worker has
+        back to the run (it marks running, closes and reconciles by job id),
+        so a binding that silently did not happen leaves a run nothing can
+        ever reach. The caller is expected to act on False.
         """
         with self._engine.begin() as conn:
-            conn.execute(
+            res = conn.execute(
                 sa.text("UPDATE agent_runs SET job_id = :job_id WHERE id = :id"),
                 {"job_id": job_id, "id": id},
             )
+        return bool(res.rowcount)
 
     def mark_running(self, id: str) -> bool:
         """Move a queued run to ``running``. False if it had already moved on."""
@@ -308,7 +314,11 @@ class AgentRunsPgRepository:
         the page boundary and hide a row.
         """
         clauses = ["agent_id = :agent_id"]
-        params: dict[str, Any] = {"agent_id": agent_id, "limit": max(1, min(int(limit), MAX_LIMIT))}
+        # `MAX_FETCH`, not `MAX_LIMIT`: the endpoint proves `has_more` by
+        # asking for one row beyond the page it returns, so clamping here to
+        # the PAGE bound made that sentinel unrequestable at the largest
+        # page — `has_more` was then always false and run 201 unreachable.
+        params: dict[str, Any] = {"agent_id": agent_id, "limit": max(1, min(int(limit), MAX_FETCH))}
         if status:
             clauses.append("status = :status")
             params["status"] = status
@@ -324,8 +334,7 @@ class AgentRunsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLS} FROM agent_runs WHERE {where} "
-                        "ORDER BY started_at DESC, id DESC LIMIT :limit"
+                        f"SELECT {_COLS} FROM agent_runs WHERE {where} ORDER BY started_at DESC, id DESC LIMIT :limit"
                     ),
                     params,
                 )

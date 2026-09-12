@@ -53,11 +53,16 @@
 - **A run started with a user PAT is recorded as `api`, not `manual`** — the
   classification now reads the verified token type rather than only detecting
   an agent PAT.
-- **A run whose job finished before the two were bound no longer sticks at
-  `queued`.** A job enqueue wakes an idle worker immediately, so a short run
-  could be claimed and completed in the window before its run row knew the job
-  id — the worker's close then found nothing to close. Both dispatch paths now
-  reconcile against the job's own state once the binding exists.
+- **A run whose job was claimed or finished before the two were bound no
+  longer sticks at `queued`.** A job enqueue wakes an idle worker immediately,
+  so a run could be claimed — or claimed and completed — in the window before
+  its run row knew the job id, and the worker's own writes found nothing to
+  update. Both dispatch paths now reconcile against the job's own state once
+  the binding exists, covering both the running and the finished case.
+- **A run whose binding failed is retired instead of haunting the list.** The
+  job id is the only link the worker has back to the run, so swallowing a
+  failed attach left a row that nothing — not the worker's close, not
+  reconciliation — could ever reach again.
 - **A failing cost lookup can no longer turn a finished answer into a 500.**
   Run cost was built as a keyword argument, which Python evaluates before
   entering the frame meant to swallow bookkeeping failures, so a transient

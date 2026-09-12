@@ -371,3 +371,51 @@ class TestReconciliationCoversTheWholeBindingWindow:
         reconcile_run_with_job("job_1")
         assert marked == []
         assert closed and closed[0]["status"] == "succeeded"
+
+
+class TestABindingThatDidNotHappenIsNotPretendedAway:
+    """`job_id` is the ONLY link the worker has back to the run — it marks
+    running, closes and reconciles by job id. A binding that silently did
+    not happen therefore does not degrade gracefully; it manufactures a row
+    nothing can ever reach."""
+
+    def _runtime(self, monkeypatch, *, attach):
+        from app.api import agent_runtime as runtime
+
+        closed: list[dict] = []
+
+        class FakeRepo:
+            def attach_job(self, run_id, job_id):
+                return attach(run_id, job_id)
+
+            def close_run(self, run_id, status, **kw):
+                closed.append({"id": run_id, "status": status, **kw})
+                return True
+
+        monkeypatch.setattr(runtime, "agent_runs_repo", lambda: FakeRepo())
+        return runtime, closed
+
+    def test_a_binding_that_updated_no_row_retires_the_run(self, monkeypatch):
+        runtime, closed = self._runtime(monkeypatch, attach=lambda r, j: False)
+        monkeypatch.setattr(runtime, "reconcile_run_with_job", lambda j: (_ for _ in ()).throw(AssertionError()))
+        runtime._bind_run_to_job("run_1", "job_1")
+        assert len(closed) == 1, "an unbindable run must not be left queued behind a job"
+        assert closed[0]["error_code"] == "attach_failed"
+
+    def test_a_raising_binding_retires_the_run_too(self, monkeypatch):
+        def boom(run_id, job_id):
+            raise RuntimeError("the runs table is unreachable")
+
+        runtime, closed = self._runtime(monkeypatch, attach=boom)
+        monkeypatch.setattr(runtime, "reconcile_run_with_job", lambda j: (_ for _ in ()).throw(AssertionError()))
+        runtime._bind_run_to_job("run_1", "job_1")
+        assert len(closed) == 1
+        assert closed[0]["error_code"] == "attach_failed"
+
+    def test_a_successful_binding_reconciles_and_keeps_the_run(self, monkeypatch):
+        reconciled: list[str] = []
+        runtime, closed = self._runtime(monkeypatch, attach=lambda r, j: True)
+        monkeypatch.setattr(runtime, "reconcile_run_with_job", reconciled.append)
+        runtime._bind_run_to_job("run_1", "job_1")
+        assert reconciled == ["job_1"]
+        assert closed == []

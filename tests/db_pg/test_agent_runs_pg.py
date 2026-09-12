@@ -247,9 +247,7 @@ class TestListing:
         _open(repo, "run_new", started=_T0 + timedelta(hours=9))  # arrives at the TOP
 
         last = page1[-1]
-        page2 = repo.list_for_agent(
-            "ag_1", limit=2, before_started_at=last["started_at"], before_id=last["id"]
-        )
+        page2 = repo.list_for_agent("ag_1", limit=2, before_started_at=last["started_at"], before_id=last["id"])
         assert [r["id"] for r in page2] == ["run_1", "run_0"]
 
     def test_a_page_can_be_asked_for_one_more_than_it_returns(self, repo):
@@ -259,6 +257,24 @@ class TestListing:
             _open(repo, f"run_{i}", started=_T0 + timedelta(hours=i))
         assert len(repo.list_for_agent("ag_1", limit=3)) == 3  # extra row absent -> last page
         assert len(repo.list_for_agent("ag_1", limit=2 + 1)) == 3  # extra row present -> more to come
+
+    def test_the_largest_page_can_still_prove_there_is_more_behind_it(self, repo):
+        # The sentinel above is only useful if it survives the clamp. Both
+        # bounds used to be MAX_LIMIT, so a caller on the largest page asked
+        # for MAX_LIMIT + 1 and got MAX_LIMIT back: `has_more` was then
+        # always false and run MAX_LIMIT + 1 unreachable, forever.
+        from src.repositories.agent_runs_pg import MAX_FETCH, MAX_LIMIT
+
+        for i in range(MAX_LIMIT + 1):
+            _open(repo, f"run_{i:04d}", started=_T0 + timedelta(minutes=i))
+        assert len(repo.list_for_agent("ag_1", limit=MAX_FETCH)) == MAX_FETCH
+
+    def test_a_caller_still_cannot_fetch_more_than_the_sentinel(self, repo):
+        from src.repositories.agent_runs_pg import MAX_FETCH, MAX_LIMIT
+
+        for i in range(MAX_LIMIT + 5):
+            _open(repo, f"run_{i:04d}", started=_T0 + timedelta(minutes=i))
+        assert len(repo.list_for_agent("ag_1", limit=10_000)) == MAX_FETCH
 
     def test_limit_is_bounded_so_a_caller_cannot_ask_for_the_table(self, repo):
         from src.repositories.agent_runs_pg import MAX_FETCH, MAX_LIMIT

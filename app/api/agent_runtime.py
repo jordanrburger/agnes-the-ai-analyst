@@ -383,6 +383,32 @@ def _abandon_run(run_id: Optional[str], error_code: str, message: str) -> None:
     )
 
 
+def _bind_run_to_job(run_id: str, job_id: str) -> None:
+    """Bind a run to its job, or retire the run if the binding fails.
+
+    ``job_id`` is the ONLY link the worker has back to the run — it marks
+    running, closes, and reconciles by job id — so a binding that did not
+    happen leaves a row nothing can ever reach: the worker's close finds
+    nothing, and reconciliation looks up by the same missing link. Swallowing
+    the failure (as a plain best-effort write does) therefore does not
+    degrade gracefully, it manufactures a permanent phantom.
+
+    So: bind, and on failure close the provisional run instead of pretending
+    it is queued behind a job it is not attached to. On success, reconcile —
+    the enqueue woke an idle worker at once, so this job may already be
+    running or finished and the worker's own writes found no row yet.
+    """
+    try:
+        bound = agent_runs_repo().attach_job(run_id, job_id)
+    except Exception:
+        logger.warning("agent_runs attach_job raised for run %s (non-fatal)", run_id, exc_info=True)
+        bound = False
+    if not bound:
+        _abandon_run(run_id, "attach_failed", f"could not bind the run to job {job_id}")
+        return
+    reconcile_run_with_job(job_id)
+
+
 def _open_response_run(
     agent: Dict[str, Any],
     user: Dict[str, Any],
@@ -600,11 +626,7 @@ async def _create_agent_response_impl(
             status_code = 202
             result_body: dict = {"job_id": job["id"]}
             if run_id:
-                _run_repo_best_effort("attach_job", agent_runs_repo().attach_job, run_id, job["id"])
-                # The enqueue above wakes an idle worker at once, so this short
-                # job may already be finished — in which case its close found no
-                # run to close. See `reconcile_run_with_job`.
-                reconcile_run_with_job(job["id"])
+                _bind_run_to_job(run_id, job["id"])
         else:
             manager = get_current_chat_manager()
             if manager is None:
@@ -648,8 +670,7 @@ async def _create_agent_response_impl(
                 status_code = 202
                 result_body = {"job_id": job["id"]}
                 if run_id:
-                    _run_repo_best_effort("attach_job", agent_runs_repo().attach_job, run_id, job["id"])
-                    reconcile_run_with_job(job["id"])
+                    _bind_run_to_job(run_id, job["id"])
             else:
                 # Either the turn genuinely completed, OR the wait timed out but
                 # the sink had already collected an answer beforehand (e.g. the
