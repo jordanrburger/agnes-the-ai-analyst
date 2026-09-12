@@ -942,7 +942,7 @@ class TestReattachShowsThatSomethingIsRunning:
         """A submit's own turn must survive a ``ready`` that arrives before
         the server has even received the message."""
         js = _chat_js()
-        submit = _slice(js, "async function submitUserMessage(text) {", "/** Resize the composer textarea")
+        submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
         # The submit disclaims the flag right where it starts its own turn.
         start = submit.index("setTurnInFlight(true, { immediate: true });")
         assert start - submit.index("_reattachGuessedTurn = false;") < 200
@@ -974,11 +974,11 @@ class TestSubmitCarriesAnIdempotencyKey:
     def test_one_id_per_submit_rides_the_user_msg_frame(self):
         js = _chat_js()
         assert 'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));' in js
-        submit = _slice(js, "async function submitUserMessage(text) {", "/** Resize the composer textarea")
+        submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
         assert "const submitId = _newSubmitId();" in submit
 
     def test_the_generator_degrades_without_crypto_random_uuid(self):
-        body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(text) {")
+        body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(")
         assert "randomUUID" in body
         assert "Math.random()" in body
 
