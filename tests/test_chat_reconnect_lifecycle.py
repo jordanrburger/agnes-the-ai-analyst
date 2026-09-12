@@ -85,10 +85,9 @@ def _node(script: str) -> dict:
         "let mint = async () => ({ ws_url: '/ws?ticket=t', turn_in_flight: false });\n"
         "const api = (path, init) => mint(path, init);\n"
         "const openSession = async (...args) => { opened.push(args); };\n"
-        "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n"
-        + _reconnect_block()
+        "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n" + _reconnect_block()
     )
-    out = subprocess.run([node, "-e", harness + script], capture_output=True, text=True)
+    out = subprocess.run([node, "-e", harness + script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -118,9 +117,7 @@ def test_three_attempts_on_an_exponential_schedule_then_one_line():
     assert res["delays"] == [1000, 2000, 4000], "schedule must be 2^n x 1000 ms, three attempts"
     # The abandoned turn stops reading as running at the same moment (#2156):
     # no terminal frame can reach a socket nobody is re-opening any more.
-    assert res["turnFlags"] == [False], (
-        "a spent budget must take the activity indicator and Stop button down"
-    )
+    assert res["turnFlags"] == [False], "a spent budget must take the activity indicator and Stop button down"
     # Nothing said while retrying; exactly one line once the budget is spent.
     assert res["statuses"] == [
         {
@@ -172,9 +169,9 @@ def test_open_session_drops_the_replay_watermark_for_every_caller():
     assert "lastSeenSeqByChat.delete(chatId);" in body
     # Only correct BECAUSE the reload below it is unconditional.
     assert "await loadAndRenderHistory(chatId);" in body
-    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index(
-        "await loadAndRenderHistory(chatId);"
-    ), "drop the watermark before the reload, not after"
+    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index("await loadAndRenderHistory(chatId);"), (
+        "drop the watermark before the reload, not after"
+    )
 
 
 def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
@@ -397,3 +394,122 @@ def test_the_ready_frame_marks_the_gate_settled():
     ready = frames[frames.index('case "ready":') : frames.index('case "token":')]
     assert "_serverReadySettled = true;" in ready
     assert ready.index("_serverReadySettled = true;") < ready.index("if (resolveServerReady) resolveServerReady();")
+
+
+# --------------------------------------------------------------------------
+# The REST-fetch-to-attach reconciliation (Devin Review on #2446 — "Completed
+# answers vanish during reconnect")
+# --------------------------------------------------------------------------
+#
+# `openSession` always reloads history from REST BEFORE the replacement
+# socket attaches, and `last_seq`-based replay is unconditionally dropped for
+# every open (see TestOpenSessionDropsTheReplayWatermark above) — so a turn
+# that completes and persists in exactly that gap is invisible to both
+# recovery paths: the REST snapshot already ran, and there is no replay to
+# recover it (a turn STILL in flight at attach time is covered separately, by
+# `_seat_sink`'s unconditional turn-buffer resend). `_historyRecheckPending`
+# closes that gap: armed on every open, consumed by the very first
+# `ready`/`runner_ready` that follows, and — only when that frame says
+# nothing is running any more — one more REST reload to pick up whatever
+# quietly finished in the gap.
+
+
+def _ready_case_block() -> str:
+    """The same `ready`/`runner_ready` case body
+    `test_the_ready_frame_marks_the_gate_settled` reads statically, executed
+    here instead — real switch-case labels, so `switch (frame.type) { … }`
+    dispatches into it unmodified."""
+    js = _read()
+    start = js.index('    case "ready":')
+    end = js.index('    case "token":', start)
+    return js[start:end]
+
+
+def _run_ready_case(
+    frame: dict,
+    *,
+    history_recheck_pending: bool,
+    reattach_guessed_turn: bool = False,
+    turn_in_flight_before: bool = False,
+    current_chat_id: str | None = "c1",
+) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = f"""
+    "use strict";
+    const historyReloads = [];
+    function loadAndRenderHistory(chatId) {{ historyReloads.push(chatId); }}
+    function setStatus() {{}}
+    let _turnInFlight = {json.dumps(turn_in_flight_before)};
+    function setTurnInFlight(on) {{ _turnInFlight = !!on; }}
+    let _reattachGuessedTurn = {json.dumps(reattach_guessed_turn)};
+    let _historyRecheckPending = {json.dumps(history_recheck_pending)};
+    let currentChatId = {json.dumps(current_chat_id)};
+    let _serverReadySettled = false;
+    let resolveServerReady = null;
+    const frame = {json.dumps(frame)};
+    switch (frame.type) {{
+{_ready_case_block()}
+    }}
+    process.stdout.write(JSON.stringify({{ historyReloads, _historyRecheckPending, _turnInFlight }}));
+    """
+    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_a_turn_that_quietly_finished_in_the_gap_is_reconciled():
+    """The attach's own verdict says nothing is running — exactly the state a
+    turn leaves behind when it completed and persisted between the REST fetch
+    and this socket's attach. That answer is recovered by one more reload."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+    )
+    assert res["historyReloads"] == ["c1"]
+    assert res["_historyRecheckPending"] is False
+
+
+def test_a_turn_still_running_at_attach_is_left_to_the_turn_buffer():
+    """`turn_in_flight: true` means `_seat_sink` already queued the whole
+    in-flight turn buffer into this socket — reloading now would wipe the
+    streaming bubble that buffer just started painting."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": True},
+        history_recheck_pending=True,
+    )
+    assert res["historyReloads"] == []
+    # Consumed either way — a later, unrelated `ready` (a resume-from-pause
+    # broadcast, e.g.) must not retrigger this reconciliation.
+    assert res["_historyRecheckPending"] is False
+
+
+def test_the_recheck_fires_only_once_per_open():
+    """A second `ready` this tab was never gated for — the flag was already
+    consumed by the first — must not reload history again."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=False,
+    )
+    assert res["historyReloads"] == []
+
+
+def test_the_recheck_never_fires_for_no_current_chat():
+    """`currentChatId` cleared out from under the reply (e.g. a restore
+    failure tore the session down) must not reload a chat nobody is on."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+        current_chat_id=None,
+    )
+    assert res["historyReloads"] == []
+
+
+def test_open_session_arms_the_recheck_for_every_open():
+    body = _open_session_body()
+    assert "_historyRecheckPending = true;" in body
+    # Armed alongside the same-purpose reattach guess, before the socket is
+    # created — so it is in place before any `ready` frame can possibly beat
+    # it there.
+    assert body.index("_historyRecheckPending = true;") < body.index("ws = new WebSocket(")

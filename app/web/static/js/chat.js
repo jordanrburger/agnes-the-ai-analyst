@@ -3543,6 +3543,9 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // guard could not do (#2156).
   _reattachGuessedTurn = !!turnInFlight;
   setTurnInFlight(!!turnInFlight, { immediate: true });
+  // Arms the reconciliation check in handleFrame's `ready`/`runner_ready`
+  // case — see `_historyRecheckPending`'s own comment.
+  _historyRecheckPending = true;
 
   // Reconnect replay (wave-2F task 3): tell the server the highest seq we
   // already saw for this chat so it can resend anything we missed (or
@@ -3651,6 +3654,20 @@ function handleFrame(frame) {
       } else if (frame.turn_in_flight === true && !_turnInFlight) {
         _reattachGuessedTurn = true;
         setTurnInFlight(true, { immediate: true });
+      }
+      // Reconcile the REST-fetch-to-attach gap (see `_historyRecheckPending`).
+      // Consumed on the first ready/runner_ready after every open, whichever
+      // it is — a later `ready` broadcast this tab was never gated for (a
+      // resume-from-pause, e.g.) must not retrigger this.
+      if (_historyRecheckPending) {
+        _historyRecheckPending = false;
+        if (frame.turn_in_flight === false && currentChatId) {
+          // Nothing is running as of this attach, so this is safe (no live
+          // stream to wipe out from under) and, unlike the general case,
+          // worth doing unconditionally: the answer this recovers would
+          // otherwise stay invisible until an unrelated future reload.
+          loadAndRenderHistory(currentChatId);
+        }
       }
       // Unblock any in-flight ``submitUserMessage`` that's awaiting the
       // server's confirmation that the runner is alive. Two frames fire
@@ -4819,6 +4836,23 @@ let thinkingEl = null;
  *  server has even received the message. */
 let _reattachGuessedTurn = false;
 let _turnInFlight = false;
+/** Armed on every `openSession` open, consumed by the very first `ready`/
+ *  `runner_ready` frame that follows (Devin Review on #2446 — "Completed
+ *  answers vanish during reconnect"). `openSession` always reloads history
+ *  from REST BEFORE the replacement socket attaches, and a turn that
+ *  completes (and persists) in exactly that gap is invisible to both
+ *  recovery paths: the REST snapshot already ran, and `last_seq`-based
+ *  replay is deliberately dropped for every open (see the comment above
+ *  `lastSeenSeqByChat.delete(chatId)`), so only a turn STILL in flight at
+ *  attach time is covered — by `_seat_sink`'s unconditional turn-buffer
+ *  resend, not by this flag. When the attach's own verdict (the `ready`
+ *  frame's `turn_in_flight`) says nothing is running, that gap might have
+ *  swallowed exactly such a turn, so the transcript is reloaded once more
+ *  to reconcile — the same "just resync from REST" answer `full_refresh`
+ *  already gives a less confident replay. Left alone when a turn IS
+ *  running: the turn buffer already covers that case, and reloading now
+ *  would wipe the streaming bubble it just started painting. */
+let _historyRecheckPending = false;
 
 /** The turn's running/stopped state, and the ONLY writer of it.
  *
@@ -7534,8 +7568,12 @@ async function submitUserMessage(text, { echo = true } = {}) {
   try {
     // rawText, not the composed text: the gap resolver matches on what the
     // user typed ("add sales"), and an appended attachment line is not part
-    // of that sentence.
-    if (await onboardingOnUserMessage(rawText, {})) {
+    // of that sentence. `composedText` (the SETTLED message, attachment
+    // reference already merged in) rides along separately — the gap
+    // resolver's resubmit sends that, not `rawText`, or an attachment-only
+    // prompt would resubmit empty and never reach the model (Devin Review on
+    // #2446 — "Onboarding resubmit drops attachments").
+    if (await onboardingOnUserMessage(rawText, { composedText: text })) {
       setTurnInFlight(false);
       return;
     }

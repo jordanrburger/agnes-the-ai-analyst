@@ -1028,7 +1028,17 @@ function reasonFor(item) {
 // Show the in-chat gap-resolver card. Returns true if it took over the turn
 // (caller must NOT send the message to the model yet — the card's "Add &
 // continue" button resubmits once the Stack is ready).
-async function maybeShowGapResolver(text) {
+//
+// `composedText` (defaults to `text` when the caller has nothing more to add)
+// is what the CTA actually resubmits: `text` here is the raw prompt the user
+// typed, used only to phrase the card's intent — the composer may have
+// already merged an attachment reference into a SETTLED, uploaded message
+// before onboarding ever saw it, and that reference lives only in
+// `composedText`. Resubmitting the raw prompt instead re-consumed nothing
+// (the files were already taken off the composer on the first pass) and, for
+// an attachment-only prompt, resubmitted an empty string that the send guard
+// silently dropped.
+async function maybeShowGapResolver(text, composedText = text) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1097,7 +1107,7 @@ async function maybeShowGapResolver(text) {
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(text);
+    hooks.resubmit(composedText);
   });
 
   return true;
@@ -1267,7 +1277,14 @@ export async function mountJourneyPanel() {
 // Called from submitUserMessage right after the user bubble is rendered and
 // before the message is sent to the model. Returns true when onboarding has
 // taken over the turn (the model send must be skipped).
-export async function onUserMessage(text, { synced } = {}) {
+//
+// `text` is always the RAW prompt the user typed — command matching
+// (maybeHandleAddCommand) and the gap-resolver's phrasing both work off what
+// was actually said. `composedText`, when the caller has it, is the SETTLED
+// message actually due to be sent — attachments merged in, uploads already
+// awaited — and is only ever needed for the gap-resolver's resubmit, which
+// must not re-consume the composer's (already-taken) attachments.
+export async function onUserMessage(text, { synced, composedText } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1275,7 +1292,7 @@ export async function onUserMessage(text, { synced } = {}) {
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text);
+  return maybeShowGapResolver(text, composedText);
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the
