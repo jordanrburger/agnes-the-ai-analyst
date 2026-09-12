@@ -29,6 +29,9 @@ Verified against the module, not assumed:
 | `/data` (state files, parquets, …) | yes | **yes** — a separate `google_compute_disk` attached to the VM (`main.tf:666`), on pd-ssd, with a daily snapshot policy |
 | a paused sandbox's `/home/kai` | yes (it is the same container) | **no** — it lives in `/var/lib/docker` on the **boot** disk, which the recreate replaces |
 
+It survives a *daemon restart* too, as it turns out — just not in a state the
+gateway currently recognises. See below.
+
 The one that matters for this design is the middle row: **`/data` already
 survives a VM recreate.** The module's own comment says so, at the
 `allow_stopping_for_update` block: "The data disk would survive (it's a
@@ -38,19 +41,51 @@ That reframes the problem. This is not "we need object storage to survive a
 host rebuild" — it is "the sandbox's home is the only chat state we keep on
 the disk that does not survive."
 
-**Unverified, and it changes the sizing:** a paused container almost certainly
-does not survive a plain *daemon restart* either (`docker pause` is a cgroup
-freezer state; Docker does not restore it, and these containers carry no
-restart policy — the gateway's `_inspect` would then see a non-running
-container and remove it, which is the correct behavior for a dead sandbox but
-means a VM reboot or an OOM-killed daemon loses homes too, not just a
-recreate). Not `docker compose down`: sandbox containers are created through
+### The daemon-restart question, measured
+
+It turns out the more frequent loss is not the VM recreate at all, and the fix
+for it is not a snapshot.
+
+Measured in an isolated Docker-in-Docker daemon (a throwaway `/var/lib/docker`
+volume, one daemon stopped and a fresh one started over it — exactly what a
+`systemctl restart docker` or a VM reboot does):
+
+```
+BEFORE (daemon A):  sbx -> Up (Paused)
+--- dockerd stopped; a fresh daemon started on the same /var/lib/docker ---
+AFTER  (daemon B):  sbx -> Exited (255)
+                    status=exited  paused=false  running=false
+```
+
+**A pause does not survive a daemon restart.** The freezer state is not
+restored, and these containers carry no restart policy, so the container comes
+back `exited`. The gateway's `_inspect` treats any status outside
+`running`/`paused` as a dead sandbox and **removes the container** — so today
+every VM reboot and every `systemctl restart docker` destroys every paused
+chat's home.
+
+But the same experiment says the home was never actually lost:
+
+```
+docker start sbx     ->  container id UNCHANGED
+                         env preserved (KAI_POD_TLS_CERT, KAI_SANDBOX_ID: 2 of 2)
+                         /home/kai content intact
+```
+
+A `docker start` brings the container back with the **same id**, the **same
+env** — its TLS certificate, its envd token, its sandbox id — and the **same
+filesystem**. And because the SDK's access token is an HMAC over the sandbox id
+and the container id (`access_token`), and neither changed, the token the
+engine is holding is still valid. Nothing needs re-minting, re-keying or
+re-archiving.
+
+So the frequent case — reboot, daemon restart, OOM-killed daemon — is not a
+snapshot problem. It is one status branch in `_inspect` treating a recoverable
+container as a dead one. See §8.
+
+Not `docker compose down`, incidentally: sandbox containers are created through
 the Docker API, not as compose services, so `down` does not remove them — it
-cannot even remove the shared network while their endpoints are attached. I did
-not test the restart question — it needs a throwaway host, not
-the shared dev VM. **If it is true, the loss is far more frequent than "when we
-recreate a VM" and that is the strongest argument for building this at all.**
-Check it first; the rest of this design is downstream of the answer.
+cannot even remove the shared network while their endpoints are attached.
 
 ## 3. The mechanism already in the image
 
@@ -183,16 +218,41 @@ that has no archive to restore:
 
 ## 8. Recommendation
 
-**Do not build it yet.** Build it only if the §2 daemon-restart check says
-paused homes are lost on ordinary restarts, not just on a VM recreate. Reasons,
-in order:
+**Do not build the snapshot machinery. Fix `_inspect` instead.**
 
-1. **The frequency is probably low and is entirely under our control.** A VM
-   recreate happens when the startup script changes. Prod and Cuesta see that
-   rarely; dev sees it often, and on dev losing a chat's files is not
-   expensive. The operator's k8s gateway needs snapshots because a Pod can be
-   evicted or rescheduled at any moment by something that is not us — a
-   single-host Docker deployment has no equivalent pressure.
+The measurement in §2 splits the problem in two, and the halves want very
+different answers.
+
+**The frequent half — reboot, daemon restart, OOM-killed daemon — is a small
+fix and no new concepts.** A paused container comes back `exited` after a
+daemon restart, and `_inspect` removes it as dead. It is not dead: its
+filesystem, its env and its container id are all intact, and `docker start`
+resurrects it with the engine's access token still valid, because that token is
+an HMAC over a sandbox id and a container id neither of which changed. So the
+branch that removes a non-running container should first ask whether this one
+is a paused sandbox a restart knocked over, and start it if so. Points to get
+right when someone writes it:
+
+- Only for a record whose state is `paused`. A sandbox whose envd crashed while
+  RUNNING is genuinely dead and must keep answering 404 — the one signal the
+  engine accepts as "build a fresh sandbox".
+- `docker start` runs the image's entrypoint again, so envd comes up fresh: the
+  container is `running`, not `paused`, and the record has to follow. The next
+  deadline pause re-freezes it.
+- A start that fails leaves today's behavior — remove, forget, 404.
+- The paused-age reaper still applies, so this does not make a forgotten home
+  immortal.
+
+**The rare half — the VM recreate — is what §4-§7 describe, and it is not worth
+it.** Reasons, in order:
+
+1. **The frequency is low and entirely under our control.** A VM recreate
+   happens when the startup script changes: some deployments see that rarely,
+   the dev instance often, and on dev losing a chat's files is not expensive.
+   The operator's k8s gateway needs snapshots because a Pod can be evicted or
+   rescheduled at any moment by something that is not us — a single-host Docker
+   deployment has no equivalent pressure, and the pressure it does have is the
+   half above, which costs a handful of lines.
 2. **The §6.3 keying problem is the real work, and it is not obviously right.**
    Archives keyed by `chatId` mean the gateway starts interpreting
    caller-supplied metadata as identity — something it deliberately does not do
@@ -202,14 +262,16 @@ in order:
    whoever can present its id. That is a security review's worth of thought for
    a feature whose payoff is "a chat that was interrupted by a deploy keeps its
    scratch files".
-3. **The cheap half of the value is free right now.** Say plainly in the docs
-   what a recreate costs, and — one line in the deploy runbook — check
-   `docker ps --filter label=agnes.kai-sandbox=1` before recreating a VM
-   someone is chatting on. That is most of the user-visible benefit for none
-   of the risk.
+3. **The cheap half of the value is elsewhere.** The `_inspect` fix above
+   covers every loss except the deliberate, scheduled one. For that one: say
+   plainly in the docs what a recreate costs, and — one line in the deploy
+   runbook — check `docker ps --filter label=agnes.kai-sandbox=1` before
+   recreating a VM someone is chatting on. That is the rest of the
+   user-visible benefit for none of the risk.
 
-**If §2 comes back "restarts lose homes too", build Option A + Option 1**, and
-treat §6.3 as its own decision — and lean towards the upstream one. Letting
+**If the VM-recreate case ever does become worth covering**, build Option A +
+Option 1, and treat §6.3 as its own decision — leaning towards the upstream
+one. Letting
 the engine ask for a sandbox **by id** (a `connect` that may recreate) removes
 the keying problem outright: the engine already knows the id it lost, that id is
 already unguessable, and it is already the thing the gateway authenticates
@@ -219,11 +281,13 @@ right about.
 
 ## 9. Open questions
 
-1. **Does a paused container survive a Docker daemon restart / VM reboot?**
-   The one measurement that decides everything above. Needs a throwaway host.
+1. ~~Does a paused container survive a Docker daemon restart / VM reboot?~~
+   **Measured — see §2. It does not, and it does not need to: the container is
+   recoverable with `docker start`.**
 2. **How big is a real chat's `/home/kai`?** A fresh one is 16 KB; a used one
-   is unmeasured. A day of `du -sh` on dev's live sandboxes would size both
-   the disk budget and the snapshot duration.
+   is unmeasured. A day of `du -sh` on a live instance's sandboxes would size
+   both the disk budget and the snapshot duration — only needed if the
+   VM-recreate case is ever taken up.
 3. **Would upstream accept a `connect`-by-id that may recreate?** It removes
    §6.3 entirely and is a smaller change than it sounds — the engine already
    knows the sandbox id it lost.
