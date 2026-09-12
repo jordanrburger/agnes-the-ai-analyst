@@ -3661,11 +3661,20 @@ function handleFrame(frame) {
       // resume-from-pause, e.g.) must not retrigger this.
       if (_historyRecheckPending) {
         _historyRecheckPending = false;
-        if (frame.turn_in_flight === false && currentChatId) {
-          // Nothing is running as of this attach, so this is safe (no live
-          // stream to wipe out from under) and, unlike the general case,
-          // worth doing unconditionally: the answer this recovers would
-          // otherwise stay invisible until an unrelated future reload.
+        // `_turnInFlight` (read AFTER the reattach-guess correction above, so
+        // a guess this frame just proved wrong doesn't count) is what keeps
+        // this from wiping a bubble `submitUserMessage` already drew: a fresh
+        // chat's own first send sets it true, synchronously, before this
+        // frame can possibly arrive over the socket that same send opened —
+        // `ensureWsReady` only waits for the WS to reach OPEN, not for this
+        // `ready`, so the render reliably lands first. `ready` reporting
+        // false there is that submit's own turn still waiting on the send
+        // (server has not received it yet), never proof nothing is running
+        // (Devin Review on #2446 — "First-send question bubble disappears").
+        // Every other case this reconciles — reopening a chat, reconnecting
+        // mid-idle — has no submit in flight, so `_turnInFlight` is already
+        // false and this still fires.
+        if (frame.turn_in_flight === false && currentChatId && !_turnInFlight) {
           loadAndRenderHistory(currentChatId);
         }
       }

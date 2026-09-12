@@ -471,6 +471,40 @@ def test_a_turn_that_quietly_finished_in_the_gap_is_reconciled():
     assert res["_historyRecheckPending"] is False
 
 
+def test_a_fresh_submits_own_bubble_is_not_wiped_by_the_recheck():
+    """Devin Review on #2446 — "First-send question bubble disappears": a
+    brand-new chat's first `submitUserMessage` opens the socket, then renders
+    the user's bubble and sets `_turnInFlight` true — all synchronously,
+    before this `ready` can arrive (`ensureWsReady` only waits for the socket
+    to reach OPEN, never for `ready`). The server has not received that
+    submit's message yet either way, so its own `ready` genuinely says
+    `turn_in_flight: false` — that must not read as "nothing to protect"."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+        turn_in_flight_before=True,
+    )
+    assert res["historyReloads"] == []
+    # Still consumed — this `ready` was still the one `_historyRecheckPending`
+    # was armed for; only the reload it would have triggered is suppressed.
+    assert res["_historyRecheckPending"] is False
+
+
+def test_a_wrongly_guessed_reattach_still_gets_reconciled():
+    """The ticket's pre-socket guess set `_turnInFlight` true for a turn this
+    `ready` now proves already finished — the reattach-guess correction above
+    clears it before this check runs, so a real gap is still recovered
+    instead of being mistaken for a fresh submit's own bubble."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+        reattach_guessed_turn=True,
+        turn_in_flight_before=True,
+    )
+    assert res["historyReloads"] == ["c1"]
+    assert res["_turnInFlight"] is False
+
+
 def test_a_turn_still_running_at_attach_is_left_to_the_turn_buffer():
     """`turn_in_flight: true` means `_seat_sink` already queued the whole
     in-flight turn buffer into this socket — reloading now would wipe the
