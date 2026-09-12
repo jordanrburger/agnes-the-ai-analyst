@@ -194,6 +194,8 @@ __all__ = [
     "agent_memories_repo",
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
+    # Agent runs (0121_agent_runs) — Postgres-only
+    "agent_runs_repo",
     # Cross-domain semantic coverage (F4.1) — Postgres-only
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
@@ -692,6 +694,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_schedules": {
         DUCKDB: ("src.repositories.agent_schedules", "AgentSchedulesRepository"),
         PG: ("src.repositories.agent_schedules_pg", "AgentSchedulesPgRepository"),
+    },
+    # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
+    # DUCKDB key by design: a brand-new app-state table gets no DuckDB
+    # sibling, so resolving this on a DuckDB instance raises
+    # RequiresPostgresBackend (typed 501 via app/main.py) rather than
+    # querying a table that is not there. Every WRITE call site additionally
+    # swallows that error — recording a run must never break the run.
+    "agent_runs": {
+        PG: ("src.repositories.agent_runs_pg", "AgentRunsPgRepository"),
     },
     # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY, the first entry
     # registered under the A3 PG-first ratchet. No DUCKDB key by design: the
@@ -1245,6 +1256,13 @@ def agent_memories_repo() -> Any:
 # Agent schedules (v119, agent schedules)
 def agent_schedules_repo() -> Any:
     return _build("agent_schedules")
+
+
+# Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
+# propagate to the 501 handler, write paths swallow it.
+def agent_runs_repo() -> Any:
+    return _build("agent_runs")
 
 
 # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY. Raises

@@ -323,6 +323,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{slug}/responses": "agent.invoke",
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
+    "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
@@ -1018,6 +1019,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/sessions/download-all": "session_bulk_download",
     "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download": "session_download",
     # -- app.api.agent_runtime --
+    # A caller reading their OWN agents' run history (the run detail's
+    # `prompt` is the prompt they or their own schedule supplied), and the
+    # attention feed is scoped to `owner_user_id` — so `self` throughout,
+    # same as `/usage` and `/schedules` beside it.
+    "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
     "GET /api/v1/jobs/{job_id}": "exempt:noise",
     # -- app.api.agent_schedules --
@@ -1882,6 +1890,15 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
     "agent_usage": "exempt:self",
+    # A caller reading their OWN agents' run history / attention feed —
+    # `self` for the same reason the REST siblings are (see the
+    # app.api.agent_runtime block in READ_POSTURE above). There is
+    # deliberately no acknowledge tool to declare: that write is REST+UI
+    # only (tests/test_documentation_api_triple_surface.py's
+    # _AGENT_RUN_ACK_REASON).
+    "agent_runs": "exempt:self",
+    "agent_run_get": "exempt:self",
+    "agent_attention": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

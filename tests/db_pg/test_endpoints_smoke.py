@@ -7,6 +7,8 @@ All tests run twice via seeded_app_both (DuckDB-only + Postgres).
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from tests.helpers.factories import (
@@ -4113,6 +4115,157 @@ KNOWN_UNTESTED = {
     # cursor pagination across pages, format=json, audit row).
     "GET /api/admin/conversations/corpus",
 }
+
+
+# ---------------------------------------------------------------------------
+# Agent runs (agent-operations-surface design, wave 1)
+# ---------------------------------------------------------------------------
+
+
+class TestAgentRunsSmoke:
+    """`agent_runs` reads across BOTH backends.
+
+    `agent_runs` is Postgres-only (A3 ratchet), so the two sides owe
+    different things and this class asserts both: on Postgres the routes
+    actually serve runs, and on DuckDB they answer the typed `501` rather
+    than a raw 500. The repo-level behaviour lives in
+    `tests/db_pg/test_agent_runs_pg.py`; the DuckDB-side auth/validation
+    contract in `tests/test_agent_runs_endpoint.py`.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/v1/agents/{slug}/runs",
+        "GET /api/v1/agents/{slug}/runs/{run_id}",
+        "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge",
+        "GET /api/v1/agent-runs/attention",
+    }
+
+    @staticmethod
+    def _seed_agent(env) -> str:
+        """An agent owned by **analyst1**, plus the chat grant the runtime
+        principal gates on. Returns the agent id.
+
+        Deliberately NOT admin1: Admin is a god-mode short-circuit on every
+        authorization check, so a visibility assertion made as an admin
+        proves only that god-mode works. The owner here is an ordinary user,
+        which is the case the run surfaces actually have to serve.
+        """
+        import uuid as _uuid
+
+        from src.repositories import (
+            agents_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+        # The seeded fixture only puts admin1 in Admin, and this owner is
+        # deliberately NOT an admin, so the chat grant has to reach them
+        # through a group they are actually in.
+        with contextlib.suppress(Exception):
+            user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
+        with contextlib.suppress(Exception):
+            resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Run Smoke", slug="run-smoke")
+        return agent_id
+
+    @staticmethod
+    def _headers(env) -> dict:
+        """The non-admin owner's own credential — see `_seed_agent`."""
+        return {"Authorization": f"Bearer {env['analyst_token']}"}
+
+    def test_listing_runs_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        self._seed_agent(env)
+        r = env["client"].get("/api/v1/agents/run-smoke/runs", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # An agent that has never run answers with an empty list, not a 404
+        # — "no runs yet" is a state, not a missing resource.
+        assert body["data"] == []
+        assert body["has_more"] is False
+        assert body["next_cursor"] is None
+
+    def test_a_recorded_run_is_readable_acknowledgeable_and_stops_asking(self, seeded_app_both):
+        env = seeded_app_both
+        if env["backend"] == "duckdb":
+            pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
+        agent_id = self._seed_agent(env)
+
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().open_run(
+            id="run_smoke_1",
+            agent_id=agent_id,
+            owner_user_id="analyst1",
+            trigger_kind="schedule",
+            prompt="Review the installed skills.",
+            trigger_ref="sch_1",
+        )
+        agent_runs_repo().close_run(
+            "run_smoke_1", "failed", error_code="budget_exhausted", summary="Ran out of budget."
+        )
+        headers = self._headers(env)
+
+        listed = env["client"].get("/api/v1/agents/run-smoke/runs", headers=headers)
+        assert listed.status_code == 200, listed.text
+        row = listed.json()["data"][0]
+        assert row["id"] == "run_smoke_1"
+        assert row["status"] == "failed"
+        assert row["needs_attention"] is True
+        # The list stays cheap to scan: no prompt on it.
+        assert "prompt" not in row
+
+        detail = env["client"].get("/api/v1/agents/run-smoke/runs/run_smoke_1", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["prompt"] == "Review the installed skills."
+
+        attention = env["client"].get("/api/v1/agent-runs/attention", headers=headers)
+        assert attention.status_code == 200, attention.text
+        assert attention.json()["count"] == 1
+
+        acked = env["client"].post(
+            "/api/v1/agents/run-smoke/runs/run_smoke_1/acknowledge", headers=headers
+        )
+        assert acked.status_code == 200, acked.text
+        # Acknowledging is about the reader — the run still failed.
+        assert acked.json()["status"] == "failed"
+        assert acked.json()["needs_attention"] is False
+
+        after = env["client"].get("/api/v1/agent-runs/attention", headers=headers)
+        assert after.json()["count"] == 0
+
+    def test_another_users_agent_is_not_readable(self, seeded_app_both):
+        # The other half of the visibility contract: being able to read your
+        # own runs must not mean reading anyone else's.
+        env = seeded_app_both
+        self._seed_agent(env)
+        import uuid as _uuid
+
+        from src.repositories import agents_repo
+
+        agents_repo().create(
+            id=str(_uuid.uuid4()), owner_user_id="admin1", name="Not Yours", slug="not-yours"
+        )
+        r = env["client"].get("/api/v1/agents/not-yours/runs", headers=self._headers(env))
+        assert r.status_code == 404, r.text
+
+    def test_an_unknown_run_is_a_404_on_pg(self, seeded_app_both):
+        env = seeded_app_both
+        if env["backend"] == "duckdb":
+            pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
+        self._seed_agent(env)
+        r = env["client"].get(
+            "/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env)
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "run_not_found"
 
 
 def _collect_covered_routes() -> set:

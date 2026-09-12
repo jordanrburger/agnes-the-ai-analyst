@@ -452,6 +452,147 @@ def agent_usage(
             typer.echo(f"  {caller}: {row.get('total_tokens')} tokens")
 
 
+def _fmt_cost(value) -> str:
+    return f"${float(value):.4f}" if value is not None else "-"
+
+
+def _fmt_duration(ms) -> str:
+    if ms is None:
+        return "-"
+    seconds = int(ms) / 1000
+    return f"{seconds:.0f}s" if seconds < 60 else f"{int(seconds // 60)}m {int(seconds % 60):02d}s"
+
+
+def _print_run_row(row: dict) -> None:
+    """One run as a single scannable line, attention first.
+
+    The marker leads because it is the reason to look: `?` asked you
+    something, `!` failed and nobody has acknowledged it.
+    """
+    marker = " "
+    if row.get("needs_attention"):
+        marker = "?" if row.get("status") == "needs_input" else "!"
+    trigger = row.get("trigger_kind") or "-"
+    ref = row.get("trigger_ref")
+    trigger = f"{trigger}:{ref}" if ref else trigger
+    started = (row.get("started_at") or "")[:19].replace("T", " ")
+    typer.echo(
+        f"{marker} {started:<19}  {row.get('status',''):<12} {trigger:<28} "
+        f"{_fmt_duration(row.get('duration_ms')):>8} {_fmt_cost(row.get('cost_usd')):>10}  "
+        f"{row.get('summary') or row.get('attention_reason') or ''}"
+    )
+
+
+@agent_app.command("runs")
+def agent_runs(
+    slug: str = typer.Argument("", help="Agent slug (omit with --attention to span every agent)"),
+    attention: bool = typer.Option(
+        False, "--attention", help="Only runs waiting on you, across every agent you own"
+    ),
+    status: Optional[str] = typer.Option(None, "--status", help="Filter by run status"),
+    trigger: Optional[str] = typer.Option(None, "--trigger", help="Filter by trigger kind"),
+    limit: int = typer.Option(20, "--limit", help="Max runs to show"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show what an agent has been doing — every run, newest first.
+
+    `--attention` answers the different question "which of my agents need
+    me", so it spans every agent you own and takes no slug.
+
+    Maps to `GET /api/v1/agents/{slug}/runs`, or
+    `GET /api/v1/agent-runs/attention` with `--attention`.
+    """
+    if attention:
+        resp = api_get("/api/v1/agent-runs/attention", params={"limit": limit})
+    else:
+        if not slug:
+            typer.echo("A slug is required unless you pass --attention.", err=True)
+            typer.echo("Try: agnes agent runs <slug>   |   agnes agent runs --attention", err=True)
+            raise typer.Exit(2)
+        params: dict = {"limit": limit}
+        if status:
+            params["status"] = status
+        if trigger:
+            params["trigger_kind"] = trigger
+        resp = api_get(f"/api/v1/agents/{slug}/runs", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("data") or []
+    # Origin label, per the command-UX standard: every read surface says
+    # where its results came from. Runs only ever exist server-side (the
+    # record is written by the server's own dispatch and worker paths and is
+    # never synced to a laptop), so there is no local/server fork to choose
+    # — but silence would leave the reader to assume, which is the thing the
+    # standard exists to prevent. stderr, so `--json` stays pipeable.
+    typer.echo("[scope] server — run history is server-side only", err=True)
+    if not rows:
+        if attention:
+            typer.echo("Nothing is waiting on you.")
+        else:
+            typer.echo("No runs yet.")
+            typer.echo(f"Try: agnes agent ask {slug} '<prompt>'   |   agnes agent schedule list {slug}")
+        return
+    if attention:
+        typer.echo(f"{body.get('count', len(rows))} run(s) waiting on you:")
+    for row in rows:
+        _print_run_row(row)
+    if body.get("has_more"):
+        typer.echo("")
+        typer.echo("(more — raise --limit to see further back)")
+
+
+@agent_app.command("run")
+def agent_run_show(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show one run in full, including the prompt it was given.
+
+    Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`.
+    """
+    resp = api_get(f"/api/v1/agents/{slug}/runs/{run_id}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo("[scope] server — run history is server-side only", err=True)
+    typer.echo(f"id:          {body.get('id')}")
+    typer.echo(f"status:      {body.get('status')}")
+    typer.echo(f"trigger:     {body.get('trigger_kind')}{' ' + (body.get('trigger_ref') or '') if body.get('trigger_ref') else ''}")
+    typer.echo(f"started:     {body.get('started_at')}")
+    typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
+    typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
+    typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
+    usage = body.get("usage") or {}
+    typer.echo(
+        "tokens:      in "
+        f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
+        f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
+    )
+    if body.get("session_id"):
+        typer.echo(f"session:     {body.get('session_id')}")
+    if body.get("attention_reason"):
+        typer.echo("")
+        typer.echo(f"it asked:    {body.get('attention_reason')}")
+    if body.get("error_code"):
+        typer.echo("")
+        typer.echo(f"error:       {body.get('error_code')}: {body.get('error_message') or ''}")
+    if body.get("summary"):
+        typer.echo("")
+        typer.echo(f"summary:     {body.get('summary')}")
+    if body.get("prompt"):
+        typer.echo("")
+        typer.echo("prompt:")
+        typer.echo(f"  {body.get('prompt')}")
+
+
 def _render_ask_answer(body: dict, as_json: bool) -> None:
     if as_json:
         typer.echo(json.dumps(body, indent=2))
