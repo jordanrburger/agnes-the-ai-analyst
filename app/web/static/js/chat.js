@@ -3673,7 +3673,16 @@ function handleFrame(frame) {
         // mid-idle — has no submit of its own in flight, so both flags are
         // already false and this still fires.
         if (frame.turn_in_flight === false && currentChatId && !_turnInFlight && !_localSubmitPending) {
-          loadAndRenderHistory(currentChatId);
+          // Recorded (not just fired) so a submit that reaches its own render
+          // point while this is still in flight can wait its turn — see
+          // `_historyRecheckInFlight`'s own comment.
+          const chatId = currentChatId;
+          const promise = loadAndRenderHistory(chatId).finally(() => {
+            if (_historyRecheckInFlight && _historyRecheckInFlight.promise === promise) {
+              _historyRecheckInFlight = null;
+            }
+          });
+          _historyRecheckInFlight = { chatId, promise };
         }
       }
       // Unblock any in-flight ``submitUserMessage`` that's awaiting the
@@ -4859,6 +4868,19 @@ let _turnInFlight = false;
  *  running: the turn buffer already covers that case, and reloading now
  *  would wipe the streaming bubble it just started painting. */
 let _historyRecheckPending = false;
+/** `{ chatId, promise }` while the reconciliation reload above is actually
+ *  running, else `null`. That reload isn't awaited where it's kicked off —
+ *  the `ready` handler isn't async-aware of the render it might race — so
+ *  without this, a submit whose own `ensureWsReady()`/attachment wait was
+ *  already past the point `_historyRecheckPending` got consumed could reach
+ *  its render while the reconciliation's fetch is still in flight: the
+ *  reload wipes `#chat-messages` the instant it starts (synchronous, before
+ *  its own `await`), so the new bubble would land in that empty container
+ *  and the fetched history would then render either below it or (an empty
+ *  chat) replace it with the dashboard. `submitUserMessage` awaits this,
+ *  for the SAME chat, right before drawing its bubble, so the reconciled
+ *  transcript is always fully settled first — never the other way round. */
+let _historyRecheckInFlight = null;
 /** True from the moment `submitUserMessage` draws its (unpersisted)
  *  optimistic bubble until that submit's turn is genuinely tracked — set
  *  right before the render, cleared alongside the real `setTurnInFlight
@@ -7572,6 +7594,17 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // drew the user's own text twice. One `user_msg` on the wire and one row
   // persisted, two bubbles on screen, and a reload made the second vanish.
   //
+  // The reverse race: the reconciliation reload above can already be running
+  // — wiping `#chat-messages` the instant it started, before this submit
+  // ever reached this line — when this point is reached. Waiting for it here
+  // is what keeps the bubble below from landing in that empty container
+  // ahead of the reconciled history, or under a dashboard the empty-result
+  // branch puts back (see `_historyRecheckInFlight`'s own comment). Scoped to
+  // THIS chat: a reconciliation for a conversation the reader has since
+  // switched away from is none of this submit's concern.
+  if (_historyRecheckInFlight && _historyRecheckInFlight.chatId === currentChatId) {
+    await _historyRecheckInFlight.promise;
+  }
   // Armed here, immediately before the bubble it protects — not any earlier:
   // a `ready` arriving anywhere before this line (waiting on `ensureWsReady`,
   // settling attachments above) has nothing of THIS submit's on screen yet,

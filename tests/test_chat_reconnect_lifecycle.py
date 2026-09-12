@@ -439,21 +439,31 @@ def _run_ready_case(
     harness = f"""
     "use strict";
     const historyReloads = [];
-    function loadAndRenderHistory(chatId) {{ historyReloads.push(chatId); }}
+    function loadAndRenderHistory(chatId) {{ historyReloads.push(chatId); return Promise.resolve(); }}
     function setStatus() {{}}
     let _turnInFlight = {json.dumps(turn_in_flight_before)};
     function setTurnInFlight(on) {{ _turnInFlight = !!on; }}
     let _reattachGuessedTurn = {json.dumps(reattach_guessed_turn)};
     let _historyRecheckPending = {json.dumps(history_recheck_pending)};
     let _localSubmitPending = {json.dumps(local_submit_pending)};
+    let _historyRecheckInFlight = null;
     let currentChatId = {json.dumps(current_chat_id)};
     let _serverReadySettled = false;
     let resolveServerReady = null;
     const frame = {json.dumps(frame)};
-    switch (frame.type) {{
+    (async () => {{
+      switch (frame.type) {{
 {_ready_case_block()}
-    }}
-    process.stdout.write(JSON.stringify({{ historyReloads, _historyRecheckPending, _turnInFlight }}));
+      }}
+      const wasInFlight = !!_historyRecheckInFlight;
+      // Let the reconciliation's own `.finally()` run before we report state.
+      await Promise.resolve();
+      await Promise.resolve();
+      process.stdout.write(JSON.stringify({{
+        historyReloads, _historyRecheckPending, _turnInFlight, wasInFlight,
+        historyRecheckInFlightAfter: !!_historyRecheckInFlight,
+      }}));
+    }})();
     """
     out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -470,6 +480,19 @@ def test_a_turn_that_quietly_finished_in_the_gap_is_reconciled():
     )
     assert res["historyReloads"] == ["c1"]
     assert res["_historyRecheckPending"] is False
+
+
+def test_the_reconciliation_records_itself_as_in_flight_then_clears():
+    """A submit reaching its own render point while this reload is still
+    running has to be able to see it (and wait) — recorded, not just fired.
+    Cleared again once the reload settles, so a later submit never waits on
+    a reconciliation that has long since finished."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+    )
+    assert res["wasInFlight"] is True
+    assert res["historyRecheckInFlightAfter"] is False
 
 
 def test_a_fresh_submits_own_bubble_is_not_wiped_by_the_recheck():
@@ -595,6 +618,23 @@ def test_submit_arms_local_submit_pending_right_before_the_bubble_it_protects():
     # — and immediately before the render it exists to protect, not later.
     assert arm_pos < render_pos
     assert render_pos - arm_pos < 400  # the render is the very next statement
+
+
+def test_submit_waits_for_an_in_flight_reconciliation_before_rendering():
+    """The reverse race: the reconciliation reload can already be running —
+    it wipes `#chat-messages` synchronously, the instant it starts — when a
+    submit reaches its own render point. Awaiting it first (scoped to the
+    SAME chat) is what keeps the bubble from landing in that empty container
+    ahead of the reconciled history, or under a dashboard an empty result
+    puts back."""
+    head = _submit_user_message_head()
+    assert "await _historyRecheckInFlight.promise;" in head
+    wait_pos = head.index("await _historyRecheckInFlight.promise;")
+    arm_pos = head.index("_localSubmitPending = true;")
+    assert wait_pos < arm_pos
+    # Scoped to this chat — a reconciliation for a conversation the reader
+    # has switched away from is not this submit's to wait on.
+    assert "_historyRecheckInFlight.chatId === currentChatId" in head
 
 
 def test_submit_does_not_touch_it_on_a_connection_failure():
