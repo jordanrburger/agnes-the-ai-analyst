@@ -7598,12 +7598,15 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // — wiping `#chat-messages` the instant it started, before this submit
   // ever reached this line — when this point is reached. Waiting for it here
   // is what keeps the bubble below from landing in that empty container
-  // ahead of the reconciled history, or under a dashboard the empty-result
-  // branch puts back (see `_historyRecheckInFlight`'s own comment). Scoped to
-  // THIS chat: a reconciliation for a conversation the reader has since
-  // switched away from is none of this submit's concern.
+  // ahead of the reconciled history (see `_historyRecheckInFlight`'s own
+  // comment). Scoped to THIS chat: a reconciliation for a conversation the
+  // reader has since switched away from is none of this submit's concern.
   if (_historyRecheckInFlight && _historyRecheckInFlight.chatId === currentChatId) {
     await _historyRecheckInFlight.promise;
+    // An empty result there calls `showCapabilities()` — step 1 already hid
+    // it for this submit, and nothing between here and the render below
+    // hides it again.
+    hideCapabilities();
   }
   // Armed here, immediately before the bubble it protects — not any earlier:
   // a `ready` arriving anywhere before this line (waiting on `ensureWsReady`,

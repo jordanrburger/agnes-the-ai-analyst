@@ -625,8 +625,7 @@ def test_submit_waits_for_an_in_flight_reconciliation_before_rendering():
     it wipes `#chat-messages` synchronously, the instant it starts — when a
     submit reaches its own render point. Awaiting it first (scoped to the
     SAME chat) is what keeps the bubble from landing in that empty container
-    ahead of the reconciled history, or under a dashboard an empty result
-    puts back."""
+    ahead of the reconciled history."""
     head = _submit_user_message_head()
     assert "await _historyRecheckInFlight.promise;" in head
     wait_pos = head.index("await _historyRecheckInFlight.promise;")
@@ -635,6 +634,21 @@ def test_submit_waits_for_an_in_flight_reconciliation_before_rendering():
     # Scoped to this chat — a reconciliation for a conversation the reader
     # has switched away from is not this submit's to wait on.
     assert "_historyRecheckInFlight.chatId === currentChatId" in head
+
+
+def test_submit_re_hides_capabilities_after_an_awaited_reconciliation():
+    """An empty reconciliation result calls `showCapabilities()` — step 1 of
+    this same submit already hid it, but that was before the wait above, and
+    rendering the bubble below doesn't hide it again on its own."""
+    head = _submit_user_message_head()
+    wait_block = head[
+        head.index("if (_historyRecheckInFlight && _historyRecheckInFlight.chatId === currentChatId) {") : head.index(
+            "_localSubmitPending = true;"
+        )
+    ]
+    assert "await _historyRecheckInFlight.promise;" in wait_block
+    assert "hideCapabilities();" in wait_block
+    assert wait_block.index("await _historyRecheckInFlight.promise;") < wait_block.index("hideCapabilities();")
 
 
 def test_submit_does_not_touch_it_on_a_connection_failure():
