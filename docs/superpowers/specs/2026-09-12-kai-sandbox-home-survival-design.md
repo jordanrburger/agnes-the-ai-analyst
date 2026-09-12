@@ -62,7 +62,8 @@ restored, and these containers carry no restart policy, so the container comes
 back `exited`. The gateway's `_inspect` treats any status outside
 `running`/`paused` as a dead sandbox and **removes the container** — so today
 every VM reboot and every `systemctl restart docker` destroys every paused
-chat's home.
+chat's home. Note the plural: not one chat at a time — all of them, at the
+next reconcile.
 
 But the same experiment says the home was never actually lost:
 
@@ -78,6 +79,11 @@ filesystem**. And because the SDK's access token is an HMAC over the sandbox id
 and the container id (`access_token`), and neither changed, the token the
 engine is holding is still valid. Nothing needs re-minting, re-keying or
 re-archiving.
+
+This was measured for an *orderly* daemon stop, which is what a reboot or a
+`systemctl restart docker` does. A SIGKILLed daemon is not covered: its
+containers keep running until the new daemon reaps them, so the end state
+should be the same or better, but nobody has checked.
 
 So the frequent case — reboot, daemon restart, OOM-killed daemon — is not a
 snapshot problem. It is one status branch in `_inspect` treating a recoverable
@@ -230,18 +236,35 @@ filesystem, its env and its container id are all intact, and `docker start`
 resurrects it with the engine's access token still valid, because that token is
 an HMAC over a sandbox id and a container id neither of which changed. So the
 branch that removes a non-running container should first ask whether this one
-is a paused sandbox a restart knocked over, and start it if so. Points to get
-right when someone writes it:
+is a paused sandbox a restart knocked over, and keep it if so. Points to get
+right when someone writes it, in order of how easy they are to get wrong:
 
-- Only for a record whose state is `paused`. A sandbox whose envd crashed while
-  RUNNING is genuinely dead and must keep answering 404 — the one signal the
-  engine accepts as "build a fresh sandbox".
-- `docker start` runs the image's entrypoint again, so envd comes up fresh: the
-  container is `running`, not `paused`, and the record has to follow. The next
-  deadline pause re-freezes it.
-- A start that fails leaves today's behavior — remove, forget, 404.
-- The paused-age reaper still applies, so this does not make a forgotten home
-  immortal.
+- **Do not start it during recovery.** After a daemon restart EVERY paused
+  sandbox's container is `exited`, so a `docker start` in `_inspect` would run
+  every paused chat on the host at once, at boot, each one back to its full
+  memory ceiling. The container must be *kept* (not removed) and the record
+  left `paused`; the `docker start` belongs in **connect**, next to the
+  `unpause` it stands in for — lazily, for the one chat whose user came back.
+  That also keeps the reaper's paused-age rule meaningful: a home nobody
+  returns to is still retired on schedule, having cost nothing in the meantime.
+- **Only for a record whose state is `paused`.** A sandbox whose envd crashed
+  while RUNNING is genuinely dead and must keep answering 404 — the one signal
+  the engine accepts as "build a fresh sandbox".
+- **The pause-save gap is a residual worth naming rather than papering over.**
+  If the sidecar dies between `container.pause()` and `_save`, the record on
+  disk still says `running`; after a restart the container is `exited` and the
+  rule above throws away a home that was in fact paused. Today's `_recover`
+  closes the analogous gap by reading the daemon's own `paused` status, which
+  is gone once the container has exited. The exit code is suggestive — an
+  orderly daemon stop produced `255` above, where a crashing envd would carry
+  its own — but that is a heuristic, not a guarantee, and a design leaning on
+  it should say so. Narrowing the window instead, by saving the intent BEFORE
+  pausing the way a write-ahead record works, is the more honest fix and is
+  cheap.
+- **A start that fails** leaves today's behavior: remove, forget, 404.
+- **`docker start` re-runs the entrypoint**, so envd comes up fresh: the
+  container is then `running`, not `paused`, and the record has to follow. The
+  next deadline pause re-freezes it.
 
 **The rare half — the VM recreate — is what §4-§7 describe, and it is not worth
 it.** Reasons, in order:
