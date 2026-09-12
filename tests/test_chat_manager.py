@@ -419,14 +419,26 @@ def test_crash_respawns_with_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path):
-    """Per-user sliding-window rate limit: more than rate_messages_per_hour
-    messages within the last hour from one user gets refused.
+def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatch):
+    """Per-user message-rate cap: more than rate_messages_per_hour messages
+    from one sender inside one window gets refused.
+
+    The window key is pinned for the duration of the test. The limiter buckets
+    by UTC hour (`ChatManager._msg_window_key`), so a run that happens to
+    straddle an hour boundary put the 4th message in a FRESH bucket, counted
+    it as 1, and refused nothing — the assertion below then failed with "DID
+    NOT RAISE" for a reason that had nothing to do with the code under test.
+    That is a real property of a fixed-window limiter and is documented on
+    `_msg_window_key`; it is simply not what this test is about.
     """
     from datetime import datetime, timezone
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
+
+    monkeypatch.setattr(
+        ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window")
+    )
 
     conn = duckdb.connect(":memory:")
     _ensure_schema(conn)

@@ -79,3 +79,12 @@
   with the schema directive Agnes appends rather than matching the request.
 - `agnes agent runs` / `agnes agent run` label their result origin, like every
   other read surface.
+
+### Internal
+- **The chat message-rate test no longer depends on what time it runs.** The
+  limiter buckets by UTC hour, so a suite run that straddled an hour boundary
+  put the test's 4th message in a fresh bucket and nothing was refused —
+  failing `DID NOT RAISE` for a reason unrelated to the code under test. The
+  window key is pinned for the test. (Found when it dequeued an unrelated PR
+  from the merge queue; the fixed-window behaviour itself is correct and
+  documented on `ChatManager._msg_window_key`.)
