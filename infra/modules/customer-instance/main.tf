@@ -841,6 +841,11 @@ resource "google_compute_instance" "vm" {
     # its DEFAULT back to e2b keeps the gateway (and every chat already on it)
     # by setting kai_sandbox_gateway_enabled = true alongside.
     kai_sandbox_gateway_enabled = each.value.kai_sandbox_gateway_enabled == null ? each.value.kai_sandbox_backend == "docker" : each.value.kai_sandbox_gateway_enabled
+    # Pre-started spares the gateway keeps ready. A TF field and not an .env
+    # hand-edit for the reason kai_agent_mem_limit is one: the startup script
+    # rewrites .env from scratch on every boot, so a hand-set value would
+    # silently drop back to 0 at the next one.
+    kai_sandbox_warm_pool = each.value.kai_sandbox_warm_pool
     # Opt-in OTLP export (per-VM) + the deployment label. Only the SECRET
     # NAME reaches the template; the startup script fetches the value.
     otlp_endpoint        = each.value.otlp_endpoint
@@ -962,6 +967,23 @@ resource "google_compute_instance" "vm" {
     precondition {
       condition     = !(each.value.kai_sandbox_backend == "docker" && each.value.kai_sandbox_gateway_enabled == false)
       error_message = "kai_sandbox_backend = \"docker\" on instance ${each.value.name} cannot be combined with kai_sandbox_gateway_enabled = false — new chats would be sent to a gateway this VM does not run."
+    }
+
+    # A pool nothing reads is a memory ceiling an operator believes they set.
+    precondition {
+      condition = each.value.kai_sandbox_warm_pool == 0 || coalesce(
+        each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == "docker"
+      )
+      error_message = "kai_sandbox_warm_pool on instance ${each.value.name} needs the local sandbox gateway (kai_sandbox_backend = \"docker\", or kai_sandbox_gateway_enabled = true) — without it nothing reads the setting and no spare is ever started."
+    }
+
+    # 64 is the gateway's own ceiling (`_env_float(..., maximum=64)`), and it
+    # falls back to the DEFAULT when a value is out of range — so 100 would not
+    # clamp to 64, it would silently turn the pool off. Refuse it here, where
+    # the operator can still see why.
+    precondition {
+      condition     = each.value.kai_sandbox_warm_pool >= 0 && each.value.kai_sandbox_warm_pool <= 64 && floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool
+      error_message = "kai_sandbox_warm_pool on instance ${each.value.name} must be a whole number of containers between zero and 64 — the gateway reads anything outside that range as 0 and runs no pool at all."
     }
   }
 

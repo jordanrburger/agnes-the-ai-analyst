@@ -79,4 +79,5 @@ BASE_VARS: dict = {
     "kai_sandbox_image": "",
     # Resolved in main.tf: follows the backend unless pinned.
     "kai_sandbox_gateway_enabled": False,
+    "kai_sandbox_warm_pool": 0,
 }
