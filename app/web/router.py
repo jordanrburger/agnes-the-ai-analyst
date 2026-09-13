@@ -1372,11 +1372,14 @@ async def home_page(
 
     agent_example_prompts = build_example_prompts(conn, user, get_instance_brand_short())
 
-    # Single template renders both states. The post-onboarding view keeps
-    # the install-steps + connector prompts + auto-mode card visible —
-    # they stay relevant for adding a second machine, a missing connector,
-    # or re-running auto-mode setup. Hero copy + the self-mark control
-    # branch on the boolean.
+    # Single template renders both states. The post-onboarding view does
+    # NOT keep the install hero: `{% if not onboarded %}` hides the whole
+    # thing, steps and token included (this comment used to claim the
+    # opposite — #2328 called out the contradiction). The second-machine
+    # case that justified keeping it is served by /how-it-works#connect,
+    # which carries the same login-token step and never branches on
+    # `onboarded`; the offboard strip below points there. Hero copy + the
+    # self-mark control branch on the boolean.
     ctx = _build_context(
         request,
         user=user,
@@ -4702,7 +4705,7 @@ def _definition_is_rich(html: str) -> bool:
     """
     import re as _re
 
-    body = _re.sub(r"</?(?:p|br)\s*/?>", "", html or "", flags=_re.I)
+    body = _re.sub(r"</?(?:p|br)\s*/?>", "", html or "", flags=_re.IGNORECASE)
     return "<" in body
 
 
