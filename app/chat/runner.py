@@ -311,8 +311,8 @@ MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
 #: words, near enough: "no answer provided, type continue for the agent to
 #: ask again" — the thing they asked for instead of the agent guessing.
 TURN_STOPPED_NO_ANSWER = (
-    "No answer provided, so Agnes stopped here instead of guessing. "
-    'Reply with your answer — or just type "continue" — and it will pick up from this point.'
+    "No answer provided, so Agnes stopped here. "
+    'Reply with your answer — or type "continue" — and it will pick up from this point.'
 )
 
 

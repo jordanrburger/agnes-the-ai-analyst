@@ -206,7 +206,7 @@ export function chatErrorCopy(raw, kind) {
      authored copy, not engine output or user text, so it is shown verbatim
      and lives in exactly one place. */
   if (/human_input_timeout/i.test(k)) {
-    return msg || "No answer provided, so Agnes stopped instead of guessing. " +
+    return msg || "No answer provided, so Agnes stopped here. " +
       "Reply and it will pick up from this point.";
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
