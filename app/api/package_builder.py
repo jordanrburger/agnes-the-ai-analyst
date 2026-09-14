@@ -31,6 +31,10 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api.data_packages import (
+    EXAMPLE_QUESTION_MAX_CHARS,
+    EXAMPLE_QUESTIONS_MAX_COUNT,
+)
 from app.api.builder_core import (
     ENGINE_MODEL,
     ENGINE_STUB,
@@ -62,13 +66,12 @@ router = APIRouter(
 #: could only desynchronise them.
 PATCHABLE = ("name", "description", "tables", "groups", "example_questions")
 
-#: The caps `POST`/`PUT /api/data-packages` enforce on `example_questions`,
-#: mirrored here so a proposal cannot arrive in a shape the save would refuse.
-#: Imported rather than restated would be better; the endpoint keeps them
-#: private (`_EXAMPLE_*`), and duplicating two integers beats exporting a
-#: private name from a module this one does not otherwise depend on.
-MAX_QUESTIONS = 12
-MAX_QUESTION_CHARS = 200
+#: The caps `POST`/`PUT /api/data-packages` enforce on `example_questions`.
+#: IMPORTED, not restated: a proposal must not arrive in a shape the save would
+#: refuse, and two files holding the same two integers is a rule that drifts the
+#: first time one of them is tuned.
+MAX_QUESTIONS = EXAMPLE_QUESTIONS_MAX_COUNT
+MAX_QUESTION_CHARS = EXAMPLE_QUESTION_MAX_CHARS
 
 MAX_NAME_CHARS = 120
 #: Candidate lists sent to the model, capped so the prompt stays bounded. A

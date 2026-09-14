@@ -49,9 +49,7 @@ def _run(textarea: str) -> dict:
             "console.log(JSON.stringify({list: list, problem: questionsProblem(list)}));",
         ]
     )
-    out = subprocess.run(
-        [node, "-e", script], capture_output=True, text=True, timeout=30, check=True
-    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=True)
     return json.loads(out.stdout)
 
 
@@ -80,24 +78,45 @@ class TestOnePerLine:
         assert got["problem"] is None
 
 
-class TestTheCapsAreTheServersOwn:
-    """`_EXAMPLE_QUESTIONS_MAX_COUNT` = 12 and `_EXAMPLE_QUESTION_MAX_CHARS` =
-    200 in app/api/data_packages.py. Checked client-side too so a long paste
-    comes back as a sentence instead of a 422 the admin has to decode."""
+from app.api.data_packages import (  # noqa: E402
+    EXAMPLE_QUESTION_MAX_CHARS as CHARS_MAX,
+)
+from app.api.data_packages import (  # noqa: E402
+    EXAMPLE_QUESTIONS_MAX_COUNT as COUNT_MAX,
+)
 
-    def test_twelve_is_allowed(self):
-        got = _run("\n".join(f"Q{i}?" for i in range(12)))
+
+class TestTheCapsAreTheServersOwn:
+    """The browser's caps must be the ENDPOINT's caps, not a copy of them.
+
+    `EXAMPLE_QUESTIONS_MAX_COUNT` / `EXAMPLE_QUESTION_MAX_CHARS` in
+    app/api/data_packages.py are the rule; the drawer checks them client-side so
+    a long paste comes back as a sentence instead of a 422 the admin has to
+    decode, and the builder imports them so a proposal cannot be born invalid.
+    Read from Python here rather than written out again — a test that restates
+    the number cannot notice the number moving.
+    """
+
+    def test_the_limit_is_allowed(self):
+        got = _run("\n".join(f"Q{i}?" for i in range(COUNT_MAX)))
         assert got["problem"] is None
 
-    def test_thirteen_is_refused_with_the_count(self):
-        got = _run("\n".join(f"Q{i}?" for i in range(13)))
+    def test_one_over_is_refused_with_the_count(self):
+        got = _run("\n".join(f"Q{i}?" for i in range(COUNT_MAX + 1)))
         assert got["problem"] is not None
-        assert "12" in got["problem"] and "13" in got["problem"]
+        assert str(COUNT_MAX) in got["problem"] and str(COUNT_MAX + 1) in got["problem"]
 
-    def test_a_question_over_two_hundred_characters_is_refused(self):
-        got = _run("Q" * 201)
+    def test_a_question_over_the_character_cap_is_refused(self):
+        got = _run("Q" * (CHARS_MAX + 1))
         assert got["problem"] is not None
-        assert "200" in got["problem"]
+        assert str(CHARS_MAX) in got["problem"]
+
+    def test_the_builder_proposes_under_the_same_caps(self):
+        """The third copy of this rule, and the one that used to be two loose
+        integers in `package_builder.py`."""
+        from app.api.package_builder import MAX_QUESTION_CHARS, MAX_QUESTIONS
+
+        assert (MAX_QUESTIONS, MAX_QUESTION_CHARS) == (COUNT_MAX, CHARS_MAX)
 
     def test_exactly_two_hundred_is_fine(self):
         got = _run("Q" * 200)
