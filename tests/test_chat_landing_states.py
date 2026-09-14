@@ -353,11 +353,18 @@ class _AgentsRepo:
 
 
 class _Packages:
-    def __init__(self, rows, member_tables=None):
+    def __init__(self, rows, member_tables=None, hidden=()):
         self._rows = {r["id"]: r for r in rows}
         self._members = member_tables or {}
+        #: Ids the bulk `list` omits but `get` still finds — what a row past
+        #: the query's LIMIT looks like from the resolver's side.
+        self._hidden = set(hidden)
+        #: Per-id probes. The agent resolver indexes in bulk and should fall
+        #: back to this only for an id the index missed.
+        self.gets = 0
 
     def get(self, pkg_id):
+        self.gets += 1
         return self._rows.get(pkg_id)
 
     def list_member_table_ids(self, package_ids):
@@ -378,7 +385,7 @@ class _Packages:
         explicitly (the default truncates mid-alphabet on a large instance),
         and a fake that took none turned that into a TypeError swallowed by
         the resolver's own `except`, which reports state `unknown`."""
-        return list(self._rows.values())[:limit]
+        return [r for r in list(self._rows.values()) if r["id"] not in self._hidden][:limit]
 
 
 class _TableRegistry:
@@ -414,6 +421,7 @@ def reach(monkeypatch):
         grants=None,
         metrics=None,
         member_tables=None,
+        hide_from_list=(),
     ):
         # Import EVERY module the resolver reaches lazily before patching the
         # factory. `app/api/agents_builder_shared.py` binds `agents_repo` at
@@ -431,7 +439,9 @@ def reach(monkeypatch):
         agents = _AgentsRepo(agent_rows, scope)
         run.agents = agents
         monkeypatch.setattr(repos, "agents_repo", lambda: agents)
-        monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages(packages, member_tables))
+        pkg_fake = _Packages(packages, member_tables, hide_from_list)
+        run.package_gets = 0
+        monkeypatch.setattr(repos, "data_packages_repo", lambda: pkg_fake)
         monkeypatch.setattr(repos, "memory_domains_repo", lambda: _Packages(domains))
         monkeypatch.setattr(repos, "file_corpora_repo", lambda: _Packages(collections))
 
@@ -479,7 +489,10 @@ def reach(monkeypatch):
                 None,
             ),
         )
-        return web_router._chat_agent_reach({"id": "u1"}, None, conn=None, status=status, tools=tools)
+        try:
+            return web_router._chat_agent_reach({"id": "u1"}, None, conn=None, status=status, tools=tools)
+        finally:
+            run.package_gets = pkg_fake.gets
 
     return run
 
@@ -1514,3 +1527,40 @@ class TestTheMetricFallbackRespectsReadinessToo:
             unreadable=(),
         )
         assert out["starters"]
+
+
+class TestScopeResolutionIsBulk:
+    """An agent's scope items carry no kind, so resolving one meant probing all
+    three registries until something answered — three reads per item, per
+    agent, per render. Raising the resolution cap made that arithmetic much
+    worse, which is what review flagged.
+
+    Indexed once per render instead. The per-id probe stays as the fallback for
+    an id the (capped) index missed, so an instance past the cap still cannot
+    report an agent's data as deleted.
+    """
+
+    def test_many_items_across_many_agents_do_not_probe_per_item(self, reach):
+        ids = [f"p{i}" for i in range(1, 21)]
+        packages = [{**PKG, "id": i, "name": f"Bucket {i}", "example_questions": []} for i in ids]
+        agents = [
+            {"id": f"ag{n}", "slug": f"a{n}", "name": f"A{n}", "knowledge": json.dumps(ids)}
+            for n in range(3)
+        ]
+        reach(agents, packages, accessible=set(ids), status={i: "ready" for i in ids})
+        assert reach.package_gets == 0, (
+            f"resolved by probing {reach.package_gets} time(s); the index should have answered"
+        )
+
+    def test_an_id_the_index_missed_still_resolves(self, reach, monkeypatch):
+        """The safety net. A capped `list` that omits a row must not turn into
+        "the data this agent was given is no longer available"."""
+        out = reach(
+            [{"id": "ag1", "slug": "a1", "name": "A1", "knowledge": json.dumps(["p_hidden"])}],
+            [{**PKG, "id": "p_hidden", "name": "Hidden", "example_questions": ["q?"]}],
+            accessible={"p_hidden"},
+            status={"p_hidden": "ready"},
+            hide_from_list=("p_hidden",),
+        )
+        assert out["a1"]["state"] != "scope_gone", "a capped list read as a deletion"
+        assert [i["name"] for i in out["a1"]["reach"]] == ["Hidden"]

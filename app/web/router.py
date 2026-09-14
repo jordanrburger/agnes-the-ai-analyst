@@ -14646,22 +14646,56 @@ def _chat_agent_reach(
                 _own_reach[kind] = None
         return _own_reach[kind]
 
+    # ONE read per kind for the whole render, instead of up to three per item.
+    # An agent's scope items have no kind on them, so resolving one meant
+    # probing all three registries until something answered — three reads per
+    # item, every item, every agent. Raising the resolution cap (so an authored
+    # question past it stops vanishing) made that arithmetic much worse, which
+    # is what review flagged: hundreds of serial reads on one page render.
+    #
+    # Built lazily — an instance with no scoped agents pays nothing — and only
+    # once, because the same package is commonly in several agents' scopes.
+    _index: dict = {}
+
+    def _build_index() -> None:
+        for kind, factory in (
+            ("data_package", data_packages_repo),
+            ("memory_domain", memory_domains_repo),
+            ("collection", file_corpora_repo),
+        ):
+            try:
+                for row in factory().list(limit=CHAT_PACKAGE_SCAN_CAP) or []:
+                    rid = row.get("id")
+                    # First kind wins, which is the probe order this replaces.
+                    if rid and rid not in _index:
+                        _index[rid] = (kind, row)
+            except Exception:
+                logger.exception("chat empty state: could not index %s for agent scope", kind)
+
     def _resolve(item_id: str):
         if item_id in _seen:
             return _seen[item_id]
-        found = None
-        for kind, lookup in (
-            ("data_package", lambda i: data_packages_repo().get(i)),
-            ("memory_domain", lambda i: memory_domains_repo().get(i)),
-            ("collection", lambda i: file_corpora_repo().get(i)),
-        ):
-            try:
-                row = lookup(item_id)
-            except Exception:
-                row = None
-            if row:
-                found = (kind, row)
-                break
+        if not _index:
+            _build_index()
+        found = _index.get(item_id)
+        if found is None:
+            # NOT in the index is not proof of absence: every `list` above is
+            # capped, so an instance past the cap would otherwise report an
+            # agent's data as deleted. The probe this replaced stays as the
+            # fallback for exactly that case, which also keeps a partial index
+            # (one kind's read raised) from inventing a `scope_gone`.
+            for kind, lookup in (
+                ("data_package", lambda i: data_packages_repo().get(i)),
+                ("memory_domain", lambda i: memory_domains_repo().get(i)),
+                ("collection", lambda i: file_corpora_repo().get(i)),
+            ):
+                try:
+                    row = lookup(item_id)
+                except Exception:
+                    row = None
+                if row:
+                    found = (kind, row)
+                    break
         _seen[item_id] = found
         return found
 
