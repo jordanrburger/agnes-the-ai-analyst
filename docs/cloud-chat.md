@@ -444,11 +444,37 @@ with their options as an interactive card — multi-select and an
 too), and the user's `question_answer` resolves it. An answer is
 returned to the SDK as the tool input's `answers` map — the same shape
 the CLI's own interactive UI produces — so the model sees the canonical
-"Your questions have been answered" tool result. A dismissal, a Stop, or
-no answer within `chat.approval_timeout_seconds` (the same knob as the
-approval gate — both bound "how long a tool call may wait on a human")
+"Your questions have been answered" tool result. A dismissal or a Stop
 resolves to a deny whose message tells the agent to continue with its
-best judgment. Attendance follows the approval gate's rules exactly:
+best judgment: the user saw the card and chose to let it get on with it.
+
+**Silence is not a dismissal, and it ends the turn.** A question that goes
+unanswered for `chat.question_timeout_seconds` (default 1800 — its own
+knob, six times the approval one, because an approval holds a tool call
+trying to CHANGE something while a question holds one whose whole purpose
+is to wait for the person) does two things. The model's deny text says the
+opposite of the dismissal's: stop, do not guess, do not call another tool.
+And then the turn is actually **stopped** — `TurnStopSignal.request_stop`
+on the in-sandbox path, a `POST /stop` on the `kai-agent` one — with
+`runner.TURN_STOPPED_NO_ANSWER` shown to the user: *no answer provided,
+reply or type "continue" and it picks up from there*. Asking the model
+nicely to stop is not the same as stopping it, which is the lesson the
+kai-agent engine wrote down after its own write-approval loop (AI-3432):
+a prompt-only "don't retry" nudge did not reliably hold. The old
+behavior — "continue with your best judgment", on a shared five-minute
+knob — is how a coffee break turned into a session's worth of work built
+on invented answers.
+
+An unanswered **approval** is treated more gently, because a refused tool
+call still leaves honest work the agent can do without it: the first one
+denies with the same stop-shaped wording, and only
+`runner.MAX_CONSECUTIVE_HUMAN_TIMEOUTS` (2) in a row ends the turn — the
+engine's own cap, same number. Any human gesture at all (answer, dismiss,
+approve, deny) resets the count, as does the next turn. `unattended` is
+not silence and never stops anything: on `Surface.API` there is no human
+by construction, so a stop there would cut every agent-API turn at its
+first clarifying question. Attendance follows the approval gate's rules
+exactly:
 same `supports_approvals` sink capability, same pending-card replay to a
 late-attaching browser, same Slack Continue-on-web nudge, and the same
 immediate actionable deny on `Surface.API`.
@@ -466,7 +492,9 @@ and said nothing", and the tool returns *The user did not answer the
 questions.* The four outcomes carry the gate's own wording, shared from
 `app/chat/runner.py` so both runtimes read identically to the model. The
 timeout is enforced Agnes-side here because the engine never auto-denies an
-interactive approval (its sandbox waits ~24 h), and the
+interactive approval (its sandbox waits ~24 h) — on the same
+`chat.question_timeout_seconds` window, and reaching it stops the turn the
+same way, through the engine's own stop endpoint — and the
 `chat.approvals_enabled` kill-switch does not reach a question on either
 provider: it exists so tool calls do not wait on a human who is not there,
 and this one waits on the person the answer is for.

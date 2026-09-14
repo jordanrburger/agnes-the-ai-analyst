@@ -136,6 +136,12 @@ _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
 #: manager threads to every provider); the engine enforces its own window
 #: server-side, this value only labels the card.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
+#: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
+#: SECONDS``) and, unlike the approval one, a window this provider actually
+#: ENFORCES: the engine never auto-denies an interactive approval, so the
+#: bound has to live here. Six times the approval window because the two
+#: waits want opposite answers — see ``chat.question_timeout_seconds``.
+_QUESTION_TIMEOUT_FALLBACK_SECONDS = 1800
 #: How long teardown will wait for the engine to accept a stop for an
 #: in-flight turn. Bounded because the alternative to a slow stop is a
 #: slow pause on every idle session, and the orphan a missed stop leaves
@@ -298,6 +304,7 @@ class KaiEngineHandle:
         mint: Callable[[str, str], tuple[str, int]],
         transport: Optional[httpx.AsyncBaseTransport] = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
+        question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
         fail_reason: Optional[str] = None,
     ) -> None:
@@ -308,6 +315,7 @@ class KaiEngineHandle:
         self._base_url = base_url.rstrip("/")
         self._mint = mint
         self._approval_timeout_seconds = approval_timeout_seconds
+        self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
         self._token: Optional[str] = None
@@ -594,7 +602,7 @@ class KaiEngineHandle:
                 # answer goes back to the engine on that same key.
                 "request_id": tool_call_id,
                 "questions": questions,
-                "timeout_seconds": self._approval_timeout_seconds,
+                "timeout_seconds": self._question_timeout_seconds,
             }
         )
         self._spawn_side_task(self._expire_question(state, tool_call_id))
@@ -604,17 +612,34 @@ class KaiEngineHandle:
 
         Unlike a write approval, the engine never auto-denies an interactive
         one — its sandbox waits ~24 h — so the bound has to live here or a
-        session parks on a card forever. Shares the approval timeout knob for
-        the reason the runner's QuestionGate shares it: both bound "how long a
-        tool call may wait on a human", and a second knob would only drift.
+        session parks on a card forever. On its OWN knob, no longer the
+        approval one: a question is the one tool call whose entire purpose is
+        to wait for the person, and the five minutes an approval gets is how
+        long a coffee takes.
+
+        Firing it is not permission to carry on: the turn is STOPPED, not
+        merely denied. The agent said it could not proceed without that
+        answer, so whatever it did next would be guesswork — and asking the
+        model nicely to stop is not the same as stopping it (the engine's own
+        AI-3432 note: a prompt-only "don't retry" nudge did not hold). The
+        in-sandbox runner does the identical thing through
+        ``runner.TurnStopSignal.request_stop``.
         """
-        await asyncio.sleep(self._approval_timeout_seconds)
+        await asyncio.sleep(self._question_timeout_seconds)
+        if request_id not in state.pending_questions:
+            # Answered (or retired) in the moment before this woke — the user
+            # IS there, and nothing needs stopping.
+            return
         await self._resolve_question(
             state,
             request_id,
             "timeout",
-            reason=runner.question_timeout_message(self._approval_timeout_seconds),
+            reason=runner.question_timeout_message(self._question_timeout_seconds),
         )
+        self.stdout.feed_frame(
+            {"type": "error", "kind": "human_input_timeout", "message": runner.TURN_STOPPED_NO_ANSWER}
+        )
+        await self._stop_within_budget("question-timeout")
 
     async def _resolve_question(
         self,
@@ -1195,6 +1220,12 @@ class KaiEngineProvider:
             timeout = int(str(env.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "")) or _APPROVAL_TIMEOUT_FALLBACK_SECONDS)
         except ValueError:
             timeout = _APPROVAL_TIMEOUT_FALLBACK_SECONDS
+        try:
+            question_timeout = int(
+                str(env.get("AGNES_QUESTION_TIMEOUT_SECONDS", "")) or _QUESTION_TIMEOUT_FALLBACK_SECONDS
+            )
+        except ValueError:
+            question_timeout = _QUESTION_TIMEOUT_FALLBACK_SECONDS
         fail_reason: Optional[str] = None
         try:
             uuid.UUID(chat_id)
@@ -1219,6 +1250,7 @@ class KaiEngineProvider:
             mint=self._mint,
             transport=self._transport,
             approval_timeout_seconds=timeout,
+            question_timeout_seconds=question_timeout,
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
             fail_reason=fail_reason,
         )

@@ -294,6 +294,103 @@ def _mcp_tool_display_name(tool_name: str) -> str:
     return tool if server == _AGNES_MCP_SERVER_NAME else f"{server}.{tool}"
 
 
+#: How many consecutive unanswered APPROVALS end the turn outright.
+#:
+#: Two, the kai-agent engine's number (AI-3432), which hit this first: the
+#: first timeout is the honest "the user stepped away" signal, and a denied
+#: approval still leaves the agent somewhere to go (a different approach, a
+#: read-only path), so the deny message alone handles it. A second in a row
+#: is the model re-proposing the same thing into an empty room, and the
+#: engine's note is explicit that a prompt-only "don't retry" nudge did NOT
+#: reliably stop that, which is why the backstop is structural.
+#:
+#: A QUESTION does not get this grace — see ``TurnStopSignal.request_stop``.
+MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
+
+#: What the USER is shown when a turn is cut because nobody answered. Their
+#: words, near enough: "no answer provided, type continue for the agent to
+#: ask again" — the thing they asked for instead of the agent guessing.
+TURN_STOPPED_NO_ANSWER = (
+    "No answer provided, so Agnes stopped here instead of guessing. "
+    'Reply with your answer — or just type "continue" — and it will pick up from this point.'
+)
+
+
+class TurnStopSignal:
+    """The two human gates' shared "nobody is answering" latch.
+
+    One object for both gates, because what it tracks is a property of the
+    CONVERSATION and not of a particular gate: whether anyone is still on
+    the other end. A per-gate count would let an agent alternate — question,
+    command, question — and never reach either cap while nobody answered a
+    single one of them, and a human gesture at ONE gate would not clear the
+    other's suspicion.
+
+    The two gates enter it differently, and the asymmetry is the point:
+
+    - ``request_stop`` — a QUESTION nobody answered. The agent itself said
+      it could not proceed without that answer, so everything after it is
+      guesswork by construction. The turn ends on the FIRST one, with no
+      round-trip through the model's judgment about whether to obey.
+    - ``record_timeout`` — an APPROVAL nobody answered. Counted, capped at
+      :data:`MAX_CONSECUTIVE_HUMAN_TIMEOUTS`, because a refused tool call
+      still leaves honest work the agent can do without it.
+
+    Deliberately free of any SDK or client reference — it records the fact
+    and raises an ``asyncio.Event``, nothing more. Interrupting is
+    ``_real_agent_loop``'s job, because that is the task that owns the
+    client: calling ``client.interrupt()`` from inside a gate would fire it
+    from the task that is *also* draining ``receive_response()``, the one
+    place the control response cannot be read.
+    """
+
+    def __init__(self, *, cap: int = MAX_CONSECUTIVE_HUMAN_TIMEOUTS) -> None:
+        self.cap = cap
+        self.consecutive_timeouts = 0
+        self.stop_requested = asyncio.Event()
+
+    def request_stop(self) -> None:
+        """End the turn now — a question went unanswered."""
+        self.consecutive_timeouts += 1
+        self.stop_requested.set()
+
+    def record_timeout(self) -> bool:
+        """Count one unanswered approval. True once the cap is reached."""
+        self.consecutive_timeouts += 1
+        if self.consecutive_timeouts >= self.cap:
+            self.stop_requested.set()
+            return True
+        return False
+
+    def record_human_response(self) -> None:
+        """A human answered something — the room is not empty after all."""
+        self.consecutive_timeouts = 0
+
+    def reset(self) -> None:
+        """Turn boundary: a fresh turn always starts from zero, so a session
+        is never one stale timeout away from having its next turn cut."""
+        self.consecutive_timeouts = 0
+        self.stop_requested.clear()
+
+
+def approval_timeout_message(seconds: float, reason: str = "") -> str:
+    """The model-facing text for an approval nobody answered in time.
+
+    Says "stop", not "carry on": the request was never seen, so the tool did
+    not run and nothing downstream of it can be assumed. Without this the
+    model read a bare "timed out" as a transient failure and either retried
+    the same call on the next ~5-minute cycle or proceeded as though the
+    action had happened — the complaint that this wording exists to answer.
+    """
+    return (
+        (f"{reason} — " if reason else "")
+        + f"The user did not approve this action: the request timed out after {int(seconds)}s, "
+        "so they have most likely stepped away. The action was NOT performed. Do not retry it "
+        "and do not call any other tools. End your turn now, telling them it timed out and that "
+        "you will continue when they are back."
+    )
+
+
 class ApprovalGate:
     """In-process PreToolUse gate that makes the workspace hook's ``ask``
     verdicts real in cloud chat.
@@ -342,12 +439,14 @@ class ApprovalGate:
         *,
         enabled: bool = True,
         timeout_seconds: float = 300.0,
+        stop_signal: "TurnStopSignal | None" = None,
     ) -> None:
         self._emit = emit
         self._hook_path = Path(hook_path)
         self._enabled = enabled
         self._disabled_reason = ""
         self.timeout_seconds = timeout_seconds
+        self.stop_signal = stop_signal
         self._pending: "dict[str, asyncio.Future[str]]" = {}
         self._session_approved: set[str] = set()
         self._counter = 0
@@ -628,14 +727,17 @@ class ApprovalGate:
             }
         )
         if outcome in ("allow", "allow_session"):
+            if self.stop_signal is not None:
+                self.stop_signal.record_human_response()
             if outcome == "allow_session" and session_key:
                 self._session_approved.add(session_key)
             return _hook_output("allow", "approved by user")
         if outcome == "timeout":
-            return _hook_output(
-                "deny",
-                f"Approval request timed out after {int(self.timeout_seconds)}s: {reason}",
-            )
+            # Counted, unlike the deliberate deny below: a deny is a human
+            # being present and saying no, a timeout is nobody there at all.
+            if self.stop_signal is not None:
+                self.stop_signal.record_timeout()
+            return _hook_output("deny", approval_timeout_message(self.timeout_seconds, reason))
         if outcome == UNATTENDED:
             return _hook_output(
                 "deny",
@@ -645,6 +747,8 @@ class ApprovalGate:
                 "Ask the caller to run the command themselves, or to start the task in a chat "
                 "session they can answer from.",
             )
+        if self.stop_signal is not None:
+            self.stop_signal.record_human_response()
         return _hook_output("deny", f"The user denied this action: {reason}")
 
 
@@ -729,10 +833,25 @@ QUESTION_UNATTENDED_MESSAGE = (
 
 
 def question_timeout_message(seconds: float) -> str:
-    """The model-facing text for a question nobody answered in time."""
+    """The model-facing text for a question nobody answered in time.
+
+    The opposite instruction to ``QUESTION_DISMISSED_MESSAGE``, and
+    deliberately so. Dismissing is a BUTTON the user pressed: they saw the
+    question and chose to let the agent get on with it, so "continue with
+    your best judgment" is what they asked for. A timeout is the absence of
+    any gesture at all — the user walked away from the very question the
+    agent said it could not proceed without — and telling the model to
+    proceed there is how a five-minute coffee break turned into a session's
+    worth of work built on invented answers (the kai-agent engine does not
+    time interactive tools out at all for this reason; Agnes bounds the wait
+    because a parked sandbox is not free, so the bound must end the turn
+    rather than launder silence into consent).
+    """
     return (
-        f"Nobody answered the questions within {int(seconds)}s. "
-        "Continue with your best judgment and note the open question in your answer."
+        f"Nobody answered the questions within {int(seconds)}s, so the user has most likely "
+        "stepped away. Do NOT guess the answers and do NOT continue the task on assumptions, "
+        "and do not call any other tools. The turn is being ended for you — say only that you "
+        "are waiting on that answer, and carry on once they reply."
     )
 
 
@@ -793,9 +912,16 @@ class QuestionGate:
     full stdin round-trip without claude-agent-sdk installed.
     """
 
-    def __init__(self, emit, *, timeout_seconds: float = 300.0) -> None:
+    def __init__(
+        self,
+        emit,
+        *,
+        timeout_seconds: float = 1800.0,
+        stop_signal: "TurnStopSignal | None" = None,
+    ) -> None:
         self._emit = emit
         self.timeout_seconds = timeout_seconds
+        self.stop_signal = stop_signal
         self._pending: "dict[str, asyncio.Future]" = {}
         self._counter = 0
 
@@ -881,6 +1007,8 @@ class QuestionGate:
             # awaiting_answer() would pin the turn watchdog open.
             self._pending.pop(request_id, None)
         if isinstance(outcome, dict):
+            if self.stop_signal is not None:
+                self.stop_signal.record_human_response()
             self._emit(
                 {
                     "type": "question_resolved",
@@ -891,6 +1019,14 @@ class QuestionGate:
             )
             return ("answered", outcome)
         decision = "timeout" if outcome == "__timeout__" else (UNATTENDED if outcome == UNATTENDED else "dismissed")
+        if self.stop_signal is not None:
+            # A dismissal is a click, so it clears the count like an answer;
+            # ``unattended`` is neither (no human exists on this surface) and
+            # is left alone so an agent-API turn is never cut for it.
+            if decision == "timeout":
+                self.stop_signal.request_stop()
+            elif decision == "dismissed":
+                self.stop_signal.record_human_response()
         self._emit(
             {
                 "type": "question_resolved",
@@ -1593,6 +1729,7 @@ async def _real_agent_loop(
     tool_calls_per_turn: int = 50,
     gate: "ApprovalGate | None" = None,
     question_gate: "QuestionGate | None" = None,
+    stop_signal: "TurnStopSignal | None" = None,
 ) -> None:
     """Real claude-agent-sdk-backed loop.
 
@@ -1898,48 +2035,88 @@ async def _real_agent_loop(
             # arriving MID-TURN sat in the queue until the turn finished
             # naturally — by which point interrupt() was a no-op and the
             # Stop button did nothing (Devin Review on #975).
+            # Turn boundary for the human-timeout count: a new message means
+            # the user is back, so the next turn can never inherit a cut from
+            # the one they walked away from.
+            if stop_signal is not None:
+                stop_signal.reset()
             turn_task = asyncio.create_task(
                 _consume_turn(client, tool_calls_per_turn=tool_calls_per_turn, gate=gate, question_gate=question_gate)
             )
             interrupted_this_turn = False
-            while not turn_task.done():
-                ft = _frame_task()
-                await asyncio.wait({turn_task, ft}, return_when=asyncio.FIRST_COMPLETED)
-                if ft.done():
-                    next_frame_task = None
-                    mid = ft.result()
-                    if mid.get("type") == "cancel":
-                        # Interrupt the LIVE turn; receive_response() then
-                        # winds down and turn_task completes. Pending
-                        # approvals/questions must resolve too — the SDK
-                        # callback awaiting them would otherwise pin the turn
-                        # until its timeout despite the interrupt.
+            # Woken when a gate gives up on an absent user — the first
+            # unanswered question, or the cap-th unanswered approval.
+            # Watched HERE, alongside the cancel frame, because this task
+            # owns ``client``: the gate itself runs inside ``turn_task``,
+            # the one task that must not call interrupt() while it is the
+            # sole consumer of ``receive_response()``.
+            stop_task = asyncio.create_task(stop_signal.stop_requested.wait()) if stop_signal is not None else None
+            try:
+                while not turn_task.done():
+                    ft = _frame_task()
+                    watched: set[asyncio.Future] = {turn_task, ft}
+                    if stop_task is not None:
+                        watched.add(stop_task)
+                    await asyncio.wait(watched, return_when=asyncio.FIRST_COMPLETED)
+                    if stop_task is not None and stop_task.done():
+                        # Nobody is answering. End the turn exactly the way
+                        # Stop does, rather than let the model spend the rest
+                        # of it acting on answers it made up.
+                        stop_task = None
+                        _emit(
+                            {
+                                "type": "error",
+                                "kind": "human_input_timeout",
+                                "message": TURN_STOPPED_NO_ANSWER,
+                            }
+                        )
                         if gate is not None:
                             gate.cancel_all()
                         if question_gate is not None:
                             question_gate.cancel_all()
                         interrupted_this_turn = True
                         await _interrupt(client)
-                    elif mid.get("type") == "approval_decision":
-                        # Mid-turn is the normal case: the tool call is
-                        # suspended inside the gate right now.
-                        if gate is not None:
-                            gate.resolve(
-                                str(mid.get("request_id", "")),
-                                str(mid.get("decision", "")),
-                            )
-                    elif mid.get("type") == "question_answer":
-                        # Mid-turn is the normal case here too: the
-                        # AskUserQuestion call is suspended inside the
-                        # question gate right now.
-                        if question_gate is not None:
-                            question_gate.resolve(
-                                str(mid.get("request_id", "")),
-                                _question_outcome(mid),
-                            )
-                    else:
-                        # user_msg / _eof: keep for after the turn, in order.
-                        pending_frames.append(mid)
+                    if ft.done():
+                        next_frame_task = None
+                        mid = ft.result()
+                        if mid.get("type") == "cancel":
+                            # Interrupt the LIVE turn; receive_response() then
+                            # winds down and turn_task completes. Pending
+                            # approvals/questions must resolve too — the SDK
+                            # callback awaiting them would otherwise pin the turn
+                            # until its timeout despite the interrupt.
+                            if gate is not None:
+                                gate.cancel_all()
+                            if question_gate is not None:
+                                question_gate.cancel_all()
+                            interrupted_this_turn = True
+                            await _interrupt(client)
+                        elif mid.get("type") == "approval_decision":
+                            # Mid-turn is the normal case: the tool call is
+                            # suspended inside the gate right now.
+                            if gate is not None:
+                                gate.resolve(
+                                    str(mid.get("request_id", "")),
+                                    str(mid.get("decision", "")),
+                                )
+                        elif mid.get("type") == "question_answer":
+                            # Mid-turn is the normal case here too: the
+                            # AskUserQuestion call is suspended inside the
+                            # question gate right now.
+                            if question_gate is not None:
+                                question_gate.resolve(
+                                    str(mid.get("request_id", "")),
+                                    _question_outcome(mid),
+                                )
+                        else:
+                            # user_msg / _eof: keep for after the turn, in order.
+                            pending_frames.append(mid)
+            finally:
+                # A turn that ends normally leaves this task parked on an
+                # Event nobody will set, so without the cancel the runner
+                # accumulates one dangling waiter per turn for its whole life.
+                if stop_task is not None:
+                    stop_task.cancel()
             if interrupted_this_turn and turn_task.exception() is not None:
                 # Some SDK/CLI builds surface a user interrupt as an exception
                 # out of receive_response() instead of a graceful
@@ -2436,17 +2613,27 @@ async def amain() -> None:
 
     per_tool = float(os.environ.get("AGNES_PER_TOOL_CALL_SECONDS", "90"))
     tool_calls_per_turn = int(os.environ.get("AGNES_TOOL_CALLS_PER_TURN", "50"))
+    stop_signal = TurnStopSignal()
     gate = ApprovalGate(
         _emit,
         workdir / ".claude" / "hooks" / "pre_tool_use.py",
         enabled=os.environ.get("AGNES_APPROVALS", "on").lower() not in ("off", "0", "false"),
         timeout_seconds=float(os.environ.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "300")),
+        stop_signal=stop_signal,
     )
-    # Deliberately shares the approval timeout knob: both bound "how long a
-    # tool call may wait on a human" and a second env var would just drift.
+    # Its OWN knob, and no longer the approval one. The old shape shared it
+    # on the reasoning that both bound "how long a tool call may wait on a
+    # human" — true, but the two waits want opposite answers. An approval
+    # holds a tool call that is trying to CHANGE something, so five minutes
+    # with nobody watching is long enough and denying is the safe outcome. A
+    # question holds a tool call whose entire purpose is to wait for the
+    # person, and five minutes is how long it takes to get a coffee: the
+    # kai-agent engine does not bound an interactive tool at all, and Agnes
+    # bounds it only because a parked sandbox costs money.
     question_gate = QuestionGate(
         _emit,
-        timeout_seconds=float(os.environ.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "300")),
+        timeout_seconds=float(os.environ.get("AGNES_QUESTION_TIMEOUT_SECONDS", "1800")),
+        stop_signal=stop_signal,
     )
     if fake_agent:
         await _fake_agent_loop(
@@ -2465,6 +2652,7 @@ async def amain() -> None:
                 tool_calls_per_turn=tool_calls_per_turn,
                 gate=gate,
                 question_gate=question_gate,
+                stop_signal=stop_signal,
             )
         except Exception as exc:
             _emit({"type": "error", "kind": "runner_exception", "message": str(exc)})

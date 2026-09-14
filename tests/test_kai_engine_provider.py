@@ -1439,8 +1439,10 @@ def test_the_three_unanswered_outcomes_use_the_runners_own_words():
 
 def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
     """The engine never auto-denies an interactive approval — its sandbox waits
-    ~24 h — so the bound lives here, on the same knob the approval card uses.
-    Without it a session parks on a card forever."""
+    ~24 h — so the bound lives here. Without it a session parks on a card
+    forever. On its OWN knob since the deny stopped meaning "carry on": a
+    question is the one call whose purpose is to wait for the person, so it
+    must not inherit the window a write approval gets."""
 
     async def _run():
         engine = FakeEngine()
@@ -1452,7 +1454,10 @@ def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
             env={
                 "AGNES_SESSION_ID": str(uuid.uuid4()),
                 "AGNES_USER_EMAIL": "u@x",
-                "AGNES_APPROVAL_TIMEOUT_SECONDS": "1",
+                # Deliberately BOTH, with the approval one far shorter: a
+                # question expiring on the approval knob is the regression.
+                "AGNES_APPROVAL_TIMEOUT_SECONDS": "0",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
             },
             argv=[],
         )
@@ -1465,6 +1470,89 @@ def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
         assert engine.approvals == [
             {"toolUseId": "call-q", "approved": False, "reason": runner.question_timeout_message(1)}
         ]
+        # The words the model reads are the whole point of the fix: silence is
+        # not consent to guess.
+        (posted,) = engine.approvals
+        assert "do not call any other tools" in posted["reason"].lower()
+        assert "best judgment" not in posted["reason"].lower()
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
+    """The whole complaint: look away and the agent "runs wild on its own
+    assumptions". The agent said it could not proceed without that answer, so
+    the turn is STOPPED — not denied-and-continued, and not left to the model
+    to decide whether to obey the deny text."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "timeout"
+
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        # The user is told what happened and how to resume, in their words:
+        # "no answer provided, type continue for the agent to ask again".
+        assert err["message"] == runner.TURN_STOPPED_NO_ANSWER
+        for _ in range(60):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.stop_count == 1, "an unanswered question must stop the turn"
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_answering_a_question_stops_nothing():
+    """The stop is for silence only. A turn whose question WAS answered must
+    run on untouched — otherwise the fix breaks the feature it protects."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        await _send(
+            handle,
+            {"type": "question_answer", "request_id": "call-q", "answers": {"Which region?": "EU"}},
+        )
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "answered"
+        # Well past the 1 s window the card was given.
+        await asyncio.sleep(1.5)
+        assert engine.stop_count == 0
 
         gate.set()
         await handle.kill()

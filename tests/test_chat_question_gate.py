@@ -13,7 +13,16 @@ import os
 import sys
 from pathlib import Path
 
-from app.chat.runner import UNATTENDED, QuestionGate, _question_outcome
+from app.chat.runner import (
+    MAX_CONSECUTIVE_HUMAN_TIMEOUTS,
+    QUESTION_DISMISSED_MESSAGE,
+    TURN_STOPPED_NO_ANSWER,
+    UNATTENDED,
+    QuestionGate,
+    TurnStopSignal,
+    _question_outcome,
+    question_timeout_message,
+)
 
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
 
@@ -84,6 +93,114 @@ def test_dismissed_and_unattended_and_timeout():
         assert emitted[-1]["decision"] == "timeout"
 
     asyncio.run(_run())
+
+
+def test_an_unanswered_question_tells_the_model_to_stop_not_to_guess():
+    """The complaint this whole gate exists to answer: look away for five
+    minutes and the agent had already "run wild on its own assumptions".
+
+    A dismissal and a timeout look the same to the code and are opposites to
+    the user. Dismissing is a BUTTON: they saw the question and chose to let
+    the agent get on with it, so best-judgment is what they asked for.
+    Silence is the absence of any gesture — they walked away from the very
+    question the agent said it could not proceed without — and the words it
+    reads there must not launder that into consent.
+    """
+    timeout = question_timeout_message(1800)
+    assert "best judgment" not in timeout.lower()
+    for instruction in ("do not guess", "do not call any other tools", "the turn is being ended"):
+        assert instruction in timeout.lower(), instruction
+    # Says how long it waited, so the model can tell the user something true.
+    assert "1800s" in timeout
+    # The dismissal keeps the opposite instruction, deliberately.
+    assert "best judgment" in QUESTION_DISMISSED_MESSAGE.lower()
+    # And what the USER is shown when the turn is cut: their own ask —
+    # "no answer provided, type continue for the agent to ask again".
+    assert "no answer provided" in TURN_STOPPED_NO_ANSWER.lower()
+    assert "continue" in TURN_STOPPED_NO_ANSWER.lower()
+
+
+def test_an_unanswered_question_stops_the_turn_on_the_first_one():
+    """Wording alone is not the fix — the kai-agent engine's own note on this
+    failure says a prompt-only "don't retry" nudge did not hold. And a
+    question gets no second chance the way an approval does: the agent said
+    it could not proceed without that answer, so the FIRST silence ends the
+    turn rather than handing the model a decision about whether to obey."""
+
+    async def _run():
+        signal = TurnStopSignal()
+        emitted: list[dict] = []
+        fast = QuestionGate(emitted.append, timeout_seconds=0.05, stop_signal=signal)
+
+        assert await fast.ask(_tool_input()) == ("timeout", None)
+        assert signal.stop_requested.is_set()
+
+    asyncio.run(_run())
+
+
+def test_a_human_gesture_clears_the_count_and_stops_nothing():
+    """The stop is for silence only. An answer and a dismissal are both
+    someone at the keyboard, so neither may cut the turn — a dismissal is in
+    fact the user saying "get on with it"."""
+
+    async def _run():
+        signal = TurnStopSignal()
+        emitted: list[dict] = []
+        gate = QuestionGate(emitted.append, timeout_seconds=5, stop_signal=signal)
+
+        for outcome, expected in (({"Which color?": "Red"}, "answered"), (None, "dismissed")):
+            emitted.clear()
+            task = asyncio.create_task(gate.ask(_tool_input()))
+            while not emitted:
+                await asyncio.sleep(0.01)
+            gate.resolve(emitted[0]["request_id"], outcome)
+            assert (await task)[0] == expected
+            assert signal.consecutive_timeouts == 0
+            assert not signal.stop_requested.is_set()
+
+        # A new turn starts from zero either way — nobody inherits a cut from
+        # the turn they walked away from.
+        signal.request_stop()
+        signal.reset()
+        assert signal.consecutive_timeouts == 0
+        assert not signal.stop_requested.is_set()
+
+    asyncio.run(_run())
+
+
+def test_unattended_never_stops_the_turn():
+    """``unattended`` is the agent-API surface, where no human exists by
+    construction. Stopping there would cut every such turn at its first
+    clarifying question, for a user who was never there to answer."""
+
+    async def _run():
+        signal = TurnStopSignal()
+        emitted: list[dict] = []
+        gate = QuestionGate(emitted.append, timeout_seconds=5, stop_signal=signal)
+        for _ in range(MAX_CONSECUTIVE_HUMAN_TIMEOUTS + 1):
+            emitted.clear()
+            task = asyncio.create_task(gate.ask(_tool_input()))
+            while not emitted:
+                await asyncio.sleep(0.01)
+            gate.resolve(emitted[0]["request_id"], UNATTENDED)
+            assert await task == (UNATTENDED, None)
+        assert signal.consecutive_timeouts == 0
+        assert not signal.stop_requested.is_set()
+
+    asyncio.run(_run())
+
+
+def test_a_question_waits_far_longer_than_an_approval_by_default():
+    """The two waits want opposite answers: an approval holds a call trying to
+    CHANGE something (short window, deny is safe), a question holds one whose
+    whole purpose is to wait for the person. Sharing one knob is what made
+    five minutes the answer to both."""
+    from app.chat.config import ChatConfig
+
+    assert QuestionGate(lambda _f: None).timeout_seconds == 1800
+    cfg = ChatConfig()
+    assert cfg.question_timeout_seconds == 1800
+    assert cfg.question_timeout_seconds > cfg.approval_timeout_seconds
 
 
 def test_answer_hardening():
