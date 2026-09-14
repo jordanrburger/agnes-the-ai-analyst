@@ -284,7 +284,6 @@ def test_span_adapter_carries_its_confidence_floors(registry_file):
                       entity_confidence=0.4, attr_confidence=0.6)
     assert arm.entity_confidence == 0.4
     assert arm.attr_confidence == 0.6
-    assert arm.name == "spanmodel" or arm.name  # name is set by the registry
 
 
 def test_unknown_adapter_fails_loudly(tmp_path):
