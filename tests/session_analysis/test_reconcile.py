@@ -124,6 +124,58 @@ def test_long_but_frustrated_is_not_forced_to_success():
     assert out.success_signal_source == "llm_verdict"
 
 
+def test_frustrated_sentiment_alone_blocks_long_engaged():
+    # Isolates the sentiment guard: turn count and confidence both clear
+    # their Rule 4 thresholds and the verdict is not an explicit False (it's
+    # missing), so "frustrated" alone must be what disqualifies Rule 4.
+    rec = _record(turn_count=16)
+    out = _reconcile(
+        rec,
+        _llm(task_succeeded=None, user_sentiment="frustrated", task_success_confidence=0.8),
+    )
+    assert out.task_succeeded is False
+    assert out.success_signal_source == "llm_verdict"
+
+
+def test_explicit_false_verdict_alone_blocks_long_engaged():
+    # Isolates the task_succeeded-is-not-False guard: turns and confidence
+    # both clear and sentiment is neutral, so an explicit False verdict alone
+    # must be what disqualifies Rule 4.
+    rec = _record(turn_count=16)
+    out = _reconcile(
+        rec,
+        _llm(task_succeeded=False, user_sentiment="neutral", task_success_confidence=0.8),
+    )
+    assert out.task_succeeded is False
+    assert out.success_signal_source == "llm_verdict"
+
+
+def test_low_confidence_alone_blocks_long_engaged():
+    # Isolates the confidence guard: turns clear the threshold, sentiment is
+    # neutral, and the verdict is missing (not an explicit False), so
+    # confidence below 0.5 alone must be what disqualifies Rule 4.
+    rec = _record(turn_count=16)
+    out = _reconcile(
+        rec,
+        _llm(task_succeeded=None, user_sentiment="neutral", task_success_confidence=0.4),
+    )
+    assert out.task_succeeded is False
+    assert out.success_signal_source == "llm_verdict"
+
+
+def test_short_turn_count_alone_blocks_long_engaged():
+    # Isolates the turn-count guard: confidence clears its threshold,
+    # sentiment is neutral, and the verdict is missing (not an explicit
+    # False), so turn_count below 15 alone must be what disqualifies Rule 4.
+    rec = _record(turn_count=14)
+    out = _reconcile(
+        rec,
+        _llm(task_succeeded=None, user_sentiment="neutral", task_success_confidence=0.8),
+    )
+    assert out.task_succeeded is False
+    assert out.success_signal_source == "llm_verdict"
+
+
 def test_llm_verdict_is_the_fallback():
     out = _reconcile(_record(), _llm(task_succeeded=False, failure_type="capability_gap"))
     assert out.task_succeeded is False
