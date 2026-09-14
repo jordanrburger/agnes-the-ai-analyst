@@ -653,7 +653,6 @@ class TestSessionHelpers:
             assert chat_mod._resume_session("s1") == (body, None)
         assert g.call_args.args[0] == "/api/v1/sessions/s1"
 
-    @pytest.mark.xfail(strict=True, reason="Task 3 adds --session dispatch")
     def test_interactive_resume_does_not_delete_on_exit(self):
         with (
             patch(
@@ -667,3 +666,114 @@ class TestSessionHelpers:
         assert result.exit_code == 0, result.output
         assert "Hello world" in result.output
         mock_delete.assert_not_called()
+
+
+class TestDispatchAndFlags:
+    def test_leading_session_option_is_forwarded_to_repl(self):
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete") as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "--session=s1"], input="hi\n/exit\n")
+        assert result.exit_code == 0, result.output
+        mock_delete.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["chat", "bot", "--session", "s1"],
+            ["chat", "--agent", "bot", "--session", "s1"],
+            ["chat", "bot", "--jsonl", "--once", "x"],
+            ["chat", "bot", "--jsonl", "--json"],
+            ["chat", "bot", "--protocol", "1"],
+            ["chat"],
+        ],
+    )
+    def test_invalid_flag_combinations_exit_2(self, argv):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == 2, result.output
+
+    def test_jsonl_with_once_message(self):
+        result = runner.invoke(app, ["chat", "bot", "--jsonl", "--once", "x"])
+        assert "--jsonl cannot be combined with --once or --json." in _clean(result.output)
+
+
+SESSION_ROWS = [
+    {
+        "id": "s-pinned",
+        "surface": "web",
+        "title": "Pinned one",
+        "started_at": "2026-09-01T10:00:00+00:00",
+        "last_message_at": "2026-09-02T10:00:00+00:00",
+        "message_count": 4,
+        "paused": False,
+        "agent_id": "a1",
+        "pinned": True,
+        "pinned_at": "2026-09-03T00:00:00+00:00",
+    },
+    {
+        "id": "s-web",
+        "surface": "web",
+        "title": "No agent",
+        "started_at": "2026-09-05T10:00:00+00:00",
+        "last_message_at": "2026-09-05T10:05:00+00:00",
+        "message_count": 2,
+        "paused": False,
+        "agent_id": None,
+        "pinned": False,
+        "pinned_at": None,
+    },
+    {
+        "id": "s-api",
+        "surface": "api",
+        "title": None,
+        "started_at": "2026-09-04T10:00:00+00:00",
+        "last_message_at": None,
+        "message_count": 0,
+        "paused": True,
+        "agent_id": "a1",
+        "pinned": False,
+        "pinned_at": None,
+    },
+]
+
+
+class TestSessionsCommand:
+    def test_json_prints_server_rows_verbatim(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)) as g:
+            result = runner.invoke(app, ["chat", "sessions", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.output) == SESSION_ROWS
+        assert g.call_args.args[0] == "/api/chat/sessions"
+
+    def test_limit_slices_client_side_in_server_order(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
+            result = runner.invoke(app, ["chat", "sessions", "--json", "--limit", "2"])
+        assert [r["id"] for r in json.loads(result.output)] == ["s-pinned", "s-web"]
+
+    def test_human_output_has_columns_and_source_trailer(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
+            result = runner.invoke(app, ["chat", "sessions"])
+        out = _clean(result.output)
+        assert "ID" in out and "AGENT_ID" in out and "TITLE" in out and "SURFACE" in out
+        assert "s-web" in out and "(none)" in out  # agent_id null rendered as (none)
+        assert out.rstrip().endswith("source: server")
+
+    def test_empty_hints_next_step(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, [])):
+            result = runner.invoke(app, ["chat", "sessions"])
+        assert "agnes chat <slug>" in _clean(result.output)
+
+    def test_agent_named_sessions_is_reachable_via_agent_flag(self):
+        with (
+            patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "s1"})) as p,
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+        ):
+            result = runner.invoke(app, ["chat", "--agent", "sessions"], input="/exit\n")
+        assert result.exit_code == 0
+        assert p.call_args.args[0] == "/api/v1/agents/sessions/sessions"

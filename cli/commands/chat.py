@@ -76,6 +76,17 @@ class _ChatGroup(TyperGroup):
             else:
                 slug, rest = args[0][len("--agent=") :], args[1:]
             return super().parse_args(ctx, ["_repl", slug, *rest])
+        if args and (args[0] == "--session" or args[0].startswith("--session=")):
+            # Same escape-hatch shape as --agent: forwarded before subcommand
+            # resolution so a resume can never be shadowed by a subcommand name.
+            if args[0] == "--session":
+                if len(args) < 2:
+                    typer.echo("Error: --session requires a session id.", err=True)
+                    raise typer.Exit(2)
+                sid, rest = args[1], args[2:]
+            else:
+                sid, rest = args[0][len("--session=") :], args[1:]
+            return super().parse_args(ctx, ["_repl", "--session", sid, *rest])
         if args and args[0] not in self.commands and not args[0].startswith("-"):
             args = ["_repl", *args]
         return super().parse_args(ctx, args)
@@ -96,7 +107,9 @@ chat_app = typer.Typer(
         "/exit does. A gap between messages longer than the server's "
         "paused-sandbox TTL (operator-configured, default 7 days) gets the "
         "idle sandbox reclaimed in the background; the next message still "
-        "works but loses any in-sandbox state."
+        "works but loses any in-sandbox state.\n\n"
+        "agnes chat --session <id> resumes an existing session instead of "
+        "opening a new one. agnes chat sessions lists your conversations."
     ),
 )
 
@@ -226,6 +239,45 @@ def chat_upload(
     hint = body.get("hint")
     if hint:
         typer.echo(f"  Hint: {hint}")
+
+
+@chat_app.command("sessions")
+def chat_sessions(
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        min=1,
+        help="Show at most N rows (client-side slice in server order: pinned first, then recency).",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the server rows verbatim as a JSON array."),
+) -> None:
+    """List your conversations (GET /api/chat/sessions), the same rows the web history rail shows.
+
+    Rows with agent_id null are web conversations without an agent; they
+    cannot be resumed with `agnes chat --session` yet. An agent literally
+    named 'sessions' is addressed with `agnes chat --agent sessions`.
+    """
+    resp = api_get("/api/chat/sessions")
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json()
+    if limit is not None:
+        rows = rows[:limit]
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        typer.echo("No conversations yet. Start one with: agnes chat <slug>")
+        typer.echo("source: server")
+        return
+    typer.echo(f"{'ID':<36}  {'AGENT_ID':<36}  {'LAST MESSAGE':<25}  {'MSGS':>4}  {'SURFACE':<8}  TITLE")
+    for r in rows:
+        typer.echo(
+            f"{r.get('id', ''):<36}  {(r.get('agent_id') or '(none)'):<36}  "
+            f"{(r.get('last_message_at') or '-'):<25}  {r.get('message_count', 0):>4}  "
+            f"{r.get('surface', ''):<8}  {r.get('title') or '(untitled)'}"
+        )
+    typer.echo("source: server")
 
 
 def _guess_content_type(path: Path) -> str:
@@ -735,8 +787,8 @@ def _run_interactive(session_id: str, label: str, *, owned: bool) -> None:
 
 @chat_app.command("_repl", hidden=True)
 def _repl(
-    slug: str = typer.Argument(
-        ...,
+    slug: str | None = typer.Argument(
+        None,
         help=(
             "Agent slug to chat with (see `agnes agent list`). Note: an agent "
             "literally named 'skills' is shadowed by `agnes chat skills`; use "
@@ -748,6 +800,19 @@ def _repl(
     ),
     as_json: bool = typer.Option(
         False, "--json", help="With --once, print the full AG-UI event list instead of just the answer text"
+    ),
+    session: str | None = typer.Option(
+        None, "--session", help="Resume an existing session by id (see `agnes chat sessions`)."
+    ),
+    jsonl: bool = typer.Option(
+        False,
+        "--jsonl",
+        help=("Machine mode: JSON commands on stdin, JSON records on stdout, one per line. For clients, not people."),
+    ),
+    protocol: int | None = typer.Option(
+        None,
+        "--protocol",
+        help="With --jsonl: the protocol major the client expects; a mismatch is refused before any network call.",
     ),
 ) -> None:
     """Interactive terminal chat with a composed agent, streamed live over
@@ -769,14 +834,43 @@ def _repl(
     freeing the sandbox immediately; a bare disconnect instead leaves it
     for the server's own idle/paused reaper to reclaim later.
     """
+    if (slug is None) == (session is None):
+        typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
+        raise typer.Exit(2)
+    if jsonl and (once is not None or as_json):
+        typer.echo("Error: --jsonl cannot be combined with --once or --json.", err=True)
+        raise typer.Exit(2)
+    if protocol is not None and not jsonl:
+        typer.echo("Error: --protocol only applies together with --jsonl.", err=True)
+        raise typer.Exit(2)
     if as_json and once is None:
         typer.echo("Error: --json only applies together with --once.", err=True)
         raise typer.Exit(2)
+    if session is not None and once is not None:
+        typer.echo("Error: --once cannot be combined with --session.", err=True)
+        raise typer.Exit(2)
 
+    if jsonl:
+        from cli.commands.chat_jsonl import (
+            run_jsonl,  # local import: the module pulls in threading machinery the REPL never needs
+        )
+
+        raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol))
+
+    if session is not None:
+        _, err = _resume_session(session)
+        if err is not None:
+            typer.echo(err[2], err=True)
+            raise typer.Exit(1)
+        _run_interactive(session, f"session {session}", owned=False)
+        return
+
+    assert slug is not None
     session_id, err = _open_session(slug)
     if err is not None:
         typer.echo(err[2], err=True)
         raise typer.Exit(1)
+    assert session_id is not None
 
     if once is None:
         _run_interactive(session_id, slug, owned=True)
