@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-
 # ── helpers ────────────────────────────────────────────────────────────────
 
 
@@ -341,9 +340,8 @@ class TestQueryLocalTool:
         with duckdb.connect(str(db_path)) as conn:
             conn.execute("CREATE TABLE t (x INTEGER)")
 
-        with patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}):
-            with pytest.raises(Exception):
-                srv.query_local("SELECT x FROM t; SELECT 1;")
+        with patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}), pytest.raises(Exception):
+            srv.query_local("SELECT x FROM t; SELECT 1;")
 
     def test_table_miss_hints_at_query_tool(self, tmp_path):
         import duckdb
@@ -435,9 +433,9 @@ class TestPullTool:
         with (
             patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
             patch("cli.mcp.server.get_token", return_value=None),
+            pytest.raises(ValueError, match="No Agnes token"),
         ):
-            with pytest.raises(ValueError, match="No Agnes token"):
-                srv.pull()
+            srv.pull()
 
 
 class TestServerInfoTool:
@@ -459,6 +457,53 @@ class TestServerInfoTool:
         assert result["server_url"] == "http://localhost:8000"
         assert result["authenticated"] is True
         assert result["user_email"] == "analyst@test.com"
+
+
+# ── data_apps_list tool (stdio twin of the SSE/streamable tool — this file's
+# _is_data_apps_disabled/_data_apps_disabled_payload helpers already exist
+# and are used by agnes_data_app_preview/agnes_data_app_credentials, but were
+# never wired into data_apps_list itself, so a disabled instance surfaced a
+# raw tool error here too, same class as the SSE-side bug) ──────────────────
+
+
+class TestDataAppsListTool:
+    def test_disabled_feature_gets_a_clean_answer_not_an_error(self):
+        srv = _import_server()
+        from cli.v2_client import V2ClientError
+
+        with patch(
+            "cli.mcp.server.api_get_json",
+            side_effect=V2ClientError(404, {"detail": "data_apps_disabled"}),
+        ):
+            result = srv.data_apps_list()
+
+        assert result == {
+            "error": "data_apps_disabled",
+            "message": "Data apps are disabled on this instance.",
+        }
+
+    def test_enabled_returns_the_real_list(self):
+        srv = _import_server()
+        data = [{"slug": "app1", "kind": "hosted"}]
+
+        with patch("cli.mcp.server.api_get_json", return_value=data) as m:
+            result = srv.data_apps_list()
+
+        m.assert_called_once_with("/api/data-apps")
+        assert result == data
+
+    def test_an_unrelated_404_still_raises(self):
+        srv = _import_server()
+        from cli.v2_client import V2ClientError
+
+        with (
+            patch(
+                "cli.mcp.server.api_get_json",
+                side_effect=V2ClientError(404, {"detail": "not_found"}),
+            ),
+            pytest.raises(ValueError, match="data_apps_list"),
+        ):
+            srv.data_apps_list()
 
 
 # ── tool_docs + progressive descriptions + output guard ─────────────────────
@@ -484,8 +529,7 @@ class TestWireDescriptions:
         for t in srv.mcp._tool_manager.list_tools():
             assert t.description, f"{t.name} has no description"
             assert len(t.description) <= 500, (
-                f"{t.name}: {len(t.description)} chars (>500) — trim the "
-                f"docstring's first paragraph"
+                f"{t.name}: {len(t.description)} chars (>500) — trim the docstring's first paragraph"
             )
 
     def test_query_description_points_to_tool_docs(self):
@@ -537,3 +581,80 @@ class TestOutputGuard:
         with patch("cli.mcp.server.api_get_json", return_value=wide):
             with pytest.raises(MCPOutputTooLarge, match="rows"):
                 srv.describe("t1")
+
+
+# ── search-result compaction (TCRD-287) ────────────────────────────────────────
+
+
+def _big_search_payload(k: int = 10) -> dict:
+    return {
+        "query": "kůň",
+        "results": [
+            {
+                "chunk_id": f"ch_{i}",
+                "corpus_id": "col_0123456789abcdef",
+                "file_id": f"cf_{i}",
+                "filename": f"report-{i}.pdf",
+                "ordinal": i,
+                "text": ("Příliš žluťoučký kůň úpěl ďábelské ódy. " * 200)[:3_200],
+                "score": 1.0,
+                "confidence": "high",
+                "matched_on": "body",
+                "type": "chunk",
+            }
+            for i in range(k)
+        ],
+        "retrieval": "hybrid",
+    }
+
+
+class TestSearchCompaction:
+    """The stdio server backs the in-chat agent under the docker provider —
+    the same model reads its output, so it must apply the same budget."""
+
+    def test_knowledge_search_oversized_result_is_compacted(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        srv = _import_server()
+        big = _big_search_payload()
+        with patch("cli.mcp.server.api_get_json", return_value=big):
+            out = srv.knowledge_search("kůň")
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        assert out["truncated"] is True
+        assert len(out["results"]) == 10
+        assert "knowledge_search" in out["truncated_note"]
+
+    def test_collections_search_oversized_result_is_compacted(self):
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        srv = _import_server()
+        big = _big_search_payload()
+        with patch("cli.mcp.server.api_get_json", return_value=big):
+            out = srv.collections_search("kůň")
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        assert "collections_search" in out["truncated_note"]
+
+    def test_small_result_passes_through(self):
+        srv = _import_server()
+        small = _big_search_payload(1)
+        with patch("cli.mcp.server.api_get_json", return_value=small):
+            assert srv.knowledge_search("kůň") == small
+
+    def test_offline_fallback_applies_the_same_budget(self, tmp_path):
+        """The laptop-side artifacts hold the same 3.2k-char chunks; an offline
+        answer must not be the one path that still floods the model."""
+        import httpx
+
+        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+
+        srv = _import_server()
+        with (
+            patch("cli.mcp.server.api_get_json", side_effect=httpx.ConnectError("down")),
+            patch("cli.config.get_workspace_root", return_value=str(tmp_path)),
+            patch("src.search.local.local_search", return_value=_big_search_payload()["results"]),
+        ):
+            out = srv.knowledge_search("kůň")
+        assert out["source"] == "local"
+        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
+        assert out["truncated"] is True
+        assert len(out["results"]) == 10

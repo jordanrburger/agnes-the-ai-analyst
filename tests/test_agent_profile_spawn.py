@@ -245,6 +245,44 @@ def test_build_profile_file_delivery_rails_are_not_feature_gated(monkeypatch):
     assert agent_profile.FILE_DELIVERY_RAILS in agent_profile.build_profile(row).claude_md
 
 
+def test_build_profile_appends_provenance_rails(monkeypatch):
+    """Devin Review on #2047 (TCRD-289): third instance of the persona gap.
+    The ```sources trailer — `table:` claims the server verifies, and
+    `assumption:` lines whose `origin:`/`why:` the chat renders as badges —
+    is asked for only by the workspace template's "Say where every number
+    came from" section, which a persona replaces. So a persona'd agent's
+    figures rendered as "none declared" and its assumptions never reached
+    the reader, while the default agent was held to the promise on every
+    answer."""
+    from app.chat.sources import ASSUMPTION_ORIGINS
+
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    row = _agent_row(system_prompt="You write poems.")
+    md = agent_profile.build_profile(row).claude_md
+    assert agent_profile.PROVENANCE_RAILS in md
+    assert "```sources" in md
+    assert "table:" in md and "assumption:" in md
+    # The assumption contract, exactly as the parser reads it.
+    assert "| origin:" in md and "| why:" in md
+    for origin in ASSUMPTION_ORIGINS:
+        assert f"`{origin}`" in agent_profile.PROVENANCE_RAILS, f"the rail does not offer {origin!r}"
+    assert "origin not stated" in md
+    # Additive, never a replacement — the data rails still have to be there,
+    # and the persona itself comes first.
+    assert agent_profile.DATA_ACCESS_RAILS in md
+    assert md.index("You write poems.") < md.index(agent_profile.PROVENANCE_RAILS)
+
+
+def test_build_profile_provenance_rails_are_not_feature_gated(monkeypatch):
+    """The renderer, the verdict and the push-sink strip (`app/chat/sources.py`)
+    run on every surface a persona'd agent answers from; there is no instance
+    where omitting the contract would be the honest answer."""
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
+    row = _agent_row(system_prompt="You write poems.")
+    assert agent_profile.PROVENANCE_RAILS in agent_profile.build_profile(row).claude_md
+
+
 def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
     """An instance with `facts` off must not steer a persona toward tools
     that would all 404 (`app.auth.access.require_facts_enabled`)."""
@@ -725,3 +763,47 @@ def _surface_web():
     from app.chat.types import Surface
 
     return Surface.WEB
+
+
+def test_build_profile_appends_document_search_rails(monkeypatch):
+    """Fourth instance of the same gap, one section over again.
+
+    "Documents — find the folder before you search it" lives in the default
+    Workspace Prompt (`config/claude_md_template.txt`), and a persona
+    REPLACES that template wholesale — so a persona'd agent asked to draft
+    the next statement of work for one client searched every accessible
+    collection for a phrase, in a corpus where one collection holds every
+    client's paperwork, and never reached the folder that defined the work.
+    """
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    row = _agent_row(system_prompt="You write poems.")
+    md = agent_profile.build_profile(row).claude_md
+    assert agent_profile.DOCUMENT_SEARCH_RAILS in md
+    # The two behaviours the section exists for.
+    assert "path_prefix" in md
+    assert "Never offer scope you have not verified" in md
+    # Additive, never a replacement.
+    assert agent_profile.DATA_ACCESS_RAILS in md
+
+
+def test_document_search_rails_name_no_fact_tool(monkeypatch):
+    """The document rails are UNGATED, so they ship to instances with `facts`
+    off — where every fact tool 404s
+    (`app.auth.access.require_facts_enabled`). The graph route to a client's
+    folder therefore lives in the gated facts rails, not here."""
+    assert "fact_search" not in agent_profile.DOCUMENT_SEARCH_RAILS
+    assert "fact_neighbors" not in agent_profile.DOCUMENT_SEARCH_RAILS
+    # ...and it IS present in the gated sibling, so the route is not lost.
+    assert "fact_search" in agent_profile.FACTS_ACCESS_RAILS
+
+
+def test_workspace_prompt_teaches_folder_scoping_before_searching():
+    """The analyst-facing half of the same guidance. Both carriers say it or
+    the surface an analyst uses is the one that misses it."""
+    from pathlib import Path
+
+    template = Path("config/claude_md_template.txt").read_text(encoding="utf-8")
+    assert "## Documents — find the folder before you search it" in template
+    assert "path_prefix" in template
+    assert "Never offer scope you have not verified" in template
+    assert "capped_no_match" in template

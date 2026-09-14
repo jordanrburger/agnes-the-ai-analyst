@@ -15,6 +15,7 @@ Covers:
 from __future__ import annotations
 
 import io
+from datetime import UTC
 
 import pytest
 
@@ -74,6 +75,41 @@ def _seed_collection_grant(corpus_id: str, user_id: str) -> None:
             assigned_by="test",
         )
     conn.close()
+
+
+def _seed_files_direct(
+    corpus_id: str,
+    filenames: list[str],
+    *,
+    status: str = "indexed",
+    path_prefix: str | None = None,
+) -> list[str]:
+    """Insert ``corpus_files`` rows directly through the repo factory,
+    bypassing upload/ingest — fast seeding for pagination/search tests that
+    don't care about file bytes or background processing.
+
+    ``add()`` always inserts at ``processing_status='pending'``; ``status``
+    is applied afterwards via ``set_status`` (skipped when ``"pending"`` is
+    asked for, which is the insert default already).
+    """
+    from src.repositories import corpus_files_repo
+
+    repo = corpus_files_repo()
+    ids = []
+    for i, name in enumerate(filenames):
+        fid = repo.add(
+            corpus_id=corpus_id,
+            filename=name,
+            sha256=f"sha_{corpus_id}_{i}",
+            file_type="text/plain",
+            size_bytes=10,
+            storage_path=None,
+            path=f"{path_prefix}/{name}" if path_prefix else None,
+        )
+        if status != "pending":
+            repo.set_status(fid, status=status)
+        ids.append(fid)
+    return ids
 
 
 class TestCreateCollection:
@@ -323,6 +359,197 @@ class TestGetCollection:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 404
+
+
+class TestUpdateCollection:
+    """PATCH /api/collections/{id} — the editable metadata (name, slug,
+    description). Owner-or-admin, deliberately NOT every grant-holder: a
+    grant conveys reading, and renaming somebody's collection out from under
+    them is not a read."""
+
+    def _own(self, seeded_app, name="Analyst Upload", description=None):
+        """A collection OWNED by the analyst (created with their own token)."""
+        c = seeded_app["client"]
+        body = {"name": name}
+        if description is not None:
+            body["description"] = description
+        cr = c.post("/api/collections", json=body, headers=_auth(seeded_app["analyst_token"]))
+        assert cr.status_code == 201, cr.text
+        return cr.json()["id"]
+
+    def test_owner_renames_own_collection(self, seeded_app):
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Old Name")
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"name": "Q3 Supplier Contracts"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["name"] == "Q3 Supplier Contracts"
+        # …and it stuck.
+        reread = c.get(f"/api/collections/{cid}", headers=_auth(seeded_app["analyst_token"])).json()
+        assert reread["name"] == "Q3 Supplier Contracts"
+
+    def test_rename_does_not_move_the_slug(self, seeded_app):
+        """The slug is this collection's URL. Re-deriving it from a new name
+        would break every /library/{slug} link already handed out, so a rename
+        alone leaves it alone."""
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Keeps Its Url")
+        before = c.get(f"/api/collections/{cid}", headers=_auth(seeded_app["analyst_token"])).json()["slug"]
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"name": "Totally Different"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["slug"] == before
+
+    def test_admin_may_edit_someone_elses_collection(self, seeded_app):
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Analyst Owned")
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"description": "Curated by an admin."},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["description"] == "Curated by an admin."
+
+    def test_a_mere_grant_holder_gets_403(self, seeded_app):
+        """The regression this gate exists for: read access is not write
+        access. The caller here can open the collection and search it."""
+        c = seeded_app["client"]
+        cr = c.post(
+            "/api/collections",
+            json={"name": "Shared Not Owned"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        cid = cr.json()["id"]
+        _seed_collection_grant(cid, "analyst1")
+        # Precondition: the grant really does convey reading.
+        assert c.get(f"/api/collections/{cid}", headers=_auth(seeded_app["analyst_token"])).status_code == 200
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"name": "Renamed By A Grantee"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "collection_not_owned"
+
+    def test_description_null_clears_it(self, seeded_app):
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Has Desc", description="something")
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"description": None},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["description"] is None
+
+    def test_empty_string_description_clears_it_too(self, seeded_app):
+        """What an HTML textarea sends when the reader empties it."""
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Textarea Clear", description="something")
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"description": "   "},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["description"] is None
+
+    def test_omitted_description_survives_a_rename(self, seeded_app):
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Keep Desc", description="keep me")
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"name": "Renamed Only"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["description"] == "keep me"
+
+    def test_slug_is_normalised(self, seeded_app):
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Slug Patch")
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"slug": "My New Slug!"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["slug"] == "my-new-slug"
+
+    def test_slug_collision_is_409(self, seeded_app):
+        c = seeded_app["client"]
+        first = self._own(seeded_app, name="Slug Taken")
+        taken = c.get(f"/api/collections/{first}", headers=_auth(seeded_app["analyst_token"])).json()["slug"]
+        second = self._own(seeded_app, name="Wants That Slug")
+        resp = c.patch(
+            f"/api/collections/{second}",
+            json={"slug": taken},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"].startswith("collection_slug_conflict:")
+
+    def test_no_known_field_is_400(self, seeded_app):
+        """A client that meant to change something and named nothing has a
+        bug; answering 200 would hide it."""
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Nothing To Do")
+        for body in ({}, {"origin": "generated"}):
+            resp = c.patch(
+                f"/api/collections/{cid}",
+                json=body,
+                headers=_auth(seeded_app["analyst_token"]),
+            )
+            assert resp.status_code == 400, resp.text
+            assert "collection_nothing_to_update" in resp.json()["detail"]
+
+    def test_a_collection_cannot_be_left_nameless(self, seeded_app):
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Named")
+        blank = c.patch(
+            f"/api/collections/{cid}",
+            json={"name": "   "},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert blank.status_code == 400
+        assert "collection_name_empty" in blank.json()["detail"]
+        # An explicit null is the same mistake in JSON clothing.
+        nulled = c.patch(
+            f"/api/collections/{cid}",
+            json={"name": None},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert nulled.status_code == 400
+
+    def test_missing_collection_is_404(self, seeded_app):
+        resp = seeded_app["client"].patch(
+            "/api/collections/col_does_not_exist",
+            json={"name": "Ghost"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 404
+
+    def test_deleted_collection_is_404(self, seeded_app):
+        c = seeded_app["client"]
+        cid = self._own(seeded_app, name="Deleted Then Edited")
+        assert c.delete(f"/api/collections/{cid}", headers=_auth(seeded_app["analyst_token"])).status_code == 204
+        resp = c.patch(
+            f"/api/collections/{cid}",
+            json={"name": "Resurrected"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 404
+
+    def test_unauthenticated_is_401(self, seeded_app):
+        resp = seeded_app["client"].patch("/api/collections/col_x", json={"name": "N"})
+        assert resp.status_code == 401
 
 
 class TestDeleteCollection:
@@ -640,7 +867,7 @@ class TestSearch:
         """#898: without the embeddings extra the ranking silently degrades to
         lexical-only — the response must say so instead of leaving clients to
         read server logs."""
-        import src.ingest.retrieval as retrieval
+        from src.ingest import retrieval
 
         monkeypatch.setattr(retrieval, "embedding_capability", lambda: False)
         c = seeded_app["client"]
@@ -656,7 +883,7 @@ class TestSearch:
     def test_search_response_labels_hybrid_retrieval(self, seeded_app, monkeypatch):
         """#898: with an embedding model available the response labels the
         ranking as hybrid."""
-        import src.ingest.retrieval as retrieval
+        from src.ingest import retrieval
 
         monkeypatch.setattr(retrieval, "embedding_capability", lambda: True)
         # Keep ranking deterministic without a real model — the label reflects
@@ -671,6 +898,41 @@ class TestSearch:
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["retrieval"] == "hybrid"
+
+    def test_search_response_carries_candidates_capped_when_the_bound_is_hit(self, seeded_app, monkeypatch):
+        """P0 OOM fix, 2026-09: an additive `candidates_capped: true` on the
+        response when the bounded candidate scan hit its configured limit —
+        never present (and never `false`) when it did not."""
+        from src.ingest import retrieval
+
+        c = seeded_app["client"]
+        cid = self._seed_corpus_with_chunk(seeded_app, "CapOne", "widget revenue widget revenue", grant=True)
+        from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+        fid2 = corpus_files_repo().add(
+            corpus_id=cid, filename="d2.txt", sha256="s2", file_type="txt", size_bytes=1, storage_path="/x"
+        )
+        corpus_chunks_repo().add_many(
+            [{"corpus_id": cid, "file_id": fid2, "ordinal": 0, "text": "widget revenue widget revenue"}]
+        )
+
+        monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 1)
+        resp = c.get(
+            "/api/collections/search",
+            params={"q": "widget"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json().get("candidates_capped") is True
+
+        monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 100)
+        resp = c.get(
+            "/api/collections/search",
+            params={"q": "widget"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert "candidates_capped" not in resp.json()
 
     def test_search_fail_closed_excludes_ungranted(self, seeded_app):
         c = seeded_app["client"]
@@ -718,6 +980,340 @@ def test_delete_file_removes_its_chunks(seeded_app):
     r = c.delete(f"/api/collections/{cid}/files/{fid}", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 204, r.text
     assert corpus_chunks_repo().list_for_file(fid) == []
+
+
+def test_move_file_rehomes_its_chunks_for_search(seeded_app):
+    """Moving a file must carry its body chunks to the target collection.
+
+    Body search scopes candidates on ``corpus_chunks.corpus_id``, not on the
+    file row's current collection — so a moved file whose chunks stayed
+    behind kept answering under the SOURCE collection: readable to a reader
+    granted only the collection the file just left, and invisible under the
+    target. Asserted from both sides, and the leak side as a non-admin
+    reader who was granted the source only.
+    """
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Move Src Chunks"}, headers=admin).json()["id"]
+    dst_id = c.post("/api/collections", json={"name": "Move Dst Chunks"}, headers=admin).json()["id"]
+    _seed_collection_grant(src_id, "analyst1")  # the analyst can read the SOURCE only
+    fid = corpus_files_repo().add(
+        corpus_id=src_id,
+        filename="moved.txt",
+        sha256="s",
+        file_type="txt",
+        size_bytes=1,
+        storage_path=None,
+    )
+    corpus_chunks_repo().add_many(
+        [{"corpus_id": src_id, "file_id": fid, "ordinal": 0, "text": "the quokka sentence lives here"}]
+    )
+    # A second file keeps the source alive after the move (a single-file
+    # source is soft-deleted, which would take it out of the searchable set
+    # and make the source-side assertions below vacuous).
+    _seed_files_direct(src_id, ["stays.txt"])
+
+    r = c.post(
+        f"/api/collections/{src_id}/files/{fid}/move",
+        json={"target_collection_id": dst_id},
+        headers=admin,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["source_emptied"] is False
+
+    def _hits(token: str, corpus_id: str | None = None) -> list[str]:
+        params = {"q": "quokka sentence"}
+        if corpus_id:
+            params["corpus_id"] = corpus_id
+        resp = c.get("/api/collections/search", params=params, headers=_auth(token))
+        assert resp.status_code == 200, resp.text
+        return [res["file_id"] for res in resp.json()["results"]]
+
+    # Under the target: found. Under the source: gone — for the admin
+    # narrowing to it, and for the reader who holds the source grant only.
+    assert fid in _hits(seeded_app["admin_token"], dst_id)
+    assert fid not in _hits(seeded_app["admin_token"], src_id)
+    assert _hits(seeded_app["analyst_token"]) == []
+    # And the chunk rows themselves now point at the target.
+    assert [ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)] == [dst_id]
+
+
+def test_move_file_chunk_failure_leaves_nothing_behind_in_the_source(seeded_app, monkeypatch):
+    """A failure re-homing the chunks must never leave the file moved with its
+    body still answering under the source.
+
+    The two writes commit separately (different repositories, and on the
+    frozen DuckDB backend different connections), so one can land without the
+    other. The chunks move FIRST for that reason: a failure then stops the
+    move before the file row is touched, so the content is never stranded in
+    the collection the caller is taking it OUT of — the exact leak this
+    endpoint is being fixed for. The half-done state is also replayable: the
+    file row still sits in the source, so the same request retries cleanly.
+    """
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Fail Src"}, headers=admin).json()["id"]
+    dst_id = c.post("/api/collections", json={"name": "Fail Dst"}, headers=admin).json()["id"]
+    fid = corpus_files_repo().add(
+        corpus_id=src_id,
+        filename="halfway.txt",
+        sha256="s",
+        file_type="txt",
+        size_bytes=1,
+        storage_path=None,
+    )
+    corpus_chunks_repo().add_many([{"corpus_id": src_id, "file_id": fid, "ordinal": 0, "text": "half moved body"}])
+
+    real_chunks_repo = corpus_chunks_repo
+    faulty = {"on": True}
+
+    def _maybe_exploding_chunks_repo():
+        repo = real_chunks_repo()
+        if not faulty["on"]:
+            return repo
+
+        class _Boom:
+            def __getattr__(self, name):
+                if name == "reassign_file_corpus":
+                    raise RuntimeError("simulated chunk re-home failure")
+                return getattr(repo, name)
+
+        return _Boom()
+
+    monkeypatch.setattr("app.api.collections.corpus_chunks_repo", _maybe_exploding_chunks_repo)
+    with pytest.raises(RuntimeError, match="simulated chunk re-home failure"):
+        c.post(
+            f"/api/collections/{src_id}/files/{fid}/move",
+            json={"target_collection_id": dst_id},
+            headers=admin,
+        )
+
+    # The file did not move, so its body is not stranded under a collection
+    # the file has left — file and chunks are both still in the source.
+    assert corpus_files_repo().get(fid)["corpus_id"] == src_id
+    assert [ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)] == [src_id]
+
+    # And the same request replays to completion once the fault clears.
+    # (Clearing the fault by flag, not `monkeypatch.undo()` — that would also
+    # revert the fixture's own patches and log the caller out.)
+    faulty["on"] = False
+    r = c.post(
+        f"/api/collections/{src_id}/files/{fid}/move",
+        json={"target_collection_id": dst_id},
+        headers=admin,
+    )
+    assert r.status_code == 200, r.text
+    assert corpus_files_repo().get(fid)["corpus_id"] == dst_id
+    assert [ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)] == [dst_id]
+
+
+def test_move_file_file_row_failure_puts_the_content_back(seeded_app, monkeypatch):
+    """The mirror of the test above: when the FILE-ROW write is the one that
+    fails, the already-committed content move is compensated back.
+
+    Re-homing the content first is what keeps a failure from stranding the
+    body in the collection the file is leaving, but on its own it left the
+    opposite split: content under the target, file still in the source. That
+    is the benign direction — the caller has proven access to the target and
+    the request replays — but it is still a split nobody asked for, so the
+    endpoint undoes it before surfacing the error.
+    """
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Undo Src"}, headers=admin).json()["id"]
+    dst_id = c.post("/api/collections", json={"name": "Undo Dst"}, headers=admin).json()["id"]
+    fid = corpus_files_repo().add(
+        corpus_id=src_id,
+        filename="rolled-back.txt",
+        sha256="s",
+        file_type="txt",
+        size_bytes=1,
+        storage_path=None,
+    )
+    corpus_chunks_repo().add_many([{"corpus_id": src_id, "file_id": fid, "ordinal": 0, "text": "rolled back body"}])
+
+    real_files_repo = corpus_files_repo
+    faulty = {"on": True}
+
+    def _maybe_exploding_files_repo():
+        repo = real_files_repo()
+        if not faulty["on"]:
+            return repo
+
+        class _Boom:
+            def __getattr__(self, name):
+                if name == "move_to_corpus":
+                    raise RuntimeError("simulated file-row move failure")
+                return getattr(repo, name)
+
+        return _Boom()
+
+    monkeypatch.setattr("app.api.collections.corpus_files_repo", _maybe_exploding_files_repo)
+    with pytest.raises(RuntimeError, match="simulated file-row move failure"):
+        c.post(
+            f"/api/collections/{src_id}/files/{fid}/move",
+            json={"target_collection_id": dst_id},
+            headers=admin,
+        )
+
+    # Compensated: the content is back with the file it belongs to, and the
+    # target never keeps the body of a file that did not arrive.
+    assert corpus_files_repo().get(fid)["corpus_id"] == src_id
+    assert [ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)] == [src_id]
+    assert corpus_chunks_repo().list_for_corpus(dst_id) == []
+
+    faulty["on"] = False
+    r = c.post(
+        f"/api/collections/{src_id}/files/{fid}/move",
+        json={"target_collection_id": dst_id},
+        headers=admin,
+    )
+    assert r.status_code == 200, r.text
+    assert [ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)] == [dst_id]
+
+
+def test_move_file_rollback_never_undoes_a_concurrent_successful_move(seeded_app, monkeypatch):
+    """A failed move's compensation must not drag back content that a
+    concurrent, SUCCESSFUL move of the same file has since claimed.
+
+    Two moves of one file overlap: ours re-homes the content, then its
+    file-row write fails; in that window the other request completes to a
+    different collection. Putting the content back unconditionally would
+    leave the file under the winner with its body under our source — the
+    exact leak this endpoint exists to close, produced by the cleanup for it.
+    The compensation is a compare-and-set: it reverts only rows still under
+    the target of the attempt that failed.
+    """
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Race Src"}, headers=admin).json()["id"]
+    mine_id = c.post("/api/collections", json={"name": "Race Mine"}, headers=admin).json()["id"]
+    winner_id = c.post("/api/collections", json={"name": "Race Winner"}, headers=admin).json()["id"]
+    fid = corpus_files_repo().add(
+        corpus_id=src_id,
+        filename="contested.txt",
+        sha256="s",
+        file_type="txt",
+        size_bytes=1,
+        storage_path=None,
+    )
+    corpus_chunks_repo().add_many([{"corpus_id": src_id, "file_id": fid, "ordinal": 0, "text": "contested body"}])
+
+    real_files_repo = corpus_files_repo
+
+    def _losing_files_repo():
+        repo = real_files_repo()
+
+        class _Boom:
+            def __getattr__(self, name):
+                if name == "move_to_corpus":
+
+                    def _fail(*_a, **_kw):
+                        # The competing request completes while we are here.
+                        corpus_chunks_repo().reassign_file_corpus(fid, winner_id)
+                        repo.move_to_corpus(fid, winner_id)
+                        raise RuntimeError("simulated file-row move failure")
+
+                    return _fail
+                return getattr(repo, name)
+
+        return _Boom()
+
+    monkeypatch.setattr("app.api.collections.corpus_files_repo", _losing_files_repo)
+    with pytest.raises(RuntimeError, match="simulated file-row move failure"):
+        c.post(
+            f"/api/collections/{src_id}/files/{fid}/move",
+            json={"target_collection_id": mine_id},
+            headers=admin,
+        )
+
+    # The winner's move stands whole — file and body together, nothing of it
+    # left under the source our failed attempt started from.
+    assert corpus_files_repo().get(fid)["corpus_id"] == winner_id
+    assert [ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)] == [winner_id]
+    assert corpus_chunks_repo().list_for_corpus(src_id) == []
+
+
+def test_two_concurrent_moves_leave_the_file_and_its_body_together(seeded_app, monkeypatch):
+    """Two moves of one file to DIFFERENT collections must not split it.
+
+    Both requests validate the source before writing, so both reach the
+    file-row write. Without a guard the later one silently overwrites the
+    earlier, while the loser's body sits at ITS target — file in one
+    collection, content in another, which is the split this whole endpoint
+    exists to prevent. The file-row write is a compare-and-set on the source
+    the caller validated: the loser is refused, and its content is moved to
+    wherever the file actually ended up rather than back to a source the file
+    has left.
+    """
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Both Src"}, headers=admin).json()["id"]
+    mine_id = c.post("/api/collections", json={"name": "Both Mine"}, headers=admin).json()["id"]
+    other_id = c.post("/api/collections", json={"name": "Both Other"}, headers=admin).json()["id"]
+    fid = corpus_files_repo().add(
+        corpus_id=src_id,
+        filename="raced.txt",
+        sha256="s",
+        file_type="txt",
+        size_bytes=1,
+        storage_path=None,
+    )
+    corpus_chunks_repo().add_many([{"corpus_id": src_id, "file_id": fid, "ordinal": 0, "text": "raced body"}])
+
+    real_files_repo = corpus_files_repo
+    other_done = {"yet": False}
+
+    def _interleaving_files_repo():
+        repo = real_files_repo()
+
+        class _Interleave:
+            def __getattr__(self, name):
+                if name == "move_to_corpus":
+
+                    def _with_a_competitor(*args, **kwargs):
+                        # The competing move completes in full — content and
+                        # file row — just before ours writes its file row.
+                        if not other_done["yet"]:
+                            other_done["yet"] = True
+                            corpus_chunks_repo().reassign_file_corpus(fid, other_id)
+                            repo.move_to_corpus(fid, other_id)
+                        return repo.move_to_corpus(*args, **kwargs)
+
+                    return _with_a_competitor
+                return getattr(repo, name)
+
+        return _Interleave()
+
+    monkeypatch.setattr("app.api.collections.corpus_files_repo", _interleaving_files_repo)
+    r = c.post(
+        f"/api/collections/{src_id}/files/{fid}/move",
+        json={"target_collection_id": mine_id},
+        headers=admin,
+    )
+
+    # Our move lost the race and says so, rather than reporting a success it
+    # did not achieve.
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "move_conflict"
+
+    # Whoever won, the file and its body are in the SAME collection, and it is
+    # not the source they both left.
+    row = corpus_files_repo().get(fid)
+    chunk_homes = {ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(fid)}
+    assert chunk_homes == {row["corpus_id"]}, "the file and its body must not be split"
+    assert row["corpus_id"] == other_id
+    assert corpus_chunks_repo().list_for_corpus(src_id) == []
 
 
 def test_create_collection_non_alphanumeric_name_gets_fallback_slug(seeded_app):
@@ -910,7 +1506,7 @@ def test_reingest_stale_processing_is_recoverable(seeded_app, tmp_path):
     must be treated as crash-abandoned, not in-flight, so reingest proceeds
     (202) instead of 409 — otherwise a crash mid-ingest would permanently
     block the only recovery path for the stuck row."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from app.api.collections import REINGEST_STALE_PROCESSING_MINUTES
     from src.repositories import corpus_files_repo, file_corpora_repo
@@ -930,7 +1526,7 @@ def test_reingest_stale_processing_is_recoverable(seeded_app, tmp_path):
 
     # Backdate updated_at past the threshold — simulates a crash mid-ingest,
     # where the row never got a chance to move past 'processing'.
-    stale_at = datetime.now(timezone.utc) - timedelta(minutes=REINGEST_STALE_PROCESSING_MINUTES + 5)
+    stale_at = datetime.now(UTC) - timedelta(minutes=REINGEST_STALE_PROCESSING_MINUTES + 5)
     conn = get_system_db()
     conn.execute(
         "UPDATE corpus_files SET updated_at = ? WHERE id = ?",
@@ -1625,6 +2221,88 @@ class TestFilePreview:
         assert body["kind"] == "text"
         assert body["truncated"] is True
         assert len(body["text"]) == _PREVIEW_MAX_CHARS
+        # The glance is a page, not a wall: the response says where the next
+        # one starts and how much text there is in all.
+        assert body["offset"] == 0
+        assert body["next_offset"] == _PREVIEW_MAX_CHARS
+        assert body["total_chars"] == _PREVIEW_MAX_CHARS + 5000
+
+    def test_preview_without_params_is_the_modal_contract(self, seeded_app):
+        """The modal sends no query string and must see exactly what it
+        always saw — plus the paging fields, which it ignores."""
+        cid = self._collection(seeded_app, "Preview Default")
+        fid = self._upload(seeded_app, cid, "notes.md", b"short body", "text/markdown")
+
+        body = (
+            seeded_app["client"]
+            .get(f"/api/collections/{cid}/files/{fid}/preview", headers=_auth(seeded_app["admin_token"]))
+            .json()
+        )
+        assert body["text"] == "short body"
+        assert body["truncated"] is False
+        assert body["offset"] == 0
+        assert body["next_offset"] is None
+        assert body["total_chars"] == len("short body")
+
+    def test_textual_file_pages_within_the_byte_window(self, seeded_app, monkeypatch):
+        """A textual file is read off disk up to `_PREVIEW_READ_MAX_BYTES`.
+        Pages walk that window; when the file continues past it the last
+        page still says `truncated: true` — with no `next_offset`, because
+        the endpoint cannot reach further — and `total_chars` counts only
+        what is reachable. A byte cap that paging silently hid would turn a
+        prefix into "the file"."""
+        monkeypatch.setattr("app.api.collections._PREVIEW_READ_MAX_BYTES", 64)
+        cid = self._collection(seeded_app, "Preview Window")
+        fid = self._upload(seeded_app, cid, "big.log", b"a" * 200, "text/plain")
+        url = f"/api/collections/{cid}/files/{fid}/preview"
+        tok = _auth(seeded_app["admin_token"])
+
+        first = seeded_app["client"].get(url, params={"limit": 50}, headers=tok).json()
+        assert first["text"] == "a" * 50
+        assert first["next_offset"] == 50
+        assert first["truncated"] is True
+        assert first["total_chars"] == 64
+
+        last = seeded_app["client"].get(url, params={"offset": 50, "limit": 50}, headers=tok).json()
+        assert last["text"] == "a" * 14
+        assert last["next_offset"] is None, "nothing past the byte window is reachable here"
+        assert last["truncated"] is True, "…but the file DOES continue, and the response must say so"
+        assert last["total_chars"] == 64
+
+    def test_textual_file_inside_the_byte_window_ends_cleanly(self, seeded_app, monkeypatch):
+        monkeypatch.setattr("app.api.collections._PREVIEW_READ_MAX_BYTES", 64)
+        cid = self._collection(seeded_app, "Preview Window Fits")
+        fid = self._upload(seeded_app, cid, "small.log", b"b" * 60, "text/plain")
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"offset": 50},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["text"] == "b" * 10
+        assert body["next_offset"] is None
+        assert body["truncated"] is False
+        assert body["total_chars"] == 60
+
+    def test_a_textless_preview_still_carries_the_paging_fields(self, seeded_app):
+        """One shape for every `kind`, so a paging client never branches on
+        whether the fields exist."""
+        cid = self._collection(seeded_app, "Preview None Paging")
+        fid = self._upload(seeded_app, cid, "deck.pptx", b"PK\x03\x04 fake", "application/octet-stream")
+
+        body = (
+            seeded_app["client"]
+            .get(f"/api/collections/{cid}/files/{fid}/preview", headers=_auth(seeded_app["admin_token"]))
+            .json()
+        )
+        assert body["kind"] == "none"
+        assert body["offset"] == 0
+        assert body["next_offset"] is None
+        assert body["total_chars"] == 0
 
     def test_image_previews_through_the_raw_endpoint(self, seeded_app):
         png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
@@ -2122,7 +2800,7 @@ class TestAutoShareAdminUploads:
         assert not self._everyone_grant_exists(body["id"])
 
     def test_flag_on_chat_drop_by_admin_stays_private(self, seeded_app, monkeypatch):
-        # Guard: the chat-upload path creates artefacts through
+        # Guard: the chat-upload path creates artifacts through
         # create_single_file_artefact, which the auto-share hook must not
         # touch — an admin's ad-hoc chat file is not a publication.
         monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
@@ -2244,6 +2922,23 @@ class TestSourceManagedCollections:
         resp = self._upload(seeded_app, corpus_id, seeded_app["analyst_token"])
         assert resp.status_code == 409, resp.text
         assert resp.json()["detail"]["error"] == "collection_source_managed"
+
+    def test_admin_edit_of_a_source_managed_collection_is_409(self, seeded_app):
+        """Same integrity rule as the upload above, one step further: the name
+        and description are derived from the source scope, so an edit here
+        would be reverted by the next sync rather than kept."""
+        corpus_id = self._seed_managed(seeded_app, corpus_name="Managed Rename", connection_id="conn-sm-edit")
+        resp = seeded_app["client"].patch(
+            f"/api/collections/{corpus_id}",
+            json={"name": "Renamed By Hand"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 409, resp.text
+        detail = resp.json()["detail"]
+        assert detail["error"] == "collection_source_managed"
+        assert detail["connection"] == "Corp SharePoint"
+        # The message explains the EDIT, not an upload nobody attempted.
+        assert "sync" in detail["message"]
 
     def test_orphaned_collection_is_editable_again(self, seeded_app):
         """Unticking the scope orphans the collection — from then on it is an
@@ -2397,3 +3092,407 @@ class TestSharePointIngestGateUpload:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 201, resp.text
+
+
+class TestFileListPagination:
+    """GET /api/collections/{id}/files — limit/offset/q/status/order.
+
+    Builds directly on Task A's ``corpus_files_repo().list_for_corpus`` /
+    ``count_for_corpus`` (see ``_seed_files_direct``); these tests cover the
+    HTTP-layer contract: default limit, real clamping (never 422), the
+    blank-param-means-no-filter trap, and that ``total`` reflects the
+    filtered count rather than the whole collection.
+    """
+
+    def _collection(self, seeded_app, name: str = "Pagination Target") -> str:
+        c = seeded_app["client"]
+        cr = c.post("/api/collections", json={"name": name}, headers=_auth(seeded_app["admin_token"]))
+        assert cr.status_code == 201, cr.text
+        return cr.json()["id"]
+
+    def test_default_limit_is_25(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, [f"file_{i:03d}.txt" for i in range(30)])
+
+        resp = c.get(f"/api/collections/{corpus_id}/files", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert len(body["files"]) == 25
+        assert body["total"] == 30
+        assert body["limit"] == 25
+        assert body["offset"] == 0
+
+    def test_paging_covers_everything_without_overlap(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        names = [f"file_{i:03d}.txt" for i in range(23)]
+        _seed_files_direct(corpus_id, names)
+
+        seen: list[str] = []
+        offset = 0
+        limit = 10
+        while True:
+            resp = c.get(
+                f"/api/collections/{corpus_id}/files",
+                params={"limit": limit, "offset": offset, "order": "name"},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["total"] == 23
+            page_names = [f["filename"] for f in body["files"]]
+            seen.extend(page_names)
+            if len(page_names) < limit:
+                break
+            offset += limit
+        # 'name' order is LOWER(filename) ASC; our zero-padded names already
+        # sort lexically the same as numerically, so this also proves no
+        # page repeated or skipped a row (the ", id ASC" tie-break at work).
+        assert seen == sorted(names)
+        assert len(seen) == len(set(seen)) == 23
+
+    def test_total_reflects_q_filter(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, ["report_jan.txt", "report_feb.txt", "notes.txt"])
+
+        resp = c.get(
+            f"/api/collections/{corpus_id}/files",
+            params={"q": "report"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["total"] == 2
+        assert {f["filename"] for f in body["files"]} == {"report_jan.txt", "report_feb.txt"}
+
+    def test_total_reflects_status_filter(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        ids = _seed_files_direct(corpus_id, ["a.txt", "b.txt", "c.txt"], status="pending")
+        from src.repositories import corpus_files_repo
+
+        corpus_files_repo().set_status(ids[0], status="indexed")
+
+        resp = c.get(
+            f"/api/collections/{corpus_id}/files",
+            params={"status": "indexed"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["total"] == 1
+        assert body["files"][0]["file_id"] == ids[0]
+
+    def test_blank_q_and_status_mean_no_filter(self, seeded_app):
+        """``?q=&status=`` (what every HTML form sends for an unset optional)
+        must behave as "no filter" — the exact live-bug pattern the
+        ``?corpus_id=`` comment on ``search_collections`` documents, one
+        query parameter over."""
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, ["one.txt", "two.txt"])
+
+        resp = c.get(
+            f"/api/collections/{corpus_id}/files",
+            params={"q": "", "status": ""},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["total"] == 2
+        assert len(body["files"]) == 2
+
+    def test_q_matches_path_too(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, ["a.txt"], path_prefix="Contracts/2026")
+        _seed_files_direct(corpus_id, ["b.txt"], path_prefix="Notes")
+
+        resp = c.get(
+            f"/api/collections/{corpus_id}/files",
+            params={"q": "contracts"},  # case-insensitive, matches the path not the filename
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["total"] == 1
+        assert body["files"][0]["filename"] == "a.txt"
+
+    def test_limit_zero_clamps_to_one(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, ["a.txt", "b.txt", "c.txt"])
+
+        resp = c.get(
+            f"/api/collections/{corpus_id}/files",
+            params={"limit": 0},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["limit"] == 1
+        assert len(body["files"]) == 1
+        assert body["total"] == 3
+
+    def test_limit_huge_clamps_to_200(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, ["a.txt", "b.txt"])
+
+        resp = c.get(
+            f"/api/collections/{corpus_id}/files",
+            params={"limit": 99999},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["limit"] == 200
+        assert len(body["files"]) == 2  # clamped, but there's nowhere near 200 rows to return
+
+    def test_offset_negative_clamps_to_zero(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, ["a.txt", "b.txt"])
+
+        resp = c.get(
+            f"/api/collections/{corpus_id}/files",
+            params={"offset": -5},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["offset"] == 0
+        assert len(body["files"]) == 2
+
+    def test_unknown_order_falls_back_without_erroring(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, ["a.txt", "b.txt"])
+
+        resp = c.get(
+            f"/api/collections/{corpus_id}/files",
+            params={"order": "not_a_real_order; DROP TABLE corpus_files"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert len(resp.json()["files"]) == 2
+
+    def test_non_member_still_denied_not_a_paged_list(self, seeded_app):
+        """RBAC is unaffected by pagination: a caller with no grant is denied
+        exactly as before — never handed a (possibly empty) paged listing."""
+        corpus_id = self._collection(seeded_app, "Paged RBAC Guard")
+        resp = seeded_app["client"].get(
+            f"/api/collections/{corpus_id}/files",
+            params={"limit": 5, "q": "anything"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 403
+
+
+class TestGetCollectionFilesPreview:
+    """GET /api/collections/{id} — the inline ``files`` list is now bounded
+    to the same default limit (25) as the dedicated files endpoint, with
+    ``files_total`` / ``files_truncated`` telling the caller whether it's
+    looking at the whole collection or a preview of it.
+    """
+
+    def _collection(self, seeded_app, name: str = "Preview Target") -> str:
+        c = seeded_app["client"]
+        cr = c.post("/api/collections", json={"name": name}, headers=_auth(seeded_app["admin_token"]))
+        assert cr.status_code == 201, cr.text
+        return cr.json()["id"]
+
+    def test_small_collection_is_not_truncated(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, ["a.txt", "b.txt"])
+
+        resp = c.get(f"/api/collections/{corpus_id}", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert len(body["files"]) == 2
+        assert body["files_total"] == 2
+        assert body["files_truncated"] is False
+
+    def test_large_collection_is_truncated_to_25(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+        _seed_files_direct(corpus_id, [f"file_{i:03d}.txt" for i in range(30)])
+
+        resp = c.get(f"/api/collections/{corpus_id}", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert len(body["files"]) == 25
+        assert body["files_total"] == 30
+        assert body["files_truncated"] is True
+
+    def test_empty_collection_is_not_truncated(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._collection(seeded_app)
+
+        resp = c.get(f"/api/collections/{corpus_id}", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["files"] == []
+        assert body["files_total"] == 0
+        assert body["files_truncated"] is False
+
+
+# ---------------------------------------------------------------------------
+# Access-policy protection of derived tabular rows (#2147)
+#
+# A derived collection table is a normal `table_registry` row, so an admin can
+# attach a SQL access policy to it. Re-ingesting the file behind it PURGES that
+# row (policy included) and re-registers a fresh, unpolicied, distributable one
+# -- from `require_collection_access`, i.e. an ORDINARY collection member.
+# These tests pin that the re-ingest doors fail closed instead.
+# ---------------------------------------------------------------------------
+
+_DERIVED_POLICY = "SELECT * EXCLUDE (b) FROM t"
+
+
+def _upload_csv(seeded_app, corpus_id: str, name: str, content: bytes, *, token_key="analyst_token", **form):
+    c = seeded_app["client"]
+    return c.post(
+        f"/api/collections/{corpus_id}/files",
+        files={"files": (name, io.BytesIO(content), "text/csv")},
+        data=form or None,
+        headers=_auth(seeded_app[token_key]),
+    )
+
+
+def _derived_row(corpus_id: str) -> dict:
+    from src.repositories import table_registry_repo
+
+    rows = [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == corpus_id]
+    assert len(rows) == 1, f"expected exactly one derived row, got {[r['id'] for r in rows]}"
+    return rows[0]
+
+
+def _policy_the_derived_row(corpus_id: str) -> str:
+    """Make the collection's derived table undistributed + policied, exactly
+    as an admin would through /admin/tables."""
+    from src.repositories import table_registry_repo
+
+    repo = table_registry_repo()
+    row = _derived_row(corpus_id)
+    repo.register(
+        id=row["id"],
+        name=row["name"],
+        source_type="collection",
+        bucket=corpus_id,
+        source_table=row["source_table"],
+        query_mode="local",
+        server_only=True,
+    )
+    repo.set_access_policy(row["id"], sql=_DERIVED_POLICY, note="pii", updated_by="admin@example.com")
+    return row["id"]
+
+
+def test_reingest_refused_while_derived_row_carries_an_access_policy(seeded_app):
+    """The escalation: an ordinary collection member re-ingests the file and
+    the admin's access policy is stripped off the derived table (and the table
+    becomes `agnes pull`-distributable again). Must be refused."""
+    from src.repositories import corpus_files_repo, table_registry_repo
+
+    c = seeded_app["client"]
+    corpus_id = c.post(
+        "/api/collections",
+        json={"name": "Policied Derived Reingest"},
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()["id"]
+    _seed_collection_grant(corpus_id, "analyst1")
+
+    up = _upload_csv(seeded_app, corpus_id, "sales.csv", b"a,b\n1,2\n")
+    assert up.status_code == 201, up.text
+    file_id = up.json()[0]["file_id"]
+    table_id = _policy_the_derived_row(corpus_id)
+
+    r = c.post(
+        f"/api/collections/{corpus_id}/files/{file_id}/reingest",
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "access_policy_protected_row"
+    assert detail["table_id"] == table_id
+    assert detail["fix"]
+
+    # Nothing was purged, nothing was reset.
+    row = table_registry_repo().get(table_id)
+    assert row is not None
+    assert row["access_policy_sql"] == _DERIVED_POLICY
+    assert bool(row["server_only"]) is True
+    assert corpus_files_repo().get(file_id)["processing_status"] == "indexed"
+
+
+def test_reingest_of_an_unpolicied_derived_row_still_works(seeded_app):
+    """Control: same shape, no policy -- the re-ingest path is untouched."""
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    corpus_id = c.post(
+        "/api/collections",
+        json={"name": "Plain Derived Reingest"},
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()["id"]
+    _seed_collection_grant(corpus_id, "analyst1")
+
+    up = _upload_csv(seeded_app, corpus_id, "sales.csv", b"a,b\n1,2\n")
+    assert up.status_code == 201, up.text
+    file_id = up.json()[0]["file_id"]
+
+    r = c.post(
+        f"/api/collections/{corpus_id}/files/{file_id}/reingest",
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+    assert r.status_code == 202, r.text
+    assert corpus_files_repo().get(file_id)["processing_status"] == "indexed"
+    assert _derived_row(corpus_id)["id"]  # rebuilt
+
+
+def test_reupload_over_a_policied_derived_row_is_refused(seeded_app):
+    """The same strip, through the other door: re-uploading changed content at
+    the same logical `path` updates the row IN PLACE, purging + re-registering
+    the very same deterministic table_id."""
+    from src.repositories import table_registry_repo
+
+    c = seeded_app["client"]
+    corpus_id = c.post(
+        "/api/collections",
+        json={"name": "Policied Derived Reupload"},
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()["id"]
+    _seed_collection_grant(corpus_id, "analyst1")
+
+    up = _upload_csv(seeded_app, corpus_id, "sales.csv", b"a,b\n1,2\n", paths="data/sales.csv")
+    assert up.status_code == 201, up.text
+    table_id = _policy_the_derived_row(corpus_id)
+
+    again = _upload_csv(seeded_app, corpus_id, "sales.csv", b"a,b\n9,9\n", paths="data/sales.csv")
+    assert again.status_code == 409, again.text
+    assert again.json()["detail"]["reason"] == "access_policy_protected_row"
+
+    row = table_registry_repo().get(table_id)
+    assert row is not None and row["access_policy_sql"] == _DERIVED_POLICY
+
+
+def test_reupload_of_unchanged_content_over_a_policied_row_is_allowed(seeded_app):
+    """Byte-identical re-upload of an already-indexed file purges nothing, so
+    there is nothing to refuse -- the guard must not turn a no-op resync into
+    an error."""
+    c = seeded_app["client"]
+    corpus_id = c.post(
+        "/api/collections",
+        json={"name": "Policied Derived Resync"},
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()["id"]
+    _seed_collection_grant(corpus_id, "analyst1")
+
+    assert _upload_csv(seeded_app, corpus_id, "sales.csv", b"a,b\n1,2\n", paths="data/sales.csv").status_code == 201
+    _policy_the_derived_row(corpus_id)
+
+    again = _upload_csv(seeded_app, corpus_id, "sales.csv", b"a,b\n1,2\n", paths="data/sales.csv")
+    assert again.status_code == 201, again.text

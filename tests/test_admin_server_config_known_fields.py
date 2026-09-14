@@ -420,3 +420,48 @@ def test_snowflake_connector_declares_its_settings():
     assert fields["token_env"]["kind"] == "string"
     assert fields["token_env"].get("default") == "SNOWFLAKE_PASSWORD"
     assert fields["private_key_env"].get("default") == "SNOWFLAKE_PRIVATE_KEY"
+
+
+def test_chat_concurrency_is_offered_as_a_known_field(seeded_app):
+    """The per-user session cap used to be reachable only by hand-editing
+    instance.yaml on the data disk — the one number an operator needs when
+    somebody is being refused a conversation."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    r = c.get("/api/admin/server-config", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    spec = r.json()["known_fields"].get("chat", {}).get("concurrency_per_user")
+    assert spec, r.json()["known_fields"].get("chat")
+    assert spec["kind"] == "int"
+    # The panel's own copy has to say the one thing that separates this knob
+    # from its restart-only neighbours in the same section.
+    assert "no restart" in spec["hint"]
+
+
+def test_chat_concurrency_default_is_the_value_in_force(seeded_app, monkeypatch, tmp_path):
+    """`collectSection` posts every rendered leaf, so the default rendered for
+    an unset field is what a routine section save PERSISTS.
+
+    This cap resolves from the MERGED config, so an instance can be enforcing
+    a value that lives in the static `config/instance.yaml` base — a file this
+    panel never lists. Rendering the dataclass default there would offer 3 for
+    an instance running 5, and one unrelated chat-section save would silently
+    lower the cap for everyone.
+    """
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text("chat:\n  concurrency_per_user: 5\n")
+
+    import app.instance_config as ic
+
+    ic.reset_cache()
+    try:
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        r = c.get("/api/admin/server-config", headers=_auth(token))
+        assert r.status_code == 200, r.text
+        spec = r.json()["known_fields"]["chat"]["concurrency_per_user"]
+        assert spec["default"] == 5, "the panel would offer a cap the instance is not running"
+    finally:
+        ic.reset_cache()

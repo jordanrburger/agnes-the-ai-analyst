@@ -75,6 +75,10 @@ def facets(
 
     Counts are capped at 50 per facet (largest first). 50 is comfortable in
     a dropdown; tighter windows usually have <20 anyway.
+
+    ``resource_prefixes`` is the bucket the Resource dropdown reads —
+    everything before the first ``:`` in a row's ``resource``, which is
+    what the timeline's ``resource_prefix`` filter matches against.
     """
     since = _window_since(since_minutes)
 
@@ -125,6 +129,12 @@ def facets(
         "results": data["results"],
         "result_classes": data["result_classes"],
         "resources": data["resources"],
+        # What the Resource dropdown is built from. `resources` above is
+        # whole resource strings; the timeline's filter is a PREFIX, and a
+        # hand-written option list is what this page shipped instead — it
+        # had neither `grant:` nor `group:` on it, so an admin auditing RBAC
+        # writes on a page that advertises them could not filter to one.
+        "resource_prefixes": data["resource_prefixes"],
         "sources": data["sources"],
     }
 

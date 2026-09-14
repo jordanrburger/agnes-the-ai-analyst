@@ -37,6 +37,7 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -187,6 +188,41 @@ def _assert_names_chart_channel(md: str) -> None:
     assert "Never send a chart as a file." in md
     assert "data:" in md, "the failing alternative has to be named to be refused"
     assert "broken image" in md, "say what the user sees, not just that it is forbidden"
+
+
+def _assert_charting_is_not_promised_as_certain(md: str) -> None:
+    """The sandbox prompt must not state matplotlib as a fact.
+
+    It is baked into the two sandbox images THIS repo builds (docker, e2b),
+    and that made "You have `matplotlib` … preinstalled" read as universally
+    true. It is not: the default provider is ``kai-agent`` (app/chat/config.py),
+    whose image is engine-side and outside this repo, and observed on a live
+    instance the import fails there. The prompt was instructing the agent into
+    a guaranteed failed step on every chart-worthy question — a red card the
+    user reads as a broken system, on a turn that was going fine.
+
+    The fix is not to name providers in the prompt (it cannot know which one it
+    is running on); it is to make the failure cost nothing: guard the import
+    and fall back inside the same script, so an absent library produces a table
+    instead of a traceback.
+    """
+    assert "You have `matplotlib`, `pandas` and `numpy` preinstalled." not in md, (
+        "asserted as fact, but false on the default kai-agent sandbox — every chart "
+        "request then burns a visible failed step before degrading to a table"
+    )
+    assert "except ImportError" in md, "the fallback has to be IN the sample, or it won't be written"
+    assert "markdown table" in md, "say what to do instead, not just that it may be missing"
+    assert "pip install" in md, "the plausible-looking recovery has to be named to be refused"
+
+
+def test_the_sandbox_prompt_does_not_promise_a_library_it_cannot_guarantee():
+    """Pins the bundled fallback file — sibling below pins the render."""
+    _assert_charting_is_not_promised_as_certain(_prose(WORKSPACE_CLAUDE_MD))
+
+
+def test_the_server_rendered_sandbox_default_does_not_promise_matplotlib():
+    """And what the chat sandbox actually receives (``is_sandbox=True``)."""
+    _assert_charting_is_not_promised_as_certain(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
 
 
 def test_the_workspace_prompt_names_the_only_chart_channel():
@@ -398,6 +434,16 @@ def test_the_sandbox_image_carries_matplotlib():
     prompt rule above is unfulfillable unless the image ships it."""
     body = _read(DOCKER_SANDBOX)
     assert "matplotlib>=" in body, f"{DOCKER_SANDBOX} must bake matplotlib in"
+
+
+def test_the_sandbox_image_carries_the_curated_office_package_allowlist():
+    """A curated skill that authors a deck/document/workbook has the same
+    problem matplotlib had: under `docker_egress_mode: none` nothing can
+    install its `requirements.txt` at runtime (#1977), so the three packages
+    must be baked into the image instead."""
+    body = _read(DOCKER_SANDBOX)
+    for pkg in ("python-pptx>=", "python-docx>=", "openpyxl>="):
+        assert pkg in body, f"{DOCKER_SANDBOX} must bake {pkg.rstrip('>=')} in"
 
 
 def test_the_contract_label_matches_what_the_docs_tell_operators_to_expect():
@@ -934,3 +980,70 @@ Object.defineProperty(global, "fetch", {{
         "capture it synchronously alongside chatId, not off the live DOM inside "
         "fetchTranscriptMarkdown"
     )
+
+
+# --- The sandbox image's pip block vs. pyproject -----------------------------
+#
+# The Dockerfile's own comment says "keep in sync with the CLI-relevant entries
+# of [project.dependencies]". The half of that which breaks the CLI is the
+# UPPER bound: pyproject caps a package (`<`) exactly when a newer major is
+# known to break an import, so a sandbox copy of the pin that drops the cap
+# (or omits the package and lets a transitive floor-only requirement resolve
+# it) re-installs the breakage in every sandbox.
+
+
+def _split_requirement(req: str) -> tuple[str, str]:
+    """``"PyJWT >= 2.13.0"`` → ``("pyjwt", ">=2.13.0")``; markers dropped."""
+    m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(.*)$", req)
+    assert m, f"unparseable requirement {req!r}"
+    return m.group(1).lower().replace("_", "-"), m.group(2).split(";")[0].replace(" ", "")
+
+
+def _sandbox_pip_pins() -> dict[str, str]:
+    block = re.search(
+        r'RUN pip install --no-cache-dir \\\n((?:[ \t]+"[^"]+"(?: \\)?\n)+)',
+        _read(DOCKER_SANDBOX),
+    )
+    assert block, "the sandbox pip install block moved — re-point this guard"
+    return dict(_split_requirement(r) for r in re.findall(r'"([^"]+)"', block.group(1)))
+
+
+def _pyproject_pins() -> dict[str, str]:
+    project = tomllib.loads(_read(Path("pyproject.toml")))["project"]
+    reqs = list(project["dependencies"])
+    for extra in project.get("optional-dependencies", {}).values():
+        reqs.extend(extra)
+    return dict(_split_requirement(r) for r in reqs)
+
+
+def test_the_sandbox_image_pins_mcp_exactly_like_pyproject():
+    """`agnes mcp` (cli/mcp/server.py) imports `mcp.server.fastmcp`, which the
+    2.x SDK removed — that is why pyproject caps `mcp<2`. The sandbox image
+    installs `claude-agent-sdk`, whose own requirement on `mcp` is a floor
+    only, so an image with no `mcp` pin of its own resolves 2.x and the
+    runner's `agnes` stdio MCP server dies at import. Claude Code drops a
+    failed server silently: the agent keeps its built-in tools and loses
+    every Agnes foundation tool and every Universal-MCP passthrough tool,
+    with nothing in the sandbox log (live on a docker-provider instance,
+    2026-09-08)."""
+    pins = _sandbox_pip_pins()
+    assert "mcp" in pins, (
+        f"{DOCKER_SANDBOX} must pin mcp itself — claude-agent-sdk's floor-only requirement resolves to 2.x"
+    )
+    assert pins["mcp"] == _pyproject_pins()["mcp"], (
+        f"{DOCKER_SANDBOX} pins mcp{pins['mcp']} but pyproject says mcp{_pyproject_pins()['mcp']} — copy it verbatim"
+    )
+
+
+def test_the_sandbox_image_keeps_every_upper_bound_pyproject_sets():
+    """Every package the pip block shares with pyproject that pyproject caps
+    must carry the identical specifier in the image — a floor-only copy of a
+    capped pin is the mcp hole above, one package over."""
+    pyproject = _pyproject_pins()
+    for name, spec in _sandbox_pip_pins().items():
+        upstream = pyproject.get(name)
+        if upstream is None or "<" not in upstream:
+            continue
+        assert spec == upstream, (
+            f"{DOCKER_SANDBOX} pins {name}{spec} but pyproject caps it as {name}{upstream} — copy the specifier verbatim"
+        )

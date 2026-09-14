@@ -100,11 +100,18 @@
   /* Search + live count for a pooled list. The count is a separate node so
      the host can repaint it on keystroke without rebuilding the input and
      losing the caret. */
+  /* `after` is pre-built markup that rides the SAME row as the search box —
+     a Filter button belongs beside the field it refines, not on a line of its
+     own under it. It also has to be a flex ITEM of this row: the shared
+     `.fbar-filter` is `position: relative` and its menu is pinned `right: 0`
+     against it, so as a block-level element in a wrapper of its own it spanned
+     the full width and threw the menu to the far edge of the modal. */
   function toolbar(o) {
     return (
       '<div class="ag-toolbar">' +
         '<input type="text" class="ag-search" data-ag-search="' + esc(o.key) + '" ' +
           'value="' + esc(o.value || '') + '" placeholder="' + esc(o.placeholder) + '" autocomplete="off">' +
+        (o.after || '') +
         '<span class="ag-toolcount" data-count="' + esc(o.key) + '">' +
           esc(o.shown) + ' of ' + esc(o.total) +
         '</span>' +
@@ -115,27 +122,102 @@
   /* One turn. Owner and assistant are told apart by alignment and surface,
      never by colour alone. Text only — `white-space: pre-wrap` in the sheet
      keeps the newlines, and a model reply is never trusted as HTML. */
+  /* A page-authored line under an assistant message saying what that turn did
+     to the configuration. It rides the ROW, not a single variable, so turn
+     three's effect is still readable after turn seven — scrolling back
+     through a conversation should reconstruct what happened to your work,
+     and the model's own prose about itself cannot do that. */
   function message(m) {
     if (m.role === 'user') {
       return '<div class="ag-msg ag-msg--me"><div class="ag-msg-text">' + esc(m.text) + '</div></div>';
     }
     return (
-      '<div class="ag-msg' + (m.busy ? ' ag-msg--busy' : '') + '">' +
+      '<div class="ag-msg' + (m.busy ? ' ag-msg--busy' : '') +
+        (m.page ? ' ag-msg--page' : '') + '">' +
         '<span class="ag-msg-dot" aria-hidden="true"></span>' +
-        '<div class="ag-msg-text">' + esc(m.text) + '</div>' +
+        '<div class="ag-msg-text">' + esc(m.text) +
+          /* `note` is the PAGE's account of what the turn did, not the
+             model's. Muted and one step smaller so it reads as a margin note
+             on the message rather than a second sentence from the
+             assistant. */
+          (m.note ? '<span class="ag-msg-note">' + esc(m.note) + '</span>' : '') +
+        '</div>' +
       '</div>'
     );
   }
 
+  /* What the thing you are building IS — one short paragraph at the head of
+     the transcript, above the opening line.
+
+     One component, one position, every builder. It had been none of those:
+     /skills wore it as a full-bleed bordered band across the workspace, the
+     MCP builder as a fourth line of the configuration header, the package
+     builder as a bare paragraph in the conversation, and /agents not at all.
+     Three looks for one sentence is how a product stops reading as one
+     product.
+
+     The transcript is the right home. It is where a reader looks first, the
+     sentence answers the same question the opening line goes on to act on,
+     and it scrolls away with the conversation instead of sitting over every
+     field forever — which is what a definition should do once it has been
+     read. It renders UNDER the opening line (see `conversation`), not over
+     it: the assistant's first message is what the reader came to act on.
+     `iconSvg` is pre-built and should come from the canonical set
+     (macros/_icon.html, or the skill/plugin/agent glyphs the Library and the
+     builders already share); `accent` tints the tile to the entity kind
+     (--ds-kind-*), defaulting to the assistant accent. */
+  /* `check-circle` from the canonical set (macros/_icon.html). Exported so the
+     progress lines on /skills and the MCP builder mark "settled" with the same
+     glyph the rest of the UI marks it with. */
+  var TICK_SVG = '<span class="ag-prog-tick" aria-hidden="true">' +
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round">' +
+    '<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-4.5"/></svg></span>';
+
+  function about(o) {
+    if (!o || !o.html) return '';
+    var tile = o.iconSvg
+      ? '<span class="ag-about-ico' + (o.accent ? ' ag-about-ico--' + esc(o.accent) : '') +
+        '" aria-hidden="true">' + o.iconSvg + '</span>'
+      : '';
+    return '<div class="ag-about">' + tile + '<div class="ag-about-body">' + o.html + '</div></div>';
+  }
+
   /* The transcript. `rows` is the whole thing the host wants shown, opening
      line included — this does not prepend one, because what a builder opens
-     with is the most page-specific sentence on the screen. */
+     with is the most page-specific sentence on the screen. `about` is
+     pre-built (see above) and sits after the FIRST message — under the
+     opening line, not above it — falling back to the head of an empty
+     transcript, which is the no-model case where there is no opening line to
+     sit under. */
   function conversation(o) {
     var rows = (o.rows || []).slice();
     if (o.busy) rows.push({ role: 'assistant', text: o.busyText || 'Thinking…', busy: true });
-    var html = rows.map(message).join('');
+    var msgs = rows.map(message);
+    var html = o.about
+      ? (msgs.length ? msgs[0] + o.about + msgs.slice(1).join('') : o.about)
+      : msgs.join('');
     if (o.err) html += '<div class="ag-conv-err">' + esc(o.err) + '</div>';
     return '<div class="ag-conv" id="' + esc(o.id) + '"><div class="ag-conv-in">' + html + '</div></div>';
+  }
+
+  /* Run a full re-render without throwing away where the reader was in the
+     configuration column.
+
+     Every builder rebuilds its whole view for changes a partial render cannot
+     express — picking a tone, switching a mode — and that replaces the
+     `.ag-cfg-body` node, so its scrollTop resets to 0. Clicking a tone chip
+     two thirds of the way down the panel threw you back to the top, which is
+     the sort of thing that makes a form feel like it is fighting you.
+     Section collapse already avoids this by mutating in place; this covers
+     everything that genuinely has to re-render. */
+  function keepCfgScroll(id, write) {
+    var before = document.getElementById(id);
+    var top = before ? before.scrollTop : 0;
+    write();
+    if (!top) return;
+    var after = document.getElementById(id);
+    if (after) after.scrollTop = top;
   }
 
   /* An empty transcript's placeholder — centred in the scroll area. `icon`
@@ -153,11 +235,59 @@
 
   /* Chips + input. `chips` are suggested replies; they are shown only when
      there is something to suggest and the shell is not mid-turn. */
+  /* The paperclip. Ghost, inside the input box and mirrored against the send
+     button, so a composer with nothing attached is exactly as tall as one
+     without the feature — the pane below a transcript cannot afford a
+     permanent extra row for an affordance most turns do not use. */
+  var CLIP_SVG =
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<path d="M20 11.5 12.4 19a4.6 4.6 0 0 1-6.5-6.5l7.7-7.7a3.1 3.1 0 1 1 4.4 4.4l-7.6 7.6a1.6 1.6 0 0 1-2.2-2.2l6.9-6.9" ' +
+    'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  /* One attached file, above the composer.
+     It stands IN PLACE OF the suggestion chips rather than beside them (see
+     `composer`): the author has just handed over something specific, and
+     "Add a worked example" under it is a prompt about a different
+     conversation. One row either way — this pane sits next to a dense panel
+     and cannot grow a third. */
+  function attachedChip(f) {
+    return '<div class="ag-attached">' +
+      '<span class="ag-attached-ico">' + CLIP_SVG + '</span>' +
+      '<span class="ag-attached-txt">' +
+        '<span class="ag-attached-name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
+        (f.meta ? '<span class="ag-attached-meta">' + esc(f.meta) + '</span>' : '') +
+        /* The promise that makes this door safe to use, said BEFORE the turn
+           rather than discovered from its result. It was stated in exactly
+           one place — the drag-over label on the pane — visible only mid-drag
+           and only to someone who dragged rather than clicking the clip. */
+        (f.note ? '<span class="ag-attached-note">' + esc(f.note) + '</span>' : '') +
+      '</span>' +
+      '<button type="button" class="ag-attached-rm" data-ag-attach-rm="' + esc(f.kind || '') + '" ' +
+        'aria-label="Remove ' + esc(f.name) + '">&times;</button>' +
+    '</div>';
+  }
+
   function composer(o) {
     var chips = '';
-    if (o.chips && o.chips.length) {
+    var att = o.attach || null;
+    /* An attached file replaces the chip row. Both are "what happens next"
+       under one input, and stacking them is how this pane ends up taller
+       than the transcript it belongs to. */
+    if (att && att.file) {
+      chips = attachedChip({ name: att.file.name, meta: att.file.meta, note: att.file.note, kind: o.kind });
+    } else if (o.chips && o.chips.length) {
       chips = '<div class="ag-chips">' + o.chips.map(function (c) {
-        return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '">' + esc(c) + '</button>';
+        /* The accessible name says it fills the box rather than sends it —
+           the visible label is the sentence itself, which on its own reads
+           like a command. Unconditional now: every builder pre-fills. It used
+           to be opt-in (`o.prefillChips`) because the MCP builder, the package
+           drawer and the semantic-model builder still fired a turn on click,
+           and promising a screen-reader user that the button fills a box was
+           a lie on those three. `prefillChips` is still accepted and ignored
+           so a caller passing it is not a breaking change. */
+        return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '"' +
+          ' aria-label="Put \u201c' + esc(c) + '\u201d in the message box"' +
+          '>' + esc(c) + '</button>';
       }).join('') + '</div>';
     }
     var off = o.busy ? ' disabled' : '';
@@ -166,15 +296,48 @@
        into one after a failure is visible and impossible to copy back out.
        Send is disabled either way. */
     var ro = o.readOnly && !o.busy;
+    /* Disabled while a turn is in flight AND while one file is already
+       attached: the turn carries one (MAX_ATTACHMENTS server-side), and a
+       control that opens a picker whose result is then dropped is worse than
+       one that says it is full. */
+    var clip = att
+      ? '<button type="button" class="ag-attach" data-ag-attach="' + esc(o.kind) + '"' +
+          (off || ro || att.file ? ' disabled' : '') +
+          ' aria-label="' + esc(att.label || 'Attach a file') + '"' +
+          ' title="' + esc(att.file ? 'One file at a time' : (att.label || 'Attach a file')) + '">' +
+          CLIP_SVG + '</button>'
+      : '';
     return (
       '<div class="ag-comp"><div class="ag-comp-in">' + chips +
-        '<div class="ag-comp-box">' +
+        '<div class="ag-comp-box">' + clip +
           '<textarea rows="1" data-ag-comp="' + esc(o.kind) + '" ' +
             'placeholder="' + esc(o.placeholder) + '"' + off + (ro ? ' readonly' : '') + '>' +
             esc(o.value || '') + '</textarea>' +
-          '<button type="button" class="ag-send" data-ag-send="' + esc(o.kind) + '"' +
-            (off || (ro ? ' disabled' : '')) + '>' +
-            'Send <span aria-hidden="true">→</span></button>' +
+          /* The chat's own send control: a circular icon button carrying the
+             up-arrow glyph, with the name on `aria-label` rather than in
+             visible text (chat.html → .cloud-chat-send-btn). A labelled
+             "Send →" pill next to a round arrow on the neighbouring page is
+             two send buttons in one product. */
+          /* While a turn runs, Send becomes Stop. One control in one place:
+             a disabled Send plus a separate Stop elsewhere would be two
+             answers to "can I get out of this", and the author is looking at
+             this corner already. */
+          /* `stoppable`, not `busy`. Two callers use `busy: true` to mean
+             "this composer is not usable yet" rather than "a turn is in the
+             air" — the Preview tab with nothing written yet is one — and
+             gating on `busy` alone put a Stop button in a state with nothing
+             to stop. Only a caller whose turn actually goes through
+             `BuilderShell.turn` can offer to abort it. */
+          (o.busy && o.stoppable
+            ? '<button type="button" class="ag-send ag-send--stop" data-ag-stop="' + esc(o.kind) + '" ' +
+              'aria-label="Stop">' +
+              '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+              '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button>'
+            : '<button type="button" class="ag-send" data-ag-send="' + esc(o.kind) + '"' +
+              (off || (ro ? ' disabled' : '')) + ' aria-label="Send">' +
+              '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+              '<path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" ' +
+              'stroke-linecap="round" stroke-linejoin="round"/></svg></button>') +
         '</div>' +
       '</div></div>'
     );
@@ -261,12 +424,28 @@
   function picker(o) {
     return (
       '<div class="modal-backdrop is-open" data-ag-pick-backdrop>' +
-        '<div class="modal-card ag-pick" role="dialog" aria-modal="true" aria-label="' + esc(o.title) + '">' +
+        /* `ag-pick--fill` fixes the card's height so FILTERING cannot resize
+           it. Without it the card sizes to its rows: narrowing 22 results to
+           2 collapsed the dialog by several hundred pixels, moving the search
+           box, the chips and Done out from under the pointer that was still
+           using them. Only for a pool big enough to overflow the card in the
+           first place — a five-row picker held at 86vh would be mostly empty
+           space, which is the same mistake in the other direction. */
+        '<div class="modal-card ag-pick' + ((o.total || 0) > 8 ? ' ag-pick--fill' : '') +
+          '" role="dialog" aria-modal="true" aria-label="' + esc(o.title) + '">' +
           '<div class="ag-pick-head">' +
             '<div><h3>' + esc(o.title) + '</h3><p class="sub">' + esc(o.sub) + '</p></div>' +
             '<button type="button" class="ag-pick-x" data-ag-pick-close aria-label="Close">✕</button>' +
           '</div>' +
-          toolbar({ key: o.key, placeholder: o.searchPlaceholder, shown: o.shown, total: o.total, value: o.query }) +
+          /* `bar` replaces the shell's own search+count with a caller-built
+             one. The package builder's table picker browses a REGISTRY —
+             hundreds of rows across several sources — so it drives the
+             product's shared filter toolbar (filter_toolbar.js: search,
+             Filter menu, chips, sort) rather than a substring box. Every
+             other picker passes nothing and renders exactly as before. */
+          (o.bar || toolbar({ key: o.key, placeholder: o.searchPlaceholder,
+                              shown: o.shown, total: o.total, value: o.query,
+                              after: o.toolbarExtra })) +
           (o.controls || '') +
           '<div class="ag-pick-rows ag-rows" data-rows="' + esc(o.key) + '">' + (o.rows || '') + '</div>' +
           '<div class="ag-note">' + (o.foot || '') + '</div>' +
@@ -290,9 +469,9 @@
   function engineNotice(engine) {
     if (engine !== 'stub') return '';
     return (
-      '<div class="ag-note ag-note--warn">Scripted stand-in — this instance has no AI ' +
-      'credential configured (or <code>AGNES_BUILDER_STUB</code> is set), so the replies are ' +
-      'canned. The panel and Save work normally.</div>'
+      '<div class="ag-note ag-note--warn">Scripted stand-in — no AI credential is configured (or ' +
+      '<code>AGNES_BUILDER_STUB</code> is set), so the replies are canned. The panel and Save ' +
+      'work normally.</div>'
     );
   }
 
@@ -330,6 +509,42 @@
     return list.length > MAX_HISTORY ? list.slice(-MAX_HISTORY) : list;
   }
 
+  /* The turn currently in flight, or null. One at a time per page — every
+     builder disables its composer while one runs. */
+  var _active = null;
+
+  /* End the turn in flight. The promise rejects with kind `stopped`, which
+     each page already treats like any other failure: message and attachment
+     handed back, composer live again. */
+  function abortTurn() {
+    if (_active && _active.ctl) { _active.stopped = true; _active.ctl.abort(); return true; }
+    return false;
+  }
+
+  /* Put a suggestion in the composer instead of sending it.
+     Every builder rendered its chips as one-click sends of the MODEL'S own
+     sentence under the author's name. The chat removed that after two live
+     incidents in two days — one reader reported "Agnes made up a query from
+     me. This was not my query" — and the builders kept it. It matters more
+     here, not less: a builder chip like "Shorten the body" rewrites the
+     panel. Measured on a real draft, one click cut 412 characters to 113 and
+     removed five business rules, with the field off-screen.
+
+     The shortcut survives: the text lands in the box with the cursor after
+     it, and Enter sends. What changes is that the author sees the sentence
+     before it becomes theirs. Returns the text so a caller can keep its own
+     draft state in step. */
+  function prefillComposer(root, kind, text) {
+    var el = (root || document).querySelector('[data-ag-comp="' + kind + '"]');
+    if (!el) return text;
+    el.value = text;
+    el.focus();
+    try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* not a text input */ }
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+    return text;
+  }
+
   function turnError(kind, message) {
     var e = new Error(message);
     e.kind = kind;
@@ -353,6 +568,10 @@
     var timedOut = false;
     var ms = o.timeoutMs || TURN_TIMEOUT_MS;
     var timer = window.setTimeout(function () { timedOut = true; if (ctl) ctl.abort(); }, ms);
+    /* The handle behind `abortTurn`. Until now the only way out of a turn was
+       to wait the deadline out with a dead composer and no control — and the
+       controller that could end it early already existed, unreachable. */
+    _active = { ctl: ctl, stopped: false };
 
     var body = o.body || {};
     if (body.history) body.history = trimHistory(body.history);
@@ -375,20 +594,44 @@
         if (d.kind === 'builder_llm_unavailable') {
           throw turnError('llm_unavailable', d.hint || 'No AI credential is configured on this instance.');
         }
+        /* `d.kind` is an internal slug — "internal", "unknown_type". It went
+           out as the visible message whenever the server sent no hint, so an
+           HTTP 500 rendered as the single word "internal". It stays as the
+           `kind` the page branches on; what the author reads is a sentence. */
         throw turnError(d.kind || 'http',
-          d.hint || d.message || d.kind || ('The assistant could not answer (HTTP ' + r.status + ').'));
+          d.hint || d.message ||
+          ('The assistant could not answer (the server said ' + r.status +
+           (d.kind ? ', ' + d.kind : '') + '). Your message is still here — try again, ' +
+           'or fill the configuration on the right by hand.'));
       });
     }).catch(function (e) {
       if (timedOut) {
         throw turnError('timeout',
           'That turn took longer than ' + Math.round(ms / 1000) + ' seconds and was given up on. Try again.');
       }
-      throw (e && e.kind) ? e : turnError('http', (e && e.message) || 'The assistant could not answer.');
+      if (_active && _active.stopped) {
+        throw turnError('stopped', 'Stopped. Nothing was changed.');
+      }
+      if (e && e.kind) throw e;
+      /* A network failure arrives as a raw `TypeError: Failed to fetch` and
+         used to be rendered verbatim — a JS exception shown to an author as
+         if it were an answer. It is the one failure they can actually act
+         on, so it says so, and says their work is still here.
+         NARROWED to that case: the catch-all also swallowed a parse failure
+         on a 200 and any bug in the response handler, and told the author
+         nothing had been sent when it had. */
+      if (e instanceof TypeError) {
+        throw turnError('offline',
+          'Could not reach the server. Nothing was sent, and your message is still here — try again.');
+      }
+      throw turnError('http',
+        'Something went wrong reading the answer. Your message is still here — try again, ' +
+        'or fill the configuration on the right by hand.');
     }).then(function (payload) {
-      window.clearTimeout(timer);
+      window.clearTimeout(timer); _active = null;
       return payload;
     }, function (e) {
-      window.clearTimeout(timer);
+      window.clearTimeout(timer); _active = null;
       throw e;
     });
   }
@@ -398,9 +641,9 @@
      that all fail the same way. */
   function noModelNotice(what) {
     return (
-      '<div class="ag-note ag-note--warn">No AI credential is configured on this instance, so the ' +
-      'assistant cannot draft anything. The ' + esc(what || 'configuration on the right') +
-      ' is editable by hand and saving works normally — or ask an admin to set a model up.</div>'
+      '<div class="ag-note ag-note--warn">No AI credential is configured, so the assistant cannot ' +
+      'draft anything. Fill the ' + esc(what || 'configuration on the right') +
+      ' by hand — saving works normally.</div>'
     );
   }
 
@@ -419,6 +662,27 @@
       esc(busy && o.busyLabel ? o.busyLabel : o.label) + '</button>';
   }
 
+  /* A picker row is the target, not the button sitting on it.
+
+     Every builder renders `.ag-row` with a single toggle on the right, and
+     every one of them made you hit that button to add a row — a needless act
+     of precision when the pool is two hundred entries long. One delegated
+     listener here forwards a click anywhere on the row to that toggle, so the
+     behaviour arrives on all four builders at once and cannot drift between
+     them; each page keeps its own `data-*` handler and learns nothing new.
+
+     Clicks that land on a real control (the toggle itself, a link in the
+     description) are left alone — forwarding those would double-fire. */
+  document.addEventListener('click', function (e) {
+    var row = e.target.closest && e.target.closest('.ag-pick-rows .ag-row');
+    if (!row) return;
+    if (e.target.closest('button, a, input, select, textarea, label')) return;
+    var toggle = row.querySelector('button[data-ag-kn], button[data-ag-cap], button[data-sk-group], ' +
+      'button[data-sk-comp], button[data-pdw-pick], button[data-pdw-unpick], button[data-ag-tgl], ' +
+      '.ag-tglbtn');
+    if (toggle && !toggle.disabled) toggle.click();
+  });
+
   window.BuilderShell = {
     esc: esc,
     engineNotice: engineNotice,
@@ -432,9 +696,14 @@
     section: section,
     toolbar: toolbar,
     message: message,
+    about: about,
+    TICK_SVG: TICK_SVG,
+    keepCfgScroll: keepCfgScroll,
     conversation: conversation,
     conversationEmpty: conversationEmpty,
     composer: composer,
+    prefillComposer: prefillComposer,
+    abortTurn: abortTurn,
     tabs: tabs,
     head: head,
     workspace: workspace,

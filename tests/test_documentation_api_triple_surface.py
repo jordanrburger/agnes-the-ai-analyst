@@ -245,6 +245,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/jobs/{job_id}": ("admin jobs show", "admin_job_get"),
     # DuckLake analytics-backend migration (wave-2G Task 6).
     "/api/admin/analytics/migrate": ("admin analytics migrate", "admin_analytics_migrate"),
+    # Knowledge-artifact packaging (K3, #798). TCRD-296 synthesis C.15
+    # converted this endpoint from a synchronous run to a thin enqueue and
+    # gave it a real CLI + MCP surface for the first time — it used to be
+    # _EXEMPT ("no analyst CLI/MCP analogue"), which stopped being true.
+    "/api/admin/run-knowledge-packaging": ("admin knowledge packaging run", "admin_knowledge_packaging_run"),
+    "/api/admin/knowledge-packaging/status": (
+        "admin knowledge packaging status",
+        "admin_knowledge_packaging_status",
+    ),
     # Agent profiles (agent-api V1a, Task 12) — management list surface.
     # CLI `agnes agent list` + MCP `agent_list` both map to this GET.
     "/api/v1/agents": ("agent list", "agent_list"),
@@ -256,6 +265,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Agent-as-API monthly usage (agent-api V1b, Task 8). CLI
     # `agnes agent usage` + MCP `agent_usage` both map to this GET.
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
+    # Agent run history (agent-operations-surface design, wave 1).
+    "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
+    "/api/v1/agents/{slug}/runs/{run_id}": ("agent run", "agent_run_get"),
+    "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -264,7 +277,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}": ("app show", "data_app_get"),
     "/api/data-apps/{slug}/deploy": ("app deploy", "data_app_deploy"),
     "/api/data-apps/{slug}/logs": ("app logs", "data_app_logs"),
-    # "Add artefacts to My Stack" — Stack membership for personal file
+    # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
     # — one cohort row per path, mirrors the /api/store/entities/{entity_id}
@@ -285,7 +298,33 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools (`fact_search`/`fact_neighbors`/`fact_claims`) now land together.
     "/api/facts/search": ("facts search", "fact_search"),
     "/api/facts/neighbors": ("facts neighbors", "fact_neighbors"),
+    "/api/facts/edges": ("facts edges", "fact_edges"),
     "/api/facts/{subject_id}/claims": ("facts claims", "fact_claims"),
+    # Owner-scoped sharing (TCRD-291) — was _EXEMPT (a web-only affordance on
+    # /library) until `agnes app share` / `data_app_share_get` / `data_app_share`
+    # landed for the `data_app` resource type. `GET /api/sharing/groups` is
+    # shared plumbing (the audience picker), so it's asserted against the
+    # `share` command rather than a bespoke one.
+    "/api/sharing/groups": ("app share", "data_app_share_get"),
+    "/api/sharing/{resource_type}/{resource_id}": ("app share", "data_app_share"),
+    # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
+    # reporting-step1-design.md) — "report a problem" from any surface.
+    # REST (app/api/issues.py) + CLI (`agnes issue ...` / `agnes admin issue
+    # ...`) + MCP (app/api/mcp/foundation_tools.py) landed together.
+    "/api/issues": ("issue report", "report_issue"),
+    "/api/issues/mine": ("issue list", "list_my_issues"),
+    "/api/issues/{issue_id}": ("issue show", "get_issue"),
+    "/api/issues/{issue_id}/comments": ("issue comment", "issue_comment"),
+    "/api/admin/issues": ("admin issue list", "issue_queue_list"),
+    "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
+    # App-owned tables (hosted data apps write-back path, task C) —
+    # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
+    # get one cohort row each; DELETE and the rows-append POST share their
+    # path's declare row (path-level classification, not per-method — see
+    # `_live_surface_paths`), so they need no separate entries here.
+    "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
+    "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
+    "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
 }
 
 
@@ -311,8 +350,9 @@ def test_cli_subcommands_registered():
     (``admin semantic coverage tables``). Hidden registrations count — a
     deprecated alias is still a reachable surface.
     """
-    from cli.main import app
     from typer.models import DefaultPlaceholder
+
+    from cli.main import app
 
     def invoke_without_command(group_info) -> bool:
         """Is this GROUP runnable on its own, per Typer's own resolution order?
@@ -447,9 +487,15 @@ _LIBRARY_RAW_REASON = (
     "content has `collection_file_read` / `agnes collections cat`, which read "
     "the sibling `…/preview` endpoint. That endpoint is NOT exempt: it carries "
     "the triple-surface contract in _COHORT above, so removing either surface "
-    "fails this test rather than passing silently. `…/preview` is capped "
-    "(_PREVIEW_MAX_CHARS) and says so via `truncated`; an uncapped paginated "
-    "whole-file reader would still be its own feature."
+    "fails this test rather than passing silently. `…/preview` returns one "
+    "page (_PREVIEW_MAX_CHARS) at a time and pages via `offset` / "
+    "`next_offset`, so both readers reach the whole file through it."
+)
+_ISSUE_SCREENSHOT_REASON = (
+    "the issue screenshot is a raw PNG body: PUT uploads bytes the browser captured, GET streams "
+    "them back for the browser to draw — neither has a JSON analogue for MCP, and the CLI attaches "
+    "a file through `agnes issue report --screenshot` against the same PUT (binary-body precedent: "
+    "_COLLECTIONS_FILES_REASON / _LIBRARY_RAW_REASON)"
 )
 
 
@@ -592,6 +638,20 @@ _AGENT_SCHEDULES_REASON = (
     "self-service-authority-widening class _AGENT_TOKENS_REASON and "
     "_AGENT_SCOPE_REASON already exempt."
 )
+_AGENT_RUN_ACK_REASON = (
+    "marking an agent run's question or failure as SEEN (agent-operations-"
+    "surface design, wave 1). The run READS are triple-surface — "
+    "`agnes agent runs`/`agent runs --attention`/`agent run`, and the "
+    "`agent_runs`/`agent_run_get`/`agent_attention` MCP tools — so this is "
+    "not a landed-later gap; only the acknowledge write is exempt, and "
+    "permanently. Acknowledging is a READER's gesture ('I have seen this'), "
+    "which makes it a UI affordance rather than an operation: its whole "
+    "value is that a human looked. Handing an agent a tool to clear its own "
+    "failure notice would let it silence the signal that it needs "
+    "attention — the same self-service-authority-widening class "
+    "_AGENT_SCHEDULES_REASON and _AGENT_TOKENS_REASON already exempt, and "
+    "here the thing widened is the owner's own visibility."
+)
 _AGENT_SCHEDULES_RUN_DUE_REASON = (
     "scheduled agent runs — the admin/scheduler-driven sweep (agent-schedules "
     "design). Mirrors the grandfathered `/api/scripts/run-due`: an internal "
@@ -702,6 +762,21 @@ _PACKAGE_BUILDER_TURN_REASON = (
     "through POST /api/admin/data-packages, which is grandfathered above."
 )
 
+_SEMANTIC_MODEL_BUILDER_TURN_REASON = (
+    "one turn of the /semantic-layer/new builder's CONVERSATION — web-UI-only "
+    "for the same reason as its four siblings above. It writes nothing (a "
+    "semantic model has no row until Save — the draft lives in the author's "
+    "browser), and its output is a patch the page merges into that draft for "
+    "review, not a resource. Its inputs are the page's own transient state "
+    "(the transcript, the unsaved draft) plus server-fetched grounding "
+    "candidates (the caller's readable registered tables, and a named "
+    "dataset's real columns) that a CLI invocation would have to invent or "
+    "re-derive. The model it helps produce is created through POST "
+    "/api/semantic-models/apply, which has its own coverage; the grounding "
+    "reads themselves (registered tables, column schema) are already "
+    "reachable via `agnes catalog`/`agnes schema`."
+)
+
 _ENTITY_PREVIEW_AGENT_REASON = (
     "points the caller's single scratch agent at the agent TEMPLATE they are "
     "drafting on /skills and returns its slug, so the builder's Preview tab "
@@ -741,24 +816,18 @@ _AGENTS_BUILDER_TURN_REASON = (
     "`/api/agents` by the agent-core consolidation (remediation Track C)."
 )
 
-_LIBRARY_SHARING_REASON = (
-    "Owner-initiated sharing of Library items — a web affordance on /library "
-    "(share dialog). The equivalent grant writing already has analyst-facing "
-    "surfaces on the ADMIN side (`agnes admin grant …`); this endpoint only "
-    "narrows those same `resource_grants` writes to what an item's owner may do, "
-    "so a second CLI/MCP vocabulary for it would duplicate the admin one."
-)
-
 _SHARE_REQUESTS_ADMIN_REASON = (
-    "Track C6 agent-sharing approval queue — web-only, same reasoning as "
-    "_LIBRARY_SHARING_REASON above: the underlying write is the exact same "
-    "`resource_grants` row the admin `agnes admin grant …` CLI already "
-    "mints, so approve/reject here only decides a QUEUED instance of that "
-    "same grant. The queue itself has no analyst-facing use — it exists "
-    "purely so an admin can review a non-admin owner's agent-share request, "
-    "a decision made from the admin moderation hub (`/admin/store`), never "
-    "scripted. No CLI/MCP vocabulary is warranted for either the list or "
-    "the approve/reject verbs."
+    "Track C6 agent-sharing approval queue — web-only. The underlying write "
+    "is the exact same `resource_grants` row `PUT /api/sharing/{resource_type}/"
+    "{resource_id}` writes directly for an admin actor (or once a queued "
+    "request is approved) — THAT endpoint's own CLI/MCP surface landed via "
+    "`agnes app share` / `data_app_share` for the `data_app` resource type "
+    "(TCRD-291), so approve/reject here only decides a QUEUED instance of a "
+    "write that already has a CLI/MCP path elsewhere. The queue itself has no "
+    "analyst-facing use — it exists purely so an admin can review a "
+    "non-admin owner's agent-share request, a decision made from the admin "
+    "moderation hub (`/admin/store`), never scripted. No CLI/MCP vocabulary "
+    "is warranted for either the list or the approve/reject verbs."
 )
 
 _DATA_APPS_PREVIEW_GRANT_REASON = (
@@ -802,6 +871,68 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/agents/{agent_id}": (
+        "admin-console governance write behind /admin/agents: an admin deleting "
+        "ANOTHER person's agent when offboarding them (the owner's own delete is "
+        "`agnes agent delete` over /api/v1/agents). Same class as "
+        "/api/admin/users/{user_id}/revoke-sessions below — a one-off "
+        "incident-response click taken while looking at who owned what, not a "
+        "scriptable analyst task, so no CLI verb; and an agent must not hold a "
+        "lever that deletes other people's agents, so no MCP tool"
+    ),
+    "/api/admin/agents/{agent_id}/revoke-tokens": (
+        "admin-console governance write behind /admin/agents: revoking every "
+        "live agent PAT of another person's agent when offboarding them. Same "
+        "one-off incident-response class as /api/admin/users/{user_id}/"
+        "revoke-sessions below (the admin credential kill-switch, likewise no CLI "
+        "verb and no MCP tool); the scriptable sibling is the owner's own "
+        "`agnes agent token` flow over /api/v1/agents"
+    ),
+    "/api/admin/grants/reconcile-everyone-scope": (
+        "the operator action that finishes migration 0098's deferred "
+        "scope='everyone' conversion. It HAS a CLI (`agnes admin grant "
+        "reconcile-everyone`) — the exemption is from the MCP surface "
+        "specifically, and deliberately. The conversion is guarded precisely "
+        "because it changes WHO CAN SEE WHAT: 0098 refuses it when a person "
+        "sits outside the Everyone group (they would gain everything it "
+        "holds) or a non-person sits inside it (it would lose grants it holds "
+        "today). Handing an agent a tool that flips grant scopes gives it a "
+        "lever on access control whose whole design is that a human decides, "
+        "after tidying the membership the guard named. The read half of the "
+        "question — who does an everyone-scoped grant reach — is already on "
+        "the agent surface through the ordinary grant/group tools; what is "
+        "withheld is the write"
+    ),
+    "/api/admin/groups/reach": (
+        "/admin/access's share picker asking how many distinct people the set "
+        "of audiences it currently has ticked would reach — web UI only. Its "
+        "input is the page's own transient state (a selection nobody has "
+        "applied yet), and the number exists to be read beside Apply before "
+        "pressing it. Both other surfaces already answer the durable question "
+        "by a better route: `agnes admin group show` and the MCP group tools "
+        "list a group's members, and a union over a hypothetical set is not a "
+        "thing anyone asks a CLI. It replaced a browser-side union of shipped "
+        "rosters that double-counted (audit E3)."
+    ),
+    "/api/admin/groups/member-search": (
+        "/admin/access's group-list search box answering its own third "
+        "question — 'which groups is this person in?' — for the keystroke "
+        "currently in the box, web UI only. Its input is transient (a partial "
+        "email or name), and the answer is a hint on the rows already on "
+        "screen ('matched Ada Lovelace'). The durable form of the question is "
+        "already served on both other surfaces: `agnes admin user show` and "
+        "the MCP user tools list a person's groups by id. It replaced matching "
+        "against every group's full roster shipped in the overview payload "
+        "(audit S2), which is why the roster no longer ships."
+    ),
+    "/api/admin/access/resources/{resource_type}/search": (
+        "browser-only admin UI support for the /admin/access per-file grant "
+        "picker — the search counterpart to the grandfathered, equally "
+        "REST-only GET /api/admin/access-overview it complements (see "
+        "app.resource_types._corpus_file_blocks). Granting per-file access "
+        "is an admin-console action; there is no analyst/agent workflow "
+        "that browses individual file grant candidates by name"
+    ),
     "/api/knowledge/digests": (
         "enumerating maintained digests for a WEB surface (TCRD-250). Both "
         "other surfaces already RECEIVE digests by a better route than a "
@@ -837,6 +968,30 @@ _EXEMPT: dict[str, str] = {
         "state disk, and the human who sets it is the operator already in "
         "/admin before a demo — an `agnes admin` verb would be a third way "
         "to write one file, with no analyst workflow behind it"
+    ),
+    "/api/admin/service-accounts": (
+        "service-account identity CRUD (issue #1534) — CLI-reachable via "
+        "`agnes admin service-account create|list`, deliberately never "
+        "MCP-exposed per the 'admin credential-provisioning writes' standing "
+        "exemption in CONTRIBUTING.md: an agent-invokable tool that can "
+        "mint a new headless identity is the same privilege-provisioning "
+        "seam that paragraph names, one level up from minting a credential "
+        "for an existing one"
+    ),
+    "/api/admin/service-accounts/{service_account_id}/tokens": (
+        "mints a durable PAT for a service account (issue #1534) — "
+        "CLI-reachable via `agnes admin service-account token`, deliberately "
+        "never MCP-exposed per the 'admin credential-provisioning writes' "
+        "standing exemption in CONTRIBUTING.md: an agent-invokable tool that "
+        "can mint a fresh, independently-usable credential is exactly the "
+        "privilege-escalation seam that paragraph names"
+    ),
+    "/api/admin/service-accounts/{service_account_id}": (
+        'PATCH `{"active": bool}` flips a service account\'s `users.active` '
+        "(issue #1534) — CLI-reachable via `agnes admin service-account "
+        "deactivate|activate`, deliberately never MCP-exposed: same class as "
+        "the credential-provisioning writes above, since deactivating is what "
+        "makes the account's already-minted PATs stop authenticating"
     ),
     "/api/admin/sso/config": (
         "external SSO login config (design 2026-08-28) — CLI-reachable via "
@@ -898,6 +1053,17 @@ _EXEMPT: dict[str, str] = {
         "/effective-access is grandfathered REST-only for the same reason. "
         "If an `agnes admin simulate <user>` CLI ever lands, this should "
         "join its cohort rather than stay exempt"
+    ),
+    "/api/admin/users/{user_id}/revoke-sessions": (
+        "server-side session termination without deactivation (issue #1676 "
+        "remainder) — admin-only, /admin/access's own security action on "
+        "another person's account. Mirrors the grandfathered "
+        "/api/memory/admin/bulk-update precedent for an admin-only write "
+        "with no analyst/agent workflow behind it: no CLI verb (this is a "
+        "one-off incident-response click, not a scriptable analyst task) "
+        "and deliberately no MCP tool — an agent-invokable 'force-logout "
+        "another user' call is a blast-radius surface CONTRIBUTING.md's "
+        "standing exemptions caution against, not a convenience"
     ),
     "/api/auth/keboola/projects": _KEBOOLA_LOGIN_PROJECTS_REASON,
     "/api/admin/server-config/overlay": (
@@ -963,9 +1129,8 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
+    "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
-    "/api/sharing/groups": _LIBRARY_SHARING_REASON,
-    "/api/sharing/{resource_type}/{resource_id}": _LIBRARY_SHARING_REASON,
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/me/elevation": (
@@ -985,6 +1150,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -1041,6 +1207,47 @@ _EXEMPT: dict[str, str] = {
         "diagnostic action (§13.1), not an agent-facing data operation, the "
         "same posture as _AGENT_MEMORY_ADMIN_REASON/_AGENT_SCOPE_REASON above."
     ),
+    # review plan P1.4: sweeps the same single-persona preview above across
+    # every REAL user_groups row in one call, to catch a CASE-on-$user_groups
+    # policy with a missing/wrong ELSE branch. Same posture as the
+    # policy/preview exemption right above -- it too runs the policy AS EACH
+    # GROUP and hands back rows_visible/rows_total, an audited
+    # (access_policy.preview_groups), human-witnessed diagnostic action, not
+    # an agent-facing data operation. No CLI/MCP surface planned yet; the web
+    # UI's "Preview all groups" button is the only caller.
+    "/api/admin/registry/{table_id}/policy/preview-groups": (
+        "admin-only access-policy preview across every real group (review "
+        "plan P1.4) -- same reasoning as the policy/preview exemption above: "
+        "runs the policy AS EACH GROUP and returns rows_visible/rows_total, "
+        "an audited, human-witnessed diagnostic action, not an agent-facing "
+        "data operation. No CLI/MCP surface planned yet."
+    ),
+    # issue #2147, design doc §13.1 "The preview is a matrix, not a run":
+    # the persona MATRIX built from the SAME single-persona primitive
+    # `.../policy/preview` uses, run once per enumerated persona (the
+    # distinct group-sets of users who can reach the table, plus every
+    # group literal the policy body names). CLI-reachable (`agnes admin
+    # table-policy preview <id> --matrix`, mirroring plan Task 16's
+    # `--as`/`--as-groups` flags for the single-persona preview) -- same
+    # posture as the policy/preview exemption above: mirrors the
+    # grandfathered /api/admin/prompts/{kind}/preview exemption, and this
+    # endpoint too hands each enumerated persona's row/column slice to the
+    # calling admin -- an audited (access_policy.preview_matrix),
+    # human-witnessed diagnostic action, not an agent-facing data operation.
+    # No MCP analogue by design, same reasoning as policy/preview and
+    # policy/preview-groups above.
+    "/api/admin/registry/{table_id}/policy/preview-matrix": (
+        "admin-only access-policy persona-matrix preview (design doc §13.1, "
+        "issue #2147) -- reachable via `agnes admin table-policy preview "
+        "<id> --matrix` (mirroring plan Task 16's single-persona preview "
+        "CLI). No MCP analogue by design: mirrors the grandfathered "
+        "/api/admin/prompts/{kind}/preview exemption, and separately, this "
+        "endpoint runs the policy AS EACH ENUMERATED PERSONA and hands that "
+        "persona's row-filtered slice to the calling admin -- an audited, "
+        "human-witnessed diagnostic action (§13.1), not an agent-facing "
+        "data operation, same posture as policy/preview and "
+        "policy/preview-groups right above."
+    ),
     # access-policy-builder-ux plan, Tasks 2/3: the no-SQL builder's
     # columns+samples list and structured-spec-to-SQL compile. Same posture
     # as the policy/preview exemption right above (admin-only authoring
@@ -1059,6 +1266,18 @@ _EXEMPT: dict[str, str] = {
         "reasoning as the policy/preview exemption above; no CLI planned for "
         "this web-UI-only builder slice."
     ),
+    "/api/admin/registry/{table_id}/policy/revisions": (
+        "admin-only access-policy revision history (#1979): the saved states "
+        "the editor modal's history panel lists and its Restore button "
+        "prefills from. No MCP analogue by design, same reasoning as the "
+        "policy/preview exemption above — the response carries policy SQL "
+        "bodies, i.e. a map of what each policy is filtering and masking, "
+        "which is not something an agent tool call should be able to read on "
+        "an admin's behalf. No CLI planned for this web-UI-only slice: the "
+        "history exists to feed the editor, and restoring is just the "
+        "already-CLI-reachable PUT /api/admin/registry/{id} with an older "
+        "body."
+    ),
     "/api/admin/registry/{table_id}/policy/compile": (
         "admin-only access-policy builder: structured spec -> validated SQL "
         "(plan Task 3), never persists anything itself. No MCP analogue by "
@@ -1070,6 +1289,15 @@ _EXEMPT: dict[str, str] = {
     "/api/collections/{collection_id}/files/{file_id}/raw": _LIBRARY_RAW_REASON,
     "/api/studio/memory-mining/consent": _MEMORY_MINING_REASON,
     "/api/admin/memory-mining/run": _MEMORY_MINING_REASON,
+    "/api/memory/admin/bulk-reject": (
+        "admin governance action (issue #1957) — mirrors the grandfathered "
+        "/api/memory/admin/bulk-update, which carries no CLI/MCP surface "
+        "either. The Review Queue's per-item reject already has a CLI path "
+        "(`agnes admin memory reject`, via the grandfathered /admin/batch); "
+        "this endpoint only tightens the audit/scoping contract for the web "
+        "review queue's multi-select and adds no capability an analyst or "
+        "agent would invoke directly."
+    ),
     "/api/studio/suggestions": _AUTHORING_SUGGESTIONS_REASON,
     "/api/studio/suggestions/mine": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/authoring-suggestions": _AUTHORING_SUGGESTIONS_REASON,
@@ -1087,6 +1315,23 @@ _EXEMPT: dict[str, str] = {
         "summary` and `/export`: the MCP foundation tools are the ANALYST "
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
+    ),
+    "/api/admin/telemetry/llm-cost": (
+        "admin-only cross-workload cost telemetry read (LLM observability "
+        "design 2026-09-08), same shape as its sibling `/api/admin/"
+        "telemetry/chat-cost` right above. CLI surface `agnes admin usage "
+        "llm-cost`. No MCP tool: an agent has no business reading every "
+        "user's spend."
+    ),
+    "/api/admin/telemetry/llm-calls": (
+        "admin-only LLM call ledger detail read, same reasoning as "
+        "llm-cost above. CLI surface `agnes admin usage llm-calls`. No MCP "
+        "tool."
+    ),
+    "/api/admin/telemetry/feedback": (
+        "admin-only chat feedback queue read, same reasoning as llm-cost "
+        "above. CLI surface `agnes admin usage feedback`. No MCP tool: an "
+        "agent has no business reading every user's feedback."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,
@@ -1182,6 +1427,125 @@ _EXEMPT: dict[str, str] = {
         "confirm/list/unselect a scope (site/library/folder -> collection) for the "
         "wizard's step 2/3 — admin-only wizard bookkeeping, no analyst CLI/MCP analogue"
     ),
+    # The source card's "Facts → graph" pipeline-strip cell (perf follow-up,
+    # 2026-09-03) — fetched lazily per connection once its card paints,
+    # instead of computed for every connection during /admin/data-sources's
+    # own render (which is what made those two counts dominate a live
+    # instance's page-load time). Same admin-display-primitive class as the
+    # extraction observability reads above: a caller-scoped COUNT, no
+    # analyst CLI/MCP analogue.
+    "/api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": (
+        "caller-scoped fact/edge counts for the source card's pipeline strip — "
+        "admin display primitive, no analyst CLI/MCP analogue"
+    ),
+    # Bulk scope-add — same admin-only wizard-bookkeeping class as its
+    # singular sibling right above, EXCEPT this one IS CLI-reachable (`agnes
+    # admin sharepoint scope bulk-add`), same carve-out shape as
+    # facts-extract below: an ops engineer scripting a large-site split from
+    # a JSON file without opening the browser wizard. Deliberately still not
+    # MCP-exposed: it creates a collection (+ later, group grants) per
+    # admin-picked SharePoint path, the same collection/visibility side
+    # effects `.../scopes` itself is never agent-invokable for.
+    "/api/admin/sharepoint/connections/{connection_id}/scopes/bulk": (
+        "bulk-confirm many folder paths as scopes in one call — CLI-reachable "
+        "(agnes admin sharepoint scope bulk-add) but deliberately not MCP-exposed: "
+        "mirrors the facts-extract admin/ops exemption, an operator scripting a "
+        "large-site split, not an analyst query surface"
+    ),
+    # Connection clone — creates a new source_connections row wired to the
+    # SAME credential material as an existing one (a vault-stored secret is
+    # copied verbatim, never decrypted; see the endpoint's own docstring).
+    # CLI-reachable, but never MCP-exposed: the same "admin
+    # credential-provisioning writes" standing exemption (CONTRIBUTING.md)
+    # as the generic connection-create/secret routes — an agent-invokable
+    # tool that can mint a new connection inheriting an existing
+    # credential's trust is a privilege-escalation seam, not a convenience.
+    "/api/admin/sharepoint/connections/{connection_id}/clone": (
+        "clone a SharePoint connection (same tenant/client identity and "
+        "certificate/client-secret material, zero scopes) — CLI-reachable "
+        "(agnes admin sharepoint connection clone) but deliberately not MCP-exposed: "
+        "the standing admin credential-provisioning exemption (CONTRIBUTING.md), same "
+        "reasoning as POST /api/admin/source-connections' own credential-adjacent writes"
+    ),
+    # Collection consolidation — folds several of a connection's per-scope
+    # collections into one target, re-pointing scopes/files/chunks/claims
+    # and merging resource grants. CLI-reachable (`agnes admin sharepoint
+    # collections consolidate`) for the same ops-scripting-a-large-site
+    # reason as clone/bulk-add above, but deliberately not MCP-exposed:
+    # reassigning which collection a scope's content (and its grants) lives
+    # under is the same visibility-shaping write bulk-add's own collection
+    # option is never agent-invokable for.
+    "/api/admin/sharepoint/connections/{connection_id}/collections/consolidate": (
+        "fold several per-scope SharePoint collections into one target (dry-run preview "
+        "or the real merge) — CLI-reachable (agnes admin sharepoint collections "
+        "consolidate) but deliberately not MCP-exposed: mirrors the connection-clone "
+        "credential/visibility-write exemption right above"
+    ),
+    # Split-plan / splits — the AUTOMATED version of clone + scopes/bulk
+    # right above (greedy-pack the site's top-level folders into N groups,
+    # then create all N clones+scopes in one call). Same CLI-reachable /
+    # not-MCP-exposed shape as its two manual primitives: split-plan is a
+    # read-only preview (admin-only display primitive over live Graph
+    # data), and splits carries clone's own credential-provisioning +
+    # scopes/bulk's own collection-minting side effects, neither of which
+    # is agent-invokable today.
+    # Shard-plan (2026-09-03 auto-parallel-crawl design §4.7) — the
+    # automatic successor to split-plan right below: same shape (read-only
+    # preview over live Graph data), same exemption reasoning.
+    "/api/admin/sharepoint/connections/{connection_id}/shard-plan": (
+        "read-only preview of the automatic parallel crawl's shard plan — CLI-reachable "
+        "(agnes admin sharepoint shard-plan) but deliberately not MCP-exposed: an admin/ops "
+        "display primitive over live Graph data, not an analyst query surface, same "
+        "reasoning as split-plan below"
+    ),
+    # ACL-permissions snapshot (TCRD-296 gap #79) — reads ALREADY-CAPTURED
+    # Graph permissions (no live Graph call of its own), same admin/ops
+    # display-primitive class as shard-plan above.
+    "/api/admin/sharepoint/connections/{connection_id}/acl-snapshot": (
+        "who SharePoint itself says can see each scope, already captured by the "
+        "sharepoint-acl-sync job — CLI-reachable (agnes admin sharepoint acl-snapshot) but "
+        "deliberately not MCP-exposed: an admin/ops display primitive over already-captured "
+        "Graph permissions, not an analyst query surface, same reasoning as shard-plan above"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/split-plan": (
+        "read-only preview of a folder-based site split (greedy-packed groups + "
+        "per-folder Graph Search document counts) — CLI-reachable (agnes admin "
+        "sharepoint split-plan) but deliberately not MCP-exposed: an admin/ops "
+        "display primitive over live Graph data, not an analyst query surface"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/splits": (
+        "create N sibling SharePoint connections from a split plan, each with its "
+        "own confirmed scopes — CLI-reachable (agnes admin sharepoint split) but "
+        "deliberately not MCP-exposed: combines clone's credential-provisioning "
+        "exemption with scopes/bulk's collection-minting exemption, both already "
+        "carved out above"
+    ),
+    # The reverse of `splits` above — folds several sibling connections'
+    # scopes, crawl/facts state, collections and run history back into one.
+    # Same CLI-reachable / not-MCP-exposed shape: an ops-scripting-a-large-
+    # site action combining collection-consolidate's own visibility-write
+    # exemption with clone/splits' connection-lifecycle one, neither
+    # agent-invokable today.
+    "/api/admin/sharepoint/connections/{connection_id}/splits/merge": (
+        "fold several sibling SharePoint connections (a manually split site) back into "
+        "one, carrying over crawl/facts state and folding scope collections — "
+        "CLI-reachable (agnes admin sharepoint split-merge) but deliberately not "
+        "MCP-exposed: combines collections/consolidate's visibility-write exemption "
+        "with clone/splits' connection-lifecycle one, both already carved out above"
+    ),
+    # Site-group -> Agnes-group ACL mirroring map (2026-09 fix) — grants
+    # access to whoever the mapped Agnes group(s) already contain, the same
+    # visibility-shaping write class as scopes/scopes-bulk's own group_ids
+    # checkbox. CLI-reachable (`agnes admin sharepoint acl map-site-group`)
+    # but deliberately not MCP-exposed: an agent-invokable tool that can
+    # widen a collection's grantee set is a privilege-escalation seam, not
+    # a query surface — same standing exemption class as the other
+    # SharePoint admin writers above.
+    "/api/admin/sharepoint/connections/{connection_id}/acl-site-group-map": (
+        "replace a connection's SharePoint site-group -> Agnes-group ACL mirroring map — "
+        "CLI-reachable (agnes admin sharepoint acl map-site-group) but deliberately not "
+        "MCP-exposed: mirrors scopes/scopes-bulk's own group-grant/visibility-write exemption"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/manual-sites": (
         "persist/forget a site the admin resolved by URL — the Sites.Selected escape "
         "hatch's other half, keeping the wizard's step-2 sites level populated across "
@@ -1204,8 +1568,10 @@ _EXEMPT: dict[str, str] = {
     # scheduler sweep, not an analyst query surface.
     "/api/admin/sharepoint/connections/{connection_id}/extract": (
         "admin-triggered one-off run of the existing corpus-extraction job kind — "
-        "admin/scheduler maintenance op, mirrors the run-corporate-memory exemption; "
-        "no analyst CLI/MCP analogue"
+        "admin/scheduler maintenance op, mirrors the run-corporate-memory exemption. "
+        "CLI-reachable (agnes admin sharepoint extract, the operator's route to the "
+        "per-run resync/force_reprocess options without a browser) but deliberately "
+        "not MCP-exposed, same cost-surface reasoning as facts-extract below"
     ),
     "/api/admin/sharepoint/extraction/run-due": (
         "scheduler-driven sweep firing corpus-extraction for every due SharePoint "
@@ -1267,9 +1633,73 @@ _EXEMPT: dict[str, str] = {
         "one run's stored report/skip list for the source card's run drawer — admin "
         "display primitive, no analyst CLI/MCP analogue"
     ),
+    # The extraction FLEET dashboard (/admin/extraction, 2026-09-02) — one
+    # row per connection of the SAME run counters the per-connection rows
+    # above already exempt, plus a derived rate and a derived "stuck" flag.
+    # Same admin-display-primitive class, EXCEPT this one IS CLI-reachable
+    # (`agnes admin sharepoint runs`) for an operator watching a multi-hour,
+    # multi-connection extraction over SSH with no browser open — the
+    # triple-surface mechanism only gates MCP + REST classification, so a
+    # CLI command can exist on an _EXEMPT row (see the facts-extract
+    # exemption below for the same pattern). Deliberately not MCP-exposed:
+    # it is a fleet-wide operational status read, not a bounded analyst
+    # query — an agent has no legitimate reason to poll every connection's
+    # live run state at once.
+    "/api/admin/sharepoint/extraction/runs": (
+        "one row per SharePoint connection's latest run for the extraction fleet "
+        "dashboard — admin display primitive, CLI-reachable (agnes admin sharepoint "
+        "runs) but deliberately not MCP-exposed"
+    ),
+    # Force-close a run the cooperative stop above cannot reach (2026-09-03,
+    # TCRD-296 gap 32) — same admin-display-primitive class as the fleet
+    # dashboard right above, CLI-reachable (`agnes admin sharepoint runs
+    # cancel <run_id>`) but deliberately not MCP-exposed: force-terminating
+    # a crawl is an operator decision made from the fleet/card UI or a
+    # support runbook, not a tool call an agent should ever reach for.
+    "/api/admin/sharepoint/extraction/runs/{run_id}/cancel": (
+        "admin 'force-cancel this run' control, for a run the cooperative stop cannot reach — "
+        "CLI-reachable (agnes admin sharepoint runs cancel) but deliberately not MCP-exposed"
+    ),
+    # issue #1971 Part 3/4 — corporate-memory detection observability. Same
+    # exemption class as the SharePoint extraction run-history rows above:
+    # an admin panel's own data (run counters, a policy fingerprint) and an
+    # admin diagnostic trigger, neither an analyst query surface.
+    "/api/memory/admin/detection-runs": (
+        "run history for the memory-curator detection panel — admin display primitive, no analyst CLI/MCP analogue"
+    ),
+    "/api/memory/admin/detection-dry-run": (
+        "admin-triggered dry run of the detection pipeline that writes nothing to "
+        "knowledge_items — admin maintenance/diagnostic op, mirrors the "
+        "run-corporate-memory exemption; no analyst CLI/MCP analogue"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"
+    ),
+    # Completeness check (TCRD-296 B.9) — "did we really get everything?":
+    # per-scope/per-folder Graph Search document counts vs. what actually
+    # landed in the corpus. Same class as split-plan above: CLI-reachable
+    # (`agnes admin sharepoint completeness`) for an operator scripting the
+    # same check over SSH, but deliberately not MCP-exposed — an admin/ops
+    # display primitive over live Graph data, not an analyst query surface.
+    "/api/admin/sharepoint/connections/{connection_id}/extraction/completeness": (
+        "per-scope/per-folder expected-vs-indexed document counts (Graph Search fan-out) "
+        "for the completeness drawer — CLI-reachable (agnes admin sharepoint completeness) "
+        "but deliberately not MCP-exposed, same reasoning as split-plan above"
+    ),
+    # "how many documents did we get, how many did we not, by file type and
+    # by reason" (2026-09-04) — read entirely from persisted run/corpus
+    # data, no Graph calls. Same class as `completeness` above: CLI-reachable
+    # (`agnes admin sharepoint breakdown`) for an operator finishing a large
+    # crawl over SSH with no browser open — the endpoint's own docstring
+    # says this is otherwise only reachable by hand-writing SQL against
+    # Postgres on the box — but deliberately not MCP-exposed: an aggregate
+    # operational diagnostic, not a bounded analyst query.
+    "/api/admin/sharepoint/connections/{connection_id}/extraction/breakdown": (
+        "documents/failures/skips grouped by file extension and normalized failure reason, plus "
+        "run-level reconciliation scalars, for the extraction breakdown panel — admin display "
+        "primitive, CLI-reachable (agnes admin sharepoint breakdown) but deliberately not "
+        "MCP-exposed, same reasoning as completeness above"
     ),
     # Cooperative stop for the same card's Stop button (owner-frustration fix,
     # 2026-09-01) — an admin-only control over the SAME crawl the trigger
@@ -1278,10 +1708,91 @@ _EXEMPT: dict[str, str] = {
         "admin 'stop this run' control for the source card's Run row — admin display "
         "primitive, no analyst CLI/MCP analogue"
     ),
+    # Re-queue the last crawls' convert_empty documents for a scan-OCR pass —
+    # same class as the facts-extract trigger below: CLI-reachable
+    # (`agnes admin sharepoint retry-empty`) for an operator who just enabled
+    # OCR, but deliberately not MCP-exposed — it spends the instance's
+    # vision-model budget over a whole backlog with one call.
+    "/api/admin/sharepoint/connections/{connection_id}/extraction/retry-empty": (
+        "admin/ops trigger re-queuing convert_empty documents for scan OCR — "
+        "CLI-reachable (agnes admin sharepoint retry-empty) but deliberately not "
+        "MCP-exposed: an agent should not be able to spend the vision-model budget "
+        "over a whole backlog with one tool call"
+    ),
+    # Per-connection override for extraction.facts.retry_mode (cost-levers
+    # task, lever A) — same class as the facts-extract trigger above:
+    # CLI-reachable (`agnes admin sharepoint facts-config`) for an operator
+    # scripting a per-connection cost/recall tradeoff, but deliberately not
+    # MCP-exposed — a connection's retry policy is a deploy-time cost
+    # decision, not a query surface any analyst tool needs.
+    "/api/admin/sharepoint/connections/{connection_id}/extraction/facts-config": (
+        "per-connection extraction.facts.retry_mode override — CLI-reachable "
+        "(agnes admin sharepoint facts-config) but deliberately not MCP-exposed: a "
+        "connection's retry/cost policy is an operator decision, not something an "
+        "agent should be able to flip on a whim"
+    ),
+    # Per-connection age filter for a crawl backfill — same class as the
+    # facts-config exemption directly above: CLI-reachable (`agnes admin
+    # sharepoint crawl-config`) for an operator scripting a backfill cutoff,
+    # but deliberately not MCP-exposed — a crawl's scope is an operator
+    # decision, not something an agent should be able to narrow on a whim.
+    "/api/admin/sharepoint/connections/{connection_id}/extraction/crawl-config": (
+        "per-connection extraction.crawl.min_modified override — CLI-reachable "
+        "(agnes admin sharepoint crawl-config) but deliberately not MCP-exposed: a "
+        "connection's crawl scope is an operator decision, not something an agent "
+        "should be able to narrow on a whim"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/subtree-sweep": (
         "admin 're-check subtrees now' trigger for the sharepoint-subtree-sweep "
         "job (2026-08-31 plan, Task 8) — admin/scheduler maintenance op, mirrors "
         "the acl-sync exemption right above; no analyst CLI/MCP analogue"
+    ),
+    # Standalone fact-graph trigger — build the graph over an already-indexed
+    # corpus, no crawl required. Same admin/ops maintenance-op class as the
+    # extract/acl-sync/subtree-sweep triggers above, EXCEPT this one IS
+    # CLI-reachable (`agnes admin sharepoint facts-extract`), for an ops
+    # engineer scripting a rebuild without opening the admin UI — the
+    # triple-surface mechanism only gates MCP + REST classification, so a
+    # CLI command can exist on an _EXEMPT row. Deliberately still not
+    # MCP-exposed: an agent-invokable tool that can kick off an LLM pass
+    # spending the instance's own budget over an entire corpus on a whim is
+    # a cost/abuse surface no analyst query needs, the same reasoning as the
+    # admin credential-provisioning and security-posture exemptions in
+    # CONTRIBUTING.md.
+    "/api/admin/sharepoint/connections/{connection_id}/facts-extract": (
+        "admin/ops trigger for the sharepoint-facts-extraction job — CLI-reachable "
+        "(agnes admin sharepoint facts-extract) but deliberately not MCP-exposed: "
+        "an agent should not be able to spend the instance's LLM budget over an "
+        "entire corpus with one tool call"
+    ),
+    # TCRD-296 synthesis E.21: the collection-stats summary rebuild — same
+    # admin/ops maintenance-op class as facts-extract above. CLI-reachable
+    # (`agnes admin facts stats rebuild`) for an operator repairing a stale
+    # summary or backfilling it after the migration that creates the
+    # tables, but deliberately not MCP-exposed: an unscoped call recomputes
+    # every collection in the graph, an operator decision no analyst query
+    # needs.
+    "/api/admin/facts/stats/rebuild": (
+        "admin/ops maintenance trigger for the fact-graph collection-stats "
+        "summary — CLI-reachable (agnes admin facts stats rebuild) but "
+        "deliberately not MCP-exposed: an unscoped call recomputes every "
+        "collection in the graph, an operator decision no analyst query needs"
+    ),
+    # TCRD-296 gap #62's recovery surface: one-time backlog fix for a facts
+    # ledger entry a PRE-fix pass wrote as done despite carrying no claims —
+    # same admin/ops maintenance-op class as facts-extract right above.
+    # CLI-reachable (`agnes admin sharepoint facts reset --no-claims`) for an
+    # ops engineer clearing the backlog without opening the admin UI, but
+    # deliberately not MCP-exposed: it mutates per-document extraction state
+    # (and, indirectly, triggers a re-extraction spend on the NEXT pass) —
+    # an operator decision, not something an agent should reach for on a
+    # whim, same reasoning as the facts-extract exemption above.
+    "/api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims": (
+        "admin/ops recovery action for the facts ledger's historical no-claims "
+        "backlog — CLI-reachable (agnes admin sharepoint facts reset --no-claims) "
+        "but deliberately not MCP-exposed: it mutates per-document extraction "
+        "state and can trigger a re-extraction spend on the next pass, an "
+        "operator decision no analyst query needs"
     ),
     # The config drawer's "Preview redaction" panel: paste a sample, see what
     # the anonymizer would do to it before a crawl runs over thousands of
@@ -1347,15 +1858,12 @@ _EXEMPT: dict[str, str] = {
         "`agnes pull` (hash-verified, atomic promotion, pruned on de-authorization); "
         "no MCP/JSON analogue, mirrors the parquet /api/data/{table_id}/download channel"
     ),
-    "/api/admin/run-knowledge-packaging": (
-        "scheduler-driven knowledge-artifact rebuild trigger (K3, #798) — "
-        "admin/scheduler maintenance op, mirrors the run-corporate-memory "
-        "exemption; no analyst CLI/MCP analogue"
-    ),
     "/api/admin/run-knowledge-digests": (
         "scheduler-driven digest regeneration trigger (K4, #799) — admin/scheduler "
-        "maintenance op, mirrors the run-knowledge-packaging / run-corporate-memory "
-        "exemptions; no analyst CLI/MCP analogue"
+        "maintenance op, mirrors the run-corporate-memory exemption; no analyst "
+        "CLI/MCP analogue. Unlike its knowledge-packaging sibling (moved to "
+        "_COHORT by TCRD-296 synthesis C.15), this one still runs synchronously "
+        "and has not (yet) gained a CLI/MCP surface."
     ),
     "/api/knowledge/digests/{digest_id}/content": (
         "K4 maintained digests (#799) — digest markdown consumed by `agnes pull` "
@@ -1371,6 +1879,7 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/anthropic/{subpath}": _BROKER_REASON,
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
+    "/api/broker/otlp/v1/{signal}": _BROKER_REASON,
     # Embedded kai-agent turn engine host wiring (app/api/kai.py). Both routes
     # are handshake/credential surfaces for the engine, not analyst features:
     # /sessions mints the engine's own session token for the calling user
@@ -1464,6 +1973,19 @@ _EXEMPT: dict[str, str] = {
         "conversations, the same column the Haiku auto-title writes; no "
         "analyst CLI/MCP analogue"
     ),
+    # Thumbs on a completed assistant bubble (LLM observability design §3.5) —
+    # a web-chat UI affordance keyed on the live turn id the client learns
+    # from the WS frames. The admin read side is GET
+    # /api/admin/telemetry/feedback with `agnes admin usage feedback`; no
+    # analyst CLI/MCP analogue — an agent rating its own answers is not a
+    # signal.
+    "/api/chat/sessions/{chat_id}/feedback": (
+        "web-chat UI affordance keyed on the live turn id the client learns "
+        "from the WS frames; the admin read side is GET "
+        "/api/admin/telemetry/feedback with `agnes admin usage feedback`; no "
+        "analyst CLI/MCP analogue — an agent rating its own answers is not a "
+        "signal"
+    ),
     # Chats page (/chats) archive lifecycle. Same class as pin/title: these
     # manage how the WEB inventory presents the caller's own conversations.
     # Archived is the name the plain DELETE's long-standing soft-archive state
@@ -1508,7 +2030,7 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/chat/sessions/{chat_id}/files/save-artefact": (
         "web chat affordance — saves one session-workspace file as the "
-        "caller's private Library artefact (same bridge the chat composer "
+        "caller's private Library artifact (same bridge the chat composer "
         "upload uses); CLI sessions already have the files locally, no MCP "
         "analogue"
     ),
@@ -1576,6 +2098,14 @@ _EXEMPT: dict[str, str] = {
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
         "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
     ),
+    # compact-tables (task G) — same exemption class as reap-idle immediately
+    # above: a scheduler-triggered admin maintenance op over every declared
+    # app-owned table, not an analyst query surface.
+    "/api/data-apps/compact-tables": (
+        "scheduler-driven app-owned-tables compaction sweep (data-apps platform Task G) — "
+        "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
+        "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
+    ),
     "/api/admin/semantic-auto-draft-sweep": (
         "scheduler-driven semantic-layer auto-draft sweep trigger "
         "(semantic-phase5 wave 2) — admin/scheduler maintenance op, mirrors "
@@ -1630,6 +2160,21 @@ _EXEMPT: dict[str, str] = {
         "apps-runner container-lifecycle event report (wave 2, audit-coverage "
         "plan) — system-to-system, X-Runner-Token authenticated; no user-facing "
         "CLI subcommand or MCP analogue"
+    ),
+    "/api/issues/{issue_id}/screenshot": _ISSUE_SCREENSHOT_REASON,
+    # Conversation corpus export (design 2026-09-08 §3.12) — CLI-covered
+    # (`agnes admin conversations export`), MCP-exempt by design: it is a
+    # bulk, admin-only pull of OTHER users' full conversation content (every
+    # message, every tool call, feedback, memory writes) meant to leave the
+    # instance via a deliberate admin action under the content-export
+    # policy, not a tool a live chat/agent-api turn could reach for on its
+    # own — a different risk than an admin's own scoped queries.
+    "/api/admin/conversations/corpus": (
+        "the evaluation-corpus pull (design 2026-09-08 §3.12) — CLI-covered "
+        "(`agnes admin conversations export`); no MCP tool by design — handing "
+        "a live agent a tool that reads back the whole corpus (other users' "
+        "conversations, tool call bodies) under the content-export policy is a "
+        "bulk admin export, not an agent-facing query"
     ),
 }
 

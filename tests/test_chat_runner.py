@@ -473,6 +473,216 @@ def test_wait_workspace_ready_times_out_best_effort(tmp_path: Path, monkeypatch,
     assert "possibly-incomplete workspace" in capsys.readouterr().err
 
 
+def _write_skill(plugins_root: Path, plugin: str, skill: str, *, requirements: "str | None") -> None:
+    """Lay out one marketplace skill under ``plugins_root/<plugin>/skills/<skill>/``,
+    matching what ``export_marketplace_tree`` actually writes into the workspace."""
+    skill_dir = plugins_root / plugin / "skills" / skill
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(f"---\nname: {skill}\n---\nbody\n", encoding="utf-8")
+    if requirements is not None:
+        (skill_dir / "requirements.txt").write_text(requirements, encoding="utf-8")
+
+
+def test_skill_requirement_files_finds_files_and_skips_skills_without_one(tmp_path: Path):
+    from app.chat import runner
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
+    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
+    _write_skill(plugins_root, "curated__deck", "no-deps-skill", requirements=None)
+
+    found = runner._skill_requirement_files(tmp_path, ["deck-builder"])
+
+    assert found == [plugins_root / "curated__deck" / "skills" / "deck-builder" / "requirements.txt"]
+
+
+def test_skill_requirement_files_finds_nested_directories(tmp_path: Path):
+    from app.chat import runner
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
+    _write_skill(plugins_root, "plug-a", "skill-one", requirements="openpyxl>=3.1\n")
+    # A multi-skill plugin one level deeper than the common case.
+    _write_skill(plugins_root, "plug-b", "nested/deep", requirements="python-docx>=1.1\n")
+
+    found = runner._skill_requirement_files(tmp_path, ["skill-one", "deep"])
+
+    assert len(found) == 2
+    assert all(p.name == "requirements.txt" for p in found)
+
+
+def test_skill_requirement_files_empty_enabled_names_returns_empty(tmp_path: Path):
+    """`[]` is the common case (no stack plugins at all) and must short-circuit
+    before finding anything — even when a tree happens to be on disk."""
+    from app.chat import runner
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
+    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
+
+    assert runner._skill_requirement_files(tmp_path, []) == []
+
+
+def test_skill_requirement_files_missing_workspace_returns_empty(tmp_path: Path):
+    from app.chat import runner
+
+    missing = tmp_path / "does-not-exist"
+    assert runner._skill_requirement_files(missing, ["some-plugin"]) == []
+
+
+def test_skill_requirement_files_no_marketplace_tree_returns_empty(tmp_path: Path):
+    from app.chat import runner
+
+    # workspace exists, but nothing ever wrote a marketplace tree into it
+    # (no stack plugins, or chat.bootstrap_marketplace off).
+    assert runner._skill_requirement_files(tmp_path, ["some-plugin"]) == []
+
+
+def test_warmup_skipped_under_egress_none(tmp_path: Path, monkeypatch, capsys):
+    from app.chat import runner
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
+    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
+    monkeypatch.setenv("AGNES_DOCKER_EGRESS_MODE", "none")
+    spawned = []
+    monkeypatch.setattr(runner, "_spawn", lambda coro: spawned.append(coro))
+
+    runner._warmup_skill_dependencies(tmp_path, ["deck-builder"])
+
+    assert spawned == []
+    assert "docker_egress_mode=none" in capsys.readouterr().err
+
+
+def test_warmup_skipped_when_no_requirements_files(tmp_path: Path, monkeypatch):
+    from app.chat import runner
+
+    monkeypatch.setenv("AGNES_DOCKER_EGRESS_MODE", "open")
+    spawned = []
+    monkeypatch.setattr(runner, "_spawn", lambda coro: spawned.append(coro))
+
+    runner._warmup_skill_dependencies(tmp_path, ["some-plugin-with-no-deps"])
+
+    assert spawned == []
+
+
+def test_warmup_invoked_detached_when_files_exist_and_egress_allows(tmp_path: Path, monkeypatch):
+    """`_spawn` (the fire-and-forget mechanism the stdin reader also uses) is
+    handed the warm-up coroutine — never awaited inline — so a slow pip
+    resolve cannot delay `runner_ready`."""
+    from app.chat import runner
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
+    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
+    monkeypatch.setenv("AGNES_DOCKER_EGRESS_MODE", "open")
+
+    seen_files = []
+
+    async def _fake_run_dependency_warmup(req_files):
+        seen_files.append(req_files)
+
+    monkeypatch.setattr(runner, "_run_dependency_warmup", _fake_run_dependency_warmup)
+    spawned = []
+    monkeypatch.setattr(runner, "_spawn", lambda coro: spawned.append(coro))
+
+    runner._warmup_skill_dependencies(tmp_path, ["deck-builder"])
+
+    assert len(spawned) == 1
+    asyncio.run(spawned[0])  # actually run what was scheduled, like the real event loop would
+    assert seen_files == [[plugins_root / "curated__deck" / "skills" / "deck-builder" / "requirements.txt"]]
+
+
+def test_warmup_invoked_under_allowlist_egress_too(tmp_path: Path, monkeypatch):
+    from app.chat import runner
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
+    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
+    monkeypatch.setenv("AGNES_DOCKER_EGRESS_MODE", "allowlist")
+    spawned = []
+    monkeypatch.setattr(runner, "_spawn", lambda coro: spawned.append(coro))
+    monkeypatch.setattr(runner, "_run_dependency_warmup", lambda req_files: _noop_coro())
+
+    runner._warmup_skill_dependencies(tmp_path, ["deck-builder"])
+
+    assert len(spawned) == 1
+    asyncio.run(spawned[0])
+
+
+async def _noop_coro() -> None:
+    return None
+
+
+def test_run_dependency_warmup_builds_one_pip_call_for_every_file(tmp_path: Path, monkeypatch):
+    """ONE subprocess covers every discovered requirements file — never one
+    pip invocation per file."""
+    from app.chat import runner
+
+    req_a = tmp_path / "a" / "requirements.txt"
+    req_b = tmp_path / "b" / "requirements.txt"
+    req_a.parent.mkdir(parents=True)
+    req_b.parent.mkdir(parents=True)
+    req_a.write_text("python-pptx>=1.0\n", encoding="utf-8")
+    req_b.write_text("openpyxl>=3.1\n", encoding="utf-8")
+
+    captured = {}
+
+    class _FakeProc:
+        returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def _fake_exec(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return _FakeProc()
+
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", _fake_exec)
+
+    asyncio.run(runner._run_dependency_warmup([req_a, req_b]))
+
+    args = captured["args"]
+    assert args.count("-r") == 2
+    assert str(req_a) in args
+    assert str(req_b) in args
+    assert "--break-system-packages" in args
+    assert captured["kwargs"]["stdin"] == runner.subprocess.DEVNULL
+
+
+def test_run_dependency_warmup_survives_exec_raising(monkeypatch, capsys):
+    """A missing pip / broken sandbox must not crash the fire-and-forget task
+    (and, transitively, must never crash `amain()` or the whole spawn)."""
+    from app.chat import runner
+
+    def _boom(*a, **k):
+        raise FileNotFoundError("no pip on PATH")
+
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", _boom)
+
+    asyncio.run(runner._run_dependency_warmup([Path("/tmp/requirements.txt")]))  # must not raise
+
+    assert "skill deps warm-up failed" in capsys.readouterr().err
+
+
+def test_run_dependency_warmup_logs_nonzero_exit(monkeypatch, capsys):
+    from app.chat import runner
+
+    class _FakeProc:
+        async def wait(self):
+            return 1
+
+    async def _fake_exec(*args, **kwargs):
+        return _FakeProc()
+
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", _fake_exec)
+
+    asyncio.run(runner._run_dependency_warmup([Path("/tmp/requirements.txt")]))
+
+    assert "pip exited 1" in capsys.readouterr().err
+
+
 def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
     """Inject a fake ``claude_agent_sdk`` module into sys.modules and return
     it. ``_real_agent_loop`` imports the SDK lazily inside the function, so
@@ -513,6 +723,13 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
     @dataclasses.dataclass
     class ResultMessage:
         usage: dict | None = None
+
+    @dataclasses.dataclass
+    class SystemMessage:
+        # The real SDK's shape: `init` (MCP server status), `compact_boundary`
+        # and friends all arrive as (subtype, data).
+        subtype: str
+        data: dict
 
     option_fields = [
         ("permission_mode", str, dataclasses.field(default="")),
@@ -565,6 +782,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
     mod.AssistantMessage = AssistantMessage
     mod.UserMessage = UserMessage
     mod.ResultMessage = ResultMessage
+    mod.SystemMessage = SystemMessage
     mod.ClaudeAgentOptions = ClaudeAgentOptions
     mod.ClaudeSDKClient = ClaudeSDKClient
 
@@ -1125,3 +1343,74 @@ def test_restore_context_appended_to_system_prompt(monkeypatch, tmp_path):
     assert isinstance(sp2, dict) and sp2.get("preset") == "claude_code"
     assert "```next_actions" in sp2.get("append", "")
     assert "older question" not in sp2.get("append", "")
+
+
+def test_mcp_server_startup_warnings_name_every_server_that_did_not_connect():
+    """Claude Code reports each configured MCP server's status in the `init`
+    system message and otherwise drops a failed server silently — the agent
+    simply runs without its tools. The runner has to say so on stderr (the
+    sandbox log), or a broken `agnes mcp` (the live case: a sandbox image
+    whose unpinned `mcp` resolved 2.x) stays invisible until someone notices
+    the tools are gone."""
+    from app.chat import runner
+
+    data = {
+        "type": "system",
+        "subtype": "init",
+        "mcp_servers": [
+            {"name": "agnes", "status": "failed"},
+            {"name": "agnes-delegation", "status": "connected"},
+            {"name": "crm", "status": "needs-auth"},
+        ],
+    }
+    warnings = runner._mcp_server_startup_warnings(data)
+    assert len(warnings) == 2
+    agnes = next(w for w in warnings if "'agnes'" in w)
+    assert "failed" in agnes
+    # The agnes server is the one whose loss costs every foundation and
+    # passthrough tool; its line names the next diagnostic step.
+    assert "agnes mcp" in agnes
+    crm = next(w for w in warnings if "'crm'" in w)
+    assert "needs-auth" in crm
+    assert not any("agnes-delegation" in w for w in warnings)
+
+
+def test_mcp_server_startup_warnings_quiet_when_all_connected_or_unreported():
+    from app.chat import runner
+
+    assert runner._mcp_server_startup_warnings({"mcp_servers": [{"name": "agnes", "status": "connected"}]}) == []
+    assert runner._mcp_server_startup_warnings({}) == []
+    # A malformed payload must never crash the turn loop it is read from.
+    assert runner._mcp_server_startup_warnings({"mcp_servers": "garbage"}) == []
+    assert runner._mcp_server_startup_warnings({"mcp_servers": [None, {"status": "failed"}]}) == []
+
+
+def test_real_agent_loop_logs_an_mcp_server_that_failed_to_start(monkeypatch, capsys):
+    """Wiring for the helper above: the `init` system message rides the first
+    turn's `receive_response()` stream, and a non-connected server in it has
+    to reach the sandbox log (stderr) without disturbing the turn itself."""
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    script = [
+        mod.SystemMessage(
+            subtype="init",
+            data={
+                "type": "system",
+                "subtype": "init",
+                "mcp_servers": [
+                    {"name": "agnes", "status": "failed"},
+                    {"name": "agnes-delegation", "status": "connected"},
+                ],
+            },
+        ),
+        mod.AssistantMessage(content=[mod.TextBlock(text="ack")]),
+        mod.ResultMessage(),
+    ]
+    emitted, _client = _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "hi"}])
+
+    err = capsys.readouterr().err
+    assert "mcp server 'agnes' did not connect (status='failed')" in err
+    assert "agnes-delegation" not in err
+    # The turn still completes normally — the warning is a log line, not a frame.
+    assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "ack"
+    assert emitted[-1] == {"type": "done"}
+    assert not any(f.get("type") == "error" for f in emitted)

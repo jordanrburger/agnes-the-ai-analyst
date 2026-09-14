@@ -16,10 +16,14 @@ with per-tool RBAC enforced via ``tool_grants`` + ``user_group_members``
   ``/call`` directly to forward a single invocation.
 
 The ``/call`` endpoint forwards to the upstream MCP source via
-``connectors/mcp/client.call_tool_async``; auth_method + auth_secret_env
-on ``mcp_sources`` decide what the upstream sees. RFC #461 §4 vault +
-per-user credential passthrough is the next step — see
-``dev_docs/POC-mcp-universal.md`` "Known limitations".
+``connectors/mcp/client.call_tool_async``. What the upstream sees depends on
+the source's ``scope``: a ``'shared'`` source forwards the shared vault
+secret (``auth_method`` + ``auth_secret_env`` on ``mcp_sources``); a
+``'per_user'`` source forwards the caller's OWN credential — their
+``mcp_user_secrets`` row, or their ``mcp_user_oauth_tokens`` row for
+``auth_method='oauth'`` — and ``enforce_per_user_credential`` fails closed
+when that row is absent, never borrowing the shared secret (RFC #461 §4,
+implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 """
 
 from __future__ import annotations
@@ -70,6 +74,10 @@ class PassthroughToolDTO(BaseModel):
     exposed_name: str
     description: Optional[str] = None
     input_schema: Optional[Dict[str, Any]] = None
+    #: The row's recorded write flag — the stdio mirror turns it into the
+    #: tool's ``readOnlyHint`` (issue #2161), the same way the server
+    #: transports do at registration.
+    mutating: bool = False
 
 
 class InvokeRequest(BaseModel):
@@ -96,6 +104,7 @@ def _to_dto(tool: Dict[str, Any], source_name: str) -> PassthroughToolDTO:
         exposed_name=tool["exposed_name"],
         description=tool.get("description"),
         input_schema=input_schema,
+        mutating=bool(tool.get("mutating")),
     )
 
 

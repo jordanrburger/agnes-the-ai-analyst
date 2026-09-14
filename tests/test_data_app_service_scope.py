@@ -298,6 +298,114 @@ def test_no_request_fails_closed(client):
 
 
 # --------------------------------------------------------------------------
+# The data-app table CRUD surface (`_DATA_APP_ALLOWED_PATTERNS`)
+# --------------------------------------------------------------------------
+#
+# A later change adds `GET/PUT/DELETE /api/data-apps/{slug}/tables/{table}`,
+# `GET /api/data-apps/{slug}/tables`, and
+# `POST /api/data-apps/{slug}/tables/{table}/rows` that the service token
+# must reach. These routes are nested two path parameters below
+# `/api/data-apps`, which the exact/subtree mechanism cannot express (a
+# subtree only anchors one parameter, at its own tail), hence the third,
+# regex-based list. Exercised directly against `_data_app_path_allowed` —
+# no `shared_app`, no HTTP — since the routes themselves do not exist yet in
+# this codebase; `test_the_admitted_route_set_is_pinned` below is what pins
+# the real route table once they do.
+
+_DATA_APP_TABLES_ALLOWED = [
+    "/api/data-apps/demo/tables",
+    "/api/data-apps/demo/tables/answers",
+    "/api/data-apps/demo/tables/answers/rows",
+    # The literal route-template segments FastAPI's route table itself uses
+    # — the pattern must admit these as well as a concrete slug/table, since
+    # `test_the_admitted_route_set_is_pinned` feeds them straight from
+    # `shared_app.routes` without expanding `{slug}`/`{table}`.
+    "/api/data-apps/{slug}/tables",
+    "/api/data-apps/{slug}/tables/{table}",
+    "/api/data-apps/{slug}/tables/{table}/rows",
+]
+
+_DATA_APP_TABLES_DENIED = [
+    "/api/data-apps/demo",
+    "/api/data-apps/demo/deploy",
+    "/api/data-apps/demo/secrets",
+    "/api/data-apps/compact-tables",
+    "/api/data-apps/demo/tables/answers/rows/x",
+    "/api/data-apps/demo/tablesx",
+    "/api/data-apps//tables",
+]
+
+
+@pytest.mark.parametrize("path", _DATA_APP_TABLES_ALLOWED)
+def test_data_app_table_routes_are_admitted(path):
+    from app.auth.pat_resolver import _data_app_path_allowed
+
+    assert _data_app_path_allowed(path) is True, f"{path} is part of the hosted app's own table CRUD surface"
+
+
+@pytest.mark.parametrize("path", _DATA_APP_TABLES_DENIED)
+def test_data_app_table_routes_boundary_is_not_matched(path):
+    """Siblings of the table CRUD surface — the app's own control-plane
+    routes (`/deploy`, `/secrets`, `/compact-tables`), the bare app resource,
+    anything nested below `/rows`, a name that merely starts with `tables`,
+    and an empty slug segment — must not ride in on the pattern."""
+    from app.auth.pat_resolver import _data_app_path_allowed
+
+    assert _data_app_path_allowed(path) is False, f"{path} must not be admitted by the table-CRUD pattern"
+
+
+# --------------------------------------------------------------------------
+# The admin bypass (§12) must not follow the service token
+# --------------------------------------------------------------------------
+#
+# The scope allowlist above governs WHICH paths the token can reach; it says
+# nothing about WHAT the token sees once there. A data app owned by an Admin
+# is a second, independent way that Admin-ness could leak through: if the
+# token is minted with the repository's default `surface="all"`, every table
+# access policy is skipped outright on every read the app makes (see
+# `src/access_policy.py::_is_admin_bypass` and
+# `docs/table-access-policies.md` -- "The admin bypass"), even though a
+# non-admin can be granted the very same app via `_can_view`.
+
+
+def test_mint_service_token_uses_the_stack_surface(client):
+    """`_mint_service_token` must mint with `surface="stack"`, not the
+    repository's `surface="all"` default -- otherwise an Admin-owned app
+    reads with the admin bypass instead of the owner's filtered view."""
+    from app.api.data_apps import _mint_service_token
+    from src.repositories import access_token_repo
+
+    owner = {"id": "u1", "email": "owner@test.com"}
+    token_id, _jwt = _mint_service_token("demo", owner)
+
+    record = access_token_repo().get_by_id(token_id)
+    assert record is not None, "the token row must exist after minting"
+    assert record["surface"] == "stack", (
+        "a service token minted without surface='stack' lets an admin-owned data app bypass every table access policy"
+    )
+
+
+def test_admin_owned_service_token_does_not_bypass_access_policies(client):
+    """Model exactly what `pat_resolver.resolve_token_to_user` stashes on the
+    user dict once a service token is minted with `surface="stack"`: an Admin
+    owner must still be filtered by `_is_admin_bypass`, the same way a
+    `surface='stack'` PAT from `agnes init` is (§12)."""
+    from src.access_policy import _is_admin_bypass
+    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
+    from src.repositories.user_group_members import UserGroupMembersRepository
+
+    conn = get_system_db()
+    admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
+    UserGroupMembersRepository(conn).add_member("u1", admin_gid, source="system_seed")
+    conn.close()
+
+    principal = {"id": "u1", "email": "owner@test.com", "credential_surface": "stack"}
+    assert _is_admin_bypass(principal) is False, (
+        "an admin-owned data app's service token must be filtered by access policies, not admin-bypass them"
+    )
+
+
+# --------------------------------------------------------------------------
 # The structural guard
 # --------------------------------------------------------------------------
 
@@ -312,7 +420,6 @@ def test_documented_allowlist_names_exist():
     guard whose message names the wrong fix.
     """
     import re
-
     from pathlib import Path
 
     import app.auth.pat_resolver as mod
@@ -374,6 +481,11 @@ def test_the_admitted_route_set_is_pinned(client, shared_app):
         "/api/v2/scan",
         "/api/v2/scan/estimate",
         "/api/v2/metadata-cache/status",
+        # the hosted app's own data-table CRUD surface (task C) — now that
+        # app/api/data_apps_tables.py registers these routes for real.
+        "/api/data-apps/{slug}/tables",
+        "/api/data-apps/{slug}/tables/{table}",
+        "/api/data-apps/{slug}/tables/{table}/rows",
     }
 
     unexpected = admitted - expected
@@ -386,3 +498,284 @@ def test_the_admitted_route_set_is_pinned(client, shared_app):
         f"these routes are no longer reachable: {sorted(missing)} — if a route moved or "
         "was renamed, hosted apps calling it now fail with a silent 401"
     )
+
+
+# --------------------------------------------------------------------------
+# Viewer data token (`data-app-viewer:<slug>`, typ="data_app_viewer")
+# --------------------------------------------------------------------------
+
+
+class _FakeDataAppsRepo:
+    """The resolver reads the app row through the factory; the DuckDB test
+    backend has no PG-only `data_identity` column, so stand the row up here
+    exactly as a Postgres row would look."""
+
+    def __init__(self, row):
+        self.row = row
+
+    def get_by_slug(self, slug):
+        return dict(self.row) if self.row and self.row["slug"] == slug else None
+
+
+def _viewer_app_row(**over):
+    row = {
+        "id": "app_demo1",
+        "slug": "demo",
+        "owner_user_id": "u1",
+        "repo_mode": "internal",
+        "state": "running",
+        "service_token_id": "svc-1",
+        "data_identity": "viewer",
+    }
+    row.update(over)
+    return row
+
+
+def _mint_viewer_token(sub="u1", email="owner@test.com", slug="demo", app_id="app_demo1", typ="data_app_viewer", scope=None):
+    from datetime import timedelta
+
+    return create_access_token(
+        user_id=sub,
+        email=email,
+        expires_delta=timedelta(seconds=600),
+        typ=typ,
+        extra_claims={"scope": scope if scope is not None else f"data-app-viewer:{slug}", "slug": slug, "app_id": app_id},
+    )
+
+
+@pytest.fixture
+def viewer_env(client, monkeypatch):
+    """`client` seeds owner u1; add a second user with no grant on the app and
+    route the resolver's repo lookups at the fake row."""
+    import src.repositories as repos
+    from src.repositories.users import UserRepository
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    UserRepository(conn).create(id="u2", email="viewer@test.com", name="Viewer")
+    conn.close()
+
+    state = {"row": _viewer_app_row()}
+    monkeypatch.setattr(repos, "data_apps_repo", lambda: _FakeDataAppsRepo(state["row"]))
+    return state
+
+
+def _resolve_viewer(token, path="/api/query"):
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    return resolve_token_to_user(None, token, _FakeRequest(path))
+
+
+def test_viewer_scope_prefix_does_not_collide_with_the_service_scope():
+    """Load-bearing: `"data-app-viewer:x"` must NOT start with `"data-app:"`
+    (`-` vs `:` at index 8) or a viewer token would be reclassified as a
+    service token and skip its own resolver branch."""
+    from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX, DATA_APP_VIEWER_SCOPE_PREFIX
+
+    assert not (DATA_APP_VIEWER_SCOPE_PREFIX + "x").startswith(DATA_APP_SERVICE_SCOPE_PREFIX)
+    assert not (DATA_APP_SERVICE_SCOPE_PREFIX + "x").startswith(DATA_APP_VIEWER_SCOPE_PREFIX)
+
+
+def test_viewer_token_resolves_to_a_restricted_principal_not_a_user_dict(viewer_env):
+    from app.auth.session_principal import PRINCIPAL_TYPES, DataAppViewerPrincipal
+
+    principal, reason = _resolve_viewer(_mint_viewer_token())
+    assert reason is None
+    assert isinstance(principal, DataAppViewerPrincipal)
+    assert isinstance(principal, PRINCIPAL_TYPES)
+    assert not isinstance(principal, dict)
+    assert principal.slug == "demo"
+    assert principal.app_id == "app_demo1"
+    assert principal.owner_user_id == "u1" and principal.viewer_user_id == "u1"
+    assert principal.viewer_email == "owner@test.com"
+
+
+def test_viewer_principal_is_denied_admin(viewer_env):
+    """`require_admin` hard-denies every restricted principal BEFORE looking
+    at the underlying user — even when the viewer (or owner) is an Admin."""
+    from fastapi import HTTPException
+
+    from app.auth.access import require_admin
+
+    principal, _ = _resolve_viewer(_mint_viewer_token())
+    with pytest.raises(HTTPException) as exc:
+        require_admin(user=principal, conn=None)
+    assert exc.value.status_code == 403
+
+
+def test_viewer_token_refused_off_surface(viewer_env):
+    """Same fail-closed data surface as the owner's service token."""
+    for path in ["/api/admin/users", "/auth/tokens", "/api/data-apps/demo/deploy", "/api/query/hybrid", "/api/sharing/groups"]:
+        principal, reason = _resolve_viewer(_mint_viewer_token(), path=path)
+        assert principal is None, path
+        assert reason == "pat_scope_forbidden", (path, reason)
+    # And no request at all (git smart-HTTP, MCP-over-HTTP) -> refused.
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    principal, reason = resolve_token_to_user(None, _mint_viewer_token(), None)
+    assert principal is None and reason == "pat_scope_forbidden"
+
+
+def test_viewer_token_refused_when_app_is_back_in_owner_mode(viewer_env):
+    """Flipping `data_identity` back kills outstanding tokens on the next
+    request — the token bakes in no authority."""
+    viewer_env["row"] = _viewer_app_row(data_identity="owner")
+    principal, reason = _resolve_viewer(_mint_viewer_token())
+    assert principal is None and reason == "pat_scope_forbidden"
+    viewer_env["row"] = _viewer_app_row()
+    del viewer_env["row"]["data_identity"]  # a DuckDB-shaped row: no column at all
+    principal, reason = _resolve_viewer(_mint_viewer_token())
+    assert principal is None and reason == "pat_scope_forbidden"
+
+
+def test_viewer_token_refused_for_a_recreated_or_missing_or_linked_app(viewer_env):
+    # slug reused by a NEW row after delete+recreate: app_id no longer matches
+    viewer_env["row"] = _viewer_app_row(id="app_other")
+    assert _resolve_viewer(_mint_viewer_token()) == (None, "invalid_token")
+    # gone
+    viewer_env["row"] = None
+    assert _resolve_viewer(_mint_viewer_token()) == (None, "invalid_token")
+    # linked (externally hosted) apps have no container and never viewer mode
+    viewer_env["row"] = _viewer_app_row(repo_mode="linked")
+    assert _resolve_viewer(_mint_viewer_token()) == (None, "invalid_token")
+
+
+def test_viewer_token_refused_when_the_viewer_lost_the_grant(viewer_env):
+    """u2 is a real user with no grant on the app (and not its owner) — a
+    token minted for them (e.g. before an admin revoked their group's grant)
+    is refused live, not at `exp`."""
+    principal, reason = _resolve_viewer(_mint_viewer_token(sub="u2", email="viewer@test.com"))
+    assert principal is None and reason == "pat_scope_forbidden"
+
+
+def test_viewer_token_refused_for_a_deactivated_or_unknown_viewer(viewer_env):
+    from src.db import get_system_db
+
+    assert _resolve_viewer(_mint_viewer_token(sub="ghost", email="g@test.com")) == (None, "user_not_found")
+    conn = get_system_db()
+    conn.execute("UPDATE users SET active = false WHERE id = 'u2'")
+    conn.close()
+    assert _resolve_viewer(_mint_viewer_token(sub="u2", email="viewer@test.com")) == (None, "deactivated")
+
+
+def test_viewer_typ_with_a_foreign_scope_never_yields_a_user_dict(viewer_env):
+    """Either signal alone lands in the viewer branch; the branch then
+    requires both. A `typ=data_app_viewer` token wearing some other scope
+    must not fall through to the generic path and come back as a user."""
+    principal, reason = _resolve_viewer(_mint_viewer_token(scope="cli-login"))
+    assert principal is None and reason == "invalid_token"
+    principal, reason = _resolve_viewer(_mint_viewer_token(typ="pat"))  # viewer scope, wrong typ
+    assert principal is None and reason == "invalid_token"
+
+
+def test_viewer_principal_binds_row_policies_and_audit_to_the_viewer(viewer_env):
+    """The two seams that used to read `owner_user_id` off every principal."""
+    from app.api.query import _identity_for_audit
+    from src.access_policy import _resolve_identity
+    from src.audit_helpers import identity_for_audit
+
+    # Viewer u2 needs a grant to resolve — grant via the owner-equals-viewer
+    # shortcut instead: u1 is both. The seams are then checked on a
+    # hand-built principal with DISTINCT owner/viewer to prove which side wins.
+    from app.auth.session_principal import DataAppViewerPrincipal
+
+    p = DataAppViewerPrincipal(
+        slug="demo",
+        app_id="app_demo1",
+        owner_user_id="u1",
+        owner_email="owner@test.com",
+        viewer_user_id="u2",
+        viewer_email="viewer@test.com",
+        intersection={},
+    )
+    uid, email, _groups = _resolve_identity(p, table_id="t")
+    assert (uid, email) == ("u2", "viewer@test.com")
+    assert identity_for_audit(p) == ("u2", "viewer@test.com")
+    assert _identity_for_audit(p) == ("u2", "viewer@test.com")
+
+
+# ---------------------------------------------------------------------------
+# HTTP-level scope tests — the app-owned tables surface (task C).
+#
+# `data_app_tables_repo()` is PG-only (A3 ratchet); this whole test module
+# runs on the DuckDB-backed `shared_app` fixture, so a request that clears
+# authorization still hits `RequiresPostgresBackend` -> a typed 501 the
+# instant it needs the declaration repository. That 501 IS this file's
+# "authorization passed" signal for a PG-only feature under a DuckDB-backed
+# test client — see `tests/test_data_app_tables_endpoint_duckdb.py` for the
+# full, dedicated 501-contract coverage. A 403 here always means the
+# authorization check itself fired, never the backend gap.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tables_client(client, tmp_path, monkeypatch):
+    """`client` (real user `u1`/owner@test.com) plus `data_apps.enabled=true`
+    and two seeded app rows owned by `u1` — `demo-a` and `demo-b` — so a
+    `data-app:demo-a` service token can be tested against both its own app
+    and a sibling one owned by the SAME user.
+    """
+    import yaml
+
+    import app.instance_config as instance_config
+    from src.db import get_system_db
+    from src.repositories.data_apps import DataAppsRepository
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
+    instance_config._instance_config = None
+
+    conn = get_system_db()
+    try:
+        repo = DataAppsRepository(conn)
+        repo.create(slug="demo-a", name="Demo A", owner_user_id="u1")
+        repo.create(slug="demo-b", name="Demo B", owner_user_id="u1")
+    finally:
+        conn.close()
+
+    return client
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+class TestTablesServiceTokenScope:
+    def test_a_service_token_cannot_reach_a_different_apps_tables(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.get("/api/data-apps/demo-b/tables", headers=_auth(token))
+        assert resp.status_code == 403
+
+    def test_own_slug_service_token_is_refused_on_delete(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.delete("/api/data-apps/demo-a/tables/answers", headers=_auth(token))
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "service_token_cannot_delete"
+
+    def test_own_slug_service_token_passes_authorization_on_list(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.get("/api/data-apps/demo-a/tables", headers=_auth(token))
+        # Cleared RBAC, hit the PG-only gate next — never a 403.
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"
+
+    def test_own_slug_service_token_passes_authorization_on_declare(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.put(
+            "/api/data-apps/demo-a/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"
+
+    def test_own_slug_service_token_passes_authorization_on_append(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.post(
+            "/api/data-apps/demo-a/tables/answers/rows",
+            json={"rows": [{"q1": "a"}]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"

@@ -272,9 +272,23 @@ class UserRepository:
         bounded, server-filtered window instead of pulling every account to
         the client. ``EXISTS`` (not a JOIN) keeps the row set free of
         duplicates when a user holds the same group via multiple sources.
+
+        Also the SOLE "add someone to a group" picker in the product
+        (``group_drawer.js``'s new-group seeding and ``admin_access.html``'s
+        per-group member-add search both call ``GET /api/users?search=``) —
+        deliberately does NOT exclude ``kind='service'`` rows (issue #1534):
+        granting a service account its own scoped group membership is
+        exactly the point of the feature, on both the admin listing and the
+        picker. DuckDB has no ``kind`` column to filter on regardless
+        (frozen post-A3 schema).
         """
-        clauses: List[str] = []
-        params: List[Any] = []
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        # Mirrors the PG sibling: service accounts stay in the picker, the
+        # seeded system identities drop out (#2256). Matched by address here
+        # for want of a `kind` column.
+        clauses: List[str] = [f"lower(u.email) NOT IN ({','.join('?' for _ in SYSTEM_IDENTITY_EMAILS)})"]
+        params: List[Any] = list(SYSTEM_IDENTITY_EMAILS)
         if search:
             clauses.append("(u.email ILIKE ? OR u.name ILIKE ?)")
             like = f"%{search}%"
@@ -295,6 +309,23 @@ class UserRepository:
 
     def count_all(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+    def count_people(self) -> int:
+        """PG sibling's answer, reached without a ``kind`` column.
+
+        A service account cannot exist on this backend
+        (``create_service_account`` is PG-only), so the only non-people rows
+        here are the seeded system identities — and those are known by
+        address. Same number as ``UsersPgRepository.count_people``.
+        """
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        placeholders = ",".join("?" for _ in SYSTEM_IDENTITY_EMAILS)
+        row = self.conn.execute(
+            f"SELECT COUNT(*) FROM users WHERE lower(email) NOT IN ({placeholders})",  # noqa: S608
+            list(SYSTEM_IDENTITY_EMAILS),
+        ).fetchone()
+        return int(row[0]) if row else 0
 
     def any_password_holder(self, exclude_email: Optional[str] = None) -> bool:
         """Whether at least one user row holds a password hash — a
@@ -472,6 +503,18 @@ class UserRepository:
         ``LlmUsageRepository.insert_batch``'s ``caller_user_id`` no-op."""
         return None
 
+    def mark_system_identity(self, user_id: str) -> None:
+        """No-op sibling of ``UsersPgRepository.mark_system_identity``.
+
+        This backend has no ``kind`` column (frozen post-A3 schema), so
+        there is nothing to write. The answer stays correct anyway:
+        ``src.service_accounts.is_system_identity`` falls back to the
+        address, and ``count_people`` here excludes the same three by
+        address. Kept as a real method so the seeds call one name on both
+        backends.
+        """
+        return None
+
     def delete(self, user_id: str) -> None:
         """Delete user + cascade their group memberships."""
         self.conn.execute(
@@ -479,3 +522,23 @@ class UserRepository:
             [user_id],
         )
         self.conn.execute("DELETE FROM users WHERE id = ?", [user_id])
+
+    # -----------------------------------------------------------------
+    # Service accounts (issue #1534) — PG-only (A3 ratchet). DuckDB's
+    # `users` table has no `kind` column at all (frozen post-A3 schema), so
+    # there is no sensible no-op the way `revoke_sessions` has one: "create
+    # an identity flagged with a column that does not exist" and "list rows
+    # by that column" both raise the typed error instead, which
+    # `app/main.py`'s app-wide handler turns into a clean 501 rather than an
+    # unhandled crash.
+    # -----------------------------------------------------------------
+
+    def create_service_account(self, id: str, email: str, name: str) -> None:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def list_service_accounts(self) -> List[Dict[str, Any]]:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")

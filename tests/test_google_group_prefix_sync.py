@@ -297,7 +297,12 @@ class TestSystemMapping:
         finally:
             conn.close()
 
-    def test_everyone_email_routes_to_seeded_everyone_row(self, google_callback_env):
+    def test_the_everyone_email_becomes_an_ordinary_synced_group(self, google_callback_env):
+        """It used to be routed INTO the seeded ``Everyone`` row, which is what
+        made "everyone" mean a subset of the instance on a mirrored
+        deployment. Since 0098 the address takes the ordinary path: a group
+        named after the Workspace email, created by the sync like any other,
+        while ``Everyone`` keeps meaning every account."""
         env = google_callback_env
         env["monkeypatch"].setenv("AGNES_GOOGLE_GROUP_PREFIX", "grp_acme_")
         env["monkeypatch"].setenv("AGNES_GROUP_EVERYONE_EMAIL", "grp_acme_everyone@example.com")
@@ -319,32 +324,32 @@ class TestSystemMapping:
             )
 
             ug = UserGroupsRepository(conn)
-            assert ug.get_by_name("grp_acme_everyone@example.com") is None
-
-            everyone_row = ug.get_by_name("Everyone")
-            assert everyone_row is not None
-            assert everyone_row["is_system"] is True
+            mirrored = ug.get_by_name("grp_acme_everyone@example.com")
+            assert mirrored is not None, "the Workspace group got no group of its own"
+            assert mirrored["created_by"] == "system:google-sync"
+            assert not mirrored["is_system"], "it is an ordinary audience, not a system row"
 
             user = UserRepository(conn).get_by_email("tester@example.com")
             group_ids = UserGroupMembersRepository(conn).list_groups_for_user(user["id"])
-            assert everyone_row["id"] in group_ids
+            assert mirrored["id"] in group_ids, "the sync did not write the membership"
         finally:
             conn.close()
 
-    def test_everyone_email_set_first_signin_has_no_system_seed_row(self, google_callback_env):
-        """Issue #748 dual-mode, Workspace-controlled half: when
-        AGNES_GROUP_EVERYONE_EMAIL is set, a brand-new user's Everyone
-        membership must come ONLY from google_sync (the row asserted in
-        test_everyone_email_routes_to_seeded_everyone_row above) — the
-        auto-grant-at-creation helper (app.auth.group_sync.ensure_everyone_membership)
-        must no-op and NOT add a competing system_seed row.
+    def test_a_first_signin_joins_everyone_even_with_the_legacy_env_set(self, google_callback_env):
+        """The inverse of what issue #748 asserted, and deliberately so.
+
+        With ``AGNES_GROUP_EVERYONE_EMAIL`` set, the auto-grant used to no-op
+        so it would not write a ``system_seed`` row competing with the
+        Workspace-owned membership of the same seeded group. Nothing mirrors
+        ``Everyone`` any more, so there is no competition and no reason to
+        withhold the row — and withholding it on a stale env value would
+        leave the account outside the audience every default is written for.
         """
         env = google_callback_env
         env["monkeypatch"].setenv("AGNES_GROUP_EVERYONE_EMAIL", "grp_acme_everyone@example.com")
         # No prefix and no matching group in the fetch — isolates the
-        # creation-time helper from the google_sync write path entirely,
-        # so any Everyone row found afterward must have come from the
-        # (should-be-skipped) auto-grant helper.
+        # creation-time helper from the google_sync write path entirely, so
+        # any Everyone row found afterward must have come from the auto-grant.
         _set_fetch(env["monkeypatch"], ["unrelated@example.com"])
 
         env["client"].get("/auth/google/callback?code=x&state=y")
@@ -361,8 +366,8 @@ class TestSystemMapping:
             assert user is not None
             everyone_row = UserGroupsRepository(conn).get_by_name("Everyone")
             group_ids = UserGroupMembersRepository(conn).list_groups_for_user(user["id"])
-            assert everyone_row["id"] not in group_ids, (
-                "ensure_everyone_membership must no-op when AGNES_GROUP_EVERYONE_EMAIL is set"
+            assert everyone_row["id"] in group_ids, (
+                "the legacy env var must no longer suppress the Everyone auto-grant"
             )
         finally:
             conn.close()
@@ -613,3 +618,76 @@ class TestSharePointAclSyncManagedGuard:
         )
         assert r.status_code == 409
         assert r.json()["detail"]["code"] == "sharepoint_managed_readonly"
+
+
+class TestMicrosoftSyncManagedGuard:
+    """`_SYNC_MANAGED_SENTINELS` also covers the login-time Microsoft Entra
+    ID group sync (`created_by='system:microsoft-sync'`) — a distinct
+    sentinel/code from both Google's and SharePoint's, even though a
+    Microsoft-synced group shares SharePoint's `entra:<oid>` naming (both
+    key the same Entra group identically, see `src.entra_identity`)."""
+
+    @pytest.fixture
+    def admin_client_with_microsoft_group(self, tmp_path, monkeypatch, shared_app):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-32chars-minimum!!!!!")
+
+        from app.auth.jwt import create_access_token
+        from src.db import get_system_db
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
+        from src.repositories.users import UserRepository
+
+        conn = get_system_db()
+        try:
+            ur = UserRepository(conn)
+            ur.create(id="admin1", email="admin@x", name="Admin1")
+            ug = UserGroupsRepository(conn)
+            admin_id = ug.get_by_name("Admin")["id"]
+            UserGroupMembersRepository(conn).add_member("admin1", admin_id, source="system_seed")
+            ug.ensure("entra:ms-test-oid", created_by="system:microsoft-sync")
+        finally:
+            conn.close()
+
+        client = TestClient(shared_app, follow_redirects=False)
+        token = create_access_token("admin1", "admin@x")
+        client.cookies.set("access_token", token)
+        return client
+
+    def _gid(self, name):
+        from src.db import get_system_db
+        from src.repositories.user_groups import UserGroupsRepository
+
+        conn = get_system_db()
+        try:
+            return UserGroupsRepository(conn).get_by_name(name)["id"]
+        finally:
+            conn.close()
+
+    def test_is_google_managed_is_false_for_a_microsoft_group(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from app.api.access import _is_google_managed
+
+        g = {"name": "entra:ms-test-oid", "is_system": False, "created_by": "system:microsoft-sync"}
+        assert _is_google_managed(g) is False
+
+    def test_patch_microsoft_managed_returns_409(self, admin_client_with_microsoft_group):
+        gid = self._gid("entra:ms-test-oid")
+        r = admin_client_with_microsoft_group.patch(f"/api/admin/groups/{gid}", json={"name": "renamed"})
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "microsoft_managed_readonly"
+
+    def test_delete_microsoft_managed_returns_409(self, admin_client_with_microsoft_group):
+        gid = self._gid("entra:ms-test-oid")
+        r = admin_client_with_microsoft_group.delete(f"/api/admin/groups/{gid}")
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "microsoft_managed_readonly"
+
+    def test_add_member_to_microsoft_managed_returns_409(self, admin_client_with_microsoft_group):
+        gid = self._gid("entra:ms-test-oid")
+        r = admin_client_with_microsoft_group.post(
+            f"/api/admin/groups/{gid}/members",
+            json={"email": "admin@x"},
+        )
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == "microsoft_managed_readonly"

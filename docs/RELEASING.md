@@ -7,8 +7,8 @@ away**.
 
 ## Changelog discipline — non-negotiable
 
-**Every PR that adds, removes, or changes user-visible behavior MUST update
-`CHANGELOG.md` in the same PR.** No exceptions, no follow-ups, no "I'll do it
+**Every PR that adds, removes, or changes user-visible behavior MUST add a
+CHANGELOG fragment (`changelog.d/<slug>.md`) in the same PR.** No exceptions, no follow-ups, no "I'll do it
 after merge". User-visible = anything an operator, end-user, or downstream
 integrator can observe: CLI flags / output / exit codes, REST endpoints /
 payloads / status codes, web UI, `instance.yaml` schema, env vars,
@@ -16,8 +16,15 @@ payloads / status codes, web UI, `instance.yaml` schema, env vars,
 behaviors, breaking changes, security fixes.
 
 **How:**
-- Add a bullet under the topmost `## [Unreleased]` heading (create one if
-  missing — it sits above the latest released version).
+- Create `changelog.d/<slug>.md` (any unique name; the branch slug works) with
+  `### <Group>` headings and bullets — the format is `changelog.d/README.md`.
+  Never write the bullet under `## [Unreleased]` in `CHANGELOG.md`: that
+  section is assembled by the daily cut, and `tests/test_changelog_integrity.py`
+  rejects an inline bullet. One file per PR is what makes two PRs unable to
+  conflict on the changelog (#2295: 34 of 37 conflicts across two long runs).
+- The cut folds every fragment into `[Unreleased]` in filename order, renames
+  the section, and deletes the fragment files — so the released `CHANGELOG.md`
+  looks exactly as before.
 - Group by `### Added` / `### Changed` / `### Fixed` / `### Removed` /
   `### Internal` (Keep-a-Changelog sections).
 - Mark breaking changes with `**BREAKING**` at the start of the bullet —
@@ -34,12 +41,15 @@ logic.
 
 ## Release-cut is a dedicated cut PR — non-negotiable
 
-**Feature PRs never bump `pyproject.toml`, rename `## [Unreleased]`, or touch
-`server.json`'s version field. They only ever add a bullet under
-`## [Unreleased]`** (see the Changelog discipline section above — unchanged).
+**Feature PRs never bump `pyproject.toml`, rename `## [Unreleased]`, edit
+`CHANGELOG.md`, or touch `server.json`'s version field. They only ever add a
+`changelog.d/` fragment** (see the Changelog discipline section above).
 The version bump + CHANGELOG rename is cut once a day by
 `.github/workflows/daily-cut.yml`, which opens a PR labeled `release-cut` for
-a human to review and merge. It never merges or tags anything itself.
+a human to review and merge. It never merges or tags anything itself. After
+the bump it runs `uv lock`, so `uv.lock`'s own version line follows
+`pyproject.toml` — the image installs from the lock behind CI's blocking
+`lock-check`, and a cut PR that skipped this would fail its own checks.
 
 This replaces the old rule ("the release-cut ships in the same PR that earns
 the version"), which made whichever PR happened to land last-with-content in
@@ -54,35 +64,74 @@ a day.
 ### The three version segments
 
 - **Minor (`X.Y+1.0`) — the daily batch.** `daily-cut.yml`'s default and its
-  scheduled (cron) run always use this. Every bullet accumulated under
-  `[Unreleased]` since the last cut ships together.
+  scheduled (cron) run always use this. Every fragment accumulated under
+  `changelog.d/` since the last cut ships together.
 - **Patch (`X.Y.Z+1`) — emergency hotfix only.** Dispatch `daily-cut.yml`
   manually with `bump: patch` (`gh workflow run daily-cut.yml -f bump=patch`)
-  to ship immediately, outside the daily cadence. It still ships the
-  *entire* current `[Unreleased]` content — if unrelated in-flight work has
+  to ship immediately, outside the daily cadence. It still ships *every*
+  pending fragment — if unrelated in-flight work has
   already merged, prefer waiting for the next scheduled minor cut instead.
 - **Major (`X+1.0.0`) — milestone, human decision.** Dispatch with `bump:
   major` only when the team has actually decided this cut is a milestone
   boundary; never automatic.
 
-### The train-driver role
+### Landing PRs through the merge queue
 
-A human (or an agent session acting for one) merges the ready PR queue
-completely *first*, then reviews and merges the cut PR — in that order. Once
-a cut PR is open, treat it as a short lock on `main`: merging more feature
-PRs while it sits open means `main`'s `[Unreleased]` keeps growing
-underneath a cut branch that already snapshotted an older state of that same
-section, and merging the stale cut PR on top risks the same kind of
-same-region collision this workflow exists to avoid. `daily-cut.yml` won't
-open a second cut PR while one is already open (it checks for an open PR
-carrying the `release-cut` label first), so the practical rule is: **flush
-the queue, then merge the cut PR, in that order, before resuming feature
-merges.** If the cut PR ends up showing a merge conflict against a newer
-`main` (the queue wasn't fully flushed before someone merged past it), close
-it and re-dispatch `daily-cut.yml` rather than resolving the conflict by
-hand — a hand-resolved overlap on `[Unreleased]` is exactly the collision
-class this exists to prevent. Bullets that land after a cut PR opened simply
-ride into the next day's cut; that is expected, not a bug.
+Since 2026-09-07 `main` has a GitHub **merge queue** (ruleset *Merge queue on
+main*: merge-commit method, `ALLGREEN` grouping, up to five entries per group,
+60 min check timeout; the `internal` team can bypass it — see the last bullet
+below for when that is legitimate)
+and its "require branch up to date" rule is off. This is the automated form of the merge train that used to land
+most of `main` as `Train N: #…`; the hand-driven train is retired.
+
+- **Queue a ready PR** with `gh pr merge <N> --merge --auto`
+  or "Merge when ready" in the UI (GitHub deletes the head branch after the queue merges it (repo setting *Automatically delete head branches*).) The queue creates a temporary branch with
+  `main` + the queued PRs, `ci.yml` runs on that `merge_group` event, and the
+  required checks (`test`, `docker-build`) must pass on the merged result
+  before it lands. A group in which one entry fails is re-formed without it.
+- **Do not update a PR's branch because `main` moved.** BEHIND is the normal
+  state between queue runs; the queue tests the combination.
+- **One approving review gates entry to the queue**, evaluated by the queue
+  itself — ruleset bypass does not apply inside it. For an organization
+  member's PR a clean Devin verdict supplies that approval
+  (`.github/workflows/devin-clean-approves.yml`, added in #2339: approves on "No Issues
+  Found", dismisses its approval when a later verdict lists issues), so the
+  gate is CI green + Devin clean. The approval persists across later pushes,
+  as a human's does under this ruleset — Devin re-reviews only some pushes,
+  so pinning approval to one commit would strand most PRs. Findings you fixed
+  count as addressed once every Devin thread is resolved and the head has
+  either moved past the reviewed commit or — after a rebase, which makes the
+  head "diverged" rather than "ahead" — been analysed by Devin without a new
+  issue posted at it (Devin's own "Devin Review" commit status on the head is the
+  witness — only a status the Devin app itself created counts, never one merely
+  named like it). A head Devin never analysed still needs a fresh verdict or a person. An outside collaborator's PR needs a human approval; so does the cut
+  PR (its commits are `github-actions[bot]`'s own, which the bridge cannot
+  self-approve). A blocked PR names that approver.
+- **The cut PR rides the same queue.** Queue it after the feature PRs you
+  want in that version have landed. A fragment merged after the cut PR opened
+  is a new file under `changelog.d/` and does not collide with the cut branch;
+  it rides the next day's cut. A cut PR that *does* conflict with `main` (one
+  cut before fragments existed, or a hand-edited `CHANGELOG.md`) is closed and
+  `daily-cut.yml` re-dispatched — never hand-resolved, since a hand-resolved
+  cut is exactly the collision class the cut PR exists to prevent.
+  `daily-cut.yml` will not open a second cut PR while one is open (it checks
+  for the `release-cut` label first).
+- **Bypassing the queue is the exception, and you say why.** Members of the
+  `internal` team can merge directly (`gh pr merge <N> --merge --admin`, or
+  the "bypass rules" checkbox), which skips the queue and the review rule;
+  classic branch protection still requires `test` and `docker-build` green,
+  so a bypass merge is "not re-tested against current `main`", never
+  "untested". Legitimate reasons: a hotfix, the cut PR (its bot commits can
+  never get the bridge's approval), or a PR Devin never ANALYSED after its
+  last push (no "Devin Review" status on the head) and so has no approval.
+  A rebased PR whose head Devin did analyse is not such a case — the bridge
+  approves it once every thread is resolved. Put the
+  reason in the merge commit or a PR comment. Everything else goes through the
+  queue with `gh pr merge <N> --merge --auto`.
+- **Changing the queue's behaviour** (merge method, group size, timeout) is a
+  ruleset edit (`gh api repos/<owner>/<repo>/rulesets/<id>`), not a per-PR
+  flag; `--merge` on the `gh` command line only has to be *a* method so `gh`
+  runs non-interactively.
 
 ### Post-merge: tag + Release
 
@@ -117,6 +166,7 @@ from an environment that can push branches but can't dispatch a workflow:
 python3 scripts/release_cut.py --bump patch   # or --bump minor / --bump major
 git checkout -b release-cut/v<version>
 git add CHANGELOG.md pyproject.toml server.json
+git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
 git commit -m "release: <version>"
 git push -u origin HEAD
 gh pr create --label release-cut --title "release: <version>" --body "..."
@@ -124,8 +174,8 @@ gh pr create --label release-cut --title "release: <version>" --body "..."
 
 `--dry-run --json` prints the computed plan (next version, the bullets it
 would ship) without writing anything — use it to sanity-check before
-committing. An empty `[Unreleased]` is a no-op (exit 0, nothing written), so
-running it speculatively is always safe.
+committing. Nothing pending (no fragment, empty `[Unreleased]`) is a no-op
+(exit 0, nothing written), so running it speculatively is always safe.
 
 ## Release workflow — concrete recipe
 
@@ -141,11 +191,11 @@ cd agnes-<topic> && git checkout -b zs/<branch-name>
 # 2. Make the change + tests. Run the AREA pytest while iterating
 #    (e.g. `pytest tests/test_X.py -p no:xdist -q`).
 
-# 3. Add a CHANGELOG bullet under [Unreleased].
-#    Group: Added | Changed | Fixed | Removed | Internal
-#    Mark BREAKING with **BREAKING** prefix.
-#    Do NOT touch pyproject.toml, server.json, or the [Unreleased] heading
-#    itself — that is the cut PR's job, not this one's.
+# 3. Add a CHANGELOG fragment: changelog.d/<slug>.md with
+#    `### Added|Changed|Fixed|Removed|Internal` headings + bullets
+#    (format: changelog.d/README.md). Mark BREAKING with **BREAKING** prefix.
+#    Do NOT touch CHANGELOG.md, pyproject.toml or server.json — the cut PR
+#    folds the fragments in and owns the version.
 
 # 4. Commit the change(s).
 
@@ -155,12 +205,14 @@ cd agnes-<topic> && git checkout -b zs/<branch-name>
 #    subprocess timeout) are OK to ignore; verify by reverting your
 #    diff and reproducing on bare main.
 
-# 6. Push branch + open PR + enable auto-merge SQUASH:
+# 6. Push branch + open PR + queue it (the merge queue lands it once the
+#    required checks pass on main + this PR; the queue's own merge method
+#    applies, see § Landing PRs through the merge queue):
 #    git push -u origin HEAD
 #    gh pr create --repo keboola/agnes-the-ai-analyst \
 #      --head <branch> --title "<...>" --body "<...>"
 #    gh pr merge <N> --repo keboola/agnes-the-ai-analyst \
-#      --squash --auto --delete-branch
+#      --merge --auto
 ```
 
 That's it for a feature PR — no version bump, no tag, no Release. The cut
@@ -178,16 +230,22 @@ writes that field, there is no drift to reconcile and no need to cross-check
 
 ### Authoring expectations on the PR
 
-- **Self-PRs** (you're both author and reviewer): GitHub forbids self-approve.
-  If branch protection requires N approving reviews (we don't today —
-  `required_approving_review_count = 0`), you need someone else to approve. With
-  our current 0-review setup, self-PRs can still merge automatically once
-  required CI passes.
+- **Approval to enter the queue.** The ruleset requires one approving review,
+  evaluated by the queue itself, so nobody's bypass helps and GitHub still
+  forbids self-approval. For an organization member's PR the approval comes
+  from Devin's clean verdict (`.github/workflows/devin-clean-approves.yml`,
+  added in #2339): fix what Devin flagged, push, wait for the re-review. The
+  approval persists across later pushes and falls only to a later Devin
+  review that lists issues. An outside
+  collaborator's PR and the cut PR need a person other than the author to
+  approve (`gh pr review <N> --approve`).
 - **Other people's PRs you're taking over**: dismiss any prior
-  CHANGES_REQUESTED reviews (yours or someone else's) before auto-merge can
-  fire. `gh pr review <N> --approve --body "..."` after pushing your fixes.
-- **Devin Review**: not a required check today; runs in parallel and posts a
-  comment. Don't wait on it for merge unless the human reviewer explicitly asks.
+  CHANGES_REQUESTED reviews (yours or someone else's) before the queue will
+  take the PR; after pushing your fixes, wait for Devin's verdict (member PR)
+  or get the human approval.
+- **Devin Review**: not a required status check, but no longer advisory for a
+  member's PR — its verdict IS the approval. Read its findings; a verdict that
+  lists issues keeps the PR out of the queue until the next clean one.
 
 ### CI quirks you WILL hit
 
@@ -199,16 +257,22 @@ writes that field, there is no drift to reconcile and no need to cross-check
   `pass` and `fail` rows, the `fail` row is from an older auto-cancelled SHA.
   Verify with `gh api repos/keboola/agnes-the-ai-analyst/commits/<sha>/check-runs`
   — the raw API distinguishes `cancelled` from `failure` truthfully.
-- **Branch protection's "strict" mode caches cancelled `test` as blocking** even
-  after newer `test` runs succeed. Symptom: `mergeable_state: blocked` despite
-  all required checks green on the latest SHA. Fix: re-run the cancelled
-  `Release` workflow run (`gh run rerun <run-id>`); once its `test` job lands as
-  success, the block clears. We've hit this on PRs #273, #281, #285, #286.
+- **(Historical, pre-2026-09-07) branch protection's "strict" mode cached a
+  cancelled `test` as blocking** even after newer `test` runs succeeded;
+  the fix was to re-run the cancelled `Release` run (`gh run rerun <run-id>`).
+  The strict (up-to-date) rule is off now and the merge queue owns the
+  "tested against current `main`" guarantee, so this block can no longer
+  occur. Kept because PRs #273, #281, #285, #286 in the history reference it.
 - **Required checks** (per branch protection): `test` + `docker-build` only.
   Other workflows (`cli-wheel-clean-install`, `build-and-push`,
-  `Release`-pipeline, Devin Review) are advisory — green/red doesn't gate merge.
+  `Release`-pipeline) are advisory — green/red doesn't gate merge. Devin Review
+  is not a required check either, but its clean verdict is what supplies the
+  approving review an organization member's PR needs to enter the queue (see
+  § Landing PRs through the merge queue).
 - **`enforce_admins: true`** in branch protection means `--admin` flag on
   `gh pr merge` does NOT bypass. Don't try; just fix the underlying block.
+- **A cut PR's CI needs one click before it can merge.** See § A cut PR
+  arrives with its CI unapproved below.
 - **`lint-workflows.yml` is advisory.** Triggered on changes to
   `.github/workflows/**` or `scripts/ops/**.sh`. Runs `actionlint` on
   workflow YAMLs + `shellcheck --severity=warning` on freestanding ops
@@ -218,23 +282,91 @@ writes that field, there is no drift to reconcile and no need to cross-check
   warning+ severity — info/style findings ride through, real bugs break
   CI.
 
+### A cut PR arrives with its CI unapproved
+
+`daily-cut.yml` opens the cut PR as `github-actions[bot]`, and GitHub queues
+the `pull_request` workflow run for a bot-opened PR in **`action_required`**
+— created, but not started. Until someone clicks **Approve and run
+workflows** on it, `test` and `docker-build` never report, so `gh pr merge`
+answers:
+
+    405  Repository rule violations found
+         2 of 2 required status checks are expected
+
+That is the whole thing: one click, then merge normally. Nothing is broken
+and no special privilege is involved — the run exists and is waiting.
+
+**If you are not a human, you cannot give that click.** The REST equivalent,
+`POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`, answers
+
+    403  Resource not accessible by integration
+
+to an integration token — the `actions: write` permission an app can be
+granted does not cover approving a queued-for-approval run. There is no
+token scope to add and no retry that helps. So a non-human release driver
+should not open a cut through `daily-cut.yml` at all and then get stuck one
+click short of merging; take the § Emergency path when Actions dispatch
+isn't available above instead. Cutting by hand with `scripts/release_cut.py`
+and opening the PR under your own identity produces the *same* diff, and its
+`pull_request` run starts immediately — the queue-for-approval rule keys on
+who opened the PR, not on what the branch contains. 0.97.0 shipped this way.
+
+**Until 2026-09-07 the same 405 had a second, unrelated cause: a branch that
+was behind.** Branch protection's "require branches to be up to date" rule
+evaluated the required checks against the CURRENT base, so a PR whose `test`
+and `docker-build` were green — but whose head predated the latest `main` —
+was refused with that identical message, and the fix was to update the branch.
+That rule is off now and the merge queue tests the merged result itself, so a
+PR reading `mergeable_state: behind` is not refused: queue it. If you still
+see the 405 on a behind PR, the cause is the unapproved-run one above (check
+`blocked` and the never-reported checks), never the staleness. Worth stating
+because the message names neither cause, so the one that comes to mind is
+whichever you debugged last — and this one no longer exists.
+
+**Do not reach for `gh workflow run ci.yml` instead.** It looks like the
+obvious workaround and it is not one. A `workflow_dispatch` run does put
+green check-runs on the PR's head SHA — 18 of them on the 0.97.0 cut,
+`test` and `docker-build` among them — and the merge is refused anyway with
+that same message. Tested on two separate cut PRs (#2144, #2159). The
+required contexts want the run from the `pull_request` event; the dispatched
+one does not stand in for it. The dispatch is still useful for *checking* a
+cut's content before approving, but it does not open the gate.
+
+Two things that make this easy to misdiagnose:
+
+- `mergeable_state` reads **`blocked`** in this state. Everywhere else in
+  this repo that means "review required", and here it does not — nothing
+  about approving the PR will clear it.
+- The check tab looks *empty* rather than red, so it reads as "CI never ran"
+  rather than "CI is waiting for you".
+
+For the record of what a healthy cut looks like: on 0.96.0's cut the
+`pull_request` run was created at `06:15:52`, the same minute the bot pushed
+the branch, and shows `run_attempt: 2` — the attempt bump is the approve/
+re-run click, not a second push.
+
 ### Recovery when something derails
 
 - **Force-pushed and lost auto-merge?** GitHub *usually* preserves auto-merge
   across force-pushes for the same PR; if it cleared, just re-run
-  `gh pr merge <N> --squash --auto --delete-branch`.
-- **A cut PR went stale (merge conflict against a newer `main`)?** The queue
-  wasn't fully flushed before something else merged past it — close the
+  `gh pr merge <N> --merge --auto` to re-queue it.
+- **A cut PR went stale (merge conflict against a newer `main`)?** Close the
   stale cut PR and re-dispatch `daily-cut.yml` rather than resolving the
-  conflict by hand (see § The train-driver role above). Closing the PR
-  leaves its `release-cut/vX.Y.Z` branch behind on the remote; there is
-  nothing to clean up first — the branch is workflow-owned, and the
-  re-dispatch force-pushes over it when it computes the same version.
+  conflict by hand (see § Landing PRs through the merge queue above).
+  Closing the PR leaves its `release-cut/vX.Y.Z` branch behind on the
+  remote; there is nothing to clean up first — the branch is workflow-owned,
+  and the re-dispatch force-pushes over it when it computes the same version.
 - **Wrong version number tagged?** `git tag -d vX.Y.Z && git push --delete
   origin vX.Y.Z` then re-tag against the right SHA. Update the GitHub Release if
   you already created it.
 
 ### CHANGELOG merge hazards
+
+**Since #2295 a feature PR does not touch `CHANGELOG.md` at all** — its entry
+is a `changelog.d/` fragment, folded in by the cut. A `main` merge into a
+feature branch therefore no longer has a `CHANGELOG.md` side of yours to
+relocate, and neither failure mode below can start from a feature PR. The
+section stays for the cut PR itself and for branches that predate fragments.
 
 **The dedicated cut PR (above) eliminated failure mode 2 below, not failure
 mode 1.** Feature PRs never rename `[Unreleased]` or bump the version, so two
@@ -486,8 +618,8 @@ manually with the VM resource address — typical workflow_dispatch input is
 
 ## Appendix: CHANGELOG entry skeleton
 
-Copy this when adding to `## [Unreleased]` in `CHANGELOG.md`. Drop the sections
-you don't need; keep the Keep-a-Changelog order.
+Copy this into `changelog.d/<slug>.md`. Drop the sections you don't need; keep
+the Keep-a-Changelog order.
 
 ```markdown
 ### Added
@@ -506,8 +638,9 @@ you don't need; keep the Keep-a-Changelog order.
 - Refactors, test additions, dependency bumps with no behavior change.
 ```
 
-The daily cut PR (`.github/workflows/daily-cut.yml`) renames
-`## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and adds a fresh empty
+The daily cut PR (`.github/workflows/daily-cut.yml`) folds every
+`changelog.d/` fragment into `## [Unreleased]`, renames it to
+`## [X.Y.Z] - YYYY-MM-DD`, deletes the fragments, and adds a fresh empty
 `## [Unreleased]` on top — never a feature PR. CI publishes the matching
 `stable-YYYY.MM.N` image tag for the cut PR's merge commit (see Deploy
 workflows above).

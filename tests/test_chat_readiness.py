@@ -237,6 +237,63 @@ def test_test_anthropic_key_auth_failure_classified(monkeypatch):
     assert "authentication failed" in r["detail"]
 
 
+def test_a_credential_probe_is_recorded_as_readiness_work(monkeypatch):
+    """A probe is a real (tiny) LLM call. It is recorded like one, under its
+    own workload, so a burst of admin "test connection" clicks never reads
+    as chat spend."""
+    import asyncio
+
+    import anthropic
+
+    records: list = []
+    monkeypatch.setattr("src.observability.llm_tracing.record_call", records.append)
+
+    class _Msgs:
+        def create(self, **kw):
+            return SimpleNamespace(content=[])
+
+    class _FakeClient:
+        def __init__(self, **kw):
+            self.messages = _Msgs()
+
+    monkeypatch.setattr(anthropic, "Anthropic", _FakeClient)
+    assert asyncio.run(readiness.test_anthropic_key(api_key="sk-good"))["ok"] is True
+
+    assert len(records) == 1
+    assert (records[0].workload, records[0].purpose) == ("readiness", "probe")
+    assert records[0].provider == "anthropic"
+
+
+def test_a_failed_probe_is_recorded_as_an_error_and_still_answers(monkeypatch):
+    """The probe's own contract is "classify, never raise" — the wrap must
+    not change that, and must not lose the failed call either."""
+    import asyncio
+
+    import anthropic
+
+    records: list = []
+    monkeypatch.setattr("src.observability.llm_tracing.record_call", records.append)
+
+    class _AuthErr(Exception):
+        status_code = 401
+
+    class _Msgs:
+        def create(self, **kw):
+            raise _AuthErr("invalid x-api-key")
+
+    class _FakeClient:
+        def __init__(self, **kw):
+            self.messages = _Msgs()
+
+    monkeypatch.setattr(anthropic, "Anthropic", _FakeClient)
+    r = asyncio.run(readiness.test_anthropic_key(api_key="sk-bad"))
+
+    assert r["ok"] is False
+    assert len(records) == 1
+    assert records[0].status == "error"
+    assert records[0].purpose == "probe"
+
+
 # ---------------------------------------------------------------------------
 # Vertex mode (chat.llm.provider: vertex)
 # ---------------------------------------------------------------------------
@@ -527,7 +584,7 @@ def test_secrets_endpoints_require_admin(monkeypatch):
     assert client.post("/admin/chat/secrets/test").status_code == 403
 
 
-# --- kai-agent: the two cost caps the engine cannot feed ---
+# --- kai-agent: the two token-derived caps are metered here too ---
 
 
 def _kai_cfg(**over):
@@ -545,33 +602,27 @@ def _kai_cfg(**over):
     return SimpleNamespace(**base)
 
 
-def test_readiness_names_the_caps_the_engine_cannot_meter(monkeypatch):
-    """`daily_anthropic_spend_usd` and `max_session_tokens` are enforced off
-    `chat_messages.tokens_in/out`, which only a usage-carrying frame writes.
-    The engine's SSE stream carries none, so on this provider both are inert —
-    and both ship LIVE defaults, so flipping one YAML key silently removes two
-    budgets instance-wide. An operator should not learn that from a bill.
+def test_readiness_no_longer_calls_the_engine_caps_unmetered(monkeypatch):
+    """`daily_anthropic_spend_usd` and `max_session_tokens` are summed from
+    `chat_messages` tokens, which the kai-agent stream never carried — so
+    readiness used to list both as inert on that provider. Since 0.95.0 the
+    broker's turn-usage counters hydrate every engine turn at persist and the
+    caps DO trip (TCRD-291 was one tripping). Telling the operator the cap is
+    "not enforced" while it refuses their users' messages sends them to the
+    wrong component; the key stays for API compatibility and is empty.
     """
     from app.chat.readiness import secret_status
 
     monkeypatch.setenv("KAI_HOST_JWT_SECRET", "s")
     out = secret_status(_kai_cfg())
-    assert set(out["unmetered_caps"]) == {"daily_anthropic_spend_usd", "max_session_tokens"}
-
-
-def test_a_cap_explicitly_disabled_is_not_reported_as_unmetered(monkeypatch):
-    """Only a cap the operator actually set is worth warning about — one
-    already turned off is not a surprise waiting to happen."""
-    from app.chat.readiness import secret_status
-
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "s")
-    out = secret_status(_kai_cfg(daily_anthropic_spend_usd=0, max_session_tokens=0))
     assert out["unmetered_caps"] == []
+    # The old "0 means already off" carve-out is moot for the same reason.
+    assert secret_status(_kai_cfg(daily_anthropic_spend_usd=0, max_session_tokens=0))["unmetered_caps"] == []
 
 
 def test_other_providers_meter_normally(monkeypatch):
-    """Non-vacuity: the native runner writes usage, so its caps are live and
-    must not be reported as inert."""
+    """The native runner writes usage on its own frames, so its caps were
+    always live and never reported as inert."""
     from types import SimpleNamespace
 
     from app.chat.readiness import secret_status

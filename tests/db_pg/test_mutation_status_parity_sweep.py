@@ -88,6 +88,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "clear_semantic_draft_pending) is a Postgres-only column (semantic-"
         "phase5 wave 2, A3 PG-first ratchet) — no DuckDB implementation exists"
     ),
+    "POST /api/admin/grants/reconcile-everyone-scope": (
+        "resource_grants.reconcile_everyone_scope is Postgres-only — the frozen "
+        "DuckDB ladder has no `scope` column, so there is no half-converted "
+        "state to close there; the DuckDB sibling raises the typed "
+        "RequiresPostgresBackend (see src/repositories/resource_grants.py)"
+    ),
     "POST /api/facts/search": (
         "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/facts_pg.py"
@@ -95,6 +101,19 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/facts/ingest": (
         "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/facts_pg.py"
+    ),
+    # Service accounts (issue #1534): the router-level `_require_pg_backend`
+    # dependency runs BEFORE FastAPI validates the request body, so an empty
+    # body 501s on DuckDB before ever reaching Pydantic validation, while on
+    # Postgres the dependency passes and the (required name/slug) body then
+    # 422s -- a real, unavoidable divergence given `name`/`slug` are
+    # required fields, not the "genuinely reaches the repo on both" shape
+    # POST /api/facts/ingest is above.
+    "POST /api/admin/service-accounts": (
+        "the router-level PG-backend guard answers 501 before FastAPI "
+        "validates the required name/slug body on DuckDB, while Postgres "
+        "reaches body validation first (422) -- see "
+        "app/api/admin_service_accounts.py"
     ),
     # Ontology builder draft persistence (spec §13.2). `name` defaults, so an
     # empty body reaches ontology_drafts_repo().create() before any other
@@ -128,6 +147,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "sso_config_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/sso_config_pg.py"
     ),
+    # Issue reporting (step 1). `title` is required, no default -- same shape
+    # as `POST /api/semantic-feedback` above: the repo dependency resolves
+    # (and raises RequiresPostgresBackend on DuckDB) BEFORE FastAPI validates
+    # the body, so an empty `{}` 501s on DuckDB rather than 422ing.
+    "POST /api/issues": "filing an issue report writes `issue_reports`, a PG-only table (issue reporting step 1)",
 }
 
 

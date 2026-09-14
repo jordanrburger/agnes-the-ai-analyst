@@ -522,7 +522,22 @@
     <div class="section-actions">
       <button type="button" class="btn btn-primary" id="sso-save-btn">Save SSO config</button>
       <button type="button" class="btn btn-secondary" id="sso-test-btn">Test config</button>
-      <a class="btn btn-secondary" id="sso-test-signin-link" href="/auth/sso/login?mode=test" target="_blank" rel="noopener">Test sign-in</a>
+      {# The wrapper exists to carry the reason. `pointer-events: none` is what
+         makes `aria-disabled` bite on an anchor, and it also takes the element
+         out of hit-testing entirely — so a `title` on the <a> itself can never
+         be shown, which would disable the control AND hide why. The span is not
+         disabled, so it still receives the hover and the tooltip lands. #}
+      {# Rendered DISABLED and opened only once the config proves testable —
+         fail closed, the same rule the repo applies to a new parameter. Three
+         states were open before: the window between first paint and `ssoLoad`
+         resolving, a `/config` request that throws (the catch renders the error
+         badge and never returns to this control), and a 501 arriving late. All
+         three now leave it shut rather than live. #}
+      <span id="sso-test-signin-wrap" style="display: inline-flex;"
+            title="Checking the SSO configuration…">
+        <a class="btn btn-secondary" id="sso-test-signin-link" href="/auth/sso/login?mode=test"
+           target="_blank" rel="noopener" aria-disabled="true" tabindex="-1">Test sign-in</a>
+      </span>
       <button type="button" class="btn btn-secondary" id="sso-clear-secret-btn">Clear secret</button>
       <button type="button" class="btn btn-secondary" id="sso-delete-btn">Delete config</button>
       <span id="sso-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
@@ -603,6 +618,14 @@ function isSecretKey(key) {
   const k = (key || "").toLowerCase();
   return SECRET_PATTERNS.some(p => k.includes(p));
 }
+// Kinds that can never hold a credential, whatever the key is called —
+// mirrors the server's `_declared_boolean_fields` / `_declared_numeric_fields`
+// carve-out in `_is_secret_key` (chat.max_session_tokens matches "token" by
+// naming coincidence and must render as a plain number, not a masked secret).
+const NEVER_SECRET_KINDS = new Set(["bool", "int", "float"]);
+function isSecretField(key, kind) {
+  return kind === "secret" || (isSecretKey(key) && !NEVER_SECRET_KINDS.has(kind));
+}
 
 // Section copy — kept short; the issue's Scope section explains the rest.
 const SECTION_META = {
@@ -672,7 +695,7 @@ const SECTION_META = {
   },
   chat: {
     title: "Chat access",
-    help: "Expose the cloud chat surface and whether an agent's tool calls need explicit approval. Separate from the Cloud chat card below, which holds the provider keys chat needs to actually start.",
+    help: "Expose the cloud chat surface, whether an agent's tool calls need explicit approval, and the three per-sender limits: the daily USD spend cap (per person, resets at midnight UTC — the one an eval run or a heavy day hits first), the cumulative per-conversation token budget, and the message rate. The limits are read once at startup, so saving them takes effect after the app process restarts. Separate from the Cloud chat card below, which holds the provider keys chat needs to actually start.",
   },
 };
 // Danger-zone sections (extra confirmation dialog before saving) — driven
@@ -790,19 +813,26 @@ function renderLeafInput(fieldId, section, pathSegments, kind, value, opts, isUn
   const dottedKey = (pathSegments || []).join(".");
   const dataPath = encodePath(pathSegments);
   const leafKey = pathSegments && pathSegments.length ? pathSegments[pathSegments.length - 1] : "";
-  const isSecret = isSecretKey(String(leafKey)) || kind === "secret";
+  const isSecret = isSecretField(String(leafKey), kind);
   if (kind === "secret") {
     const ph = isUnset
       ? "unset — type to set"
       : (value === "<empty>" ? "unset — type to set" : "*** — type to overwrite");
     return `<input id="${fieldId}" type="password" class="is-secret" data-section="${section}" data-key="${escHtml(dottedKey)}" data-path="${dataPath}" placeholder="${escHtml(ph)}" autocomplete="off">`;
   }
+  // An unset number renders the registry default as its value, exactly like
+  // the text and bool branches below: `collectSection` posts every rendered
+  // leaf, so an empty input posted `null` on the next "Save section" and the
+  // operator was left reading `rate_messages_per_hour: null` in the overlay
+  // with no idea what is actually in force (the runtime treats null as the
+  // default, so nothing broke — it just said nothing).
+  const numDefault = (isUnset && opts && opts.spec && opts.spec.default != null) ? String(opts.spec.default) : "";
   if (kind === "int") {
-    const v = (value == null || value === "") ? "" : value;
+    const v = (value == null || value === "") ? numDefault : value;
     return `<input id="${fieldId}" type="number" data-section="${section}" data-key="${escHtml(dottedKey)}" data-path="${dataPath}" value="${escHtml(v)}">`;
   }
   if (kind === "float") {
-    const v = (value == null || value === "") ? "" : value;
+    const v = (value == null || value === "") ? numDefault : value;
     return `<input id="${fieldId}" type="number" step="any" data-section="${section}" data-key="${escHtml(dottedKey)}" data-path="${dataPath}" data-cast="float" value="${escHtml(v)}">`;
   }
   if (kind === "bool") {
@@ -1012,7 +1042,7 @@ function renderNestedField(section, pathSegments, label, value, spec, depth) {
     : (value && typeof value === "object") ? "object"
     : "string"
   );
-  const isSecret = isSecretKey(label) || kind === "secret";
+  const isSecret = isSecretField(label, kind);
   const isUnset = (value === undefined);
   const fieldId = `f_${section}_${dottedKey.replace(/\W/g, "_")}`;
   const wrapperClass = "cfg-field nested-field" + (isUnset ? " is-unset" : "");
@@ -2283,6 +2313,20 @@ async function ssoLoad() {
       el.className = "";
       el.innerHTML = '<span class="badge badge--warn">Requires the Postgres app-state backend</span>';
       document.querySelectorAll("#sso-section input, #sso-section button").forEach((n) => { n.disabled = true; });
+      /* The selector above reaches inputs and buttons; Test sign-in is an <a>
+         and survived it, so on a DuckDB instance the one control that starts a
+         real sign-in stayed live inside a section the server had just refused
+         with 501. Same reason as the healthy-path branch below: an anchor needs
+         the attribute, not the property. */
+      const ssoTestUnsupported = document.getElementById("sso-test-signin-link");
+      const ssoTestUnsupportedWrap = document.getElementById("sso-test-signin-wrap");
+      if (ssoTestUnsupported) {
+        ssoTestUnsupported.setAttribute("aria-disabled", "true");
+        ssoTestUnsupported.setAttribute("tabindex", "-1");
+      }
+      if (ssoTestUnsupportedWrap) {
+        ssoTestUnsupportedWrap.setAttribute("title", "SSO requires the Postgres app-state backend.");
+      }
       return;
     }
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -2302,12 +2346,43 @@ async function ssoLoad() {
       document.getElementById("sso-domains").value = (s.allowed_email_domains || []).join(", ");
       document.getElementById("sso-enabled").checked = !!s.enabled;
     }
-    document.getElementById("sso-test-signin-link").classList.toggle(
-      "btn-disabled", !(s.configured && s.has_client_secret)
-    );
+    /* Test sign-in starts a REAL sign-in against the stored config, so it has
+       to be genuinely unreachable when there is no config to test. It is an
+       <a>, not a <button>: `disabled` does nothing to an anchor, and the
+       `btn-disabled` class this used to toggle is defined by no stylesheet in
+       the repo — so the control stayed live and clickable on an unconfigured
+       or vault-less instance, which is exactly the "the guard was written
+       once" shape. `aria-disabled` is the canonical spelling here (the
+       `ds.button` macro emits it, and style-custom.css now gives it
+       `pointer-events: none`), and `tabindex` keeps the keyboard out of what
+       the pointer can no longer reach. */
+    /* Deliberately keyed on `configured && has_client_secret`, NOT on
+       `enabled`: test mode is designed to work BEFORE you switch SSO on
+       ("works pre-enable and outside the allowlist", `providers/sso.py:522`) —
+       testing a config you have not enabled yet is the whole point of it. What
+       it genuinely cannot do is test a config that does not exist. */
+    const ssoTest = document.getElementById("sso-test-signin-link");
+    const ssoTestWrap = document.getElementById("sso-test-signin-wrap");
+    const ssoTestable = !!(s.configured && s.has_client_secret);
+    ssoTest.setAttribute("aria-disabled", ssoTestable ? "false" : "true");
+    if (ssoTestable) {
+      ssoTest.removeAttribute("tabindex");
+      ssoTestWrap.removeAttribute("title");
+    } else {
+      ssoTest.setAttribute("tabindex", "-1");
+      /* On the WRAPPER, never the anchor — see the comment beside the markup. */
+      ssoTestWrap.setAttribute("title", "Save an SSO config with a client secret first.");
+    }
   } catch (e) {
     el.className = "";
     el.innerHTML = '<span class="badge badge--danger">Failed to load SSO config: ' + escHtml(e.message) + "</span>";
+    /* The control stays shut — it is rendered that way — but say WHY rather
+       than leave the reader with the "checking…" placeholder over a request
+       that already failed. */
+    const ssoTestUnknown = document.getElementById("sso-test-signin-wrap");
+    if (ssoTestUnknown) {
+      ssoTestUnknown.setAttribute("title", "Could not read the SSO configuration, so there is nothing to test.");
+    }
   }
 }
 

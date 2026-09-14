@@ -88,6 +88,24 @@ class TestCostUsd:
         assert cost_usd(model="claude-haiku-4-5", **usage) < cost_usd(model="claude-sonnet-5", **usage)
         assert cost_usd(model="claude-sonnet-5", **usage) < cost_usd(model="claude-opus-5", **usage)
 
+    def test_batch_is_half_the_synchronous_price(self):
+        """The Anthropic Batches API prices every token term at 50% —
+        `batch=True` must not fork the price table, only halve its result."""
+        usage = dict(
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+            cache_read_tokens=1_000_000,
+            cache_creation_tokens=1_000_000,
+        )
+        sync = cost_usd(model="claude-sonnet-5", **usage)
+        batch = cost_usd(model="claude-sonnet-5", batch=True, **usage)
+        assert batch == sync * 0.5
+
+    def test_batch_defaults_to_false(self):
+        assert cost_usd(model="claude-sonnet-5", input_tokens=1_000_000) == cost_usd(
+            model="claude-sonnet-5", input_tokens=1_000_000, batch=False
+        )
+
 
 class TestBudgetTokens:
     def test_excludes_cache_reads_and_includes_cache_writes(self):
@@ -102,3 +120,16 @@ class TestBudgetTokens:
         import inspect
 
         assert "cache_read_tokens" not in inspect.signature(budget_tokens).parameters
+
+
+class TestResolvePriceKey:
+    def test_resolve_price_key_names_the_table_row_or_none(self):
+        """A stored ``priced_as`` has to be able to say "this figure is a
+        guess at the default tier" rather than pass as a measurement."""
+        from src.llm_pricing import resolve_price_key
+
+        assert resolve_price_key("claude-sonnet-5-20260101") == "claude-sonnet-5"
+        assert resolve_price_key("anthropic.claude-opus-5") == "claude-opus-5"
+        assert resolve_price_key("totally-unknown") is None
+        assert resolve_price_key(None) is None
+        assert resolve_price("totally-unknown") is DEFAULT_PRICE

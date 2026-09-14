@@ -10,9 +10,19 @@ from pathlib import Path
 
 import yaml
 
-from app.instance_config import coerce_flag_value
+from app.instance_config import coerce_flag_value, get_value
 
 logger = logging.getLogger(__name__)
+
+#: The built-in per-user session cap — the value :func:`load_chat_config`
+#: applies to an unset key, and the floor :func:`concurrency_cap` falls back to
+#: when every other source says something it must not honour.
+DEFAULT_CONCURRENCY_PER_USER = 3
+
+#: ``chat.max_session_tokens`` at or below this is one model context window —
+#: the pre-0.96 example value that tripped mid-conversation (TCRD-291); the
+#: loader warns so an explicit legacy setting is not mistaken for the default.
+LOW_SESSION_TOKEN_BUDGET = 200_000
 
 
 @dataclass(frozen=True)
@@ -51,9 +61,24 @@ class ChatConfig:
     idle_ttl_seconds: int = 30 * 60
     per_tool_call_seconds: int = 90
     per_session_bq_scan_bytes: int = 20 * 1024**3
+    # Two spend guardrails, both summed from ``chat_messages`` tokens (input +
+    # output + cache writes; cache reads excluded — the
+    # ``src.llm_pricing.budget_tokens`` definition): the daily cap is CHECKED
+    # per sender (SR-10; the day's accrual is recorded against the session
+    # owner, see ``ChatManager._record_daily_tokens``), the token budget below
+    # is per CONVERSATION. ``0`` disables either one.
     daily_anthropic_spend_usd: float = 20.0
     max_session_seconds: int = 4 * 3600
-    max_session_tokens: int = 200_000
+    # CUMULATIVE tokens billed over a conversation's whole life, NOT the size of
+    # its context window. Every LLM call of an agentic turn re-sends the
+    # context, so one turn with a dozen tool calls bills several hundred
+    # thousand tokens while the context the engine compacts stays far below
+    # its limit — a value near a context window trips mid-conversation and
+    # reads as "compaction does not work" (TCRD-291; the old 200k default did
+    # exactly that once 0.95.0 started metering engine sessions). Sized as a
+    # runaway-conversation guard: ten context windows' worth of re-sent
+    # input. The cost control is ``daily_anthropic_spend_usd``.
+    max_session_tokens: int = 2_000_000
     rate_messages_per_hour: int = 100
     tool_calls_per_turn_budget: int = 50
     # How long the runner's ApprovalGate waits for the user to answer an
@@ -313,6 +338,104 @@ def _resolve_chat_approvals(raw: dict) -> bool:
     return coerce_flag_value(raw.get("approvals_enabled"), default=True)
 
 
+def concurrency_cap(config: ChatConfig) -> int:
+    """How many live chat sessions ONE user may hold — resolved NOW, not at boot.
+
+    ``ChatConfig`` is built once per process (``app/main.py`` calls
+    :func:`load_chat_config` on the writable server-config overlay), which is
+    why every other ``chat.*`` limit needs a restart before a save applies.
+    This one is the limit an operator reaches for reactively — somebody is
+    being refused a conversation right this minute — and restarting the app to
+    raise it kills every conversation currently running. So the enforcement
+    sites resolve it per session-create instead:
+
+    1. ``chat.concurrency_per_user`` in the MERGED instance config
+       (``config/instance.yaml`` base + the ``/admin/server-config`` overlay).
+       ``load_instance_config`` re-checks the overlay's fingerprint on every
+       call, so an admin save applies on the next create in every process —
+       the gateway included, without bouncing it.
+    2. ``config.concurrency_per_user`` — what THIS process booted with.
+
+    The boot value stays the fallback rather than being replaced by the
+    dataclass default: an instance (or a test) that hands a ChatConfig in
+    directly keeps exactly the cap it asked for, and step 1 can only ever
+    override it with a value an operator actually wrote.
+
+    A boolean is refused outright (``chat.concurrency_per_user: true`` is a
+    typo, not a cap of 1) and so is a value that is absent, blank, unparseable
+    or below 1; each falls through to the next source instead of being
+    honoured — a cap of 0 would refuse every conversation on the instance with
+    a 429 that reads like a quota bug, and turning chat off is what
+    ``chat.enabled`` is for.
+
+    That verdict applies to the boot fallback too. An instance whose overlay
+    already held ``concurrency_per_user: 0`` booted a ``ChatConfig`` carrying
+    that zero, so rejecting the merged value and then returning the boot one
+    handed back the same zero and refused every conversation anyway — with a
+    log line claiming it had been ignored (Devin review on this PR). A cap
+    below 1 is therefore never in force from ANY source: the last resort is
+    :data:`DEFAULT_CONCURRENCY_PER_USER`.
+
+    This is deliberately more forgiving than ``POST /api/admin/server-config``,
+    which refuses anything that is not an ``int`` (Devin review on this PR
+    asked for one contract): the panel validates a typed field a person just
+    filled in, where refusing is the helpful answer, while this reads a
+    hand-written YAML file where ``"5"`` means five and the alternative to
+    coercing is an instance quietly enforcing a number nobody wrote. The two
+    agree on every value either one accepts.
+    """
+    # What we fall back to — never a cap that refuses everyone, whatever this
+    # process booted with (see the docstring).
+    fallback = config.concurrency_per_user if config.concurrency_per_user >= 1 else DEFAULT_CONCURRENCY_PER_USER
+    if fallback != config.concurrency_per_user:
+        logger.warning(
+            "this process booted with chat.concurrency_per_user=%d, which refuses every conversation — "
+            "using %d instead (set chat.enabled: false to turn chat off)",
+            config.concurrency_per_user,
+            fallback,
+        )
+    try:
+        raw = get_value("chat", "concurrency_per_user", default=None)
+    except Exception:
+        # This runs on the session-create path: a config read that fails must
+        # cost the operator's newest setting, never the conversation.
+        logger.warning(
+            "could not read chat.concurrency_per_user — keeping the cap this process booted with (%d)",
+            fallback,
+            exc_info=True,
+        )
+        return fallback
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return fallback
+    if isinstance(raw, bool):
+        # int(True) is 1 — a cap that refuses everyone a second conversation,
+        # from what is plainly a typo.
+        logger.warning(
+            "chat.concurrency_per_user is a boolean (%r), not a count — keeping %d",
+            raw,
+            fallback,
+        )
+        return fallback
+    try:
+        cap = int(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "invalid chat.concurrency_per_user %r — keeping the cap this process booted with (%d)",
+            raw,
+            fallback,
+        )
+        return fallback
+    if cap < 1:
+        logger.warning(
+            "chat.concurrency_per_user=%d would refuse every conversation — keeping %d "
+            "(set chat.enabled: false to turn chat off)",
+            cap,
+            fallback,
+        )
+        return fallback
+    return cap
+
+
 def _resolve_chat_enabled(raw: dict) -> bool:
     """``chat.enabled`` resolution: ``AGNES_CHAT_ENABLED`` env (new, additive
     — #1022 feature-flag canonicalization) > the ``enabled`` key in the
@@ -412,18 +535,31 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
     data = yaml.safe_load(instance_yaml.read_text()) or {}
     raw = data.get("chat", {}) or {}
     detach_linger_seconds = _raw_int(raw, "detach_linger_seconds", 60)
+    max_session_tokens = _raw_int(raw, "max_session_tokens", 2_000_000)
+    if 0 < max_session_tokens <= LOW_SESSION_TOKEN_BUDGET:
+        # An explicit value copied from the pre-0.96 example (200000). The knob
+        # counts tokens billed across a conversation's whole life, so a value
+        # the size of one context window refuses a busy conversation a few
+        # turns in — and the default change cannot reach a key that is set.
+        logger.warning(
+            "chat.max_session_tokens=%d is at or below one model context window; it is a budget of tokens "
+            "billed across a conversation's whole life (every tool call re-bills the context), so long "
+            "conversations will be refused after a few turns. Raise it (default %d) or set 0 to disable.",
+            max_session_tokens,
+            2_000_000,
+        )
     return ChatConfig(
         enabled=_resolve_chat_enabled(raw),
         provider=_resolve_chat_provider(raw),
         kai_agent_url=_resolve_kai_agent_url(raw),
         harness=_raw_str(raw, "harness", "claude-code"),
-        concurrency_per_user=_raw_int(raw, "concurrency_per_user", 3),
+        concurrency_per_user=_raw_int(raw, "concurrency_per_user", DEFAULT_CONCURRENCY_PER_USER),
         idle_ttl_seconds=_raw_int(raw, "idle_ttl_seconds", 30 * 60),
         per_tool_call_seconds=_raw_int(raw, "per_tool_call_seconds", 90),
         per_session_bq_scan_bytes=_raw_int(raw, "per_session_bq_scan_bytes", 20 * 1024**3),
         daily_anthropic_spend_usd=_raw_float(raw, "daily_anthropic_spend_usd", 20.0),
         max_session_seconds=_raw_int(raw, "max_session_seconds", 4 * 3600),
-        max_session_tokens=_raw_int(raw, "max_session_tokens", 200_000),
+        max_session_tokens=max_session_tokens,
         rate_messages_per_hour=_raw_int(raw, "rate_messages_per_hour", 100),
         tool_calls_per_turn_budget=_raw_int(raw, "tool_calls_per_turn_budget", 50),
         approval_timeout_seconds=_raw_int(raw, "approval_timeout_seconds", 300),

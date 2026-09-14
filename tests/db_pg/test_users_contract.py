@@ -923,6 +923,60 @@ def test_tab_padded_duplicates_are_reported_like_space_padded_ones(users_repo):
     assert {u["id"] for u in g["users"] if u["unreachable_by_sign_in"]} == {"user-tab", "user-nl"}
 
 
+# ---------------------------------------------------------------------------
+# create_service_account / list_service_accounts — PG-only (A3 ratchet,
+# issue #1534). DuckDB has no `kind` column at all, so both methods are
+# documented `RequiresPostgresBackend` raises there rather than a no-op —
+# unlike `revoke_sessions`, there is no sensible "do nothing" answer for
+# "create an identity flagged with a column that does not exist".
+# ---------------------------------------------------------------------------
+
+
+def test_create_service_account_sets_kind_service_on_pg(users_repo):
+    repo, _, backend = users_repo
+    if backend != "pg":
+        pytest.skip("PG-only capability — see the RequiresPostgresBackend test below for the DuckDB side")
+    repo.create_service_account(id="svc-1", email="ci-bot@service.local", name="CI Bot")
+    row = repo.get_by_id("svc-1")
+    assert row is not None
+    assert row["kind"] == "service"
+    assert row["active"] is True
+    assert row["password_hash"] is None
+
+
+def test_create_service_account_never_sets_kind_human_rows(users_repo):
+    """A plain create() must keep defaulting to 'human' — the column exists
+    for every row, and only create_service_account ever writes 'service'."""
+    repo, _, backend = users_repo
+    if backend != "pg":
+        pytest.skip("kind column is PG-only")
+    _make_user(repo, id="human-1", email="human@example.com")
+    row = repo.get_by_id("human-1")
+    assert row["kind"] == "human"
+
+
+def test_list_service_accounts_excludes_human_rows_on_pg(users_repo):
+    repo, _, backend = users_repo
+    if backend != "pg":
+        pytest.skip("PG-only capability")
+    _make_user(repo, id="human-1", email="human@example.com")
+    repo.create_service_account(id="svc-1", email="svc@service.local", name="Svc One")
+    rows = repo.list_service_accounts()
+    assert [r["id"] for r in rows] == ["svc-1"]
+
+
+def test_create_and_list_service_account_raise_requires_postgres_on_duckdb(users_repo):
+    repo, _, backend = users_repo
+    if backend != "duckdb":
+        pytest.skip("DuckDB-only assertion")
+    from src.repositories import RequiresPostgresBackend
+
+    with pytest.raises(RequiresPostgresBackend):
+        repo.create_service_account(id="svc-1", email="svc@service.local", name="Svc")
+    with pytest.raises(RequiresPostgresBackend):
+        repo.list_service_accounts()
+
+
 def test_grouping_survives_rows_whose_folded_addresses_interleave(users_repo):
     """The fold no longer depends on SQL ordering putting colliding rows next to
     each other, so a third address sorting between two variants cannot split a
@@ -937,3 +991,54 @@ def test_grouping_survives_rows_whose_folded_addresses_interleave(users_repo):
     assert set(groups) == {"mia@example.com", "mid@example.com"}
     assert {u["id"] for u in groups["mid@example.com"]["users"]} == {"user-a1", "user-a2"}
     assert {u["id"] for u in groups["mia@example.com"]["users"]} == {"user-b", "user-b2"}
+
+
+# ---------------------------------------------------------------------------
+# count_people — the everyone audience, not every row (issue #2256)
+# ---------------------------------------------------------------------------
+
+
+def test_count_people_excludes_seeded_system_identities(users_repo):
+    """Both backends reach the same number by different means: PG reads the
+    ``kind`` column, DuckDB has none and matches the address."""
+    repo, _conn, _backend = users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+    _make_user(repo, id="p1", email="person@example.com")
+    for i, email in enumerate(SYSTEM_IDENTITY_EMAILS):
+        _make_user(repo, id=f"sys{i}", email=email, name="System")
+        repo.mark_system_identity(f"sys{i}")
+
+    assert repo.count_all() == 1 + len(SYSTEM_IDENTITY_EMAILS)
+    assert repo.count_people() == 1
+
+
+def test_count_people_excludes_service_accounts(users_repo):
+    repo, _conn, backend = users_repo
+    _make_user(repo, id="p1", email="person@example.com")
+    if backend != "pg":
+        # `create_service_account` is PG-only, so no such row can exist here
+        # — the two backends agree by construction, not by a filter.
+        assert repo.count_people() == 1
+        return
+    repo.create_service_account(id="svc1", email="ci-bot@service.local", name="CI")
+    assert repo.count_all() == 2
+    assert repo.count_people() == 1
+
+
+def test_the_people_picker_offers_service_accounts_and_hides_system_identities(users_repo):
+    """A group is the only way a service account acquires any authority, so
+    it has to stay pickable (#1534). A system identity is plumbing and
+    adding it to a group is only ever a mistake (#2256)."""
+    repo, _conn, backend = users_repo
+    _make_user(repo, id="p1", email="person@example.com")
+    _make_user(repo, id="sys1", email="memory-curator@system.local", name="Curator")
+    repo.mark_system_identity("sys1")
+    if backend == "pg":
+        repo.create_service_account(id="svc1", email="ci-bot@service.local", name="CI")
+
+    emails = {r["email"] for r in repo.search_recent(limit=50)}
+    assert "person@example.com" in emails
+    assert "memory-curator@system.local" not in emails
+    if backend == "pg":
+        assert "ci-bot@service.local" in emails

@@ -14,9 +14,35 @@ Consumes the control-plane REST surface documented in
   - ``open <slug>``                   GET    /api/data-apps/{slug}          (prints url only)
   - ``stop <slug>``                   POST   /api/data-apps/{slug}/stop
   - ``delete <slug>``                 DELETE /api/data-apps/{slug}
+  - ``share <slug>``                  GET    /api/sharing/data_app/{slug}
+  - ``share <slug> --group/--everyone/--private``
+                                       PUT    /api/sharing/data_app/{slug}
+  - ``set-identity <slug> owner|viewer``
+                                       PATCH  /api/data-apps/{slug}
+
+App-owned tables (hosted data apps write-back path, task C) —
+``app/api/data_apps_tables.py``:
+
+  - ``tables list <slug>``                     GET    /api/data-apps/{slug}/tables
+  - ``tables show <slug> <table>``             GET    /api/data-apps/{slug}/tables/{table}
+  - ``tables declare <slug> <table> ...``      PUT    /api/data-apps/{slug}/tables/{table}
+  - ``tables append <slug> <table> ...``       POST   /api/data-apps/{slug}/tables/{table}/rows
+  - ``tables delete <slug> <table>``           DELETE /api/data-apps/{slug}/tables/{table}
 
 ``open`` is deliberately print-only — no browser launch — so headless
 environments (CI, remote shells) behave identically to a desktop one.
+
+``share`` mirrors the owner-scoped Library sharing API
+(``app/api/sharing.py``) for the ``data_app`` resource type: with no mutation
+flags it shows the current sharing state (visibility, group names); with
+``--group``/``--everyone``/``--private`` it sets the desired END STATE — the
+call replaces the whole audience list, it never adds to it.
+
+``set-identity`` sets which identity the app's own server-side data calls run
+as (``owner`` — the creator, today's default — or ``viewer`` — the caller
+currently loading the app), and redeploys the app when it's already running.
+Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
+instance answers a typed 501, surfaced as a friendly message.
 
 ``draft create``/``draft delete``/``git-credential`` are wave 3B's
 draft-iteration surface (Task 8) — a draft shares its prod parent's git
@@ -32,13 +58,14 @@ see the exemption reasons in
 from __future__ import annotations
 
 import json as json_lib
+import sys
 from pathlib import Path
 from typing import Optional
 
 import httpx
 import typer
 
-from cli.client import api_delete, api_get, api_patch, api_post
+from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
 
 data_apps_app = typer.Typer(help="Manage hosted data apps")
@@ -72,6 +99,54 @@ _ERROR_MESSAGES = {
     "parent_has_no_main": "This app's repo has no `main` branch yet — push something before creating a draft.",
     "parent_not_found": "This draft's parent app no longer exists on the server.",
     "path_not_allowed": "That path isn't reachable from here.",
+    # Deploy-time exposure scan (#1946). "deploy_check_failed" itself is
+    # handled specially in `deploy_app` (it prints the findings, not this
+    # generic message) — this entry only covers it reaching `_fail` some
+    # other way (e.g. `--json`-less scripting against a raw response).
+    "deploy_check_failed": "The deploy check found issues that block deployment in 'block' mode.",
+    "deploy_check_unavailable_external_repo": (
+        "This app's source lives outside Agnes, so it can't be scanned — and this server's"
+        " data_apps.deploy_checks is set to 'block', which refuses a deploy it can't scan."
+        " Ask an admin to switch it to 'warn' (or 'off') for external-repo apps."
+    ),
+    # Sharing (`app share`) — mirrors app/api/sharing.py's set_shares ValueError.
+    "group_not_shareable": "You can only share with a group you belong to, plus Everyone.",
+    # App-owned tables (data-apps write-back path, task C).
+    "table_not_declared": "That table hasn't been declared on this app yet.",
+    "invalid_table_name": "Invalid table name — lowercase letters, numbers, underscores, starting with a letter.",
+    "invalid_column_name": "Invalid column name.",
+    "reserved_column": "That column name is reserved (starts with `_`) — Agnes injects those columns itself.",
+    "duplicate_column": "Duplicate column name in the declaration.",
+    "no_columns": "A table declaration needs at least one column.",
+    "too_many_columns": "Too many columns in this declaration.",
+    "unsupported_type": "Unsupported column type.",
+    "invalid_decimal": "Invalid DECIMAL(precision,scale) — precision 1-38, scale 0-precision.",
+    "primary_key_not_in_columns": "A primary_key column must also be declared in columns.",
+    "duplicate_primary_key": "A column is listed twice in primary_key.",
+    "invalid_idempotency_key": "--idempotency-key must be 1-128 characters of letters, digits, . _ : @ -",
+    "table_id_too_long": "The derived table id is too long for this app slug/table name combination.",
+    "schema_incompatible": (
+        "The new schema isn't compatible with the existing one — evolution is additive-only"
+        " (no type changes, no column removals)."
+    ),
+    "table_id_taken": "That table id is already registered to a different app.",
+    "tables_quota_exceeded": (
+        "You've hit a configured cap for app-owned tables. Ask an admin to raise it, or free up"
+        " space/tables first."
+    ),
+    "no_rows": "Provide at least one row.",
+    "too_many_rows": "Too many rows in one request — split the batch.",
+    "request_too_large": "The request payload is too large — split the batch.",
+    "unknown_column": "A row referenced a column that isn't declared on this table.",
+    "non_scalar_value": "A row value must be a string, number, boolean, or null.",
+    "invalid_row": "A row must be a JSON object.",
+    "row_cast_failed": "A row's value didn't cast to its declared column type.",
+    "too_fragmented": (
+        "This table has too many parquet parts even after compaction — try again shortly or ask"
+        " an admin to compact it."
+    ),
+    "service_token_cannot_delete": "A data app's own service token cannot delete its tables — use an owner/Admin credential.",
+    "invalid_viewer_assertion": "The viewer_assertion could not be verified.",
 }
 
 
@@ -105,7 +180,21 @@ def _detail(resp) -> str:
         body = resp.json()
     except Exception:
         return resp.text
+    # A3 PG-first ratchet: a PG-only feature (e.g. `set-identity`) on a
+    # DuckDB-backed instance — the typed 501 body's `detail` is already a full
+    # sentence (see `RequiresPostgresBackend`), but this is a friendlier,
+    # consistent one-liner every PG-only CLI command uses.
+    if isinstance(body, dict) and body.get("error") == "requires_postgres_backend":
+        return (
+            "Requires the Postgres app-state backend — this instance still runs the frozen"
+            " DuckDB backend. Migrate it (see docs/migrations.md) to use this command."
+        )
     detail = body.get("detail", "") if isinstance(body, dict) else str(body)
+    if isinstance(detail, dict):
+        # Deploy-time exposure scan (#1946): a structured `{"error": ...}`
+        # detail rather than a bare string — look up the code, findings (if
+        # any) are printed separately by the caller.
+        detail = detail.get("error", "")
     if isinstance(detail, str) and detail.startswith(_RUNNER_ERROR_PREFIX):
         code = detail[len(_RUNNER_ERROR_PREFIX) :]
         hint = _RUNNER_HINTS.get(code)
@@ -118,9 +207,66 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
+def _print_deploy_check(report: Optional[dict]) -> None:
+    """Human-readable deploy-check findings — rule id, `file:line`, message.
+    Silent when there's nothing to say: no report, a `pass`, or `skipped`."""
+    if not report or not report.get("findings"):
+        return
+    for finding in report["findings"]:
+        loc = finding.get("file", "")
+        if finding.get("line"):
+            loc = f"{loc}:{finding['line']}"
+        typer.echo(f"  [{finding.get('rule_id', '?')}] {loc}: {finding.get('message', '')}")
+
+
+def _print_tables_result(result: Optional[dict]) -> None:
+    """Human-readable summary of a deploy's ``agnes-config/tables.json``
+    apply (``src.data_apps.tables_service.apply_tables_file``).
+
+    Silent for the common case (no ``tables.json`` in the repo, or an
+    external repo — nothing was even attempted); a genuine outcome —
+    created/evolved/conflicting/invalid tables, or an apply error — gets a
+    short ``Tables:`` block.
+    """
+    if not result or result.get("status") == "skipped":
+        return
+    if result.get("status") == "error":
+        typer.echo(f"Tables: error applying agnes-config/tables.json ({result.get('error')})")
+        return
+    lines: list[str] = []
+    for table in result.get("created") or []:
+        lines.append(f"  created: {table}")
+    for table, cols in (result.get("columns_added") or {}).items():
+        lines.append(f"  columns added to {table}: {', '.join(cols)}")
+    for table in result.get("metadata_updated") or []:
+        lines.append(f"  metadata updated (description/primary key): {table}")
+    for table, conflict in (result.get("type_conflict") or {}).items():
+        conflicts = conflict.get("conflicts") or []
+        removals = conflict.get("removals") or []
+        lines.append(f"  not applied (schema_incompatible) {table}: conflicts={conflicts} removals={removals}")
+    for table, detail in (result.get("invalid") or {}).items():
+        lines.append(f"  invalid {table}: {detail.get('code')}")
+    if not lines:
+        return
+    typer.echo("Tables:")
+    for line in lines:
+        typer.echo(line)
+
+
 def _not_found(slug: str) -> None:
     typer.echo(f"Data app not found: {slug}", err=True)
     typer.echo("Try: agnes app list  — to see the apps you can access.", err=True)
+    raise typer.Exit(1)
+
+
+def _sharing_not_found(slug: str) -> None:
+    """The sharing endpoints 404 (never 403) a caller who doesn't own the app —
+    see ``app/api/sharing.py::_require_owned`` — so this reads exactly like a
+    missing app, not a permission wall."""
+    typer.echo(
+        f"Data app not found or not yours: {slug} — only the owner or an Admin can manage sharing.",
+        err=True,
+    )
     raise typer.Exit(1)
 
 
@@ -297,6 +443,17 @@ def deploy_app(
     resp = api_post(f"/api/data-apps/{slug}/deploy", json=payload)
     if resp.status_code == 404:
         _not_found(slug)
+    if resp.status_code == 422:
+        try:
+            detail = resp.json().get("detail")
+        except Exception:
+            detail = None
+        # Deploy-time exposure scan (#1946) in `block` mode: print the
+        # findings that caused the refusal, not just the generic message.
+        if isinstance(detail, dict) and detail.get("error") == "deploy_check_failed":
+            typer.echo(f"Failed: {_ERROR_MESSAGES['deploy_check_failed']}", err=True)
+            _print_deploy_check(detail.get("deploy_check"))
+            raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
 
@@ -306,6 +463,8 @@ def deploy_app(
         return
 
     typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
+    _print_deploy_check(body.get("deploy_check"))
+    _print_tables_result(body.get("tables"))
 
 
 # ---------------------------------------------------------------------------
@@ -546,3 +705,473 @@ def delete_app(
         _fail(resp)
 
     typer.echo(f"Deleted: {slug}")
+
+
+# ---------------------------------------------------------------------------
+# share
+# ---------------------------------------------------------------------------
+
+# The "share with the whole workspace" sentinel — a literal, not a real
+# group's uuid — see src.grant_scopes.EVERYONE_TARGET_ID and app/api/sharing.py.
+_EVERYONE_TARGET_ID = "everyone"
+
+
+def _fetch_share_groups() -> list[dict]:
+    """Audiences the caller may share into, per ``GET /api/sharing/groups`` —
+    ``[{id, name, is_everyone}]``, the "everyone" sentinel included."""
+    resp = api_get("/api/sharing/groups")
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _resolve_group_ids(names: list[str], groups: list[dict]) -> list[str]:
+    """Resolve each ``--group`` value to a group id — a raw id as-is, a name
+    case-insensitively. Unknown values fail loudly, listing what IS available,
+    rather than silently dropping an audience the caller asked for."""
+    by_id = {g["id"] for g in groups}
+    by_name = {g["name"].lower(): g["id"] for g in groups}
+    resolved: list[str] = []
+    unknown: list[str] = []
+    for raw in names:
+        if raw in by_id:
+            resolved.append(raw)
+        elif raw.lower() in by_name:
+            resolved.append(by_name[raw.lower()])
+        else:
+            unknown.append(raw)
+    if unknown:
+        available = ", ".join(sorted(g["name"] for g in groups))
+        typer.echo(f"Unknown group(s): {', '.join(unknown)}. Available: {available}", err=True)
+        raise typer.Exit(1)
+    return resolved
+
+
+def _print_share_state(state: dict, groups: list[dict]) -> None:
+    names_by_id = {g["id"]: g["name"] for g in groups}
+    typer.echo(f"Visibility: {state.get('visibility', '')}")
+    group_ids = state.get("group_ids") or []
+    if group_ids:
+        # A group id with no matching name (not in `/api/sharing/groups`,
+        # e.g. one the caller can no longer share into) is printed raw rather
+        # than dropped — the audience is still real even if unnamed here.
+        typer.echo(f"Shared with: {', '.join(names_by_id.get(gid, gid) for gid in group_ids)}")
+    else:
+        typer.echo("Shared with: (private)")
+    pending = state.get("pending_group_ids") or []
+    if pending:
+        typer.echo(f"Pending approval: {', '.join(names_by_id.get(gid, gid) for gid in pending)}")
+
+
+@data_apps_app.command("share")
+def share_app(
+    slug: str = typer.Argument(..., help="App slug"),
+    group: list[str] = typer.Option(
+        [], "--group", help="Group name (or id) to share with — repeatable; case-insensitive"
+    ),
+    everyone: bool = typer.Option(False, "--everyone", help="Share with the whole workspace"),
+    private: bool = typer.Option(False, "--private", help="Make the app private again (clears all sharing)"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show or set who a data app is shared with (owner/Admin only).
+
+    With no flags, prints the current sharing state — visibility plus the
+    group names it's shared with. With ``--group``/``--everyone``/
+    ``--private``, sets the DESIRED END STATE: the call replaces the whole
+    audience list, it does not add to it, so a repeat with a narrower
+    ``--group`` set drops the groups left out. ``--private`` clears sharing
+    entirely and cannot be combined with ``--group``/``--everyone``.
+    """
+    if private and (group or everyone):
+        typer.echo("--private cannot be combined with --group/--everyone.", err=True)
+        raise typer.Exit(1)
+
+    if not group and not everyone and not private:
+        resp = api_get(f"/api/sharing/data_app/{slug}")
+        if resp.status_code == 404:
+            _sharing_not_found(slug)
+        if resp.status_code != 200:
+            _fail(resp)
+        state = resp.json()
+        if json:
+            typer.echo(json_lib.dumps(state, indent=2, default=str))
+            return
+        _print_share_state(state, _fetch_share_groups())
+        return
+
+    groups = _fetch_share_groups()
+    group_ids: list[str] = [] if private else _resolve_group_ids(group, groups)
+    if everyone and _EVERYONE_TARGET_ID not in group_ids:
+        group_ids.append(_EVERYONE_TARGET_ID)
+
+    resp = api_put(f"/api/sharing/data_app/{slug}", json={"group_ids": group_ids})
+    if resp.status_code == 404:
+        _sharing_not_found(slug)
+    # 403 (`group_not_shareable`) falls through to `_fail`, same as any other
+    # unmapped status — `_ERROR_MESSAGES` gives it a friendly line.
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+
+    state = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(state, indent=2, default=str))
+        return
+    _print_share_state(state, groups)
+    if resp.status_code == 202:
+        typer.echo("(some groups are queued for admin approval — see 'Pending approval' above)")
+
+
+# ---------------------------------------------------------------------------
+# set-identity
+# ---------------------------------------------------------------------------
+
+
+def _print_redeploy(redeploy: dict | None) -> None:
+    if not redeploy:
+        return
+    if not redeploy.get("triggered"):
+        typer.echo("Redeploy: not triggered (app has no active deployment).")
+        return
+    ok = redeploy.get("ok")
+    if ok is False:
+        detail = redeploy.get("detail", "")
+        typer.echo(f"Redeploy: triggered, failed — {detail}" if detail else "Redeploy: triggered, failed")
+    else:
+        typer.echo("Redeploy: triggered")
+
+
+@data_apps_app.command("set-identity")
+def set_identity(
+    slug: str = typer.Argument(..., help="App slug"),
+    data_identity: str = typer.Argument(..., help="'owner' or 'viewer'"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Set which identity a data app's own server-side data calls run as (owner/Admin only).
+
+    ``owner`` (today's default) runs the app's data calls as the app's
+    creator — the app sees everything its owner can. ``viewer`` narrows that
+    to the caller currently loading the app, so a shared app's data access
+    follows whoever is looking at it rather than always its creator.
+    Redeploys the app when it's already running (see the ``Redeploy:`` line).
+
+    Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
+    instance answers a friendly "requires the Postgres app-state backend"
+    error instead.
+    """
+    if data_identity not in ("owner", "viewer"):
+        typer.echo("data_identity must be 'owner' or 'viewer'.", err=True)
+        raise typer.Exit(1)
+
+    resp = api_patch(f"/api/data-apps/{slug}", json={"data_identity": data_identity})
+    if resp.status_code == 404:
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Data identity: {body.get('data_identity', data_identity)}")
+    _print_redeploy(body.get("redeploy"))
+
+
+# ---------------------------------------------------------------------------
+# tables (sub-group) — app-owned tables (hosted data apps write-back path,
+# task C). Consumes app/api/data_apps_tables.py.
+# ---------------------------------------------------------------------------
+
+tables_app = typer.Typer(help="Manage app-owned tables")
+data_apps_app.add_typer(tables_app, name="tables")
+
+
+def _table_fail(resp) -> None:
+    """Richer failure printer for the tables sub-commands.
+
+    A structured ``{"error": code, ...}`` detail (every non-2xx tables
+    response) gets the mapped message plus whatever extra fields the code
+    carries (conflicts/removals, row_index/column, limits) — never the raw
+    row VALUES, only shape/counts. Falls back to `_fail` for anything else
+    (a bare string detail, an unparseable body).
+    """
+    try:
+        body = resp.json()
+    except Exception:
+        _fail(resp)
+        return
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if not isinstance(detail, dict):
+        _fail(resp)
+        return
+
+    code = detail.get("error", "")
+    message = _ERROR_MESSAGES.get(code, code or resp.text)
+    typer.echo(f"Failed: {message}", err=True)
+    if code == "schema_incompatible":
+        for c in detail.get("conflicts", []):
+            typer.echo(
+                f"  conflict: {c.get('name')} {c.get('existing_type')} -> {c.get('requested_type')}", err=True
+            )
+        for r in detail.get("removals", []):
+            typer.echo(f"  removed column: {r}", err=True)
+    elif code == "row_cast_failed":
+        typer.echo(f"  row {detail.get('row_index')}, column {detail.get('column')}: {detail.get('message')}", err=True)
+    elif code in ("too_many_columns", "too_many_rows"):
+        typer.echo(f"  max: {detail.get('max')}, got: {detail.get('count')}", err=True)
+    elif code == "table_id_too_long":
+        typer.echo(f"  max length: {detail.get('max')}, over by: {detail.get('over_by')}", err=True)
+    elif code in ("tables_quota_exceeded", "request_too_large"):
+        limit = detail.get("limit", detail.get("max_bytes"))
+        if limit is not None:
+            typer.echo(f"  limit: {limit}", err=True)
+    raise typer.Exit(1)
+
+
+def _handle_table_errors(resp, slug: str) -> None:
+    """Common failure mapping for every tables sub-command. Never returns."""
+    if resp.status_code == 404:
+        detail = None
+        try:
+            detail = resp.json().get("detail")
+        except Exception:
+            pass
+        if detail == "table_not_declared":
+            typer.echo(f"Failed: {_ERROR_MESSAGES['table_not_declared']}", err=True)
+            typer.echo(f"Try: agnes app tables declare {slug} <table> --column name:TYPE ...", err=True)
+            raise typer.Exit(1)
+        _not_found(slug)
+    _table_fail(resp)
+
+
+@tables_app.command("list")
+def tables_list(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List declared app-owned tables (owner/Admin, or the app's own service token)."""
+    resp = api_get(f"/api/data-apps/{slug}/tables")
+    if resp.status_code != 200:
+        _handle_table_errors(resp, slug)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    rows = body.get("tables", [])
+    if not rows:
+        typer.echo("No tables declared.")
+        typer.echo(f"Try: agnes app tables declare {slug} <table> --column name:TYPE ...")
+        return
+
+    typer.echo(f"{'TABLE':24s} {'ROWS':>10s} {'SIZE':>12s} {'PARTS':>6s}")
+    for t in rows:
+        typer.echo(
+            f"{t.get('table_name', ''):24s} {t.get('row_count', 0):>10} "
+            f"{t.get('size_bytes', 0):>12} {t.get('part_count', 0):>6}"
+        )
+
+
+@tables_app.command("show")
+def tables_show(
+    slug: str = typer.Argument(..., help="App slug"),
+    table: str = typer.Argument(..., help="Table name"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show one app-owned table's declaration and running stats."""
+    resp = api_get(f"/api/data-apps/{slug}/tables/{table}")
+    if resp.status_code != 200:
+        _handle_table_errors(resp, slug)
+
+    t = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(t, indent=2, default=str))
+        return
+
+    typer.echo(f"Table:       {t.get('table_name', table)}")
+    typer.echo(f"View:        {t.get('view_name', '')}")
+    typer.echo(f"Rows:        {t.get('row_count', 0)}")
+    typer.echo(f"Size:        {t.get('size_bytes', 0)} bytes")
+    typer.echo(f"Parts:       {t.get('part_count', 0)}")
+    if t.get("primary_key"):
+        typer.echo(f"Primary key: {', '.join(t['primary_key'])}")
+    if t.get("description"):
+        typer.echo(f"Description: {t['description']}")
+    typer.echo("Columns:")
+    for c in t.get("columns", []):
+        typer.echo(f"  {c.get('name', '')}: {c.get('type', '')}")
+
+
+@tables_app.command("declare")
+def tables_declare(
+    slug: str = typer.Argument(..., help="App slug"),
+    table: str = typer.Argument(..., help="Table name"),
+    schema_file: Optional[str] = typer.Option(
+        None, "--schema-file", help='JSON file: {"columns": [...], "primary_key": [...], "description": "..."}'
+    ),
+    column: list[str] = typer.Option(
+        [], "--column", help="name:TYPE, repeatable (e.g. --column q1:VARCHAR --column score:INTEGER)"
+    ),
+    primary_key: list[str] = typer.Option([], "--primary-key", help="Primary key column(s), repeatable"),
+    description: Optional[str] = typer.Option(None, "--description", help="Table description"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Declare a new app-owned table, or additively evolve an existing one.
+
+    Evolution is additive-only: a type change or a column removal fails with
+    ``schema_incompatible`` rather than being silently applied. Owner/Admin,
+    or the app's own service token.
+    """
+    if schema_file and column:
+        typer.echo("Use --schema-file OR --column, not both.", err=True)
+        raise typer.Exit(1)
+
+    payload: dict = {}
+    if schema_file:
+        try:
+            data = json_lib.loads(Path(schema_file).read_text())
+        except (OSError, json_lib.JSONDecodeError) as exc:
+            typer.echo(f"Could not read --schema-file: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        if isinstance(data, dict):
+            payload["columns"] = data.get("columns", [])
+            if data.get("primary_key") is not None:
+                payload["primary_key"] = data["primary_key"]
+            if data.get("description") is not None:
+                payload["description"] = data["description"]
+        elif isinstance(data, list):
+            payload["columns"] = data
+        else:
+            typer.echo('--schema-file must contain a columns list or {"columns": [...]}.', err=True)
+            raise typer.Exit(1)
+    elif column:
+        cols = []
+        for c in column:
+            if ":" not in c:
+                typer.echo(f"Invalid --column {c!r} — expected name:TYPE.", err=True)
+                raise typer.Exit(1)
+            name, type_ = c.split(":", 1)
+            cols.append({"name": name, "type": type_})
+        payload["columns"] = cols
+    else:
+        typer.echo("Provide --schema-file or one or more --column name:TYPE.", err=True)
+        raise typer.Exit(1)
+
+    if primary_key:
+        payload.setdefault("primary_key", list(primary_key))
+    if description is not None:
+        payload["description"] = description
+
+    resp = api_put(f"/api/data-apps/{slug}/tables/{table}", json=payload)
+    if resp.status_code not in (200, 201):
+        _handle_table_errors(resp, slug)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    verb = "Created" if body.get("created") else "Updated"
+    typer.echo(f"{verb} {table} (view={body.get('view', '')})")
+    if body.get("columns_added"):
+        typer.echo(f"Columns added: {', '.join(body['columns_added'])}")
+    if body.get("rebuild") == "pending":
+        typer.echo("Note: the catalog view refresh is pending (it is retried automatically).", err=True)
+
+
+@tables_app.command("append")
+def tables_append(
+    slug: str = typer.Argument(..., help="App slug"),
+    table: str = typer.Argument(..., help="Table name"),
+    rows_file: Optional[str] = typer.Option(None, "--rows-file", help="JSON file containing a list of row objects"),
+    row: list[str] = typer.Option([], "--row", help='One row as a JSON object, repeatable (e.g. --row \'{"q1": "a"}\')'),
+    idempotency_key: Optional[str] = typer.Option(
+        None,
+        "--idempotency-key",
+        help="Client-chosen key (per table) that makes the append safe to retry: the same key replays the earlier write instead of appending again",
+    ),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Append rows to a declared app-owned table.
+
+    Provide rows via ``--rows-file`` (a JSON array), one or more ``--row``,
+    or pipe newline-delimited JSON (NDJSON) on stdin when neither is given.
+    """
+    if rows_file and row:
+        typer.echo("Use --rows-file OR --row, not both.", err=True)
+        raise typer.Exit(1)
+
+    if rows_file:
+        try:
+            rows = json_lib.loads(Path(rows_file).read_text())
+        except (OSError, json_lib.JSONDecodeError) as exc:
+            typer.echo(f"Could not read --rows-file: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        if not isinstance(rows, list):
+            typer.echo("--rows-file must contain a JSON array of row objects.", err=True)
+            raise typer.Exit(1)
+    elif row:
+        rows = []
+        for r in row:
+            try:
+                rows.append(json_lib.loads(r))
+            except json_lib.JSONDecodeError as exc:
+                typer.echo(f"Invalid --row JSON: {exc}", err=True)
+                raise typer.Exit(1) from exc
+    elif not sys.stdin.isatty():
+        rows = []
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rows.append(json_lib.loads(line))
+            except json_lib.JSONDecodeError as exc:
+                typer.echo(f"Invalid NDJSON line: {exc}", err=True)
+                raise typer.Exit(1) from exc
+        # An empty pipe reads no different from no `--rows-file`/`--row` at
+        # all under a non-interactive stdin (e.g. `CliRunner`'s default empty
+        # stream) — proceeding here would silently POST `{"rows": []}`.
+        if not rows:
+            typer.echo("Provide --rows-file, one or more --row, or pipe NDJSON on stdin.", err=True)
+            raise typer.Exit(1)
+    else:
+        typer.echo("Provide --rows-file, one or more --row, or pipe NDJSON on stdin.", err=True)
+        raise typer.Exit(1)
+
+    payload: dict = {"rows": rows}
+    if idempotency_key is not None:
+        payload["idempotency_key"] = idempotency_key
+    resp = api_post(f"/api/data-apps/{slug}/tables/{table}/rows", json=payload)
+    if resp.status_code != 200:
+        _handle_table_errors(resp, slug)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    typer.echo(f"Appended {body.get('rows_written', 0)} row(s) to {table} (part={body.get('part', '')})")
+
+
+@tables_app.command("delete")
+def tables_delete(
+    slug: str = typer.Argument(..., help="App slug"),
+    table: str = typer.Argument(..., help="Table name"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Delete a declared app-owned table (owner/Admin only — a service token is refused)."""
+    if not yes:
+        confirmed = typer.confirm(f"Delete table {table} from {slug}? This removes its parquet data.")
+        if not confirmed:
+            raise typer.Abort()
+
+    resp = api_delete(f"/api/data-apps/{slug}/tables/{table}")
+    if resp.status_code != 204:
+        _handle_table_errors(resp, slug)
+
+    if json:
+        typer.echo(json_lib.dumps({"status": "deleted", "table": table}, indent=2, default=str))
+        return
+    typer.echo(f"Deleted {table} from {slug}")

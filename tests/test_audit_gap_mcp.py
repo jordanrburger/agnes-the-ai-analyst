@@ -71,6 +71,9 @@ def test_tool_call_dispatch_wrapper_logs_one_row(seeded_app):
         # captured here (not after asyncio.run() returns) because a Task's
         # contextvar copy never propagates back to the caller.
         seen["client_kind"] = audit_context.auto_client_kind()
+        # Long enough that a duration measured around THIS call is clearly
+        # distinguishable from one measured before it started.
+        await asyncio.sleep(0.02)
         return x
 
     wrapped = install_tool_call_audit(mcp, caller_id_fn=lambda: "audit-gap-u1")
@@ -86,6 +89,42 @@ def test_tool_call_dispatch_wrapper_logs_one_row(seeded_app):
     assert set(params.keys()) == {"tool", "args_hash"}
     assert params["tool"] == "echo"
     assert row["client_kind"] == "mcp"
+    # The row is written AFTER the tool ran, with the tool's own wall time —
+    # not the request-start→audit-write autofill, which for a row written
+    # before dispatch measured only the gates and reported a ~100 ms p95 for
+    # tools that take seconds.
+    assert row["result"] == "success"
+    assert row["duration_ms"] is not None and row["duration_ms"] >= 15, row["duration_ms"]
+
+
+def test_tool_call_dispatch_wrapper_times_and_marks_a_failing_tool(seeded_app):
+    """A tool that raises still leaves its row — after the call, with the
+    measured duration and an ``error`` result — and the exception propagates
+    unchanged (the low-level server turns it into the MCP error result)."""
+    from mcp.server.fastmcp import FastMCP
+
+    from app.api.mcp.tools_generator import install_tool_call_audit
+    from src.audit_helpers import classify_result
+    from src.repositories import audit_repo
+
+    mcp = FastMCP("test-dispatch-err", instructions="t")
+
+    @mcp.tool()
+    async def boom(x: int) -> int:
+        await asyncio.sleep(0.02)
+        raise ValueError("no")
+
+    wrapped = install_tool_call_audit(mcp, caller_id_fn=lambda: "audit-gap-u-err")
+    with pytest.raises(Exception):
+        asyncio.run(wrapped("boom", {"x": 1}))
+
+    rows, _ = audit_repo().query(action="mcp.tool_call", user_id="audit-gap-u-err", limit=5)
+    assert len(rows) == 1, "exactly one row per call, raised or not"
+    row = rows[0]
+    assert row["resource"] == "mcp_tool:boom"
+    assert set(_as_dict(row["params"]).keys()) == {"tool", "args_hash"}, "never the raw arguments"
+    assert classify_result(row["result"]) == "error", row["result"]
+    assert row["duration_ms"] is not None and row["duration_ms"] >= 15, row["duration_ms"]
 
 
 def test_tool_call_dispatch_wrapper_skips_unresolved_caller(seeded_app):
@@ -304,7 +343,7 @@ def test_facts_neighbors_logs_audit_row(seeded_app, monkeypatch):
     import app.api.facts as facts_mod
 
     class _FakeRepo:
-        def neighbors(self, user, subject_id, edge_types=None, depth=1, fanout=100, limit=500):
+        def neighbors(self, user, subject_id, edge_types=None, depth=1, fanout=100, limit=500, include_claims=0):
             return {"nodes": [{"id": subject_id}], "edges": [], "truncated": {}}
 
     monkeypatch.setattr(facts_mod, "facts_repo", lambda: _FakeRepo())
@@ -320,13 +359,44 @@ def test_facts_neighbors_logs_audit_row(seeded_app, monkeypatch):
     assert _as_dict(rows[0]["params"])["node_count"] == 1
 
 
+def test_facts_edges_logs_audit_row(seeded_app, monkeypatch):
+    """TCRD-295: the relationship-shaped read logs like its siblings —
+    cataloged action, the requested type and the counts, never a quote."""
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    import app.api.facts as facts_mod
+
+    class _FakeRepo:
+        def edges(self, user, *, edge_type, **kwargs):
+            return {
+                "nodes": [{"id": "a"}, {"id": "b"}],
+                "edges": [{"id": "e1", "src": "a", "dst": "b", "type": edge_type, "attrs": {}}],
+                "truncated": {"result": False, "extension": False, "claims": False},
+            }
+
+    monkeypatch.setattr(facts_mod, "facts_repo", lambda: _FakeRepo())
+
+    r = seeded_app["client"].post(
+        "/api/facts/edges", json={"edge_type": "knows", "include_claims": 1}, headers=_facts_headers(seeded_app)
+    )
+    assert r.status_code == 200, r.text
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="facts.edges", limit=5)
+    assert rows
+    params = _as_dict(rows[0]["params"])
+    assert params["edge_type"] == "knows"
+    assert params["edge_count"] == 1 and params["node_count"] == 2
+    assert params["include_claims"] == 1
+
+
 def test_facts_claims_logs_audit_row(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
     import app.api.facts as facts_mod
 
     class _FakeRepo:
-        def claims(self, user, subject_id):
-            return {"claims": [{"id": "c1"}], "revealed": False}
+        def claims(self, user, subject_id, limit=25):
+            return {"claims": [{"id": "c1"}], "revealed": False, "limit_applied": False}
 
     monkeypatch.setattr(facts_mod, "facts_repo", lambda: _FakeRepo())
 
@@ -346,7 +416,7 @@ def test_facts_ingest_logs_audit_row(seeded_app, monkeypatch):
     import app.api.facts as facts_mod
 
     class _FakeRepo:
-        def ingest_batch(self, documents, full_documents, nodes, edges):
+        def ingest_batch(self, documents, full_documents, nodes, edges, run_orphan_sweep=True):
             return {
                 "claims_written": 3,
                 "claims_rejected": [],

@@ -20,13 +20,22 @@ from datetime import datetime
 from typing import List, Optional
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
+from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL, carrier_group_id
+from src.grant_scopes import audience_id as audience_of_grant
+from src.grant_scopes import grants_reaching_user
+from src.grant_scopes import normalize as normalize_scope
+from src.grant_scopes import takes_everyone_scope
+from src.grant_sources import ACCESS_PAGE, describe as describe_grant_source
+from src.grant_sources import section_for as grant_section
+from src.grant_sources import resolve_source
+from src.audit_helpers import log_safe
 from src.repositories.user_groups import SystemGroupProtected
 
 from src.repositories import (
@@ -35,6 +44,7 @@ from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
     users_repo,
+    tool_registry_repo,
 )
 
 logger = logging.getLogger(__name__)
@@ -78,6 +88,11 @@ def _audit(
 _SYNC_MANAGED_SENTINELS: dict = {
     "system:google-sync": ("google_managed_readonly", "Google Workspace", "admin.google.com"),
     "system:sharepoint-acl-sync": ("sharepoint_managed_readonly", "SharePoint ACL sync", "the source system"),
+    "system:microsoft-sync": (
+        "microsoft_managed_readonly",
+        "Microsoft Entra ID group sync",
+        "the Entra admin center",
+    ),
 }
 
 
@@ -93,27 +108,32 @@ def _sync_managed_reason(g: dict) -> Optional[tuple]:
        — auto-created/reconciled by that writer (Google: the OAuth
        callback for a prefix-matching Workspace group, ``name`` is the
        full Workspace email; SharePoint: ``entra:<oid>``/``sp-direct:
-       <scope>`` groups the ``sharepoint-acl-sync`` job creates).
-    2. Google only: ``is_system=TRUE`` AND the group's name matches the
-       env-configured admin/everyone Workspace email — the OAuth callback
-       routes memberships from those Workspace groups into the seeded
-       system row instead of creating a separate ``user_groups`` row, so
-       the system row effectively *becomes* a Google-synced row in this
-       deployment. Without the env mapping, system groups stay regular
-       admin-managed rows (renaming Admin is still blocked separately by
+       <scope>`` groups the ``sharepoint-acl-sync`` job creates; Microsoft:
+       ``entra:<oid>`` groups the login-time Entra group sync creates — the
+       SAME naming as SharePoint's, since both key the same Entra group
+       identically, see ``src.entra_identity.entra_group_name``).
+    2. Google only: ``is_system=TRUE`` AND the group's name matches
+       ``AGNES_GROUP_ADMIN_EMAIL`` — the OAuth callback routes memberships
+       from that Workspace group into the seeded ``Admin`` row instead of
+       creating a separate ``user_groups`` row, so the system row
+       effectively *becomes* a Google-synced row in this deployment.
+       Without the env mapping, system groups stay regular admin-managed
+       rows (renaming Admin is still blocked separately by
        ``UserGroupsRepository`` for code-reference safety).
+
+       ``Everyone`` had the same branch until 0098, keyed on
+       ``AGNES_GROUP_EVERYONE_EMAIL``. That mapping is now an ordinary
+       synced group of its own, which reaches this function through path 1
+       like every other one.
     """
     created_by = g.get("created_by") or ""
     if created_by in _SYNC_MANAGED_SENTINELS:
         return _SYNC_MANAGED_SENTINELS[created_by]
     if g.get("is_system"):
-        from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+        from src.db import SYSTEM_ADMIN_GROUP
 
         admin_email = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip().lower()
-        everyone_email = os.environ.get("AGNES_GROUP_EVERYONE_EMAIL", "").strip().lower()
         if admin_email and g.get("name") == SYSTEM_ADMIN_GROUP:
-            return _SYNC_MANAGED_SENTINELS["system:google-sync"]
-        if everyone_email and g.get("name") == SYSTEM_EVERYONE_GROUP:
             return _SYNC_MANAGED_SENTINELS["system:google-sync"]
     return None
 
@@ -182,8 +202,119 @@ async def get_resource_types(
 
 
 # ---------------------------------------------------------------------------
+# Bounded resource search — the picker's counterpart to the (capped)
+# overview projection above
+# ---------------------------------------------------------------------------
+
+
+def _search_corpus_files(q: str, limit: int) -> List[dict]:
+    """``corpus_file`` search: a real query, not a filter over
+    ``_corpus_file_blocks()`` — that projection is now capped per
+    collection (see its docstring) and would miss most files."""
+    from app.resource_types import _file_meta_line, _owner_emails
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    files = corpus_files_repo().search_across_corpora(q, limit=limit)
+    if not files:
+        return []
+    corpora_repo = file_corpora_repo()
+    cols: dict = {}
+    for cid in {f["corpus_id"] for f in files}:
+        try:
+            cols[cid] = corpora_repo.get(cid)
+        except Exception:
+            cols[cid] = None
+    owners = _owner_emails((c or {}).get("created_by") for c in cols.values())
+    out = []
+    for f in files:
+        col = cols.get(f["corpus_id"]) or {}
+        owner = owners.get(col.get("created_by") or "")
+        col_name = col.get("name") or col.get("slug") or ""
+        out.append(
+            {
+                "resource_id": f["id"],
+                "name": f.get("filename") or f["id"],
+                "slug": None,
+                "description": _file_meta_line(f),
+                "owner_email": owner,
+                "block_name": f"{col_name} · {owner}" if owner else col_name,
+            }
+        )
+    return out
+
+
+@router.get("/access/resources/{resource_type}/search", response_model=List[dict])
+async def search_grantable_resources(
+    resource_type: str,
+    q: str = Query(..., min_length=2, max_length=200),
+    limit: int = Query(50, ge=1, le=200),
+    user: dict = Depends(require_admin),
+):
+    """Bounded, on-demand search over one resource type's grantable items.
+
+    ``/api/admin/access-overview`` intentionally stopped enumerating every
+    ``corpus_file`` item — an instance with hundreds of thousands of files
+    made that payload tens of megabytes and froze the admin's browser tab
+    rendering it (see ``app.resource_types._corpus_file_blocks``). This is
+    how the per-file grant picker finds a file the overview no longer
+    lists, without reloading a multi-megabyte snapshot.
+
+    Every other resource type's projection is already small (dozens to low
+    hundreds of items, admin-curated), so the same endpoint just filters
+    its existing ``list_blocks()`` output in Python rather than growing a
+    second search path per type.
+    """
+    rtype = _validate_resource_type(resource_type)
+    q_norm = q.strip()
+    if len(q_norm) < 2:
+        return []
+
+    if rtype == ResourceType.CORPUS_FILE:
+        return _search_corpus_files(q_norm, limit)
+
+    from app.resource_types import RESOURCE_TYPES
+
+    spec = RESOURCE_TYPES[rtype]
+    q_low = q_norm.lower()
+    out: List[dict] = []
+    for block in spec.list_blocks():
+        for item in block.get("items", []):
+            hay = " ".join(
+                str(item.get(k) or "") for k in ("name", "slug", "resource_id", "description", "owner_email")
+            ).lower()
+            hay += f" {block.get('name') or ''}".lower()
+            if q_low not in hay:
+                continue
+            out.append({**item, "block_name": block.get("name")})
+            if len(out) >= limit:
+                return out
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Access overview — single-shot payload for the group Access tab
 # ---------------------------------------------------------------------------
+
+
+def _mcp_tool_grants() -> dict:
+    """``{source_id: {"total": M, "by_group": {group_id: N}}}`` for every MCP source.
+
+    One pass over the tool registry, grouped by source; per tool, the groups
+    it is granted to. Both calls exist on both app-state backends. A source
+    with no tools reports ``total: 0`` so the row can say so rather than
+    print "0 of 0" as if it were a fraction of something.
+    """
+    tools = tool_registry_repo()
+    out: dict[str, dict] = {}
+    for t in tools.list_all():
+        sid = str(t.get("source_id") or "")
+        if not sid:
+            continue
+        entry = out.setdefault(sid, {"total": 0, "by_group": {}})
+        entry["total"] += 1
+        for gid in tools.grants_for_tool(t["tool_id"]):
+            entry["by_group"][str(gid)] = entry["by_group"].get(str(gid), 0) + 1
+    return out
 
 
 @router.get("/access-overview", response_model=dict)
@@ -208,6 +339,13 @@ async def access_overview(
     groups_rows = user_groups_repo().list_all()
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
+
+    # Resolved once for the whole payload rather than per row.
+    try:
+        _carrier = carrier_group_id()
+    except Exception as e:  # noqa: BLE001 - a missing carrier must not 500 the page
+        logger.warning("access-overview: could not resolve the everyone carrier: %s", e)
+        _carrier = None
 
     groups = []
     for g in groups_rows:
@@ -245,20 +383,73 @@ async def access_overview(
                 # `is_everyone` + the `account_total` below instead, which is
                 # the same answer at O(1).
                 "is_everyone": g.get("name") == SYSTEM_EVERYONE_GROUP,
-                "member_ids": (
-                    []
-                    if g.get("name") == SYSTEM_EVERYONE_GROUP
-                    else [
-                        # `list_members_for_group` joins users and returns the
-                        # account under `id` (u.id), not `user_id` — identically
-                        # on both backends.
-                        m["id"]
-                        for m in members_repo.list_members_for_group(g["id"])
-                        if m.get("id")
-                    ]
-                ),
+                # No roster. `member_ids` used to ride here so the browser could
+                # union reach and match a search against members; both moved to
+                # the server (`/groups/reach`, `/groups/member-search`), which
+                # is where the memberships are. The payload no longer grows with
+                # headcount, and an admin session no longer distributes the org
+                # chart to do two lookups. (Audit S2.)
             }
         )
+
+    # ── Grants this page did NOT make and cannot unmake ──────────────────
+    # `assigned_by` answers WHO wrote a grant; `source` (migration 0096)
+    # answers WHERE it was written, which is a different question whenever a
+    # machine writes rows on an admin's behalf.
+    #
+    # ONE path now. There used to be a second, derived one: a set of
+    # `is_system` plugin ids, consulted for rows that predated the column and
+    # for every row on a DuckDB instance. Both were only ever needed because
+    # a flag on the plugin decided reach without any grant row saying so.
+    # 0098 deleted the flag, so a marketplace_plugin grant is a grant, and
+    # what it says about itself is the whole answer.
+    def _managed_by(source: str | None):
+        """The surface that owns this grant, when it is not this page."""
+        return describe_grant_source(source)
+
+    # Sharers by id → display name, once. `library_sharing` records the
+
+    # actor's user id; the admin API records an email. Only the ids need a
+    # lookup, and `get_info_by_ids` is the existing dual-backend batch reader.
+
+    _grant_rows = grants_repo.list_all()
+    _who: dict[str, str] = {}
+    _ids = sorted(
+        {
+            str(x.get("assigned_by"))
+            for x in _grant_rows
+            if x.get("assigned_by") and "@" not in str(x.get("assigned_by"))
+        }
+    )
+    if _ids:
+        try:
+            for uid_, info_ in (users_repo().get_info_by_ids(_ids) or {}).items():
+                _who[uid_] = (info_ or {}).get("name") or (info_ or {}).get("email") or uid_
+        except Exception:  # a users-table read failure must not take the page down
+            logger.exception("sharer names unresolved; rows fall back to the raw assigned_by")
+
+    # ── A dangling data-package grant: deleted vs never existed ──────────
+    # `_resolve_dangling_grants` (app/web/admin_signals.py) and the group
+    # lens's own `danglingGrantsFor` (admin_access.js) both infer "points at
+    # nothing" from a grant whose `resource_id` is absent from the live
+    # projection -- which cannot tell a SOFT-DELETED package (the undo
+    # re-arms the grant) apart from an id that was never a real package at
+    # all (no restore will ever touch it). `get(id, include_deleted=True)`
+    # answers that on both backends; resolved once per distinct dangling id
+    # here rather than per grant row.
+    from src.repositories import data_packages_repo as _dp_repo_factory
+
+    _dp_repo = _dp_repo_factory()
+    _live_pkg_ids = {p["id"] for p in _dp_repo.list(limit=100_000)}
+    _dangling_pkg_ids = {
+        r["resource_id"]
+        for r in _grant_rows
+        if r["resource_type"] == "data_package" and r["resource_id"] not in _live_pkg_ids
+    }
+    _dp_dangling_status = {
+        pid: ("deleted" if _dp_repo.get(pid, include_deleted=True) is not None else "missing")
+        for pid in _dangling_pkg_ids
+    }
 
     grants = [
         {
@@ -266,6 +457,13 @@ async def access_overview(
             "group_id": r["group_id"],
             "resource_type": r["resource_type"],
             "resource_id": r["resource_id"],
+            # Only set for a `data_package` grant whose target is absent
+            # from the live projection -- `None` on every ordinary grant.
+            # "deleted" (soft-deleted; the undo re-arms it) vs "missing"
+            # (never a real package id; no restore will ever touch it).
+            "dangling_status": (
+                _dp_dangling_status.get(r["resource_id"]) if r["resource_type"] == "data_package" else None
+            ),
             # The tier belongs in the snapshot: the editor on /admin/access
             # renders an Available/Required pair per grant off this payload,
             # and without the field every grant read back as Available — a
@@ -281,8 +479,112 @@ async def access_overview(
             # made it. The two shapes are resolved client-side against the
             # user list; neither is assumed to be the other.
             "assigned_by": r.get("assigned_by"),
+            # The sharer, READABLE. The comment above promised client-side
+            # resolution against the user list, and the group list never loads
+            # that list — so a Library share rendered "shared by <uuid>" on the
+            # one page whose job is to say who. Resolved here instead, in one
+            # batched read for the whole page (the same reader the collection
+            # projection uses for owners). Emails pass through untouched; ids
+            # that no longer resolve stay as they are rather than vanishing.
+            "assigned_by_name": _who.get(r.get("assigned_by") or "", r.get("assigned_by")),
+            # `None` for an ordinary grant — the page renders those exactly as
+            # before. Non-null means: another surface owns this, do not offer a
+            # control here that will fail.
+            # RESOLVED, not raw: on the frozen DuckDB backend there is no
+            # `source` column at all, so a row's writer lives in
+            # `assigned_by`. Sending the raw value would have the page show
+            # "no source" beside a section that says the row is not
+            # actionable — two halves of the payload disagreeing about the
+            # same grant.
+            "source": resolve_source(r.get("source"), r.get("assigned_by")),
+            "managed_by": _managed_by(resolve_source(r.get("source"), r.get("assigned_by"))),
+            # Which of the page's two sections this row belongs in — the
+            # effort's ticket 10. Sent rather than re-derived client-side so
+            # the rule lives in ONE place (`grant_sources.revocable`) and a
+            # future writer picks its own side by declaring that field.
+            #
+            # The axis is whether the ADMIN CAN ACT on the row, not who wrote
+            # it. Nine writers are not the admin; only two produce rows a
+            # revoke cannot remove. Grouping by authorship would file seven
+            # revocable kinds under "not yours", including the Library shares
+            # an admin most often opens this page to check.
+            "section": grant_section(resolve_source(r.get("source"), r.get("assigned_by"))),
+            # WHO this row reaches, as the page should label it: the
+            # `everyone` sentinel, or a group id. Sent because the page must
+            # not have to know about the carrier — an everyone-scoped row is
+            # stored against the seeded `Everyone` group and would otherwise
+            # render as that group's own grant, which is the attribution the
+            # scope exists to stop.
+            #
+            # `reaches_everyone` rather than `scope` alone, so this answers on
+            # BOTH backends: the frozen DuckDB ladder has no `scope` column,
+            # and there an everyone-grant IS a grant on the carrier. Reading
+            # the column alone would leave a DuckDB instance unable to show
+            # an Everyone audience at all.
+            #
+            # Through `src.grant_scopes.audience_id` rather than the test
+            # inlined here, because the effective-access reads ask the exact
+            # same question and used to answer it differently (#2254).
+            "audience": audience_of_grant(r, _carrier),
+            # WHO the grant reaches. NULL/absent means the members of
+            # `group_id`; 'everyone' means every account, and `group_id` is
+            # then a carrier the page must not attribute the grant to.
+            "scope": r.get("scope"),
         }
-        for r in grants_repo.list_all()
+        for r in _grant_rows
+    ]
+
+    # A block of SYNTHESIZED rows lived here — one per (group, system
+    # plugin) pair, because a plugin flagged `is_system` reached every group
+    # without any grant row saying so, and a page built entirely from grants
+    # would otherwise have shown a plugin every user has as held by nobody.
+    # 0098 removed the need: the flag is one real everyone-scoped grant, in
+    # the list like everything else. What the page owes the reader now is
+    # rendering `scope` as an audience instead of attributing the row to its
+    # carrier group — that is the Access page's own work, not this
+    # projection's.
+
+    # ── Audiences: what the page's list is made of ───────────────────────
+    #
+    # An audience is a group OR "everyone". `groups` above stays exactly as
+    # it was for every existing consumer; this is the shape the redesigned
+    # list reads, and it is the answer to "how does an admin see and manage
+    # what everyone gets".
+    #
+    # The everyone entry is NOT a group and says so: no member roster, no
+    # member count, nothing to administer — its reach is every account by
+    # construction. Its grant count comes from the same `reaches_everyone`
+    # test as the rows, so the count and the list can never disagree, and it
+    # works on the backend with no `scope` column.
+    _everyone_grants = [g for g in grants if g["audience"] == EVERYONE_TARGET_ID]
+    audiences = [
+        {
+            "id": EVERYONE_TARGET_ID,
+            "kind": "scope",
+            "name": EVERYONE_TARGET_LABEL,
+            # Every account, and anyone who joins later — which is the whole
+            # difference from the group this replaces.
+            "reaches_all": True,
+            "grant_count": len(_everyone_grants),
+        }
+    ] + [
+        {
+            "id": g["id"],
+            "kind": "group",
+            "name": g["name"],
+            "reaches_all": False,
+            "grant_count": g["grant_count"],
+            "member_count": g["member_count"],
+            "origin": g["origin"],
+        }
+        for g in groups
+        # The carrier is not offered as an audience of its own: its
+        # everyone-scoped rows are the entry above, and its own grants are
+        # counted there too, so listing it again would offer the same reach
+        # twice under two names. On an instance where it still holds
+        # membership-scoped rows of a withheld type they remain reachable
+        # through `groups`/`grants`, which are untouched.
+        if _carrier is None or g["id"] != _carrier
     ]
 
     # Per-resource-type hierarchies. Driven by the registry in
@@ -299,6 +601,20 @@ async def access_overview(
     # registry order. The page renders Knowledge → Capabilities → Surfaces;
     # sending them interleaved (registry order starts on a capability) would
     # make the UI re-derive an order the registry already knows.
+    #
+    # `offered_on_access=False` types are skipped entirely, which is what
+    # takes `table` out of the picker. Observed, not reasoned: the picker
+    # listed every registered table among 239 grantable "knowledge" items,
+    # and a production group's list showed page after page of table rows
+    # inherited from `Everyone`, each labelled "reached through a package" —
+    # rows an admin ticked believing they granted data. Ticking one grants
+    # no analyst access (`src/rbac.py::can_access_table` never reads a table
+    # grant), so the picker was writing rows nothing reads.
+    #
+    # Only the OFFER goes. `grants` above is untouched, so an existing table
+    # row still renders and still revokes — otherwise the rows already
+    # written would become invisible AND unremovable, which is worse than
+    # the crowding this fixes.
     _family_rank = {fam: i for i, fam in enumerate(RESOURCE_FAMILIES)}
     resources = [
         {
@@ -309,7 +625,10 @@ async def access_overview(
             "family_display": RESOURCE_FAMILIES[spec.family].display_name,
             "blocks": spec.list_blocks(),
         }
-        for spec in sorted(enabled_resource_types(), key=lambda s: _family_rank[s.family])
+        for spec in sorted(
+            (s for s in enabled_resource_types() if s.offered_on_access),
+            key=lambda s: _family_rank[s.family],
+        )
     ]
     # Section headers travel separately from the types, so a family with
     # nothing granted still renders as an empty section rather than
@@ -326,13 +645,26 @@ async def access_overview(
 
     return {
         "groups": groups,
+        "audiences": audiences,
         "grants": grants,
         "resources": resources,
+        # An `mcp_source` grant is necessary but not sufficient: it decides
+        # whether the group sees the SERVER at all, and is ANDed with the
+        # per-tool `tool_grants` maintained on the source's own page. A row
+        # that rendered only the source grant implied completeness it cannot
+        # deliver — the admin finished the visible step and the tool stayed
+        # dark, with the other half of the answer on a page this one never
+        # mentioned (audit F6). So the row can now say "3 of 12 tools
+        # granted →": per source, how many tools it has and how many are
+        # granted to each group. Built once from the registry, both
+        # repositories already exist on both backends, and it is empty on an
+        # instance with no MCP sources.
+        "mcp_tool_grants": _mcp_tool_grants(),
         "families": families,
         # Everyone's reach, at O(1) — see the `member_ids` note above. Also
         # the ceiling for any reach figure the UI prints: no set of groups
         # can reach more people than there are accounts.
-        "account_total": users_repo().count_all(),
+        "account_total": users_repo().count_people(),
     }
 
 
@@ -384,9 +716,10 @@ class UpdateGroupRequest(BaseModel):
 def _derive_origin(g: dict) -> str:
     """Project a 3-value origin tag from existing user_groups columns.
 
-    - mapped via ``AGNES_GROUP_{ADMIN,EVERYONE}_EMAIL`` → 'google_sync'
+    - ``Admin`` mapped via ``AGNES_GROUP_ADMIN_EMAIL`` → 'google_sync'
       (the seed badge is suppressed when the row is wired to Workspace —
-      Workspace is the authoritative source of membership)
+      Workspace is the authoritative source of membership). ``Everyone``
+      had the same mapping until 0098; it is now an ordinary synced group.
     - ``is_system=TRUE`` (otherwise)                   → 'system'
     - ``created_by`` starts with 'system:google'       → 'google_sync'
     - other ``system:`` prefixed creator               → 'system'
@@ -399,11 +732,10 @@ def _derive_origin(g: dict) -> str:
     cb = g.get("created_by") or ""
     name = g.get("name") or ""
     if is_system:
-        from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+        from src.db import SYSTEM_ADMIN_GROUP
 
         admin_email = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip()
-        everyone_email = os.environ.get("AGNES_GROUP_EVERYONE_EMAIL", "").strip()
-        if (admin_email and name == SYSTEM_ADMIN_GROUP) or (everyone_email and name == SYSTEM_EVERYONE_GROUP):
+        if admin_email and name == SYSTEM_ADMIN_GROUP:
             return "google_sync"
         return "system"
     if cb.startswith("system:google"):
@@ -416,21 +748,19 @@ def _derive_origin(g: dict) -> str:
 def _mapped_email(g: dict) -> Optional[str]:
     """The Workspace group email that funnels members into a system row.
 
-    Only returns a value when the row is the seeded ``Admin`` / ``Everyone``
-    system group AND the matching env var is configured. Null otherwise —
-    regular google_sync rows already carry the email in ``name``, and
-    unmapped system rows have nothing to show.
+    Only returns a value when the row is the seeded ``Admin`` system group
+    AND ``AGNES_GROUP_ADMIN_EMAIL`` is configured. Null otherwise — regular
+    google_sync rows already carry the email in ``name``, and unmapped
+    system rows have nothing to show. ``Everyone`` was the second case
+    until 0098, and is now an ordinary synced group whose ``name`` IS the
+    email.
     """
     if not g.get("is_system"):
         return None
-    from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+    from src.db import SYSTEM_ADMIN_GROUP
 
-    name = g.get("name")
-    if name == SYSTEM_ADMIN_GROUP:
+    if g.get("name") == SYSTEM_ADMIN_GROUP:
         v = os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip()
-        return v or None
-    if name == SYSTEM_EVERYONE_GROUP:
-        v = os.environ.get("AGNES_GROUP_EVERYONE_EMAIL", "").strip()
         return v or None
     return None
 
@@ -464,6 +794,111 @@ async def list_groups(
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
     return [_group_to_response(g, members_repo, grants_repo) for g in groups]
+
+
+@router.get("/groups/reach", response_model=dict)
+async def groups_reach(
+    ids: str = Query(..., description="Comma-separated group ids; `everyone` means every account"),
+    user: dict = Depends(require_admin),
+):
+    """How many distinct people a set of audiences reaches.
+
+    The Access page prints this number at the moment an admin decides to
+    share — "3 groups · 41 people" beside Apply — and it used to compute it
+    in the browser by unioning each group's member ids, which meant every
+    group's full roster travelled in the overview payload to support one
+    arithmetic operation (audit findings E3 and S2). A group whose roster the
+    payload did not carry fell back to its own count, double-counting anyone
+    in two such groups, and the result was then clamped to the account total
+    to hide the overshoot. A figure precise enough to be trusted and not
+    always right, on the screen where reach is being decided.
+
+    Computed here instead, where the memberships are. ``everyone`` — the
+    scope sentinel, not a group — short-circuits to the people total: it is
+    every account a person signs in as, by construction, so no union can
+    exceed it and none is needed. Ordinary groups union their distinct member
+    ids, counting the same population. The answer is still clamped to that
+    total, but as an invariant rather than a patch: no set of audiences
+    reaches more people than there are people.
+
+    "People" excludes service accounts and the identities Agnes seeds for
+    itself (``src.service_accounts.is_person``, issue #2256) — the same
+    definition ``scope='everyone'`` enforces, so the number an admin reads
+    beside Apply is the number of colleagues the share will reach.
+
+    ``ids`` is required (422 when absent, from FastAPI, identically on both
+    app-state backends). Declared before ``/groups/{group_id}`` so the
+    literal segment is not captured as a group id.
+    """
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.service_accounts import is_person
+
+    wanted = [g.strip() for g in ids.split(",") if g.strip()]
+    # People, not rows in `users` (issue #2256). `count_all` counts service
+    # accounts and the identities Agnes seeds for itself, and an
+    # everyone-scoped grant reaches neither — so it was both the wrong
+    # short-circuit for the scope and the wrong ceiling for a group's union.
+    account_total = users_repo().count_people()
+    if EVERYONE_TARGET_ID in wanted:
+        return {"count": account_total, "account_total": account_total}
+    members_repo = user_group_members_repo()
+    seen: set[str] = set()
+    for gid in wanted:
+        for m in members_repo.list_members_for_group(gid):
+            uid = m.get("id") or m.get("user_id")
+            # A group MAY hold a service account — that is the only way one
+            # acquires any authority at all (#1534) — but this figure is
+            # printed as "N people", so counting it here would put a CI token
+            # in the headcount an admin reads when deciding how wide a share
+            # is. It would also break the clamp below, which is an invariant
+            # only while both sides count the same population.
+            if uid and is_person(m):
+                seen.add(str(uid))
+    return {"count": min(len(seen), account_total), "account_total": account_total}
+
+
+@router.get("/groups/member-search", response_model=dict)
+async def groups_member_search(
+    q: str = Query(..., min_length=2, description="Email or name fragment, case-insensitive"),
+    user: dict = Depends(require_admin),
+):
+    """Which groups hold a person matching ``q`` — the group list's third question.
+
+    The Access page's search box has always promised people (its placeholder
+    says so), and it answered by matching the typed text against every
+    group's member roster in the browser — which is why every group's full
+    ``member_ids`` travelled in the overview payload (audit S2). The payload
+    grew with headcount, every admin session distributed the org chart to do
+    one lookup, and the roster was capped at 500 so the answer was quietly
+    wrong on a larger instance.
+
+    Answered here instead, where the memberships are: the same case-insensitive
+    email-or-name match ``/api/users?search=`` makes, then each match's groups.
+    Per group, up to three matched people come back by name so the row can
+    say WHO matched ("matched Ada Lovelace, Grace Hopper"), which is the part
+    of the answer an admin actually reads. ``matched_people`` is the total so
+    the Everyone audience — every live account by construction — can be
+    reported as a hit whenever anyone matched at all.
+
+    ``q`` is required and at least two characters, the same floor the page
+    applied client-side; a one-letter search matches half the instance and
+    says nothing. Declared before ``/groups/{group_id}`` so the literal
+    segment is not captured as a group id.
+    """
+    people = users_repo().search_recent(limit=500, search=q)
+    live = [u for u in people if u.get("active", True) is not False]
+    members_repo = user_group_members_repo()
+    per_group: dict[str, list[dict]] = {}
+    for u in live:
+        label = {"name": u.get("name") or "", "email": u.get("email") or ""}
+        for gid in members_repo.list_groups_for_user(str(u["id"])):
+            bucket = per_group.setdefault(str(gid), [])
+            if len(bucket) < 3:
+                bucket.append(label)
+    return {
+        "matches": [{"group_id": gid, "people": ppl} for gid, ppl in per_group.items()],
+        "matched_people": len(live),
+    }
 
 
 @router.get("/groups/{group_id}", response_model=GroupResponse)
@@ -772,9 +1207,17 @@ class GrantResponse(BaseModel):
     # v49: 'available' | 'required' — Required tier is in-stack by default
     # for every group member without an explicit subscription.
     requirement: str = "available"
+    # WHO the grant reaches: null for the members of `group_id`, 'everyone'
+    # for every account. When set, `group_id`/`group_name` name the CARRIER
+    # row the scope is stored on and must not be read as the audience.
+    scope: Optional[str] = None
 
 
 class CreateGrantRequest(BaseModel):
+    # The audience, when the audience is a group. An everyone-scoped grant
+    # still needs one — the column is NOT NULL — and a caller that does not
+    # care which may send the carrier id from `GET /api/admin/groups`; see
+    # `src.grant_scopes.carrier_group_id`.
     group_id: str
     resource_type: str
     resource_id: str
@@ -788,6 +1231,14 @@ class CreateGrantRequest(BaseModel):
     # silently failed. Default kept at None so callers that don't
     # explicitly pass a value still land at DB's column default.
     requirement: Optional[str] = None
+    # ``'everyone'`` makes this grant reach every account rather than the
+    # members of ``group_id``. This is the ONE writer of that state — an
+    # admin used to reach it by marking a plugin "system" on
+    # /admin/marketplaces, which was a second writer of distribution with
+    # its own vocabulary, and applied to plugins only. Withheld for the four
+    # types where "everyone" is not a coherent audience
+    # (``grant_scopes.SCOPE_WITHHELD_TYPES``).
+    scope: Optional[str] = None
 
 
 def _grant_to_response(g: dict) -> GrantResponse:
@@ -800,6 +1251,7 @@ def _grant_to_response(g: dict) -> GrantResponse:
         assigned_at=str(g["assigned_at"]) if g.get("assigned_at") else None,
         assigned_by=g.get("assigned_by"),
         requirement=g.get("requirement") or "available",
+        scope=g.get("scope"),
     )
 
 
@@ -817,6 +1269,61 @@ async def list_grants(
         group_id=group_id,
     )
     return [_grant_to_response(r) for r in rows]
+
+
+@router.post("/grants/reconcile-everyone-scope")
+async def reconcile_everyone_scope(
+    dry_run: bool = False,
+    user: dict = Depends(require_admin),
+):
+    """Finish the ``scope='everyone'`` conversion migration 0098 declined.
+
+    0098's step 3 is guarded in two directions and refuses rather than change
+    who can see what: a PERSON outside the seeded ``Everyone`` group would gain
+    everything it holds, and a non-person INSIDE it would lose grants it holds
+    today (the scope reaches people only, #2256). Both refusals log "a later
+    release converts the rows once …" — and nothing implemented that release,
+    so an instance that tripped a guard stayed half-converted permanently: new
+    writes use the column, the pre-0098 rows stay group-shaped, and the
+    revision is stamped and never runs again.
+
+    This is that release, as an operation an admin can re-run after tidying the
+    membership the guard named. It applies the SAME two guards (pinned against
+    the migration by ``tests/db_pg/test_everyone_scope_reconcile.py``) and
+    writes nothing when either fires, so calling it on a still-inconsistent
+    instance is safe and merely reports.
+
+    Postgres-only: the frozen DuckDB ladder has no ``scope`` column, so there
+    is no half-converted state to close there. The repository raises the typed
+    ``RequiresPostgresBackend`` and the app-wide handler renders a ``501``.
+    """
+    report = resource_grants_repo().reconcile_everyone_scope(dry_run=dry_run)
+    # Audited even on a blocked or no-op run: "an admin asked whether the
+    # conversion could complete, and the answer was no" is exactly the trail
+    # an operator needs while working the membership down.
+    # `params=`, NOT `details=`: neither backend's `log()` has ever had a
+    # `details` kwarg, and `log_safe` swallows the resulting TypeError by
+    # design (a failed audit write must not fail the request it describes) —
+    # so the first version of this call returned 200 while writing no audit
+    # row at all, on either backend. Pinned by
+    # tests/db_pg/test_everyone_scope_reconcile.py::
+    # test_a_run_is_actually_written_to_the_audit_log, which reads the row
+    # back instead of trusting the status code.
+    log_safe(
+        user_id=user.get("id"),
+        action="resource_grant.everyone_scope_reconciled",
+        result=report["status"],
+        params={
+            "status": report["status"],
+            "converted": report["converted"],
+            "would_convert": report["would_convert"],
+            "blocked_by": report["blocked_by"],
+            "people_outside_group": report["people_outside_group"],
+            "non_people_inside_group": report["non_people_inside_group"],
+            "dry_run": report["dry_run"],
+        },
+    )
+    return report
 
 
 @router.post("/grants", response_model=GrantResponse, status_code=201)
@@ -856,13 +1363,42 @@ async def create_grant(
         )
     if payload.requirement == "required":
         _reject_required_on_user_published(rt, payload.resource_id)
+    # Scope, validated here for the same reason as `requirement`: a 422 that
+    # matches the endpoint contract beats a ValueError leaking from the repo.
+    try:
+        scope = normalize_scope(payload.scope)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if scope is not None and not takes_everyone_scope(rt.value):
+        # Absent, not disabled — the choice does not exist for these types,
+        # each for its own reason (see SCOPE_WITHHELD_TYPES). Accepting it
+        # would store a claim no read path can honour.
+        raise HTTPException(
+            status_code=422,
+            detail=f"resource_type {rt.value!r} does not take an everyone scope",
+        )
+    # The CARRIER is an invariant, and it is enforced in the REPOSITORY
+    # (`ResourceGrantsPgRepository._carrier_or`) rather than here — this
+    # endpoint is not the only writer of an everyone-scoped grant, so an
+    # override at this one call site made the invariant true by coincidence
+    # rather than by construction. All that is left to do here is refuse
+    # early when there is no carrier to store the scope on, so the caller
+    # gets a 409 instead of a row whose `group_id` is their own guess.
+    if scope is not None and carrier_group_id() is None:
+        raise HTTPException(status_code=409, detail="everyone_carrier_group_missing")
+    group_id = payload.group_id
     try:
         grant_id = grants.create(
-            group_id=payload.group_id,
+            # This page IS the source. Recorded rather than left NULL: "an
+            # admin did this here" and "nobody wrote down where this came
+            # from" are different facts, and only one of them is reassuring.
+            source=ACCESS_PAGE,
+            group_id=group_id,
             resource_type=rt.value,
             resource_id=payload.resource_id,
             assigned_by=user.get("email"),
             requirement=payload.requirement,
+            scope=scope,
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Both backends must surface a duplicate as the same 409 — on
@@ -875,21 +1411,38 @@ async def create_grant(
             detail="Grant already exists for this group/resource_type/resource_id",
         )
     if payload.requirement == "required":
-        _fanout_required_store_entity(rt, payload.group_id, payload.resource_id)
+        # An everyone-scoped grant is deliberately NOT fanned out here: this
+        # eager pass walks ONE group's members, and "every account" has no
+        # group to walk (the carrier is a holder for the scope, not the
+        # audience). The lock is still correct — `required_store_entity_ids`
+        # resolves everyone-scoped rows for an account in no group at all —
+        # so the card materializes on the member's next resolve instead of
+        # on this write. Late, not wrong.
+        _fanout_required_store_entity(rt, group_id, payload.resource_id)
+    # Re-read with the group name joined for the response — and BEFORE the
+    # audit, because for an everyone-scoped grant the repository stores the
+    # CARRIER (`_carrier_or`) rather than the `group_id` the caller sent.
+    # Auditing the payload named a group that never held the grant, and the
+    # later `resource_grant.deleted` entry reads the stored row, so the two
+    # halves of the trail disagreed about the same grant.
+    rows = grants.list_all()
+    fresh = next((r for r in rows if r["id"] == grant_id), None)
     _audit(
         conn,
         user["id"],
         "resource_grant.created",
         f"grant:{grant_id}",
         {
-            "group_id": payload.group_id,
+            # The payload is the fallback only for the cannot-happen re-read
+            # miss below: a created grant still deserves an audit row.
+            "group_id": (fresh or {}).get("group_id") or group_id,
             "resource_type": rt.value,
             "resource_id": payload.resource_id,
+            # An instance-wide grant is exactly the audit row an operator
+            # goes looking for later, so the audience is part of it.
+            "scope": scope,
         },
     )
-    # Re-read with the group name joined for the response.
-    rows = grants.list_all()
-    fresh = next((r for r in rows if r["id"] == grant_id), None)
     if not fresh:
         raise HTTPException(status_code=500, detail="Grant created but lookup failed")
     return _grant_to_response(fresh)
@@ -1065,27 +1618,19 @@ async def delete_grant(
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
 
-    # v39: refuse to revoke a grant whose underlying plugin is system-marked.
-    # The mark_system endpoint materializes per-group rows precisely so the
-    # plugin reaches every user; allowing per-group revoke here would punch
-    # a hole in the mandatory tier silently. Admin must unmark on
-    # /admin/marketplaces first, then revoke individual groups.
-    if existing["resource_type"] == "marketplace_plugin":
-        rid = existing["resource_id"] or ""
-        if "/" in rid:
-            mp_id, plugin_name = rid.split("/", 1)
-            from src.repositories import marketplace_plugins_repo
-
-            plugin_rows = marketplace_plugins_repo().list_for_marketplace(mp_id)
-            sys_plugin = next(
-                (p for p in plugin_rows if p["name"] == plugin_name and p.get("is_system")),
-                None,
-            )
-            if sys_plugin is not None:
-                raise HTTPException(
-                    status_code=409,
-                    detail="cannot_revoke_system_grant",
-                )
+    # The v39 guard that refused this delete for an Automatic-for-everyone
+    # plugin is gone, with the fanout that made it necessary. Marking a plugin
+    # Automatic used to WRITE a grant into every group; revoking one of those
+    # punched a silent hole in the mandatory tier, so the endpoint refused with
+    # 409 cannot_revoke_system_grant.
+    #
+    # Nothing writes those rows now — the flag is resolved at read time — so a
+    # marketplace_plugin grant on an Automatic plugin is, by construction, one
+    # an admin set BY HAND. Refusing here would trap the admin's own row and
+    # make it unrevocable for as long as the flag is on. It is also no longer
+    # load-bearing: deleting it cannot remove the plugin from anyone, because
+    # the flag serves it regardless. Turning the plugin Optional again is the
+    # one control that changes that, and it lives on /admin/marketplaces.
 
     grants.delete(grant_id)
 
@@ -1281,7 +1826,14 @@ async def remove_user_from_group(
 class EffectiveAccessItem(BaseModel):
     resource_type: str
     resource_id: str
-    via_groups: List[dict]  # [{group_id, group_name}]
+    #: `[{group_id, group_name, kind}]` — WHO each grant on this resource
+    #: reaches the person through. `kind` is `"group"` or `"scope"`; on a
+    #: scope row `group_id` is the `everyone` sentinel and NOT the carrier
+    #: group's id, which this payload must never surface (#2254): the account
+    #: is typically not a member of it, so naming it would answer the reader's
+    #: "through which of their groups?" with a group that has nothing to do
+    #: with them.
+    via_groups: List[dict]
     #: Human name for `resource_id`, resolved through the SAME
     #: `ResourceTypeSpec.list_blocks()` projection `/api/admin/access-overview`
     #: uses, so the two surfaces cannot disagree about what a thing is called.
@@ -1292,6 +1844,22 @@ class EffectiveAccessItem(BaseModel):
     href: Optional[str] = None
     #: True when the id could not be resolved to a live resource at all.
     unresolved: bool = False
+
+
+def _via(grant: dict) -> dict:
+    """One `via_groups` entry, from a row `grants_reaching_user` tagged.
+
+    The field keeps its name and its two original keys — three readers
+    (`/me/profile`, `/admin/users/{id}`, the Access page's person lens) print
+    `group_name` and link on `group_id` — and gains `kind`, which is what
+    lets a reader tell a group from the audience that is not one without
+    recognising the sentinel.
+    """
+    return {
+        "group_id": grant["audience"],
+        "group_name": grant["audience_name"],
+        "kind": grant["audience_kind"],
+    }
 
 
 def _resource_display_index(types_needed: set) -> dict:
@@ -1330,7 +1898,7 @@ def _resource_display_index(types_needed: set) -> dict:
             logger.exception("effective-access: list_blocks failed for %s", raw)
             continue
         for block in blocks or []:
-            for item in (block.get("items") or []):
+            for item in block.get("items") or []:
                 rid = item.get("resource_id")
                 if not rid:
                     continue
@@ -1365,13 +1933,29 @@ class TablePolicyDiagnosis(BaseModel):
 
     applies: bool
     rows_visible: Optional[int] = None
-    reason: str  # 'ok' | 'empty_slice' | 'mapping_empty' | 'policy_error' | 'identity_unresolvable'
+    # 'ok' | 'empty_slice' | 'mapping_empty' | 'policy_error'
+    # | 'identity_unresolvable' | 'not_granted'
+    #
+    # `not_granted` is the one reason that is NOT about the policy: the
+    # table never reaches this principal at all, so no policy is evaluated
+    # for it and `rows_visible` is 0 by RBAC rather than by a row filter.
+    # It only ever appears on an entry with `readable=False` (see
+    # `TableAccessDiagnosis`), and it exists because the honest answer to
+    # "Agnes shows her nothing" has to be able to name a table she cannot
+    # read -- reporting only the readable ones made the absent tables
+    # indistinguishable from tables that do not exist.
+    reason: str
     note: Optional[str] = None
 
 
 class TableAccessDiagnosis(BaseModel):
     table_id: str
     policy: TablePolicyDiagnosis
+    # False when the table does not reach this principal at all (no data
+    # package granted to any of their groups carries it). Defaults True so
+    # the positive-only callers -- and any stored/replayed payload written
+    # before this field existed -- keep their existing meaning.
+    readable: bool = True
 
 
 class EffectiveAccessResponse(BaseModel):
@@ -1388,12 +1972,33 @@ class EffectiveAccessResponse(BaseModel):
     tables: List[TableAccessDiagnosis] = []
 
 
-def _table_access_diagnoses(principal: dict, conn: duckdb.DuckDBPyConnection) -> List[TableAccessDiagnosis]:
+def _table_access_diagnoses(
+    principal: dict,
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    include_unreachable: bool = False,
+) -> List[TableAccessDiagnosis]:
     """§10.2 — one :class:`TableAccessDiagnosis` per table ``principal`` can
     actually read. Internal tables (``agnes_sessions`` / ``_telemetry`` /
     ``_audit``) have their own row-level RBAC and no ``table_registry`` row
     at all — they never carry an access policy, so they are skipped rather
     than reported with a trivially-false ``applies``.
+
+    ``include_unreachable`` adds an entry for every OTHER registered table —
+    ``readable=False``, ``reason='not_granted'``, ``rows_visible=0`` — so a
+    reader asking "why does Agnes show her nothing in ``orders``?" gets an
+    answer rather than an absence. Positive-only, this surface could not
+    tell "she reaches it and the row filter empties it" apart from "she
+    never reaches it at all"; both rendered as a missing row.
+
+    It is OFF by default, and the caller that turns it on is the ADMIN
+    endpoint. On the self-service surface the extra entries would hand a
+    non-admin the id of every table on the instance, including the ones no
+    grant of theirs reaches — a disclosure this ticket has no business
+    widening. The unreachable half is an operator's answer about somebody
+    else, so it is served where an operator is already authenticated as one.
+    No policy runs for these rows (there is nothing to run it against), so
+    they cost one registry read, not a ``COUNT(*)`` each.
     """
     from src.rbac import get_accessible_tables
     from src.repositories import table_registry_repo
@@ -1401,18 +2006,60 @@ def _table_access_diagnoses(principal: dict, conn: duckdb.DuckDBPyConnection) ->
     accessible = get_accessible_tables(principal, conn)
     repo = table_registry_repo()
     if accessible is None:
+        # Admin bypass — every registered table is reachable, so there is no
+        # unreachable remainder to add even when asked for one.
         rows = repo.list_all()
+        unreachable: list[dict] = []
     else:
         rows = []
         for table_id in accessible:
             row = repo.get(table_id)
             if row:
                 rows.append(row)
+        reachable_ids = {row["id"] for row in rows}
+        unreachable = [row for row in repo.list_all() if row["id"] not in reachable_ids] if include_unreachable else []
 
-    return [
+    out = [
         TableAccessDiagnosis(table_id=row["id"], policy=TablePolicyDiagnosis(**_table_policy_diagnosis(row, principal)))
         for row in sorted(rows, key=lambda r: r["id"])
     ]
+    out.extend(
+        TableAccessDiagnosis(
+            table_id=row["id"],
+            readable=False,
+            policy=TablePolicyDiagnosis(
+                # `applies` stays STRUCTURAL, exactly as the class docstring
+                # says: it answers "does this table carry a policy", not
+                # "was this persona filtered by one". A policied table they
+                # cannot reach still carries its policy.
+                applies=bool(row.get("access_policy_sql")),
+                rows_visible=0,
+                reason="not_granted",
+                note=_not_granted_note(row),
+            ),
+        )
+        for row in sorted(unreachable, key=lambda r: r["id"])
+    )
+    return out
+
+
+def _not_granted_note(row: dict) -> str:
+    """The ``note`` for an unreachable (``reason='not_granted'``) row.
+
+    Most registered tables reach a principal (or don't) through the
+    data-package stack -- `src.rbac.get_accessible_tables` folding in every
+    group's granted packages -- so the ordinary remedy is "get a data
+    package with this table granted to one of your groups".
+
+    ``source_type == 'collection'`` tables are the one exception:
+    `get_accessible_tables` grants them through collection ownership/sharing
+    (`app.auth.access.accessible_collection_ids`), not the package stack, so
+    the data-package note would send an admin chasing a grant that was never
+    the mechanism here. They get their own note naming the real route.
+    """
+    if (row.get("source_type") or "") == "collection":
+        return "reached through a collection the person owns or that is shared with them, not a data package grant"
+    return "no data package granted to their groups carries this table"
 
 
 def _table_policy_diagnosis(row: dict, principal: dict) -> dict:
@@ -1421,7 +2068,13 @@ def _table_policy_diagnosis(row: dict, principal: dict) -> dict:
     if not policy_sql:
         return {"applies": False, "rows_visible": None, "reason": "ok", "note": None}
 
-    from src.access_policy import PolicyError, PolicyIdentityUnresolvable, PolicyMappingEmpty, policied_relation
+    from src.access_policy import (
+        PolicyError,
+        PolicyIdentityUnresolvable,
+        PolicyMappingEmpty,
+        policied_relation,
+        raise_if_policy_mapping_empty,
+    )
 
     table_id = row["id"]
     try:
@@ -1434,9 +2087,14 @@ def _table_policy_diagnosis(row: dict, principal: dict) -> dict:
     # §15.1 — an empty (or never-synced) policy_mapping dependency only
     # matters for a persona actually reading THROUGH the policy; the admin
     # bypass (§12) reads unfiltered, so it is irrelevant to what they see.
+    # The protected table is named to the shared helper so its policy's own
+    # mandatory ``FROM <itself>`` is not read as an empty mapping dependency
+    # when this table is ALSO marked ``policy_mapping=True`` and merely has
+    # no rows yet -- that is an ``empty_slice``, not a broken mapping
+    # (#1979, review follow-up).
     if relation.policied:
         try:
-            _raise_if_policy_mapping_empty(policy_sql)
+            raise_if_policy_mapping_empty(policy_sql, table_id=table_id, table_name=row.get("name"))
         except PolicyMappingEmpty as exc:
             return {"applies": True, "rows_visible": None, "reason": "mapping_empty", "note": str(exc)}
 
@@ -1463,6 +2121,20 @@ def _table_policy_diagnosis(row: dict, principal: dict) -> dict:
     return {"applies": True, "rows_visible": rows_visible, "reason": reason, "note": None}
 
 
+def table_policy_diagnosis(row: dict, principal: dict) -> dict:
+    """Public wrapper over :func:`_table_policy_diagnosis` (§10.2) for
+    callers outside this module.
+
+    Reused by the agent builder's shared-agent disclosure (design doc §12):
+    an agent surface bound to the OWNER's identity — a Slack channel bound
+    to the agent, a scheduled run — answers with the owner's slice
+    regardless of who is actually asking, so the same self-audit machinery
+    this module already trusts is what tells the owner, on their own
+    agent's page, what that slice looks like.
+    """
+    return _table_policy_diagnosis(row, principal)
+
+
 def _policy_error_diagnosis(table_id: str, *, stage: str) -> dict:
     return {
         "applies": True,
@@ -1470,46 +2142,6 @@ def _policy_error_diagnosis(table_id: str, *, stage: str) -> dict:
         "reason": "policy_error",
         "note": f"access policy for table {table_id!r} failed to {stage}",
     }
-
-
-def _raise_if_policy_mapping_empty(policy_sql: str) -> None:
-    """§15.1 — fail closed with a NAMED reason when a ``policy_mapping``
-    table this policy body references currently has zero (or never-synced)
-    rows, rather than let a broken upstream sync read as "you legitimately
-    have no data" via a bare zero count.
-
-    Cheap by design: reads ``sync_state`` — the row count already recorded
-    by the last successful sync — rather than a live ``COUNT(*)`` against
-    every mapping dependency. This runs for every policied+accessible table
-    on every effective-access call, and "the last sync landed empty (or
-    never ran)" is exactly what ``sync_state`` already tracks (and gives
-    ``last_sync`` for free, per §16's "must say" column).
-    """
-    import sqlglot
-    from sqlglot import exp
-
-    from src.access_policy import PolicyMappingEmpty
-    from src.repositories import sync_state_repo, table_registry_repo
-
-    try:
-        statement = sqlglot.parse_one(policy_sql, read="duckdb")
-    except Exception:
-        # policied_relation() already parsed this SQL successfully to reach
-        # this point (or raised PolicyError, handled by the caller before
-        # this runs) — defensive no-op only, never a NEW failure mode.
-        return
-    referenced_names = {t.name for t in statement.find_all(exp.Table) if t.name}
-    if not referenced_names:
-        return
-
-    mapping_rows = [
-        r for r in table_registry_repo().list_all() if r.get("policy_mapping") and r.get("name") in referenced_names
-    ]
-    for mapping_row in mapping_rows:
-        state = sync_state_repo().get_table_state(mapping_row["id"])
-        rows = state.get("rows") if state else None
-        if not rows:
-            raise PolicyMappingEmpty(mapping_row["name"], state.get("last_sync") if state else None)
 
 
 def _count_through_relation(relation) -> int:
@@ -1564,17 +2196,20 @@ async def user_effective_access(
         raise HTTPException(status_code=404, detail="User not found")
 
     target_principal = {"id": target["id"], "email": target.get("email")}
-    tables = _table_access_diagnoses(target_principal, conn)
+    # The admin surface reports the tables the target CANNOT read too — see
+    # `_table_access_diagnoses`. `/api/me/effective-access` below stays
+    # positive-only on purpose.
+    tables = _table_access_diagnoses(target_principal, conn, include_unreachable=True)
 
     # Compose the effective-access view from the factory-backed repos so the
-    # endpoint stays backend-agnostic. Per-row JOIN isn't necessary — we have
-    # all the data via list_groups_with_meta_for_user + list_for_groups.
-    membership_rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    if not membership_rows:
-        return EffectiveAccessResponse(is_admin=is_user_admin(user_id), items=[], tables=tables)
-
-    by_gid = {m["group_id"]: m["name"] for m in membership_rows}
-    grants_rows = resource_grants_repo().list_for_groups(list(by_gid.keys()))
+    # endpoint stays backend-agnostic. `grants_reaching_user` is the shared
+    # resolution path — the same rule `/access-overview` labels its rows by —
+    # so this surface and the Access page cannot answer "who reaches this"
+    # two different ways (#2254). It also removes the membership short-circuit
+    # that stood here: an everyone-scoped grant reaches an account in no group
+    # at all, and returning early answered `items: []` for exactly that
+    # account.
+    grants_rows = grants_reaching_user(user_id)
 
     # Resolve display names once for the types actually granted, then sort by
     # NAME rather than id — an id sort is alphabetical over opaque keys, which
@@ -1586,13 +2221,11 @@ async def user_effective_access(
         grants_rows,
         key=lambda r: (
             r["resource_type"],
-            (display.get((r["resource_type"], r["resource_id"])) or {}).get("name")
-            or r["resource_id"],
-            by_gid.get(r["group_id"], ""),
+            (display.get((r["resource_type"], r["resource_id"])) or {}).get("name") or r["resource_id"],
+            r["audience_name"],
         ),
     ):
-        rt, rid, gid = gr["resource_type"], gr["resource_id"], gr["group_id"]
-        gname = by_gid.get(gid, gid)
+        rt, rid = gr["resource_type"], gr["resource_id"]
         key = (rt, rid)
         if key not in grouped:
             shown = display.get(key)
@@ -1604,7 +2237,7 @@ async def user_effective_access(
                 href=(shown or {}).get("href"),
                 unresolved=shown is None,
             )
-        grouped[key].via_groups.append({"group_id": gid, "group_name": gname})
+        grouped[key].via_groups.append(_via(gr))
 
     return EffectiveAccessResponse(
         is_admin=is_user_admin(user_id),
@@ -1653,17 +2286,28 @@ async def user_library_preview(
     """What the person's Library actually shows — the RESULT, where
     /effective-access is the why.
 
-    Computed by ``StackResolver.browse``, the same grants-based projection
-    the /library page renders the target's shared bands from — deliberately
-    NOT ``browse_admin`` and NOT a re-derivation from the grant rows, so
-    this preview cannot drift from the page it claims to predict (the
-    Library's contract is no admin god-mode, and that applies to a preview
-    OF a person just as it does to the person themselves). Covers the two
-    governed kinds the resolver serves to the Library (data packages,
-    memory domains); the other granted kinds keep their per-type fold in
-    the Simulate chain.
+    Every section is computed by the SAME projection the /library page
+    renders that person's shared bands from — ``StackResolver.browse`` for
+    the two governed kinds, ``app.services.library_grants`` for the two the
+    resolver does not serve. Deliberately NOT ``browse_admin``, and never a
+    private re-derivation from the grant rows, so this preview cannot drift
+    from the page it claims to predict (the Library's contract is no admin
+    god-mode, and that applies to a preview OF a person just as it does to
+    the person themselves).
+
+    Covers every GRANTED kind the Library lists: data packages, curated
+    marketplace plugins, recipes, memory domains — in the Library's own
+    reading order, so the panel looks like the page. It used to iterate the
+    two governed kinds alone, which meant "I can see it in admin but they
+    cannot see it in their Library" got a real answer about a data package
+    and silence about a plugin.
+
+    Deliberately NOT here: what the person INSTALLED for themselves from the
+    community store, and anything they authored. Those are theirs, not an
+    admin's grant, and this lens answers what the grants do.
     """
     from app.instance_config import get_stack_auto_membership
+    from app.services.library_grants import granted_plugins, granted_recipes
     from app.services.stack_resolver import StackResolver
     from src.repositories import data_packages_repo, memory_domains_repo
 
@@ -1679,17 +2323,10 @@ async def user_library_preview(
         ResourceType.DATA_PACKAGE: "/catalog/p/",
         ResourceType.MEMORY_DOMAIN: "/memory/d/",
     }
-    labels = {
-        ResourceType.DATA_PACKAGE: "Data packages",
-        ResourceType.MEMORY_DOMAIN: "Memory",
-    }
 
-    sections: list[LibraryPreviewSection] = []
-    for rt in (ResourceType.DATA_PACKAGE, ResourceType.MEMORY_DOMAIN):
-        entries = resolver.browse(user_id, rt)
-        if not entries:
-            continue
-        items = [
+    def _governed_items(rt: ResourceType) -> list[LibraryPreviewItem]:
+        """A kind ``StackResolver`` serves — packages and memory domains."""
+        return [
             LibraryPreviewItem(
                 id=e.id,
                 name=e.name,
@@ -1698,9 +2335,46 @@ async def user_library_preview(
                 materialized=bool(e.materialized),
                 href=(href_base[rt] + slugs[rt][e.id]) if slugs[rt].get(e.id) else None,
             )
-            for e in sorted(entries, key=lambda e: (e.name or "").lower())
+            for e in sorted(resolver.browse(user_id, rt), key=lambda e: (e.name or "").lower())
         ]
-        sections.append(LibraryPreviewSection(kind=rt.value, label=labels[rt], items=items))
+
+    def _granted_items(fetch) -> list[LibraryPreviewItem]:
+        """A kind the resolver refuses — plugins and recipes, resolved by the
+        one definition the /library page renders them from."""
+        return [
+            LibraryPreviewItem(
+                id=g.id,
+                name=g.name,
+                requirement=g.requirement,
+                in_stack=g.in_stack,
+                materialized=g.materialized,
+                href=g.href,
+            )
+            for g in sorted(fetch(user_id), key=lambda g: (g.name or "").lower())
+        ]
+
+    # The Library's own reading order (`_SECTION_ORDER` in app/web/router.py),
+    # minus the kinds that are not grants: this pane predicts a page, so it
+    # lists the bands in the order that page lists them.
+    bands = [
+        (ResourceType.DATA_PACKAGE.value, "Data packages", lambda: _governed_items(ResourceType.DATA_PACKAGE)),
+        (ResourceType.MARKETPLACE_PLUGIN.value, "Plugins", lambda: _granted_items(granted_plugins)),
+        (ResourceType.RECIPE.value, "Recipes", lambda: _granted_items(granted_recipes)),
+        (ResourceType.MEMORY_DOMAIN.value, "Memory", lambda: _governed_items(ResourceType.MEMORY_DOMAIN)),
+    ]
+
+    sections: list[LibraryPreviewSection] = []
+    for kind, label, build in bands:
+        try:
+            items = build()
+        except Exception as e:  # noqa: BLE001 - one unreadable kind, not a dead pane
+            # The panel is all-or-nothing on the client (a failed fetch renders
+            # no panel at all), so letting one kind's read failure become a 500
+            # would hide the answers that DID resolve. Logged, never silent.
+            logger.warning("library-preview: could not resolve %s for %s: %s", kind, user_id, e)
+            continue
+        if items:
+            sections.append(LibraryPreviewSection(kind=kind, label=label, items=items))
 
     return LibraryPreviewResponse(
         mode="auto" if get_stack_auto_membership() else "classic",
@@ -1739,19 +2413,20 @@ async def my_effective_access(
     same token would be (§12: "policies follow the credential surface").
     """
     user_id = user["id"]
+    # Positive-only here, deliberately: a self-audit answers "what do I
+    # see", and listing the tables the caller does NOT reach would tell a
+    # non-admin the id of every table on the instance.
     tables = _table_access_diagnoses(user, conn)
 
-    membership_rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    if not membership_rows:
-        return EffectiveAccessResponse(is_admin=is_user_admin(user_id), items=[], tables=tables)
-
-    by_gid = {m["group_id"]: m["name"] for m in membership_rows}
-    grants_rows = resource_grants_repo().list_for_groups(list(by_gid.keys()))
+    # The same shared resolver the admin read uses, for the same two reasons
+    # (#2254): a member who is in no group still reaches everything given to
+    # everyone, and the audience they reach it through is the scope — not the
+    # carrier group they have never been in.
+    grants_rows = grants_reaching_user(user_id)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
-    for gr in sorted(grants_rows, key=lambda r: (r["resource_type"], r["resource_id"], by_gid.get(r["group_id"], ""))):
-        rt, rid, gid = gr["resource_type"], gr["resource_id"], gr["group_id"]
-        gname = by_gid.get(gid, gid)
+    for gr in sorted(grants_rows, key=lambda r: (r["resource_type"], r["resource_id"], r["audience_name"])):
+        rt, rid = gr["resource_type"], gr["resource_id"]
         key = (rt, rid)
         if key not in grouped:
             grouped[key] = EffectiveAccessItem(
@@ -1759,7 +2434,7 @@ async def my_effective_access(
                 resource_id=rid,
                 via_groups=[],
             )
-        grouped[key].via_groups.append({"group_id": gid, "group_name": gname})
+        grouped[key].via_groups.append(_via(gr))
 
     return EffectiveAccessResponse(
         is_admin=is_user_admin(user_id),

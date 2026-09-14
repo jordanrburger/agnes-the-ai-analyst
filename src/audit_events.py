@@ -89,6 +89,16 @@ CATALOG: dict[str, AuditEvent] = {
     "access_policy.preview": AuditEvent(
         "access_policy.preview", "read", "An admin previewed a table access policy's effect."
     ),
+    "access_policy.preview_groups": AuditEvent(
+        "access_policy.preview_groups",
+        "read",
+        "An admin previewed a table access policy's effect across every group.",
+    ),
+    "access_policy.preview_matrix": AuditEvent(
+        "access_policy.preview_matrix",
+        "read",
+        "An admin previewed a table access policy's effect across a persona matrix.",
+    ),
     "attachment.download": AuditEvent("attachment.download", "read", "A chat attachment was downloaded."),
     "catalog.list": AuditEvent("catalog.list", "read", "The table/dataset catalog was listed."),
     "catalog.sample": AuditEvent("catalog.sample", "read", "A table sample was fetched via the catalog."),
@@ -118,6 +128,11 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.chat_cost", "read", "Measured chat token/cost breakdown was read across users."
     ),
     "usage.export": AuditEvent("usage.export", "read", "Usage data was exported."),
+    "usage.feedback_list": AuditEvent("usage.feedback_list", "read", "An admin read chat feedback rows."),
+    "usage.llm_calls": AuditEvent(
+        "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
+    ),
+    "usage.llm_cost": AuditEvent("usage.llm_cost", "read", "An admin read the cross-workload LLM cost summary."),
     "usage.summary": AuditEvent("usage.summary", "read", "A usage summary was read."),
     # -- system: scheduler ticks, startup, broker guardrails, review internals
     "admin_elevation_paused": AuditEvent(
@@ -140,6 +155,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "broker_llm_auth_failure": AuditEvent(
         "broker_llm_auth_failure", "system", "The secret broker's LLM credential auth failed."
+    ),
+    "broker_llm_unreachable": AuditEvent(
+        "broker_llm_unreachable", "system", "The secret broker could not reach the LLM upstream at all."
     ),
     "broker_path_rejected": AuditEvent("broker_path_rejected", "system", "The secret broker rejected a path."),
     "broker_ticket_scope_mismatch": AuditEvent(
@@ -223,6 +241,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "facts.merge": AuditEvent("facts.merge", "mutation", "Two fact-graph nodes were merged."),
     "facts.split": AuditEvent("facts.split", "mutation", "A fact-graph node was split."),
+    "facts.stats.rebuild": AuditEvent(
+        "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
+    ),
     "initial_workspace.applied": AuditEvent(
         "initial_workspace.applied", "mutation", "An initial-workspace override was applied to a client."
     ),
@@ -415,6 +436,9 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.search": AuditEvent("facts.search", "read", "The fact graph was searched by type/attribute filters."),
     "facts.neighbors": AuditEvent("facts.neighbors", "read", "The fact graph was traversed from one subject."),
     "facts.claims": AuditEvent("facts.claims", "read", "A fact/edge subject's readable evidence was read."),
+    "facts.edges": AuditEvent(
+        "facts.edges", "read", "The fact graph's edges of one relationship type were listed with both endpoints."
+    ),
     "facts.ingest": AuditEvent("facts.ingest", "mutation", "A fact-graph producer batch was ingested."),
     # Task 6 (F2d — messaging surfaces: Telegram, Slack inbound, chat lifecycle)
     "telegram.bind": AuditEvent("telegram.bind", "auth", "A Telegram account was linked to an Agnes user."),
@@ -589,6 +613,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin unlinked a semantic model from a Data Package.",
     ),
+    "semantic_model.builder_turn": AuditEvent(
+        "semantic_model.builder_turn",
+        "mutation",
+        "A caller exchanged one turn with the semantic-model builder assistant. Writes nothing itself — "
+        "the draft lives in the browser until Save (semantic_model.create / authoring_suggestion.submit).",
+    ),
     # The coverage-tag pair writes no row of its own; these two exist so the
     # fallback middleware emits a real domain action for it, since Wave 2 —
     # Task 1 retired the "fallback" posture literal this branch declared.
@@ -642,9 +672,24 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin dry-ran the register-table validation without registering anything.",
     ),
+    "resource_grant.everyone_scope_reconciled": AuditEvent(
+        "resource_grant.everyone_scope_reconciled",
+        "mutation",
+        "An admin ran the everyone-scope reconciler that finishes migration 0098's "
+        "deferred conversion (recorded on a blocked or no-op run too, since "
+        "'the conversion still cannot complete' is the trail an operator works from).",
+    ),
     "access_policy.compile": AuditEvent(
         "access_policy.compile", "mutation", "An admin compiled a table access policy's SQL from its builder form."
     ),
+    # `PUT /api/admin/registry/{id}` writes its generic `update_table` row
+    # too; these two name the policy change itself, so "every access-policy
+    # change in the last N days" is a direct `action_prefix=access_policy.`
+    # query rather than a grep through `update_table` params.
+    "access_policy.set": AuditEvent(
+        "access_policy.set", "mutation", "An admin attached or edited a table access policy."
+    ),
+    "access_policy.clear": AuditEvent("access_policy.clear", "mutation", "An admin cleared a table's access policy."),
     "data_source.bigquery_connection_test": AuditEvent(
         "data_source.bigquery_connection_test",
         "read",
@@ -708,6 +753,49 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a SharePoint site previously added by URL.",
     ),
+    "sharepoint_connection.scope_bulk_add": AuditEvent(
+        "sharepoint_connection.scope_bulk_add",
+        "mutation",
+        "An admin confirmed many SharePoint folder paths as scopes in one bulk call.",
+    ),
+    "sharepoint_connection.scope_bulk_mode_set": AuditEvent(
+        "sharepoint_connection.scope_bulk_mode_set",
+        "mutation",
+        "An admin flipped access_mode (manual/mirrored) on many of a SharePoint connection's "
+        "existing scopes in one call.",
+    ),
+    "sharepoint_connection.acl_site_group_map_set": AuditEvent(
+        "sharepoint_connection.acl_site_group_map_set",
+        "mutation",
+        "An admin set a SharePoint connection's site-group -> Agnes-group ACL mirroring map.",
+    ),
+    "sharepoint_connection.clone": AuditEvent(
+        "sharepoint_connection.clone",
+        "mutation",
+        "An admin cloned a SharePoint connection into a sibling wired to the same credential "
+        "material, including a copied vault secret when the source's certificate was uploaded "
+        "rather than sourced from a deployment env var.",
+    ),
+    "sharepoint_connection.collections_consolidate": AuditEvent(
+        "sharepoint_connection.collections_consolidate",
+        "mutation",
+        "An admin folded several of a SharePoint connection's per-scope collections into one "
+        "target, re-pointing every scope and moving the source collections' files/chunks/claims "
+        "and resource grants onto it.",
+    ),
+    "sharepoint_connection.split_apply": AuditEvent(
+        "sharepoint_connection.split_apply",
+        "mutation",
+        "An admin split a SharePoint connection's site into several sibling connections, each with its own "
+        "slice of the top-level folders.",
+    ),
+    "sharepoint_connection.split_merge": AuditEvent(
+        "sharepoint_connection.split_merge",
+        "mutation",
+        "An admin folded several sibling SharePoint connections (a manually split site) back into one, "
+        "carrying over each sibling's crawl/facts progress and re-pointing its scopes, collections and "
+        "run history onto the target.",
+    ),
     "source_connection.chat_tools_disable": AuditEvent(
         "source_connection.chat_tools_disable",
         "mutation",
@@ -731,6 +819,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.builder_turn": AuditEvent(
         "agent.builder_turn", "mutation", "An admin exchanged one turn with the agent-profile builder assistant."
     ),
+    "agent_run.acknowledge": AuditEvent(
+        "agent_run.acknowledge",
+        "mutation",
+        "A human marked an agent run's question or failure as seen.",
+    ),
     "agent_schedules.delete": AuditEvent(
         "agent_schedules.delete", "mutation", "A scheduled agent invocation was deleted."
     ),
@@ -743,6 +836,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.delete": AuditEvent("agent.delete", "mutation", "An agent profile was deleted."),
     "agent.create": AuditEvent("agent.create", "mutation", "An agent profile was created."),
     "agent.token_create": AuditEvent("agent.token_create", "mutation", "A PAT scoped to an agent profile was minted."),
+    "agent.admin_delete": AuditEvent(
+        "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
+    ),
+    "agent.admin_tokens_revoke": AuditEvent(
+        "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
+    ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
@@ -763,13 +862,14 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.title_update": AuditEvent(
         "chat.session.title_update", "mutation", "A chat session's title was changed."
     ),
+    "chat.feedback": AuditEvent("chat.feedback", "mutation", "A user rated one chat turn (thumbs up/down)."),
     "chat.copresence.fork": AuditEvent(
         "chat.copresence.fork", "mutation", "A shared chat session was forked into the caller's own copy."
     ),
     "chat.session_file.save_artefact": AuditEvent(
         "chat.session_file.save_artefact",
         "mutation",
-        "A chat session's engine-side file was saved as a permanent chat artefact.",
+        "A chat session's engine-side file was saved as a permanent chat artifact.",
     ),
     "chat.upload": AuditEvent(
         "chat.upload", "mutation", "A file was uploaded to chat and registered as a workspace table."
@@ -792,6 +892,9 @@ CATALOG: dict[str, AuditEvent] = {
         "collection.file_delete", "mutation", "A file was deleted from a knowledge collection."
     ),
     "collection.create": AuditEvent("collection.create", "mutation", "A knowledge collection was created."),
+    "collection.update": AuditEvent(
+        "collection.update", "mutation", "A knowledge collection's name, slug or description was edited."
+    ),
     "collection.file_add": AuditEvent(
         "collection.file_add", "mutation", "A file was uploaded into a knowledge collection."
     ),
@@ -962,13 +1065,13 @@ CATALOG: dict[str, AuditEvent] = {
         "slack.event_received", "system", "A Slack Events API callback was received and dispatched."
     ),
     "stack.artefact_remove": AuditEvent(
-        "stack.artefact_remove", "mutation", "A knowledge artefact was removed from a caller's stack."
+        "stack.artefact_remove", "mutation", "A knowledge artifact was removed from a caller's stack."
     ),
     "stack.unsubscribe": AuditEvent(
         "stack.unsubscribe", "mutation", "A caller unsubscribed from a resource in their stack."
     ),
     "stack.artefact_add": AuditEvent(
-        "stack.artefact_add", "mutation", "A knowledge artefact was added to a caller's stack."
+        "stack.artefact_add", "mutation", "A knowledge artifact was added to a caller's stack."
     ),
     "stack.subscribe": AuditEvent(
         "stack.subscribe", "mutation", "A caller subscribed to a resource (e.g. a data package) in their stack."
@@ -1020,6 +1123,9 @@ CATALOG: dict[str, AuditEvent] = {
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),
+    "admin.agents_browse": AuditEvent(
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
+    ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
     ),
@@ -1048,6 +1154,13 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.admin_audit_read": AuditEvent(
         "memory.admin_audit_read", "read", "An admin read the corporate-memory governance audit trail."
     ),
+    "sharepoint_connection.acl_snapshot_read": AuditEvent(
+        "sharepoint_connection.acl_snapshot_read",
+        "read",
+        "An admin read a SharePoint connection's captured ACL-permissions snapshot "
+        "(who SharePoint itself says can see each scope) — informational metadata, "
+        "independent of access_mode.",
+    ),
     "sharepoint_connection.certificate_read": AuditEvent(
         "sharepoint_connection.certificate_read",
         "read",
@@ -1068,6 +1181,25 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sharepoint_connection.tree_search": AuditEvent(
         "sharepoint_connection.tree_search", "read", "An admin searched a SharePoint connection's folder tree."
+    ),
+    "sharepoint_connection.split_plan_read": AuditEvent(
+        "sharepoint_connection.split_plan_read",
+        "read",
+        "An admin previewed how a SharePoint connection's site would split into several sibling connections.",
+    ),
+    "sharepoint_connection.shard_plan_read": AuditEvent(
+        "sharepoint_connection.shard_plan_read",
+        "read",
+        "An admin previewed how the automatic parallel crawl would shard a SharePoint connection's site "
+        "(2026-09-03 auto-parallel-crawl design). Same disclosure class as split_plan_read: folder counts, "
+        "never document content.",
+    ),
+    "sharepoint_connection.completeness_read": AuditEvent(
+        "sharepoint_connection.completeness_read",
+        "read",
+        "An admin ran a SharePoint connection's completeness check (expected vs. indexed document counts "
+        "per scope/folder). Same disclosure class as split_plan_read: folder names and document counts, "
+        "never document content.",
     ),
     "source_connection.tables_discover": AuditEvent(
         "source_connection.tables_discover",
@@ -1114,6 +1246,51 @@ CATALOG: dict[str, AuditEvent] = {
         "subdomain proxy. One row per (user, app) per 15-minute window, "
         "not per request — see app/data_apps_subdomain.py.",
     ),
+    "data_app.viewer_query": AuditEvent(
+        "data_app.viewer_query",
+        "read",
+        "A hosted data app in viewer mode (data_identity='viewer') queried "
+        "Agnes AS ITS VIEWER with the per-request viewer token. Attributed to "
+        "the viewer, one row per (viewer, app) per 15-minute window — see "
+        "app/auth/data_app_viewer.py.",
+    ),
+    "data_app.data_identity_changed": AuditEvent(
+        "data_app.data_identity_changed",
+        "mutation",
+        "A hosted data app's data identity (owner|viewer — whose grants it "
+        "reads data with) was changed by its owner or an Admin; params carry "
+        "from/to and whether the container was redeployed.",
+    ),
+    # App-owned tables (data-apps write-back path, task C) —
+    # src/data_apps/tables_service.py.
+    "data_app.table_declare": AuditEvent(
+        "data_app.table_declare",
+        "mutation",
+        "A hosted data app's table was declared (created) or additively "
+        "evolved (new columns only) — see src/data_apps/tables_service.py"
+        "::declare_table.",
+    ),
+    "data_app.table_rows_append": AuditEvent(
+        "data_app.table_rows_append",
+        "mutation",
+        "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
+    ),
+    "data_app.table_delete": AuditEvent(
+        "data_app.table_delete",
+        "mutation",
+        "A hosted data app's table was deleted — parquet, registry row, and declaration all removed.",
+    ),
+    "data_app.tables_apply": AuditEvent(
+        "data_app.tables_apply",
+        "mutation",
+        "A deploy applied an app's agnes-config/tables.json declarations "
+        "(task F — src/data_apps/tables_service.py::apply_tables_file).",
+    ),
+    "data_app.tables_compact": AuditEvent(
+        "data_app.tables_compact",
+        "mutation",
+        "The nightly compaction sweep merged old parquet parts for one or more app-owned tables (task G).",
+    ),
     "notifications.ws_connect": AuditEvent(
         "notifications.ws_connect",
         "system",
@@ -1146,11 +1323,41 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A document extraction was started for one SharePoint connection.",
     ),
+    "sharepoint_connection.retry_empty": AuditEvent(
+        "sharepoint_connection.retry_empty",
+        "mutation",
+        "An admin re-queued a SharePoint connection's convert_empty document backlog for conversion.",
+    ),
+    "sharepoint_connection.facts_reset_no_claims": AuditEvent(
+        "sharepoint_connection.facts_reset_no_claims",
+        "mutation",
+        "An admin reset a SharePoint connection's facts ledger entries that carry no claims, "
+        "so the next pass re-extracts them (TCRD-296 gap #62).",
+    ),
     # -- Cooperative stop (owner-frustration fix, 2026-09-01) -----------------
     "extraction.stop_requested": AuditEvent(
         "extraction.stop_requested",
         "mutation",
         "An admin requested a running (or about-to-run) extraction crawl stop at its next quiescent point.",
+    ),
+    # -- Force-cancel a stuck run (owner-frustration fix, 2026-09-03) --------
+    "sharepoint_extraction_run.cancel": AuditEvent(
+        "sharepoint_extraction_run.cancel",
+        "mutation",
+        "An admin force-cancelled a running (or stalled) SharePoint extraction run — the job was "
+        "finalized failed and the run row closed interrupted, whether or not the crawl itself ever noticed.",
+    ),
+    # -- Per-connection retry-policy override (cost-levers task, lever A) ----
+    "extraction.facts_retry_mode_set": AuditEvent(
+        "extraction.facts_retry_mode_set",
+        "mutation",
+        "An admin set (or cleared) a SharePoint connection's per-connection extraction.facts.retry_mode override.",
+    ),
+    # -- Per-connection age filter for a crawl backfill --------------------
+    "extraction.min_modified_set": AuditEvent(
+        "extraction.min_modified_set",
+        "mutation",
+        "An admin set (or cleared) a SharePoint connection's per-connection extraction.crawl.min_modified filter.",
     ),
     "run_sharepoint_extraction": AuditEvent(
         "run_sharepoint_extraction",
@@ -1298,6 +1505,31 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin manually triggered a SharePoint subtree sweep for one connection (POST .../subtree-sweep).",
     ),
+    # Standalone fact-graph trigger — build the graph over an already-indexed
+    # corpus, no crawl required. Mirrors sweep_triggered's own "handler
+    # writes nothing itself; fallback middleware emits this" posture
+    # (src/audit_posture.py).
+    "sharepoint_facts.extraction_triggered": AuditEvent(
+        "sharepoint_facts.extraction_triggered",
+        "mutation",
+        "An admin manually triggered a standalone SharePoint fact-extraction pass for one connection "
+        "(POST .../facts-extract).",
+    ),
+    # -- read-only view-as (app/auth/view_as.py) ---------------------------
+    # Both rows are attributed to the VIEWER and name the target in
+    # `resource`, so "who looked through whose eyes, and when" is one query.
+    # Category "auth": what changed is the effective principal of a browser
+    # session, not any domain object.
+    "view_as.start": AuditEvent(
+        "view_as.start",
+        "auth",
+        "An admin began viewing Agnes read-only as another user (resource names the target).",
+    ),
+    "view_as.end": AuditEvent(
+        "view_as.end",
+        "auth",
+        "An admin left a read-only view-as session (resource names the target).",
+    ),
     # -- 2026-09-01 owner decision: the anonymize-in-front pipeline's
     # per-instance HMAC key (design spec §9.2) is generated and stored by
     # Agnes itself when no operator-minted env key is configured, instead of
@@ -1327,6 +1559,63 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin previewed what the anonymizer would redact in a pasted sample "
         "(length and counts recorded; the sample text itself is never stored).",
+    ),
+    # -- RBAC-reviewer finding on #1979: two policy-editor reads were
+    # declared `exempt:ui_support` despite returning content, the same class
+    # `access_policy.preview` / `access_policy.preview_groups` above are
+    # audited for. `GET .../policy/revisions` returns the full historical
+    # `policy_sql` body of every saved revision; `GET .../policy/columns`
+    # returns profiler-derived `samples` (real row values, cf.
+    # `catalog.sample`). Reclassified to real, cataloged reads — see
+    # `src/audit_posture.py` READ_POSTURE for the route mapping.
+    "access_policy.revisions_view": AuditEvent(
+        "access_policy.revisions_view",
+        "read",
+        "An admin read a table access policy's saved revision history.",
+    ),
+    "access_policy.columns_view": AuditEvent(
+        "access_policy.columns_view",
+        "read",
+        "An admin read a table's schema + sample values for the no-SQL policy builder.",
+    ),
+    # -- issue reports (app/api/issues.py) ----------------------------------
+    # "Report a problem" from any surface; the record stays in the instance.
+    "issue.report": AuditEvent("issue.report", "mutation", "A user filed an issue report"),
+    "issue.screenshot": AuditEvent(
+        "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
+    ),
+    "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    # Reads that return somebody's words. A reporter paging their OWN list is
+    # ui_support noise, but an admin opening the queue or a single report is
+    # reading another person's report body, their identity and the page they
+    # were on — the cross-user read CONTRIBUTING.md wants on the record
+    # (#2402).
+    "issue.queue_read": AuditEvent(
+        "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
+    ),
+    "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
+    # policy is written once at startup so the decision is in the trail.
+    # Written by src/observability/content_policy.py with no actor: nobody
+    # asks for it per request; the process announces what it will export.
+    # The basis TEXT stays in instance.yaml — the row records only that one
+    # was recorded.
+    "observability.content_export": AuditEvent(
+        "observability.content_export",
+        "system",
+        "The instance's effective content-export policy (mode, placement, approver) at startup.",
+    ),
+    # -- 2026-09-08 LLM observability design §3.12 -- the evaluation-corpus
+    # export, both deliveries (pull and the scheduled push sink). One row
+    # per pull request or push batch: window, count, content_mode,
+    # placement and delivery ("pull"/"push") -- never the exported content
+    # itself.
+    "conversations.export": AuditEvent(
+        "conversations.export",
+        "read",
+        "A conversation-corpus export was delivered -- an admin's pull request or a "
+        "scheduled push-sink batch -- under the content-export policy.",
     ),
 }
 

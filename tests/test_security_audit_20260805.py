@@ -463,7 +463,15 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (r'#.*"\{', "comment describing the shape"),
     (r'resource_metadata="\{', "WWW-Authenticate challenge parameter (RFC 9728)"),
     (r'"\{token\}"', "welcome-template placeholder, substituted at render time"),
+    (
+        r'path:"\{web_url\}"',
+        "KQL (Graph Search) path filter — the quotes are KQL string-literal syntax around a URL, not a SQL identifier",
+    ),
     (r"^app/web/setup_instructions\.py:", "copy-paste CLI instructions and their placeholder tokens"),
+    (
+        r"current_location = f\'in section \"\{current_heading\}\"\'",
+        "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
+    ),
 ]
 
 

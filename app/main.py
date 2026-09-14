@@ -11,11 +11,16 @@
 # stdout clean without hiding warnings from any other package.
 import warnings as _warnings
 from src.repositories import (
+    PoliciedRowDistributionError,
     RequiresPostgresBackend,
     memory_domains_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
+)
+from src.service_accounts import (
+    ServiceAccountAdminGroupForbidden,
+    ServiceAccountInteractiveLoginError,
 )
 
 try:
@@ -53,7 +58,6 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -429,6 +433,133 @@ async def _chat_docker_sandbox_ok(chat_config) -> bool:
     return True
 
 
+#: Connect attempts (and the seconds between them) the allowlist gate below
+#: gives the egress proxy. Compose creates `app` and `egress-proxy` at the same
+#: time, so a single attempt would race the proxy's own bind on a cold boot;
+#: three cheap attempts cover that without turning a genuinely absent sidecar
+#: into a long stall (an unstarted container's name does not resolve at all, so
+#: those attempts fail in milliseconds).
+_EGRESS_PROXY_PROBE_ATTEMPTS = 3
+_EGRESS_PROXY_PROBE_INTERVAL = 1.0
+_EGRESS_PROXY_PROBE_TIMEOUT = 2.0
+
+
+async def _chat_docker_egress_proxy_ok(chat_config) -> bool:
+    """Refuse ``chat.docker_egress_mode=allowlist`` without a reachable proxy.
+
+    Allowlist mode is two halves that must both be running: the app puts every
+    sandbox on an ``internal: true`` network with no route off the host, and
+    the ``services/egress_proxy`` sidecar — behind the ``chat-docker-egress``
+    compose profile — is the only way out of it. Missing the sidecar is
+    fail-CLOSED for security, but it used to be *silent*: sandboxes came up
+    with zero egress, package installs and allowlisted APIs failed one by one
+    inside users' sessions, and nothing named the cause. With the profile
+    inactive compose does not even manage the container, so a proxy that
+    exited stayed exited and invisible to ``docker compose up -d`` (#1250).
+
+    So an instance configured for allowlist mode must not come up serving chat
+    without it. Probed with a TCP connect, not an HTTP request: the proxy
+    speaks raw CONNECT/absolute-form and serves no health path — the same
+    reason its compose healthcheck is a connect (tests/test_compose_hardening).
+
+    Also the single place the ``egress_compose_mismatches`` warnings are
+    emitted for a docker deployment: they answer *which knob is wrong*, which
+    is precisely what an operator needs when the probe then refuses, so they
+    must precede the refusal rather than only reach the happy path.
+
+    Never raises: a probe failure is a refusal with an actionable log line,
+    mirroring the other chat boot gates.
+    """
+    log = logging.getLogger("app.main")
+    if not chat_config.enabled:
+        return True
+    if chat_config.provider != "docker":
+        return True
+
+    from app.chat.config import egress_compose_mismatches
+
+    for _mismatch in egress_compose_mismatches(chat_config):
+        log.warning("chat egress: %s", _mismatch)
+
+    if chat_config.docker_egress_mode != "allowlist":
+        # `open` (plain bridge) and `none` (internal, by design no way out)
+        # have no sidecar in the picture at all — nothing to probe, nothing
+        # this gate can say. The default instance never reaches the probe.
+        return True
+    if os.environ.get("TESTING", "").lower() in ("1", "true"):
+        return True
+
+    import asyncio
+    from urllib.parse import urlparse
+
+    proxy_url = (getattr(chat_config, "docker_egress_proxy_url", "") or "").strip()
+    # The value is handed to sandboxes verbatim as HTTP_PROXY, and proxy env
+    # vars are conventionally accepted schemeless (`host:3128`) — so parse that
+    # shape too rather than refusing a deployment that actually works.
+    fix = (
+        "Start it with `docker compose --profile chat-docker-egress up -d egress-proxy` "
+        "(a provisioned VM derives that profile from chat.docker_egress_mode itself), or "
+        "point chat.docker_egress_proxy_url at an address this process can reach"
+    )
+    try:
+        parsed = urlparse(proxy_url if "//" in proxy_url else f"//{proxy_url}")
+        host, port = parsed.hostname or "", parsed.port or 3128
+    except ValueError as exc:
+        # `.port` — not `urlparse` itself — raises for a non-numeric or
+        # out-of-range port, and it raises on ATTRIBUTE ACCESS, which is easy
+        # to miss reading this line. Unguarded it escapes the lifespan gate
+        # chain and takes the whole instance down (API, admin UI, scheduler)
+        # over a chat-only sidecar's URL — the opposite of this gate's
+        # contract, which is to refuse chat and leave the rest running.
+        log.error(
+            "chat.docker_egress_mode=allowlist but chat.docker_egress_proxy_url (%r) is not a "
+            "usable address (%s). %s; refusing to spawn ChatManager",
+            proxy_url,
+            exc,
+            fix,
+        )
+        return False
+    if not host:
+        log.error(
+            "chat.docker_egress_mode=allowlist but chat.docker_egress_proxy_url (%r) has no "
+            "host — every sandbox would run with no egress at all. %s; refusing to spawn "
+            "ChatManager",
+            proxy_url,
+            fix,
+        )
+        return False
+
+    detail = ""
+    for _attempt in range(max(1, _EGRESS_PROXY_PROBE_ATTEMPTS)):
+        if _attempt:
+            await asyncio.sleep(_EGRESS_PROXY_PROBE_INTERVAL)
+        try:
+            _, writer = await asyncio.wait_for(
+                asyncio.open_connection(host, port),
+                timeout=_EGRESS_PROXY_PROBE_TIMEOUT,
+            )
+        except Exception as exc:  # noqa: BLE001 — classify, never break the lifespan
+            detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            continue
+        writer.close()
+        # The connect already answered the question; a teardown hiccup is not
+        # the proxy being down.
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+        return True
+
+    log.error(
+        "chat.docker_egress_mode=allowlist but the egress proxy at %s:%s is unreachable (%s). "
+        "In allowlist mode the sandbox network is internal — the proxy is the ONLY route out — "
+        "so every session would come up with no egress at all. %s; refusing to spawn ChatManager",
+        host,
+        port,
+        detail or "no answer",
+        fix,
+    )
+    return False
+
+
 class _SelectiveGZipMiddleware:
     """GZipMiddleware wrapper that skips a set of path prefixes.
 
@@ -494,7 +625,9 @@ from app.api.query_hybrid import router as query_hybrid_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.cli_auth import router as cli_auth_router
 from app.api.tokens import router as tokens_router, admin_router as tokens_admin_router
+from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.agents_admin import router as agents_admin_router
+from app.api.admin_agents import router as admin_agents_router
 from app.api.agent_runtime import router as agent_runtime_router  # noqa: E402
 from app.api.agent_sessions import router as agent_sessions_router  # noqa: E402
 from app.api.agent_delegation import router as agent_delegation_router  # noqa: E402
@@ -514,6 +647,7 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.admin_extraction import router as admin_extraction_router
+from app.api.admin_facts import router as admin_facts_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -550,6 +684,7 @@ from app.api.agent_builder import router as agent_builder_router  # builder assi
 from app.api.entity_builder import router as entity_builder_router  # /skills builder turns
 from app.api.package_builder import router as package_builder_router  # data-package builder turns
 from app.api.mcp_builder import router as mcp_builder_router  # MCP-source builder turns
+from app.api.semantic_model_builder import router as semantic_model_builder_router  # semantic-model builder turns
 from app.api.facts import router as facts_router  # fact graph over Collections read surface
 from app.api.ontology import router as ontology_router  # ontology builder (fact-graph §13.2)
 from app.api.sharing import router as sharing_router  # owner-initiated Library sharing
@@ -584,12 +719,14 @@ from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_la
 from app.api.semantic_sources_refresh import router as semantic_sources_refresh_router
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
+from app.api.issues import router as issues_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
+from app.api.conversations_export import router as conversations_export_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_adoption import router as admin_adoption_router
@@ -599,6 +736,7 @@ from app.api.admin_analytics import router as admin_analytics_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.api.data_apps import router as data_apps_router
+from app.api.data_apps_tables import router as data_apps_tables_router
 from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
@@ -959,6 +1097,17 @@ async def lifespan(app):
 
     validate_deployment()
 
+    # Opt-in OTLP trace export (docs/observability.md → "OpenTelemetry
+    # export"). Idempotent: setup_logging already tried at import; this
+    # repeat catches an endpoint that only reached the environment later.
+    from src.observability.otel import configure_otel
+
+    configure_otel(role=os.environ.get("AGNES_ROLE") or "app")
+
+    from src.observability.content_policy import announce_content_export_policy
+
+    announce_content_export_policy()
+
     # Surface an unsafe/no-op data-apps posture at startup: enabled, but
     # same-origin serving off and no isolated origin configured, so no hosted
     # app can actually be served (see data_apps_proxy._same_origin_serving_refused).
@@ -1235,7 +1384,7 @@ async def lifespan(app):
     # BG-task / scheduler paths that bypass the per-mutation hook.
     # Soft-failure — logs WARNING and the repo falls back to ILIKE.
     #
-    # DuckDB-only: the BM25 index is a DuckDB FTS-extension artefact built on
+    # DuckDB-only: the BM25 index is a DuckDB FTS-extension artifact built on
     # the system DuckDB. On Postgres there is no system DuckDB (and opening one
     # is forbidden), so skip entirely — memory search there uses the PG path.
     from src.repositories import use_pg as _use_pg
@@ -1390,6 +1539,61 @@ async def lifespan(app):
                 )
         except Exception as e:
             logger.warning("Could not seed canonical memory domains: %s", e)
+
+        # Seed the dedicated engagement-scoped memory domain (issue #1971
+        # Part 5) — same idempotent mechanism as the six canonical domains
+        # above, tracked as its own seed since it's an RBAC/distribution
+        # bucket, not a content-taxonomy value. Nobody is granted access to
+        # it by default: that absence of a grant IS the RBAC scoping the
+        # design relies on (agnes-side callers gate memory-domain bundle/
+        # manifest access on resource_grants; see app/api/sync.py's
+        # _build_memory_domains_section and app/api/memory.py's
+        # _build_per_domain_markdown).
+        try:
+            from src.db import ENGAGEMENT_SCOPED_DOMAIN_SEED
+
+            _esd_id, _esd_slug, _esd_name, _esd_icon, _esd_color = ENGAGEMENT_SCOPED_DOMAIN_SEED
+            memory_domains_repo().ensure_seed(
+                domain_id=_esd_id,
+                slug=_esd_slug,
+                name=_esd_name,
+                icon=_esd_icon,
+                color=_esd_color,
+            )
+        except Exception as e:
+            logger.warning("Could not seed engagement-scoped memory domain: %s", e)
+
+        # Seed the memory-curator agent profile (issue #1971) — config +
+        # identity for the corporate-memory detectors' editable detection
+        # policy. Insert-if-absent (see ensure_memory_curator_agent_profile),
+        # so an admin's edited policy text is never reset on reboot.
+        try:
+            from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
+
+            ensure_memory_curator_agent_profile()
+        except Exception as e:
+            logger.warning("Could not seed memory-curator agent profile: %s", e)
+
+        # The DuckDB half of migration 0098 — "everyone" becoming a scope on
+        # the grant instead of a group, and `marketplace_plugins.is_system`
+        # becoming an ordinary required grant. Alembic runs on Postgres only
+        # (`src/db_pg.py::ensure_pg_at_head`) and the DuckDB ladder is frozen
+        # (A3), so without this a DuckDB instance takes the new reader code
+        # while its data still says `is_system` — and every plugin an admin
+        # made automatic silently reaches nobody. Idempotent, no-op on
+        # Postgres, and the ORDER of its steps is load-bearing: see
+        # src/system_plugin_reconcile.py.
+        #
+        # BEFORE the built-in marketplace seed below, which writes an
+        # everyone-reaching grant of its own: on a previously-narrowed
+        # instance that grant must land on a group that already means every
+        # account, and this is what makes it mean that.
+        try:
+            from src.system_plugin_reconcile import reconcile_system_plugin_flags
+
+            reconcile_system_plugin_flags()
+        except Exception as e:
+            logger.warning("Could not reconcile system-plugin flags: %s", e)
 
         # Seed (or re-bake) the built-in marketplace from the wheel bundle. Runs
         # after system-groups are ensured so the RBAC seed can look up Admin/Everyone.
@@ -1609,23 +1813,6 @@ async def lifespan(app):
         except Exception:
             pass  # never block startup on a logging convenience
 
-    # Construct the PostHog client up front so its background flush thread
-    # starts before the first request — and so a missing/invalid key fails
-    # loud at boot rather than on first capture. No-op when disabled.
-    try:
-        from src.observability import get_posthog
-
-        pc = get_posthog()
-        if pc.enabled:
-            logger.info(
-                "PostHog observability enabled (host=%s, identify=%s, replay=%s)",
-                pc.host,
-                pc.identify_mode,
-                pc.replay_enabled,
-            )
-    except Exception:
-        logger.exception("PostHog init at startup failed")
-
     # --- CHAT-INIT -----------------------------------------------------------
     # Always create chat_repo + chat_config regardless of chat.enabled so that
     # the admin_chat and chat API routers (which use app.state.chat_repo) work
@@ -1784,9 +1971,14 @@ async def lifespan(app):
             elif not _chat_docker_rails_url_ok(app.state.chat_config):
                 # Fatal already logged inside the helper.
                 app.state.chat_manager = None
-            # Last of the gates: the only one that does network I/O.
+            # The last two gates are the ones that do network I/O.
             elif not await _chat_docker_sandbox_ok(app.state.chat_config):
                 # Fatal already logged inside the helper.
+                app.state.chat_manager = None
+            elif not await _chat_docker_egress_proxy_ok(app.state.chat_config):
+                # Fatal already logged inside the helper. Ordered last: it is
+                # the gate whose answer depends on another container being up,
+                # so every cheaper, purely local certainty is settled first.
                 app.state.chat_manager = None
             else:
                 from typing import Optional
@@ -1916,14 +2108,10 @@ async def lifespan(app):
                         egress_proxy_url=app.state.chat_config.docker_egress_proxy_url,
                         max_total_sandboxes=app.state.chat_config.docker_max_total_sandboxes,
                     )
-                    # Allowlist mode fails silently and totally when the app's
-                    # config and the compose-owned proxy sidecar disagree, so
-                    # say which knob is wrong at startup instead of leaving an
-                    # operator to work back from "no egress at all".
-                    from app.chat.config import egress_compose_mismatches
-
-                    for _mismatch in egress_compose_mismatches(app.state.chat_config):
-                        logger.warning("chat egress: %s", _mismatch)
+                    # (The "which knob is wrong" mismatch warnings are
+                    # emitted by _chat_docker_egress_proxy_ok, one gate up:
+                    # they are needed MOST on the path where that gate
+                    # refuses, which never reaches this branch.)
                 else:  # kai-agent — the allowlist above guarantees membership
                     from app.chat.kai_engine_provider import KaiEngineProvider
 
@@ -1934,21 +2122,10 @@ async def lifespan(app):
                     # into the runner frame protocol. Gated above on
                     # KAI_HOST_JWT_SECRET (_chat_kai_agent_ok).
                     provider = KaiEngineProvider(base_url=app.state.chat_config.kai_agent_url)
-                    # Two cost caps read chat_messages.tokens_in/out, which only
-                    # a usage-carrying frame writes; the engine's stream carries
-                    # none. Both ship LIVE defaults ($20/day, 200k/session), so
-                    # this provider silently removes two budgets instance-wide.
-                    # Say so at boot rather than let it surface as a bill —
-                    # `/api/chat/readiness` reports the same list as
-                    # `unmetered_caps` so /admin can show it too.
-                    for _cap in ("daily_anthropic_spend_usd", "max_session_tokens"):
-                        if getattr(app.state.chat_config, _cap, None):
-                            logger.warning(
-                                "chat provider 'kai-agent': %s is configured but NOT enforced — the engine "
-                                "stream carries no token usage, so nothing accrues against it. Cap engine "
-                                "spend per agent with token_budget_monthly instead.",
-                                _cap,
-                            )
+                    # `daily_anthropic_spend_usd` and `max_session_tokens` are
+                    # metered on this provider too, from the usage the broker
+                    # observes while forwarding the engine's LLM calls
+                    # (app/chat/turn_usage.py) — no "not enforced" warning here.
                 mgr = ChatManager(
                     provider=provider,
                     workdir_mgr=workdir_mgr,
@@ -2133,12 +2310,6 @@ async def lifespan(app):
                 _env_overlay_unsubscribe()
             except Exception:
                 logger.exception("env-overlay-changed unsubscribe failed (non-fatal)")
-        try:
-            from src.observability import get_posthog
-
-            get_posthog().shutdown()
-        except Exception:
-            logger.exception("PostHog shutdown failed")
         # Flush any buffered llm_usage rows (broker Task 8 — batched ledger
         # writes) BEFORE the system DB closes, so a graceful shutdown doesn't
         # drop the tail of usage the accumulator hadn't hit a size/age
@@ -2159,6 +2330,15 @@ async def lifespan(app):
             await close_mcp_sessions()
         except Exception:
             logger.exception("MCP session pool close failed during shutdown (non-fatal)")
+        # Flush buffered OTLP spans while the loop is still up (no-op when
+        # export is off) — a BatchSpanProcessor's own atexit hook would run
+        # too late for a graceful compose stop.
+        try:
+            from src.observability.otel import shutdown_otel
+
+            shutdown_otel()
+        except Exception:
+            logger.exception("otel shutdown failed (non-fatal)")
         from src.db import close_analytics_db, close_operational_db, close_system_db
 
         close_system_db()
@@ -2451,18 +2631,6 @@ def create_app() -> FastAPI:
                 "DEBUG=1 but fastapi-debug-toolbar not installed; toolbar disabled",
             )
 
-    # PostHog HTML snippet injection — must run INSIDE the GZip layer so it
-    # sees uncompressed HTML before compression. Starlette runs middleware
-    # in reverse-registration order on the response, so registering this
-    # before _SelectiveGZipMiddleware places it deeper in the stack and
-    # therefore earlier in the response chain. Many of this app's templates
-    # are standalone (their own <!DOCTYPE>) and never extend base.html, so
-    # a per-template include would miss them; the middleware covers
-    # everything in one place. No-op when POSTHOG_API_KEY is unset.
-    from app.middleware.posthog_inject import PosthogInjectionMiddleware
-
-    app.add_middleware(PosthogInjectionMiddleware)
-
     # Compress JSON / HTML responses on the wire. Parquet downloads are
     # excluded — they're already columnar-compressed and re-gzipping them
     # just burns CPU with no size win. minimum_size=1024 keeps tiny
@@ -2493,6 +2661,9 @@ def create_app() -> FastAPI:
             "/cli/wheel/",
             "/cli/download",
             "/marketplace.git",  # git smart-HTTP is self-chunked; double-gzip bloats
+            # Cover images (WebP/PNG/JPEG) are already compressed; same
+            # rationale as the parquet/attachments exclusions above.
+            "/uploads/",
         ),
     )
 
@@ -2632,6 +2803,21 @@ def create_app() -> FastAPI:
     from app.data_apps_subdomain import DataAppSubdomainMiddleware
 
     app.add_middleware(DataAppSubdomainMiddleware)
+
+    # Read-only "view this page as another user" (app/auth/view_as.py): stamp
+    # the request-scoped ticket, and refuse every non-GET/HEAD request (and
+    # every WebSocket handshake) while one is active. Pure ASGI, so it covers
+    # the "websocket" scope too — an http-only middleware would leave the one
+    # bidirectional channel in the app outside a read-only mode.
+    #
+    # Position is not load-bearing beyond "outside routing": the guard refuses
+    # by METHOD before the handler runs, and the two authorization guards it
+    # feeds (app.auth.access.is_user_admin, app.auth.elevation.elevation_paused)
+    # read a contextvar, not middleware order. Registered here so the refusal
+    # still gets security headers and a request id.
+    from app.middleware.view_as_readonly import ViewAsReadOnlyMiddleware
+
+    app.add_middleware(ViewAsReadOnlyMiddleware)
 
     # Baseline security response headers (non-breaking CSP subset,
     # X-Frame-Options, nosniff, Referrer-Policy, HSTS on https) — set at the app
@@ -2872,10 +3058,17 @@ def create_app() -> FastAPI:
     except Exception:
         logger.exception("guardrails readiness probe failed at boot")
 
-    # Static files
+    # Static files. VersionedStaticFiles (app/web/cover_files.py) stamps a
+    # 1-year immutable Cache-Control only when the request carries the ?v=
+    # cache-buster. Most references get it from _static_url; the handful
+    # that can't run Jinja (external <script src>, a JS-side fetch/import)
+    # get it from a window._ag* URL stamped once in _app_scripts.html
+    # instead (see app/web/templates/_app_scripts.html).
+    from app.web.cover_files import VersionedStaticFiles
+
     static_dir = Path(__file__).parent / "web" / "static"
     if static_dir.exists():
-        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+        app.mount("/static", VersionedStaticFiles(directory=str(static_dir)), name="static")
 
     # v50 admin-uploaded cover images. Lives under ${DATA_DIR}/uploads so
     # it survives across deploys (the app/web/static dir gets bundled into
@@ -2952,7 +3145,9 @@ def create_app() -> FastAPI:
     app.include_router(cli_auth_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
+    app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_delegation_router)
@@ -2974,6 +3169,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
+    app.include_router(admin_facts_router)
     app.include_router(source_discovery_admin_router)
     app.include_router(mcp_passthrough_router)
     app.include_router(mcp_user_secrets_router)
@@ -2995,6 +3191,7 @@ def create_app() -> FastAPI:
     app.include_router(entity_builder_router)
     app.include_router(package_builder_router)
     app.include_router(mcp_builder_router)
+    app.include_router(semantic_model_builder_router)
     app.include_router(facts_router)
     app.include_router(ontology_router)
     app.include_router(sharing_router)
@@ -3088,6 +3285,7 @@ def create_app() -> FastAPI:
     # Feedback (F4.5) — its own router because its RBAC shape differs: submit
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
+    app.include_router(issues_router)
     # Block 3 of #1707: the ONE scheduled refresh over registered
     # `semantic_sources` (git/upload/connection kinds). The Keboola and
     # Databricks refresh endpoints it replaced are gone; their sources are
@@ -3099,6 +3297,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sessions_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_usage_summary_router)
+    app.include_router(conversations_export_router)
     app.include_router(admin_reports_router)
     app.include_router(admin_dashboard_router)
     app.include_router(admin_adoption_router)
@@ -3132,6 +3331,7 @@ def create_app() -> FastAPI:
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.
     app.include_router(data_apps_router)
+    app.include_router(data_apps_tables_router)
 
     # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
     # (detail) — see app/web/router.py's `apps_web_router`. MUST be
@@ -3189,6 +3389,14 @@ def create_app() -> FastAPI:
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
     # redirect a 401 here to the HTML login page; clients expect the raw 401.
+    #
+    # Under ``/marketplace/`` only the two machine-facing routes are listed
+    # (``/marketplace/info`` diagnostics, ``/marketplace/cowork/*.zip``
+    # bundles); the detail / guide pages beneath the same prefix are HTML and
+    # must send a signed-out browser to /login like every other page. A bare
+    # ``"/marketplace/"`` entry once covered the whole subtree and turned
+    # every shared plugin deep link into a raw JSON 401 for anyone not
+    # signed in.
     _API_PATH_PREFIXES: tuple[str, ...] = (
         "/api/",
         "/auth/",
@@ -3197,25 +3405,82 @@ def create_app() -> FastAPI:
         "/webhooks/",
         "/marketplace.zip",
         "/marketplace.git",
-        "/marketplace/",
+        "/marketplace/info",
+        "/marketplace/cowork/",
         "/admin/chat",
     )
 
-    _ERROR_TITLES = {
-        400: "Bad request",
-        401: "Sign-in required",
-        403: "Forbidden",
-        404: "Page not found",
-        405: "Method not allowed",
-        408: "Request timeout",
-        413: "Payload too large",
-        422: "Unprocessable entity",
-        429: "Too many requests",
-        500: "Server error",
-        502: "Bad gateway",
-        503: "Service unavailable",
-        504: "Gateway timeout",
+    # Reader-facing copy for every status the error page can render, keyed by
+    # code: (headline, explanation, tone).
+    #
+    # The headline is a sentence about the situation, not the RFC's name for
+    # the status — "Forbidden" and "Too many requests" are protocol vocabulary,
+    # and a reader who hits one needs to know what to do, not what the spec
+    # calls it. The explanation is written HERE rather than taken from the
+    # raise site's ``detail``: half the raise sites pass a machine token
+    # (``access_denied``, ``csrf_check_failed``) and the page printed it
+    # verbatim, so the reader got the same fact twice in two vocabularies,
+    # neither of them theirs.
+    #
+    # `tone` drives the mark and the one colour decision. Only ``broken``
+    # (5xx — we failed) is coloured; ``wait``, ``locked`` and ``gone`` render
+    # in muted ink, because "come back in a minute", "ask your admin" and
+    # "that link is stale" are ordinary situations, and painting them like
+    # emergencies is what made a rate limit read as a crash.
+    _ERROR_COPY: dict[int, tuple[str, str, str]] = {
+        400: (
+            "That link isn’t valid",
+            "Part of the address is malformed. Check it, or start again from the Library.",
+            "gone",
+        ),
+        # Never rendered in practice — a 401 GET redirects to /login below —
+        # but a HEAD/POST can still land here, so it gets real copy too.
+        401: ("You need to sign in", "Sign in to continue where you left off.", "locked"),
+        403: (
+            "You don’t have access to this",
+            "It’s limited to a group you’re not in. Your workspace admins can add you — it takes one grant.",
+            "locked",
+        ),
+        404: (
+            "This page doesn’t exist",
+            "The link may be old, or whatever it pointed to was renamed or deleted.",
+            "gone",
+        ),
+        405: (
+            "That isn’t how this page opens",
+            "The address is right but the action isn’t. Start from the Library instead.",
+            "gone",
+        ),
+        408: ("That took too long", "The request timed out before it finished. Try again.", "wait"),
+        413: (
+            "That’s too large to accept",
+            "The upload is bigger than this instance allows. Try a smaller file.",
+            "gone",
+        ),
+        422: (
+            "Agnes couldn’t read that request",
+            "Something in it wasn’t in the expected shape. Check the address, or start again from the Library.",
+            "gone",
+        ),
+        429: (
+            "Too many requests in a row",
+            "You’ve hit a rate limit. It clears on its own in about a minute — nothing is broken.",
+            "wait",
+        ),
+        500: (
+            "Something broke on our side",
+            "This one isn’t you. It’s already been logged — quote the reference below if you report it.",
+            "broken",
+        ),
+        502: ("Agnes is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
+        503: ("Agnes is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
+        504: ("That took too long", "The request timed out upstream. Try again in a moment.", "wait"),
     }
+    _ERROR_COPY_FALLBACK = (
+        "Something went wrong",
+        "Try again, or quote the reference below if it keeps happening.",
+        "broken",
+    )
 
     def _wants_html(request) -> bool:
         """True when the client looks like a browser (non-API path, explicit html).
@@ -3279,9 +3544,9 @@ def create_app() -> FastAPI:
         ``url_for`` helpers — without these, base.html + _app_rail.html
         silently render empty header/stylesheets."""
         from app.logging_config import request_id_var
-        from app.web.router import templates as _web_templates, _build_context
+        from app.web.router import templates as _web_templates, _build_context, _is_debug
 
-        title = _ERROR_TITLES.get(code, "Error")
+        title, explain, tone = _ERROR_COPY.get(code, _ERROR_COPY_FALLBACK)
         user = await _resolve_error_user(request)
         # A non-admin opening an admin entity URL (a teammate copied their
         # own address bar) used to dead-end on a generic 403 — but the
@@ -3312,6 +3577,19 @@ def create_app() -> FastAPI:
             user=user,
             code=code,
             title=title,
+            # `explain` is what the page PRINTS; `message` is the raise site's
+            # own detail, kept in the context because several branches in the
+            # template switch on the token it carries (`not_shared:…`,
+            # `admin_elevation_paused`, `view_as_self`) — but it is never
+            # rendered, which is what stopped `access_denied` reaching readers.
+            explain=explain,
+            tone=tone,
+            # Same source as the /_debug/* route guard, so the developer
+            # disclosure on this page appears exactly when those routes are
+            # mounted. `config.DEBUG` does not exist on ConfigProxy — reading
+            # it would silently render Undefined (falsy) and hide the path
+            # from developers too.
+            debug=_is_debug(),
             message=message,
             path=request.url.path,
             bridge=bridge,
@@ -3373,6 +3651,51 @@ def create_app() -> FastAPI:
             },
         )
 
+    @app.exception_handler(PoliciedRowDistributionError)
+    async def _policied_row_distribution_handler(request, exc: PoliciedRowDistributionError):
+        """A repository-level upsert would have left a table that carries an
+        access policy distributable (``docs/table-access-policies.md`` ->
+        "Scope: only tables that never leave the server"). Every HTTP path
+        that can reach ``table_registry.register()`` — the admin register /
+        edit endpoints, a connector's auto-discovery, an ingest re-register —
+        gets the SAME typed 422 the admin endpoints raise for the equivalent
+        API-level violation, never an unhandled 500."""
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": str(exc),
+                "error": "access_policy_requires_undistributed",
+                "table_id": exc.table_id,
+            },
+        )
+
+    @app.exception_handler(ServiceAccountAdminGroupForbidden)
+    async def _service_account_admin_group_forbidden_handler(request, exc: ServiceAccountAdminGroupForbidden):
+        """Guard 2 (issue #1534): a kind='service' user may never join the
+        system Admin group — same translate-a-typed-exception-to-a-clean-
+        response pattern as RequiresPostgresBackend -> 501 above."""
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": str(exc),
+                "error": "service_account_admin_forbidden",
+            },
+        )
+
+    @app.exception_handler(ServiceAccountInteractiveLoginError)
+    async def _service_account_interactive_login_handler(request, exc: ServiceAccountInteractiveLoginError):
+        """Guard 1 (issue #1534): a kind='service' user may never hold an
+        interactive (typ="session") credential — refused once, at the
+        single JWT-mint choke point every login provider shares
+        (app.auth.jwt.create_access_token)."""
+        return JSONResponse(
+            status_code=403,
+            content={
+                "detail": str(exc),
+                "error": "service_account_no_interactive_session",
+            },
+        )
+
     def _main_host_base_url(request) -> str:
         """Absolute ``scheme://host`` of the MAIN Agnes origin, for redirecting
         a caller off a data-app subdomain.
@@ -3402,8 +3725,9 @@ def create_app() -> FastAPI:
           ``_catch_all_404`` route at the end of ``app.web.router`` provides a
           matched route for unrouted paths).
         - API prefixes (``/api/``, ``/auth/``, ``/marketplace.zip``,
-          ``/marketplace.git``, ``/marketplace/``) and non-HTML clients → JSON
-          ``{"detail": "..."}`` per the existing contract.
+          ``/marketplace.git``, ``/marketplace/info``, ``/marketplace/cowork/``)
+          and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
+          contract.
         """
         path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
 
@@ -3450,26 +3774,6 @@ def create_app() -> FastAPI:
         import traceback as _tb
 
         logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
-
-        # Best-effort: forward the exception to PostHog before rendering the
-        # error page. Disabled state is a cheap no-op. Wrapped because a
-        # tracing failure must never replace the user-visible 500 with a
-        # second exception.
-        try:
-            from src.observability import get_posthog
-            from app.logging_config import request_id_var as _rid_var
-
-            get_posthog().capture_exception(
-                exc,
-                request=request,
-                properties={
-                    "request_id": _rid_var.get(),
-                    "path": request.url.path,
-                    "method": request.method,
-                },
-            )
-        except Exception:
-            logger.exception("PostHog capture_exception failed in 500 handler")
 
         path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")

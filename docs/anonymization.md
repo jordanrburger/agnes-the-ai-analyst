@@ -23,6 +23,21 @@ markdown is stored — so every downstream surface (`/raw`, `/preview`, the
 chunk index, search) necessarily serves the anonymized form, because that
 is all that was ever ingested.
 
+The document's **filename and folder path** get the same treatment, not
+just its body: for a lot of documents (a deal room, a client-named folder
+tree) the source name is the single most re-identifying string in it, so
+storing it verbatim would have broken the "never holds the original"
+guarantee even with a fully redacted body. The crawler
+(`connectors.sharepoint.crawler._anonymize_identity`) anonymizes each path
+SEGMENT independently — not the path as one opaque string — under the same
+per-instance key and the same detector as the body, and keeps the `/`
+separator structure: two files that really are under one folder still share
+one anonymized folder prefix, so folder-scoped browsing and prefix matching
+over the anonymized tree work the same shape they did over the real one.
+Routing decisions (which collection a file lands in, which exclusion rule
+applies) are still made against the REAL path, earlier in the pipeline —
+only what gets *persisted* is anonymized.
+
 Three moving parts:
 
 1. **Mark which scopes need it.** The connect wizard's step-2 "anonymize"
@@ -410,3 +425,19 @@ at all. An anonymized scope is materially safer than an un-anonymized one;
 it is not a guarantee that nothing identifying survived — which is what the
 preview panel is for: check a real sample of *your* documents before
 trusting a crawl over thousands of them.
+
+**Retroactive folder-exclusion/zone cleanup is exact only on the regex
+detector tier.** The ACL sweep that retroactively purges content under a
+newly excluded folder or a newly promoted permission zone
+(`connectors.sharepoint.acl_sync._cleanup_connection_content`) matches on
+the STORED `corpus_files.path`, which for a marked scope is the anonymized
+one — so for such a scope it derives the comparison prefix by running the
+admin's real folder path through the crawl's own per-segment anonymization
+(`crawler.anonymize_path_prefix`, same instance key and detector) and
+matches both forms (#2011). That derivation is exactly reproducible on the
+deterministic **regex** tier. On the **LLM** tier — or after an operator
+edits the custom-term list — a folder segment whose redaction depended on a
+detection that does not reproduce identically yields a prefix that no longer
+matches, so those files survive the pass: a missed purge, never a wrong one.
+A file-kind exclusion is matched by the Graph item's stable id rather than
+its path and is exact on every tier.

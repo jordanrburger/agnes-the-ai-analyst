@@ -23,6 +23,7 @@ What these tests pin:
 from __future__ import annotations
 
 from pathlib import Path
+from tests.helpers.access_page import access_page_source, with_module
 
 STATIC = Path("app/web/static")
 
@@ -44,7 +45,7 @@ class TestOneSharedComponent:
 
     def test_access_page_loads_the_drawer(self, seeded_app):
         c = seeded_app["client"]
-        body = c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text
+        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         assert "css/drawer.css" in body
         assert "css/group_drawer.css" in body
         assert "js/components/group_drawer.js" in body
@@ -53,7 +54,7 @@ class TestOneSharedComponent:
         """Not merely bypassed — removed. A dormant second dialog on the page
         is one stray `openModal("group-modal")` away from coming back."""
         c = seeded_app["client"]
-        body = c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text
+        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         assert 'id="group-modal"' not in body
         assert 'id="group-save-btn"' not in body
         # Deleting a group is a genuine one-decision dialog and stays — as the
@@ -68,7 +69,7 @@ class TestAccessCanCreateInPlace:
 
     def test_group_list_carries_a_create_control(self, seeded_app):
         c = seeded_app["client"]
-        body = c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text
+        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         # The control is the list's own first row now, not a toolbar button
         # with an id: `#ax-groups` is rewritten on every repaint, so it is
         # addressed by attribute and bound by delegation.
@@ -79,7 +80,7 @@ class TestAccessCanCreateInPlace:
         """A link to /admin/groups loses the selection and the scroll — the
         whole reason this page is a workspace."""
         c = seeded_app["client"]
-        body = c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text
+        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         assert "AgnesGroupDrawer.open" in body
         assert '<a href="/admin/access">Create one' not in body
 
@@ -117,8 +118,11 @@ class TestTheFlowItself:
         js = (STATIC / "js" / "components" / "group_drawer.js").read_text(encoding="utf-8")
         assert "'DELETE'" not in js, "the drawer can remove a member — that is the editor returning"
         assert "rmmember" not in js
-        # What it may do: find someone, and put them in the new group.
-        assert "'/api/users'" in js and "/members" in js
+        # What it may do: find someone, and put them in the new group. The
+        # find itself goes through the shared lookup (js/people_search.js),
+        # not a hand-rolled `/api/users` fetch of its own — see
+        # TestPeopleSearchIsOneImplementation below for why that matters.
+        assert "window.AgnesPeopleSearch.search(" in js and "/members" in js
 
     def test_seeding_is_creation_only(self):
         """On an existing group the field must be gone, not merely empty —
@@ -194,3 +198,157 @@ class TestOverviewCarriesTheTier:
         overview = c.get("/api/admin/access-overview", headers=_auth(token)).json()
         row = next(g for g in overview["grants"] if g["resource_id"] == "tier-probe")
         assert row["requirement"] == "required"
+
+
+class TestPeopleSearchIsOneImplementation:
+    """The New-group modal's People field (js/components/group_drawer.js)
+    and the group detail pane's own "add someone" search
+    (admin_access.html, `.ax-people__find`) answer the same question — is
+    there an account matching this text — and used to each carry their own
+    copy of the fetch + response-shape handling to get there. Nothing kept
+    the two copies agreeing, which is how the modal's copy went stale
+    while the detail pane's kept working: same-looking code, two places to
+    fix a bug in, one of them missed.
+
+    `js/people_search.js` (`window.AgnesPeopleSearch.search`) is now the
+    ONLY place that builds the `/api/users?search=` request; both call it.
+    These tests pin that there is exactly one implementation left, not
+    that the URL string happens to match today — a second, independently
+    -written copy could rot the same way even if it starts out identical.
+    """
+
+    TEMPLATES = Path("app/web/templates")
+
+    def test_the_shared_lookup_hits_the_admin_search_endpoint(self):
+        js = (STATIC / "js" / "people_search.js").read_text(encoding="utf-8")
+        assert "window.AgnesPeopleSearch" in js
+        assert "/api/users" in js
+        assert "?search=" in js and "encodeURIComponent" in js
+        # Never a wrapped `{ users: [...] }` assumption without a bare-array
+        # fallback — `GET /api/users` returns a bare JSON array.
+        assert "Array.isArray" in js
+
+    def test_it_is_loaded_globally_before_it_is_used(self):
+        """Both callers live on pages that include `_app_scripts.html`; the
+        helper has to be registered there, not copy-pasted into either
+        template's own `<script src>` list."""
+        app_scripts = (self.TEMPLATES / "_app_scripts.html").read_text(encoding="utf-8")
+        assert "js/people_search.js" in app_scripts
+
+    def test_group_drawer_calls_the_shared_lookup_not_its_own_fetch(self):
+        js = (STATIC / "js" / "components" / "group_drawer.js").read_text(encoding="utf-8")
+        assert "window.AgnesPeopleSearch.search(" in js
+        # No second, hand-rolled build of the same URL — the exact
+        # divergence that let this field go stale while the detail pane's
+        # search kept working.
+        assert "'/api/users'" not in js
+        assert "?search=" not in js
+
+    def test_group_detail_search_calls_the_shared_lookup_not_its_own_fetch(self):
+        # The page, not the template: /admin/access's script is a static
+        # asset (`js/admin_access.js`), so a scan of the rendered template
+        # finds only the `<script src>` tag. `access_page_source()`
+        # concatenates both halves for exactly this reason — a string that
+        # moves between markup and script does not stop being checked.
+        src = access_page_source()
+        assert "window.AgnesPeopleSearch.search(" in src
+        # The ax-find "add someone" box's OWN runFind must not still build
+        # its own `/api/users?search=` URL — the shared helper is the only
+        # thing allowed to.
+        assert "USERS_LIST_API}?search=" not in src
+
+
+
+class TestThePeopleFieldOffersARosterBeforeAnyoneTypes:
+    """A field that shows nothing until you can spell a colleague's name is
+    only usable by someone who already knows the answer — and the admin
+    creating a group very often does not, which is the same reason By person
+    grew a roster instead of demanding a name.
+    """
+
+    def test_the_shared_lookup_can_list_without_a_term(self):
+        """`search('')` resolves empty on purpose (an empty box is not a
+        query), so browsing needs its own entry point — on the SHARED helper,
+        not a second fetch in the drawer."""
+        js = (STATIC / "js" / "people_search.js").read_text(encoding="utf-8")
+        assert "recent(limit)" in js
+        # One fetch + shape handler behind both, or they drift the way the two
+        # hand-rolled copies of `search` once did.
+        assert "_get(url)" in js
+        assert js.count("credentials: 'include'") == 1
+
+    def test_focus_and_an_emptied_box_both_offer_the_roster(self):
+        js = (STATIC / "js" / "components" / "group_drawer.js").read_text(encoding="utf-8")
+        assert "addEventListener('focus'" in js
+        assert "runBrowse()" in js
+        # Clearing the box returns to the roster rather than closing it.
+        assert "if (!q) { runBrowse(); return; }" in js
+        # Still no second copy of the URL in the drawer.
+        assert "?search=" not in js
+
+    def test_the_roster_says_which_list_it_is(self):
+        """A sample of twelve otherwise reads as twelve matches — and its
+        empty case means "nobody left to add", not "nobody matched"."""
+        js = (STATIC / "js" / "components" / "group_drawer.js").read_text(encoding="utf-8")
+        assert "Anyone on this instance" in js
+        assert "Everyone with an account is already in this group." in js
+        css = (STATIC / "css" / "group_drawer.css").read_text(encoding="utf-8")
+        assert ".gdw-found__hd" in css
+
+
+class TestPeopleSearchDistinguishesErrorFromEmpty:
+    """A non-ok response from `GET /api/users` (403/500/501, a network
+    failure) used to collapse into the SAME empty array a genuine
+    zero-match search produces — so a caller could not tell "nobody has
+    that account" from "the search itself is broken right now", and
+    rendered "No account matches that." for both. That is precisely what
+    would hide a real outage behind a wrong "no such person" reading: the
+    error text a reporter would need to diagnose the failure was thrown
+    away by the helper before either caller ever saw it.
+
+    `window.AgnesPeopleSearch.search()` now resolves `{ people, error }` —
+    `error` is null only on a genuine (possibly empty) result. These tests
+    pin that shape, and that BOTH callers render a distinct failure line
+    when `error` is set, keeping the "No account matches" text reserved
+    for `error === null`.
+    """
+
+    TEMPLATES = Path("app/web/templates")
+
+    def test_the_shared_lookup_reports_error_on_non_ok(self):
+        js = (STATIC / "js" / "people_search.js").read_text(encoding="utf-8")
+        # Success resolves error: null; a non-ok response and a network
+        # failure both set a human-readable error string instead of
+        # silently returning the same empty array as a real zero-match.
+        assert "error: null" in js
+        assert "error:" in js and "r.status" in js
+        assert "network error" in js
+
+    def test_group_drawer_renders_the_failure_distinctly_from_no_match(self):
+        js = (STATIC / "js" / "components" / "group_drawer.js").read_text(encoding="utf-8")
+        assert "result.error" in js
+        assert "gdw-found__error" in js
+        # The no-match copy must still exist, and only outside the error
+        # branch — an error must not fall through to "No account matches".
+        assert "No account matches that." in js
+
+    def test_group_drawer_error_css_uses_design_system_tokens(self):
+        css = (STATIC / "css" / "group_drawer.css").read_text(encoding="utf-8")
+        assert ".gdw-found__error" in css
+        assert "var(--ds-" in css.split(".gdw-found__error", 1)[1].split("}", 1)[0]
+
+    def test_group_detail_search_renders_the_failure_distinctly_from_no_match(self):
+        # Both halves of the page: the error CSS lives in the template, the
+        # branch that uses it in the extracted script.
+        src = access_page_source()
+        assert "const { people, error } = await window.AgnesPeopleSearch.search(" in src
+        assert "ax-res__msg--error" in src
+        # The no-match / invite copy must still exist, and only reached
+        # when the lookup succeeded with zero results.
+        assert "No account for" in src or "No account matches" in src
+
+    def test_admin_access_error_css_uses_design_system_tokens(self):
+        html = (self.TEMPLATES / "admin_access.html").read_text(encoding="utf-8")
+        assert ".ax-res__msg--error" in html
+        after = html.split(".ax-res__msg--error", 1)[1].split("}", 1)[0]
+        assert "var(--ds-" in after

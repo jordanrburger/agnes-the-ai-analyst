@@ -63,6 +63,8 @@
 <link rel="stylesheet" href="{{ static_url('css/section_card.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
+{# The per-table read-out under Effective access (js/components/table_policy.js). #}
+<link rel="stylesheet" href="{{ static_url('css/table_policy.css') }}">
 <style>
   /* Page-local styles only, and every colour is a `--ds-*` token — the head
      band, the state pill, the group chip, and the table cell decorations.
@@ -196,7 +198,12 @@
      `.data-table` is left-aligned and neutral by design; these are the
      per-cell decorations this page's four tables need. */
   /* A wide table scrolls inside its own card — it must never widen the page.
-     Same wrapper /me/activity puts around its session table. */
+     `data-table-wrap` rides alongside for what this page-local class cannot
+     have on its own: the visible scrollbar (macOS paints the overlay one
+     only while you are already scrolling) and the `is-cue-*` edge marking
+     that says a column is cut where the reader is looking, rather than only
+     through a scrollbar under the last row. The `overflow-x` here is now
+     redundant with it and kept as the local statement of intent. */
   .ud-tablewrap { overflow-x: auto; }
   /* `.data-table` left-aligns every cell by design; a column of controls (or
      of a single number) opts out per-cell. Both `th` and `td` are named, and
@@ -384,8 +391,8 @@
       </summary>
       <div class="dsec-body">
         <div class="dsec-empty" id="memberships-loading">Loading memberships…</div>
-        <div class="ud-tablewrap" id="memberships-wrap" hidden>
-          <table class="data-table" id="memberships-table">
+        <div class="ud-tablewrap data-table-wrap" id="memberships-wrap" hidden>
+          <table class="data-table data-table--pinned-actions" id="memberships-table">
             <thead>
               <tr>
                 <th>Group</th>
@@ -398,8 +405,9 @@
         </div>
         <div class="dsec-empty" id="memberships-empty" hidden>
           <strong>Not in any group</strong>
-          Which means no data, no plugins and no memory reach this account yet.
-          Add them to a group below.
+          They still get everything shared with everyone — see the effective-access
+          read-out below. A group is what adds more on top of that.
+          Add them to one below.
         </div>
 
         {# refreshGroupDropdown() rebuilds this <select>'s options wholesale
@@ -420,6 +428,51 @@
                        id='add-group-btn', disabled=True) }}
         </div>
         <p id="add-group-hint" class="ud-note" hidden></p>
+      </div>
+    </details>
+
+    {# ── What they share ────────────────────────────────────────────────
+       The person's side of a fact /admin/access shows from the group's side.
+       Server-rendered from the same repositories — no API round-trip, and a
+       reload picks up a sibling tab's change the same way. #}
+    <details class="dsec" id="shares" aria-label="What this person owns and shares">
+      <summary>
+        <div class="dsec-head">
+          <span class="dsec-ico">{{ ico.icon('share', 14) }}</span>
+          <div class="dsec-grow">
+            <h3>Shares</h3>
+            <div class="dsec-sub">What this person owns, and which groups can use it. Change a share on <a href="/admin/access">Access</a>.</div>
+          </div>
+          <span class="dsec-sum">{% if shares.owned %}{{ shares.shared }} of {{ shares.owned|length }} shared{% else %}nothing owned{% endif %}</span>
+          <span class="dsec-chev">{{ ico.icon('chevron', 16) }}</span>
+        </div>
+      </summary>
+      <div class="dsec-body">
+        {% if not shares.owned %}
+        <div class="dsec-empty"><strong>Owns nothing that can be shared</strong>
+          No agents or collections belong to this account.</div>
+        {% else %}
+        <div class="ud-tablewrap data-table-wrap">
+          <table class="data-table">
+            <thead><tr><th>What</th><th>Shared with</th><th class="ud-end">Manage</th></tr></thead>
+            <tbody>
+            {% for it in shares.owned %}
+              <tr>
+                <td><span class="ds-kindtag ds-kindtag--sm">{{ it.kind }}</span>
+                  {% if it.href %}<a href="{{ it.href }}">{{ it.name }}</a>{% else %}{{ it.name }}{% endif %}</td>
+                <td>
+                  {% if not it.grants %}<span class="ud-note">nobody — not shared</span>
+                  {% else %}{% for g in it.grants %}<span class="ud-share">{{ g.group }}
+                    <span class="ud-note">· {% if g.by_owner %}shared by them{% else %}granted by {{ g.by }}{% endif %}</span></span>{% if not loop.last %}<br>{% endif %}{% endfor %}{% endif %}
+                </td>
+                <td class="ud-end">{% for g in it.grants %}<a class="ud-manage" href="/admin/access?group={{ g.group_id|urlencode }}">{{ g.group }} on Access →</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="ud-note">Covers {{ shares.kinds_covered|join(' and ') }}. {{ shares.kinds_missing|join(' and ')|capitalize }} are not listed yet — their records do not carry an owner the page can read.</p>
+        {% endif %}
       </div>
     </details>
 
@@ -472,8 +525,8 @@
       </summary>
       <div class="dsec-body">
         <div class="dsec-empty" id="ud-tokens-loading">Loading…</div>
-        <div class="ud-tablewrap" id="ud-tokens-wrap" hidden>
-          <table class="data-table" id="ud-tokens-table">
+        <div class="ud-tablewrap data-table-wrap" id="ud-tokens-wrap" hidden>
+          <table class="data-table data-table--pinned-actions" id="ud-tokens-table">
             <thead>
               <tr>
                 <th>Name</th>
@@ -515,8 +568,8 @@
       </summary>
       <div class="dsec-body">
         <div class="dsec-empty" id="ud-sessions-loading">Loading…</div>
-        <div class="ud-tablewrap" id="ud-sessions-wrap" hidden>
-          <table class="data-table" id="ud-sessions-table">
+        <div class="ud-tablewrap data-table-wrap" id="ud-sessions-wrap" hidden>
+          <table class="data-table data-table--pinned-actions" id="ud-sessions-table">
             <thead>
               <tr>
                 <th>Started</th>
@@ -558,7 +611,7 @@
       </summary>
       <div class="dsec-body">
         <div class="dsec-empty" id="ud-activity-loading">Loading…</div>
-        <div class="ud-tablewrap" id="ud-activity-wrap" hidden>
+        <div class="ud-tablewrap data-table-wrap" id="ud-activity-wrap" hidden>
           <table class="data-table" id="ud-activity-table">
             <thead>
               <tr>
@@ -597,6 +650,9 @@
 </div>
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+{# NOT deferred: the effective-access fetch below can resolve before a
+   deferred script has run, and the band would then be dropped silently. #}
+<script src="{{ static_url('js/components/table_policy.js') }}"></script>
 <script>
 const USER_ID = document.querySelector("[data-user-id]").dataset.userId;
 const USER_API = `/api/users/${encodeURIComponent(USER_ID)}`;
@@ -609,7 +665,20 @@ const EFFECTIVE_API = `/api/admin/users/${encodeURIComponent(USER_ID)}/effective
 const GOOGLE_GROUP_PREFIX = {{ config.AGNES_GOOGLE_GROUP_PREFIX | tojson }};
 const GROUPS_API = "/api/admin/groups";
 
-function esc(s) { const d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
+/* Escapes both quote forms, not only `&`, `<`, `>`. The `textContent` ->
+   `innerHTML` round-trip this replaced covers what a TEXT node needs, and
+   this page interpolates into quoted ATTRIBUTES too, where a bare `"` closes
+   the value early and everything after it parses as further attributes — so
+   `" onmouseover="…` injects a live handler with no `<` involved, and the
+   dashboard CSP does not block inline handlers. Text positions are unharmed:
+   the browser renders the entities back. One helper correct in both contexts
+   rather than two an author has to choose between; `tests/
+   test_admin_attribute_escaping.py` holds every page to it. */
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
 // datetime.js is loaded `defer`, so window.AgnesTime does not exist until
 // parsing finishes — but this script starts its fetches during parse. A fast
 // endpoint (the tokens list) can resolve first and would otherwise throw
@@ -936,15 +1005,24 @@ async function loadEffectiveAccess() {
   // Authorization at runtime still grants admin god-mode regardless of this
   // list (see `app.auth.access`).
   const items = data.items || [];
+  // What Agnes shows them in each registered table — the read-out the
+  // endpoint has always computed (a live COUNT(*) per policied table) and
+  // this page threw away. It is not part of `items`: a table reaches a
+  // person through a data package, so the grant list cannot answer "why do
+  // I see no rows in orders?" and this can. Rendered even when `items` is
+  // empty — an empty grant list is exactly when the question gets asked.
+  const tablesBand = (window.AgnesTablePolicy
+    ? window.AgnesTablePolicy.render(data, { audience: "other" })
+    : "");
   sum.textContent = count(items.length, "resource");
   if (items.length === 0) {
     content.innerHTML = `<div class="dsec-empty"><strong>No resource access yet</strong>
       Resources are granted to groups — add this person to one that carries the
-      access they need.</div>`;
+      access they need.</div>` + tablesBand;
     return;
   }
 
-  let html = `<div class="ud-tablewrap"><table class="data-table">
+  let html = `<div class="ud-tablewrap data-table-wrap"><table class="data-table">
     <thead><tr>
       <th>Type</th><th>Resource</th><th>Granted via</th>
     </tr></thead><tbody>`;
@@ -954,9 +1032,22 @@ async function loadEffectiveAccess() {
     // inspected or revoked. Read path and write path are one click apart
     // instead of on different pages.
     const viaHtml = (it.via_groups || [])
-      .map(g => `<a href="/admin/access?group=${encodeURIComponent(g.group_id)}"
-                    title="Open ${esc(g.group_name)} in Access">${
-        AgnesKindGlyph.groupGlyph()}${esc(g.group_name)}</a>`).join("");
+      .map(g => {
+        // An audience is a group OR the everyone scope, and `?group=` selects
+        // a GROUP: the scope's id is a sentinel (`src/grant_scopes.py::
+        // EVERYONE_TARGET_ID`) that would select nothing, so that row links to
+        // the Access page itself, where the everyone audience is the entry
+        // above the group list.
+        const scope = g.kind === "scope";
+        const href = scope
+          ? "/admin/access"
+          : `/admin/access?group=${encodeURIComponent(g.group_id)}`;
+        const title = scope
+          ? "Open Access — everyone gets this, through no group"
+          : `Open ${esc(g.group_name)} in Access`;
+        return `<a href="${href}" title="${title}">${
+          AgnesKindGlyph.groupGlyph()}${esc(g.group_name)}</a>`;
+      }).join("");
     const accent = KIND_ACCENT[it.resource_type];
     const kindCls = "ud-kind" + (accent ? ` ud-kind--${accent}` : "");
     html += `
@@ -971,7 +1062,7 @@ async function loadEffectiveAccess() {
       </tr>`;
   }
   html += `</tbody></table></div>`;
-  content.innerHTML = html;
+  content.innerHTML = html + tablesBand;
 }
 
 // ── Account actions ───────────────────────────────────────────────────────

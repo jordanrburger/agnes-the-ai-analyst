@@ -1,19 +1,33 @@
-"""LLM call instrumentation that emits PostHog ``$ai_generation`` events.
+"""LLM call instrumentation — one call record per generation, three sinks.
 
-PostHog's LLM Observability product consumes events with a documented
-property schema (``$ai_provider``, ``$ai_model``, ``$ai_input_tokens``,
-``$ai_output_tokens``, ``$ai_latency``, ``$ai_trace_id``, ``$ai_input``,
-``$ai_output_choices``, ``$ai_is_error``).
+Wrap the synchronous provider call in :func:`trace_generation`; on exit it
+builds one :class:`src.observability.llm_record.LlmCallRecord` and emits it
+to everything that wants it: the ``llm_generation`` structured log record
+(provider, model, the four token kinds, latency, cost, whether it failed),
+the opt-in OTLP span (``src/observability/otel.py``) and the on-instance
+``llm_calls`` ledger (``src/observability/llm_ledger.py``, Postgres-only).
+Every field the record carries about *who* ran the call and *for what*
+comes from the ambient :mod:`src.observability.llm_context` — a call site
+labels its work once and every generation underneath inherits the label.
 
-Use the :func:`trace_generation` context manager around the synchronous
-provider call. The capture object lets the caller record token counts
-and (when ``POSTHOG_LLM_PAYLOADS=1``) prompt/completion content.
+Prompts and completions are deliberately not recorded in the log record or
+the ledger row — in this product they routinely carry customer data, and a
+log pipeline is the wrong place to hold it. Their *sizes* are recorded,
+because a size is the part that explains a cost or a latency. The capture
+keeps the texts in memory for one consumer only: the OTLP span, which emits
+them as content events if — and only if — the instance's recorded
+content-export policy allows it (:mod:`src.observability.content_policy`).
+
+Nothing in here may break the call it wraps: every accessor on a provider
+response is defensive, and a failure inside the instrumentation is logged and
+swallowed.
 
 Example::
 
     from src.observability import trace_generation
 
-    with trace_generation(provider="anthropic", model="claude-opus-4") as cap:
+    with trace_generation(provider="anthropic", model="claude-opus-4",
+                          purpose="digest") as cap:
         cap.set_input(prompt)
         response = client.messages.create(...)
         cap.set_output_from_anthropic(response)
@@ -22,206 +36,293 @@ Example::
 from __future__ import annotations
 
 import logging
-import os
 import time
-import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any
 
-from src.observability.posthog_client import get_posthog
+from src.observability import otel as _otel
+from src.observability.llm_context import current_llm_context
+from src.observability.llm_ledger import record_call
+from src.observability.llm_record import build_record, usage_from_anthropic, usage_from_openai
 
 logger = logging.getLogger(__name__)
 
 
-# Default character cap for LLM prompt / completion payloads. Sized to
-# leave ~2 KB of headroom under PostHog's ~32 KB per-event ingest limit
-# for the surrounding event envelope (provider, model, tokens, request
-# id, super-properties, etc.). Override via the env var below.
-_DEFAULT_LLM_PAYLOAD_MAX_CHARS = 30_000
+def provider_label(provider: str) -> str:
+    """The record's ``provider`` value for a call site's own concrete
+    provider setting (``"anthropic"``/``"vertex"``, ``resolve_effective_
+    provider``'s / ``resolve_llm_provider``'s return shape) — never the
+    setting-level ``"inherit"``.
 
-
-def _llm_payload_cap() -> int:
-    raw = os.environ.get("POSTHOG_LLM_PAYLOAD_MAX_CHARS", "").strip()
-    if not raw:
-        return _DEFAULT_LLM_PAYLOAD_MAX_CHARS
-    try:
-        value = int(raw)
-    except ValueError:
-        logger.warning(
-            "POSTHOG_LLM_PAYLOAD_MAX_CHARS=%r is not an int; falling back to %d",
-            raw, _DEFAULT_LLM_PAYLOAD_MAX_CHARS,
-        )
-        return _DEFAULT_LLM_PAYLOAD_MAX_CHARS
-    if value <= 0:
-        return _DEFAULT_LLM_PAYLOAD_MAX_CHARS
-    return value
-
-
-def _truncate(value: Any, max_chars: int) -> Any:
-    """Return ``value`` clipped to ``max_chars`` characters as a string.
-
-    Lists / dicts / non-string scalars get ``str()``-converted because
-    PostHog stores event properties as JSON and a multi-megabyte nested
-    structure would just silently get rejected at ingest. Truncated
-    payloads carry an explicit ``…[truncated N chars]`` suffix so a
-    reader doesn't mistake them for a complete capture.
+    ``"vertex"`` bills through Google Cloud, so its calls are labelled
+    ``"gcp.vertex_ai"``; everything else (a static Anthropic key, or a
+    self-hosted endpoint speaking the same Messages API) bills as a direct
+    Anthropic call and is labelled ``"anthropic"``.
     """
-    if value is None:
-        return None
-    text = value if isinstance(value, str) else str(value)
-    if len(text) <= max_chars:
-        return text
-    dropped = len(text) - max_chars
-    return text[:max_chars] + f"…[truncated {dropped} chars]"
+    return "gcp.vertex_ai" if provider == "vertex" else "anthropic"
+
+
+class _RecordedError(Exception):
+    """Carries an already-observed error type through :func:`trace_generation`
+    so a result collected after the fact (a batch job) is recorded as an
+    error without a live exception to re-raise."""
+
+    def __init__(self, recorded_type: str) -> None:
+        super().__init__(recorded_type)
+        self.recorded_type = recorded_type
 
 
 class _Capture:
-    """Per-call mutable bag the wrapped code uses to report token counts.
-
-    All setters are best-effort — exceptions are swallowed so a tracing
-    bug never breaks the LLM call itself.
-    """
+    """Collects what the record will carry. Every setter is best-effort: an
+    unreadable response shape costs the numbers, never the LLM call."""
 
     def __init__(self) -> None:
         self.input_tokens: int | None = None
         self.output_tokens: int | None = None
-        self.prompt: Any = None
-        self.output: Any = None
+        self.cache_read_tokens: int | None = None
+        self.cache_creation_tokens: int | None = None
+        self.prompt_chars: int | None = None
+        self.completion_chars: int | None = None
+        self.model_response: str | None = None
+        self.stop_reason: str | None = None
+        #: The texts themselves, held in memory for the span exporter only.
+        #: They never reach the log record or the ledger row (both carry
+        #: sizes), and they leave the process only when the content-export
+        #: policy allows it — see src/observability/content_policy.py.
+        self.prompt_text: str | None = None
+        self.completion_text: str | None = None
         self.extra: dict[str, Any] = {}
 
-    def set_input(self, prompt: Any) -> None:
+    @staticmethod
+    def _size(value: Any) -> int | None:
         try:
-            self.prompt = prompt
-        except Exception:
-            pass
+            if value is None:
+                return None
+            return len(value if isinstance(value, str) else str(value))
+        except Exception:  # noqa: BLE001 - a size is never worth an exception
+            return None
+
+    def set_input(self, prompt: Any) -> None:
+        self.prompt_chars = self._size(prompt)
+        self.prompt_text = prompt if isinstance(prompt, str) else None
 
     def set_output(self, output: Any) -> None:
-        try:
-            self.output = output
-        except Exception:
-            pass
+        self.completion_chars = self._size(output)
+        self.completion_text = output if isinstance(output, str) else None
 
-    def set_tokens(self, input_tokens: int | None, output_tokens: int | None) -> None:
-        try:
-            self.input_tokens = input_tokens
-            self.output_tokens = output_tokens
-        except Exception:
-            pass
+    def set_tokens(
+        self,
+        input_tokens: int | None,
+        output_tokens: int | None,
+        *,
+        cache_read_tokens: int | None = None,
+        cache_creation_tokens: int | None = None,
+    ) -> None:
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
+        self.cache_read_tokens = cache_read_tokens
+        self.cache_creation_tokens = cache_creation_tokens
+
+    def _set_usage(self, usage: dict[str, int]) -> None:
+        self.input_tokens = usage["input_tokens"]
+        self.output_tokens = usage["output_tokens"]
+        self.cache_read_tokens = usage["cache_read_tokens"]
+        self.cache_creation_tokens = usage["cache_creation_tokens"]
 
     def set_output_from_anthropic(self, response: Any) -> None:
-        """Pull token counts + completion text from an Anthropic response.
-
-        Tolerates SDK version differences and partial responses.
-        """
         try:
             usage = getattr(response, "usage", None)
             if usage is not None:
-                self.input_tokens = getattr(usage, "input_tokens", None)
-                self.output_tokens = getattr(usage, "output_tokens", None)
-            content = getattr(response, "content", None)
-            if content is not None:
-                # Anthropic returns a list of blocks; capture text payloads.
-                texts: list[str] = []
-                for block in content:
-                    text = getattr(block, "text", None)
-                    if isinstance(text, str):
-                        texts.append(text)
-                if texts:
-                    self.output = texts if len(texts) > 1 else texts[0]
+                self._set_usage(usage_from_anthropic(usage))
+            self.model_response = getattr(response, "model", None) or None
+            self.stop_reason = getattr(response, "stop_reason", None) or None
+            texts = [
+                block.text
+                for block in (getattr(response, "content", None) or [])
+                if getattr(block, "type", None) == "text" and getattr(block, "text", None)
+            ]
+            if texts:
+                self.completion_chars = sum(len(t) for t in texts)
+                self.completion_text = "".join(texts)
         except Exception:
-            logger.debug("set_output_from_anthropic: extraction failed", exc_info=True)
+            logger.debug("llm tracing: unreadable anthropic response shape", exc_info=True)
 
     def set_output_from_openai(self, response: Any) -> None:
-        """Pull token counts + completion text from an OpenAI-compat response."""
         try:
             usage = getattr(response, "usage", None)
             if usage is not None:
-                self.input_tokens = getattr(usage, "prompt_tokens", None)
-                self.output_tokens = getattr(usage, "completion_tokens", None)
-            choices = getattr(response, "choices", None)
+                self._set_usage(usage_from_openai(usage))
+            self.model_response = getattr(response, "model", None) or None
+            choices = getattr(response, "choices", None) or []
             if choices:
-                first = choices[0]
-                msg = getattr(first, "message", None)
-                if msg is not None:
-                    self.output = getattr(msg, "content", None)
+                message = getattr(choices[0], "message", None)
+                content = getattr(message, "content", None)
+                self.completion_chars = self._size(content)
+                self.completion_text = content if isinstance(content, str) else None
+                self.stop_reason = getattr(choices[0], "finish_reason", None) or None
         except Exception:
-            logger.debug("set_output_from_openai: extraction failed", exc_info=True)
+            logger.debug("llm tracing: unreadable openai response shape", exc_info=True)
 
-
-class _Noop:
-    """Same surface as :class:`_Capture`; all setters drop on the floor."""
-
-    def set_input(self, prompt: Any) -> None: ...
-    def set_output(self, output: Any) -> None: ...
-    def set_tokens(self, input_tokens: int | None, output_tokens: int | None) -> None: ...
-    def set_output_from_anthropic(self, response: Any) -> None: ...
-    def set_output_from_openai(self, response: Any) -> None: ...
-
-    extra: dict[str, Any] = {}
+    def usage(self) -> dict[str, int]:
+        """The four token kinds in the record's shape, zeros for unreported."""
+        return {
+            "input_tokens": int(self.input_tokens or 0),
+            "output_tokens": int(self.output_tokens or 0),
+            "cache_read_tokens": int(self.cache_read_tokens or 0),
+            "cache_creation_tokens": int(self.cache_creation_tokens or 0),
+        }
 
 
 @contextmanager
 def trace_generation(
+    *,
     provider: str,
     model: str,
     distinct_id: str | None = None,
-    parent_trace_id: str | None = None,
-) -> Iterator[Any]:
-    """Wrap an LLM call and emit one ``$ai_generation`` event on exit.
+    purpose: str | None = None,
+    subject_id: str | None = None,
+    batch: bool = False,
+) -> Iterator[_Capture]:
+    """Time one LLM call and emit its record to the log, the span and the
+    ledger. Re-raises whatever the call raises.
 
-    Yields a capture object; the caller fills it in from the response.
-    Disabled state yields a :class:`_Noop`. Exceptions in the wrapped
-    block are re-raised after emitting an error variant of the event.
+    ``purpose`` and ``subject_id`` label THIS call on top of the ambient
+    context (an unset ``purpose`` inherits the context's); ``distinct_id``
+    is the caller's user id, kept under its old name for the existing call
+    sites and merged into the context as ``user_id``.
     """
-    pc = get_posthog()
-    if not pc.enabled:
-        yield _Noop()
-        return
-
-    cap = _Capture()
-    trace_id = parent_trace_id or uuid.uuid4().hex
-    started = time.perf_counter()
-    error: BaseException | None = None
+    capture = _Capture()
+    context = current_llm_context().merged(purpose=purpose, user_id=distinct_id, subject_id=subject_id)
+    started = time.monotonic()
+    error_type: str | None = None
+    span = _otel.start_generation_span(provider=provider, model=model, context=context)
     try:
-        yield cap
+        yield capture
     except BaseException as exc:
-        error = exc
+        error_type = getattr(exc, "recorded_type", None) or type(exc).__name__
         raise
     finally:
-        latency_s = time.perf_counter() - started
-        props: dict[str, Any] = {
-            "$ai_provider": provider,
-            "$ai_model": model,
-            "$ai_trace_id": trace_id,
-            "$ai_latency": latency_s,
+        latency_ms = int((time.monotonic() - started) * 1000)
+        trace_id, span_id = _otel.span_ids(span)
+        record = None
+        try:
+            record = build_record(
+                kind="generation",
+                context=context,
+                provider=provider,
+                upstream=provider,
+                model_requested=model,
+                model_response=capture.model_response,
+                usage=capture.usage(),
+                latency_ms=latency_ms,
+                status="error" if error_type else "ok",
+                error_type=error_type,
+                prompt_chars=capture.prompt_chars,
+                completion_chars=capture.completion_chars,
+                stop_reason=capture.stop_reason,
+                trace_id=trace_id,
+                span_id=span_id,
+                batch=batch,
+            )
+        except Exception:
+            logger.debug("llm tracing: could not build the call record", exc_info=True)
+        fields: dict[str, Any] = {
+            "event": "llm_generation",
+            "provider": provider,
+            "model": model,
+            "latency_ms": latency_ms,
+            "input_tokens": capture.input_tokens,
+            "output_tokens": capture.output_tokens,
+            "cache_read_tokens": capture.cache_read_tokens,
+            "cache_creation_tokens": capture.cache_creation_tokens,
+            "prompt_chars": capture.prompt_chars,
+            "completion_chars": capture.completion_chars,
+            "is_error": error_type is not None,
+            "workload": context.workload,
+            "purpose": context.purpose,
+            "cost_usd": record.cost_usd if record else None,
+            **capture.extra,
         }
-        if cap.input_tokens is not None:
-            props["$ai_input_tokens"] = cap.input_tokens
-        if cap.output_tokens is not None:
-            props["$ai_output_tokens"] = cap.output_tokens
-        if pc.llm_payloads_enabled:
-            # PostHog drops events past its per-event ingest size limit
-            # (~32 KB by default; the SDK does not chunk and 413 responses
-            # are best-effort log lines only — oversized captures land on
-            # the floor with no signal). Agnes prompts routinely include
-            # sample rows / table schemas / analyst SQL that exceed this
-            # limit, which is *exactly* when an operator wants to inspect
-            # them. Truncate so the metadata (provider, model, tokens,
-            # latency, error) keeps flowing while bounding payload size.
-            # PR #231 review (minasarustamyan).
-            #
-            # Cap is overridable via ``POSTHOG_LLM_PAYLOAD_MAX_CHARS``; the
-            # default of 30_000 leaves headroom under the 32 KB ceiling
-            # for the rest of the event envelope.
-            cap_chars = _llm_payload_cap()
-            if cap.prompt is not None:
-                props["$ai_input"] = _truncate(cap.prompt, cap_chars)
-            if cap.output is not None:
-                props["$ai_output_choices"] = _truncate(cap.output, cap_chars)
-        for key, value in cap.extra.items():
-            props.setdefault(key, value)
-        if error is not None:
-            props["$ai_is_error"] = True
-            props["$ai_error"] = repr(error)
+        if error_type is not None:
+            fields["error_type"] = error_type
+        if context.user_id:
+            fields["user_id"] = context.user_id
+        try:
+            logger.info("llm generation", extra=fields)
+        except Exception:
+            logger.debug("llm tracing: could not emit the generation record", exc_info=True)
+        _otel.end_generation_span(
+            span,
+            input_tokens=capture.input_tokens,
+            output_tokens=capture.output_tokens,
+            cache_read_tokens=capture.cache_read_tokens,
+            cache_creation_tokens=capture.cache_creation_tokens,
+            cost_usd=record.cost_usd if record else None,
+            prompt_chars=capture.prompt_chars,
+            completion_chars=capture.completion_chars,
+            error_type=error_type,
+            user_id=context.user_id,
+            # Text, not sizes — the span emitter drops or pseudonymises it
+            # per the content-export policy; nothing here decides that.
+            prompt_text=capture.prompt_text,
+            completion_text=capture.completion_text,
+            # This generation's own workload (spec 3.6's per-workload
+            # allowlist) — a builder generation can carry content while a
+            # chat one stays silent under the same base mode.
+            workload=context.workload,
+        )
+        if record is not None:
+            record_call(record)
 
-        pc.capture("$ai_generation", distinct_id or "system", props)
+
+def record_generation(
+    *,
+    provider: str,
+    model: str,
+    purpose: str,
+    usage: Any,
+    latency_ms: int | None = None,
+    prompt_chars: int | None = None,
+    completion_chars: int | None = None,
+    subject_id: str | None = None,
+    batch: bool = False,
+    error_type: str | None = None,
+    model_response: str | None = None,
+    stop_reason: str | None = None,
+) -> None:
+    """Emit the record for a generation that was NOT timed in this process —
+    a Batches-API result collected later.
+
+    ``usage`` is an Anthropic usage object, an already-normalized dict, or
+    ``None``. The in-process ``latency_ms`` of such a record is meaningless,
+    so a reported one rides as ``reported_latency_ms`` rather than pretending
+    to be a measurement. Never raises.
+    """
+    try:
+        with trace_generation(
+            provider=provider, model=model, purpose=purpose, subject_id=subject_id, batch=batch
+        ) as cap:
+            if isinstance(usage, dict) and "cache_read_tokens" in usage:
+                normalized = {k: int(usage.get(k) or 0) for k in cap.usage()}
+            else:
+                normalized = usage_from_anthropic(usage)
+            cap.set_tokens(
+                normalized["input_tokens"],
+                normalized["output_tokens"],
+                cache_read_tokens=normalized["cache_read_tokens"],
+                cache_creation_tokens=normalized["cache_creation_tokens"],
+            )
+            cap.prompt_chars, cap.completion_chars = prompt_chars, completion_chars
+            cap.model_response, cap.stop_reason = model_response, stop_reason
+            if latency_ms is not None:
+                cap.extra["reported_latency_ms"] = latency_ms
+            if error_type:
+                raise _RecordedError(error_type)
+    except _RecordedError:
+        pass
+    except Exception:
+        logger.debug("llm tracing: record_generation failed", exc_info=True)
+
+
+__all__ = ["provider_label", "record_generation", "trace_generation"]

@@ -53,7 +53,7 @@ class _WriteCounter:
 
     Deliberately an OBJECT rather than a plain ``int`` in the ContextVar.
     Starlette's ``BaseHTTPMiddleware`` (several are mounted below this
-    middleware pair — posthog injection, version headers, metrics) runs the
+    middleware pair — version headers, metrics) runs the
     downstream app in its own asyncio task, and a new task gets a COPY of
     the context: a ``ContextVar.set(n + 1)`` performed inside the handler
     mutates only that copy and is invisible to the outer middleware once
@@ -88,6 +88,32 @@ def auto_duration_ms() -> int | None:
     if t0 is None:
         return None
     return int((time.monotonic() - t0) * 1000)
+
+
+def run_without_request_timing(fn, /, *args, **kwargs):
+    """Call ``fn`` in a COPY of the current context whose request-start mark
+    is cleared, so an audit write inside it stores ``duration_ms`` as NULL
+    instead of autofilling the running request's age.
+
+    Both audit repositories read ``duration_ms=None`` as "autofill from
+    :func:`auto_duration_ms`". That is right for a handler writing about
+    its own request and wrong for a write that merely *inherits* a request
+    context: an ``asyncio`` task copies the context it was created in, so a
+    chat pump spawned from inside an HTTP handler carries that request's
+    start mark for its whole life, and an unmeasured event it records hours
+    later would be stamped with an unrelated request's age. The copy keeps
+    the caller's own context untouched — the handler that continues after
+    the write still sees its start mark.
+    """
+    import contextvars
+
+    ctx = contextvars.copy_context()
+
+    def _cleared():
+        _request_started.set(None)
+        return fn(*args, **kwargs)
+
+    return ctx.run(_cleared)
 
 
 def set_request_meta(*, client_ip: str | None, correlation_id: str | None) -> None:
@@ -138,6 +164,38 @@ def auto_audit_identity() -> "tuple[str | None, str | None]":
     request, or a non-HTTP context)."""
     identity = _audit_identity.get()
     return identity if identity is not None else (None, None)
+
+
+def apply_view_as_attribution(user_id: "str | None", params: "dict | None") -> "tuple[str | None, dict | None]":
+    """Re-attribute a row written during a read-only view-as to the VIEWER.
+
+    While an admin is viewing Agnes as someone else (``app/auth/view_as.py``),
+    ``get_current_user`` resolves to the TARGET — which is the whole point, and
+    also means a handler writing ``user_id=user["id"]`` would name a person who
+    did nothing. An audit trail that records a false statement about a user is
+    worse than a missing row, so the actor is corrected here rather than at 149
+    separate call sites, and ``params`` gains ``viewed_as`` so each row explains
+    itself instead of having to be correlated with the ``view_as.start`` row.
+
+    This is the same layer, and the same reasoning, as the ``client_ip`` /
+    ``correlation_id`` / ``client_kind`` autofills the repositories already do:
+    a request-scoped fact the caller cannot be expected to thread through.
+    Rewrites ONLY when the row names the target — a row a view-as request
+    writes about somebody else (rare, but possible) keeps its own subject.
+
+    No-op outside a view-as, which is every request on an instance that never
+    uses the feature.
+    """
+    from app.auth.view_as import active_ticket
+
+    ticket = active_ticket()
+    if ticket is None:
+        return user_id, params
+    if user_id is not None and user_id != ticket.target_user_id:
+        return user_id, params
+    enriched = dict(params or {})
+    enriched.setdefault("viewed_as", ticket.target_user_id)
+    return ticket.viewer_user_id, enriched
 
 
 def begin_request_write_tracking() -> None:

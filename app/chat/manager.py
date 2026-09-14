@@ -10,10 +10,10 @@ import logging
 import os
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Any
 from uuid import uuid4
 
 # `runner` is imported for the stdin-protocol constants it defines (the
@@ -21,21 +21,24 @@ from uuid import uuid4
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig
+from app.chat.config import ChatConfig, concurrency_cap
+from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
-from app.chat.message_parts import build_message_parts, parts_to_tool_calls
+from app.chat.message_parts import build_message_parts, parts_to_tool_calls, parts_to_tool_results
 from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
 from app.chat.sources import verdict as sources_verdict
-from app.chat.turn_usage import drain_turn_usage
+from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
+from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
 from src.llm_pricing import cost_usd
+from src.observability import otel as _otel
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -69,11 +72,11 @@ logger = logging.getLogger(__name__)
 # get_current_chat_loop())``, never a fresh ``asyncio.run()`` in that
 # thread — a new loop would break the manager's existing locks/tasks/sinks,
 # which are asyncio primitives bound to the loop that created them.
-_current_manager: Optional["ChatManager"] = None
-_current_loop: Optional[asyncio.AbstractEventLoop] = None
+_current_manager: ChatManager | None = None
+_current_loop: asyncio.AbstractEventLoop | None = None
 
 
-def set_current_chat_manager(manager: Optional["ChatManager"]) -> None:
+def set_current_chat_manager(manager: ChatManager | None) -> None:
     global _current_manager, _current_loop
     _current_manager = manager
     try:
@@ -86,11 +89,11 @@ def set_current_chat_manager(manager: Optional["ChatManager"]) -> None:
         _current_loop = None
 
 
-def get_current_chat_manager() -> Optional["ChatManager"]:
+def get_current_chat_manager() -> ChatManager | None:
     return _current_manager
 
 
-def get_current_chat_loop() -> Optional[asyncio.AbstractEventLoop]:
+def get_current_chat_loop() -> asyncio.AbstractEventLoop | None:
     return _current_loop
 
 
@@ -184,7 +187,7 @@ def _msg_claim_key(chat_id: str, client_msg_id: str) -> str:
     return f"chat-msg-claim:{chat_id}:{client_msg_id}"
 
 
-async def claim_user_message(chat_id: str, client_msg_id: Optional[str]) -> bool:
+async def claim_user_message(chat_id: str, client_msg_id: str | None) -> bool:
     """Claim the right to PERSIST one submit. ``True`` = go ahead (#1973).
 
     ``lease_acquire`` is an atomic set-if-absent on both backends (redis
@@ -210,9 +213,7 @@ async def claim_user_message(chat_id: str, client_msg_id: Optional[str]) -> bool
         return True
     key = _msg_claim_key(chat_id, client_msg_id)
     try:
-        return await asyncio.to_thread(
-            coordination().lease_acquire, key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC
-        )
+        return await asyncio.to_thread(coordination().lease_acquire, key, _MSG_CLAIM_HOLDER, ttl_s=_MSG_CLAIM_TTL_SEC)
     except Exception:
         logger.warning(
             "message-claim backend unavailable for %s (client_msg_id=%s) — accepting the send",
@@ -223,7 +224,7 @@ async def claim_user_message(chat_id: str, client_msg_id: Optional[str]) -> bool
         return True
 
 
-async def release_user_message_claim(chat_id: str, client_msg_id: Optional[str]) -> None:
+async def release_user_message_claim(chat_id: str, client_msg_id: str | None) -> None:
     """Give a won claim back, for a persist that then failed.
 
     Without this, an ``append_message`` that raises would leave the submit
@@ -233,11 +234,10 @@ async def release_user_message_claim(chat_id: str, client_msg_id: Optional[str])
     if not client_msg_id:
         return
     try:
-        await asyncio.to_thread(
-            coordination().lease_release, _msg_claim_key(chat_id, client_msg_id), _MSG_CLAIM_HOLDER
-        )
+        await asyncio.to_thread(coordination().lease_release, _msg_claim_key(chat_id, client_msg_id), _MSG_CLAIM_HOLDER)
     except Exception:
         logger.warning("could not release message claim for %s (client_msg_id=%s)", chat_id, client_msg_id)
+
 
 # Poll-fallback cadence for ChatManager._inbound_consumer_loop (wave-2F
 # task 4). The coordination-backend pub/sub notify (app.chat.inbound.
@@ -293,7 +293,7 @@ def agnes_server_url() -> str:
     return url.rstrip("/")
 
 
-def engine_session_id(config) -> Optional[str]:
+def engine_session_id(config) -> str | None:
     """A caller-owned session id when the configured provider is the embedded
     kai-agent engine, else None (repo generates its usual ``chat_<hex>``).
 
@@ -314,6 +314,21 @@ def engine_session_id(config) -> Optional[str]:
     return str(uuid.uuid4())
 
 
+def _mint_engine_files_token(user_email: str, chat_id: str) -> str:
+    """Engine session JWT for the turn-end harvest's file reads (#2268).
+
+    Late import, mirroring ``kai_engine_provider._default_mint``:
+    ``app.api.kai`` pulls FastAPI and the repo factories, none of which this
+    module needs at import time (tests inject a fake mint). Synchronous — it
+    signs and writes a credential row — so event-loop callers go through
+    ``asyncio.to_thread``.
+    """
+    from app.api.kai import mint_engine_session_token
+
+    token, _expires = mint_engine_session_token(user_email, chat_id)
+    return token
+
+
 class ConcurrencyCapHit(Exception):
     """Raised when a user already has the maximum allowed active sessions."""
 
@@ -326,6 +341,25 @@ class SessionNotFound(Exception):
 #: ``LiveSession.delegation_depth`` (i.e. itself a delegate target) may not
 #: delegate further.
 _MAX_DELEGATION_DEPTH = 1
+
+#: Frame types that carry the turn's id to the client (spec 3.2). Only the
+#: frames a reader can act on: the client needs the id to send feedback about
+#: an answer (3.5) and to group a turn's cards, and a `token` frame carries it
+#: too so a client that renders streaming text can attribute it before the
+#: assistant frame lands. Envelope-only frames (ready, session_renamed,
+#: approval cards) are left alone — they are not part of a turn's output.
+_TURN_FRAME_TYPES = frozenset(
+    {
+        "assistant_message",
+        "tool_call",
+        "tool_result",
+        "error",
+        "done",
+        "token",
+        "cancelled",
+        "confirmation_required",
+    }
+)
 
 #: Bounded wait for a delegated agent's turn to complete
 #: (``ChatManager.handle_delegation``). Kept comfortably under the idle-turn
@@ -346,12 +380,23 @@ class SinkEntry:
     sink: object
 
 
+def _producer_stamp(frame: dict) -> float | None:
+    """The frame's ``emitted_at`` — a monotonic reading from the clock of
+    whichever process built the frame — or ``None`` when absent or not a
+    number. Only ever used as a DIFFERENCE between two frames of the same
+    producer; never compared with this process's clock."""
+    value = frame.get("emitted_at")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
 @dataclass
 class LiveSession:
     chat_id: str
     user_email: str
     state: SessionState
-    handle: Optional[SandboxHandle]
+    handle: SandboxHandle | None
     started_at: datetime
     last_activity: datetime
     # Surface the session was created on (web / slack_dm / slack_thread) —
@@ -364,13 +409,13 @@ class LiveSession:
     # Latest pump-subprocess-to-ws task. Each crash respawn replaces this
     # (and removes the previous one from `tasks`) so the per-session task
     # list does not grow unboundedly across crashes.
-    current_pump: Optional[asyncio.Task] = None
+    current_pump: asyncio.Task | None = None
     # Latest crash-respawn wait task (_wait_for_exit_and_respawn). A co-session
     # leave (_respawn_co_runner) cancels this BEFORE killing the old handle and
     # starts a fresh one bound to the new session_dir — otherwise the running
     # wait task would observe the intentional kill as a crash and respawn a
     # second time (double-respawn race).
-    current_wait: Optional[asyncio.Task] = None
+    current_wait: asyncio.Task | None = None
     # Set to True once an auto-title task has been scheduled for this
     # session — guarantees we only fire Haiku once per live session
     # even if the user sends a second turn while the first one is
@@ -379,7 +424,7 @@ class LiveSession:
     # Output sinks the runner's frames fan out to. One SinkEntry per
     # attached principal (web WS or SlackSinkBridge). The primary sink is
     # seated by attach(); add_sink() appends late joiners (co-drive, 5b).
-    sinks: list["SinkEntry"] = field(default_factory=list)
+    sinks: list[SinkEntry] = field(default_factory=list)
     # Frames of the in-progress turn (token/tool_call/...), replayed to
     # late-seated sinks and persisted as an interrupted message on forced
     # death. Cleared when the turn's assistant_message lands.
@@ -399,7 +444,32 @@ class LiveSession:
     #: retirement and unattended-resolution must broadcast/deliver
     #: question-typed frames, not approval-typed ones.
     pending_questions: dict = field(default_factory=dict)
+    #: ``chat.tool_call`` audit rows waiting for their ``tool_result``, keyed
+    #: by ``tool_use_id`` → ``(perf_counter at the call frame's arrival, the
+    #: producer's own ``emitted_at`` stamp or None, params)``.
+    #: The row is written when the result arrives so it can carry the
+    #: tool's measured duration (``_audit_tool_call_finished``); whatever is
+    #: still here at turn end / kill / pump exit is written without one
+    #: (``_flush_pending_tool_audits``) so the attempt is never lost.
+    pending_tool_audits: dict[str, tuple[float, float | None, dict]] = field(default_factory=dict)
     turn_in_flight: bool = False
+    #: Observability (spec 3.2). The id minted for the turn currently in
+    #: flight — stamped onto every frame the turn broadcasts, written to
+    #: ``usage_turns.turn_uuid``, and published under ``chat:turn:{id}`` so
+    #: the broker can attribute the completions it forwards to this turn.
+    #: Survives the turn's end: the next delivery replaces it.
+    turn_id: str | None = None
+    #: The open ``agnes.chat.turn`` span, or ``None`` between turns (and
+    #: whenever OTLP export is off — then it is a non-recording stub).
+    turn_span: Any = None
+    turn_tool_calls: int = 0
+    #: Tool spans opened but not yet closed by their ``tool_result``, keyed
+    #: on the tool-use id. Drained when the turn closes, so a turn that ends
+    #: with a tool still running still exports the tool's span.
+    turn_tool_spans: dict[str, Any] = field(default_factory=dict)
+    #: The ``kind`` of this turn's error frame, if one arrived — the turn
+    #: span's status. A label, never the message.
+    turn_error_kind: str | None = None
     #: Track C7 (@delegation MVP) — depth-1 guard. 0 for an ordinary,
     #: user-driven session; set to 1 by ``ChatManager.handle_delegation``
     #: (via ``_pending_child_delegation_depth`` / ``_spawn_live``) for a
@@ -411,9 +481,9 @@ class LiveSession:
     #: the NEXT user turn starts (``_deliver_local_user_message``).
     delegated_this_turn: bool = False
     # Linger task: fires _linger_then_pause after the last sink detaches.
-    linger_task: Optional[asyncio.Task] = None
+    linger_task: asyncio.Task | None = None
     # Session workdir; set at spawn/resume so helpers can access it.
-    session_dir: Optional[Path] = None
+    session_dir: Path | None = None
     # Active-time accounting for max_session_seconds (Task 9).
     # active_since: monotonic timestamp when this spawn/resume made the session
     # ACTIVE. Pause folds (now - active_since) into active_seconds_accum and
@@ -461,6 +531,9 @@ class LiveSession:
     # single-flow case, so this has no observable effect on memory-mode
     # tests.
     _broadcast_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    #: Orders "read the persisted title, then broadcast it" (``announce_title``)
+    #: so two overlapping renames can never deliver the older name last.
+    _title_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Live participant emails for co-sessions. Populated by attach() from
     # chat_session_participants WHERE left_at IS NULL; updated by leave_session()
     # when a participant leaves. Empty for non-co sessions.
@@ -475,7 +548,7 @@ class LiveSession:
     # gateway while this session happens to be PAUSED is still noticed and
     # triggers a resume, mirroring send_user_message's direct-call path.
     # Cancelled only in kill().
-    inbound_task: Optional[asyncio.Task] = None
+    inbound_task: asyncio.Task | None = None
     # Highest inbound-stream seq already delivered to this session's runner
     # (wave-2F task 4) — the ordering/dedup cursor for
     # ChatManager._inbound_consumer_loop. Lives on the LiveSession object
@@ -494,7 +567,41 @@ class LiveSession:
     inbound_last_seq: int = 0
 
 
-def _approval_attended(live: "LiveSession") -> bool:
+#: ``approval_resolved`` decisions worth keeping on the tool row. ``cancelled``
+#: is not one: it means the turn ended before anyone answered, which the
+#: card's own retirement already says and the tool row has nothing to add to.
+_RECORDED_APPROVAL_DECISIONS = frozenset({"allow", "allow_session", "deny", "timeout", runner.UNATTENDED})
+
+
+def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
+    """Stamp a resolved approval's decision onto the buffered ``tool_call`` it
+    was about, so the transcript keeps a trace of it.
+
+    Approval cards are deliberately NOT persisted (they live outside the turn
+    buffer — see ``LiveSession.pending_approvals``), so until now a reload
+    showed a turn's tool rows with no sign that a human had approved or denied
+    any of them; only the audit log knew (issue #2161). The engine provider's
+    ``request_id`` IS the tool call's id, so the pairing is exact: the buffered
+    ``tool_call`` frame gains ``approval``, ``build_message_parts`` copies it
+    onto the persisted part, and the web client draws the same
+    "approved by you" note live and on reload. A call the provider let through
+    on an earlier "Allow for session" arrives the same way (its resolution is
+    marked ``remembered``), so those rows say so too instead of looking
+    ungated. A ``request_id`` that matches no buffered call (the native
+    runner's ``appr-…`` ids are unrelated to tool ids) records nothing — the
+    row cannot claim a decision it cannot pair.
+    """
+    request_id = str(frame.get("request_id") or "")
+    decision = frame.get("decision")
+    if not request_id or decision not in _RECORDED_APPROVAL_DECISIONS:
+        return
+    for buffered in reversed(turn_buffer):
+        if buffered.get("type") == "tool_call" and str(buffered.get("tool_use_id") or "") == request_id:
+            buffered["approval"] = decision
+            return
+
+
+def _approval_attended(live: LiveSession) -> bool:
     """True when some attached sink can actually answer an approval request.
 
     Attendance is a property of the sinks attached RIGHT NOW, not of the
@@ -530,7 +637,7 @@ class ChatManager:
         self._repo = repo
         self._config = config
         self._live: dict[str, LiveSession] = {}
-        self._idle_task: Optional[asyncio.Task] = None
+        self._idle_task: asyncio.Task | None = None
         # Per-user message-rate window (chat-msgs:...) and daily token spend
         # (chat-tokens:...) now live in the coordination backend (see
         # _msg_window_key / _daily_token_keys below) instead of process-local
@@ -629,7 +736,7 @@ class ChatManager:
         # distinct sessions have ever been attached on this process,"
         # which bounds worst-case memory instead of chasing full
         # eviction-time safety with no clean way to prove it.
-        self._session_locks: "OrderedDict[str, asyncio.Lock]" = OrderedDict()
+        self._session_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         # #1973: (chat_id, client_msg_id) pairs already ACCEPTED (persisted)
         # by send_user_message, oldest-first, trimmed at
         # `_ACCEPTED_MSG_IDS_MAX_ENTRIES`. An entry is written only after the
@@ -637,7 +744,7 @@ class ChatManager:
         # retrying a send that raised while the sandbox was still booting
         # while still making a genuine re-delivery of the same submit a no-op.
         # Process-local by design — see send_user_message's docstring.
-        self._accepted_msg_ids: "OrderedDict[tuple[str, str], None]" = OrderedDict()
+        self._accepted_msg_ids: OrderedDict[tuple[str, str], None] = OrderedDict()
         # Track C7 (@delegation MVP): chat_id -> delegation_depth for a
         # child session `handle_delegation` has just created via
         # `create_session` but not yet `attach()`ed. Consumed (popped) by
@@ -649,6 +756,16 @@ class ChatManager:
         # MVP where a delegation is resolved entirely within one gateway's
         # process.
         self._pending_child_delegation_depth: dict[str, int] = {}
+        # #2268: in-flight turn-end artifact harvest per chat_id. One at a
+        # time per session (a turn ending while the previous harvest still
+        # runs is skipped, not queued — see _schedule_artifact_harvest), and
+        # the entry is dropped by the task's own done-callback, so this never
+        # grows past the number of sessions harvesting right now.
+        self._harvest_tasks: dict[str, asyncio.Task] = {}
+        # Sessions whose turn ended while their previous harvest was still
+        # running: one more harvest is due once that one finishes (a set, so
+        # any number of deferrals collapse into a single re-run).
+        self._harvest_rerun: set[str] = set()
 
     @staticmethod
     def _daily_token_keys(user_email: str) -> tuple[str, str]:
@@ -660,7 +777,7 @@ class ChatManager:
         just needs to comfortably outlive the window" reasoning as
         ``_msg_window_key``'s 2h TTL on an hour bucket.
         """
-        date_bucket = datetime.now(timezone.utc).strftime("%Y%m%d")
+        date_bucket = datetime.now(UTC).strftime("%Y%m%d")
         return (
             f"chat-tokens:{user_email}:{date_bucket}:in",
             f"chat-tokens:{user_email}:{date_bucket}:out",
@@ -705,9 +822,9 @@ class ChatManager:
     def _record_daily_tokens(
         self,
         user_email: str,
-        tokens_in: Optional[int],
-        tokens_out: Optional[int],
-        cache_creation_tokens: Optional[int] = None,
+        tokens_in: int | None,
+        tokens_out: int | None,
+        cache_creation_tokens: int | None = None,
     ) -> None:
         """Add one completed turn's token delta to `user_email`'s running
         daily counters (see ``_daily_token_totals``).
@@ -773,7 +890,7 @@ class ChatManager:
         try:
             if not use_pg():
                 return
-            user_id: Optional[str] = None
+            user_id: str | None = None
             with contextlib.suppress(Exception):
                 # Identity is best-effort: a turn from an address with no
                 # `users` row is still worth measuring, just unattributed.
@@ -790,16 +907,20 @@ class ChatManager:
                         # The value `chat_sessions.surface` holds — web /
                         # slack_dm / slack_thread / telegram / api.
                         "surface": live.surface,
-                        # A fresh id per turn: chat turns are written exactly
-                        # once, live, so this is a unique key rather than the
-                        # dedup key it is for the (re-runnable) jsonl walker.
-                        "turn_uuid": str(uuid4()),
+                        # The turn's own id (spec 3.2) — the same value the
+                        # trace, the frames and the call ledger use, so the
+                        # token table can be joined to them. One id per turn,
+                        # written exactly once, so it is still the unique key
+                        # it has always been; the fallback covers a frame
+                        # arriving with no delivered turn behind it (a
+                        # post-restart replay).
+                        "turn_uuid": live.turn_id or str(uuid4()),
                         "model": frame.get("model"),
                         "input_tokens": int(frame.get("tokens_in") or 0),
                         "output_tokens": int(frame.get("tokens_out") or 0),
                         "cache_read_tokens": int(frame.get("cache_read_tokens") or 0),
                         "cache_creation_tokens": int(frame.get("cache_creation_tokens") or 0),
-                        "occurred_at": datetime.now(timezone.utc),
+                        "occurred_at": datetime.now(UTC),
                     }
                 ]
             )
@@ -834,7 +955,19 @@ class ChatManager:
         the ``usage_turns`` row. ``drain_turn_usage`` never raises; a
         coordination outage leaves the frame untouched and the turn records
         exactly as before this feature existed.
+
+        Completion TIMING (``drain_turn_timing``) is hydrated on its own
+        rule: no frame producer reports it — only the broker, which forwards
+        every completion, can measure a completion's wall time — so it is
+        stamped whenever the counters hold any, even on a frame that carries
+        its own tokens. No double count is possible: nothing else ever
+        writes it.
         """
+        timing = drain_turn_timing(live.chat_id)
+        if timing is not None and frame.get("llm_calls") is None:
+            frame["llm_calls"] = timing["llm_calls"]
+            frame["llm_duration_ms"] = timing["llm_duration_ms"]
+            frame["llm_ttfb_ms"] = timing["llm_ttfb_ms"]
         drained = drain_turn_usage(live.chat_id)
         if drained is None:
             return
@@ -847,6 +980,153 @@ class ChatManager:
         frame["cache_creation_tokens"] = drained["cache_creation_tokens"]
         if not frame.get("model") and drained.get("model"):
             frame["model"] = drained["model"]
+
+    # --- turn structure for tracing (spec 3.2) ---------------------------
+    #
+    # A turn is a span: opened where the user message is delivered, closed
+    # where the answer lands, with one child span per tool call and the
+    # broker's completion spans parented under it from whatever replica
+    # forwarded them (``app/chat/turn_context.py``). Every call below is
+    # wrapped: the pump drains the runner's stdout, so an exception raised
+    # here would cost the session its answer — a measurement is never worth
+    # that.
+
+    def _open_turn(self, live: LiveSession, *, message_id: str | None) -> None:
+        """Open the turn span and publish the turn record. Never raises."""
+        try:
+            user_id = None
+            with contextlib.suppress(Exception):
+                # Best-effort, like every other identity read on this path:
+                # a turn from an address with no `users` row is still worth
+                # tracing, just unattributed.
+                user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
+            agent_id = None
+            with contextlib.suppress(Exception):
+                agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
+            surface = str(getattr(live.surface, "value", live.surface) or "")
+            workload = workload_for_surface(surface)
+            live.turn_span = _otel.start_turn_span(
+                session_id=live.chat_id,
+                turn_id=live.turn_id,
+                user_id=user_id,
+                agent_id=agent_id,
+                surface=surface,
+                workload=workload,
+            )
+            trace_id, span_id = _otel.span_ids(live.turn_span)
+            publish_turn(
+                live.chat_id,
+                TurnRecord(
+                    turn_id=str(live.turn_id),
+                    trace_id=trace_id,
+                    span_id=span_id,
+                    started_at=datetime.now(UTC).isoformat(),
+                    user_id=user_id,
+                    agent_id=agent_id,
+                    surface=surface,
+                    workload=workload,
+                    message_id=message_id,
+                ),
+            )
+        except Exception:
+            logger.debug("turn open failed for %s (non-fatal)", live.chat_id, exc_info=True)
+
+    @staticmethod
+    def _tool_key(frame: dict, live: LiveSession) -> str:
+        """Pairing key for a tool call and its result. The engine's
+        ``tool_use_id`` when it sent one; otherwise the call's ordinal in the
+        turn, which pairs correctly for the sequential case and is at worst a
+        mis-paired span for a provider that both omits ids and interleaves."""
+        tool_use_id = frame.get("tool_use_id")
+        return str(tool_use_id) if tool_use_id else f"#{live.turn_tool_calls}"
+
+    def _open_tool_span(self, live: LiveSession, frame: dict) -> None:
+        try:
+            live.turn_tool_calls += 1
+            live.turn_tool_spans[self._tool_key(frame, live)] = _otel.start_tool_span(
+                tool=str(frame.get("tool")),
+                # The same digest the `chat.tool_call` audit record carries —
+                # the arguments themselves never leave the instance.
+                args_hash=hash_args(frame.get("args", {})),
+                parent=live.turn_span,
+            )
+        except Exception:
+            logger.debug("tool span open failed for %s (non-fatal)", live.chat_id, exc_info=True)
+
+    def _close_tool_span(self, live: LiveSession, frame: dict) -> None:
+        try:
+            span = live.turn_tool_spans.pop(self._tool_key(frame, live), None)
+            if span is not None:
+                _otel.end_tool_span(span, is_error=bool(frame.get("is_error")))
+        except Exception:
+            logger.debug("tool span close failed for %s (non-fatal)", live.chat_id, exc_info=True)
+
+    def _close_turn(self, live: LiveSession, frame: dict) -> None:
+        """End the turn span with what the turn cost. Idempotent (the span is
+        taken off the session first, so a ``done`` following an
+        ``assistant_message`` closes nothing twice) and never raises."""
+        try:
+            span, live.turn_span = live.turn_span, None
+            if span is None:
+                return
+            # A tool still open at turn end (the turn was cancelled, or the
+            # provider never sent the result) would otherwise never be
+            # exported at all — an unended span is invisible.
+            for tool_span in live.turn_tool_spans.values():
+                _otel.end_tool_span(tool_span, is_error=False)
+            live.turn_tool_spans = {}
+            usage = None
+            cost = None
+            # Not spelled as the `assistant_message` persist branch below:
+            # tests/test_chat_sources_verdict.py locates that branch by its
+            # first occurrence in this file.
+            is_assistant = frame.get("type") == "assistant_message"
+            if is_assistant:
+                usage = {
+                    "model": frame.get("model"),
+                    "input_tokens": int(frame.get("tokens_in") or 0),
+                    "output_tokens": int(frame.get("tokens_out") or 0),
+                    "cache_read_tokens": int(frame.get("cache_read_tokens") or 0),
+                    "cache_creation_tokens": int(frame.get("cache_creation_tokens") or 0),
+                }
+                cost = round(
+                    cost_usd(
+                        model=frame.get("model"),
+                        input_tokens=usage["input_tokens"],
+                        output_tokens=usage["output_tokens"],
+                        cache_read_tokens=usage["cache_read_tokens"],
+                        cache_creation_tokens=usage["cache_creation_tokens"],
+                    ),
+                    6,
+                )
+            _otel.end_turn_span(
+                span,
+                tool_calls=live.turn_tool_calls,
+                usage=usage,
+                cost_usd=cost,
+                error_kind=live.turn_error_kind,
+            )
+            self._mark_turn_closed(live)
+        except Exception:
+            logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
+
+    def _mark_turn_closed(self, live: LiveSession) -> None:
+        """Re-publish the turn record with ``ended_at`` set (same key, same
+        TTL, every other field unchanged) so a reader outside this turn —
+        memory provenance is the one that matters (finding B) — can tell the
+        turn is over instead of assuming it is still live. Never deletes the
+        record: the broker's late-completion linkage (finding A) still needs
+        a closed turn's ids for a completion that lands after this point.
+
+        Best-effort and non-fatal, like every other step in ``_close_turn``:
+        a read/publish failure just leaves the record looking open, which is
+        the same degraded (not wrong) behavior this feature did not exist
+        without.
+        """
+        record = read_turn(live.chat_id)
+        if record is None or record.turn_id != str(live.turn_id):
+            return  # already overwritten by a newer turn; nothing to close
+        publish_turn(live.chat_id, replace(record, ended_at=datetime.now(UTC).isoformat()))
 
     @staticmethod
     def _msg_window_key(sender: str) -> str:
@@ -869,7 +1149,7 @@ class ChatManager:
         "soft guardrail, briefly looser after a backend hiccup" story as
         ``_daily_token_totals``.
         """
-        hour_bucket = datetime.now(timezone.utc).strftime("%Y%m%d%H")
+        hour_bucket = datetime.now(UTC).strftime("%Y%m%d%H")
         return f"chat-msgs:{sender}:{hour_bucket}"
 
     # --- public API used by app/api/chat.py and services/slack_bot/ -------
@@ -879,12 +1159,12 @@ class ChatManager:
         *,
         user_email: str,
         surface: Surface,
-        slack_channel_id: Optional[str] = None,
-        slack_thread_ts: Optional[str] = None,
-        title: Optional[str] = None,
-        profile: Optional[str] = None,
-        agent_id: Optional[str] = None,
-        preview_skill: Optional[dict] = None,
+        slack_channel_id: str | None = None,
+        slack_thread_ts: str | None = None,
+        title: str | None = None,
+        profile: str | None = None,
+        agent_id: str | None = None,
+        preview_skill: dict | None = None,
     ) -> ChatSession:
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
@@ -905,11 +1185,20 @@ class ChatManager:
             existing = self._repo.get_slack_thread_session(slack_channel_id, slack_thread_ts)
             if existing is not None:
                 return existing
-        active = self._active_count_for_user(user_email)
-        if active >= self._config.concurrency_per_user:
-            raise ConcurrencyCapHit(
-                f"user {user_email} has {active} active sessions; cap = {self._config.concurrency_per_user}"
-            )
+        # ONE enumeration for the two questions this method asks about the
+        # user's other sessions — how many are in use (the cap) and which ones
+        # the empty-session GC below must spare. Both are "is anyone using
+        # this?", and asking twice would double the coordination probes per
+        # create as well as let the two answers drift.
+        open_ids, open_ids_complete = self._open_session_ids(user_email)
+        active = len(open_ids)
+        # Resolved per create, not read off the boot config — an admin who
+        # raises the cap in /admin/server-config must not have to restart the
+        # app (which kills every running conversation) to hand out the slot.
+        # See app/chat/config.concurrency_cap.
+        cap = concurrency_cap(self._config)
+        if active >= cap:
+            raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {cap}")
         created = self._repo.create_session(
             user_email=user_email,
             surface=surface,
@@ -931,68 +1220,112 @@ class ChatManager:
         # empty one was never archived. Soft-archive prior empties
         # only — never touch sessions with real messages. Slack
         # surfaces de-dupe upstream, so only run this on WEB.
-        if surface == Surface.WEB:
+        #
+        # An ORPHAN is an empty session nobody is holding. An empty session
+        # somebody has OPEN is not one, and archiving it is how a live
+        # conversation disappeared from its owner's history for good: a
+        # second browser tab (or a second window on another gateway) holds a
+        # session that has not been typed into yet, this sweep archived it,
+        # the tab then filled it with real turns — and nothing un-archives a
+        # row, so the rail never showed it again while the transcript kept
+        # growing in /admin/sessions. Protect everything live, here and on
+        # every other gateway, and the sweep still collects what it was
+        # written for: the empties of tabs that are gone.
+        #
+        # And it does not run at all when we could not find out what is live
+        # elsewhere. The cap fails OPEN on a coordination outage (refusing to
+        # start a conversation because a lease store is down is the worse
+        # error), but this sweep must fail CLOSED for the same reason: an
+        # incomplete answer here is a list of sessions to ARCHIVE, and the
+        # cost of skipping a sweep is some `Untitled chat` rows until the next
+        # create, against a conversation stranded for good (Devin review on
+        # this PR).
+        if surface == Surface.WEB and open_ids_complete:
             try:
                 self._repo.archive_empty_user_sessions(
                     user_email,
                     surface=Surface.WEB,
-                    exclude_id=created.id,
+                    exclude_ids={created.id, *open_ids},
                 )
             except Exception:
                 logger.exception(
                     "archive_empty_user_sessions failed for %s; not fatal",
                     user_email,
                 )
+        elif surface == Surface.WEB:
+            logger.warning(
+                "skipping the empty-session sweep for %s: could not enumerate what is live on other gateways",
+                user_email,
+            )
         return created
 
-    def _active_count_for_user(self, user_email: str) -> int:
-        """Count ``user_email``'s live chat sessions ACROSS gateways for the
-        per-user concurrency cap (spec §3.2: cap = count of live chat
-        leases per user).
+    def _open_session_ids(self, user_email: str) -> tuple[set[str], bool]:
+        """``user_email``'s live chat sessions ACROSS gateways — the set the
+        per-user concurrency cap counts (spec §3.2: cap = count of live chat
+        leases per user) AND the set the empty-session GC must not archive.
 
-        Local sessions keep the exact process-local predicate this method
-        always had (NEW/ACTIVE/IDLE states, owner or live co-participant).
-        On top of that, sessions of this user that are NOT in this
-        process's ``self._live`` but whose ``chat:{id}`` routing lease is
-        positively held by a DIFFERENT gateway count too — that is the
-        lease-derived cross-replica counting the routing leases (wave-2F
-        task 1) finally enable. Enumeration goes through the user's
-        non-archived session rows (owned + participant), one ``owner_of``
-        read each — bounded by the per-user session count, which the
-        empty-session GC in ``create_session`` keeps small; chosen over a
-        coordination counter because it has no increment/decrement drift
-        to reconcile after crashes.
+        One predicate for both, because they ask the same thing — is anyone
+        using this session? — and a second copy of the answer is how the GC
+        came to archive conversations somebody had open. Ids rather than a
+        count for the same reason: the GC needs to name what it spares, and a
+        count cannot.
 
-        Failure posture: fail-open to serving. ``routing.owner_of``
-        already degrades to ``None`` on ``CoordinationUnavailable`` (each
-        foreign candidate then simply contributes 0 — i.e. the result
-        collapses to the local count), and any repo/enumeration error is
-        caught the same way. Under the default ``memory`` backend a
-        foreign holder can never exist (single process), so the result is
-        identical to the historical local-only count there.
+        Local sessions keep the exact process-local predicate this has
+        always had (NEW/ACTIVE/IDLE states, owner or live co-participant, so
+        the cap applies to every co-driver). On top of that, sessions of this
+        user that are NOT in this process's ``self._live`` but whose
+        ``chat:{id}`` routing lease is positively held by a DIFFERENT gateway
+        belong here too — that is the lease-derived cross-replica term the
+        routing leases (wave-2F task 1) finally enable. Enumeration goes
+        through the user's non-archived session rows (owned + participant),
+        one ``owner_of`` read each — bounded by the per-user session count,
+        which the empty-session GC in ``create_session`` keeps small; chosen
+        over a coordination counter because it has no increment/decrement
+        drift to reconcile after crashes.
 
-        Known approximation: a foreign PAUSED session still renews its
-        lease, so it counts here while a local PAUSED one does not — the
-        cap errs toward safety for sessions we cannot see the state of.
+        Returns ``(ids, complete)``. ``complete`` is False when the
+        cross-gateway term could not be read, and it exists because the two
+        callers must react to that in OPPOSITE directions: the cap fails open
+        (an unknown foreign count must not refuse a conversation), while the
+        empty-session GC must fail closed (an incomplete answer is a list of
+        rows to archive). Reporting it instead of silently degrading is what
+        lets each caller choose — the same partial result quietly fed to both
+        would archive conversations another gateway is holding.
+
+        ``routing.owner_of`` already degrades to ``None`` on
+        ``CoordinationUnavailable`` (each foreign candidate then simply drops
+        out), and any repo/enumeration error is caught the same way. Under the
+        default ``memory`` backend a foreign holder can never exist (single
+        process), so the result is identical to the historical local-only
+        count there, and ``complete`` is True.
+
+        Known approximation: a foreign PAUSED session still renews its lease,
+        so it is included here while a local PAUSED one is not — both uses err
+        toward safety for sessions we cannot see the state of.
         """
-        n = 0
-        for s in self._live.values():
-            if s.state not in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE):
-                continue
-            # Count the session against both the owner and every live participant
-            # in co-sessions, so the concurrency cap applies to all co-drivers.
-            co_emails = getattr(s, "participant_emails", [])
-            if s.user_email == user_email or user_email in co_emails:
-                n += 1
+        open_ids = {
+            chat_id
+            for chat_id, s in self._live.items()
+            if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
+            and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
+        }
         try:
-            n += count_foreign_lease_sessions(self._repo, user_email, skip_chat_ids=self._live)
+            open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=self._live)
         except Exception:
             logger.warning(
-                "cross-gateway session count for %s failed — falling back to the local count",
+                "cross-gateway session lookup for %s failed — falling back to the local sessions",
                 user_email,
                 exc_info=True,
             )
-        return n
+            return open_ids, False
+        return open_ids, True
+
+    def _active_count_for_user(self, user_email: str) -> int:
+        """How many sessions of ``user_email`` are live — what the cap
+        compares against. The count of :meth:`_open_session_ids`, which owns
+        the predicate; a partial answer is used as-is here, since refusing a
+        conversation over a coordination outage is the worse error."""
+        return len(self._open_session_ids(user_email)[0])
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
@@ -1002,7 +1335,7 @@ class ChatManager:
     def list_live(self) -> list[LiveSession]:
         return list(self._live.values())
 
-    def get_live(self, chat_id: str) -> Optional[LiveSession]:
+    def get_live(self, chat_id: str) -> LiveSession | None:
         """The live session for ``chat_id`` in THIS process, or ``None`` —
         public accessor for callers outside ``app.chat`` (e.g.
         ``app.api.agent_delegation``) that need a single session's
@@ -1214,7 +1547,7 @@ class ChatManager:
             live = await self._spawn_live(session)
             await self._seat_sink(live, ws, is_primary=is_primary)
 
-    async def _seat_sink(self, live: "LiveSession", ws, *, is_primary: bool) -> None:
+    async def _seat_sink(self, live: LiveSession, ws, *, is_primary: bool) -> None:
         """Replay the in-progress turn buffer to ws, append to sinks, send ready.
 
         Deliberately does NOT replay persisted history: the web client loads
@@ -1258,7 +1591,7 @@ class ChatManager:
         # here instead of leaving a spinner nothing will ever clear.
         await ws.send_json(stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
 
-    def _load_agent_row(self, agent_id: Optional[str]) -> Optional[dict]:
+    def _load_agent_row(self, agent_id: str | None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
         resolution (Task 7). Returns ``None`` on a missing id, a missing
         row, or any repo error — a lookup failure must never block a chat
@@ -1274,7 +1607,7 @@ class ChatManager:
             logger.exception("agent row lookup failed for agent_id=%s — spawn continues without it", agent_id)
             return None
 
-    async def _spawn_live(self, session: "ChatSession") -> "LiveSession":
+    async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
         Returns the new LiveSession registered in self._live. Does NOT await
@@ -1358,8 +1691,8 @@ class ChatManager:
                 user_email=session.user_email,
                 state=SessionState.ACTIVE,
                 handle=handle,
-                started_at=datetime.now(timezone.utc),
-                last_activity=datetime.now(timezone.utc),
+                started_at=datetime.now(UTC),
+                last_activity=datetime.now(UTC),
                 surface=getattr(session.surface, "value", str(session.surface)),
                 sinks=[],
                 participant_emails=emails,
@@ -1423,7 +1756,7 @@ class ChatManager:
 
     # --- detach / linger / pause --------------------------------------------
 
-    async def _replay_pending_approvals_to(self, live: "LiveSession", sink) -> None:
+    async def _replay_pending_approvals_to(self, live: LiveSession, sink) -> None:
         """Send every still-unanswered approval card to a newly seated sink.
 
         One rule for all three attach paths — ``_seat_sink``, ``add_sink`` and
@@ -1447,7 +1780,7 @@ class ChatManager:
             with contextlib.suppress(Exception):
                 await sink.send_json({**frame, "attended": attended})
 
-    async def _renotify_unattended_approvals(self, live: "LiveSession") -> None:
+    async def _renotify_unattended_approvals(self, live: LiveSession) -> None:
         """Re-derive attendance for every pending card and nudge if it lapsed.
 
         The post-broadcast correction only covers the pump iteration that
@@ -1488,7 +1821,7 @@ class ChatManager:
         """Whether ``client_msg_id`` was already accepted for ``chat_id``."""
         return (chat_id, client_msg_id) in self._accepted_msg_ids
 
-    def _note_accepted(self, chat_id: str, client_msg_id: Optional[str]) -> None:
+    def _note_accepted(self, chat_id: str, client_msg_id: str | None) -> None:
         """Record an accepted submit so a re-delivery of it is dropped.
 
         No-op without an id — every pre-#1973 caller (Slack, headless, the
@@ -1519,7 +1852,7 @@ class ChatManager:
         live = self._live.get(chat_id)
         return bool(live is not None and live.turn_in_flight)
 
-    def turn_buffer_min_seq(self, chat_id: str) -> Optional[int]:
+    def turn_buffer_min_seq(self, chat_id: str) -> int | None:
         """Lowest ``seq`` currently held in ``chat_id``'s in-flight turn
         buffer (see ``LiveSession.turn_buffer`` / ``_seat_sink``), or
         ``None`` if the session isn't live or has no in-flight turn.
@@ -1538,19 +1871,19 @@ class ChatManager:
         seqs = [f["seq"] for f in live.turn_buffer if isinstance(f.get("seq"), int)]
         return min(seqs) if seqs else None
 
-    def _cancel_linger(self, live: "LiveSession") -> None:
+    def _cancel_linger(self, live: LiveSession) -> None:
         if live.linger_task is not None and not live.linger_task.done():
             live.linger_task.cancel()
         live.linger_task = None
 
-    def _on_all_sinks_gone(self, live: "LiveSession") -> None:
+    def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
             asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
             return
         self._cancel_linger(live)
         live.linger_task = asyncio.create_task(self._linger_then_pause(live))
 
-    async def _linger_then_pause(self, live: "LiveSession") -> None:
+    async def _linger_then_pause(self, live: LiveSession) -> None:
         # Wait for any in-flight turn to complete first. The spin must
         # also bail if the runner died (3× crash → SessionState.DEAD)
         # without ever emitting a `done` frame to clear `turn_in_flight`:
@@ -1582,7 +1915,7 @@ class ChatManager:
             return  # a sink came back, or state already changed
         await self._pause_live(live)
 
-    async def _pause_live(self, live: "LiveSession") -> None:
+    async def _pause_live(self, live: LiveSession) -> None:
         """Snapshot the sandbox and mark the session PAUSED.
 
         Sets state=PAUSED FIRST so _wait_for_exit_and_respawn (which holds
@@ -1616,9 +1949,9 @@ class ChatManager:
             await self.kill(live.chat_id, reason="pause_failed")
             return
         await self._install_runner(live, None)
-        self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(timezone.utc))
+        self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
 
-    def _is_current_protocol(self, session: "ChatSession") -> bool:
+    def _is_current_protocol(self, session: ChatSession) -> bool:
         """True when ``session``'s runner is safe to reconnect via
         ``provider.resume()`` rather than force-respawned (AC-G-resume-legacy).
 
@@ -1635,7 +1968,7 @@ class ChatManager:
             return True
         return (session.relay_protocol_version or 0) >= RELAY_PROTOCOL_VERSION
 
-    async def _resume_live(self, live: "LiveSession") -> None:
+    async def _resume_live(self, live: LiveSession) -> None:
         """Resume a PAUSED in-memory session by reconnecting the sandbox.
 
         Concurrency: this method is reachable from THREE concurrent call
@@ -1726,8 +2059,13 @@ class ChatManager:
             live.current_pump = pump_task
             live.current_wait = wait_task
             self._repo.set_sandbox_paused_at(live.chat_id, None)
+            # The pause cancelled every task in live.tasks — a title task still
+            # awaiting the model included, which re-armed the flag on its way
+            # out (TCRD-290). Retry now: nothing else would, since a finished
+            # turn is not replayed.
+            self._retry_auto_title_if_untitled(live)
 
-    async def _destroy_old_sandbox(self, session: "ChatSession") -> None:
+    async def _destroy_old_sandbox(self, session: ChatSession) -> None:
         """Best-effort teardown of a session's paused sandbox before its
         refs are cleared. Never raises — a destroy failure must not block the
         fresh spawn, but skipping it entirely leaks a billable microVM (§11)."""
@@ -1739,7 +2077,7 @@ class ChatManager:
         except Exception:
             logger.warning("failed to destroy old sandbox %s for %s (continuing)", sandbox_id, session.id)
 
-    async def _resume_from_row(self, session: "ChatSession") -> Optional["LiveSession"]:
+    async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
         """Post-restart resume: no LiveSession in memory, but repo row has refs.
 
         Returns a new LiveSession on success, None on failure (refs cleared).
@@ -1801,8 +2139,8 @@ class ChatManager:
             user_email=session.user_email,
             state=SessionState.ACTIVE,
             handle=handle,
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             surface=getattr(session.surface, "value", str(session.surface)),
             sinks=[],
             session_dir=session_dir,
@@ -1829,7 +2167,7 @@ class ChatManager:
         live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
         return live
 
-    async def _respawn_fresh(self, live: "LiveSession") -> None:
+    async def _respawn_fresh(self, live: LiveSession) -> None:
         """Spawn a new sandbox for an existing LiveSession and replay history.
 
         Factored from _wait_for_exit_and_respawn's crash-respawn block so
@@ -1900,7 +2238,7 @@ class ChatManager:
 
     # --- cross-gateway claim-then-respawn takeover (wave-2F task 5) --------
 
-    async def _takeover_foreign_session(self, chat_id: str, owner: str) -> "LiveSession":
+    async def _takeover_foreign_session(self, chat_id: str, owner: str) -> LiveSession:
         """Take over a session another gateway's routing lease currently
         claims, when a WS connect lands on THIS gateway instead.
 
@@ -2010,8 +2348,8 @@ class ChatManager:
             user_email=session.user_email,
             state=SessionState.NEW,
             handle=None,
-            started_at=datetime.now(timezone.utc),
-            last_activity=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
             surface=getattr(session.surface, "value", str(session.surface)),
             sinks=[],
             participant_emails=emails,
@@ -2032,7 +2370,7 @@ class ChatManager:
         live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
         return live
 
-    async def _teardown_lost_ownership(self, chat_id: str, live: "LiveSession") -> None:
+    async def _teardown_lost_ownership(self, chat_id: str, live: LiveSession) -> None:
         """Stop serving ``chat_id`` locally after this gateway's routing
         lease was lost to a takeover elsewhere (wave-2F task 5).
 
@@ -2125,7 +2463,7 @@ class ChatManager:
     _RESTORE_MSG_CHAR_CAP = 4000
     _RESTORE_TOTAL_CHAR_CAP = 24000
 
-    def _build_restore_context(self, session: "ChatSession") -> Optional[str]:
+    def _build_restore_context(self, session: ChatSession) -> str | None:
         """Markdown transcript of the persisted conversation for a FRESH sandbox.
 
         Uploaded at spawn (``_spawn_runner``) and appended to the agent's
@@ -2151,7 +2489,7 @@ class ChatManager:
         msgs = self._repo.list_recent_messages(session.id)
         if not msgs:
             return None
-        allowed: Optional[set[str]] = None
+        allowed: set[str] | None = None
         if session.is_co_session:
             parts = self._repo.get_session_participants(session.id)
             allowed = {p.user_email for p in parts if p.left_at is None}
@@ -2191,7 +2529,7 @@ class ChatManager:
         )
         return header + "\n\n".join(blocks) + "\n"
 
-    async def _redeliver_pending_question(self, live: "LiveSession") -> None:
+    async def _redeliver_pending_question(self, live: LiveSession) -> None:
         """Re-deliver the trailing UNANSWERED user turn to a fresh runner.
 
         ``send_user_message`` persists the user turn BEFORE delivering it, so
@@ -2225,10 +2563,19 @@ class ChatManager:
         author = getattr(last, "sender_email", None) or live.user_email
         if live.participant_emails and author not in set(live.participant_emails):
             return  # SR-11
-        await self._deliver_local_user_message(live, last.content)
+        # Reuse the persisted row's turn_id/id (#2365 review) so the
+        # redelivered question joins the SAME turn as the answer that
+        # follows it -- exactly like every other delivery path this PR
+        # touched (the direct send, the role-split producer, the
+        # interrupted _partial_save). A legacy row written before the
+        # turn_id column existed, and every row on the frozen DuckDB
+        # backend (which drops the column on write, A3), carries
+        # turn_id=None -- _deliver_local_user_message mints a fresh one in
+        # that case exactly as it always has.
+        await self._deliver_local_user_message(live, last.content, turn_id=last.turn_id, message_id=last.id)
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path):
-        from app.auth.access import mint_session_jwt, mint_co_session_jwt
+        from app.auth.access import mint_co_session_jwt, mint_session_jwt
 
         if session.is_co_session:
             # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
@@ -2297,6 +2644,12 @@ class ChatManager:
             "AGNES_LLM_PROVIDER": getattr(self._config, "llm_provider", "anthropic"),
             "AGNES_VERTEX_PROJECT_ID": getattr(self._config, "vertex_project_id", ""),
             "AGNES_VERTEX_REGION": getattr(self._config, "vertex_region", ""),
+            # Docker-provider egress policy (chat.docker_egress_mode), forwarded
+            # so the runner's boot-time skill-dependency warm-up (#1977) can
+            # tell there is no route to PyPI under `none` without importing
+            # app.chat.config — this file runs standalone inside the sandbox.
+            # Inert on kai-agent: that provider never runs runner.py at all.
+            "AGNES_DOCKER_EGRESS_MODE": getattr(self._config, "docker_egress_mode", "none"),
             # No ANTHROPIC_API_KEY / AGNES_TOKEN here (chat sandbox secret
             # broker hardening, 2026-07-14): the real Anthropic key never
             # enters the sandbox env. The runner's own ``_start_relay``
@@ -2351,7 +2704,7 @@ class ChatManager:
 
         return _stage
 
-    async def _stage_boot_files(self, handle, session: "ChatSession") -> None:
+    async def _stage_boot_files(self, handle, session: ChatSession) -> None:
         """Stage the restore-context transcript and the agnes CLI wheel.
 
         Neither is workspace sync, so both run for EVERY provider — a
@@ -2398,7 +2751,7 @@ class ChatManager:
                 session.id,
             )
 
-    def _provider_resume_env(self, session: "ChatSession") -> dict:
+    def _provider_resume_env(self, session: ChatSession) -> dict:
         """The env a provider's ``resume()`` receives: session identity plus
         the operator knobs a rebuilt handle must not lose.
 
@@ -2434,7 +2787,7 @@ class ChatManager:
             return
         ticket_repo().revoke_session(chat_id)
 
-    async def _push_ticket_frame(self, live: "LiveSession") -> None:
+    async def _push_ticket_frame(self, live: LiveSession) -> None:
         """Mint fresh main+mcp+data_apps broker tickets and push them to the
         sandbox's in-process relay over stdin (chat sandbox secret broker,
         2026-07-14; ``data_apps`` scope added wave 3B 2026-07-24).
@@ -2476,6 +2829,16 @@ class ChatManager:
 
     async def _pump_subprocess_to_ws(self, live: LiveSession) -> None:
         assert live.handle is not None
+        try:
+            await self._pump_frames(live)
+        finally:
+            # The pump leaving — EOF from a dead sandbox, a cancel on
+            # respawn or teardown — means no further tool_result will ever
+            # pair with a call still in flight; record those attempts now.
+            self._flush_pending_tool_audits(live)
+
+    async def _pump_frames(self, live: LiveSession) -> None:
+        assert live.handle is not None
         while True:
             line = await live.handle.stdout.readline()
             if not line:
@@ -2484,7 +2847,12 @@ class ChatManager:
                 frame = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            live.last_activity = datetime.now(timezone.utc)
+            # Arrival mark for the chat.tool_call duration fallback — taken
+            # before the fan-out below, so a slow sink on THIS frame never
+            # reads as tool time (the producers' own ``emitted_at`` stamps
+            # are preferred; see _audit_tool_call_finished).
+            arrived = time.perf_counter()
+            live.last_activity = datetime.now(UTC)
             if frame.get("type") in ("approval_request", "question_request"):
                 # Stamped BEFORE the fan-out so every sink sees the same
                 # envelope (frame_seq contract) and a push-only sink can tell
@@ -2537,7 +2905,28 @@ class ChatManager:
                 # haystack) and for rows written before schema v123.
                 frame["parts"] = build_message_parts(live.turn_buffer)
                 frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
-                frame["sources"] = sources_verdict(frame.get("content", "") or "", frame.get("tool_calls")).to_dict()
+                # Results as well as calls: a document's name only ever
+                # appears in what a tool RETURNED (see `verify`), so a
+                # citation judged on `tool_calls` alone could never verify.
+                # They ride the verdict, not the row — `parts` already
+                # persists them once.
+                frame["sources"] = sources_verdict(
+                    frame.get("content", "") or "",
+                    frame.get("tool_calls"),
+                    parts_to_tool_results(frame.get("parts")),
+                ).to_dict()
+                # A `document:` claim's ref is a filename, not a stable id
+                # (see app/chat/document_links.py) — resolving it to a real
+                # `/library/{slug}/f/{file_id}` link needs a DB lookup scoped
+                # to what THIS session's owner can access, so it happens here
+                # rather than inside the pure `sources_verdict` computation.
+                # Skipped entirely when there is no document claim to resolve
+                # (`attach_document_urls`'s own guard) and again here when the
+                # owner row is gone (a deleted account mid-session).
+                if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
+                    owner = users_repo().get_by_email(live.user_email)
+                    if owner:
+                        attach_document_urls(frame["sources"], owner)
             await self._broadcast(live, frame)
             ftype = frame.get("type")
             # Accumulate in-flight turn frames for mid-turn replay and partial
@@ -2555,12 +2944,17 @@ class ChatManager:
                     live.pending_approvals[rid] = frame
             elif ftype == "approval_resolved":
                 live.pending_approvals.pop(frame.get("request_id"), None)
+                _record_approval_on_tool_call(live.turn_buffer, frame)
             elif ftype == "question_request":
                 rid = frame.get("request_id")
                 if rid:
                     live.pending_questions[rid] = frame
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
+            elif ftype == "error":
+                # The turn span's status (spec 3.2). The KIND only — an error
+                # message can quote a model, a file or a user.
+                live.turn_error_kind = str(frame.get("kind") or "error")
             if ftype in ("approval_request", "question_request"):
                 # `attended` is stamped BEFORE the fan-out (the frame_seq
                 # contract wants one envelope for every sink), but _broadcast
@@ -2600,7 +2994,11 @@ class ChatManager:
                     tokens_out=frame.get("tokens_out"),
                     cache_read_tokens=frame.get("cache_read_tokens"),
                     cache_creation_tokens=frame.get("cache_creation_tokens"),
+                    llm_calls=frame.get("llm_calls"),
+                    llm_duration_ms=frame.get("llm_duration_ms"),
+                    llm_ttfb_ms=frame.get("llm_ttfb_ms"),
                     model=frame.get("model"),
+                    turn_id=live.turn_id,
                 )
                 # Feed the turn's token delta into the shared daily-spend
                 # counters _daily_token_totals checks in send_user_message.
@@ -2614,28 +3012,276 @@ class ChatManager:
                 # counter above: that counter gates the user's next turn, so
                 # it must never queue behind a telemetry write.
                 self._record_turn_usage(live, frame)
+                self._flush_pending_tool_audits(live)
+                # ...and close the turn's span with the same figures, so the
+                # trace and the usage row price one turn identically.
+                self._close_turn(live, frame)
                 live.turn_buffer.clear()
                 live.turn_in_flight = False
-                # Auto-title: the first assistant_message in a session
-                # is the trigger to ask Haiku for a short title. We
-                # check the per-session flag (not just the persisted
-                # title) so two rapid-fire assistant frames during
-                # crash-respawn replay don't both fire the call.
+                # Auto-title backstop: the primary trigger is the first
+                # user message (``_deliver_local_user_message``); the first
+                # assistant_message re-arms it for a session whose title
+                # task never landed (a restart cancelled it mid-flight, or
+                # the user row was not yet visible when it ran). We check
+                # the per-session flag (not just the persisted title) so two
+                # rapid-fire assistant frames during crash-respawn replay
+                # don't both fire the call.
                 if not live.auto_title_started:
-                    self._maybe_start_auto_title(live)
+                    self._retry_auto_title_if_untitled(live)
             elif ftype == "done":
+                self._flush_pending_tool_audits(live)
+                # Closes a turn that ended without an assistant frame (a
+                # cancelled or errored turn); a no-op after one.
+                self._close_turn(live, frame)
                 live.turn_buffer.clear()
                 live.turn_in_flight = False
+                # #2268: copy this turn's deliverables OUT of the sandbox
+                # while it is still there. Best-effort and off this task —
+                # see _schedule_artifact_harvest.
+                self._schedule_artifact_harvest(live)
             if ftype == "tool_call":
-                write_audit(
-                    user_email=live.user_email,
-                    action="chat.tool_call",
-                    details={
-                        "session_id": live.chat_id,
-                        "tool": frame.get("tool"),
-                        "args_hash": hash_args(frame.get("args", {})),
-                    },
+                self._audit_tool_call_started(live, frame, arrived)
+                self._open_tool_span(live, frame)
+            elif ftype == "tool_result":
+                self._close_tool_span(live, frame)
+                self._audit_tool_call_finished(live, frame, arrived)
+
+    # ------------------------------------------------------------------
+    # chat.tool_call audit — one row per call, timed call → result
+    # ------------------------------------------------------------------
+
+    def _audit_tool_call_started(self, live: LiveSession, frame: dict, arrived: float) -> None:
+        """Hold a ``tool_call`` frame's audit row until its result arrives.
+
+        The row used to be written right here, before the tool had run, so
+        its ``duration_ms`` was always NULL and the observability KPIs could
+        say nothing about how long chat tools take. Both frame producers
+        (``app/chat/runner.py``, ``app/chat/kai_engine_provider.py``) stamp
+        ``tool_use_id`` on the call AND on its ``tool_result``, so the pair
+        is correlated on it and ``_audit_tool_call_finished`` writes the row
+        with the duration — an approval wait included, which is the latency
+        the user actually sat through. A frame with no pairing id cannot be
+        matched to a result and is written at once, exactly as before,
+        rather than given an invented duration. ``params`` is unchanged:
+        identifiers and an argument hash, never the arguments.
+
+        ``arrived`` is this frame's ``perf_counter`` at decode time — the
+        fallback clock; the producers' own ``emitted_at`` stamps are what
+        the duration is normally taken from (see the sibling below).
+        """
+        details = {
+            "session_id": live.chat_id,
+            "tool": frame.get("tool"),
+            "args_hash": hash_args(frame.get("args", {})),
+        }
+        tool_use_id = str(frame.get("tool_use_id") or "")
+        if not tool_use_id:
+            # Explicit None: nothing was measured, and the repository must
+            # not autofill a request age this pump task may have inherited.
+            write_audit(user_email=live.user_email, action="chat.tool_call", details=details, duration_ms=None)
+            return
+        live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
+
+    def _audit_tool_call_finished(self, live: LiveSession, frame: dict, arrived: float) -> None:
+        """Write the paired ``chat.tool_call`` row for a ``tool_result``,
+        with the measured duration and the result frame's own verdict.
+
+        The duration is the difference between the two frames' ``emitted_at``
+        stamps when both carry one — the producer's own monotonic clock,
+        read where the frames are born, so nothing that happens on the way
+        here counts: this pump is one sequential loop, and a slow sink on
+        the call frame delays even READING the result frame, which no
+        manager-side clock can tell apart from tool time. Without a stamp on
+        both sides (an older producer, or a stamp on only one of them — a
+        stamp is only comparable with one from the same clock) it falls back
+        to the frames' arrival at the pump, taken before each fan-out.
+        """
+        pending = live.pending_tool_audits.pop(str(frame.get("tool_use_id") or ""), None)
+        if pending is None:
+            return  # no call on record for this result (unpaired producer)
+        call_arrived, call_stamp, details = pending
+        result_stamp = _producer_stamp(frame)
+        if call_stamp is not None and result_stamp is not None and result_stamp >= call_stamp:
+            duration_ms = int((result_stamp - call_stamp) * 1000)
+        else:
+            duration_ms = int((arrived - call_arrived) * 1000)
+        write_audit(
+            user_email=live.user_email,
+            action="chat.tool_call",
+            details=details,
+            duration_ms=duration_ms,
+            result="error" if frame.get("is_error") else "success",
+        )
+
+    def _flush_pending_tool_audits(self, live: LiveSession) -> None:
+        """Record every call still awaiting a result — without a duration.
+
+        Runs when a turn ends (``assistant_message`` / ``done``), on a forced
+        kill, and when the pump exits: the attempt stays in the trail even
+        when the sandbox died mid-tool, and a NULL duration says honestly
+        that nobody measured one.
+        """
+        if not live.pending_tool_audits:
+            return
+        for _arrived, _stamp, details in live.pending_tool_audits.values():
+            # ``duration_ms=None`` on purpose (a real NULL, never the
+            # autofill): this task may have been created inside the HTTP
+            # request that spawned the session, and an unfinished call
+            # flushed later must not be stamped with that request's age.
+            write_audit(user_email=live.user_email, action="chat.tool_call", details=details, duration_ms=None)
+        live.pending_tool_audits.clear()
+
+    # ------------------------------------------------------------------
+    # Turn-end artifact harvest (#2268)
+    # ------------------------------------------------------------------
+
+    def _schedule_artifact_harvest(self, live: LiveSession) -> None:
+        """Fire this turn's artifact harvest as a background task.
+
+        OFF the pump task on purpose: the pump is what drains the runner's
+        stdout, and the harvest reads files back out of the sandbox (for an
+        engine-backed session, over HTTP). Awaiting a multi-megabyte
+        deliverable inline would park every subsequent frame behind a file
+        download.
+
+        One harvest per session at a time, never two concurrently: both would
+        list the same directory before either had written its rows, see no
+        existing ``object_key``, and insert a duplicate artifact for every
+        file. A turn ending while the previous harvest still runs is
+        therefore deferred rather than run — but NOT dropped: that in-flight
+        harvest started before this turn's files existed and cannot see them,
+        so it is re-run once when it finishes. Deferrals collapse (a flag,
+        not a queue), so a chatty session can never build a backlog.
+        """
+        existing = self._harvest_tasks.get(live.chat_id)
+        if existing is not None and not existing.done():
+            self._harvest_rerun.add(live.chat_id)
+            return
+        task = asyncio.create_task(self._harvest_turn_artifacts(live))
+        self._harvest_tasks[live.chat_id] = task
+
+        def _forget(done_task: asyncio.Task, chat_id: str = live.chat_id) -> None:
+            # Identity-checked: a later turn may already have registered a
+            # newer task under this chat_id.
+            if self._harvest_tasks.get(chat_id) is done_task:
+                self._harvest_tasks.pop(chat_id, None)
+            if chat_id in self._harvest_rerun:
+                self._harvest_rerun.discard(chat_id)
+                self._schedule_artifact_harvest(live)
+
+        task.add_done_callback(_forget)
+
+    async def _harvest_turn_artifacts(self, live: LiveSession) -> None:
+        """Copy the files this session wrote to ``outputs/`` out of the
+        sandbox and into the object store + ``agent_artifacts`` (#2268).
+
+        A chat deliverable used to live only inside the sandbox, so once the
+        idle reaper paused the session its files were gone — for
+        ``provider: kai-agent`` irrecoverably, since the engine rebuilds a
+        resumed sandbox from the workspace tarball and a produced file was
+        never a tarball member. Harvesting at the end of every turn is what
+        makes the Files panel independent of a live sandbox.
+
+        Cheap by construction: one directory listing per turn, and an
+        already-harvested file is skipped by ``object_key`` BEFORE its bytes
+        are read (``harvest_session_artifacts``), so an unchanged
+        ``outputs/`` costs exactly that listing.
+
+        Never raises: this hangs off a completed chat turn, and no failure
+        here — object store down, system DB unreachable, engine timeout —
+        may turn a delivered answer into an error.
+        """
+        try:
+            from app.chat import artifact_harvest
+
+            if artifact_harvest.object_store() is None:
+                # Nowhere to put the bytes (signed-URL distribution not
+                # configured). Checked FIRST so an instance without an object
+                # store spends nothing per turn — no user lookup, no engine
+                # token mint, no listing round trip.
+                logger.debug(
+                    "artifact harvest: object store not configured — skipping session %s",
+                    live.chat_id,
                 )
+                return
+
+            owner_user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
+            if not owner_user_id:
+                logger.debug(
+                    "artifact harvest: no user row for %s — skipping session %s",
+                    live.user_email,
+                    live.chat_id,
+                )
+                return
+
+            from app.chat.artifact_harvest import chat_session_budget, harvest_session_artifacts
+
+            budget = chat_session_budget(live.chat_id)
+            if budget is None:
+                # At the session cap. chat_session_budget already logged it;
+                # nothing already harvested is touched.
+                return
+            max_bytes, max_files = budget
+
+            handle = await self._artifact_files_handle(live)
+            if handle is None:
+                return
+            session = self._repo.get_session(live.chat_id)
+            await harvest_session_artifacts(
+                live.chat_id,
+                getattr(session, "agent_id", None),
+                owner_user_id,
+                handle,
+                max_bytes=max_bytes,
+                max_files=max_files,
+            )
+        except Exception:
+            logger.exception("artifact harvest failed for %s — the turn is unaffected", live.chat_id)
+
+    async def _artifact_files_handle(self, live: LiveSession):
+        """The sandbox file API the harvest reads ``outputs/`` through, or
+        ``None`` when this session has none.
+
+        Two shapes behind one seam:
+
+        - native sandbox providers (``docker``) — the live handle's own file
+          API (``handle.files``), exactly what the agent-API call sites pass;
+        - engine-backed providers (``kai-agent``) — an ``EngineFilesHandle``
+          over the engine's sandbox file routes, because the engine handle
+          speaks turns, not files. Without it the harvest would silently skip
+          the one provider whose sandbox lifetime Agnes does not control.
+        """
+        from app.chat.kai_engine_files import EngineFilesHandle, is_engine_sandbox
+
+        if not is_engine_sandbox(self._config):
+            handle = live.handle
+            if handle is None or getattr(handle, "files", None) is None:
+                return None
+            return handle
+
+        base_url = str(getattr(self._config, "kai_agent_url", "") or "").strip()
+        if not base_url:
+            return None
+        try:
+            token = await asyncio.to_thread(_mint_engine_files_token, live.user_email, live.chat_id)
+        except Exception:
+            # Almost always an unset KAI_HOST_JWT_SECRET (the mint's own
+            # 503) — an operator problem the engine provider reports far
+            # more loudly than a harvest can.
+            logger.warning(
+                "artifact harvest: could not mint an engine session token for %s — skipping",
+                live.chat_id,
+                exc_info=True,
+            )
+            return None
+        from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_BYTES
+
+        return EngineFilesHandle(
+            base_url=base_url,
+            chat_id=live.chat_id,
+            token=token,
+            max_read_bytes=CHAT_ARTIFACT_MAX_BYTES,
+        )
 
     async def _broadcast(self, live: LiveSession, frame: dict) -> None:
         """Send a frame to every sink, snapshotting the list first so a
@@ -2678,6 +3324,13 @@ class ChatManager:
         """
         dead: list[SinkEntry] = []
         async with live._broadcast_lock:
+            # The turn's id rides the same envelope as its seq (spec 3.2), so
+            # a client can group a turn's frames and name the turn it is
+            # giving feedback about. `setdefault`: a frame that already
+            # carries an id (a replay of a buffered frame from an earlier
+            # turn) keeps its own.
+            if live.turn_id and frame.get("type") in _TURN_FRAME_TYPES:
+                frame.setdefault("turn_id", live.turn_id)
             stamp_frame(live.chat_id, frame)
             for entry in list(live.sinks):
                 try:
@@ -2845,7 +3498,7 @@ class ChatManager:
         """
         emit_chat_message_event(chat_id=chat_id, surface=surface, sender=sender)
 
-    async def _enforce_sender_limits(self, sender: str, chat_id: str, live: Optional["LiveSession"]) -> None:
+    async def _enforce_sender_limits(self, sender: str, chat_id: str, live: LiveSession | None) -> None:
         """Sender-keyed daily-budget / per-session-token / rate-limit gate
         shared by both send_user_message's direct-owner path and the
         forward-to-owner path (wave-2F task 4, ``_forward_inbound_message``).
@@ -2866,12 +3519,32 @@ class ChatManager:
         if live is not None:
 
             async def _notify(frame: dict) -> None:
-                await self._broadcast(live, frame)
+                # To the SENDER's own sinks only, never a broadcast: in a
+                # co-driven conversation the other participants sent nothing
+                # and must not read "you've reached your daily spend cap"
+                # (review finding on #2050). Unstamped and not appended to
+                # the replay stream on purpose — it is a notice to one
+                # person about one refused submit, not a turn frame every
+                # client should replay on reconnect. A sender with no local
+                # sink (a Slack mention forwarded from another gateway) is
+                # explained by that surface's own handler instead.
+                for entry in [e for e in list(live.sinks) if e.participant_email == sender]:
+                    try:
+                        await entry.sink.send_json(frame)
+                    except Exception:
+                        logger.warning("sender-limit notice: sink send failed for %s", chat_id)
 
             on_limit = _notify
         await enforce_sender_limits(self._repo, self._config, sender, chat_id, on_limit=on_limit)
 
-    async def _deliver_local_user_message(self, live: "LiveSession", text: str) -> None:
+    async def _deliver_local_user_message(
+        self,
+        live: LiveSession,
+        text: str,
+        *,
+        message_id: str | None = None,
+        turn_id: str | None = None,
+    ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
 
@@ -2881,17 +3554,83 @@ class ChatManager:
         the turn-state bookkeeping (turn_buffer/turn_in_flight/
         last_activity/state) that follows a send, regardless of whether the
         text arrived via a direct call or the chat-in:{chat_id} stream.
+
+        This is also where a turn BEGINS for observability (spec 3.2): the
+        turn id is minted here, next to ``turn_in_flight`` — unless the
+        caller already minted one for the user row it just persisted
+        (``send_user_message``, so the row and this turn agree on the same
+        id), in which case it is passed in as ``turn_id`` and reused as-is.
+        ``message_id`` is that same persisted user row's id when the caller
+        has one — ``send_user_message``'s direct-owner path always does,
+        and ``_inbound_consumer_loop``'s forwarded-delivery path does too
+        once ``produce_inbound_user_message`` published it on the entry
+        (#2365 review); an entry from an older replica carries neither key
+        and this stays ``None``, same as before.
+
+        The turn context (id, span, published record) is established BEFORE
+        the stdin write, not after (review finding on #2365): a fast runner
+        can call the broker inside the gap between the write and this
+        method's bookkeeping, and that first completion must find the turn
+        record already published and the span already open, not a race
+        against them. ``turn_in_flight``/``turn_buffer`` stay set only once
+        the drain actually succeeds, same as before — nothing outside this
+        method may see a turn "in flight" that was never handed to the
+        runner. A write/drain failure ends the turn span this call just
+        opened (so it is never left dangling and unexported) and re-raises;
+        it does not resurrect the previous turn, whose span this call
+        already closed as part of establishing the new one.
         """
         payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
-        async with live._stdin_lock:
-            live.handle.stdin.write(payload.encode("utf-8"))
-            await live.handle.stdin.drain()
+        # A previous turn still open here (a co-driver's message landing
+        # mid-turn) would otherwise have its span orphaned — an unended span
+        # is never exported at all. Closing it first is a no-op in the
+        # ordinary case, where the answer already closed it.
+        self._close_turn(live, {"type": "done"})
+        live.turn_id = turn_id or str(uuid4())
+        live.turn_tool_calls = 0
+        live.turn_tool_spans = {}
+        live.turn_error_kind = None
+        # Open the span and publish the turn record BEFORE the runner can
+        # see the message (#2365 review) — a completion racing the drain
+        # below must find a turn to join, not an empty key.
+        self._open_turn(live, message_id=message_id)
+        try:
+            async with live._stdin_lock:
+                live.handle.stdin.write(payload.encode("utf-8"))
+                await live.handle.stdin.drain()
+        except Exception:
+            # The message never reached the runner. `turn_in_flight` and
+            # `turn_buffer` were never touched (they are only set below,
+            # after a successful drain), so the only thing this call leaves
+            # behind is the span/record just opened above -- close it the
+            # same way an ordinary answer-less turn end does (a "done" with
+            # no assistant frame) so it is never left dangling and
+            # unexported, then let the caller see the original failure.
+            live.turn_error_kind = "delivery_failed"
+            self._close_turn(live, {"type": "done"})
+            raise
         live.turn_buffer.clear()
         live.turn_in_flight = True
-        live.last_activity = datetime.now(timezone.utc)
+        live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
         # Track C7: a fresh turn gets its own one-delegation budget.
         live.delegated_this_turn = False
+        # Auto-title: the FIRST user message is the trigger (TCRD-290). Every
+        # path that delivers one funnels through here with the row already
+        # persisted — send_user_message and produce_inbound_user_message both
+        # append before delivering, the post-restart replay re-sends a row
+        # that already exists — so the title lands while the answer is still
+        # streaming, and a session whose turn is then refused, capped or lost
+        # to a restart is titled all the same. Never lets a scheduling error
+        # fail the send: the title is cosmetic, the message is not.
+        if not live.auto_title_started:
+            try:
+                self._maybe_start_auto_title(live)
+            except Exception:
+                # Leave the session re-armed: a flag stuck at True here would
+                # silence the assistant_message backstop for its whole live span.
+                live.auto_title_started = False
+                logger.exception("auto-title scheduling failed for %s (non-fatal)", live.chat_id)
 
     async def deliver_approval_decision(
         self,
@@ -2899,7 +3638,7 @@ class ChatManager:
         request_id: str,
         decision: str,
         *,
-        sender_email: Optional[str] = None,
+        sender_email: str | None = None,
     ) -> None:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -2958,7 +3697,7 @@ class ChatManager:
             chat_id,
         )
 
-    async def _install_runner(self, live: "LiveSession", handle) -> None:
+    async def _install_runner(self, live: LiveSession, handle) -> None:
         """Point the session at a new runner process (or at none).
 
         Always retires ``pending_approvals``: a request_id belongs to the
@@ -3001,7 +3740,7 @@ class ChatManager:
                 },
             )
 
-    async def _resolve_if_unattended(self, live: "LiveSession", frame: dict) -> None:
+    async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> None:
         """Answer an ``approval_request`` that nobody can ever answer.
 
         Called only for a request no attached sink can respond to (``frame
@@ -3051,7 +3790,7 @@ class ChatManager:
         else:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
 
-    async def _deliver_local_approval(self, live: "LiveSession", request_id: str, decision: str) -> None:
+    async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> None:
         payload = json.dumps({"type": "approval_decision", "request_id": request_id, "decision": decision}) + "\n"
         try:
             async with live._stdin_lock:
@@ -3070,10 +3809,10 @@ class ChatManager:
                 exc_info=True,
             )
             return
-        live.last_activity = datetime.now(timezone.utc)
+        live.last_activity = datetime.now(UTC)
 
     @staticmethod
-    def _harden_question_answers(answers) -> "Optional[dict]":
+    def _harden_question_answers(answers) -> dict | None:
         """Coerce a client-supplied answers payload to a bounded str→str dict,
         or ``None`` when nothing usable survives. The runner's QuestionGate
         revalidates with the same rules; hardening here as well keeps junk
@@ -3097,9 +3836,9 @@ class ChatManager:
         chat_id: str,
         request_id: str,
         *,
-        answers: "Optional[dict]" = None,
+        answers: dict | None = None,
         dismissed: bool = False,
-        sender_email: Optional[str] = None,
+        sender_email: str | None = None,
     ) -> None:
         """Route a user's answer to a pending AskUserQuestion card to
         ``chat_id``'s runner.
@@ -3164,10 +3903,10 @@ class ChatManager:
 
     async def _deliver_local_question(
         self,
-        live: "LiveSession",
+        live: LiveSession,
         request_id: str,
         *,
-        answers: "Optional[dict]" = None,
+        answers: dict | None = None,
         dismissed: bool = False,
         unattended: bool = False,
     ) -> None:
@@ -3196,7 +3935,7 @@ class ChatManager:
                 exc_info=True,
             )
             return
-        live.last_activity = datetime.now(timezone.utc)
+        live.last_activity = datetime.now(UTC)
 
     async def handle_delegation(
         self,
@@ -3300,7 +4039,7 @@ class ChatManager:
 
         from app.api.broker_agent_policy import check_budget
 
-        year_month = datetime.now(timezone.utc).strftime("%Y-%m")
+        year_month = datetime.now(UTC).strftime("%Y-%m")
         month_total = llm_usage_repo().usage_breakdown_for_month(target["id"], year_month)["total_tokens"]
         if check_budget(target, month_total) == "budget_exhausted":
             write_audit(
@@ -3381,7 +4120,7 @@ class ChatManager:
             "message": None,
         }
 
-    async def _ensure_slack_sink(self, live: "LiveSession", slack_origin: dict) -> None:
+    async def _ensure_slack_sink(self, live: LiveSession, slack_origin: dict) -> None:
         """Make sure ``live`` has a ``SlackSinkBridge`` for the Slack
         channel in ``slack_origin`` (``{"channel": ..., "thread_ts": ...}``),
         creating and seating one if missing.
@@ -3440,9 +4179,9 @@ class ChatManager:
         chat_id: str,
         text: str,
         *,
-        sender_email: Optional[str],
-        slack_origin: Optional[dict] = None,
-        client_msg_id: Optional[str] = None,
+        sender_email: str | None,
+        slack_origin: dict | None = None,
+        client_msg_id: str | None = None,
     ) -> None:
         """Hand a user message to whichever gateway actually owns
         ``chat_id`` (wave-2F task 4) instead of delivering it locally.
@@ -3481,7 +4220,7 @@ class ChatManager:
             client_msg_id=client_msg_id,
         )
 
-    async def _inbound_consumer_loop(self, live: "LiveSession") -> None:
+    async def _inbound_consumer_loop(self, live: LiveSession) -> None:
         """Feed ``chat-in:{chat_id}`` stream entries into this (owning)
         gateway's local runner stdin, in seq order, deduped by inbound seq
         (wave-2F task 4).
@@ -3633,14 +4372,26 @@ class ChatManager:
                         # webhook handler never attaches one).
                         await self._ensure_slack_sink(live, slack_origin)
                     try:
-                        await self._deliver_local_user_message(live, text)
+                        # entry["turn_id"] (present since
+                        # produce_inbound_user_message started minting it
+                        # before persisting the user row) is threaded
+                        # through so this turn agrees with the persisted
+                        # row; entry["message_id"] (that same row's own id,
+                        # #2365 review) is threaded the same way so memory
+                        # provenance can record source_message_id for a
+                        # forwarded turn too. An entry from an older replica
+                        # carries neither, and _deliver_local_user_message
+                        # mints a fresh turn id exactly as it always has.
+                        await self._deliver_local_user_message(
+                            live, text, turn_id=entry.get("turn_id"), message_id=entry.get("message_id")
+                        )
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
                     live.inbound_last_seq = seq
                 wake.clear()
                 try:
                     await asyncio.wait_for(wake.wait(), timeout=_INBOUND_POLL_INTERVAL_SEC)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
         except asyncio.CancelledError:
             raise
@@ -3656,9 +4407,9 @@ class ChatManager:
         chat_id: str,
         text: str,
         *,
-        sender_email: Optional[str] = None,
-        slack_origin: Optional[dict] = None,
-        client_msg_id: Optional[str] = None,
+        sender_email: str | None = None,
+        slack_origin: dict | None = None,
+        client_msg_id: str | None = None,
     ) -> None:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
@@ -3813,18 +4564,27 @@ class ChatManager:
                 client_msg_id,
             )
             return
+        # Minted HERE, before the user row is persisted, so the row, the
+        # turn span, the frames, the assistant row and usage_turns all agree
+        # on one id (spec 3.2) — this is the one delivery path that persists
+        # the user row itself, so it is the only place that CAN mint before
+        # persist. ``_deliver_local_user_message`` reuses it instead of
+        # minting its own.
+        turn_id = str(uuid4())
         try:
-            self._repo.append_message(
+            user_message = self._repo.append_message(
                 session_id=chat_id,
                 role="user",
                 content=text,
                 sender_email=sender_email or live.user_email,
+                turn_id=turn_id,
             )
         except Exception:
             # Hand the claim back: the row does not exist, so the client's
             # retry must not be mistaken for a duplicate of it.
             await release_user_message_claim(chat_id, client_msg_id)
             raise
+        _unarchive_after_user_message(self._repo, chat_id)
         self._note_accepted(chat_id, client_msg_id)
         # F2d (audit-full-coverage plan, Task 6): the manager's single user_msg
         # ingress point — every surface (web WS, Slack, agent runtime, headless)
@@ -3837,7 +4597,13 @@ class ChatManager:
             details={"session_id": chat_id, "chars": len(text)},
         )
         self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
-        await self._deliver_local_user_message(live, text)
+        # The persisted user row's id goes onto the turn record (spec 3.2);
+        # the forwarded (produce_inbound_user_message) path threads the
+        # same id through its own persisted row via the chat-in entry's
+        # message_id (#2365 review).
+        await self._deliver_local_user_message(
+            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id
+        )
 
     async def leave_session(self, chat_id: str, participant_email: str) -> None:
         """SR-9: atomically stamp left_at, remove+close the leaver's sink,
@@ -4010,7 +4776,7 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason)
 
-    def _partial_save(self, live: "LiveSession", *, reason: str) -> None:
+    def _partial_save(self, live: LiveSession, *, reason: str) -> None:
         """Persist an interrupted turn so a torn-down session never dead-ends.
 
         #1973: a turn killed mid-flight used to be saved only when it had
@@ -4045,11 +4811,25 @@ class ChatManager:
                 tokens_in=None,
                 tokens_out=None,
                 model=None,
+                # #2365 review: the user row of this same turn was persisted
+                # with a turn_id (send_user_message / produce_inbound_user_
+                # message mint one before persist) -- the partial answer must
+                # share it, or a reload can never rate it or join it to its
+                # own turn in the corpus export. None when a caller reaches
+                # here with no live turn ever delivered (turn_id defaults to
+                # None); the frozen DuckDB backend accepts and drops the
+                # value regardless (A3, same as the normal assistant write
+                # above this method).
+                turn_id=live.turn_id,
             )
         except Exception:
             # Teardown is best-effort throughout — a failed partial-save must
             # not abort the rest of the kill (sandbox destroy, lease release).
             logger.exception("partial-save failed for %s", live.chat_id)
+        self._flush_pending_tool_audits(live)
+        # This path clears `turn_in_flight` outside the pump, so it owes the
+        # turn span its end too — an unended span is never exported at all.
+        self._close_turn(live, {"type": "done"})
         live.turn_buffer.clear()
         live.turn_in_flight = False
 
@@ -4076,9 +4856,8 @@ class ChatManager:
         try:
             session_for_preview = self._repo.get_session(chat_id)
             if session_for_preview is not None:
-                from src.repositories import users_repo
-
                 from app.api.data_apps import revoke_preview_tokens_for_user
+                from src.repositories import users_repo
 
                 owner = users_repo().get_by_email(session_for_preview.user_email)
                 if owner:
@@ -4160,13 +4939,15 @@ class ChatManager:
     def _maybe_start_auto_title(self, live: LiveSession) -> None:
         """Schedule a Haiku call to generate a session title if it
         doesn't have one yet. Idempotent per live session — sets
-        ``auto_title_started`` before returning so a second
-        ``assistant_message`` for the same session is a no-op.
+        ``auto_title_started`` before returning so the second trigger
+        (the first ``assistant_message``, after the first user message
+        already fired it) is a no-op.
 
         Best-effort: any failure is swallowed inside the task so the
         chat session never breaks because Haiku is down or
-        ``ANTHROPIC_API_KEY`` is missing. The task itself is appended
-        to ``live.tasks`` so :meth:`kill` cancels it on shutdown.
+        ``ANTHROPIC_API_KEY`` is missing — the task falls back to a title
+        cut from the user's own message instead. The task itself is
+        appended to ``live.tasks`` so :meth:`kill` cancels it on shutdown.
         """
         session = self._repo.get_session(live.chat_id)
         if session is None or session.title:
@@ -4175,56 +4956,135 @@ class ChatManager:
             # flag was reset by a respawn) or the session vanished.
             live.auto_title_started = True
             return
-        live.auto_title_started = True
+        # Schedule first, flag second: a create_task that raises (loop already
+        # shutting down) must not leave the flag set with no task behind it.
+        # The task cannot run before this method returns, so the order is safe.
         task = asyncio.create_task(self._run_auto_title(live))
+        live.auto_title_started = True
         live.tasks.append(task)
 
+    def _retry_auto_title_if_untitled(self, live: LiveSession) -> None:
+        """Guarded ``_maybe_start_auto_title``: a scheduling failure (repo
+        hiccup, loop shutting down) is logged, never raised into the caller
+        — the WS pump and the resume path must not die for a cosmetic task —
+        and leaves the session re-armed for the next trigger."""
+        if live.auto_title_started:
+            return
+        try:
+            self._maybe_start_auto_title(live)
+        except Exception:
+            live.auto_title_started = False
+            logger.exception("auto-title scheduling failed for %s (non-fatal)", live.chat_id)
+
+    async def announce_title(self, chat_id: str) -> bool:
+        """Push the session's PERSISTED title as a ``session_renamed`` frame to
+        every sink of its live session hosted in THIS process. Returns
+        ``False`` (and does nothing) when the session is not live here or has
+        no title. After a rename the initiating browser updates itself from
+        the HTTP response; this is what keeps a co-driver's or a second tab's
+        sidebar current.
+
+        Callers pass no title on purpose: the row is re-read under the
+        session's ``_title_lock`` and broadcast before the lock is released, so
+        two overlapping renames (or a rename racing the auto-title task) are
+        announced in persistence order — the later announcement always reads
+        the later value, and can never be overtaken by an older frame.
+
+        Local-only by design: in a role-split deployment the sinks live on the
+        owning gateway, and an api-role process has no LiveSession to reach.
+        Best-effort — a dropped socket is handled inside ``_broadcast``.
+        """
+        live = self._live.get(chat_id)
+        if live is None:
+            return False
+        async with live._title_lock:
+            session = self._repo.get_session(chat_id)
+            title = (session.title or "").strip() if session is not None else ""
+            if not title:
+                return False
+            await self._broadcast(live, {"type": "session_renamed", "chat_id": chat_id, "title": title})
+        return True
+
     async def _run_auto_title(self, live: LiveSession) -> None:
-        """Task body: fetch the first user message, call Haiku, persist
-        the title, broadcast a ``session_renamed`` frame.
+        """Task body: fetch the first user message, ask the model for a
+        title — falling back to a cut of the message itself when the model
+        path yields nothing — persist it, broadcast a ``session_renamed``
+        frame.
 
         All errors are caught and logged — title generation is a
         cosmetic enhancement, not a load-bearing piece of the chat
-        pipeline."""
-        from app.chat.auto_title import generate_title
+        pipeline. Best-effort, but with a floor: when the model path yields
+        nothing the fallback title is used, so a session with a message ends
+        up titled unless persisting the title itself fails or the task is
+        cancelled mid-flight (TCRD-290)."""
+        from app.chat.auto_title import fallback_title, generate_title
 
         try:
             first_user = self._repo.get_first_user_message(live.chat_id)
             if not first_user:
-                # The runner emitted an assistant_message before any
-                # user_msg was persisted — shouldn't happen in normal
-                # flow, but bail cleanly if it does.
+                # Fired before any user_msg row was visible (shouldn't
+                # happen — every trigger path persists first). Re-arm so
+                # the next trigger for this session tries again instead of
+                # leaving it untitled for the rest of its live span.
+                live.auto_title_started = False
                 return
-            title = await generate_title(
-                first_user,
-                llm_auth=self._config.llm_auth,
-                llm_provider=getattr(self._config, "llm_provider", "anthropic"),
-                vertex=(
-                    getattr(self._config, "vertex_project_id", ""),
-                    getattr(self._config, "vertex_region", ""),
-                ),
-            )
-            if not title:
-                return
-            self._repo.set_title(live.chat_id, title)
-            # Push the new title to the live WS so the sidebar +
-            # thread header update without a refresh. _broadcast may
-            # raise if the socket has dropped — swallow it; the
-            # persisted title will surface on the next sidebar load.
+            title: str | None = None
             try:
-                await self._broadcast(
-                    live,
-                    {
-                        "type": "session_renamed",
-                        "chat_id": live.chat_id,
-                        "title": title,
-                    },
+                title = await generate_title(
+                    first_user,
+                    llm_auth=self._config.llm_auth,
+                    llm_provider=getattr(self._config, "llm_provider", "anthropic"),
+                    vertex=(
+                        getattr(self._config, "vertex_project_id", ""),
+                        getattr(self._config, "vertex_region", ""),
+                    ),
+                    session_id=live.chat_id,
                 )
+            except asyncio.CancelledError:
+                # A pause or a kill cancels every task in ``live.tasks``, this
+                # one included. Stop here — never fall through to the fallback
+                # + persist below — but leave the session re-armed: a paused
+                # session is resumed with the same LiveSession, and
+                # ``_resume_live`` retries an untitled one right away instead
+                # of waiting for a message the user may never send.
+                # CancelledError is a BaseException so ``except Exception``
+                # would not catch it anyway — this makes the intent explicit.
+                live.auto_title_started = False
+                raise
             except Exception:
-                logger.debug(
-                    "auto-title: ws.send_json failed for %s; title still persisted",
+                logger.exception(
+                    "auto-title model call crashed for %s; falling back to the first message",
                     live.chat_id,
                 )
+            if not title:
+                title = fallback_title(first_user)
+                if title:
+                    # DEBUG, not INFO: on a keyless instance this is every
+                    # session, and the once-per-process WARNING in auto_title
+                    # already carries the operator-facing signal.
+                    logger.debug("auto-title: no usable model title for %s; using first-message fallback", live.chat_id)
+            if not title:
+                return
+            # Conditional write: the user may have renamed the chat while we
+            # were awaiting the model, and their name wins.
+            if not self._repo.set_title_if_unset(live.chat_id, title):
+                logger.debug("auto-title: %s was titled meanwhile (user rename); keeping it", live.chat_id)
+            # Either way, announce whatever is persisted NOW — ours, or the
+            # user's — through the same ordered path the rename endpoint uses,
+            # so the sidebar + thread header update without a refresh and a
+            # co-driver never sees the model's title over the user's.
+            # announce_title may raise if a socket dropped — swallow it; the
+            # persisted title surfaces on the next sidebar load.
+            try:
+                await self.announce_title(live.chat_id)
+            except Exception:
+                logger.debug(
+                    "auto-title: session_renamed broadcast failed for %s; title still persisted",
+                    live.chat_id,
+                )
+        except asyncio.CancelledError:
+            live.auto_title_started = False
+            raise
         except Exception:
             logger.exception("auto-title task crashed for %s", live.chat_id)
 
@@ -4440,7 +5300,7 @@ class ChatManager:
         Returns True when a slot was actually freed. Never raises.
         """
         try:
-            paused = self._repo.list_paused_sessions(paused_before=datetime.now(timezone.utc))
+            paused = self._repo.list_paused_sessions(paused_before=datetime.now(UTC))
         except Exception:
             logger.exception("capacity reclaim: listing paused sessions failed")
             return False
@@ -4567,7 +5427,7 @@ class ChatManager:
         """
         idle_cutoff = self._config.idle_ttl_seconds
         max_active = self._config.max_session_seconds
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         now_mono = time.monotonic()
 
         await self._renew_routing_leases()
@@ -4837,7 +5697,7 @@ def _seed_daily_tokens_from_db_if_needed(
     ``CoordinationUnavailable`` handling (already in
     ``daily_token_totals``) or the next call retry.
     """
-    date_bucket = datetime.now(timezone.utc).strftime("%Y%m%d")
+    date_bucket = datetime.now(UTC).strftime("%Y%m%d")
     seeded_marker_key = f"chat-tokens-seeded:{user_email}:{date_bucket}"
     seed_lease_name = f"chat-tokens-seed:{user_email}:{date_bucket}"
     try:
@@ -4875,6 +5735,35 @@ def _seed_daily_tokens_from_db_if_needed(
             pass
 
 
+#: The ``RuntimeError`` reasons ``enforce_sender_limits`` raises — one per
+#: guardrail the send gate enforces: the sender's daily spend, the
+#: conversation's token budget, the sender's message rate. Every surface that
+#: catches a refusal keys on these strings (the Slack bot's
+#: ``_SENDER_LIMIT_MESSAGES``, the WebSocket reader loops in app/api/chat.py),
+#: so they are named here rather than re-typed.
+SENDER_LIMIT_REASONS = frozenset({"daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded"})
+#: The ``kind`` of the ``error`` frame ``enforce_sender_limits`` broadcasts for
+#: each of those refusals, in the same order. A sink that shares its delivery
+#: channel with a handler that already explains the refusal (the Slack
+#: slash command's ``EphemeralCommandSink``) uses this to post it once.
+SENDER_LIMIT_FRAME_KINDS = frozenset({"daily_budget", "max_session_tokens", "rate_limit"})
+
+
+def session_token_budget_message(used: int, cap: int) -> str:
+    """Copy for the ``max_session_tokens`` refusal frame.
+
+    Names what was exhausted — a budget of tokens billed across every turn —
+    and the next step, in words a reader who never heard of a context window
+    can act on. It is Agnes's own guardrail, so it must not be worded (or,
+    downstream, presented) as something the engine reported.
+    """
+    return (
+        f"This conversation has reached its token budget ({used:,} of {cap:,} tokens billed "
+        "across all its turns). Start a new conversation to continue, or ask an admin to "
+        "raise chat.max_session_tokens."
+    )
+
+
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -4893,58 +5782,62 @@ async def enforce_sender_limits(
     api-role thin producer passes nothing (no local socket to put it on).
     The raised ``RuntimeError`` reasons are unchanged either way.
     """
-    # Enforce daily Anthropic spend cap — see daily_token_totals.
-    tokens_in, tokens_out = daily_token_totals(repo, sender)
-    # `model=None` resolves to llm_pricing.DEFAULT_PRICE — the most
-    # expensive general-purpose tier. Deliberate: the day's spend arrives here
-    # as a two-bucket token counter with no model attached (a session's model
-    # is whatever the sandbox's CLI resolved, recorded per message, and one
-    # day can mix several), so a cap that must guess guesses in the direction
-    # that stops sooner. It previously guessed Sonnet 4.6's $3/$15 and let an
-    # Opus-running instance spend ~3x its configured cap. Exact, per-model
-    # cost is the measured readout's job (`cost_breakdown` + this module),
-    # not this guardrail's.
-    #
-    # `tokens_in` already carries the day's cache-write tokens (see
-    # ChatManager._record_daily_tokens), priced here at the plain input rate
-    # rather than 1.25x: the counter keeps one in-bucket, so the small
-    # under-price is stated rather than hidden.
-    spent_usd = cost_usd(
-        model=None,
-        input_tokens=tokens_in,
-        output_tokens=tokens_out,
-    )
-    if spent_usd >= config.daily_anthropic_spend_usd:
-        if on_limit is not None:
-            await on_limit(
-                {
-                    "type": "error",
-                    "kind": "daily_budget",
-                    "message": (
-                        f"Daily spend cap of ${config.daily_anthropic_spend_usd:.2f} reached. Try again tomorrow."
-                    ),
-                }
-            )
-        raise RuntimeError("daily_budget_exhausted")
-    # Per-session token cap — operators set max_session_tokens in
-    # instance.yaml; previously the knob was dead config. Tokens already
-    # spent in this session are summed from chat_messages on every send;
-    # the session row itself is never UPDATEd (DuckDB 1.5.3 FK+index bug
-    # documented in persistence.py).
-    session_tokens = repo.session_total_tokens(chat_id)
-    if session_tokens >= config.max_session_tokens:
-        if on_limit is not None:
-            await on_limit(
-                {
-                    "type": "error",
-                    "kind": "max_session_tokens",
-                    "message": (
-                        f"Per-session token cap of {config.max_session_tokens} reached "
-                        f"(used {session_tokens}). Start a new chat session."
-                    ),
-                }
-            )
-        raise RuntimeError("max_session_tokens_exhausted")
+    # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
+    # disables it, and then the day's counters are not even read (no
+    # coordination round trip, no DB re-seed).
+    if config.daily_anthropic_spend_usd > 0:
+        tokens_in, tokens_out = daily_token_totals(repo, sender)
+        # `model=None` resolves to llm_pricing.DEFAULT_PRICE — the most
+        # expensive general-purpose tier. Deliberate: the day's spend arrives here
+        # as a two-bucket token counter with no model attached (a session's model
+        # is whatever the sandbox's CLI resolved, recorded per message, and one
+        # day can mix several), so a cap that must guess guesses in the direction
+        # that stops sooner. It previously guessed Sonnet 4.6's $3/$15 and let an
+        # Opus-running instance spend ~3x its configured cap. Exact, per-model
+        # cost is the measured readout's job (`cost_breakdown` + this module),
+        # not this guardrail's.
+        #
+        # `tokens_in` already carries the day's cache-write tokens (see
+        # ChatManager._record_daily_tokens), priced here at the plain input rate
+        # rather than 1.25x: the counter keeps one in-bucket, so the small
+        # under-price is stated rather than hidden.
+        spent_usd = cost_usd(
+            model=None,
+            input_tokens=tokens_in,
+            output_tokens=tokens_out,
+        )
+        if spent_usd >= config.daily_anthropic_spend_usd:
+            if on_limit is not None:
+                await on_limit(
+                    {
+                        "type": "error",
+                        "kind": "daily_budget",
+                        "message": (
+                            f"Daily spend cap of ${config.daily_anthropic_spend_usd:.2f} reached. Try again tomorrow."
+                        ),
+                    }
+                )
+            raise RuntimeError("daily_budget_exhausted")
+    # Per-conversation token budget — the CUMULATIVE tokens billed over the
+    # whole conversation (chat_messages tokens_in + tokens_out + cache
+    # writes, summed on every send; the session row itself is never UPDATEd
+    # — DuckDB 1.5.3 FK+index bug documented in persistence.py). This is not
+    # the context window: compaction bounds what the engine re-sends per
+    # call, and nothing but this knob bounds the sum, so the refusal must
+    # say "budget", never read as a context overflow the engine should have
+    # compacted away (TCRD-291). ``0`` disables the cap.
+    if config.max_session_tokens > 0:
+        session_tokens = repo.session_total_tokens(chat_id)
+        if session_tokens >= config.max_session_tokens:
+            if on_limit is not None:
+                await on_limit(
+                    {
+                        "type": "error",
+                        "kind": "max_session_tokens",
+                        "message": session_token_budget_message(session_tokens, config.max_session_tokens),
+                    }
+                )
+            raise RuntimeError("max_session_tokens_exhausted")
     # Per-user message-rate cap keyed on the SENDER (SR-10), enforced via
     # a coordination-backend fixed-window counter (see _msg_window_key) —
     # atomic incr-then-compare: this attempt is unconditionally counted
@@ -4977,7 +5870,7 @@ def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
     (see that method's docstring). Best-effort by contract: telemetry must
     never block or fail a send."""
     try:
-        user_id: Optional[str] = None
+        user_id: str | None = None
         try:
             row = users_repo().get_by_email(sender)
             user_id = (row or {}).get("id")
@@ -4994,10 +5887,54 @@ def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
         logger.warning("usage_events emit failed for chat.message (session %s)", chat_id)
 
 
-def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_chat_ids=()) -> int:
-    """Count ``user_email``'s sessions whose ``chat:{id}`` routing lease is
-    positively held by a DIFFERENT gateway than this process — the
-    cross-replica half of the per-user concurrency cap (spec §3.2).
+def _unarchive_after_user_message(repo: ChatRepository, chat_id: str) -> None:
+    """A conversation that just received a question belongs in its owner's
+    history — un-archive it if something archived it out from under them.
+
+    The empty-session GC decides "no messages" for an instant and can lose the
+    race with the message about to arrive (``ChatManager.create_session``
+    protects every session it can SEE as open; a row created a moment ago that
+    has not attached yet is the window that leaves). The result was permanent:
+    an archived session with real turns is in no list and nothing un-archives
+    a row, so the conversation grew in the transcript store while its owner
+    could not find it. Best-effort by design — the message is already
+    persisted and a failure here must never cost the turn — and logged at
+    WARNING when it actually fires, because that is the race still happening
+    and we want to hear about it.
+
+    It does not ask WHO archived the row, and the honest reading of that is:
+    a conversation you are still sending messages to belongs in your list.
+    Archiving kills the sandbox and drops the session from the live registry,
+    so a user message can only reach an explicitly archived conversation from
+    a tab still open on it (which re-attaches and resumes) or from a message
+    already past its claim gate when the archive landed — in both cases the
+    person is demonstrably still in that conversation, and the alternative is
+    the defect above: it keeps growing where they cannot see it. Re-archiving
+    is one click; a conversation lost to the rail was not recoverable at all.
+    An earlier version of this docstring claimed a deliberate archive could
+    never be reversed here, which was simply false (Devin review on this PR).
+    """
+    try:
+        if repo.restore_session_if_archived(chat_id):
+            logger.warning(
+                "session %s was archived but received a user message — restored it to the owner's history",
+                chat_id,
+            )
+    except Exception:
+        logger.exception("could not check/restore the archived state of %s", chat_id)
+
+
+def foreign_lease_session_ids(repo: ChatRepository, user_email: str, *, skip_chat_ids=()) -> set[str]:
+    """``user_email``'s sessions whose ``chat:{id}`` routing lease is
+    positively held by a DIFFERENT gateway than this process — i.e. the ones
+    that are live somewhere we cannot see from here.
+
+    The cross-replica half of the per-user concurrency cap (spec §3.2), and
+    also what the empty-session GC must not archive: a conversation open in
+    another gateway's session is somebody's conversation, not an orphan.
+    Both callers share this one predicate so "live elsewhere" is decided in a
+    single place — :func:`count_foreign_lease_sessions` is a thin count over
+    it.
 
     ``skip_chat_ids``: chat_ids already governed by the caller's own local
     predicate (``ChatManager._active_count_for_user`` passes its ``_live``
@@ -5007,10 +5944,10 @@ def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_
 
     May raise on repo/enumeration errors — ``routing.owner_of`` itself
     already degrades to ``None`` on ``CoordinationUnavailable`` (each
-    candidate then contributes 0), and callers wrap the whole call in
-    their own fail-open handling.
+    candidate is then simply not reported), and callers wrap the whole call
+    in their own fail-open handling.
     """
-    n = 0
+    out: set[str] = set()
     this_gw = routing.this_gateway_id()
     candidates = {s.id for s in repo.list_sessions(user_email)}
     for s in repo.list_sessions_for_participant(user_email):
@@ -5020,8 +5957,15 @@ def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_
             continue  # already governed by the caller's local predicate
         owner = routing.owner_of(chat_id)
         if owner is not None and owner != this_gw:
-            n += 1
-    return n
+            out.add(chat_id)
+    return out
+
+
+def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_chat_ids=()) -> int:
+    """How many of ``user_email``'s sessions are live on another gateway —
+    the count :func:`foreign_lease_session_ids` implies, kept as its own name
+    because that is what the cap check reads."""
+    return len(foreign_lease_session_ids(repo, user_email, skip_chat_ids=skip_chat_ids))
 
 
 def resolve_or_create_slack_session(
@@ -5030,9 +5974,9 @@ def resolve_or_create_slack_session(
     *,
     user_email: str,
     surface: Surface,
-    slack_channel_id: Optional[str],
-    slack_thread_ts: Optional[str] = None,
-    agent_id: Optional[str] = None,
+    slack_channel_id: str | None,
+    slack_thread_ts: str | None = None,
+    agent_id: str | None = None,
 ) -> ChatSession:
     """Producer-side counterpart of ``ChatManager.create_session`` for the
     Slack surfaces, for processes with NO ChatManager (api role).
@@ -5060,8 +6004,9 @@ def resolve_or_create_slack_session(
         # Same fail-open-to-serving posture as _active_count_for_user.
         logger.warning("producer-side session count for %s failed — allowing create", user_email, exc_info=True)
         active = 0
-    if active >= config.concurrency_per_user:
-        raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {config.concurrency_per_user}")
+    cap = concurrency_cap(config)
+    if active >= cap:
+        raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {cap}")
     return repo.create_session(
         user_email=user_email,
         surface=surface,
@@ -5083,9 +6028,9 @@ async def produce_inbound_user_message(
     chat_id: str,
     text: str,
     *,
-    sender_email: Optional[str] = None,
-    slack_origin: Optional[dict] = None,
-    client_msg_id: Optional[str] = None,
+    sender_email: str | None = None,
+    slack_origin: dict | None = None,
+    client_msg_id: str | None = None,
 ) -> None:
     """Thin-producer forward: enforce limits, persist the user message, emit
     telemetry, and publish to the ``chat-in:{chat_id}`` stream — the
@@ -5098,6 +6043,16 @@ async def produce_inbound_user_message(
     deployment: this function is the persist for a message that arrived on a
     replica which does not host the session, so a claim made only in the
     manager's process-local set would not have covered it.
+
+    Minted HERE, before the user row is persisted -- same placement and
+    reasoning as ``ChatManager.send_user_message``'s ``turn_id`` (see that
+    method's comment): this is the thin-producer's own persist of the user
+    row, so it is the only place on THIS path that can mint before persist.
+    It rides the published ``chat-in:{chat_id}`` entry so the owning
+    gateway's ``_inbound_consumer_loop`` can hand the SAME id to
+    ``_deliver_local_user_message`` instead of minting a fresh one there --
+    closing the gap where a forwarded turn's user row and assistant row used
+    to disagree on their turn_id.
     """
     session = repo.get_session(chat_id)
     if session is None:
@@ -5111,16 +6066,32 @@ async def produce_inbound_user_message(
             client_msg_id,
         )
         return
+    turn_id = str(uuid4())
     try:
-        repo.append_message(
+        # #2365 review: the returned row used to be discarded here, so a
+        # forwarded turn's message id never reached the chat-in entry below
+        # (unlike the direct-owner path's send_user_message, which already
+        # threads its own persisted row's id through _deliver_local_user_
+        # message) -- a memory written during that turn could record
+        # source_turn_id but never source_message_id.
+        user_message = repo.append_message(
             session_id=chat_id,
             role="user",
             content=text,
             sender_email=sender,
+            turn_id=turn_id,
         )
     except Exception:
         await release_user_message_claim(chat_id, client_msg_id)
         raise
+    # Unconditional, NOT keyed on the `session` row fetched at the top of this
+    # function: the GC can archive the row during the limit checks, the claim
+    # and the append that happen in between, and that stale `archived=False`
+    # would skip the restore and recreate the vanished-conversation defect on
+    # exactly the forwarded / role-split delivery this path serves (Devin
+    # review on this PR). `restore_session_if_archived` reads before it writes,
+    # so the normal case costs one indexed lookup and no write.
+    _unarchive_after_user_message(repo, chat_id)
     # F2d (audit-full-coverage plan, Task 6): the thin-producer twin of
     # ChatManager.send_user_message's ingress write below — an api-role
     # replica with no local ChatManager (or a cross-gateway forward) reaches
@@ -5135,4 +6106,10 @@ async def produce_inbound_user_message(
         surface=getattr(session.surface, "value", str(session.surface)),
         sender=sender,
     )
-    await inbound.publish_inbound(chat_id, text, slack=slack_origin)
+    await inbound.publish_inbound(
+        chat_id,
+        text,
+        slack=slack_origin,
+        turn_id=turn_id,
+        message_id=getattr(user_message, "id", None),
+    )

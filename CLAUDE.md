@@ -178,6 +178,9 @@ Table definitions: DuckDB `table_registry` table in `system.duckdb`.
 # Setup
 python3 -m venv .venv && source .venv/bin/activate
 uv pip install ".[dev,server]"
+# Changed a dependency in pyproject.toml? Re-lock and commit uv.lock — the
+# image and CI install from the lock and CI's lock-check is blocking.
+uv lock
 
 # Run FastAPI locally
 uvicorn app.main:app --reload
@@ -194,6 +197,10 @@ uvicorn app.main:app --reload
 # suite is I/O-bound past that). The fast lane is cheaper per worker, so raising
 # the cap pays off there: it lands at 1:59 with 10 workers on a 14-core machine.
 AGNES_TEST_MAX_WORKERS=10 .venv/bin/pytest tests/ connectors/ --lane fast -n auto -q
+
+# One full lane per machine at a time. Parallel builder agents on one host run
+# `--lane impacted` only; the host's single `fast` lane runs once, before the
+# push. Do not re-run a lane because `main` moved — CI tests that head anyway.
 
 # Trigger sync manually
 curl -X POST http://localhost:8000/api/sync/trigger
@@ -440,6 +447,8 @@ HTML dashboard pages use the design-system **page shell** (#367/#482): `{% exten
 ### Hosted Data Apps
 `src/data_apps/` (registry + spec builders) + `services/apps_runner/` (the sidecar that alone holds the Docker socket) host user web apps next to the data — off by default (`data_apps.enabled`), compose profile `apps`. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) and [`docs/superpowers/specs/2026-07-21-data-apps-design.md`](docs/superpowers/specs/2026-07-21-data-apps-design.md).
 
+A hosted app can also declare **app-owned tables** and append rows to them (`agnes app tables …`, REST `/api/data-apps/{slug}/tables*`, MCP `data_app_table*`) — the only sanctioned write-back path: rows land as parquet under the same `extract.duckdb` contract as a normal `server_only` catalog table (`app_<slug>_<table>`), readable by the app owner and Admins, Postgres-only (A3), with `agnes-config/tables.json` applied additively at deploy and a daily compaction job. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) → *App-owned tables*.
+
 ## Key Implementation Details
 
 ### DuckDB Schema (src/db.py)
@@ -472,9 +481,20 @@ records all four kinds per message (`chat_messages.cache_read_tokens` /
 `cache_creation_tokens`, PG-only, migration `0092`), which is what makes
 `GET /api/admin/telemetry/chat-cost` (`agnes admin usage chat-cost`) a
 measurement rather than a model — see
-[`docs/observability.md`](docs/observability.md) → *Chat cost*. The daily
+[`docs/observability.md`](docs/observability.md) → *Chat cost*. The same
+message row carries the turn's LLM latency as the secret broker measured
+it per completion (`llm_calls` / `llm_duration_ms` / `llm_ttfb_ms`, PG-only,
+migration `0115`), summed per turn through `app/chat/turn_usage.py`. The daily
 spend cap remains deliberately coarser (a two-bucket counter with no model
-attached) and says so.
+attached) and says so. Since the 2026-09-08 LLM observability design every
+call — brokered or server-side — also lands as one priced row in the
+Postgres-only `llm_calls` ledger (`src/observability/llm_record.py` prices
+it with the same table at write time; `GET /api/admin/telemetry/llm-cost`
+groups it by workload/agent/user/model/purpose), carrying the `turn_id`
+that `chat_messages`, `usage_turns` and the exported spans share. Content
+export (spans and the engine's relay) is governed by
+`observability.content_export` in `instance.yaml`, never by an environment
+variable — see `docs/observability.md` → *Content policy*.
 
 ### Config Loading
 1. `config/loader.py` loads `instance.yaml`.
@@ -502,8 +522,8 @@ parquet-rewrite pipeline end-to-end — but it is no longer off-limits.)
 
 Full recipe, deploy workflows, manual rollback runbook, weekly tag-housekeeping, and CI quirks: [`docs/RELEASING.md`](docs/RELEASING.md). The non-negotiable rules:
 
-- **Changelog discipline.** Every PR that changes user-visible behavior MUST add a bullet under `## [Unreleased]` in `CHANGELOG.md`, in the same PR — grouped Added/Changed/Fixed/Removed/Internal, `**BREAKING**` prefix for breaking changes. No follow-ups. **Released `## [X.Y.Z]` blocks are frozen** — they are the record of what shipped, and a merge that lands your `[Unreleased]` bullet inside one (the common failure mode when a long-lived branch merges `main`) is a defect, not a formatting nit. `pyproject.toml`'s `[tool.agnes] released_changelog_sha256` pins a SHA-256 of the whole released region and `tests/test_changelog_integrity.py` fails on a mismatch. Fix `CHANGELOG.md`, not the checksum — `scripts/release_cut.py --rebaseline` re-stamps it and is for a deliberate, reviewed edit to shipped notes, never for clearing a red guard.
-- **Release-cut is a dedicated cut PR, never a feature PR.** A feature/fix PR only ever adds an `[Unreleased]` bullet — it never bumps `pyproject.toml`/`server.json` or renames `[Unreleased]`. `.github/workflows/daily-cut.yml` cuts once a day (minor bump; `patch`/`major` on manual dispatch for a hotfix/milestone) into a PR labeled `release-cut` that a human reviews and merges — this is what killed the old CHANGELOG-rename race between competing feature PRs. After merge: `gh workflow run tag-release.yml -f tag=vX.Y.Z` (the cut PR's body carries the exact command) tags the merge commit and creates the GitHub Release.
+- **Changelog discipline.** Every PR that changes user-visible behavior MUST add a CHANGELOG **fragment** in the same PR: one file `changelog.d/<slug>.md` holding `### Added|Changed|Fixed|Removed|Internal` headings and bullets, `**BREAKING**` prefix for breaking changes (format: `changelog.d/README.md`). No follow-ups. Never write the bullet into `CHANGELOG.md` itself — its `## [Unreleased]` is assembled by the daily cut, which folds every fragment in, renames the section and deletes the files; every PR used to edit that one section and it conflicted on every `main` sync (#2295). `tests/test_changelog_integrity.py` validates each fragment and rejects an inline bullet with the fix. **Released `## [X.Y.Z]` blocks are frozen** — they are the record of what shipped, and a merge that lands your `[Unreleased]` bullet inside one (the common failure mode when a long-lived branch merges `main`) is a defect, not a formatting nit. `pyproject.toml`'s `[tool.agnes] released_changelog_sha256` pins a SHA-256 of the whole released region and `tests/test_changelog_integrity.py` fails on a mismatch. Fix `CHANGELOG.md`, not the checksum — `scripts/release_cut.py --rebaseline` re-stamps it and is for a deliberate, reviewed edit to shipped notes, never for clearing a red guard.
+- **Release-cut is a dedicated cut PR, never a feature PR.** A feature/fix PR only ever adds a `changelog.d/` fragment — it never edits `CHANGELOG.md`, bumps `pyproject.toml`/`server.json`, or renames `[Unreleased]`. `.github/workflows/daily-cut.yml` cuts once a day (minor bump; `patch`/`major` on manual dispatch for a hotfix/milestone) into a PR labeled `release-cut` that a human reviews and merges — this is what killed the old CHANGELOG-rename race between competing feature PRs. After merge: `gh workflow run tag-release.yml -f tag=vX.Y.Z` (the cut PR's body carries the exact command) tags the merge commit and creates the GitHub Release.
 - **Run the fast lane before every push, not the full suite** — `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q` (2:57, or 1:59 with `AGNES_TEST_MAX_WORKERS=10`), after `--lane impacted` for the tests your diff actually touches. CI runs the full suite on the push; running it locally as well is the single biggest cost in the merge cycle and buys nothing CI is not about to compute. `connectors/` is not optional in any lane: every connector keeps its tests beside the code, so `tests/` alone skips them and a connector regression passes a "full" local run and fails in CI. Failures in code you touched: fix before pushing. Failures unrelated to your diff: confirm with `git stash` they reproduce on a clean branch, note them in the PR body, don't block on them. Full local runs are for merge-magnet changes (`src/db.py`, `tests/conftest.py`, `app/main.py`) and for reproducing a CI failure a lane will not show.
 - **Watch the post-merge `release.yml` run.** On `main` pushes a `smoke-test` job pulls the just-built `:stable` image and runs a docker-compose stack; if it fails, the `rollback-on-smoke-fail` job calls the reusable `rollback.yml` workflow which re-points `:stable` to the previous known-good build and opens a tracking issue labeled `bug`. Success signal after merge = `smoke-test` green + `rollback-on-smoke-fail` skipped. If the rollback fires, the merge shipped a broken image to GHCR — investigate the tracking issue before any further push (the issue body has the failing image, commit SHA, deprecated tag, and rollback target). Manual rollback / forced target / weekly tag-pruning operator commands are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
@@ -663,4 +683,8 @@ state machine in `src/db_state_machine.py` already reserves the enum value.
 
 ### Git commits & pull requests
 - Keep commit messages clean and concise.
-- Do not include AI attribution in commits or PRs.
+- **AI attribution:** the `Co-Authored-By: Claude …` commit trailer and the standard `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer are accepted — the agent tooling appends them and `main` already carries them. Nothing else advertises AI authorship: not commit subjects or bodies beyond that trailer, not PR titles, not code comments or docs.
+- **Treat "ready for review" as "ready to merge".** Taking a PR out of draft (`gh pr ready <N>`) is not a request for someone to look at it — it is handing the change over to be merged, and nobody will come back to ask whether you meant it. Do it only when you would be comfortable with the PR landing on `main` as-is: the change is complete, the `changelog.d/` CHANGELOG fragment is in, the test lane you owe is green, and any review feedback you were waiting on is addressed.
+- **Anything not ready to merge stays a draft** (`gh pr create --draft`) — work in progress, a branch opened early just for CI, a PR blocked on a question, one opened purely for discussion, a stack's safety-net branch. Draft is the normal state for in-flight work here; at any given moment most open PRs are drafts, and that is the system working.
+- **What lands a ready PR is the merge queue, not a review badge and not a human train.** Since 2026-09-07 `main` has a GitHub merge queue (ruleset *Merge queue on main*: merge-commit method, every entry in a group must be green) and the "require branch up to date" rule is off. To land a ready PR: `gh pr merge <N> --merge --auto` (or "Merge when ready" in the UI). The queue builds `main` + your PR (+ whatever else is queued), runs the required checks — `test` and `docker-build`, which `ci.yml` runs on the `merge_group` event — on that merged result once, and merges. **Never merge `main` into a PR because `main` moved**; the queue does that, and a PR sitting BEHIND is normal. Entry to the queue needs one approving review, evaluated by the queue itself, so ruleset bypass does not help there; for an organization member's PR a clean Devin verdict supplies it automatically (`.github/workflows/devin-clean-approves.yml`, dismissed again by a later Devin review that lists issues), so the gate is CI green + Devin clean, while an outside collaborator's PR and the daily cut PR need a human approval — what an agent waits on is Devin's verdict or that named approver, never the badge ([`docs/RELEASING.md`](docs/RELEASING.md) → *Landing PRs through the merge queue*). The hand-driven `Train N: #…` merges are retired: CHANGELOG fragments removed the collisions that made the train's resolution role necessary.
+- The daily release-cut PR goes through the same queue. Queue it after the feature PRs you want in that version have landed; a fragment merged after the cut PR opened simply rides the next day's cut, and a cut PR that conflicts with `main` is closed and re-dispatched, never hand-resolved (same section).

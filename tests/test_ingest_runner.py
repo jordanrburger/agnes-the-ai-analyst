@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 
 def _new_corpus(slug: str) -> str:
     from src.repositories import file_corpora_repo
@@ -103,8 +105,61 @@ def test_ingest_txt_creates_chunks(e2e_env, tmp_path):
     assert row["processing_detail"]["chunk_count"] == len(chunks)
 
 
+def test_ingest_uses_preloaded_text_and_skips_the_disk_re_read(e2e_env, tmp_path):
+    """A caller that already has the document's text in memory (the
+    SharePoint crawl pipeline: `_prepare_document` converts, then
+    `_Ingestor.ingest` writes it and calls `ingest_file`) must not pay a
+    redundant read of the same content back off disk — a real, measured
+    contributor to the crawl's parent-process memory pressure (a second
+    full-size copy of the converted markdown, on top of every copy already
+    held by convert/anonymize/encode/store). Proven here by pointing
+    `storage_path` at a file that does not exist at all: if `ingest_file`
+    ever fell back to reading it, this fails loudly instead of indexing the
+    preloaded text.
+    """
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-preloaded")
+    missing_path = str(tmp_path / "does-not-exist.md")
+    file_id = _add_file(corpus_id, "doc.md", "md", missing_path)
+
+    status = ingest_file(file_id, preloaded_text="already-converted markdown body")
+    assert status == "indexed"
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "indexed"
+    chunks = corpus_chunks_repo().list_for_file(file_id)
+    assert len(chunks) == 1
+    assert chunks[0]["text"] == "already-converted markdown body"
+
+
+def test_ingest_preloaded_text_records_the_callers_image_count(e2e_env, tmp_path):
+    """The SharePoint crawl converts BEFORE calling `ingest_file` (see
+    `test_ingest_uses_preloaded_text_and_skips_the_disk_re_read`), so this
+    function has no `ExtractResult` of its own to carry `image_count` off —
+    only the caller (`_Ingestor.ingest`) knows how many embedded pictures
+    `convert_to_markdown` already disclosed in the preloaded text. Without
+    threading it through explicitly, `processing_detail.image_count` stayed
+    `0` for every crawled document, no matter how many `[image N of TOTAL
+    ... not indexed]` markers the text itself carried (live finding
+    2026-09-09)."""
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_files_repo
+
+    corpus_id = _new_corpus("ing-preloaded-images")
+    missing_path = str(tmp_path / "does-not-exist.md")
+    file_id = _add_file(corpus_id, "deck.md", "md", missing_path)
+
+    markdown = "# Slide 1\n\n[image 1 of 2 in this document — not indexed, slide 1]\n"
+    status = ingest_file(file_id, preloaded_text=markdown, image_count=2)
+
+    assert status == "indexed"
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_detail"]["image_count"] == 2
+
+
 def test_ingest_image_stays_pending_for_vision_slice(e2e_env, tmp_path, monkeypatch):
-    import src.ingest.vision as vision
+    from src.ingest import vision
 
     # Force vision off for determinism (a dev with ANTHROPIC_API_KEY set would
     # otherwise make a real API call here).
@@ -126,9 +181,11 @@ def test_ingest_unextractable_document_rejected(e2e_env, tmp_path):
     from src.repositories import corpus_files_repo
 
     corpus_id = _new_corpus("ing-rej")
-    # .docx has no lightweight fallback extractor (and docling not installed in CI)
+    # A truncated OOXML package: no reader on any image can open it. NULs on
+    # purpose — markitdown sniffs content, and ASCII bytes in a ".docx" would
+    # be read as the prose they are rather than rejected.
     doc = tmp_path / "report.docx"
-    doc.write_bytes(b"PK\x03\x04 not really a docx")
+    doc.write_bytes(b"PK\x03\x04\x00\x00 not really a docx")
     file_id = _add_file(corpus_id, "report.docx", "docx", str(doc))
 
     assert ingest_file(file_id) == "rejected"
@@ -231,6 +288,38 @@ def test_zero_chunk_document_is_needs_review(e2e_env, tmp_path, monkeypatch):
     assert row["processing_detail"]["reason"] == "extraction produced no text chunks"
 
 
+def test_ingest_preloaded_text_with_a_nul_byte_is_indexed_and_searchable(e2e_env, tmp_path):
+    """A NUL byte mid-word in converted text (a SharePoint crawl's own path:
+    `preloaded_text`) must not reject the document — PostgreSQL `text`
+    columns refuse to store `0x00` outright, which surfaced live as 261
+    rejected documents (an Oracle table export, several ordinary
+    SharePoint files) before `src.ingest.chunking._sanitize_control_chars`
+    started stripping it at the ingest boundary. Proven end to end: the
+    document indexes (not rejects) and a term either side of the stripped
+    byte finds it back through `src.ingest.retrieval.search`.
+    """
+    from src.ingest.retrieval import search
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-nul")
+    missing_path = str(tmp_path / "does-not-exist.md")
+    file_id = _add_file(corpus_id, "ap_suppliers.md", "md", missing_path)
+
+    status = ingest_file(file_id, preloaded_text="in.c_keboola_ex_db_or\x00acle_ap_suppliers table export")
+    assert status == "indexed"
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_status"] == "indexed"
+
+    chunks = corpus_chunks_repo().list_for_file(file_id)
+    assert len(chunks) == 1
+    assert "\x00" not in chunks[0]["text"]
+    assert chunks[0]["text"] == "in.c_keboola_ex_db_oracle_ap_suppliers table export"
+
+    results = search([corpus_id], "oracle_ap_suppliers")
+    assert any(r["file_id"] == file_id for r in results)
+
+
 def test_ingest_file_routes_zip_to_bundle(e2e_env, tmp_path, monkeypatch):
     """A zip row delegates to ingest_bundle (K1) instead of the prose path."""
     import src.ingest.bundle as bundle_mod
@@ -250,3 +339,96 @@ def test_ingest_file_routes_zip_to_bundle(e2e_env, tmp_path, monkeypatch):
     monkeypatch.setattr(bundle_mod, "ingest_bundle", fake_bundle)
     assert ingest_file(file_id) == "indexed"
     assert calls["args"] == (corpus_id, file_id, str(zip_path))
+
+
+def test_chunks_land_in_the_collection_the_file_is_in_when_they_are_written(e2e_env, tmp_path, monkeypatch):
+    """A move that happens WHILE a file is being ingested must not be undone
+    by the ingest finishing.
+
+    ``ingest_file`` reads the file's collection once at the top and then does
+    the slow part (extraction, OCR, embedding). A move landing in that window
+    re-homes the chunks that exist at the time and cannot touch rows the
+    ingest has yet to write — so the ingest used to write its chunks under
+    the collection the file has already left, restoring the very leak the
+    move exists to close. The collection is re-read at write time instead.
+    """
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    src_id = _new_corpus("ing-move-src")
+    dst_id = _new_corpus("ing-move-dst")
+    doc = tmp_path / "moving.txt"
+    doc.write_text("the body of a file that moves mid-ingest", encoding="utf-8")
+    file_id = _add_file(src_id, "moving.txt", "txt", str(doc))
+
+    real_extract = __import__("src.ingest.runner", fromlist=["extract_text"]).extract_text
+
+    def _extract_then_move(path, file_type):
+        # The move lands after the collection was read, before chunks exist.
+        corpus_files_repo().move_to_corpus(file_id, dst_id)
+        corpus_chunks_repo().reassign_file_corpus(file_id, dst_id)
+        return real_extract(path, file_type)
+
+    monkeypatch.setattr("src.ingest.runner.extract_text", _extract_then_move)
+    assert ingest_file(file_id) == "indexed"
+
+    assert corpus_files_repo().get(file_id)["corpus_id"] == dst_id
+    written = {ch["corpus_id"] for ch in corpus_chunks_repo().list_for_file(file_id)}
+    assert written == {dst_id}
+    assert corpus_chunks_repo().list_for_corpus(src_id) == []
+
+
+def _write_pptx_with_one_picture(path: Path) -> Path:
+    """A real ``.pptx`` (python-pptx — an existing markitdown dependency,
+    never a new one) with a single embedded picture on its one slide."""
+    import io
+    import struct
+    import zlib
+
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        + _chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00"))
+        + _chunk(b"IEND", b"")
+    )
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    slide.shapes.add_picture(io.BytesIO(png), Inches(1), Inches(1))
+    presentation.save(str(path))
+    return path
+
+
+def test_ingest_pptx_with_embedded_picture_discloses_it_in_the_chunk_and_the_detail(e2e_env, tmp_path):
+    """The live finding this pins (2026-09-09): a reader asked about content
+    that lives in a slide's picture and got an answer assembled from prose
+    instead, with no indication the picture existed at all. The indexed
+    chunk must carry an honest, located disclosure instead of a bare
+    ``PictureN.jpg`` placeholder (a name that collides across documents —
+    see ``src/ingest/convert.py``'s module docstring), and the file's own
+    ``processing_detail`` must carry the count so an admin/agent can act on
+    it without re-scanning every chunk.
+    """
+    pytest.importorskip("markitdown", reason="extraction extra not installed")
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-pptx-image")
+    deck = _write_pptx_with_one_picture(tmp_path / "architecture.pptx")
+    file_id = _add_file(corpus_id, "architecture.pptx", "pptx", str(deck))
+
+    assert ingest_file(file_id) == "indexed"
+
+    row = corpus_files_repo().get(file_id)
+    assert row["processing_detail"]["image_count"] == 1
+
+    chunks = corpus_chunks_repo().list_for_file(file_id)
+    full_text = "\n".join(c["text"] for c in chunks)
+    assert ".jpg" not in full_text
+    assert "[image 1 of 1 in this document — not indexed, slide 1]" in full_text

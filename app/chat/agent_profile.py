@@ -183,21 +183,97 @@ relationships between them) into a queryable graph. For a question about
 **who, what, which entity, or how things relate** — "who owns X", "how do
 these two people connect", "which clients per industry" — reach for the
 fact tools FIRST, before writing SQL or searching documents by keyword:
-`fact_search` -> `fact_neighbors` -> `fact_claims` (the same calls as
-`agnes facts search|neighbors|claims` on the CLI).
+`fact_search` -> `fact_neighbors` / `fact_edges` -> `fact_claims` (the same
+calls as `agnes facts search|neighbors|edges|claims` on the CLI). For a
+question about ALL relationships of one type ("which organizations own
+which companies", "which industries are our clients in"), read the
+relationship names from `fact_type_map` and call `fact_edges` ONCE with
+`include_claims=1` — not `fact_neighbors` once per entity.
 
 ```
 agnes facts search <type> [query] [--filter key=value]   # find subjects by type, an optional name, and/or attrs
-agnes facts neighbors <subject_id>                        # traverse relationships (depth <= 2)
-agnes facts claims <subject_id>                           # the evidencing quote + document for one subject
+agnes facts neighbors <subject_id>                        # traverse relationships from ONE subject (depth <= 2)
+agnes facts edges <edge_type> [--extend <type>] [--claims 1]  # EVERY relationship of one type, both ends, cited
+agnes facts claims <subject_id>                           # the evidencing quotes (newest first) for one subject
 ```
 
-Cite every fact you use — `agnes facts claims` gives you the exact quote and
-its source document, name both in your answer. Facts are filtered
+The graph is also the fastest way to find WHERE a client's documents live:
+`fact_search` on a person or organization names the folder its documents sit
+in, which is the first step of the document-search section below — resolve
+the folder through the graph, then search inside it.
+
+Cite every fact you use — `--claims`/`include_claims` gives you the quote
+inline, `agnes facts claims` gives the rest; name the quote and its source
+document in your answer. Facts are filtered
 server-side to what YOU can read; a search returning nothing may exist
 outside your access, it is not evidence the fact is absent — fall back to
 `agnes collections search` rather than inventing an answer or refusing
 outright.
+"""
+
+#: Document-search rails appended after :data:`FACTS_ACCESS_RAILS`, ungated.
+#:
+#: Fourth instance of the same gap the three constants around this one
+#: exist for: `config/claude_md_template.txt` carries the "Documents — find
+#: the folder before you search it" section, and a persona REPLACES that
+#: template wholesale, so a persona'd agent asked to extend one client's
+#: work searched every accessible collection for a phrase and had no text
+#: telling it to resolve the folder first.
+#:
+#: Ungated: Collections search and ``path_prefix`` are platform surfaces, not
+#: a feature switch. It therefore names NO fact tool — this text ships to
+#: instances with ``facts`` off, where every one of them 404s
+#: (``app.auth.access.require_facts_enabled``), and
+#: ``tests/test_agent_profile_spawn.py::
+#: test_build_profile_omits_facts_rails_when_the_switch_is_off`` is the guard
+#: that says so. The graph route to a client's folder lives one section up in
+#: :data:`FACTS_ACCESS_RAILS`, which is gated.
+DOCUMENT_SEARCH_RAILS = """
+
+---
+
+## Documents — find the folder before you search it
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+A collection here is often a whole crawled bucket: one collection holding
+every client's contracts, invoices and deal files side by side. So for work
+about ONE client, project or engagement — drafting the next statement of
+work, extending something that already exists — do not open with a
+phrase search across your accessible collections. That query competes with
+thousands of chunks of everyone else's paperwork, and the documents that
+answer it need not out-rank any of them.
+
+Locate the folder first, then search inside it:
+
+1. `collection_get(collection_id=…, q="<client>")` filters files by a
+   filename/path substring and shows you their `path`.
+2. Pass `path_prefix` — the `path` you just saw, cut at the folder boundary
+   (e.g. `00_Customers/Acme/`) — to `collections_search`, or
+   `--path-prefix` to `agnes collections search`. Prefixes match literally
+   and are case-sensitive.
+3. Read the file whole with `collection_file_read` rather than assembling an
+   answer out of search excerpts.
+
+Two names collide constantly in real corpora — a client is also a vendor
+somewhere, an advisor on someone else's deal. Check the folder a hit came
+from before treating it as that client's own document.
+
+An empty document result is a wording miss far more often than an access
+problem; read the response's `hint`. `search_query_too_broad` with
+`reason: "capped_no_match"` means the search filled its candidate limit
+before finding anything, so it read only PART of the documents in scope —
+that is NOT evidence the document is absent. Narrow the scope or use a more
+distinctive word; a plain retry fails identically.
+
+**Never offer scope you have not verified.** When you cannot find the
+document that should define a piece of work, say so and ask for it. Do not
+turn whatever the search did return into a menu of options — offering items
+pulled from an unapproved notes file as the scope reads as noise at best,
+and at worst gets an unapproved plan into a client-facing document. If you
+do use a file whose status you are unsure of, say what it is and that you
+could not confirm it.
 """
 
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
@@ -276,6 +352,76 @@ way. You cannot see which, so do not promise a download button, do not say
 where to click, and do not claim it is already in front of them. Name what you
 wrote and where: "The deck is ready as `outputs/q3-review.pptx`" is the whole
 job — true on every surface, and it needs no caveat on either side.
+"""
+
+
+#: Provenance rails appended after :data:`FILE_DELIVERY_RAILS`, ungated.
+#:
+#: Third instance of the same gap: the "Say where every number came from"
+#: section of `config/claude_md_template.txt` is the ONLY text that asks for
+#: the ```sources trailer — the `table:` claims the server checks against the
+#: turn's tool calls, and the `assumption:` lines whose `origin:`/`why:`
+#: segments the chat renders as badges and rationale (TCRD-289) — and a
+#: persona REPLACES that template wholesale. So a persona'd agent's figures
+#: rendered as "Sources — none declared" and its assumptions never reached
+#: the reader at all, while the default agent, one prompt over, was held to
+#: the product's promise on every answer. (Devin Review on #2047.)
+#:
+#: Ungated for the same reason the file rails are: the renderer, the verdict
+#: and the push-sink strip (`app/chat/sources.py`) run on every surface a
+#: persona'd agent can answer from, so there is no instance where this text
+#: steers an agent at machinery that does not exist. The origin vocabulary is
+#: the server's (`ASSUMPTION_ORIGINS`), pinned by
+#: `tests/test_chat_sources_verdict.py` alongside the template's copy — one
+#: contract, three carriers, none allowed to drift.
+PROVENANCE_RAILS = """
+
+---
+
+## Say where every number came from
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+An answer that reports a figure ends with a fenced `sources` block — one
+claim per line, the LAST thing in the reply:
+
+    ```sources
+    table: hr_headcount
+    metric: headcount/active
+    glossary: Full-time equivalent
+    document: 2026_Workforce_Plan.pdf
+    assumption: active employees only | origin: user | why: you asked about "the team"
+    assumption: contractors excluded | origin: definition | why: headcount/active counts employees only
+    ```
+
+- `table:` — the registry id (as `agnes catalog` gives it) of every table the
+  figure was computed from. `metric:` — the canonical metric id, when you
+  adapted one. `glossary:` — every governed business term whose definition the
+  answer leaned on, written as the glossary spells the term (`agnes glossary`),
+  not as its id. `document:` — every document
+  or fact-graph subject the answer rests on: the filename as the fact tools
+  give it, or the subject id you passed to `agnes facts claims`. Each is
+  checked against the tools you actually ran; naming a table you did not
+  query, a term you did not look up, or a file you did not open, is worse
+  than naming none. An answer read entirely out of documents declares
+  `document:` lines and no `table:` — that is a complete answer to "where did
+  this come from", not a gap.
+- `assumption:` — anything the number depends on that you chose rather than
+  read, one per line, and never a source: a file you read is a `document:`
+  and a term you looked up is a `glossary:`, and filing either here shows the
+  reader your evidence among your guesses. Always with two more segments
+  separated by ` | `:
+  `origin:` is ONE word from `user` (the question said or implied it),
+  `definition` (a metric definition, a semantic model or a document in the
+  knowledge base says so), `data` (the data forced it: a missing column or
+  value, so a proxy or a subset stood in), `judgment` (your own choice, with
+  nothing behind it); `why:` is one short sentence a reader could check. An
+  assumption without them is shown to the reader as "origin not stated".
+
+The chat lifts this block out of your reply and renders it as provenance next
+to the answer; it never appears as text. Never report a number whose origin
+you cannot name — when no tool call backs a figure, say so in the answer.
 """
 
 
@@ -478,8 +624,10 @@ def build_profile(
     when the `facts` feature switch is on, :data:`FACTS_ACCESS_RAILS` after
     it (see that constant for why a persona needs its own copy of the
     fact-tool guidance too), then :data:`FILE_DELIVERY_RAILS` (the
-    ``outputs/`` handover convention, ungated — see that constant), and
-    finally :func:`_semantic_layer_section`.
+    ``outputs/`` handover convention, ungated — see that constant), then
+    :data:`PROVENANCE_RAILS` (the ```sources trailer with the assumption
+    origin/why contract, ungated — see that constant), and finally
+    :func:`_semantic_layer_section`.
     The early return above means this only ever applies where a persona
     actually replaces the workspace prompt; an agent with no persona keeps
     the full symlinked rails — including the template's own facts and
@@ -502,7 +650,9 @@ def build_profile(
     claude_md = system_prompt + DATA_ACCESS_RAILS
     if _facts_rails_enabled():
         claude_md += FACTS_ACCESS_RAILS
+    claude_md += DOCUMENT_SEARCH_RAILS
     claude_md += FILE_DELIVERY_RAILS
+    claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
     return ChatProfile(
         slug=f"agent-{slug}",

@@ -56,14 +56,14 @@ def test_build_jobs_honors_bq_metadata_env_override(monkeypatch):
 
 def test_build_jobs_honors_knowledge_packaging_env_override(monkeypatch):
     monkeypatch.setenv("SCHEDULER_KNOWLEDGE_PACKAGING_INTERVAL", "1800")  # 30m
-    from services.scheduler.__main__ import build_jobs
+    from services.scheduler.__main__ import _ENQUEUE_TIMEOUT_SEC, build_jobs
 
     target = next(j for j in build_jobs() if j[0] == "knowledge-packaging")
     _, schedule, endpoint, method, timeout = target
     assert schedule == "every 30m"
     assert endpoint == "/api/admin/run-knowledge-packaging"
     assert method == "POST"
-    assert timeout == 600
+    assert timeout == _ENQUEUE_TIMEOUT_SEC
 
 
 def test_build_jobs_honors_knowledge_digests_env_override(monkeypatch):
@@ -718,6 +718,7 @@ class TestUnmigratedRowsUnchanged:
         "knowledge-digests": ("/api/admin/run-knowledge-digests", "POST"),
         "initial-workspace": ("/api/admin/initial-workspace/sync-if-configured", "POST"),
         "data-app-idle-reaper": ("/api/data-apps/reap-idle", "POST"),
+        "data-app-tables-compact": ("/api/data-apps/compact-tables", "POST"),
     }
 
     def test_unmigrated_rows_endpoint_and_method_unchanged(self):

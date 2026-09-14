@@ -88,3 +88,33 @@ def agent_config_hash(agent: Dict[str, Any]) -> str:
     }
     canonical = json.dumps(material, sort_keys=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def cost_usd_for_session(agent_id: str, session_id: str) -> float:
+    """Measured USD cost of one session, priced per row at ITS OWN model.
+
+    Deliberately not "sum the tokens, then price them at the agent's current
+    model": the agent row is mutable, so an owner who switches models while a
+    run is in flight would have the whole run repriced at the new rate — the
+    run's recorded cost would then be a number that never happened. Every
+    ``llm_usage`` row carries the model the call actually used, so summing
+    per-row cost is a measurement rather than a reconstruction.
+
+    Rows are priced through ``src.llm_pricing.cost_usd``, the one
+    model-aware, cache-aware table in the codebase.
+    """
+    from src.llm_pricing import cost_usd
+    from src.repositories import llm_usage_repo
+
+    total = 0.0
+    for row in llm_usage_repo().list_for_session(session_id, limit=_USAGE_SCAN_LIMIT):
+        if row.get("agent_id") != agent_id:
+            continue
+        total += cost_usd(
+            model=row.get("model"),
+            input_tokens=int(row.get("input_tokens") or 0),
+            output_tokens=int(row.get("output_tokens") or 0),
+            cache_read_tokens=int(row.get("cache_read_tokens") or 0),
+            cache_creation_tokens=int(row.get("cache_creation_tokens") or 0),
+        )
+    return total

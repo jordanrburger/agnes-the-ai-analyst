@@ -36,7 +36,6 @@ from app.api.builder_core import (
     ENGINE_STUB,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
-    SUGGESTIONS_DESCRIPTION,
     BuilderMessage,
     Slot,
     history_prompt_section,
@@ -237,11 +236,11 @@ def _schema(tables: List[Dict[str, Any]], groups: List[Dict[str, Any]]) -> Dict[
                 },
                 "additionalProperties": False,
             },
-            "suggestions": {
-                "type": "array",
-                "description": SUGGESTIONS_DESCRIPTION,
-                "items": {"type": "string"},
-            },
+            # No `suggestions`. Every builder page stopped rendering the model's
+            # follow-up chips — a chip is a command whose effect cannot be known
+            # before the click — so asking for them spent tokens on three sentences
+            # nothing displays. The response envelope still carries the key (empty),
+            # so no caller breaks.
         },
         "required": ["reply"],
         "additionalProperties": False,
@@ -336,9 +335,9 @@ def _stub_turn(message: str, draft: Dict[str, Any], tables: List[Dict[str, Any]]
         first = still_open[0].label if still_open else None
         return {
             "reply": (
-                f"[stub] Let's build a data package. First thing I need: {first}."
+                f"Let's build a data package. First thing I need: {first}."
                 if first
-                else "[stub] Let's build a data package. Tell me what it should carry."
+                else "Let's build a data package. Tell me what it should carry."
             ),
             "patch": {},
             "suggestions": [],
@@ -365,31 +364,35 @@ def _stub_turn_body(message: str, draft: Dict[str, Any], tables: List[Dict[str, 
             "Tell me who it is for and I will suggest the groups; I do not grant anything myself."
         ),
         "patch": patch,
-        "suggestions": ["It is for the sales team", "Add the invoice tables", "Describe it for an analyst"],
+        "suggestions": [],  # nothing renders these — see builder_core.usable_suggestions
     }
 
 
-def _llm_turn(prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+def _llm_turn(
+    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> Dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
+    from src.observability.llm_context import llm_context
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
-    return extractor.extract_json(
-        prompt=prompt,
-        max_tokens=2000,
-        json_schema=schema,
-        schema_name="package_builder_turn",
-        system=SYSTEM,
-    )
+    with llm_context(workload="builder", purpose="package_builder_turn", user_id=user_id, subject_id=subject_id):
+        return extractor.extract_json(
+            prompt=prompt,
+            max_tokens=2000,
+            json_schema=schema,
+            schema_name="package_builder_turn",
+            system=SYSTEM,
+        )
 
 
 @router.post("/builder/turn")
-async def package_builder_turn(payload: PackageTurnRequest):
+async def package_builder_turn(payload: PackageTurnRequest, user: dict = Depends(require_admin)):
     """Run one turn of the data-package builder. Proposes; never writes.
 
     Returns ``{reply, patch, suggestions}``. Nothing here creates a package
@@ -411,10 +414,14 @@ async def package_builder_turn(payload: PackageTurnRequest):
         result: Dict[str, Any] = _stub_turn(message, draft, tables)
     else:
         try:
+            # No subject_id: a data-package draft has no row until the admin
+            # presses Create — there is nothing yet to attribute this turn's
+            # calls to.
             result = await asyncio.to_thread(
                 _llm_turn,
                 _prompt(message=message, history=payload.history, draft=draft, tables=tables, groups=groups),
                 _schema(tables, groups),
+                user_id=user["id"],
             )
         except ValueError as e:
             logger.warning("package builder: no LLM configured: %s", e)

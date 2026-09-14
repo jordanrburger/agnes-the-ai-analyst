@@ -111,7 +111,7 @@ class TestPaneLifecycle:
         assert re.search(r"if \(currentId !== id\) resetBuilderPanes\(\);", markup)
 
     def test_leaving_the_builder_closes_the_preview_socket(self, markup):
-        block = re.search(r"function closeBuilder\(\) \{(.*?)\}", markup, re.S)
+        block = re.search(r"function closeBuilder\(opts\) \{(.*?)\}", markup, re.S)
         assert block and "resetBuilderPanes()" in block.group(1)
 
     def test_a_half_typed_message_survives_a_tab_switch(self, markup):
@@ -171,11 +171,21 @@ class TestThePanelShowsOnlyWhatIsConnected:
 
     def test_selecting_in_the_picker_does_not_tear_the_picker_down(self, markup):
         """A full renderBuilder would rebuild #ag-picker under the pointer,
-        closing the modal after every single pick."""
+        closing the modal after every single pick.
+
+        It does not even re-render the ROWS any more: FilterToolbar drives
+        that list and captured those row elements when the picker opened, so
+        a fresh set is a list it is no longer filtering. `syncPickerRow`
+        updates the row that changed, in place — the same rule, one notch
+        stricter.
+        """
         block = re.search(r"function afterIngredientChange\(\) \{(.*?)\n  \}", markup, re.S)
         assert block, "afterIngredientChange not found"
         body = block.group(1)
-        assert "if (picker)" in body and "renderPickerRows()" in body
+        assert "if (picker)" in body and "syncPickerRow()" in body
+        assert "renderPickerRows()" not in body, (
+            "the picker's rows are rebuilt again — the filter engine's row references go stale"
+        )
         # ...and both toggles route through it rather than re-rendering directly.
         for attr in ("data-ag-kn", "data-ag-cap"):
             handler = re.search(r"t\.hasAttribute\('" + attr + r"'\) && a\) \{(.*?)\n    \}", markup, re.S)
@@ -277,21 +287,21 @@ class TestLeavingTheBuilderAsksFirst:
         """The placeholder row exists server-side because the conversation and
         the preview both address the agent by id — so abandoning the attempt
         has to remove it, or every false start litters the list."""
-        block = re.search(r"function leaveBuilder\(\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.S)
         assert block, "leaveBuilder not found"
         body = block.group(1)
-        assert "if (isNewAgent)" in body and "discardNewAgent(a)" in body
-        disc = re.search(r"function discardNewAgent\(a\) \{(.*?)\n  \}", markup, re.S)
+        assert "if (isNewAgent)" in body and "discardNewAgent(a, opts)" in body
+        disc = re.search(r"function discardNewAgent\(a, opts\) \{(.*?)\n  \}", markup, re.S)
         assert disc and "method: 'DELETE'" in disc.group(1)
 
     def test_a_failed_discard_puts_the_row_back(self, markup):
         """Otherwise the list denies the existence of an agent the server
         still has."""
-        disc = re.search(r"function discardNewAgent\(a\) \{(.*?)\n  \}", markup, re.S)
+        disc = re.search(r"function discardNewAgent\(a, opts\) \{(.*?)\n  \}", markup, re.S)
         assert "agents.push(a); renderList();" in disc.group(1)
 
     def test_an_edited_existing_agent_is_rolled_back(self, markup):
-        block = re.search(r"function leaveBuilder\(\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.S)
         body = block.group(1)
         assert "revertToBaseline(a)" in body
         rev = re.search(r"function revertToBaseline\(a\) \{(.*?)\n  \}", markup, re.S)
@@ -300,11 +310,11 @@ class TestLeavingTheBuilderAsksFirst:
     def test_a_clean_agent_leaves_without_a_dialog(self, markup):
         """Confirming when there is nothing to lose trains people to click
         through the dialog that matters."""
-        block = re.search(r"function leaveBuilder\(\) \{(.*?)\n  \}", markup, re.S)
-        assert "if (!isDirty()) { closeBuilder(); return; }" in block.group(1)
+        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.S)
+        assert "if (!isDirty()) { closeBuilder(opts); return Promise.resolve(true); }" in block.group(1)
 
     def test_the_dialog_is_the_shared_modal_not_a_native_confirm(self, markup):
-        block = re.search(r"function leaveBuilder\(\) \{(.*?)\n  \}", markup, re.S)
+        block = re.search(r"function leaveBuilder\(opts\) \{(.*?)\n  \}", markup, re.S)
         body = block.group(1)
         assert body.count("confirmModal(") == 2
         assert "window.confirm" not in body

@@ -1603,6 +1603,39 @@ class TestDetectorWiresContradictionDetection:
         conn.close()
 
 
+class TestTheSessionScanLabelsItsLlmCalls:
+    """A scheduled session scan is a recurring, unattended cost. Every model
+    call it makes carries the ``verification`` workload, so the 15-minute
+    cadence is visible as one line in a cost report instead of scattered
+    unlabelled generations. The PURPOSE on this path is the detector's own
+    (``detector``): it is the innermost label, and inner wins."""
+
+    def test_the_extraction_call_runs_under_the_verification_workload(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        import services.session_processors.verification as verification_module
+        from src.observability.llm_context import current_llm_context
+
+        seen: list = []
+
+        class _RecordingExtractor:
+            def extract_json(self, **_kwargs):
+                seen.append(current_llm_context())
+                return {"verifications": []}
+
+        session_dir = tmp_path / "user_sessions" / "alice"
+        session_dir.mkdir(parents=True)
+        session_path = session_dir / "s.jsonl"
+        session_path.write_text(json.dumps({"role": "user", "content": "the number was wrong"}) + "\n")
+
+        processor = verification_module.VerificationProcessor(_RecordingExtractor())
+        processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
+
+        assert seen, "the detector was never called"
+        assert seen[0].workload == "verification"
+        assert seen[0].purpose == "detector"
+        conn.close()
+
+
 class TestVerificationProcessorTimeBudget:
     """Prod incident 2026-07-15: a single process_session() call looped over
     dozens of verification items, each doing an inline LLM contradiction
@@ -2244,6 +2277,109 @@ class TestSessionTranscriptsKillSwitches:
         conn.close()
 
 
+class TestMaxTurnsPerSessionKnob:
+    """issue #1971 Part 6: corporate_memory.sources.session_transcripts.
+    max_turns_per_session was documented but never read — the truncation
+    window stayed pinned to the hardcoded MAX_TURNS_PER_SESSION constant
+    regardless of what an operator set here."""
+
+    def test_config_value_is_passed_through_to_extract_verifications(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        monkeypatch.setattr(
+            "app.instance_config.get_corporate_memory_config",
+            lambda: {"sources": {"session_transcripts": {"max_turns_per_session": 3}}},
+        )
+
+        captured = {}
+        import services.session_processors.verification as verification_module
+
+        def _fake_extract_verifications(extractor, username, session_id, turns, max_turns=100):
+            captured["max_turns"] = max_turns
+            return []
+
+        monkeypatch.setattr(verification_module, "extract_verifications", _fake_extract_verifications)
+
+        session_dir = tmp_path / "user_sessions" / "eve"
+        session_dir.mkdir(parents=True)
+        (session_dir / "s.jsonl").write_text(json.dumps({"role": "user", "content": "hi"}) + "\n")
+
+        _run_verification_processor(
+            conn, _mock_extractor({"verifications": []}), session_data_dir=tmp_path / "user_sessions"
+        )
+
+        assert captured["max_turns"] == 3
+        conn.close()
+
+    def test_unset_keeps_the_built_in_default(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        monkeypatch.setattr("app.instance_config.get_corporate_memory_config", lambda: {})
+
+        captured = {}
+        import services.session_processors.verification as verification_module
+        from services.verification_detector.detector import MAX_TURNS_PER_SESSION
+
+        def _fake_extract_verifications(extractor, username, session_id, turns, max_turns=100):
+            captured["max_turns"] = max_turns
+            return []
+
+        monkeypatch.setattr(verification_module, "extract_verifications", _fake_extract_verifications)
+
+        session_dir = tmp_path / "user_sessions" / "eve"
+        session_dir.mkdir(parents=True)
+        (session_dir / "s.jsonl").write_text(json.dumps({"role": "user", "content": "hi"}) + "\n")
+
+        _run_verification_processor(
+            conn, _mock_extractor({"verifications": []}), session_data_dir=tmp_path / "user_sessions"
+        )
+
+        assert captured["max_turns"] == MAX_TURNS_PER_SESSION
+        conn.close()
+
+
+class TestBuildVerificationProcessorModelOverride:
+    """issue #1971 Part 6: corporate_memory.extraction.model applies to
+    BOTH extraction paths — mirrors TestExtractionModelOverrideKnob in
+    tests/test_corporate_memory_collector.py for the collector side."""
+
+    def test_corporate_memory_extraction_model_overrides_the_global_ai_model(self, monkeypatch):
+        from services.session_processors import verification as verification_module
+
+        monkeypatch.setattr(
+            "app.instance_config.load_instance_config",
+            lambda: {
+                "ai": {"model": "global-model", "provider": "anthropic"},
+                "corporate_memory": {"extraction": {"model": "cm-override-model"}},
+            },
+        )
+        captured = []
+        monkeypatch.setattr(
+            "connectors.llm.create_extractor_from_env_or_config",
+            lambda ai_config=None, **kw: captured.append(ai_config) or object(),
+        )
+
+        verification_module.build_verification_processor()
+
+        assert captured[0]["model"] == "cm-override-model"
+        assert captured[0]["provider"] == "anthropic"
+
+    def test_no_override_leaves_the_global_ai_config_untouched(self, monkeypatch):
+        from services.session_processors import verification as verification_module
+
+        monkeypatch.setattr(
+            "app.instance_config.load_instance_config",
+            lambda: {"ai": {"model": "global-model"}},
+        )
+        captured = []
+        monkeypatch.setattr(
+            "connectors.llm.create_extractor_from_env_or_config",
+            lambda ai_config=None, **kw: captured.append(ai_config) or object(),
+        )
+
+        verification_module.build_verification_processor()
+
+        assert captured[0]["model"] == "global-model"
+
+
 class TestVerificationPromptExcludesEngagementScopedFacts:
     """#1957: the LLM prompt over-collected one-off facts scoped to a single
     client engagement (a one-off date, price, or correction that belongs on
@@ -2251,23 +2387,43 @@ class TestVerificationPromptExcludesEngagementScopedFacts:
     and its confirmation guidance ("domain-specific (not generic)") could be
     misread as "specific to one engagement" rather than "not trivially
     generic". Both are static prompt-text fixes; pin them so they can't
-    silently regress."""
+    silently regress.
+
+    #1971 Part 2 relocated this text from the old monolithic
+    ``VERIFICATION_EXTRACT_PROMPT`` constant into
+    ``DEFAULT_DETECTION_POLICY`` — the seed value for the editable
+    ``memory-curator`` agent profile and the fallback
+    ``render_verification_prompt`` uses when that profile is missing/empty.
+    Same assertions, new home; #1957's fix is the "engagement" bullet these
+    tests pin, now phrased as "route, don't drop" (issue #1971 Part 5) rather
+    than a silent exclusion — see the updated assertion below.
+    """
 
     def test_prompt_excludes_engagement_scoped_facts(self):
-        from services.verification_detector.prompts import VERIFICATION_EXTRACT_PROMPT
+        from services.verification_detector.prompts import DEFAULT_DETECTION_POLICY
 
-        prompt = VERIFICATION_EXTRACT_PROMPT
-        assert "engagement" in prompt.lower()
-        assert "outside that one engagement" in prompt.lower()
+        # Whitespace-normalized so line-wrapping inside the policy text can't
+        # split a phrase across a fixed-column substring check.
+        normalized = " ".join(DEFAULT_DETECTION_POLICY.lower().split())
+        assert "engagement" in normalized
+        assert "outside this one engagement" in normalized
 
     def test_prompt_no_longer_conflates_domain_specific_with_generic(self):
-        from services.verification_detector.prompts import VERIFICATION_EXTRACT_PROMPT
+        from services.verification_detector.prompts import DEFAULT_DETECTION_POLICY
 
-        prompt = VERIFICATION_EXTRACT_PROMPT
-        # Whitespace-normalized so line-wrapping inside the prompt text can't
-        # split a phrase across a fixed-column substring check.
-        normalized = " ".join(prompt.lower().split())
+        normalized = " ".join(DEFAULT_DETECTION_POLICY.lower().split())
+        assert "trivially generic" in normalized
         # Old wording could be misread as "specific to one client/engagement"
         # rather than the intended "not trivially generic".
         assert "domain-specific (not generic)" not in normalized
-        assert "trivially generic" in normalized
+
+    def test_prompt_routes_engagement_scoped_facts_instead_of_dropping_them(self):
+        """#1971 Part 5: an engagement-scoped fact is no longer silently
+        excluded — the model must still return it (scope="engagement") so
+        deterministic code can route it, never drop it."""
+        from services.verification_detector.prompts import DEFAULT_DETECTION_POLICY
+
+        normalized = " ".join(DEFAULT_DETECTION_POLICY.lower().split())
+        assert 'scope="engagement"' in normalized
+        assert "still return it" in normalized
+        assert "still return it" in normalized

@@ -1,6 +1,6 @@
 ---
 name: agnes-release-process
-description: Rules for opening a PR, the CHANGELOG bullet, the daily release-cut PR, and the post-merge tag + GitHub Release. Use before opening a PR, before merge, when handling a release-cut, and when picking a version bump.
+description: Rules for opening a PR, the CHANGELOG fragment, the daily release-cut PR, and the post-merge tag + GitHub Release. Use before opening a PR, before merge, when handling a release-cut, and when picking a version bump.
 ---
 
 # Agnes release process
@@ -21,9 +21,14 @@ documents above, the master documents win — update this skill.
 
 ## CHANGELOG discipline
 
-Every PR that changes **user-visible behavior** MUST add a bullet under
-`## [Unreleased]` in `CHANGELOG.md`, grouped under Added / Changed / Fixed /
-Removed / Internal. Breaking changes are prefixed `**BREAKING**`.
+Every PR that changes **user-visible behavior** MUST add a CHANGELOG
+**fragment**: one file `changelog.d/<slug>.md` with `### Added` / `### Changed` /
+`### Fixed` / `### Removed` / `### Internal` headings and bullets (format:
+`changelog.d/README.md`). Breaking changes are prefixed `**BREAKING**`. Never
+write the bullet into `CHANGELOG.md`: its `## [Unreleased]` is assembled by the
+cut, and `tests/test_changelog_integrity.py` rejects an inline bullet with the
+fix. One file per PR is what removed the conflict that fired on every `main`
+sync (#2295).
 
 Doc-only PRs (`docs/**`, README) typically do not need a bullet. Apply
 judgment based on the diff — if the docs change describes new behavior that
@@ -36,7 +41,7 @@ follow-up PR.
 
 **A feature/fix PR never bumps `pyproject.toml`, never touches `server.json`'s
 version field, and never renames `## [Unreleased]`.** It only ever adds a
-bullet. This is deliberate: the old rule (the release-cut ships in whichever
+`changelog.d/` fragment. This is deliberate: the old rule (the release-cut ships in whichever
 PR happens to land last with content in `[Unreleased]`) raced two PRs against
 the same version number and produced a duplicated `## [X.Y.Z]` CHANGELOG
 heading on merge — see `docs/RELEASING.md` § CHANGELOG merge hazards for the
@@ -44,7 +49,8 @@ failure signature.
 
 The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 (and on manual dispatch), computes the next version from `pyproject.toml`,
-rewrites `CHANGELOG.md` + `pyproject.toml` + `server.json`, and opens a PR
+folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
+`server.json`, deletes the shipped fragments, and opens a PR
 labeled `release-cut`. A human reviews and merges it — the workflow never
 merges or tags anything itself. The cut arithmetic is pure functions in
 `scripts/release_cut.py`; use it directly for a manual/emergency cut instead
@@ -55,7 +61,8 @@ python3 scripts/release_cut.py --dry-run --json   # inspect the plan first
 python3 scripts/release_cut.py --bump patch       # write the cut, e.g. for a hotfix
 ```
 
-An empty `[Unreleased]` is a no-op (nothing written, exit 0) — safe to run
+Nothing pending (no fragment, empty `[Unreleased]`) is a no-op (nothing
+written, exit 0) — safe to run
 speculatively.
 
 ### Reviewing a PR for this rule
@@ -77,14 +84,21 @@ is enough.
 - **Major** (`X+1.0.0`): milestone, human decision only — dispatch with
   `bump=major`, never automatic.
 
-## The train-driver role
+## Landing PRs: the merge queue
 
-Merge the ready PR queue completely first, then merge the cut PR — in that
-order. Once a cut PR is open, avoid merging further feature PRs until it
-lands (they'd grow `main`'s `[Unreleased]` underneath a cut branch that
-already snapshotted an older state of that section). If the cut PR shows a
-merge conflict against a newer `main`, close it and re-dispatch
-`daily-cut.yml` rather than resolving the conflict by hand.
+Since 2026-09-07 a GitHub merge queue on `main` lands ready PRs — the
+hand-driven merge trains are retired. Queue a PR with
+`gh pr merge <N> --merge --auto` (or "Merge when ready"); the
+queue tests `main` + the queued PRs once on the `merge_group` event and merges.
+Entry needs one approving review, evaluated by the queue (bypass does not
+apply): for an organization member's PR a clean Devin verdict supplies it
+automatically; an outside collaborator's PR and the cut PR need a human
+approval. `main` no longer requires an up-to-date branch, so never merge `main` into a PR
+because `main` moved. The cut PR rides the same queue: queue it after the
+feature PRs you want in that version; a fragment merged later rides the next
+cut. If a cut PR conflicts with `main`, close it and re-dispatch
+`daily-cut.yml` rather than resolving by hand. Full text:
+`docs/RELEASING.md` → *Landing PRs through the merge queue*.
 
 ## Post-merge sequence
 

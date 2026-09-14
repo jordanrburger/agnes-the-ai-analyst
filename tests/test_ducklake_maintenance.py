@@ -145,11 +145,15 @@ class TestRegistration:
             "analytics-migrate",
             "distribution-mirror",
             "webhook-deliver",
+            "knowledge-packaging",
+            "conversation-export",
             "analytics-rebuild",
             "collections-purge",
             "corpus-extraction",
+            "corpus-extraction-shard",
             "sharepoint-acl-sync",
             "sharepoint-subtree-sweep",
+            "sharepoint-facts-extraction",
         }
 
 

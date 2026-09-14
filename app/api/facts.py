@@ -66,6 +66,7 @@ from src.audit_helpers import identity_for_audit, log_safe
 from src.repositories import audit_repo, facts_ingest_runs_repo, facts_repo
 from src.repositories.facts_pg import (
     FactNotFound,
+    FactsQueryTimeout,
     IngestBatchTooLarge,
     IngestDocumentExceedsClaimCap,
     IngestReservedStableId,
@@ -94,6 +95,8 @@ class FactsSearchRequest(BaseModel):
     filters: Optional[Dict[str, Any]] = None
     q: Optional[str] = Field(default=None, max_length=200)
     limit: int = Field(default=20, ge=1, le=100)
+    # TCRD-295: k newest readable claims inline per subject (0 = none).
+    include_claims: int = Field(default=0, ge=0, le=3)
 
 
 class FactsNeighborsRequest(BaseModel):
@@ -104,6 +107,28 @@ class FactsNeighborsRequest(BaseModel):
     depth: int = Field(default=1, ge=1, le=2)
     fanout: int = Field(default=100, ge=1, le=100)
     limit: int = Field(default=500, ge=1, le=500)
+    # TCRD-295: k newest readable claims inline per EDGE (0 = none).
+    include_claims: int = Field(default=0, ge=0, le=3)
+
+
+class FactsEdgesRequest(BaseModel):
+    """``POST /api/facts/edges`` (TCRD-295) — the relationship-shaped read.
+    ``edge_type`` names come from ``GET /api/facts/type-map``'s
+    ``edge_types`` list; nothing here knows a customer's vocabulary (spec
+    §11). ``extend_edge_type`` follows ONE more hop from every listed edge's
+    ``extend_from`` endpoint, so a two-hop question is one request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    edge_type: str = Field(min_length=1, max_length=200)
+    src_type: Optional[str] = Field(default=None, max_length=200)
+    dst_type: Optional[str] = Field(default=None, max_length=200)
+    src_id: Optional[str] = Field(default=None, max_length=200)
+    dst_id: Optional[str] = Field(default=None, max_length=200)
+    limit: int = Field(default=100, ge=1, le=100)
+    extend_edge_type: Optional[str] = Field(default=None, max_length=200)
+    extend_from: str = Field(default="dst", pattern="^(src|dst)$")
+    include_claims: int = Field(default=0, ge=0, le=3)
 
 
 DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
@@ -143,21 +168,31 @@ def facts_facets(
 
 @router.get("/type-map")
 def facts_type_map(user=Depends(get_current_user)) -> Dict[str, Any]:
-    """Live counts per node type over everything the caller can see — the
-    head of the Library's Knowledge tab, where each type is a way in.
+    """Live counts per node type AND per edge (relationship) type over
+    everything the caller can see — the head of the Library's Knowledge
+    tab, where each node type is a way in, and the cheap primer to read
+    BEFORE calling ``POST /api/facts/neighbors`` with an ``edge_types``
+    filter on a well-connected node (a live-run finding: omitting
+    ``edge_types`` because the caller had no cheap way to learn a valid
+    name pulled every relationship off the node instead of the one wanted).
 
     Same visibility gate as :func:`facts_search` with no ``type``, just
-    aggregated: a type's ``count`` is exactly how many subjects a
-    ``search(type=...)`` would let this caller reach. A type nobody can see
-    is absent rather than reported as ``0``, so the response never
-    distinguishes "no such type here" from "none you may read" — the same
-    non-disclosure ``search()`` makes. Response: ``{"types": [{"type",
-    "count"}], "total"}``, ordered by type.
+    aggregated: a node type's ``count`` is exactly how many subjects a
+    ``search(type=...)`` would let this caller reach, and an edge type's
+    ``count`` is exactly how many edges of that type
+    ``neighbors(edge_types=[that type])`` would let this caller reach from
+    somewhere. A type nobody can see is absent rather than reported as
+    ``0``, so the response never distinguishes "no such type here" from
+    "none you may read" — the same non-disclosure ``search()``/``neighbors()``
+    make. Response: ``{"types": [{"type", "count"}], "total",
+    "edge_types": [{"type", "count"}]}``, both lists ordered by type.
     """
     counts = facts_repo().count_visible_facts_by_type(user)
+    edge_counts = facts_repo().count_visible_edges_by_type(user)
     return {
         "types": [{"type": t, "count": n} for t, n in counts.items()],
         "total": sum(counts.values()),
+        "edge_types": [{"type": t, "count": n} for t, n in edge_counts.items()],
     }
 
 
@@ -175,16 +210,37 @@ def facts_search(body: FactsSearchRequest, user=Depends(get_current_user)) -> Di
     Python post-filter, which would leak a shortfall signal). ``q`` is an
     OPTIONAL free-text name lookup matched against alias natural keys ONLY
     (never claim text) — see :meth:`FactsPgRepository.search` for the
-    normalization and ranking rules. Response: ``{"subjects": [{"id",
-    "type", "aliases", "attrs", "claim_count", "quote_count", "revealed"}],
-    "limit_applied"}`` — `limit_applied` is True only when the CALLER'S OWN
-    readable result set exceeds `limit`, never a signal that grants hid
-    additional matches.
+    normalization and ranking rules; a normalized `q` shorter than four
+    characters must start a name token of the alias (``llr`` matches
+    ``llr-corp`` and ``acme-llr``, not ``fullrange``), longer ones match as
+    a substring. Response: ``{"subjects": [{"id", "type", "aliases",
+    "attrs", "claim_count", "quote_count", "revealed"}], "limit_applied",
+    "candidates_capped"?}`` — `limit_applied` is True only when the CALLER'S
+    OWN readable result set exceeds `limit`, never a signal that grants hid
+    additional matches; the additive `candidates_capped: true` (present only
+    when true) says more readable names matched `q` than the server ranks
+    per call, so the page is the best-ranked matches and the caller should
+    narrow `q` or add `type` (`filters` are evaluated after that cap and
+    cannot reach a match it excluded). A search that outlives the server's
+    statement timeout
+    answers `504 {"reason": "facts_search_timeout", "hint": ...}` with the
+    next step, never the raw database error.
     """
     try:
-        result = facts_repo().search(user, type=body.type, filters=body.filters or {}, q=body.q, limit=body.limit)
+        result = facts_repo().search(
+            user,
+            type=body.type,
+            filters=body.filters or {},
+            q=body.q,
+            limit=body.limit,
+            include_claims=body.include_claims,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except FactsQueryTimeout as exc:
+        # Typed + hinted (command-ux.md): the repository's message IS the
+        # next step. Never a bare 500 carrying the driver text.
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
@@ -218,6 +274,7 @@ def facts_neighbors(body: FactsNeighborsRequest, user=Depends(get_current_user))
             depth=body.depth,
             fanout=body.fanout,
             limit=body.limit,
+            include_claims=body.include_claims,
         )
     except FactNotFound:
         raise HTTPException(status_code=404, detail="fact_not_found")
@@ -231,8 +288,66 @@ def facts_neighbors(body: FactsNeighborsRequest, user=Depends(get_current_user))
     return result
 
 
+@router.post("/edges")
+def facts_edges(body: FactsEdgesRequest, user=Depends(get_current_user)) -> Dict[str, Any]:
+    """Every visible edge of ONE type, with both endpoints as full subjects
+    (TCRD-295). The read the five primitives lacked: "which X relate to
+    which Y" was one ``neighbors`` call per root plus one ``claims`` call
+    per citation; this is one request, optionally with a second hop
+    (``extend_edge_type`` from each edge's ``extend_from`` endpoint) and
+    the ``include_claims`` newest readable quotes inline on each edge.
+
+    Same visibility posture as :func:`facts_neighbors`, all of it in SQL
+    before ``LIMIT`` (spec §5): the edge needs its OWN readable claim (or a
+    `revealed` correction), BOTH endpoints must be independently visible to
+    the caller, and ``truncated.result`` / ``truncated.extension`` are the
+    caller's own shortfall, never a signal that grants hid more. A type the
+    caller cannot see and a type that does not exist both answer with an
+    empty page. Response: ``{"nodes": [...], "edges": [{"id", "src",
+    "dst", "type", "attrs", "claims"?}], "truncated": {"result",
+    "extension", "claims"}}``.
+    """
+    try:
+        result = facts_repo().edges(
+            user,
+            edge_type=body.edge_type,
+            src_type=body.src_type,
+            dst_type=body.dst_type,
+            src_id=body.src_id,
+            dst_id=body.dst_id,
+            limit=body.limit,
+            extend_edge_type=body.extend_edge_type,
+            extend_from=body.extend_from,
+            include_claims=body.include_claims,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    user_id, _email = identity_for_audit(user)
+    log_safe(
+        user_id=user_id,
+        action="facts.edges",
+        params={
+            "edge_type": body.edge_type,
+            "extend_edge_type": body.extend_edge_type,
+            "node_count": len(result.get("nodes", [])),
+            "edge_count": len(result.get("edges", [])),
+            "include_claims": body.include_claims,
+        },
+    )
+    return result
+
+
 @router.get("/{subject_id}/claims")
-def facts_claims(subject_id: str, user=Depends(get_current_user)) -> Dict[str, Any]:
+def facts_claims(
+    subject_id: str,
+    limit: int = Query(
+        default=25,
+        ge=1,
+        le=200,
+        description="Max claims returned, newest first (TCRD-295 cap). `limit_applied` says whether more exist.",
+    ),
+    user=Depends(get_current_user),
+) -> Dict[str, Any]:
     """The caller's readable evidence for one subject (fact or edge).
 
     Each entry carries the evidencing document's identity (``corpus_id``,
@@ -250,7 +365,7 @@ def facts_claims(subject_id: str, user=Depends(get_current_user)) -> Dict[str, A
     # collection, so no route-template gate can express the check; every
     # repo read method filters by the caller (spec §5), tested S1-S6.
     try:
-        result = facts_repo().claims(user, subject_id)
+        result = facts_repo().claims(user, subject_id, limit=limit)
     except FactNotFound:
         raise HTTPException(status_code=404, detail="fact_not_found")
     user_id, _email = identity_for_audit(user)
@@ -258,7 +373,11 @@ def facts_claims(subject_id: str, user=Depends(get_current_user)) -> Dict[str, A
         user_id=user_id,
         action="facts.claims",
         resource=f"fact:{subject_id}",
-        params={"claim_count": len(result.get("claims", []))},
+        params={
+            "claim_count": len(result.get("claims", [])),
+            "limit": limit,
+            "limit_applied": bool(result.get("limit_applied")),
+        },
     )
     return result
 
@@ -533,6 +652,14 @@ def _validate_evidence_audience(body: "FactsIngestRequest") -> None:
 def facts_ingest(body: FactsIngestRequest, user=Depends(require_admin)) -> Dict[str, Any]:
     """Ingest one facts batch (spec §7.2) — scheduler token or admin PAT.
 
+    Thin wrapper over :func:`_facts_ingest_core`, kept separate so this
+    route's signature (and OpenAPI contract) never grows an internal-only
+    parameter: :func:`connectors.sharepoint.facts_extraction._BatchShipper.
+    flush` calls :func:`_facts_ingest_core` directly, in-process, with
+    ``run_orphan_sweep=False`` (TCRD-296 C.12 — a multi-batch pass sweeps
+    ONCE, at the end, rather than once per batch) — never through this HTTP
+    surface, and never with the ability to suppress the sweep from outside.
+
     Batch caps (≤500 documents, ≤5000 claims/request) 413; a single
     document's evidence alone exceeding the claim cap is a distinct 422
     protocol error (never split across requests, per §7.2). ``documents``
@@ -559,14 +686,32 @@ def facts_ingest(body: FactsIngestRequest, user=Depends(require_admin)) -> Dict[
     Response IS the run report: ``{claims_written,
     claims_accepted_via_identity, claims_rejected: [{row, reason}],
     source_urls_rejected: [{doc_id, reason}], deferred: [...],
-    subjects_created, subjects_deleted, corrections_active: [...],
-    review_items: [...]}``.
+    subjects_created, subjects_deleted, sweep_skipped,
+    corrections_active: [...], review_items: [...],
+    edges_skipped_missing_endpoint}``.
+
+    ``sweep_skipped`` (live finding, 2026-09) is True when this batch's own
+    end-of-ingest orphan sweep backed off because a CONCURRENT facts-
+    extraction pass already held its serializing advisory lock — never an
+    error, and ``subjects_deleted`` stays accurate either way, since the
+    next pass's sweep covers whatever this one skipped rather than double-
+    counting or under-counting. See
+    :meth:`FactsPgRepository.sweep_orphans`'s "Concurrency" section.
 
     ``claims_accepted_via_identity`` (spec §8) is the subset of
     ``claims_written`` whose quote passed the verbatim gate ONLY via the
     document's own SERVER-STORED ``filename``/``path`` — never a chunk of
     its extracted text — so an operator can see how much evidence is
     filename-grounded rather than content-grounded.
+
+    ``edges_skipped_missing_endpoint`` counts an edge whose ``src``/``dst``
+    fact resolved fine but no longer existed by the time
+    :meth:`FactsPgRepository.create_edge`'s INSERT ran — a race between
+    concurrent facts-extraction passes sharing one fact graph (a
+    not-yet-evidenced fact swept as orphan by another in-flight call, or two
+    passes merging/deduplicating the same entity), never a producer mistake.
+    That one edge is skipped, never the whole batch; see
+    ``EdgeEndpointMissing`` in ``src/repositories/facts_pg.py``.
 
     ``source_urls_rejected`` (O7 follow-up) is a document's ``source_url``
     the validator dropped as invalid (``too_long`` / ``unparseable`` /
@@ -625,6 +770,14 @@ def facts_ingest(body: FactsIngestRequest, user=Depends(require_admin)) -> Dict[
     honored the crawl-time exclusion list. See
     :func:`_refuse_source_acl_excluded_documents`.
     """
+    return _facts_ingest_core(body, user)
+
+
+def _facts_ingest_core(body: FactsIngestRequest, user, *, run_orphan_sweep: bool = True) -> Dict[str, Any]:
+    """The implementation :func:`facts_ingest` (the HTTP route) wraps —
+    see ITS docstring for the full producer contract (batch caps, gates,
+    response shape). The ONLY behavior this adds is ``run_orphan_sweep``
+    (TCRD-296 C.12), never reachable from the route itself."""
     _validate_evidence_audience(body)
     _refuse_undeclared_anonymize_marked_corpora(body)
     _refuse_source_acl_excluded_documents(body)
@@ -634,6 +787,7 @@ def facts_ingest(body: FactsIngestRequest, user=Depends(require_admin)) -> Dict[
             full_documents=body.full_documents,
             nodes=body.nodes,
             edges=body.edges,
+            run_orphan_sweep=run_orphan_sweep,
         )
     except IngestBatchTooLarge as exc:
         raise HTTPException(status_code=413, detail=exc.detail)
@@ -677,6 +831,7 @@ def facts_ingest(body: FactsIngestRequest, user=Depends(require_admin)) -> Dict[
             review_items=report.get("review_items", []),
             anonymization=body.anonymization.model_dump() if body.anonymization else None,
             llm_usage=body.llm_usage.model_dump(exclude_none=True) if body.llm_usage else None,
+            edges_skipped_missing_endpoint=report.get("edges_skipped_missing_endpoint", 0),
         )
     except Exception:  # noqa: BLE001 — never let a report-write failure look like an ingest failure
         logger.warning("facts.ingest: failed to persist the run report (ingest itself succeeded)", exc_info=True)
@@ -799,9 +954,9 @@ def list_ingest_runs(
     priced; see :meth:`FactsIngestRunsPgRepository.llm_usage_rollup` for
     why it is never a fabricated precise number). It covers EVERY run this
     instance has ever persisted, not just the ``limit``-bounded ``runs``
-    list above, and is instance-wide rather than per-connection (same
-    interim limitation as ``distinct_corpus_ids``'s "scope collections"
-    heuristic) — a per-connection split is a documented follow-up once a
-    real connection-to-collection mapping exists."""
+    list above, and is instance-wide rather than per-connection — see that
+    method's own docstring for why (an ingest run report carries no
+    connection id to split on, unlike ``_sharepoint_pipeline_cell``'s
+    crawl/extract/facts counts)."""
     repo = facts_ingest_runs_repo()
     return {"runs": repo.list_recent(limit=limit), "llm_usage_totals": repo.llm_usage_rollup()}

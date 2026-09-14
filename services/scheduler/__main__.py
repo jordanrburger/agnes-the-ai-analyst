@@ -408,6 +408,34 @@ def _acl_sync_schedule() -> str:
         hours = 4
     schedule = f"every {hours}h"
     return schedule if is_valid_schedule(schedule) else "every 4h"
+
+
+def _conversation_export_schedule() -> Optional[str]:
+    """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
+    job (design 2026-09-08 §3.12, Task 11), or ``None`` when
+    ``observability.conversation_export.endpoint`` is unset — the row is
+    then omitted from :func:`build_jobs` entirely, mirroring
+    :func:`_extraction_schedule`'s off-by-default registration discipline
+    above: this is an opt-in feature, so absent config means no scheduler
+    row at all, not a guessed default cadence.
+
+    The handler itself (``app/worker/kinds_conversation_export.py``) ALSO
+    re-checks the same config before doing any work — belt-and-braces
+    against a stray/stale manual enqueue, same posture as
+    ``_run_ducklake_maintenance``'s own backend re-check.
+    """
+    try:
+        from app.instance_config import get_conversation_export_config
+
+        config = get_conversation_export_config()
+    except Exception:
+        logger.exception("scheduler: failed to read observability.conversation_export config")
+        return None
+    if config is None:
+        return None
+    return _seconds_to_schedule(config["interval_minutes"] * 60)
+
+
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
 #: sweep has a default cadence where the extraction sweep above has none.
 _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT = "daily 04:30"
@@ -426,9 +454,7 @@ def _sharepoint_webhook_feature_enabled() -> bool:
     try:
         from app.instance_config import feature_enabled
 
-        return bool(
-            feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False)
-        )
+        return bool(feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False))
     except Exception:
         logger.exception("scheduler: failed to read sharepoint.enabled")
         return False
@@ -610,6 +636,19 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-subtree-sweep": {
         "kind": "sharepoint-subtree-sweep",
         "idempotency_key": "sharepoint-subtree-sweep",
+    },
+    # design 2026-09-08 §3.12, Task 11: conversation-corpus export push
+    # sink. The handler (app/worker/kinds_conversation_export.py) no-ops
+    # when observability.conversation_export.endpoint is unset, when the
+    # content-export policy excludes workload chat, or on a DuckDB-backed
+    # instance — same harmless-unconditional-enqueue posture as
+    # ducklake-maintenance above. This row itself is registered only when
+    # an endpoint IS configured (see _conversation_export_schedule below),
+    # unlike ducklake-maintenance/sharepoint-acl, which enqueue
+    # unconditionally and rely solely on the handler's own no-op.
+    "conversation-export": {
+        "kind": "conversation-export",
+        "idempotency_key": "conversation-export",
     },
 }
 
@@ -906,9 +945,24 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             1800,
         ),
-        # K3 (#798): per-collection knowledge.duckdb artifact rebuild.
-        # Fingerprint-only when nothing changed since the last pass.
-        ("knowledge-packaging", _seconds_to_schedule(kpkg), "/api/admin/run-knowledge-packaging", "POST", 600),
+        # K3 (#798); TCRD-296 synthesis C.15: per-collection knowledge.duckdb
+        # artifact rebuild. `/api/admin/run-knowledge-packaging` is now a
+        # thin enqueue of the `knowledge-packaging` worker job kind (was:
+        # ran the pass INLINE on this HTTP call, with only this scheduler
+        # client timeout bounding it — the live incident that fix closes,
+        # see src.knowledge_packaging's module docstring). Short
+        # _ENQUEUE_TIMEOUT_SEC, same as every other enqueue-only row below,
+        # since the call now just inserts a job row and returns. A 409
+        # (idempotency-key dedupe — a previous run is still `queued`/
+        # `running`) is expected, not an error: `_run_job` logs it as a
+        # warning and moves on, exactly like every other dedupe-guarded row.
+        (
+            "knowledge-packaging",
+            _seconds_to_schedule(kpkg),
+            "/api/admin/run-knowledge-packaging",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+        ),
         # K4 (#799): maintained-digest regeneration. Fingerprint-only when
         # idle; LLM call only when a digest's sources or instructions
         # changed. Longer 900s timeout — same job class as corporate-memory
@@ -918,6 +972,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Lightweight operation that runs every 5m by default; the actual
         # VM cleanup runs out-of-band via jobs.
         ("data-app-idle-reaper", _seconds_to_schedule(reap), "/api/data-apps/reap-idle", "POST", 120),
+        # App-owned tables nightly compaction sweep (data-apps write-back
+        # path, task G): merges each declared table's parquet parts older
+        # than `tables_compact_after_hours` into one `compact-*` part.
+        # Fixed daily slot, not an interval env var — 06:15 is free (offset
+        # from audit-prune 05:30 / retention-prune 05:45 above).
+        ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
     ]
 
     # Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B).
@@ -991,6 +1051,28 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    # design 2026-09-08 §3.12, Task 11: conversation-corpus export push
+    # sink. `_conversation_export_schedule()` -> None omits this row
+    # entirely (off by default — an operator must set
+    # `observability.conversation_export.endpoint` to turn it on), same
+    # registration discipline as `extraction-run-due`/
+    # `sharepoint-subscriptions-renew` above. Enqueues via `/api/jobs`
+    # (see `_ENQUEUE_BODIES`) rather than running inline — the handler can
+    # legitimately walk the whole conversation history on a cold-start
+    # backfill.
+    conversation_export_sched = _conversation_export_schedule()
+    if conversation_export_sched is not None:
+        jobs.append(
+            (
+                "conversation-export",
+                conversation_export_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["conversation-export"],
+            )
+        )
+
     return jobs
 
 
@@ -1032,17 +1114,13 @@ def _call_api(
             logger.warning(f"Job {endpoint}: HTTP {resp.status_code} - {resp.text[:200]}")
             return False
     except Exception as e:
-        logger.error(f"Job {endpoint} failed: {e}")
-        try:
-            from src.observability import get_posthog
-
-            get_posthog().capture_exception(
-                e,
-                distinct_id="system",
-                properties={"job": endpoint, "method": method, "component": "scheduler"},
-            )
-        except Exception:
-            logger.exception("PostHog capture_exception failed in scheduler")
+        logger.error(
+            "Job %s failed: %s",
+            endpoint,
+            e,
+            exc_info=e,
+            extra={"event": "component_error", "component": "scheduler", "job": endpoint, "method": method},
+        )
         return False
 
 
