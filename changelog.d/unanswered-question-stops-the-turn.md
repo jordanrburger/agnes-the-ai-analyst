@@ -7,7 +7,9 @@
   built on invented answers. An unanswered approval keeps the gentler treatment —
   the first one denies with the same stop-shaped wording, two in a row end the
   turn. Both runtimes (in-sandbox runner and the `kai-agent` engine provider)
-  behave identically; see `docs/cloud-chat.md`.
+  behave identically, and the transcript says what happened in plain words
+  rather than the generic "that took too long, try a narrower question" —
+  the question was fine, the reader was away. See `docs/cloud-chat.md`.
 
 ### Changed
 - **Question cards now wait 30 minutes, not 5.** `chat.question_timeout_seconds`
