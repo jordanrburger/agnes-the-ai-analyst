@@ -240,12 +240,27 @@ class GlinerSchema:
 
 
 def load_model(path: Path) -> dict[str, Any]:
-    """ontology.yaml -> the Ossie semantic model, via the REAL translator."""
+    """ontology.yaml -> the Ossie semantic model, via the REAL translator.
+
+    `translate_ontology` returns a WRAPPER document -- `{"version", 
+    "semantic_model": [...]}` -- not the model. Returning the wrapper makes
+    `model.get("datasets")` None, which yields an EMPTY GLiNER schema: zero
+    entities, zero relations, zero attrs. Every GLiNER arm then extracts
+    nothing and scores 0.0 across the board, which reads as "the model is
+    useless" rather than "the harness is broken". Unwrap.
+    """
     from scripts.ontology.import_ontology import translate_ontology
 
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     model_text, _report = translate_ontology(raw)
-    return yaml.safe_load(model_text)
+    document = yaml.safe_load(model_text)
+    models = document.get("semantic_model") or []
+    if not models:
+        raise OntologyMismatch(
+            "translate_ontology returned no semantic_model; an empty schema "
+            "would score every GLiNER arm at zero for a harness reason"
+        )
+    return models[0]
 
 
 def _node_datasets(model: dict[str, Any]) -> list[dict[str, Any]]:
