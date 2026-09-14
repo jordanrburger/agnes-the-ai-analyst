@@ -1742,6 +1742,13 @@
     els.desc.value = '';
     els.status.value = 'prod';
     els.category.value = '';
+    /* The one field the reset forgot. Every other value here is cleared per
+       open, so the previous package's suggested questions survived into the
+       next CREATE and were POSTed with it — an admin who edited Revenue and
+       then made a new package shipped Revenue's questions on it, silently, and
+       the landing then offered them against data they were not written for.
+       Edit mode overwrites this from the API in `hydratePackage`. */
+    els.questions.value = '';
     els.groups.innerHTML = '';
     els.err.hidden = true;
     syncSubmitGate();

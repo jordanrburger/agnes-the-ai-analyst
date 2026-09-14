@@ -32,7 +32,7 @@ const $ = (id) => document.getElementById(id);
 let _submitPrompt = null;
 let _fillComposer = null;
 // The server-rendered capability snapshot (chat.js passes it in). Null means
-// "unknown", never "empty" — see buildSuggestedActions().
+// "unknown", never "empty" — the distinction every render path branches on.
 let _capabilities = null;
 
 // ---- Greeting -------------------------------------------------------------
@@ -56,7 +56,9 @@ function fixGreeting() {
 // Conversation starters. Clicking a suggested-action item sends the task's
 // `opener` as the first user message, which starts a chat where Agnes asks what
 // it needs and guides the user to the goal. Suggested-next-actions rows are
-// derived from these via buildSuggestedActions() below.
+// server-resolved now (`_chat_agent_reach`) and arrive already filtered; the
+// client-side builder these fed is gone, because only the server can see
+// grants, readiness and the tool floor.
 //
 // Task shape:
 //   id           stable slug
@@ -424,17 +426,23 @@ function _renderActionCard(action) {
  *  can see the package names, and the absence of questions under them is
  *  otherwise indistinguishable from a row that never finished loading.
  *
- *  No call to action, for anybody. `example_questions` has no authoring
- *  surface in the web UI at all (`PATCH /api/data-packages/{id}` is the only
- *  writer), so a button here would land an admin on a page that cannot do the
- *  thing it promised. Recorded as blocked rather than papered over. */
+ *  No call to action, for anybody — for now, and no longer for the original
+ *  reason. `example_questions` had no authoring surface at all when this was
+ *  written (`PATCH /api/data-packages/{id}` was the only writer), so a button
+ *  would have landed an admin on a page that could not do the thing it
+ *  promised. There IS one now: "Questions to suggest" in the package drawer.
+ *  Whether an admin should be offered it from HERE is a content decision, not
+ *  a technical block — this row has no audience to branch on, and the hero
+ *  above it is already the page's one call to action. Left as a statement
+ *  until that is decided, rather than grown a second CTA by default. */
 function _renderSuggestionNote(list, state) {
   if (state !== "unauthored") return false;
   const li = document.createElement("li");
   li.className = "rdb-action-note";
-  // No "yet". There is no authoring surface for `example_questions` in the
-  // web UI, so "yet" points at a door that does not exist — and this is the
-  // one empty an admin could otherwise fix.
+  // No "yet", still — but for the reader now, not for the schema. Most people
+  // seeing this line cannot author a question for this data, and "yet"
+  // promises them somebody else's action. (It used to say there was no door at
+  // all; there is one now, in the package drawer.)
   li.textContent = "No suggested questions for this data.";
   list.appendChild(li);
   return true;
