@@ -388,7 +388,7 @@ class TestCoordinatorCancel:
             c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
         rs = [r for r in _records(out) if r["op_id"] == "c1"]
         assert len(rs) == 1
-        assert rs[0]["type"] == "CLI_ERROR" and rs[0]["code"] == "internal_error"
+        assert rs[0]["type"] == "CLI_ERROR" and rs[0]["code"] == "transport_error" and rs[0]["reason"] == "internal"
         assert c.pending_cancel["resolved"] is True
 
 
@@ -466,3 +466,231 @@ class TestRunTurn:
         j.run_turn(c, "t1", "x")
         assert len(calls) == 1 and isinstance(calls[0], RuntimeError)
         assert _records(out) == []  # no TURN_END was ever written
+
+
+class _Harness:
+    """Coordinator with recording fakes for pool, control, hard_exit."""
+
+    def __init__(self, **kw):
+        self.out = io.BytesIO()
+        self.pool: list = []
+        self.control: list = []
+        self.exits: list[int] = []
+        self.coord = j.Coordinator(
+            output=j.Output(self.out),
+            session_id="s1",
+            turn_runner=lambda c, op_id, text: None,
+            control_runner=lambda fn: self.control.append(fn),
+            pool_runner=lambda fn: (self.pool.append(fn) or True) if len(self.pool) < j.POOL_QUEUE_MAX else False,
+            hard_exit=lambda code: self.exits.append(code),
+            cli_version="test",
+            **kw,
+        )
+
+    def records(self):
+        return _records(self.out)
+
+    def run_pool(self):
+        while self.pool:
+            self.pool.pop(0)()
+
+    def run_control(self):
+        while self.control:
+            self.control.pop(0)()
+
+
+class TestHistoryAndUpload:
+    def test_history_returns_capped_messages_and_does_not_clear_uncertain(self, monkeypatch):
+        h = _Harness()
+        h.coord.uncertain_op_id = "t0"
+        body = {
+            "session_id": "s1",
+            "agent_id": "a1",
+            "state": "active",
+            "messages": [{"id": "1", "role": "user", "content": "x", "tool_calls": None, "created_at": "t"}],
+        }
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(200, body))
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["type"] == "OP_RESULT" and r["op"] == "history"
+        assert r["result"] == {
+            "state": "active",
+            "agent_id": "a1",
+            "messages": body["messages"],
+            "history_truncated": False,
+        }
+        assert h.coord.uncertain_op_id == "t0"
+
+    def test_history_http_error(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(404, {"detail": {"code": "session_not_found"}}))
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and r["status"] == 404
+
+    def test_upload_missing_file_is_upload_failed_without_network(self, monkeypatch, tmp_path):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("no network expected"))
+        h.coord.handle(
+            j.Command("upload", "u1", {"path": str(tmp_path / "nope.csv"), "kind": "data", "as_table": None})
+        )
+        h.run_pool()
+        assert h.records()[-1]["code"] == "upload_failed"
+
+    def test_upload_posts_multipart_and_returns_body(self, monkeypatch, tmp_path):
+        f = tmp_path / "d.csv"
+        f.write_text("a,b\n1,2\n")
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen.update(path=path, data=kw["data"], filename=kw["files"]["file"][0])
+            return _FakeResp(200, {"ok": True, "table": "t"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h = _Harness()
+        h.coord.handle(j.Command("upload", "u1", {"path": str(f), "kind": "data", "as_table": "t"}))
+        h.run_pool()
+        assert seen == {
+            "path": "/api/chat/uploads",
+            "data": {"kind": "data", "register_as_table": "true", "table_name": "t"},
+            "filename": "d.csv",
+        }
+        assert h.records()[-1]["result"] == {"ok": True, "table": "t"}
+
+    def test_pool_queue_full(self):
+        h = _Harness()
+        for i in range(j.POOL_QUEUE_MAX + 1):
+            h.coord.handle(j.Command("history", f"h{i}", {}))
+        assert h.records()[-1]["reason"] == "queue_full"
+
+    def test_late_pool_result_after_shutdown_is_discarded(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(
+            j, "api_get", lambda path, **kw: _FakeResp(200, {"state": "active", "agent_id": "a", "messages": []})
+        )
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.coord.shutdown("exit", 0)
+        n = len(h.records())
+        h.run_pool()
+        assert len(h.records()) == n
+        assert next(r for r in h.records() if r["op_id"] == "h1") == {
+            "type": "CLI_ERROR",
+            "op_id": "h1",
+            "op": "history",
+            "code": "transport_error",
+            "reason": "closing",
+            "message": "shutting down",
+            "side_effects": "possible",
+        }
+
+
+class TestDelete:
+    def test_delete_is_exclusive_and_exits(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_delete", lambda path, **kw: _FakeResp(204))
+        h.coord.handle(j.Command("delete", "d1", {}))
+        assert h.coord.phase == "deleting"
+        h.coord.handle(j.Command("send", "t1", {"input": "x"}))
+        assert h.records()[-1]["code"] == "session_deleting"
+        h.run_control()
+        r = h.records()
+        assert r[-2] == {"type": "OP_RESULT", "op_id": "d1", "op": "delete", "ok": True, "result": {"confirmed": True}}
+        assert r[-1]["type"] == "CLI_EXIT" and r[-1]["reason"] == "deleted" and r[-1]["exit_code"] == 0
+        assert h.exits == [0]
+
+    def test_delete_failure_still_exits_with_1(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_delete", lambda path, **kw: _FakeResp(500, {"detail": "boom"}))
+        h.coord.handle(j.Command("delete", "d1", {}))
+        h.run_control()
+        r = h.records()
+        assert r[-2]["result"]["confirmed"] is False and r[-2]["result"]["error"]["status"] == 500
+        assert r[-1]["reason"] == "deleted" and r[-1]["exit_code"] == 1 and h.exits == [1]
+
+    def test_delete_during_turn_ends_turn_cancelled_locally_first(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_delete", lambda path, **kw: _FakeResp(204))
+        h.coord.handle(j.Command("send", "t1", {"input": "x"}))
+        h.coord.turn_headers("t1")
+        h.coord.handle(j.Command("delete", "d1", {}))
+        te = next(r for r in h.records() if r["type"] == "TURN_END")
+        assert te["outcome"] == "cancelled_locally" and te["request_state"] == "admitted"
+
+
+class TestShutdown:
+    def test_exit_writes_terminal_records_in_order_and_hard_exits(self):
+        h = _Harness()
+        h.coord.handle(j.Command("send", "t1", {"input": "x"}))  # turn:starting
+        h.coord.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))  # latched
+        h.coord.handle(j.Command("history", "h1", {}))  # queued
+        h.coord.shutdown("exit", 0)
+        types = [(r["type"], r.get("op_id")) for r in h.records()]
+        assert types == [("TURN_END", "t1"), ("OP_RESULT", "c1"), ("CLI_ERROR", "h1"), ("CLI_EXIT", None)]
+        te = h.records()[0]
+        assert te["outcome"] == "cancelled_locally" and te["request_state"] == "unknown"
+        assert h.records()[1]["result"] == {"request_sent": False, "applied": None}
+        assert h.records()[-1] == {
+            "type": "CLI_EXIT",
+            "op_id": None,
+            "reason": "exit",
+            "exit_code": 0,
+            "session_id": "s1",
+        }
+        assert h.exits == [0]
+
+    def test_shutdown_is_idempotent_and_nothing_after_cli_exit(self):
+        h = _Harness()
+        h.coord.shutdown("eof", 0)
+        n = len(h.records())
+        h.coord.shutdown("exit", 0)
+        h.coord.emit(j.event_record("t9", None, {"type": "RUN_STARTED"}))
+        h.coord.handle(j.Command("send", "t2", {"input": "x"}))
+        assert len(h.records()) == n
+
+    def test_fatal_precedes_completion_records(self):
+        h = _Harness()
+        h.coord.handle(j.Command("send", "t1", {"input": "x"}))
+        h.coord.fatal_from_worker(SystemExit(2))
+        r = h.records()
+        assert [x["type"] for x in r] == ["FATAL", "TURN_END", "CLI_EXIT"]
+        assert r[0]["code"] == "version_floor" and r[-1]["exit_code"] == 2 and h.exits == [2]
+
+    def test_internal_error_maps_to_internal_exit_1(self, capsys):
+        h = _Harness()
+        h.coord.fatal_from_worker(RuntimeError("bug"))
+        assert h.records()[0]["code"] == "internal" and h.exits == [1]
+        assert "RuntimeError: bug" in capsys.readouterr().err
+
+    def test_broken_pipe_skips_cli_exit(self):
+        class Boom(io.BytesIO):
+            def write(self, b):
+                raise BrokenPipeError()
+
+        h = _Harness()
+        h.coord.output = j.Output(Boom())
+        h.coord.fatal_from_worker(BrokenPipeError())
+        assert h.exits == [1]
+
+
+class TestRunJsonlStartup:
+    def test_protocol_mismatch_refuses_before_network(self, monkeypatch, capsys):
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("no network"))
+        exits = []
+        monkeypatch.setattr(j, "_hard_exit", lambda code: exits.append(code))
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+        code = j.run_jsonl(slug="bot", session_id=None, expected_protocol=2)
+        out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
+        assert [r["type"] for r in out] == ["HELLO", "FATAL", "CLI_EXIT"]
+        assert out[1]["code"] == "protocol_unsupported" and out[2]["exit_code"] == 2 and code == 2
+
+    def test_startup_failure_after_create_reports_session_id(self, monkeypatch, capsys):
+        monkeypatch.setattr("cli.commands.chat.api_post", lambda *a, **kw: _FakeResp(201, {"session_id": "s-new"}))
+        monkeypatch.setattr("cli.commands.chat.api_get", lambda *a, **kw: _FakeResp(500, {"detail": "x"}))
+        monkeypatch.setattr(j, "_hard_exit", lambda code: None)
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+        j.run_jsonl(slug="bot", session_id=None, expected_protocol=None)
+        out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
+        assert out[1]["type"] == "FATAL" and out[1]["code"] == "startup_failed" and out[1]["session_id"] == "s-new"
+        assert out[2]["type"] == "CLI_EXIT" and out[2]["exit_code"] == 1

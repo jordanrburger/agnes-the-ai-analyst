@@ -1,30 +1,41 @@
-"""`agnes chat --jsonl` — machine-readable session protocol, pure core.
+"""`agnes chat --jsonl` — machine-readable session protocol.
 
 Implements the stdin/stdout JSON-lines protocol described in
 `docs/superpowers/specs/2026-09-14-cli-chat-jsonl-session-protocol-design.md`:
 constants (limits, capabilities, deadlines), stdout record builders, stdin
 command parsing/validation, size-capping of history and SSE payloads,
-`TURN_END` outcome classification, and the `Coordinator` state machine that
-drives one session's `send`/`cancel` lifecycle plus the `run_turn` worker
-body that streams a turn's SSE events into it. `history`/`upload`/`delete`/
-`exit` and the `run_jsonl` entry point (the pool of control/turn workers,
-graceful shutdown) land in a later task on top of this.
+`TURN_END` outcome classification, the `Coordinator` state machine that
+drives one session's lifecycle (`send`/`cancel`/`history`/`upload`/
+`delete`/`exit`), the `run_turn` worker body that streams a turn's SSE
+events into it, the control/pool worker threads, the shutdown coordinator,
+and the `run_jsonl` entry point.
 
 Caveat inherited from the spec: this mode cannot prove that a session has
 no running execution — `cancel`/`delete` outcomes that depend on the
 server's state after a dropped connection are reported as `unknown`/`null`
 rather than guessed.
+
+Startup-phase command queuing (spec: commands are accepted right after
+`HELLO`, before `SESSION`) is satisfied by construction: `run_jsonl` does
+not start reading stdin until `SESSION` has been written, and the OS pipe
+buffers whatever the client sent in the meantime (64 KiB+, far beyond any
+realistic burst of early commands) — no separate queue is built for it.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import queue
+import signal
+import sys
 import threading
+import traceback
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, BinaryIO, NamedTuple
 
-from cli.client import AgnesTransportError, ApiSseError, api_post
+from cli.client import AgnesTransportError, ApiSseError, RedirectHardStop, api_delete, api_get, api_post
 
 PROTOCOL = 1
 LIMITS = {
@@ -208,7 +219,7 @@ def op_result(op_id: str, op: str, result: dict) -> dict:
     }
 
 
-def cli_error(op_id: str | None, op: str, code: str, message: str, **extra: Any) -> dict:
+def cli_error(op_id: str | None, op: str | None, code: str, message: str, **extra: Any) -> dict:
     return {
         "type": "CLI_ERROR",
         "op_id": op_id,
@@ -340,9 +351,44 @@ def serialize(record: dict) -> bytes:
     return json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
 
 
+def _response_body(resp: Any) -> Any:
+    """Best-effort JSON body of an httpx-like response, for an error record."""
+    try:
+        return resp.json()
+    except ValueError:
+        return resp.text
+
+
 # --------------------------------------------------------------------------
 # Runtime: Output, Coordinator, the turn worker
 # --------------------------------------------------------------------------
+
+
+def _hard_exit(code: int) -> None:
+    """Module-level so tests can monkeypatch it; the real process's exit.
+
+    Flushes stdout/stderr best-effort — a broken pipe here is irrelevant,
+    the process is exiting anyway — then calls `os._exit`, which skips
+    `atexit`/`finally` machinery entirely. Nothing in this process needs
+    that: httpx connections close via the OS, and there is no log file to
+    flush.
+    """
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        os._exit(code)
+
+
+def _arm_hard_deadline(code: int) -> None:
+    """Arm a daemon timer that force-exits after `HARD_EXIT_S` regardless.
+
+    Guarantees the process cannot hang forever behind a full stdout pipe
+    or a coordinator stuck waiting on its own lock.
+    """
+    timer = threading.Timer(HARD_EXIT_S, os._exit, [code])
+    timer.daemon = True
+    timer.start()
 
 
 class Output:
@@ -352,8 +398,9 @@ class Output:
     `write` flushes after every record — this protocol has no framing
     beyond the trailing newline, so a reader blocked on a line needs each
     record delivered promptly rather than batched behind stdio buffering.
-    A `BrokenPipeError` (reader went away) propagates to the caller, which
-    is the top-level `run_jsonl` loop's job (Task 6) to handle.
+    A `BrokenPipeError` (reader went away) propagates to the caller —
+    `Coordinator.shutdown`'s `_safe_write` is the one place that catches
+    it; everywhere else it is left to reach `fatal_from_worker`.
     """
 
     def __init__(self, stream: BinaryIO) -> None:
@@ -365,15 +412,15 @@ class Output:
 
 
 class Coordinator:
-    """Owns one session's `send`/`cancel` lifecycle and stdout.
+    """Owns one session's `send`/`cancel`/pool/delete lifecycle and stdout.
 
     `lock` is both the state lock and the stdout lock: every state mutation
     and every stdout write happens while holding it, and no network call is
     ever made while holding it (`_dispatch_cancel` drops the lock before
-    calling `api_post` and re-takes it only to validate/write the result).
-    This makes a `send` read right after a `TURN_END` write consistent, and
-    keeps stdout free of write games between two op handlers running on
-    different threads.
+    calling `api_post` and re-takes it only to validate/write the result;
+    same for the pool jobs and `_run_delete`). This makes a `send` read
+    right after a `TURN_END` write consistent, and keeps stdout free of
+    write games between two op handlers running on different threads.
 
     `phase` is one of `"idle"`, `"turn:starting"`, `"turn:running"`,
     `"deleting"`, `"closing"`. `generation` counts admitted turns (bumped
@@ -391,6 +438,12 @@ class Coordinator:
     no admitted request to cancel yet; `turn_headers` promotes it to
     dispatched once the turn is admitted, and `turn_done` resolves it
     locally (never touching the network) if the turn concludes first.
+
+    `outstanding` maps op_id -> op name for every queued/running `history`/
+    `upload` pool job, so `shutdown` can claim terminal-record ownership of
+    each one. `pool_runner`, `control_runner`, `hard_exit` and `pool` are
+    injected so tests can substitute recorders for the real thread pools
+    and `os._exit`; `pool_runner=None` refuses every pool op up front.
     """
 
     def __init__(
@@ -401,12 +454,20 @@ class Coordinator:
         turn_runner: Callable[[Coordinator, str, str], None],
         control_runner: Callable[[Callable[[], None]], None],
         archived: bool = False,
+        pool_runner: Callable[[Callable[[], None]], bool] | None = None,
+        hard_exit: Callable[[int], None] = _hard_exit,
+        cli_version: str = "unknown",
+        pool: _Pool | None = None,
     ) -> None:
         self.output = output
         self.session_id = session_id
         self.turn_runner = turn_runner
         self.control_runner = control_runner
         self.archived = archived
+        self.pool_runner = pool_runner
+        self.hard_exit = hard_exit
+        self.cli_version = cli_version
+        self.pool = pool
         self.lock = threading.Lock()
         self.phase = "idle"
         self.generation = 0
@@ -416,6 +477,10 @@ class Coordinator:
         self.finished_ops: dict[str, str] = {}  # op_id -> remote_state of past sends
         self.pending_cancel: dict[str, Any] | None = None
         self.consumed: set[str] = set()
+        self.outstanding: dict[str, str] = {}  # op_id -> op name, queued/running pool work
+        self.pipe_broken = False
+        self.exited = False
+        self.signal_reason: str | None = None  # set by a signal handler, checked by the main loop
 
     # ---- output ---------------------------------------------------------
 
@@ -429,9 +494,25 @@ class Coordinator:
         with self.lock:
             self.emit_locked(record)
 
+    def _safe_write(self, record: dict) -> None:
+        """Write one `shutdown` record, swallowing a broken stdout pipe.
+
+        Once the pipe is known broken, every further shutdown write
+        (`CLI_EXIT` included) is silently skipped — the spec's "on EPIPE
+        nothing further is written to stdout".
+        """
+        if self.pipe_broken:
+            return
+        try:
+            self.output.write(record)
+        except BrokenPipeError:
+            self.pipe_broken = True
+
     # ---- commands ---------------------------------------------------------
 
     def handle(self, cmd: Command) -> None:
+        if self.exited:
+            return
         getattr(self, f"_op_{cmd.op}")(cmd)
 
     def _op_send(self, cmd: Command) -> None:
@@ -552,11 +633,14 @@ class Coordinator:
             # the shared client's response hook) must still resolve this
             # slot before propagating, or every later `send`/`cancel`
             # is refused `cancel_pending` forever with no terminal record
-            # ever written for this cancel op.
+            # ever written for this cancel op. `transport_error` (not the
+            # non-vocabulary `internal_error`) with `reason="internal"`
+            # keeps the code in the spec's closed vocabulary; the caller
+            # (the real `_ControlWorker`) turns the re-raise into `FATAL`.
             with self.lock:
                 if self.pending_cancel is pc and not pc["resolved"]:
                     pc["resolved"] = True
-                    self.emit_locked(cli_error(pc["op_id"], "cancel", "internal_error", str(exc)))
+                    self.emit_locked(cli_error(pc["op_id"], "cancel", "transport_error", str(exc), reason="internal"))
             raise
         with self.lock:
             if self.pending_cancel is pc and not pc["resolved"]:
@@ -589,17 +673,255 @@ class Coordinator:
             cli_error(op_id, "cancel", "stale_target", "target_op_id does not refer to a cancellable turn")
         )
 
+    # ---- history / upload: the shared worker pool ------------------------
+
     def _op_history(self, cmd: Command) -> None:
-        raise NotImplementedError("history is implemented in Task 6")
+        self._submit_pool_op(cmd.op_id, "history", lambda: self._run_history(cmd.op_id))
 
     def _op_upload(self, cmd: Command) -> None:
-        raise NotImplementedError("upload is implemented in Task 6")
+        op_id = cmd.op_id
+        path, kind, as_table = cmd.fields["path"], cmd.fields["kind"], cmd.fields["as_table"]
+        self._submit_pool_op(op_id, "upload", lambda: self._run_upload(op_id, path, kind, as_table))
+
+    def _submit_pool_op(self, op_id: str, op: str, job: Callable[[], None]) -> None:
+        """Enqueue one `history`/`upload` job on the shared worker pool.
+
+        Claims `outstanding[op_id]` under the lock *before* handing `job`
+        to `pool_runner`, so a concurrent `shutdown` can see and terminate
+        it even if the pool has not started running it yet. `pool_runner`
+        itself performs no network or file I/O — it only enqueues; the
+        actual work happens later, off this thread, inside `job`.
+        """
+        with self.lock:
+            if self.pool_runner is None:
+                return self.emit_locked(
+                    cli_error(op_id, op, "bad_request", "the command pool is unavailable", reason="queue_full")
+                )
+            self.outstanding[op_id] = op
+            pool_runner = self.pool_runner
+        if pool_runner(job):
+            return
+        with self.lock:
+            self.outstanding.pop(op_id, None)
+            if op_id not in self.consumed:
+                self.emit_locked(cli_error(op_id, op, "bad_request", "the command pool is full", reason="queue_full"))
+
+    def _finish_pool_op(self, op_id: str, record: dict) -> None:
+        """Write a pool job's terminal record exactly once.
+
+        A no-op when `shutdown` already claimed `op_id` (removed it from
+        `outstanding`, added it to `consumed`, and written its own
+        `CLI_ERROR` for it) before this job got to run or finish.
+        """
+        with self.lock:
+            if op_id in self.consumed:
+                return
+            self.outstanding.pop(op_id, None)
+            self.consumed.add(op_id)
+            self.emit_locked(record)
+
+    def _run_history(self, op_id: str) -> None:
+        """Pool worker body for `history`: `GET /sessions/{id}`, capped.
+
+        `history` never clears `uncertain_op_id` — it is a snapshot of
+        persisted messages, not proof the server-side run stopped.
+        """
+        try:
+            resp = api_get(f"/api/v1/sessions/{self.session_id}", timeout=HISTORY_DEADLINE_S)
+        except AgnesTransportError as exc:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "history",
+                    "transport_error",
+                    getattr(exc, "user_message", str(exc)),
+                    reason="deadline",
+                    side_effects="possible",
+                ),
+            )
+        if resp.status_code != 200:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "history",
+                    "http_error",
+                    f"history request failed with status {resp.status_code}",
+                    status=resp.status_code,
+                    body=_response_body(resp),
+                ),
+            )
+        body = resp.json()
+        messages, truncated = cap_messages(body.get("messages", []))
+        result = {
+            "state": body.get("state"),
+            "agent_id": body.get("agent_id"),
+            "messages": messages,
+            "history_truncated": truncated,
+        }
+        self._finish_pool_op(op_id, op_result(op_id, "history", result))
+
+    def _run_upload(self, op_id: str, path: str, kind: str, as_table: str | None) -> None:
+        """Pool worker body for `upload`: mirrors `chat.chat_upload`'s POST.
+
+        A missing/unreadable file never reaches the network. At most one
+        upload runs at a time when `self.pool` is set (`upload_slot`);
+        a `Coordinator` built without a real `_Pool` (most tests) skips
+        the semaphore entirely.
+        """
+        from cli.commands.chat import _guess_content_type
+
+        p = Path(path)
+        try:
+            fh = p.open("rb")
+        except OSError as exc:
+            return self._finish_pool_op(
+                op_id, cli_error(op_id, "upload", "upload_failed", f"cannot read file {path!r}: {exc}")
+            )
+        data: dict[str, str] = {"kind": kind}
+        if as_table:
+            data["register_as_table"] = "true"
+            data["table_name"] = as_table
+        slot = self.pool.upload_slot if self.pool is not None else None
+        try:
+            if slot is not None:
+                slot.acquire()
+            try:
+                with fh:
+                    resp = api_post(
+                        "/api/chat/uploads",
+                        files={"file": (p.name, fh, _guess_content_type(p))},
+                        data=data,
+                        timeout=UPLOAD_DEADLINE_S,
+                    )
+            finally:
+                if slot is not None:
+                    slot.release()
+        except AgnesTransportError as exc:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "upload",
+                    "transport_error",
+                    getattr(exc, "user_message", str(exc)),
+                    reason="deadline",
+                    side_effects="possible",
+                ),
+            )
+        if resp.status_code != 200:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "upload",
+                    "http_error",
+                    f"upload failed with status {resp.status_code}",
+                    status=resp.status_code,
+                    body=_response_body(resp),
+                ),
+            )
+        self._finish_pool_op(op_id, op_result(op_id, "upload", resp.json()))
+
+    # ---- delete: exclusive, ends the process ------------------------------
+
+    def _end_turn_locked(self, admitted: bool) -> dict | None:
+        """End the in-flight turn, if any, with `TURN_END cancelled_locally`.
+
+        Must be called with `self.lock` held. Returns the record to write
+        — the caller decides how (`emit_locked` for `_op_delete`, the
+        pipe-safe `_safe_write` for `shutdown`) — and always mutates state
+        (`consumed`, `current_op_id`), even if the caller does not go on to
+        write it. Returns `None` when there is no turn to end.
+        """
+        op_id = self.current_op_id
+        if op_id is None or op_id in self.consumed:
+            return None
+        outcome, request_state, remote_state, error = classify_turn_end(
+            terminal=None, admitted=admitted, http_error=None, transport_error=None, closing=True
+        )
+        record = turn_end(op_id, outcome, request_state, remote_state, True, 0, error)
+        self.consumed.add(op_id)
+        self.current_op_id = None
+        return record
 
     def _op_delete(self, cmd: Command) -> None:
-        raise NotImplementedError("delete is implemented in Task 6")
+        op_id = cmd.op_id
+        with self.lock:
+            if self.phase == "deleting":
+                return self.emit_locked(cli_error(op_id, "delete", "bad_request", "a delete is already in progress"))
+            end_rec = self._end_turn_locked(self.turn_admitted)
+            if end_rec is not None:
+                self.emit_locked(end_rec)
+            self.phase = "deleting"
+            control_runner = self.control_runner
+        control_runner(lambda: self._run_delete(op_id))
+
+    def _run_delete(self, op_id: str) -> None:
+        """Control-worker body for `delete`: `DELETE /sessions/{id}`.
+
+        Confirmed or not, this always ends the process — an ambiguous
+        delete never returns the session to normal operation.
+        """
+        try:
+            resp = api_delete(f"/api/v1/sessions/{self.session_id}", timeout=DELETE_DEADLINE_S)
+        except AgnesTransportError as exc:
+            confirmed = False
+            error: dict[str, Any] | None = {"message": getattr(exc, "user_message", str(exc))}
+        else:
+            confirmed = 200 <= resp.status_code < 300
+            error = None if confirmed else {"status": resp.status_code, "body": _response_body(resp)}
+        with self.lock:
+            result: dict[str, Any] = {"confirmed": confirmed}
+            if not confirmed:
+                result["error"] = error
+            self.emit_locked(op_result(op_id, "delete", result))
+        self.shutdown("deleted", 0 if confirmed else 1)
 
     def _op_exit(self, cmd: Command) -> None:
-        raise NotImplementedError("exit is implemented in Task 6")
+        self.shutdown("exit", 0)
+
+    # ---- shutdown -----------------------------------------------------
+
+    def shutdown(self, reason: str, exit_code: int, *, fatal: dict | None = None) -> None:
+        """Claim terminal-record ownership of everything outstanding, then exit.
+
+        Idempotent: a second call returns immediately (`phase == "closing"`).
+        Order: the hard deadline is armed first, before any lock, but only
+        in the real process (`hard_exit is _hard_exit` — an injected test
+        recorder never gets a background `os._exit` timer). Then, under the
+        lock: phase -> `closing`; `FATAL` when this is a fatal shutdown; the
+        in-flight turn's `TURN_END cancelled_locally`; the pending cancel's
+        `OP_RESULT`; every outstanding pool op's `CLI_ERROR`, in insertion
+        order; and finally `CLI_EXIT`. `self.exited` becomes True the
+        instant `CLI_EXIT` is out, and `handle()` checks it first, so no
+        command accepted afterwards produces any record at all.
+        """
+        if self.hard_exit is _hard_exit:  # real process: arm before any lock
+            _arm_hard_deadline(exit_code)
+        with self.lock:
+            if self.phase == "closing":
+                return
+            self.phase = "closing"
+            if fatal is not None:
+                self._safe_write(fatal)
+            end_rec = self._end_turn_locked(self.turn_admitted)
+            if end_rec is not None:
+                self._safe_write(end_rec)
+            if self.pending_cancel is not None and not self.pending_cancel["resolved"]:
+                pc = self.pending_cancel
+                pc["resolved"] = True
+                self._safe_write(op_result(pc["op_id"], "cancel", {"request_sent": pc["dispatched"], "applied": None}))
+            for op_id, op in list(self.outstanding.items()):  # queued or running pool work, insertion order
+                self.consumed.add(op_id)
+                self._safe_write(
+                    cli_error(op_id, op, "transport_error", "shutting down", reason="closing", side_effects="possible")
+                )
+            self.outstanding.clear()
+            self._safe_write(cli_exit(reason, exit_code, self.session_id))
+            self.exited = True
+        self.hard_exit(exit_code)
 
     # ---- turn worker callbacks -------------------------------------------
 
@@ -668,12 +990,29 @@ class Coordinator:
             self.consumed.add(op_id)
 
     def fatal_from_worker(self, exc: BaseException) -> None:
-        """A turn worker hit something `run_turn` doesn't otherwise handle.
+        """Map a worker's uncaught exception to `FATAL` + `shutdown`.
 
-        Task 6 turns this into a `FATAL` record + shutdown; here it simply
-        re-raises so the failure isn't silently swallowed.
+        `SystemExit` code 2 is the client's version-floor hard stop;
+        `RedirectHardStop` is a redirect the CLI refuses to follow — both
+        preserve their exit code 2. `BrokenPipeError` means the reader
+        went away (exit 1). Anything else is `internal` (exit 1), with its
+        traceback logged to stderr since this is the last-resort net and an
+        operator needs to be able to diagnose it after the fact.
         """
-        raise exc
+        if isinstance(exc, SystemExit) and exc.code == 2:
+            code, exit_code = "version_floor", 2
+            message = "the server enforced a hard version floor for this CLI version"
+        elif isinstance(exc, RedirectHardStop):
+            code, exit_code = "redirect_hard_stop", 2
+            message = getattr(exc, "user_message", None) or str(exc) or "a redirect was refused"
+        elif isinstance(exc, BrokenPipeError):
+            code, exit_code = "broken_pipe", 1
+            message = "the stdout pipe was closed by the reader"
+        else:
+            code, exit_code = "internal", 1
+            message = f"{type(exc).__name__}: {exc}"
+            traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+        self.shutdown("fatal", exit_code, fatal=fatal(code, message))
 
 
 def run_turn(coord: Coordinator, op_id: str, text: str) -> None:
@@ -723,3 +1062,187 @@ def run_turn(coord: Coordinator, op_id: str, text: str) -> None:
     coord.turn_done(
         op_id, terminal=terminal, http_error=http_error, transport_error=transport_error, dropped_records=dropped
     )
+
+
+# --------------------------------------------------------------------------
+# Runtime: entry point, worker pools, signals
+# --------------------------------------------------------------------------
+
+
+def _startup_failed(out: Output, err: tuple[int, Any, str], created: str | None) -> int:
+    """Write `FATAL startup_failed` + `CLI_EXIT` and hard-exit with code 1.
+
+    `created` is set when a fresh session was already opened before the
+    failure (a `--session`-less start whose `GET` to resume it then
+    failed) — the client needs the id even though startup never finished,
+    or the freshly created session is unreachable through this process.
+    """
+    status, body, message = err
+    out.write(fatal("startup_failed", message, status=status, body=body, session_id=created))
+    out.write(cli_exit("fatal", 1, created))
+    _hard_exit(1)
+    return 1
+
+
+class _ControlWorker:
+    """One daemon thread, FIFO: `cancel` and `delete` never wait behind uploads.
+
+    Wraps each job so an unexpected `BaseException` escaping it (notably
+    `RedirectHardStop`, raised by the shared client's response hook) becomes
+    a `FATAL` via the coordinator instead of silently killing this thread —
+    which would otherwise wedge every later `cancel`/`delete` forever, with
+    no terminal record ever written for the job that raised.
+    """
+
+    def __init__(self) -> None:
+        self._q: queue.Queue[Callable[[], None]] = queue.Queue()
+        self.coord: Coordinator | None = None
+        threading.Thread(target=self._run, daemon=True, name="agnes-chat-control").start()
+
+    def submit(self, fn: Callable[[], None]) -> None:
+        self._q.put(fn)
+
+    def _run(self) -> None:
+        while True:
+            fn = self._q.get()
+            try:
+                fn()
+            except BaseException as exc:  # noqa: BLE001 - handed to fatal_from_worker, never swallowed
+                if self.coord is not None:
+                    self.coord.fatal_from_worker(exc)
+
+
+class _Pool:
+    """`POOL_SIZE` daemon threads over a bounded queue; at most one upload in flight."""
+
+    def __init__(self) -> None:
+        self._q: queue.Queue[Callable[[], None]] = queue.Queue(maxsize=POOL_QUEUE_MAX)
+        self.upload_slot = threading.Semaphore(1)
+        for i in range(POOL_SIZE):
+            threading.Thread(target=self._run, daemon=True, name=f"agnes-chat-pool-{i}").start()
+
+    def submit(self, fn: Callable[[], None]) -> bool:
+        try:
+            self._q.put_nowait(fn)
+            return True
+        except queue.Full:
+            return False
+
+    def _run(self) -> None:
+        while True:
+            self._q.get()()
+
+
+def _install_signal_handlers(coord: Coordinator) -> None:
+    """SIGINT/SIGTERM only set a flag and arm the hard deadline — never a lock or a write.
+
+    The main loop checks `coord.signal_reason` after every `handle()` call
+    and drives the actual `shutdown()` from there.
+    """
+
+    def make(reason: str, code: int) -> Callable[[int, Any], None]:
+        def handler(signum: int, frame: Any) -> None:
+            coord.signal_reason = reason
+            _arm_hard_deadline(code)
+
+        return handler
+
+    signal.signal(signal.SIGINT, make("sigint", 130))
+    signal.signal(signal.SIGTERM, make("sigterm", 143))
+
+
+def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: int | None) -> int:
+    """The `--jsonl` entry point: `HELLO`, open/resume, then the stdin loop.
+
+    Returns the exit code. Unreachable in practice — `hard_exit` calls
+    `os._exit` before this function would otherwise return — but tests
+    inject a recorder in place of `hard_exit` and rely on the return value.
+    """
+    from cli.main import _cli_version
+
+    out = Output(sys.stdout.buffer)
+    cli_version = _cli_version()
+    out.write(hello(cli_version))
+    if expected_protocol is not None and expected_protocol != PROTOCOL:
+        out.write(
+            fatal(
+                "protocol_unsupported",
+                f"this CLI speaks protocol {PROTOCOL}, client expects {expected_protocol}",
+            )
+        )
+        out.write(cli_exit("fatal", 2, None))
+        _hard_exit(2)
+        return 2
+
+    from cli.commands import chat as chat_mod
+
+    created: str | None = None
+    body: dict[str, Any] | None = None
+    try:
+        if session_id is None:
+            assert slug is not None  # typer's own option validation guarantees one of the two
+            created, err = chat_mod._open_session(slug)
+            if err is not None:
+                return _startup_failed(out, err, None)
+            session_id = created
+        assert session_id is not None
+        body, err = chat_mod._resume_session(session_id)
+        if err is not None:
+            return _startup_failed(out, err, created)
+    except AgnesTransportError as exc:
+        return _startup_failed(out, (0, {"text": exc.user_message}, exc.user_message), created)
+
+    assert session_id is not None and body is not None
+    messages, truncated = cap_messages(body.get("messages", []))
+    out.write(
+        session_record(
+            session_id,
+            body.get("agent_id", ""),
+            slug,
+            body.get("state", "active"),
+            created is None,
+            messages,
+            truncated,
+        )
+    )
+
+    pool = _Pool()
+    control = _ControlWorker()
+    coord = Coordinator(
+        output=out,
+        session_id=session_id,
+        turn_runner=run_turn,
+        control_runner=control.submit,
+        pool_runner=pool.submit,
+        hard_exit=_hard_exit,
+        cli_version=cli_version,
+        pool=pool,
+        archived=body.get("state") == "archived",
+    )
+    control.coord = coord
+    _install_signal_handlers(coord)
+
+    try:
+        seen: set[str] = set()
+        for raw in iter(sys.stdin.buffer.readline, b""):
+            raw = raw.rstrip(b"\r\n")
+            if not raw:
+                continue
+            parsed = parse_command(raw, seen)
+            if isinstance(parsed, Rejected):
+                extra = {"rejected_op_id": parsed.rejected_op_id} if parsed.rejected_op_id else {}
+                coord.emit(cli_error(parsed.op_id, None, "bad_request", parsed.message, reason=parsed.reason, **extra))
+                continue
+            if parsed.op == "exit":
+                coord.shutdown("exit", 0)
+                return 0
+            coord.handle(parsed)
+            if coord.signal_reason is not None:
+                signal_reason = coord.signal_reason
+                coord.shutdown(signal_reason, 130 if signal_reason == "sigint" else 143)
+                return 0
+        coord.shutdown("eof", 0)
+        return 0
+    except BaseException as exc:  # noqa: BLE001 - handed to fatal_from_worker, never swallowed
+        coord.fatal_from_worker(exc)
+        return 1
