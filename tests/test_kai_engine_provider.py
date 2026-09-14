@@ -37,8 +37,6 @@ import duckdb
 import httpx
 import pytest
 
-from src.db import _ensure_schema
-
 from app.chat import runner
 from app.chat.config import ChatConfig, load_chat_config
 from app.chat.kai_engine_provider import KaiEngineProvider
@@ -47,6 +45,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
+from src.db import _ensure_schema
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +70,7 @@ def _sse(events: list[dict]) -> bytes:
 class _GatedStream(httpx.AsyncByteStream):
     """SSE body that can hold mid-stream on an event (cancel/approval tests)."""
 
-    def __init__(self, pre: list[dict], gate: "asyncio.Event | None" = None, post: list[dict] | None = None):
+    def __init__(self, pre: list[dict], gate: asyncio.Event | None = None, post: list[dict] | None = None):
         self._pre, self._gate, self._post = pre, gate, post or []
 
     async def __aiter__(self):
@@ -209,7 +208,7 @@ async def _read_trailing(handle, quiet_for: float = 0.2) -> list[dict]:
     while True:
         try:
             line = await asyncio.wait_for(handle.stdout.readline(), quiet_for)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return frames
         if not line:
             return frames
@@ -915,6 +914,116 @@ def test_web_decision_is_not_double_resolved_by_engine_output():
     asyncio.run(_run())
 
 
+async def _handle_with_pending_approval(request_id: str = "call-1"):
+    """Spawn a handle whose turn has raised (and left pending) one approval
+    card for `request_id` — `_turn_state` is populated so the tests below can
+    exercise `_post_approval`/`_resolve_question`/`knows_approval` directly."""
+    engine = FakeEngine()
+    gate = asyncio.Event()
+    engine.turns = [
+        {
+            "pre": [
+                {"type": "tool-input-available", "toolCallId": request_id, "toolName": "t", "input": {}},
+                {"type": "tool-approval-request", "toolCallId": request_id},
+            ],
+            "gate": gate,
+            "post": [{"type": "finish"}],
+        }
+    ]
+    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+    handle = await _spawn(provider)
+    await _send(handle, {"type": "user_msg", "text": "hi"})
+    while True:
+        frame = json.loads(await handle.stdout.readline())
+        if frame.get("type") == "approval_request":
+            break
+    return handle, engine, gate
+
+
+def test_a_duplicate_approval_decision_is_dropped_before_the_engine_post():
+    """Today every non-empty request_id is posted upstream. A second decision
+    for one parked call (a Submit racing the timeout, a reconnected client
+    resending) produced a second POST, and a 404/409 from it fed a terminal
+    `error` frame (`engine_approval_failed`) that ends the whole stream. The
+    pending set IS the single-resolution claim — mirroring _resolve_question
+    (spec Decision 5)."""
+
+    async def _run():
+        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        try:
+            await handle._post_approval("call-1", "allow")
+            await handle._post_approval("call-1", "allow")
+
+            assert len(engine.approvals) == 1, "the duplicate reached the engine"
+            frames = await _read_trailing(handle)
+            resolutions = [f for f in frames if f["type"] == "approval_resolved"]
+            assert len(resolutions) == 1, "the client saw two resolutions for one card"
+            assert not [f for f in frames if f["type"] == "error"]
+        finally:
+            gate.set()
+            await _drain_until_done(handle)
+            await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_an_unknown_approval_id_is_dropped_locally():
+    async def _run():
+        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        try:
+            await handle._post_approval("never-raised", "allow")
+            assert engine.approvals == []
+            assert await _read_trailing(handle) == []
+        finally:
+            gate.set()
+            await _drain_until_done(handle)
+            await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_knows_approval_reports_pending_membership():
+    async def _run():
+        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        try:
+            assert handle.knows_approval("call-1") is True
+            assert handle.knows_approval("call-2") is False
+        finally:
+            gate.set()
+            await _drain_until_done(handle)
+            await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_question_answer_that_cannot_be_delivered_resolves_before_it_errors():
+    """`_event_stream` and the CLI both stop on the first RUN_ERROR, so a
+    resolution emitted AFTER the terminal error never reaches the client and
+    the card stays live forever with dead buttons. Every terminal event
+    retires outstanding cards, so the resolution must come first (spec
+    Decision 8)."""
+
+    async def _run():
+        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        try:
+            state = handle._turn_state
+            state.pending_questions.add("call-q")
+            handle._client.post = AsyncMock(side_effect=httpx.ConnectError("boom"))
+            await handle._resolve_question(state, "call-q", "answered", answers={"Q": "A"})
+
+            frames = await _read_trailing(handle)
+            types = [f["type"] for f in frames]
+            assert types == ["question_resolved", "error"], types
+            assert frames[0]["decision"] == "cancelled"
+            assert frames[1]["kind"] == "engine_question_failed"
+        finally:
+            gate.set()
+            await _drain_until_done(handle)
+            await handle.kill()
+
+    asyncio.run(_run())
+
+
 def test_approvals_kill_switch_auto_denies():
     """chat.approvals_enabled=false (AGNES_APPROVALS=off in the spawn env)
     mirrors the native gate: each request is denied instantly instead of
@@ -1280,7 +1389,7 @@ def test_the_agent_api_runs_on_the_engine_provider():
 # ---------------------------------------------------------------------------
 
 
-def _question_turn(gate: "asyncio.Event | None" = None, tool_input: dict | None = None) -> dict:
+def _question_turn(gate: asyncio.Event | None = None, tool_input: dict | None = None) -> dict:
     """One turn that parks on an AskUserQuestion approval and holds there."""
     return {
         "pre": [
@@ -1661,10 +1770,19 @@ def test_a_question_the_engine_resolves_itself_retires_the_card():
 def test_a_mutating_tool_still_raises_its_card_when_approvals_are_off():
     """The question path is keyed on ONE tool name, never a "read-only tools"
     inference: whether a tool mutates is a property of the tool, not of its
-    name. Everything else keeps its approval card and its instant-deny."""
+    name. Everything else keeps its approval card and its instant-deny.
+
+    Gated (unlike a bare "pre" batch) so the engine's own resolution of the
+    call cannot land before the kill-switch's deny does: since Task 3 the
+    pending-set claim in `_post_approval` treats a call the turn has already
+    seen resolved as done, and a synchronous `tool-output-error` racing the
+    scheduled deny task in the same dispatch sweep would otherwise starve it
+    before it ever posts — exactly the sibling `test_approvals_kill_switch_
+    auto_denies` below already avoids the same way."""
 
     async def _run():
         engine = FakeEngine()
+        gate = asyncio.Event()
         engine.turns = [
             {
                 "pre": [
@@ -1675,6 +1793,9 @@ def test_a_mutating_tool_still_raises_its_card_when_approvals_are_off():
                         "input": {"name": "x"},
                     },
                     {"type": "tool-approval-request", "toolCallId": "call-m"},
+                ],
+                "gate": gate,
+                "post": [
                     {"type": "tool-output-error", "toolCallId": "call-m", "errorText": "denied"},
                     {"type": "finish"},
                 ],
@@ -1687,16 +1808,17 @@ def test_a_mutating_tool_still_raises_its_card_when_approvals_are_off():
             argv=[],
         )
         await _send(handle, {"type": "user_msg", "text": "hi"})
-        frames = await _drain_until_done(handle)
-        for _ in range(50):
+        for _ in range(250):
             if engine.approvals:
                 break
             await asyncio.sleep(0.02)
+        assert engine.approvals == [{"toolUseId": "call-m", "approved": False}]
+        gate.set()
+        frames = await _drain_until_done(handle)
         await handle.kill()
 
         assert "approval_request" in _types(frames), "a mutating tool is still asked about"
         assert "question_request" not in _types(frames)
-        assert engine.approvals == [{"toolUseId": "call-m", "approved": False}]
 
     asyncio.run(_run())
 
@@ -1760,7 +1882,7 @@ class TestStopSurvivesTeardownAndRecovery:
 # ---------------------------------------------------------------------------
 
 
-def _gated_call_turn(call_id: str, tool: str, args: dict, gate: "asyncio.Event | None", output: str = "ok") -> dict:
+def _gated_call_turn(call_id: str, tool: str, args: dict, gate: asyncio.Event | None, output: str = "ok") -> dict:
     """One engine turn: a tool call that needs approval, then its output."""
     events = [
         {"type": "tool-input-available", "toolCallId": call_id, "toolName": tool, "input": args},

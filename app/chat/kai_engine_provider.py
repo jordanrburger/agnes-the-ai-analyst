@@ -405,6 +405,7 @@ class KaiEngineHandle:
         self.stdout.feed_eof()
         try:
             await self._client.aclose()
+        # closing a client must not fail teardown
         except Exception:
             logger.debug("kai engine handle: client close failed", exc_info=True)
 
@@ -655,24 +656,30 @@ class KaiEngineHandle:
                 json=body,
             )
             resp.raise_for_status()
+        # the card must still be retired
         except Exception:
             logger.warning("kai engine handle: question answer post failed for %s", self._chat_id, exc_info=True)
-            self.stdout.feed_frame(
-                {
-                    "type": "error",
-                    "kind": "engine_question_failed",
-                    "message": "The answer could not be delivered to the engine.",
-                }
-            )
-            # Retired anyway: this call claimed the request above, so nothing
-            # else will resolve it, and a live card over a tool call that will
-            # never receive this answer is worse than an honest "cancelled".
+            # Resolution BEFORE the terminal error, not after: `app.api.
+            # agent_sessions._event_stream` and `cli/commands/chat.py::
+            # _send_turn` both stop consuming at the first RUN_ERROR, so a
+            # resolution emitted after one never reaches the client and the
+            # card stays on screen with live buttons over a tool call that
+            # will never receive the answer. Retired as "cancelled" because
+            # this call claimed the request above — nothing else will resolve
+            # it (spec Decision 8).
             self.stdout.feed_frame(
                 {
                     "type": "question_resolved",
                     "request_id": request_id,
                     "decision": "cancelled",
                     "reason": "the answer could not be delivered to the engine",
+                }
+            )
+            self.stdout.feed_frame(
+                {
+                    "type": "error",
+                    "kind": "engine_question_failed",
+                    "message": "The answer could not be delivered to the engine.",
                 }
             )
             return
@@ -701,6 +708,7 @@ class KaiEngineHandle:
                 },
             )
             resp.raise_for_status()
+        # the turn is already over
         except Exception:
             logger.debug(
                 "kai engine handle: could not deny abandoned question %s on %s",
@@ -751,6 +759,7 @@ class KaiEngineHandle:
             # the composer locked until the SSE read timeout — the user pressed
             # Stop and nothing happened, with nothing in the log either.
             resp.raise_for_status()
+        # a failed stop must not kill the handle
         except Exception:
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
 
@@ -787,6 +796,28 @@ class KaiEngineHandle:
         sink both already tolerate a resolution for a card they never drew.
         """
         approved = decision in ("allow", "allow_session")
+        # The pending-set membership check is the single-resolution claim —
+        # the same one `_resolve_question` already makes. Claimed BEFORE any
+        # await, so two decisions that race (a Submit against the expiry, a
+        # duplicate from a reconnected client, an answer for a card this turn
+        # never raised) cannot both get past it. Without it every non-empty id
+        # was posted upstream, and the second post's 404 fed a terminal
+        # `engine_approval_failed` error frame that ends the whole stream
+        # (spec Decision 5).
+        #
+        # `silent`/`remembered` callers answer a call NO card was raised for,
+        # so they legitimately hold no pending entry — they pass their own id
+        # in and are exempt from the claim.
+        state = self._turn_state
+        claimed = silent or remembered
+        if not claimed:
+            if state is None or request_id not in state.pending_approvals:
+                logger.info(
+                    "kai engine handle: approval decision for unknown/already-resolved request %s — dropped",
+                    request_id,
+                )
+                return
+            state.pending_approvals.discard(request_id)
         try:
             token = await self._bearer()
             resp = await self._client.post(
@@ -795,6 +826,7 @@ class KaiEngineHandle:
                 json={"toolUseId": request_id, "approved": approved},
             )
             resp.raise_for_status()
+        # resolution frame must still go out
         except Exception:
             logger.warning("kai engine handle: approval post failed for %s", self._chat_id, exc_info=True)
             self.stdout.feed_frame(
@@ -805,16 +837,14 @@ class KaiEngineHandle:
                 }
             )
             return
-        # Retire the card from the turn's own pending set so the engine's
-        # later tool-output (or turn end) does not resolve it a second time
-        # with a contradicting decision.
-        state = self._turn_state
-        if state is not None:
-            state.pending_approvals.discard(request_id)
-            if decision == "allow_session":
-                key = state.approval_keys.get(request_id)
-                if key:
-                    self._session_approved.add(key)
+        # The card was retired from the turn's pending set by the claim above
+        # (or was never in it, for the silent/remembered callers), so the
+        # engine's later tool-output — or turn end — cannot resolve it a
+        # second time with a contradicting decision.
+        if state is not None and decision == "allow_session":
+            key = state.approval_keys.get(request_id)
+            if key:
+                self._session_approved.add(key)
         if silent:
             return
         # Built as ONE dict literal (never `resolved["remembered"] = True`
@@ -839,6 +869,20 @@ class KaiEngineHandle:
                 "decision": "deny" if not approved else decision,
             }
         )
+
+    def knows_approval(self, request_id: str) -> bool:
+        """Whether this handle still holds ``request_id`` parked and unresolved.
+
+        Synchronous and side-effect free, so `ChatManager.deliver_approval_
+        decision` can ask BEFORE writing to stdin and report an honest
+        `unknown_request` instead of an `accepted_local` for a decision this
+        handle is about to drop on the floor (spec Decision 5). Duck-typed:
+        the native runner handle has no such method and the manager's
+        `getattr` lookup leaves it on today's path, where a duplicate answer
+        is a harmless no-op at the gate.
+        """
+        state = self._turn_state
+        return state is not None and request_id in state.pending_approvals
 
     async def _run_turn(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
@@ -958,6 +1002,7 @@ class KaiEngineHandle:
                 f"no engine activity for {int(_SSE_READ_TIMEOUT_SECONDS)}s; giving up on the turn",
             )
             return
+        # a failed turn ends, the handle survives
         except Exception as exc:
             logger.exception("kai engine turn failed for %s", self._chat_id)
             await self._stop_within_budget("failed-turn")
