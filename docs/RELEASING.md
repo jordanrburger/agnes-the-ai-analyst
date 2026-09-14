@@ -156,6 +156,12 @@ than a copy-pasteable command in a PR body a human is already reading. The
 rest of the post-merge sequence (rollback-on-smoke-fail, manual rollback,
 weekly pruning) is unchanged — see below.
 
+`tag-release.yml`'s last step also publishes `server.json` (if present at the
+target commit) to the community MCP registry via `mcp-publisher`, OIDC-
+authenticated — no secret to manage. It is best-effort and never fails the
+release; see [`docs/mcp-registry-listing.md`](mcp-registry-listing.md) §
+Publishing for what that step does and how to run it by hand if it didn't.
+
 ### Emergency path when Actions dispatch isn't available
 
 `scripts/release_cut.py` (unit-tested in `tests/test_release_cut.py`) is the

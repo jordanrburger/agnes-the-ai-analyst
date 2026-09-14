@@ -39,6 +39,20 @@ serves — see `app/auth/mcp_oauth.py`.
 Publishing is **immediate and unreviewed** — there is no approval step between
 running the command and the entry appearing. Treat it as a release action.
 
+**This now happens automatically.** `.github/workflows/tag-release.yml` runs
+`mcp-publisher publish` as its last step, authenticated via
+`mcp-publisher login github-oidc` (a GitHub Actions OIDC token, no stored
+secret — the registry trusts it because the workflow runs in
+`keboola/agnes-the-ai-analyst`, which is what proves the `io.github.keboola`
+namespace). It is best-effort: a failure only logs `::warning::` and never
+fails the release, because the registry listing is a discoverability nicety,
+not something a release should block on. Re-running the workflow for a tag
+whose version is already live is expected to no-op every time after the
+first — see "Versions are immutable" below.
+
+To publish manually (recovering from a run where the automated step never
+executed, or publishing a version that predates this automation):
+
 ```bash
 brew install mcp-publisher          # or the release tarball
 

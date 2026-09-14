@@ -35,6 +35,7 @@ on:
 
 permissions:
   contents: write # create the tag ref + the Release
+  id-token: write # OIDC handshake for `mcp-publisher login github-oidc` below — no stored secret
 
 jobs:
   tag-and-release:
@@ -192,3 +193,28 @@ jobs:
             exit 1
           fi
           echo "post-check: $TAG verified at $SHA"
+
+      - name: Publish server.json to the MCP registry
+        # Best-effort, after the tag + Release both exist: the registry
+        # listing is a discoverability nicety (docs/mcp-registry-listing.md),
+        # never something that should turn a successful release red. A
+        # version once published there is immutable, so re-running this
+        # workflow for the same tag is expected to hit "already published"
+        # every time after the first — that is success, not a retry target.
+        env:
+          SHA: ${{ steps.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$SHA:server.json" 2>/dev/null; then
+            echo "no server.json at $SHA — nothing to publish"
+            exit 0
+          fi
+          git show "$SHA:server.json" > server.json
+
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" \
+            | tar xz mcp-publisher
+
+          ./mcp-publisher login github-oidc
+          if ! ./mcp-publisher publish; then
+            echo "::warning::mcp-publisher publish failed (or this version is already live — versions are immutable, see docs/mcp-registry-listing.md). Not failing the release for this."
+          fi
