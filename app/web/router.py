@@ -14075,6 +14075,13 @@ def _chat_round_robin(
 #: nothing, so a third value is needed to mean "resolve it yourself".
 _CHAT_UNRESOLVED = object()
 
+#: Sentinel for "the accessible-package read FAILED". Distinct from `None`,
+#: which is god mode, because the two want opposite answers: god mode offers
+#: everything, and a failure must offer nothing it cannot vouch for. They shared
+#: `None` until a review on #2389 pointed out what that costs — see
+#: `_chat_accessible_packages`.
+_CHAT_REACH_UNKNOWN = object()
+
 
 def _chat_accessible_packages(*, user: dict, conn: duckdb.DuckDBPyConnection | None):
     """The data packages this caller can reach — ``None`` for god mode.
@@ -14083,10 +14090,23 @@ def _chat_accessible_packages(*, user: dict, conn: duckdb.DuckDBPyConnection | N
     for itself, which is a member scan and a grant join twice over, directly
     under a comment about paying for one readiness resolution.
 
-    A failed read returns ``None``: "could not tell" must not gate, the same
-    direction as every other unknown on this page. It is indistinguishable from
-    god mode here, which is the safe way round — the alternative accuses a
-    working grant of being revoked.
+    A failed read returns ``_CHAT_REACH_UNKNOWN``, and the two consumers answer
+    it DIFFERENTLY on purpose:
+
+    * the plain chat's suggestion row fails CLOSED. Its questions are content —
+      "What was churn on enterprise accounts last quarter?" names the shape of
+      the business — so offering them to a caller whose grants could not be
+      verified discloses what data exists to someone who may not be allowed to
+      know. An empty row costs nothing; the block already carries ``"unknown"``
+      for exactly this.
+    * the agent reach LINE keeps its posture of not gating, because there the
+      unknown would be rendered as a sentence accusing a working grant of being
+      revoked, which is worse than saying nothing.
+
+    This used to be one ``None`` for both, which is god mode — so a raised
+    lookup handed a member every package's authored questions. The docstring
+    below describes the same bug class being caught once already; it came back
+    through the fail-open path rather than the argument order.
 
     KEYWORD-ONLY, and not for style. The two resolvers either side of it take
     ``(conn, user)`` and ``(user, …)`` respectively, and the first version of
@@ -14103,7 +14123,7 @@ def _chat_accessible_packages(*, user: dict, conn: duckdb.DuckDBPyConnection | N
         return get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)
     except Exception:
         logger.exception("chat empty state: accessible package lookup failed")
-        return None
+        return _CHAT_REACH_UNKNOWN
 
 
 def _chat_agent_axis_reach(resource_type: str, *, user: dict, conn: duckdb.DuckDBPyConnection | None):
@@ -14204,9 +14224,15 @@ def _chat_default_starters(
         "scoped": False,
         "state": "unauthored",
     }
-    allowed = (
-        _chat_accessible_packages(user=user, conn=conn) if accessible is _CHAT_UNRESOLVED else accessible
-    )
+    allowed = _chat_accessible_packages(user=user, conn=conn) if accessible is _CHAT_UNRESOLVED else accessible
+    if allowed is _CHAT_REACH_UNKNOWN:
+        # Grants could not be verified, so nothing here can be vouched for.
+        # These questions are CONTENT, not chrome — they name the business back
+        # to the reader — and the whole rule this page exists to keep is "never
+        # offer what the caller cannot have". Same exit as the failed package
+        # read below, so the client needs nothing new to render it.
+        out["state"] = "unknown"
+        return out
     try:
         from src.repositories import data_packages_repo
 
@@ -14426,6 +14452,15 @@ def _chat_agent_reach(
     # "could not tell" must not accuse a working grant of being revoked.
     if accessible is _CHAT_UNRESOLVED:
         accessible = _chat_accessible_packages(conn=conn, user=user)
+    if accessible is _CHAT_REACH_UNKNOWN:
+        # Deliberately the OTHER answer from the plain chat's row, which fails
+        # closed on the same value. Here the gate's output is a sentence about
+        # the reader's own access, so withholding renders as "you no longer have
+        # access to…" — a failed read must not tell someone their grant was
+        # revoked. Ungated, the worst case is a question that does not run; the
+        # reach line is per-agent and already names its scope, so it discloses
+        # nothing the agent's own page does not.
+        accessible = None
 
     # One cache per render: several agents commonly share a package, and each
     # miss is a repo read.
@@ -14560,8 +14595,7 @@ def _chat_agent_reach(
         # copy says what is true of both and sends the reader to the agent,
         # which lists them.
         if not raw and (
-            (row.get("tables_mode") or "") == "selected"
-            or (row.get("connections_mode") or "") == "selected"
+            (row.get("tables_mode") or "") == "selected" or (row.get("connections_mode") or "") == "selected"
         ):
             out[slug] = {
                 "reach": [],
@@ -14601,9 +14635,7 @@ def _chat_agent_reach(
                 # way an agent cannot inherit.
                 _mine = _own_reach_on(kind)
                 item_status = (
-                    CHAT_PKG_NOT_AGENT_GRANTED
-                    if (_mine is None or obj.get("id") in _mine)
-                    else CHAT_PKG_NOT_GRANTED
+                    CHAT_PKG_NOT_AGENT_GRANTED if (_mine is None or obj.get("id") in _mine) else CHAT_PKG_NOT_GRANTED
                 )
             if kind == "data_package" and item_status == CHAT_PKG_READY:
                 pkg_id = obj.get("id")

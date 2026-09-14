@@ -568,7 +568,16 @@ class TestWhatAnAgentMayOffer:
             status={"p1": "ready"},
         )
         for block in out.values():
-            assert set(block) == {"reach", "skills", "starters", "scoped", "state", "blocked", "reach_more", "skills_more"}
+            assert set(block) == {
+                "reach",
+                "skills",
+                "starters",
+                "scoped",
+                "state",
+                "blocked",
+                "reach_more",
+                "skills_more",
+            }
 
     def test_a_registry_that_cannot_be_read_leaves_the_landing_standing(self, reach, monkeypatch):
         import src.repositories as repos
@@ -591,10 +600,7 @@ class TestTensOfBuckets:
     """
 
     def _many(self, n: int) -> tuple:
-        pkgs = [
-            {"id": f"p{i}", "name": f"Bucket {i:02d}", "example_questions": [f"q{i}?"]}
-            for i in range(n)
-        ]
+        pkgs = [{"id": f"p{i}", "name": f"Bucket {i:02d}", "example_questions": [f"q{i}?"]} for i in range(n)]
         return [_agent(knowledge=json.dumps([p["id"] for p in pkgs]))], pkgs
 
     def test_the_line_names_a_few_and_counts_the_rest(self, reach):
@@ -602,8 +608,7 @@ class TestTensOfBuckets:
         block = reach(rows, pkgs, status={p["id"]: "ready" for p in pkgs})["revenue"]
         assert len(block["reach"]) == web_router.CHAT_REACH_NAME_CAP
         assert block["reach_more"] == 25 - web_router.CHAT_REACH_NAME_CAP, (
-            "the remainder is counted off the DECLARED total, so the ids past "
-            "the resolution cap are included"
+            "the remainder is counted off the DECLARED total, so the ids past the resolution cap are included"
         )
         assert block["state"] == "ready"
 
@@ -700,7 +705,7 @@ class TestWhatAMetricDefinitionCanBeAskedFor:
         assert "last 5 years" in got["yearly"]
 
     def test_it_asks_for_the_last_COMPLETE_period_not_this_one(self):
-        """"What was MRR this month" invites a number that is real, partial
+        """ "What was MRR this month" invites a number that is real, partial
         and read as final."""
         qs = web_router._chat_metric_questions(MRR)
         assert "What was Monthly Recurring Revenue last month?" in qs
@@ -714,9 +719,7 @@ class TestWhatAMetricDefinitionCanBeAskedFor:
         assert not any("plan_type" in q for q in qs)
 
     def test_a_metric_with_six_dimensions_does_not_own_the_row(self):
-        qs = web_router._chat_metric_questions(
-            {**MRR, "dimensions": ["a", "b", "c", "d", "e", "f"]}
-        )
+        qs = web_router._chat_metric_questions({**MRR, "dimensions": ["a", "b", "c", "d", "e", "f"]})
         assert len([q for q in qs if "break down by" in q]) == 2
 
     def test_an_untimed_metric_falls_to_its_dimensions(self):
@@ -729,13 +732,13 @@ class TestWhatAMetricDefinitionCanBeAskedFor:
         whose declaration we cannot read is exactly where not to improvise."""
         qs = web_router._chat_metric_questions({**MRR, "grain": "fortnightly"})
         assert not any("changed over" in q or "last " in q for q in qs)
-        assert qs == ["How does Monthly Recurring Revenue break down by plan type?",
-                      "How does Monthly Recurring Revenue break down by region?"]
+        assert qs == [
+            "How does Monthly Recurring Revenue break down by plan type?",
+            "How does Monthly Recurring Revenue break down by region?",
+        ]
 
     def test_a_bare_metric_can_still_be_asked_its_value(self):
-        qs = web_router._chat_metric_questions(
-            {"display_name": "Active Seats", "tables": ["seats"]}
-        )
+        qs = web_router._chat_metric_questions({"display_name": "Active Seats", "tables": ["seats"]})
         assert qs == ["What is Active Seats right now?"]
 
     def test_a_nameless_metric_produces_nothing(self):
@@ -771,7 +774,7 @@ def plain(monkeypatch):
     """Drive `_chat_default_starters` — the block the landing shows when no
     agent is selected, which is what a reader sees first."""
 
-    def run(packages, metrics, *, tools=frozenset({"query", "glossary_search"})):
+    def run(packages, metrics, *, tools=frozenset({"query", "glossary_search"}), accessible=frozenset({"p1"})):
         import app.api.metrics as api_metrics
         import src.rbac as rbac
         import src.repositories as repos
@@ -782,9 +785,7 @@ def plain(monkeypatch):
         # grant gate has its own tests; this fixture is about the questions.
         monkeypatch.setattr(rbac, "get_accessible_tables", lambda *a, **k: None)
         monkeypatch.setattr(api_metrics, "_first_inaccessible_table", lambda m, allowed: None)
-        return web_router._chat_default_starters(
-            None, {"id": "u1"}, None, tools=tools, accessible=frozenset({"p1"})
-        )
+        return web_router._chat_default_starters(None, {"id": "u1"}, None, tools=tools, accessible=accessible)
 
     return run
 
@@ -827,9 +828,7 @@ class TestWhatTheFirstScreenOffersWhenNobodyAuthoredAnything:
         """A person who wrote a question knows something the schema does not.
         Derivation is the floor, not a replacement."""
         out = plain([{**PKG, "example_questions": ["Which accounts churned after the price change?"]}], [MRR])
-        assert [s["text"] for s in out["starters"]] == [
-            "Which accounts churned after the price change?"
-        ]
+        assert [s["text"] for s in out["starters"]] == ["Which accounts churned after the price change?"]
 
     def test_without_a_query_tool_the_definitions_are_what_is_left(self, plain):
         out = plain([], [MRR], tools=frozenset({"glossary_search"}))
@@ -912,9 +911,7 @@ class TestTheOtherTwoKindsAScopeCanName:
             collections=[self.CORPUS],
             grants={"collection": frozenset({"c1"})},
         )
-        assert out["revenue"]["reach"] == [
-            {"kind": "collection", "name": "Board Decks", "status": "ready"}
-        ]
+        assert out["revenue"]["reach"] == [{"kind": "collection", "name": "Board Decks", "status": "ready"}]
 
     def test_a_collection_the_caller_has_LOST_is_marked_revoked(self, reach):
         out = reach(
@@ -927,9 +924,7 @@ class TestTheOtherTwoKindsAScopeCanName:
             grants={"collection": frozenset()},
             accessible=frozenset(),
         )
-        assert out["revenue"]["reach"] == [
-            {"kind": "collection", "name": "Board Decks", "status": "not_granted"}
-        ]
+        assert out["revenue"]["reach"] == [{"kind": "collection", "name": "Board Decks", "status": "not_granted"}]
         # …and it is the agent's whole scope, so the hero says so rather than
         # naming a source that is fine.
         assert out["revenue"]["state"] == "all_revoked"
@@ -1002,10 +997,7 @@ class TestGateTwoMeasuresWhatTheRuntimeWillEnforce:
         # `TestTheAgentCannotInheritWhatTheReaderHolds` pins. What matters
         # here is that the gate FIRED at all.
         assert block["reach"][0]["status"] == "not_agent_granted"
-        assert block["starters"] == [], (
-            "an agent whose runtime authority is empty was offered its "
-            "package's questions"
-        )
+        assert block["starters"] == [], "an agent whose runtime authority is empty was offered its package's questions"
         assert block["state"] == "all_revoked"
 
     def test_the_caller_reaching_it_still_offers_the_questions(self, reach):
@@ -1213,3 +1205,84 @@ class TestADelegatedGrantIsNotCalledUnreachable:
         )
         assert out["revenue"]["reach"][0]["status"] != "ready"
         assert reach.agents.scope_reads.count("a1") == 1
+
+
+class TestWhenTheGrantReadFails:
+    """A lookup that raised must not be mistaken for god mode.
+
+    Both meanings shared `None`, and `None` is "every package, no filter". So a
+    vault blip or a closed connection did not degrade the page — it OPENED it,
+    and handed a member the authored questions of every package on the
+    instance. Those questions are content: "Which accounts churned after the
+    price change?" names the business back to whoever is reading.
+
+    The two consumers answer the failure differently ON PURPOSE, so both
+    directions are pinned here.
+    """
+
+    def test_a_raised_lookup_is_not_reported_as_god_mode(self, monkeypatch):
+        import src.rbac as rbac
+
+        def _boom(*a, **k):
+            raise RuntimeError("system db is closed")
+
+        monkeypatch.setattr(rbac, "get_accessible_ids", _boom)
+        got = web_router._chat_accessible_packages(user={"id": "u1"}, conn=None)
+        assert got is web_router._CHAT_REACH_UNKNOWN
+        assert got is not None, "`None` means every package — the failure must not borrow it"
+
+    def test_the_plain_chats_questions_are_withheld(self, plain):
+        out = plain(
+            [{**PKG, "example_questions": ["Which accounts churned after the price change?"]}],
+            [MRR],
+            accessible=web_router._CHAT_REACH_UNKNOWN,
+        )
+        assert out["starters"] == []
+        assert out["state"] == "unknown"
+
+    def test_no_authored_question_survives_into_the_block(self, plain):
+        """Belt and braces: assert on the TEXT, not just the count, because the
+        disclosure is the words themselves."""
+        secret = "Which accounts churned after the price change?"
+        out = plain(
+            [{**PKG, "example_questions": [secret]}],
+            [MRR],
+            accessible=web_router._CHAT_REACH_UNKNOWN,
+        )
+        assert secret not in json.dumps(out)
+
+    def test_a_verified_empty_reach_is_still_distinct_from_a_failure(self, plain):
+        """An empty set is an ANSWER — the reader reaches nothing — and it keeps
+        the metric fallback, which is gated on tables rather than packages."""
+        out = plain([{**PKG, "example_questions": ["hidden"]}], [MRR], accessible=frozenset())
+        assert out["state"] != "unknown"
+        assert "hidden" not in json.dumps(out)
+
+    def test_the_agent_reach_line_keeps_its_posture(self, monkeypatch):
+        """Deliberately the other answer. Here the gate's output is a sentence
+        about the reader's own access, so withholding renders as "you no longer
+        have access to…" — a failed read must not tell someone their grant was
+        revoked."""
+        import app.api.agents_builder_shared  # noqa: F401
+        import src.agent_scope_intersection as scope_intersection
+        import src.rbac as rbac
+        import src.repositories as repos
+
+        pkg = {**PKG, "id": "p1", "name": "Revenue Core", "example_questions": ["Where is revenue going?"]}
+        monkeypatch.setattr(
+            repos, "agents_repo", lambda: _AgentsRepo([{"id": "ag1", "slug": "rev", "name": "Rev"}], {"ag1": []})
+        )
+        monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages([pkg]))
+        monkeypatch.setattr(repos, "memory_domains_repo", lambda: _Nothing())
+        monkeypatch.setattr(repos, "file_corpora_repo", lambda: _Nothing())
+
+        def _boom(*a, **k):
+            raise RuntimeError("system db is closed")
+
+        monkeypatch.setattr(rbac, "get_accessible_ids", _boom)
+        monkeypatch.setattr(scope_intersection, "identity_ids_for_type", lambda *a, **k: None)
+        out = web_router._chat_agent_reach({"id": "u1"}, None, conn=None, tools=frozenset({"query"}))
+        assert out, "a failed reader-reach read must not take the agent blocks down with it"
+        assert all(b.get("state") != "all_revoked" for b in out.values()), (
+            "a read that failed was rendered as a revocation"
+        )
