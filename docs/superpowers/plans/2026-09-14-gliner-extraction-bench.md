@@ -1616,6 +1616,15 @@ def test_a_document_with_no_entities_never_reaches_the_llm():
     assert arm.routed_away == 1
 
 
+def test_the_routing_floor_is_independent_of_the_extraction_floor():
+    """A1's floor is tuned for precision; A3's bar is false-negatives only.
+    Sharing one number would fail A3 for a reason unrelated to routing."""
+    from scripts.bench_extraction.arms.gliner import DEFAULT_ENTITY_CONFIDENCE
+    from scripts.bench_extraction.arms.prefilter import DEFAULT_PREFILTER_CONFIDENCE
+
+    assert DEFAULT_PREFILTER_CONFIDENCE < DEFAULT_ENTITY_CONFIDENCE
+
+
 def test_a_document_with_entities_is_forwarded_and_billed():
     downstream = _Downstream()
     arm = PrefilterArm(gliner_arm=_Gliner(2), downstream=downstream)
@@ -1652,6 +1661,17 @@ from scripts.bench_extraction.arms.base import ArmResult
 from scripts.bench_extraction.corpus import Document
 
 
+#: A3's routing floor is a SEPARATE knob from A1's extraction floor, and
+#: deliberately lower. The two arms answer different questions: A1 asks "is
+#: this extraction correct" (precision), A3 asks "is there anything here worth
+#: an LLM call" (recall). Their error costs are asymmetric in opposite
+#: directions -- A3 forwarding a barren document costs ONE LLM call and shows
+#: up in the cost column, while A3 routing away a fact-bearing document loses
+#: those facts invisibly and permanently. The spec's bar for this arm is
+#: false-negatives ONLY, so it must not inherit a floor tuned for precision.
+DEFAULT_PREFILTER_CONFIDENCE = 0.25
+
+
 class PrefilterArm:
     name = "A3"
 
@@ -1685,7 +1705,7 @@ class PrefilterArm:
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `.venv/bin/pytest tests/test_bench_extraction_arm_prefilter.py -v`
-Expected: PASS (2 passed)
+Expected: PASS (3 passed)
 
 - [ ] **Step 5: Commit**
 
@@ -2055,7 +2075,8 @@ def _load_gliner(threads: int, *, device: str = "cpu"):
     return AutoExtractor.from_pretrained(_MODEL_ID, device=device)
 
 
-def _build_arms(names, schema, ontology_text, threads, entity_confidence=0.5, attr_confidence=0.5):
+def _build_arms(names, schema, ontology_text, threads, entity_confidence=0.5, attr_confidence=0.5,
+                prefilter_confidence=0.25):
     arms = {}
     gliner_model = _load_gliner(threads) if {"A1", "A2", "A3"} & set(names) else None
 
@@ -2095,7 +2116,12 @@ def _build_arms(names, schema, ontology_text, threads, entity_confidence=0.5, at
         from scripts.bench_extraction.arms.gliner import GlinerArm
         from scripts.bench_extraction.arms.prefilter import PrefilterArm
 
-        arms["A3"] = PrefilterArm(gliner_arm=GlinerArm(schema=schema, model=gliner_model), downstream=claude)
+        # A3's router gets its OWN, lower floor -- see DEFAULT_PREFILTER_CONFIDENCE.
+        arms["A3"] = PrefilterArm(
+            gliner_arm=GlinerArm(schema=schema, model=gliner_model,
+                                 entity_confidence=prefilter_confidence),
+            downstream=claude,
+        )
 
     return arms
 
@@ -2128,7 +2154,7 @@ def _run(args: argparse.Namespace) -> int:
     ).evidence_validity
 
     arms = _build_arms(args.arms.split(","), schema, ontology_text, args.threads,
-                       args.entity_confidence, args.attr_confidence)
+                       args.entity_confidence, args.attr_confidence, args.prefilter_confidence)
     boards = {}
     for name, arm in arms.items():
         results = [arm.run(doc) for doc in docs]
@@ -2147,7 +2173,8 @@ def _run(args: argparse.Namespace) -> int:
          # forced-choice floors that produced them, and these were tuned on
          # Tier 1 (the dev set) with Tier 2 held out.
          "entity_confidence": args.entity_confidence,
-         "attr_confidence": args.attr_confidence},
+         "attr_confidence": args.attr_confidence,
+         "prefilter_confidence": args.prefilter_confidence},
         out,
     )
     print(f"wrote {path}")
@@ -2206,6 +2233,9 @@ def main(argv: list[str] | None = None) -> int:
                      help="A1/A2/A3 entity span floor; reported in the run metadata")
     run.add_argument("--attr-confidence", type=float, default=0.5, dest="attr_confidence",
                      help="A1 extract_json floor; extract_json answers every field regardless of support")
+    run.add_argument("--prefilter-confidence", type=float, default=0.25, dest="prefilter_confidence",
+                     help="A3 routing floor — separate from A1's and deliberately lower, because a "
+                          "routed-away document's facts are lost invisibly and permanently")
     run.add_argument("--out", default="build/bench")
     run.set_defaults(func=_run)
 
