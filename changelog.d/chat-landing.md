@@ -100,3 +100,12 @@
   ask about their business. The access picture is at `/admin/access`.
 - The "Suggested for you" heading, the "No suggested actions yet" panel (a dead
   end for members, who cannot connect a source), and the trust caption.
+
+### Internal
+- `scripts/seed_chat_landing_states.py` builds one agent per state the chat
+  landing can resolve — ready, unauthored, empty scope, deleted scope, dead
+  source, uninheritable grant, narrowed-to-tables, and the 25-package case the
+  resolution cap has to clear. Most of those need a specific shape of registry
+  row to exist at all, so reviewing them used to mean hand-building eight
+  fixtures. Goes through the repository factories, so it seeds whichever
+  backend is active, and converges on re-run.
