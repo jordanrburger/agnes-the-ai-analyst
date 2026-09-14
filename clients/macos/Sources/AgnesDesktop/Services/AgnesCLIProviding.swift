@@ -328,7 +328,7 @@ enum AgnesCLIOutputParser {
       deltas.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       ? (finalContent ?? deltas)
       : deltas
-    let answer = stripCompleteNextActionsTrailer(from: rawAnswer)
+    let answer = NextActionsTrailer.parse(rawAnswer).text
 
     let outcome: AgentRunOutcome
     let errorMessage: String?
@@ -423,41 +423,5 @@ enum AgnesCLIOutputParser {
       return String(describing: value)
     }
     return String(decoding: data, as: UTF8.self)
-  }
-
-  /// Removes only a complete *trailing* next_actions fenced block. An
-  /// unfinished fence remains visible rather than silently hiding content.
-  private static func stripCompleteNextActionsTrailer(from text: String) -> String {
-    let opener = "```next_actions"
-    var searchStart = text.startIndex
-
-    while let opening = text.range(
-      of: opener, options: .caseInsensitive, range: searchStart..<text.endIndex)
-    {
-      var headerEnd = opening.upperBound
-      while headerEnd < text.endIndex,
-        text[headerEnd] == " " || text[headerEnd] == "\t" || text[headerEnd] == "\r"
-      {
-        headerEnd = text.index(after: headerEnd)
-      }
-      guard headerEnd < text.endIndex, text[headerEnd] == "\n" else {
-        searchStart = opening.upperBound
-        continue
-      }
-
-      let bodyStart = text.index(after: headerEnd)
-      guard let closing = text.range(of: "```", range: bodyStart..<text.endIndex) else {
-        searchStart = opening.upperBound
-        continue
-      }
-      let suffix = text[closing.upperBound...]
-      guard suffix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        searchStart = opening.upperBound
-        continue
-      }
-      return String(text[..<opening.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    return text
   }
 }
