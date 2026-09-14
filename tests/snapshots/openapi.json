@@ -44519,6 +44519,69 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/prepare": {
+      "post": {
+        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. On the kai-agent\nprovider the engine's pre-model envelope \u2014 the container, the workspace\nmaterialization, the agent process and the MCP connects it blocks on \u2014 is\nmost of the wait before a first answer, and none of it depends on what the\nuser is about to type. Doing it while they type is the whole feature.\n\nAlways 202, never a failure the composer has to handle: a provider that\ncannot pre-warm, an engine build without the route and a pre-warm that\nsimply errors all answer ``{\"started\": false}`` and leave the next message\nto pay what it would have paid anyway. The only refusals are the ones that\nare really about access \u2014 an unknown session, or someone else's.",
+        "operationId": "prepare_session_api_chat_sessions__chat_id__prepare_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare Session",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/ticket": {
       "post": {
         "description": "Mint a fresh WS ticket for an EXISTING session.\n\nPOST /api/chat/sessions creates a new session every time. When the user\nclicks an old conversation in the sidebar after their WS dropped, the\nfrontend needs a way to re-attach to the SAME chat_id (so history\ncontext continues, message threading is preserved) rather than start\na new one. This endpoint is that path: 404 if the session doesn't\nexist or belongs to someone else, otherwise the same ticket+url shape\nthat ``create_session`` returns.",

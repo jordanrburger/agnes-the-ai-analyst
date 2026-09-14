@@ -54,6 +54,9 @@ _VALIDATION_STUB_CONTEXT = {
     # Admin-authored overrides validate against the laptop-workspace shape —
     # the chat sandbox never renders an admin override through this stub.
     "is_sandbox": False,
+    # Whether the surface being rendered actually ships the `agnes` binary.
+    # True here because a validation render stands in for the laptop document.
+    "has_cli": True,
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),
 }
 

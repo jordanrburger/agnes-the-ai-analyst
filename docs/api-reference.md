@@ -3391,6 +3391,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions/{chat_id}/messages
 - /api/chat/sessions/{chat_id}/permanent
 - /api/chat/sessions/{chat_id}/pin
+- /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/sessions/{chat_id}/title
 - /api/chat/skills

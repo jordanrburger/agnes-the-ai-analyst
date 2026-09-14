@@ -23,6 +23,7 @@ asyncio.run() per the project convention (no pytest-asyncio).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import base64
 import hashlib
 import hmac
@@ -1952,5 +1953,362 @@ def test_approval_card_reason_names_the_cause():
         await handle.kill()
         assert "read-only" in frame["reason"]
         assert frame["reason"] == "This tool is not marked read-only, so the engine asks before running it."
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# pre-warm (POST /api/chat/{id}/prepare)
+# ---------------------------------------------------------------------------
+
+
+class _PrepareTransport(httpx.AsyncBaseTransport):
+    """Answers the prepare route with a scripted status, recording the calls."""
+
+    def __init__(self, status: int = 200, exc: BaseException | None = None) -> None:
+        self.status, self.exc = status, exc
+        self.calls: list[httpx.Request] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        if self.exc is not None:
+            raise self.exc
+        return httpx.Response(self.status, json={"prepared": True})
+
+
+def test_prepare_posts_to_the_engine_with_the_session_jwt():
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport
+        )
+        chat_id = str(uuid.uuid4())
+        assert await provider.prepare(chat_id=chat_id, user_email="u@x") is True
+        assert len(transport.calls) == 1
+        req = transport.calls[0]
+        assert req.method == "POST"
+        assert str(req.url) == f"http://engine:3000/api/chat/{chat_id}/prepare"
+        assert req.headers["Authorization"] == "Bearer tok-1"
+        # Minted for THIS chat under the caller's identity — the same claim
+        # contract every other engine call uses.
+        assert mint_calls == [("u@x", chat_id)]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        404,  # an engine build without the route
+        409,  # a turn is already in flight, so the sandbox is already there
+        500,  # the engine simply failed
+    ],
+)
+def test_prepare_reports_false_without_raising(status):
+    """Every refusal is a False. A pre-warm nobody is waiting on must never be
+    able to fail a session that would otherwise work."""
+
+    async def _run():
+        transport = _PrepareTransport(status=status)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+
+    asyncio.run(_run())
+
+
+def test_prepare_swallows_a_transport_failure():
+    async def _run():
+        transport = _PrepareTransport(exc=httpx.ConnectError("engine down"))
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+
+    asyncio.run(_run())
+
+
+def test_prepare_refuses_a_non_uuid_chat_id_without_calling_the_engine():
+    """The engine keys chats by uuid, so a pre-provider-switch `chat_<hex>` id
+    cannot name one — and there is no user waiting on an explanation here."""
+
+    async def _run():
+        transport = _PrepareTransport()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id="chat_deadbeef", user_email="u@x") is False
+        assert transport.calls == []
+
+    asyncio.run(_run())
+
+
+def test_manager_prepare_session_dedupes_per_chat(tmp_path):
+    """The trigger is the composer getting focus, which one user produces many
+    times a minute. The manager — not the browser — is what keeps that from
+    becoming one container per click."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls: list = []
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            calls.append(chat_id)
+            started.set()
+            await release.wait()
+            return True
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
+        chat_id = str(uuid.uuid4())
+
+        assert await mgr.prepare_session(chat_id, "u@x") is True
+        await started.wait()
+        # While the first is still running.
+        assert await mgr.prepare_session(chat_id, "u@x") is False
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        # And after it finished, inside the cooldown.
+        assert await mgr.prepare_session(chat_id, "u@x") is False
+        # A DIFFERENT conversation is a different bet and gets its own.
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is True
+        # prepare_session starts the work detached, so let the task run before
+        # asserting on what the provider actually saw.
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert len(calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_manager_prepare_session_is_false_when_the_provider_cannot_prewarm(tmp_path):
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        # The real shape of "this provider cannot pre-warm": `can_prepare` is a
+        # required member of SandboxProvider (the docker provider answers False
+        # permanently), not an attribute that might be missing.
+        mgr._provider.can_prepare = False
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
+
+    asyncio.run(_run())
+
+
+def test_manager_prepare_session_refuses_a_provider_that_would_only_no_op(tmp_path):
+    """The endpoint reports and AUDITS what this returns, so a provider that
+    cannot pre-warm must not produce a row saying a sandbox was pre-warmed."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        calls: list = []
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            calls.append(chat_id)
+            return False
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = False
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
+        for _ in range(5):
+            await asyncio.sleep(0)
+        # And nothing was scheduled at all — the provider was never asked.
+        assert calls == []
+
+    asyncio.run(_run())
+
+
+def test_prepare_capability_goes_false_once_the_engine_answers_404():
+    async def _run():
+        transport = _PrepareTransport(status=404)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert provider.can_prepare is True
+        await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x")
+        assert provider.can_prepare is False
+
+    asyncio.run(_run())
+
+
+def test_manager_prepare_session_survives_a_provider_that_raises(tmp_path):
+    """The pre-warm runs detached; a provider that raises must not leave the
+    chat permanently un-warmable (nor surface anywhere)."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+
+        async def _boom(*, chat_id: str, user_email: str) -> bool:
+            raise RuntimeError("engine exploded")
+
+        mgr._provider.prepare = _boom
+        mgr._provider.can_prepare = True
+        chat_id = str(uuid.uuid4())
+        assert await mgr.prepare_session(chat_id, "u@x") is True
+        for _ in range(5):
+            await asyncio.sleep(0)
+        # The in-flight guard released, so the cooldown is the only thing
+        # holding the next attempt off.
+        assert chat_id not in mgr._prewarm_inflight
+
+    asyncio.run(_run())
+
+
+def test_prepare_latches_off_after_the_engine_answers_404():
+    """An engine build without the route will not grow one without a redeploy,
+    which replaces this process — so stop paying a round trip per focus."""
+
+    async def _run():
+        transport = _PrepareTransport(status=404)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+        assert len(transport.calls) == 1
+
+    asyncio.run(_run())
+
+
+def test_prepare_does_not_latch_off_on_a_conflict():
+    """409 means a turn already holds the chat — the sandbox is there, which is
+    the opposite of a reason to stop pre-warming later ones."""
+
+    async def _run():
+        transport = _PrepareTransport(status=409)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+        assert len(transport.calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_shutdown_cancels_prewarms_before_draining_sessions(tmp_path):
+    """Pre-warms are speculative, so a drain neither waits on them nor leaves
+    them running against a half-torn-down process. Cancelling first also frees
+    what they hold for the real drain."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        release = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return True
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is True
+        await asyncio.sleep(0)
+
+        await mgr.shutdown()
+
+        assert cancelled.is_set(), "shutdown must cancel an in-flight pre-warm"
+        assert not mgr._prewarm_tasks, "and collect it rather than leave it pending"
+
+    asyncio.run(_run())
+
+
+def test_shutdown_prewarm_cancellation_respects_the_drain_budget(tmp_path):
+    """A pre-warm that outlives its own cancellation must not hold the whole
+    shutdown open — which is why the wait is `asyncio.wait` and not
+    `wait_for(gather(...))`, whose timeout awaits the cancellation it just
+    requested."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        stop = asyncio.Event()
+
+        async def _stubborn(*, chat_id: str, user_email: str) -> bool:
+            # Swallows cancellation until the test lets it go — the shape the
+            # bound exists for.
+            while not stop.is_set():
+                try:
+                    await asyncio.sleep(0.05)
+                except asyncio.CancelledError:
+                    continue
+            return True
+
+        mgr._provider.prepare = _stubborn
+        mgr._provider.can_prepare = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is True
+        await asyncio.sleep(0)
+
+        started = time.monotonic()
+        await mgr.shutdown(budget_s=0.2)
+        elapsed = time.monotonic() - started
+        assert elapsed < 5, f"the budget must bound the wait, took {elapsed:.1f}s"
+
+        # Let the stubborn task finish so it does not outlive the event loop.
+        stop.set()
+        for task in list(mgr._prewarm_tasks):
+            with contextlib.suppress(Exception):
+                await task
+
+    asyncio.run(_run())
+
+
+def test_prepare_reuses_one_session_token_per_chat():
+    """A mint INSERTs a `kai_session` row, that scope is exempt from the
+    lifecycle sweeps, and nothing deletes an expired one — so a fresh mint per
+    pre-warm left a row behind per composer focus."""
+
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport
+        )
+        chat_id = str(uuid.uuid4())
+        for _ in range(3):
+            assert await provider.prepare(chat_id=chat_id, user_email="u@x") is True
+        # Three pre-warms, three engine calls, ONE credential.
+        assert len(transport.calls) == 3
+        assert mint_calls == [("u@x", chat_id)]
+        # A different conversation needs its own, scoped to itself.
+        other = str(uuid.uuid4())
+        await provider.prepare(chat_id=other, user_email="u@x")
+        assert len(mint_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_prepare_re_mints_once_the_token_nears_expiry():
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        # A TTL inside the refresh margin: every call must re-mint.
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory(mint_calls, ttl=60),
+            transport=transport,
+        )
+        chat_id = str(uuid.uuid4())
+        await provider.prepare(chat_id=chat_id, user_email="u@x")
+        await provider.prepare(chat_id=chat_id, user_email="u@x")
+        assert len(mint_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_prepare_session_is_refused_once_the_drain_has_begun(tmp_path):
+    """A task registered after shutdown's snapshot would outlive the drain —
+    minting credentials and talking to the engine while the repositories it
+    uses are closing."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        calls: list = []
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            calls.append(chat_id)
+            return True
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
+        mgr._shutting_down = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert calls == []
 
     asyncio.run(_run())

@@ -348,6 +348,10 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         semantic_layer["cache_ttl_hours"] = DEFAULT_TTL_SECONDS // 3600
 
     context: dict[str, Any] = {
+        # The eval models an analyst-facing instance, where the CLI exists. The
+        # engine sandbox's no-CLI rendering is a different document and is
+        # covered in tests/test_claude_md_renderer.py, not here.
+        "has_cli": True,
         "instance": {"name": "Agnes Eval", "subtitle": ""},
         "server": {"url": "https://agnes.example.com", "hostname": "agnes.example.com"},
         "sync_interval": "1h",
