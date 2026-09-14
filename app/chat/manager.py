@@ -3504,6 +3504,25 @@ class ChatManager:
         ``DELETE /api/v1/sessions/{id}`` (``app/api/agent_sessions.py``),
         which awaits this BEFORE ``kill()`` tears the sandbox down.
 
+        NOT serialized against ``self._harvest_tasks``/``_schedule_artifact_
+        harvest`` (the turn-end path's own one-harvest-at-a-time lock, see
+        that method's docstring): the DELETE path calls this method
+        directly, so a delete racing an in-flight turn-end harvest for the
+        SAME session can both list ``outputs/`` before either has written
+        its rows and each insert a duplicate ``agent_artifacts`` row for the
+        same file. Deliberately not fixed by awaiting
+        ``self._harvest_tasks.get(session_id)`` here: that dict also holds
+        THIS coroutine's own in-flight call when it runs via the turn-end
+        path (registered by `_schedule_artifact_harvest` before
+        `_harvest_turn_artifacts` — and thus this method — ever runs), so
+        awaiting it unconditionally from inside `harvest_session_now` would
+        make that path await itself and deadlock. A real fix needs the
+        caller to distinguish "I am the tracked task" from "I am some other
+        caller", which belongs in `_schedule_artifact_harvest`'s bookkeeping,
+        not here. In practice the window is small (a `DELETE` typically
+        follows the triggering turn, not races it) and the failure mode is
+        an extra duplicate row, not corruption or a crash.
+
         Attribution comes from the SESSION row, never from whoever is live or
         whoever is deleting: ``users_repo().get_by_email(session.user_email)``
         for the owner, ``session.agent_id`` (nullable) for the agent. A
@@ -3538,19 +3557,22 @@ class ChatManager:
             from app.chat import artifact_harvest
             from app.chat.artifact_harvest import chat_session_budget, harvest_session_artifacts
 
-            session = self._repo.get_session(session_id)
-            agent_id = getattr(session, "agent_id", None)
-
             if artifact_harvest.object_store() is None:
                 # Nowhere to put the bytes (signed-URL distribution not
-                # configured). Checked FIRST so an instance without an object
-                # store spends nothing per turn — no user lookup, no engine
-                # token mint, no listing round trip.
+                # configured). Checked FIRST — before even reading the
+                # session row — so an instance without an object store
+                # spends no DB read per turn, let alone a user lookup, an
+                # engine token mint, or a listing round trip. `agent_id` is
+                # still `None` here (the session row was never read), which
+                # is why `_skip` reads it lazily rather than by value.
                 logger.debug(
                     "artifact harvest: object store not configured — skipping session %s",
                     session_id,
                 )
                 return _skip("no_object_store")
+
+            session = self._repo.get_session(session_id)
+            agent_id = getattr(session, "agent_id", None)
 
             owner_email = getattr(session, "user_email", None)
             if not owner_email:

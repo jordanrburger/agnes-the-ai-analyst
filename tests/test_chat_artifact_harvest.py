@@ -884,6 +884,34 @@ def test_harvest_session_now_skips_when_the_creator_has_no_user_row(
     asyncio.run(_run())
 
 
+def test_harvest_session_now_checks_the_object_store_before_reading_the_session_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """An instance with no object store configured must spend no DB read
+    per turn — the check runs BEFORE `self._repo.get_session`, so `agent_id`
+    on the skip summary is `None` (the session row was never read)."""
+    import app.chat.artifact_harvest as ah
+
+    monkeypatch.setattr(ah, "object_store", lambda: None)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+
+        def _tripwire(session_id: str):
+            raise AssertionError("get_session must not be called when there is no object store")
+
+        monkeypatch.setattr(mgr._repo, "get_session", _tripwire)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "no_object_store"
+        assert summary.agent_id is None
+        assert summary.owner_user_id is None
+
+    asyncio.run(_run())
+
+
 def test_harvest_session_now_skips_a_session_that_is_not_live(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:

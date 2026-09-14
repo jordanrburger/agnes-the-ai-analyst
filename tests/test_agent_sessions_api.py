@@ -1112,18 +1112,23 @@ def test_audit_params_carry_the_agent_id_for_an_agent_bound_session(env, monkeyp
 
 
 def test_an_audit_failure_does_not_fail_the_mutation(env, monkeypatch):
-    """`log_safe` policy, pinned at this route: a broken audit trail is a gap
-    in the record, never a failed cancel."""
-    import app.api.agent_sessions as agent_sessions
+    """`log_safe`'s own policy (`src/audit_helpers.py`): a broken audit
+    write is a gap in the record, never a failed cancel. Patches the
+    underlying `audit_repo().log` (not `log_safe` itself, which cannot
+    raise) so this proves `log_safe`'s real, unwrapped behavior on the
+    route — `cancel_session` calls it bare, exactly like `.message` and
+    `.delete`."""
+    from src import repositories
 
     manager = _HarvestSpyManager()
     _patch_manager(monkeypatch, manager)
     sid = _create_agentless_session()
 
-    def _boom(**kwargs):
-        raise RuntimeError("audit backend down")
+    class _BoomAuditRepo:
+        def log(self, **kwargs):
+            raise RuntimeError("audit backend down")
 
-    monkeypatch.setattr(agent_sessions, "log_safe", _boom)
+    monkeypatch.setattr(repositories, "audit_repo", lambda: _BoomAuditRepo())
 
     r = env["client"].post(f"/api/v1/sessions/{sid}/cancel", json={}, headers=_auth(env["owner_token"]))
 

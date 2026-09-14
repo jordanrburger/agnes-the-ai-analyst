@@ -425,21 +425,12 @@ async def cancel_session(
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
     await manager.cancel(session_id)
-    try:
-        log_safe(
-            user_id=principal.user["id"],
-            action="agent.session.cancel",
-            resource=f"session:{session_id}",
-            params={"agent_id": principal.session.agent_id},
-        )
-    except Exception:
-        # `log_safe` is already best-effort internally (it swallows a write
-        # failure in the underlying audit repository), but this guards the
-        # same "a broken audit trail is a gap, never a failed mutation"
-        # policy against `log_safe` itself being unavailable/broken — the
-        # turn already succeeded (`manager.cancel` above returned) and must
-        # not become a 500 over a logging concern.
-        logger.exception("cancel_session: audit log failed for %s", session_id)
+    log_safe(
+        user_id=principal.user["id"],
+        action="agent.session.cancel",
+        resource=f"session:{session_id}",
+        params={"agent_id": principal.session.agent_id},
+    )
     return {}
 
 
@@ -463,7 +454,15 @@ async def _harvest_before_kill(manager: Any, session_id: str) -> None:
     if harvest is None:
         return
     try:
-        await harvest(session_id)
+        summary = await harvest(session_id)
+        if getattr(summary, "skipped", None) is not None:
+            logger.info(
+                "delete_session: artifact harvest skipped for %s (%s)",
+                session_id,
+                summary.skipped,
+            )
+        else:
+            logger.debug("delete_session: artifact harvest completed for %s", session_id)
     except Exception:
         logger.exception("delete_session: artifact harvest failed for %s", session_id)
 
@@ -504,11 +503,12 @@ async def list_session_artifacts(
     """Cursor-envelope listing of every artifact harvested for this session.
 
     Not actually paginated today — a session's artifact count is bounded by
-    `agent_api_artifact_max_files` (20 by default, C3) per harvest call, so
-    a single page always covers it — but the response shape matches the
-    project's standard cursor envelope (`command-ux.md`) so a future caller
-    doesn't have to special-case this endpoint if/when true pagination is
-    added.
+    the per-session `CHAT_ARTIFACT_MAX_FILES` (100 by default,
+    `app/chat/artifact_harvest.py`), the multi-turn/delete-time budget
+    `harvest_session_now` enforces, so a single page always covers it — but
+    the response shape matches the project's standard cursor envelope
+    (`command-ux.md`) so a future caller doesn't have to special-case this
+    endpoint if/when true pagination is added.
     """
     rows = agent_artifacts_repo().list_for_session(principal.session.id)
     return {
