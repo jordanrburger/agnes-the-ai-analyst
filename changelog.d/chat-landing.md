@@ -21,6 +21,22 @@
   different numbers rather than four angles on the first.
 
 ### Changed
+- **A scoped agent gets the derived questions too.** The fallback built from
+  the canonical metric definitions was wired only to the plain chat, so an
+  agent pointed at readable data on an instance with metrics over it still said
+  "No suggested questions for this data" — a dead end the product could fill.
+  It now derives from the metrics defined over the agent's *own* tables, gated
+  by what that agent can reach rather than by what the caller can. An authored
+  question always wins: derivation runs only when nobody wrote one. The four
+  states that genuinely cannot be answered — no tables, deleted data, a source
+  that cannot authenticate, no access — still offer nothing, because the rule
+  is never to suggest what the agent cannot complete.
+- **An agent's authored questions are no longer decided by a read cap.** The
+  landing resolved the first 24 of an agent's knowledge items, so an agent
+  pointed at twenty-five data packages whose only authored question lived on
+  the twenty-fifth reported that nobody had written one — while the plain chat,
+  which walks every package, offered that very question on the same instance.
+  One page, two answers about one package.
 - **The chat landing is now a deliberate empty state per agent**, built as one
   centred composition around the Agnes orb: the orb, then the agent's name as
   the page's heading, its description, what it can reach, the composer, and its

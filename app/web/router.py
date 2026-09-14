@@ -13814,7 +13814,19 @@ CHAT_STARTER_REQUIREMENTS: dict[str, tuple[str, ...]] = {
 #: (is everything it has blocked? is any of it readable?) is computed from the
 #: resolved set, so resolving fewer than we display would let a partial look
 #: claim "all of its data is unavailable".
-CHAT_AGENT_RESOLVE_CAP = 24
+#:
+#: RAISED from 24, which was low enough to change what the page SAID. An agent
+#: pointed at twenty-five packages whose only authored question lived on the
+#: twenty-fifth reported `unauthored` — "No suggested questions for this data"
+#: — about a package carrying four, while the plain chat (which walks every
+#: package, `CHAT_PACKAGE_SCAN_CAP`) offered one of them on the same instance.
+#: One page, two answers about one package. A cap that silently decides which
+#: authored questions exist is the wrong place to save reads, and the honest
+#: fix for the cost is a bulk read of `example_questions` keyed by id rather
+#: than a lower ceiling — see the follow-up that carries the render timing.
+#: The `truncated` guard in `_chat_agent_state` stays as the safety net for a
+#: scope larger than even this.
+CHAT_AGENT_RESOLVE_CAP = 200
 
 #: How many data packages the plain chat's walk reads. The repo defaults to
 #: 200 ordered by name, which truncates mid-alphabet on a large instance —
@@ -13997,6 +14009,60 @@ def _chat_metric_questions(m: dict) -> list[str]:
         # value is still a real question.
         out.append(f"What is {name} right now?")
     return out
+
+
+def _chat_agent_metric_starters(
+    pkg_ids: list[str],
+    tools: frozenset[str] | None,
+    metrics: list[dict] | None,
+) -> list[dict]:
+    """Derived questions for a SCOPED agent whose data nobody has written one for.
+
+    The same fallback the plain chat gets, with the agent's own tables as the
+    allowed set instead of the caller's. Without it `unauthored` was a dead end
+    under an agent — reach is fine, the data is readable, and the row said "No
+    suggested questions for this data" on an instance whose metric definitions
+    could have answered four.
+
+    Gate 2 is ALREADY SPENT by the time this runs: `pkg_ids` are the packages
+    that passed the agent's own reach check and came back ready, so the tables
+    under them are exactly what this agent may query. That also makes the
+    allowed set concrete rather than `None` — `_first_inaccessible_table` reads
+    `None` as "no gating at all", which is right for an admin asking as
+    themselves and never right for an agent.
+
+    Names vs ids is handled inside the predicate, which resolves each metric's
+    declared table NAME through the registry before testing membership and
+    fails closed on one it cannot resolve.
+    """
+    if not pkg_ids or not metrics:
+        return []
+    try:
+        from app.api.metrics import _first_inaccessible_table
+        from src.repositories import data_packages_repo
+
+        allowed = set(data_packages_repo().list_member_table_ids(set(pkg_ids)))
+        if not allowed:
+            return []
+        pools: list[tuple[int, int, str, list[str]]] = []
+        for index, m in enumerate(metrics):
+            name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
+            if not name:
+                continue
+            if _first_inaccessible_table(m, allowed) is not None:
+                continue
+            questions = _chat_metric_questions(m)
+            if questions:
+                pools.append((_chat_metric_rank(m), index, name, questions))
+        pools.sort(key=lambda item: (item[0], item[1]))
+        return _chat_round_robin(
+            [(n, qs) for _rank, _i, n, qs in pools], tools, kind="metric_value"
+        )
+    except Exception:
+        # An empty row, not a broken page — the same posture the plain chat's
+        # own metric fallback takes.
+        logger.exception("chat empty state: agent metric fallback failed")
+        return []
 
 
 def _chat_starter(text: str, *, kind: str, name: str) -> dict:
@@ -14475,6 +14541,20 @@ def _chat_agent_reach(
     # everything. An agent never inherits that — see
     # `_chat_agent_axis_reach`.
     _axis_reach: dict = {}
+    # The metric definitions, read AT MOST ONCE per render and only when some
+    # agent actually needs the fallback. Several agents can be `unauthored` on
+    # one page and this list is the same for all of them; a read per agent is
+    # the N+1 an earlier review already removed from this resolver once.
+    _metrics_cache: list = []
+
+    def _metrics():
+        if not _metrics_cache:
+            try:
+                _metrics_cache.append(list(metric_repo().list() or []))
+            except Exception:
+                logger.exception("chat empty state: metric list read failed")
+                _metrics_cache.append([])
+        return _metrics_cache[0]
 
     def _reach_on(kind: str):
         if kind not in _axis_reach:
@@ -14569,6 +14649,10 @@ def _chat_agent_reach(
             continue
         reach: list = []
         pools: list[tuple[str, list[str]]] = []
+        # The packages that passed this agent's own gates and came back ready.
+        # Carries ids, which `reach` deliberately does not — it is a display
+        # list — and they are what the metric fallback gates on.
+        ready_pkg_ids: list[str] = []
         # `knowledge` is the BUILDER's declaration, and it is not the only
         # place a scope can live: `/api/v1/agents` and `agnes agent scope set`
         # write `agent_scope` rows and never touch the JSON column. Reading
@@ -14658,6 +14742,7 @@ def _chat_agent_reach(
                 continue
             reach.append({"kind": kind, "name": name, "status": item_status})
             if kind == "data_package" and item_status == CHAT_PKG_READY:
+                ready_pkg_ids.append(obj.get("id"))
                 pools.append(
                     (
                         name,
@@ -14666,6 +14751,12 @@ def _chat_agent_reach(
                 )
 
         starters = _chat_round_robin(pools, tools)
+        if not starters:
+            # AUTHORED FIRST, always. This runs only when the round-robin came
+            # back empty, so a written question can never be outranked by a
+            # derived one — the admin who wrote it knows something the schema
+            # does not.
+            starters = _chat_agent_metric_starters(ready_pkg_ids, tools, _metrics())
         # `reach` is the one list all of these come from. `resolved` used to
         # be computed while `pools` was appended independently of whether the
         # item had a name, so a nameless-but-resolving package contributed

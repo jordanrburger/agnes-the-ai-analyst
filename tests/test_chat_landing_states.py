@@ -353,11 +353,22 @@ class _AgentsRepo:
 
 
 class _Packages:
-    def __init__(self, rows):
+    def __init__(self, rows, member_tables=None):
         self._rows = {r["id"]: r for r in rows}
+        self._members = member_tables or {}
 
     def get(self, pkg_id):
         return self._rows.get(pkg_id)
+
+    def list_member_table_ids(self, package_ids):
+        """Table ids behind a set of packages — what the agent's metric
+        fallback gates on. Mirrors the real repo's signature (a set in, a flat
+        list out) so a shape mismatch fails here rather than being swallowed
+        by the resolver's `except`."""
+        out = []
+        for pid in package_ids:
+            out.extend(self._members.get(pid, []))
+        return out
 
     def list(self, *, search=None, limit=200):
         """The plain chat walks every package; an agent looks its own up by
@@ -390,6 +401,8 @@ def reach(monkeypatch):
         domains=(),
         collections=(),
         grants=None,
+        metrics=None,
+        member_tables=None,
     ):
         # Import EVERY module the resolver reaches lazily before patching the
         # factory. `app/api/agents_builder_shared.py` binds `agents_repo` at
@@ -400,14 +413,14 @@ def reach(monkeypatch):
         # is how a patch that monkeypatch dutifully undid still broke eight
         # tests two files later.
         import app.api.agents_builder_shared  # noqa: F401
-        import app.api.metrics  # noqa: F401
+        import app.api.metrics as api_metrics
         import src.rbac as rbac
         import src.repositories as repos
 
         agents = _AgentsRepo(agent_rows, scope)
         run.agents = agents
         monkeypatch.setattr(repos, "agents_repo", lambda: agents)
-        monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages(packages))
+        monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages(packages, member_tables))
         monkeypatch.setattr(repos, "memory_domains_repo", lambda: _Packages(domains))
         monkeypatch.setattr(repos, "file_corpora_repo", lambda: _Packages(collections))
 
@@ -436,6 +449,25 @@ def reach(monkeypatch):
 
         monkeypatch.setattr(rbac, "get_accessible_ids", _own)
         monkeypatch.setattr(scope_intersection, "identity_ids_for_type", _agent_axis)
+
+        # COUNTED, not just stubbed: the metric list is the same for every
+        # agent on a page, so "is it read once per render" is a property worth
+        # a test rather than a comment.
+        run.metric_reads = 0
+
+        def _metric_repo():
+            run.metric_reads += 1
+            return _Metrics(metrics or [])
+
+        monkeypatch.setattr(web_router, "metric_repo", _metric_repo)
+        monkeypatch.setattr(
+            api_metrics, "_first_inaccessible_table",
+            lambda m, allowed: next(
+                (t for t in (m.get("tables") or ([m["table_name"]] if m.get("table_name") else []))
+                 if allowed is not None and t not in allowed),
+                None,
+            ),
+        )
         return web_router._chat_agent_reach({"id": "u1"}, None, conn=None, status=status, tools=tools)
 
     return run
@@ -673,10 +705,12 @@ MRR = {
 class TestWhatAMetricDefinitionCanBeAskedFor:
     """The answer to "what do we suggest when nobody authored anything".
 
-    `example_questions` has no authoring surface in the product — the only
-    writers are `POST`/`PUT /api/data-packages` — so an instance where nobody
-    has used the API has none, which makes this the DEFAULT path rather than a
-    fallback. It used to offer one question per metric, about the definition
+    `example_questions` had no authoring surface in the product when this was
+    written — the only writers were `POST`/`PUT /api/data-packages` — so an
+    instance where nobody had used the API had none, which makes this the
+    DEFAULT path rather than a fallback. There is a field in the package
+    builder now, but that only changes how a package GETS a question; every
+    package that still has none lands here. It used to offer one question per metric, about the definition
     ("How is Monthly Recurring Revenue defined here?"): answerable, specific,
     and still asking about a word on a page the reader came to ask about their
     business with.
@@ -1286,3 +1320,130 @@ class TestWhenTheGrantReadFails:
         assert all(b.get("state") != "all_revoked" for b in out.values()), (
             "a read that failed was rendered as a revocation"
         )
+
+
+class TestAScopedAgentGetsTheDerivedFallbackToo:
+    """`unauthored` under an agent was a dead end the product could fill.
+
+    The derivation existed — questions built from the canonical metric
+    definitions — but it was wired only into the plain chat. So an agent
+    pointed at readable data on an instance with metrics over that data said
+    "No suggested questions for this data", which is not what the feature
+    promises: either an admin wrote one, or one is derived from what the agent
+    reaches.
+
+    The four states that SHOULD stay empty are pinned below, because the rule
+    the whole page is built on is never offering what the agent cannot answer.
+    """
+
+    def test_readable_data_with_no_authored_question_gets_metric_questions(self, reach):
+        out = reach(
+            [{"id": "ag1", "slug": "rev", "name": "Rev", "knowledge": json.dumps(["p1"])}],
+            [{**PKG, "id": "p1", "name": "Revenue Core", "example_questions": []}],
+            accessible={"p1"},
+            status={"p1": "ready"},
+            metrics=[MRR],
+            tools=frozenset({"query", "glossary_search"}),
+            member_tables={"p1": ["subscriptions"]},
+        )
+        block = out["rev"]
+        assert block["starters"], "an agent over readable data offered nothing"
+        assert block["starters"][0]["source"]["kind"] == "metric_value"
+        assert block["state"] == "ready", "it can answer, so it is not `unauthored`"
+
+    def test_an_authored_question_still_wins(self, reach):
+        """Derivation is the floor. A written question is someone knowing
+        something the schema does not, and must never be outranked."""
+        out = reach(
+            [{"id": "ag1", "slug": "rev", "name": "Rev", "knowledge": json.dumps(["p1"])}],
+            [{**PKG, "id": "p1", "name": "Revenue Core",
+              "example_questions": ["Which accounts churned after the price change?"]}],
+            accessible={"p1"},
+            status={"p1": "ready"},
+            metrics=[MRR],
+            tools=frozenset({"query", "glossary_search"}),
+            member_tables={"p1": ["subscriptions"]},
+        )
+        texts = [s["text"] for s in out["rev"]["starters"]]
+        assert texts == ["Which accounts churned after the price change?"]
+
+    def test_a_metric_over_tables_the_agent_cannot_reach_is_withheld(self, reach):
+        """The agent's OWN tables are the gate, not the caller's. A metric
+        defined over something outside its scope is not its to offer."""
+        out = reach(
+            [{"id": "ag1", "slug": "rev", "name": "Rev", "knowledge": json.dumps(["p1"])}],
+            [{**PKG, "id": "p1", "name": "Revenue Core", "example_questions": []}],
+            accessible={"p1"},
+            status={"p1": "ready"},
+            metrics=[MRR],
+            tools=frozenset({"query", "glossary_search"}),
+            member_tables={"p1": ["some_other_table"]},
+        )
+        assert out["rev"]["starters"] == []
+        assert out["rev"]["state"] == "unauthored"
+
+    @pytest.mark.parametrize(
+        "status_map,expected",
+        [
+            ({"p1": "no_tables"}, "scope_empty"),
+            ({"p1": "source_unreadable"}, "all_blocked"),
+        ],
+    )
+    def test_an_unusable_scope_is_still_offered_nothing(self, reach, status_map, expected):
+        """The fallback must not leak past gate 3. An empty package has nothing
+        to ask about and a dead source cannot answer, metrics or no metrics."""
+        out = reach(
+            [{"id": "ag1", "slug": "rev", "name": "Rev", "knowledge": json.dumps(["p1"])}],
+            [{**PKG, "id": "p1", "name": "Revenue Core", "example_questions": []}],
+            accessible={"p1"},
+            status=status_map,
+            metrics=[MRR],
+            tools=frozenset({"query", "glossary_search"}),
+            member_tables={"p1": ["subscriptions"]},
+        )
+        assert out["rev"]["starters"] == []
+        assert out["rev"]["state"] == expected
+
+    def test_the_metric_list_is_read_once_for_the_whole_render(self, reach):
+        """Several agents can need the fallback on one page. The list is the
+        same for all of them, and a read per agent is the N+1 this resolver
+        has already had removed from it once."""
+        agents = [
+            {"id": f"ag{i}", "slug": f"a{i}", "name": f"A{i}", "knowledge": json.dumps(["p1"])}
+            for i in range(4)
+        ]
+        out = reach(
+            agents,
+            [{**PKG, "id": "p1", "name": "Revenue Core", "example_questions": []}],
+            accessible={"p1"},
+            status={"p1": "ready"},
+            metrics=[MRR],
+            tools=frozenset({"query", "glossary_search"}),
+            member_tables={"p1": ["subscriptions"]},
+        )
+        assert all(out[f"a{i}"]["starters"] for i in range(4))
+        assert reach.metric_reads == 1, f"read the metric list {reach.metric_reads}x for one render"
+
+
+class TestTheResolveCapDoesNotDecideWhatWasAuthored:
+    def test_a_question_past_the_old_cap_is_still_found(self, reach):
+        """The reported case: 25 packages, the only authored question on the
+        25th. At a cap of 24 the agent said "nobody wrote one" while the plain
+        chat offered that very question — one page, two answers."""
+        ids = [f"p{i}" for i in range(1, 26)]
+        packages = [
+            {**PKG, "id": i, "name": f"Bucket {i}",
+             "example_questions": ["The question on the last one"] if i == "p25" else []}
+            for i in ids
+        ]
+        out = reach(
+            [{"id": "ag1", "slug": "scale", "name": "Scale", "knowledge": json.dumps(ids)}],
+            packages,
+            accessible=set(ids),
+            status={i: "ready" for i in ids},
+        )
+        assert [s["text"] for s in out["scale"]["starters"]] == ["The question on the last one"]
+        assert out["scale"]["state"] == "ready"
+
+    def test_the_cap_is_high_enough_to_be_a_backstop_not_a_policy(self):
+        assert web_router.CHAT_AGENT_RESOLVE_CAP >= 200
