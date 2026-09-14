@@ -430,6 +430,50 @@ Run these after the first `up -d` with `CADDY_TLS` set:
 2. **The prompt lost its trust step.** Sign in and open `/setup` (or the install-prompt CTA on `/home`): the rendered prompt must no longer start with `0) Trust the Agnes TLS certificate`, and step 1 must be the plain CLI install. If it still shows, a stale `fullchain.pem` from the previous regime is sitting at `AGNES_TLS_FULLCHAIN_PATH` — remove it (or point the var elsewhere) and reload the page.
 3. **A fresh analyst machine is clean.** On a laptop with no Agnes CA exports in its shell profile, `agnes diagnose` reports healthy end to end — server reachable, catalog readable, no TLS/certificate failures — and `agnes pull` completes without `SSL_CERT_FILE` being set.
 
+##### When someone else holds the DNS zone
+
+A hostname on a domain the operator does not run — the customer's own domain,
+say — needs nothing from its registrar and no zone credential. ACME proves
+**control of the hostname**, not ownership of the domain: HTTP-01 and
+TLS-ALPN-01 are answered by Caddy on `:80`/`:443`, so an `A` record pointing
+the name at this host *is* the authorization. (DNS-01, the one challenge that
+needs zone access, is not used; the stock `caddy` image carries no DNS-provider
+module.) What the zone's owner does still decides whether the certificate
+keeps renewing, so settle these with them before `DOMAIN` changes:
+
+- **DNS-only, not proxied.** A DNS provider with a proxy mode terminates TLS at
+  its edge by default, which breaks both challenges and puts a second TLS
+  terminator in front of Caddy. `dig +short <host>` must return this host's
+  address, not the provider's.
+- **Renewal is a standing dependency.** Caddy renews ahead of expiry by
+  re-running the same challenge. Repointing the record or switching the proxy
+  on later breaks nothing immediately — the instance fails weeks afterwards on
+  an expired certificate, which is the hardest version of the fault to trace.
+  If the owner is willing, delegate the hostname's zone (`NS` for a subdomain
+  is enough) to whoever operates the instance, and the dependency disappears.
+- **CAA.** A CAA record on the hostname or any parent up to the registrable
+  domain restricts which CAs may issue. Caddy's default issuers are Let's
+  Encrypt and, when an order there fails, ZeroSSL — a transient Let's Encrypt
+  error really does produce a ZeroSSL certificate. A CAA record must therefore
+  allow both `letsencrypt.org` and `sectigo.com` (ZeroSSL's identifier), or
+  renewal fails on whichever issuer it omits.
+- **Record first, then `DOMAIN`.** If Caddy starts before the name resolves,
+  its failed attempts back off, and it may not retry for an hour or more after
+  the record appears. Restart the Caddy container once DNS is live rather than
+  waiting — but not in a loop: Let's Encrypt allows 5 failed validations per
+  hostname per account per hour.
+- **A dedicated hostname, not the apex**, if hosted data apps might ever be
+  enabled. `data_apps.subdomain_base` is `apps.<DOMAIN>`, and the session
+  cookie is scoped to that base's parent — `Domain=.<DOMAIN>`. On
+  `agnes.example.com` that covers the instance and its apps; on `example.com`
+  it is every host anyone ever creates under the domain. Moving off the apex
+  later is another full domain migration.
+- **Google sign-in needs the domain verified.** The OAuth consent screen's
+  *Authorized domains* must list the redirect URI's registrable domain, and
+  Google's brand verification requires proving ownership of it in Search
+  Console, by an Owner or Editor of the Cloud project — usually a DNS `TXT`
+  record, so it is one more request to whoever holds the zone.
+
 #### B. Corporate CA / self-managed certs
 
 Leave `CADDY_TLS` unset — the default, and what the infra repo ships. Two bring-up flows, picked by whether `TLS_PRIVKEY_URL` is set in `.env`:
@@ -538,21 +582,44 @@ one SAN cert instead of setting `DOMAIN_ALIAS`.
 Three things do **not** follow `DOMAIN` and must be changed in the same pass:
 
 - **`SERVER_URL`** (and `PUBLIC_URL` / `server.public_url` in
-  `instance.yaml`, if set) — pins the public origin used for OAuth redirects,
-  magic links, the MCP issuer, and the sandbox's `AGNES_SERVER`. A stale value
-  leaves the MCP consent POST failing its same-origin check.
+  `instance.yaml`, if set) — the only source of password-reset and
+  account-setup links (`app/auth/providers/password.py` does not consult
+  `AGNES_BASE_URL`), and, unless `AGNES_BASE_URL` is set, of magic links and
+  the MCP issuer; it is also the sandbox's `AGNES_SERVER`. A stale value mails
+  reset and setup links on the legacy hostname, where the browser branch
+  above links only to the new root — the token is dropped, and on a
+  password-only instance nobody can set or reset a password. It also leaves
+  the MCP consent POST failing its same-origin check. It does **not** affect
+  OAuth redirect URIs: every provider builds those from the incoming request.
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
+  A domain new to the consent screen must be listed and verified first — see
+  [When someone else holds the DNS zone](#when-someone-else-holds-the-dns-zone).
 - **Already-connected MCP clients** — the issuer changes, so existing
   registrations stop validating and users reconnect once.
 
 On module-provisioned VMs `domain` / `domain_alias` are per-VM fields on
-`prod_instance` / `dev_instances`; note that a running VM keeps its `.env`
-until it is recreated (`metadata_startup_script` is in `ignore_changes`), so a
-live cutover means editing `/opt/agnes/.env` and re-running `docker compose
---profile tls up -d`, with the Terraform change landing in the same session to
-keep the next recreate correct.
+`prod_instance` / `dev_instances`, rendered only by the startup script, which is
+in `ignore_changes` — the apply alone changes nothing on a running VM. Two ways
+to get the change onto it:
+
+- **Live cutover.** Edit `DOMAIN`, `DOMAIN_ALIAS` and `SERVER_URL` in
+  `/opt/agnes/.env` and re-run `docker compose --profile tls up -d`, with the
+  Terraform change landing in the same session to keep the next recreate
+  correct. Do not skip `SERVER_URL`: the startup script keeps an existing value
+  as an operator override on every boot, so a reboot will not correct it.
+- **Recreate** (`terraform apply -replace` on the instance). `/opt/agnes` is on
+  the boot disk, so `.env` is written from scratch and `SERVER_URL` is derived
+  from the new `domain` — nothing to edit by hand. The `caddy_data` volume is
+  on the boot disk too, so every name is issued again; keep recreates rare
+  during the window. `deletion_protection = true` blocks the replacement, so
+  it is off → recreate → on.
+
+Either way, a post-apply health probe keyed on the domain output fails on the
+apply that changes `domain`: the running VM does not serve the new name until
+the `.env` edit or the recreate. That failure is expected — do not let it hold
+up the recreate.
 
 #### Reverse-proxy access logs — outbound MCP OAuth callback
 
