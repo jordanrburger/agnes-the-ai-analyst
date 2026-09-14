@@ -832,7 +832,8 @@ def _repl(
     stop the run or refund budget — only `/cancel` does (which Ctrl-C
     triggers for you here). `/exit` best-effort deletes the session,
     freeing the sandbox immediately; a bare disconnect instead leaves it
-    for the server's own idle/paused reaper to reclaim later.
+    for the server's own idle/paused reaper to reclaim later. A resumed
+    session (`--session`) is never deleted on exit — you did not open it.
     """
     if (slug is None) == (session is None):
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
