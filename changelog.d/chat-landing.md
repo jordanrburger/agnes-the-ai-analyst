@@ -81,6 +81,20 @@
   being shown the ordinary landing.
 
 ### Fixed
+- **A suggestion now owes query access, not just a grant.** Under classic stack
+  membership an "available" data-package grant confers nothing until the reader
+  subscribes, and the landing read raw grants — so it published the authored
+  questions of a package whose tables were still outside the reader's effective
+  stack, to somebody whose query would be refused. The same gate also now
+  carries connection readiness into the metric fallback, which had been
+  offering questions over sources that cannot authenticate while the authored
+  question from that very package was withheld for exactly that reason.
+- **A delegated grant no longer outlives its granter's access.** Only a distinct
+  admin's grant to someone else's agent is unconditioned; every other granter's
+  scope row survives only while that person can still reach the item, which is
+  what the runtime enforces. The landing accepted any distinct granter, so a
+  colleague who granted a package and later lost it left the agent offering
+  questions the turn refuses.
 - The chat landing had no `<h1>`: its title was an `<h2>`, so the page's first
   screen announced no heading level to a screen reader or to search.
 - The landing's own "See how {brand} works" link started a session it then

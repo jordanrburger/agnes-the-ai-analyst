@@ -367,6 +367,11 @@ class _Packages:
         self.gets += 1
         return self._rows.get(pkg_id)
 
+    def list_member_ids_bulk(self):
+        """``{package_id -> [table_id, ...]}`` — the join the stack-membership
+        gate reads. Real repo omits empty packages, and so does this."""
+        return {k: list(v) for k, v in self._members.items() if v}
+
     def list_member_table_ids(self, package_ids):
         """Table ids behind a set of packages — what the agent's metric
         fallback gates on. Mirrors the real repo's signature (a set in, a flat
@@ -842,7 +847,7 @@ def plain(monkeypatch):
     agent is selected, which is what a reader sees first."""
 
     def run(packages, metrics, *, tools=frozenset({"query", "glossary_search"}), accessible=frozenset({"p1"}),
-            all_tables=("subscriptions",), unreadable=()):
+            all_tables=("subscriptions",), unreadable=(), queryable=None, members=None):
         import app.api.metrics as api_metrics
         import app.services.admin_dashboard as admin_dash
         import src.rbac as rbac
@@ -852,7 +857,15 @@ def plain(monkeypatch):
         monkeypatch.setattr(web_router, "metric_repo", lambda: _Metrics(metrics))
         # `None` is god mode, so every metric's tables are reachable — the
         # grant gate has its own tests; this fixture is about the questions.
-        monkeypatch.setattr(rbac, "get_accessible_tables", lambda *a, **k: None)
+        # `None` is god mode; a set is the caller's EFFECTIVE stack, which is
+        # what a classic-membership grant does not by itself put a table into.
+        monkeypatch.setattr(rbac, "get_accessible_tables", lambda *a, **k: queryable)
+        # Default membership: every package holds the instance's tables. The
+        # stack gate asks "does this package hold a table the caller can
+        # query", so a fake that declared no membership would read as "no" for
+        # everything and silently empty every older test in this file.
+        _members = members if members is not None else {p["id"]: list(all_tables) for p in packages}
+        monkeypatch.setattr(repos, "data_packages_repo", lambda: _Packages(packages, _members))
         # The readiness half of the metric gate. `unreadable` names table ids
         # whose source cannot authenticate; the registry rows and the readable
         # connection set are what the resolver builds that from.
@@ -1612,3 +1625,45 @@ class TestADelegatedGrantOutlivesItsGranterOnlyIfTheyStillHaveIt:
         block = self._run(reach, granter_has=False)["revenue"]
         assert block["reach"][0]["status"] != "ready"
         assert block["starters"] == [], "offered a question the turn would refuse"
+
+
+class TestAGrantIsNotQueryAccess:
+    """Under classic stack membership an "available" grant confers nothing
+    until the reader subscribes.
+
+    The gate read raw data-package grants, so it admitted a package whose
+    tables were still outside the caller's effective stack — and published its
+    authored questions to somebody whose query would be refused. The grant is
+    real; the answer is not available yet.
+    """
+
+    def test_a_granted_but_unsubscribed_package_does_not_publish_its_questions(self, plain):
+        out = plain(
+            [{**PKG, "example_questions": ["Which accounts churned after the price change?"]}],
+            [],
+            queryable=frozenset(),          # granted, but not in the stack
+            members={"p1": ["subscriptions"]},
+        )
+        assert out["starters"] == []
+        assert "churned after the price change" not in json.dumps(out)
+
+    def test_the_same_package_publishes_once_it_is_in_the_stack(self, plain):
+        """The control — nothing about the grant changed, only the stack."""
+        out = plain(
+            [{**PKG, "example_questions": ["Which accounts churned after the price change?"]}],
+            [],
+            queryable=frozenset({"subscriptions"}),
+            members={"p1": ["subscriptions"]},
+        )
+        assert [s["text"] for s in out["starters"]] == ["Which accounts churned after the price change?"]
+
+    def test_god_mode_is_unaffected(self, plain):
+        """`None` from the stack resolver means no gating at all, and an admin
+        must not lose questions to a rule about subscriptions."""
+        out = plain(
+            [{**PKG, "example_questions": ["Which accounts churned after the price change?"]}],
+            [],
+            queryable=None,
+            members={"p1": ["subscriptions"]},
+        )
+        assert out["starters"]

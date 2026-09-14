@@ -3941,7 +3941,6 @@ async def library_page(
     library_definitions: dict = {}
     try:
         from app.api.metrics import _first_inaccessible_table
-        from src.rbac import get_accessible_tables
 
         # No `conn` argument: /library takes no raw ``Depends(_get_db)``
         # connection, and passing one would be the backend-split bug class on a
@@ -3959,6 +3958,8 @@ async def library_page(
         _model_count = 0
 
         try:
+            from src.rbac import get_accessible_tables
+
             _accessible = get_accessible_tables(user)
             _allowed = None if _accessible is None else set(_accessible)
             _visible_metrics = [m for m in metric_repo().list() if _first_inaccessible_table(m, _allowed) is None]
@@ -14011,6 +14012,39 @@ def _chat_metric_questions(m: dict) -> list[str]:
     return out
 
 
+def _chat_queryable_tables(*, user: dict, conn: duckdb.DuckDBPyConnection | None) -> set[str] | None:
+    """Table ids this caller can actually QUERY, readiness included.
+
+    Two things a data-package grant does not tell you: whether the reader has
+    the package in their effective stack (a classic-membership grant is only
+    "available" until they subscribe), and whether the source behind it can
+    authenticate. `get_accessible_tables` answers the first, the connection
+    readiness map the second, and every suggestion on this page owes both —
+    the promise is a question that can be completed right now, not one the
+    reader is merely entitled to ask.
+
+    ``None`` means "could not tell", and gates nothing: an empty row is the
+    right answer to a broken read, but only when the read actually said so.
+    """
+    try:
+        from app.services.admin_dashboard import readable_connection_ids
+        from src.rbac import get_accessible_tables
+        from src.repositories import table_registry_repo
+
+        accessible = get_accessible_tables(user, conn)
+        rows = table_registry_repo().list_all() or []
+        readable = readable_connection_ids()
+        ids = {r["id"] for r in rows} if accessible is None else set(accessible)
+        unreadable = {
+            r["id"] for r in rows
+            if (r.get("connection_id") or "") and r["connection_id"] not in readable
+        }
+        return ids - unreadable
+    except Exception:
+        logger.exception("chat empty state: queryable-table lookup failed")
+        return None
+
+
 def _chat_agent_metric_starters(
     pkg_ids: list[str],
     tools: frozenset[str] | None,
@@ -14322,6 +14356,29 @@ def _chat_default_starters(
     # tell, in which case nothing is withheld.
     usable = reachable if ready is None else [p for p in reachable if p.get("id") in ready]
 
+    # …and a GRANT is not query access. Under classic stack membership an
+    # "available" grant confers nothing until the reader subscribes: the raw
+    # data-package grants this gate reads admit the package, while the tables
+    # under it stay outside the caller's effective stack, so its authored
+    # questions were offered to somebody whose query would be refused (Devin
+    # review on #2389). The same set the metric fallback already gates on,
+    # hoisted so both halves of this resolver answer to one rule.
+    _queryable = _chat_queryable_tables(user=user, conn=conn)
+    if _queryable is not None:
+        try:
+            from src.repositories import data_packages_repo as _dpr
+
+            _members = _dpr().list_member_ids_bulk()
+            usable = [
+                p for p in usable
+                # An empty package has no tables to be outside the stack; it is
+                # already excluded by `ready`, and treating "no tables" as "not
+                # queryable" here would be the same fact reported twice.
+                if any(t in _queryable for t in _members.get(p.get("id"), ()))
+            ]
+        except Exception:
+            logger.exception("chat empty state: stack membership check failed")
+
     # DEGRADED, and only degraded. A package that has lost its credential is a
     # live outage on data that answered yesterday; one that has never held a
     # table is an unfinished authoring job. Only the first is reported here —
@@ -14383,32 +14440,16 @@ def _chat_default_starters(
     # empty slot, not a broken page.
     try:
         from app.api.metrics import _first_inaccessible_table
-        from src.rbac import get_accessible_tables
 
-        _accessible_tables = get_accessible_tables(user, conn)
-        _allowed_tables = None if _accessible_tables is None else set(_accessible_tables)
-        # READINESS, which RBAC does not carry. A table stays perfectly
-        # accessible after its source loses its credential, so gating on grants
-        # alone offered "How has Monthly Revenue changed over the last 12
-        # months?" over a connection that cannot authenticate — the authored
-        # question from the very same package having just been withheld for
-        # that exact reason (Devin review on #2389). Folded into the one
-        # predicate rather than checked separately: `list_all` hands back every
-        # id anyway, so god mode (`None`) becomes "everything readable" instead
-        # of a second branch that could disagree with the first.
-        from app.services.admin_dashboard import readable_connection_ids
-        from src.repositories import table_registry_repo
-
-        _readable_conns = readable_connection_ids()
-        _rows = table_registry_repo().list_all() or []
-        _unreadable = {
-            r["id"]
-            for r in _rows
-            if (r.get("connection_id") or "") and r["connection_id"] not in _readable_conns
-        }
-        if _allowed_tables is None:
-            _allowed_tables = {r["id"] for r in _rows}
-        _allowed_tables = _allowed_tables - _unreadable
+        # The SAME set the authored path above gates on — stack membership and
+        # connection readiness together. RBAC alone was not enough: a table
+        # stays accessible after its source loses its credential, so gating on
+        # grants offered "How has Monthly Revenue changed over the last 12
+        # months?" over a connection that cannot authenticate, with the
+        # authored question from that very package having just been withheld
+        # for exactly that reason (Devin review on #2389). One helper, so the
+        # two halves of this resolver cannot drift into disagreeing.
+        _allowed_tables = _queryable if _queryable is not None else None
         pools: list[tuple[int, int, str, list[str]]] = []
         reachable_metrics: list[str] = []
         for index, m in enumerate(metric_repo().list() or []):
