@@ -21,6 +21,7 @@ stream or a `threading.Event` the fake server blocks on.
 from __future__ import annotations
 
 import json
+import shutil
 import signal
 import sys
 import threading
@@ -36,6 +37,12 @@ def fake():
     server = FakeAgnes().start()
     try:
         yield server
+        # A scenario-script bug (a turn no test scripted, a missing
+        # `script` key, ...) would otherwise present to the CLI as an
+        # ordinary closed connection — indistinguishable from the many
+        # *legitimate* disconnects these tests assert on. Fail loudly
+        # instead, with the recorded type/message/path.
+        assert server.errors == [], f"fake server recorded unexpected errors: {server.errors}"
     finally:
         server.stop()
 
@@ -71,9 +78,11 @@ def child_factory(fake, request):
             if stderr:
                 sys.stderr.write(f"\n--- child stderr (pid={child.proc.pid}, argv={child.proc.args!r}) ---\n")
                 sys.stderr.write(stderr)
+        if child.config_dir is not None:
+            shutil.rmtree(child.config_dir, ignore_errors=True)
 
 
-def _turn_ok(*extra_ids):
+def _turn_ok():
     return {
         "events": [
             {"id": "s1:1", "data": {"type": "RUN_STARTED"}},
@@ -131,7 +140,16 @@ class TestStartup:
         c.send({"op": "exit", "op_id": "e"})
         # the CLI has not read stdin yet (SESSION not out); SIGTERM is the client's way to abort a slow startup
         c.proc.send_signal(signal.SIGTERM)
-        assert c.exit_code(timeout=5) == 143
+        # `exit_code()` is the raw, unnormalized return code: signal
+        # handlers are installed right after HELLO (before any network
+        # call), so the handler runs immediately, and since `_open_session`
+        # is still blocked on the held POST, it's the hard deadline that
+        # forces a real `os._exit(143)` — a positive 143. An unhandled raw
+        # kill (handler never installed, or never ran) would show up as the
+        # negative `-15` instead; `signaled()` makes that distinction explicit.
+        code = c.exit_code(timeout=5)
+        assert code == 143
+        assert c.signaled() is None
         fake.script["create_hold"].set()
 
 
@@ -298,8 +316,8 @@ class TestCancel:
 
 
 class TestNonTurnAndShutdown:
-    def _open(self, fake, child_factory, **env):
-        c = child_factory("bot", "--jsonl", env_extra=env)
+    def _open(self, fake, child_factory):
+        c = child_factory("bot", "--jsonl")
         c.read()
         c.read()
         return c

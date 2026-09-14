@@ -46,17 +46,50 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # --------------------------------------------------------------------------
 
 
+# Set by `_Handler` at the top of every do_GET/do_POST/do_DELETE so
+# `_Server.handle_error` — which only gets `(request, client_address)`, not
+# the handler instance — can still report which path was being served.
+# One `_Handler` runs per connection on its own thread (`ThreadingHTTPServer`),
+# and `handle_error` runs on that SAME thread when that handler's dispatch
+# raises, so a thread-local is exactly the right scope: no cross-request
+# leakage, no lock needed.
+_current_path: threading.local = threading.local()
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
     def handle_error(self, request, client_address) -> None:
-        # Every scenario this fake exists to drive on purpose disconnects a
-        # socket mid-response (a killed child, a deliberately truncated
-        # stream, an EPIPE test) — the stdlib default prints a full
-        # traceback to stderr for each one. Silence it; the tests assert on
-        # CLI-side behavior, not on this server's own log noise.
-        pass
+        """Silence expected disconnects; surface everything else loudly.
+
+        Every scenario this fake exists to drive on purpose disconnects a
+        socket mid-response (a killed child, a deliberately truncated
+        stream, an EPIPE test) — those come through as `BrokenPipeError`/
+        `ConnectionResetError` and are exactly what several tests assert as
+        legitimate outcomes, so they stay silent (matching the stdlib
+        default's traceback-suppression intent, without the traceback
+        noise). Anything else — `turns.pop(0)` on a turn the test forgot to
+        script, a missing `script` key, a bad `json.dumps` — is a bug in
+        the fake server's own scenario setup, not product behavior, and
+        would otherwise present to the CLI as an ordinary closed
+        connection, indistinguishable from the legitimate cases above.
+        Recording it on `fake.errors` (checked by the `fake` fixture at
+        teardown) turns that into a loud, attributable test failure instead
+        of a silently-wrong pass.
+        """
+        exc_type, exc, _tb = sys.exc_info()
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            return
+        fake = getattr(self, "fake", None)
+        if fake is not None and exc is not None:
+            fake.errors.append(
+                {
+                    "type": exc_type.__name__ if exc_type is not None else "?",
+                    "message": str(exc),
+                    "path": getattr(_current_path, "value", "?"),
+                }
+            )
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -86,6 +119,7 @@ class _Handler(BaseHTTPRequestHandler):
     # -- routes ---------------------------------------------------------
 
     def do_GET(self) -> None:
+        _current_path.value = self.path
         s: FakeAgnes = self.server.fake  # type: ignore[attr-defined]
         s.requests.append(("GET", self.path, {}))
         if self.path == "/api/chat/sessions":
@@ -103,6 +137,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(404, {"detail": "no route"})
 
     def do_DELETE(self) -> None:
+        _current_path.value = self.path
         s: FakeAgnes = self.server.fake  # type: ignore[attr-defined]
         s.requests.append(("DELETE", self.path, {}))
         if s.script.get("delete_hold") is not None:
@@ -112,6 +147,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self) -> None:
+        _current_path.value = self.path
         s: FakeAgnes = self.server.fake  # type: ignore[attr-defined]
         body = self._body()
         s.requests.append(("POST", self.path, body))
@@ -208,12 +244,20 @@ class FakeAgnes:
     `create_hold` / `messages_hold` / `upload_hold` / `cancel_hold` /
     `delete_hold` are per-scenario `threading.Event`s the test installs
     into `.script` to hold a specific request open at a specific point.
+    `.errors` collects any handler exception that isn't an expected
+    disconnect — see `_Server.handle_error` — and is asserted empty by the
+    `fake` fixture at teardown.
     """
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, str, Any]] = []
         self.release = threading.Event()
         self.chunk_bytes = 64 * 1024
+        # Populated by `_Server.handle_error` for any exception that isn't
+        # an expected disconnect (`BrokenPipeError`/`ConnectionResetError`)
+        # — a bug in a test's own scenario script, not product behavior.
+        # The `fake` fixture asserts this is empty at teardown.
+        self.errors: list[dict[str, str]] = []
         self.script: dict[str, Any] = {
             "session_id": "s1",
             "agent_id": "a1",
@@ -277,8 +321,15 @@ class Child:
 
     def __init__(self, proc: subprocess.Popen) -> None:
         self.proc = proc
+        self.config_dir: str | None = None  # set by `spawn()`; removed by `child_factory`'s teardown
         self._q: queue.Queue[bytes] = queue.Queue()
         self._stop = threading.Event()
+        # The reader loop's own not-yet-a-full-line tail. Lives on `self`
+        # (not a local in `_read_loop`) so `remaining_output()` can read it
+        # after joining the thread — the one point at which touching it
+        # from another thread is safe, since `_read_loop` is the only
+        # other writer and is guaranteed to have stopped by then.
+        self._partial = b""
         self._thread = threading.Thread(target=self._read_loop, daemon=True, name="chat-jsonl-test-reader")
         self._thread.start()
 
@@ -303,7 +354,6 @@ class Child:
             fd = stream.fileno()
         except (OSError, ValueError):
             return
-        buf = b""
         while not self._stop.is_set():
             try:
                 ready, _, _ = select.select([fd], [], [], 0.2)
@@ -317,9 +367,9 @@ class Child:
                 break
             if not chunk:
                 break  # EOF
-            buf += chunk
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
+            self._partial += chunk
+            while b"\n" in self._partial:
+                line, self._partial = self._partial.split(b"\n", 1)
                 self._q.put(line + b"\n")
 
     def send(self, obj: dict) -> None:
@@ -355,16 +405,31 @@ class Child:
                 return out
 
     def exit_code(self, timeout: float = 5) -> int:
+        """The child's raw `Popen.returncode` — NOT shell-normalized.
+
+        A positive value is a real process exit (`os._exit(N)`/`sys.exit(N)`);
+        a negative value (`-signum`, POSIX) means the process was killed by
+        an unhandled signal rather than exiting on its own. Deliberately
+        does not fold `-15` into `143` the way a shell's `$?` would: this
+        protocol's whole point is that a signal is handled gracefully
+        (`CLI_EXIT` written, then a real `os._exit(130/143)`), so a raw
+        kill and a real exit must stay distinguishable — see `signaled()`.
+        """
         try:
-            rc = self.proc.wait(timeout=timeout)
+            return self.proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             raise AssertionError("child did not exit within timeout") from None
-        # A process killed by an unhandled signal (no handler installed
-        # yet, e.g. mid-startup) reports a negative `returncode` on POSIX
-        # (`-signum`) rather than the shell's 128+signum convention that
-        # the rest of these tests assert against for an explicit
-        # `os._exit(130/143)` — normalize both to the same number.
-        return rc if rc >= 0 else 128 - rc
+
+    def signaled(self, timeout: float = 5) -> int | None:
+        """The signal number that killed the child, or `None` if it exited normally.
+
+        Convenience wrapper over the same raw `exit_code()` semantics:
+        `-15` (killed by SIGTERM) becomes `15` here; a normal exit (any
+        non-negative return code, including an explicit `os._exit(143)`)
+        is `None`.
+        """
+        rc = self.exit_code(timeout=timeout)
+        return -rc if rc < 0 else None
 
     def close_stdin(self) -> None:
         assert self.proc.stdin is not None
@@ -388,18 +453,56 @@ class Child:
         self._stop.set()
 
     def remaining_output(self) -> bytes:
-        """Bytes sitting in the queue beyond the last record a test consumed.
+        """Every byte the child wrote to stdout after the last record a test consumed.
 
-        Non-blocking: drains whatever the reader thread has already pulled
-        off stdout right now. Used to prove nothing followed `CLI_EXIT`.
+        Only meaningful once the process is known to have exited (call
+        after `exit_code()`) — used to prove nothing followed `CLI_EXIT`.
+        Draining the queue alone (what an earlier version of this method
+        did) can under-report: the reader thread's own trailing partial
+        line lives in a local buffer between reads, and the thread can be
+        up to one `select()` poll (200 ms) behind, so a real stray write
+        could be missed entirely. This stops the reader thread first (so
+        nothing races the direct read below), then combines whatever was
+        already queued, the reader's own leftover partial-line tail, and a
+        final direct drain of the fd to EOF — immediate once the child is
+        dead, since its write end is already closed. The drain is still
+        deadline-bounded (`select` per iteration) rather than a bare
+        blocking `os.read`, in case this is ever called before the process
+        has actually exited.
         """
-        chunks: list[bytes] = []
+        self._stop.set()
+        self._thread.join(timeout=2)
+        queued: list[bytes] = []
         while True:
             try:
-                chunks.append(self._q.get_nowait())
+                queued.append(self._q.get_nowait())
             except queue.Empty:
                 break
-        return b"".join(chunks)
+        tail, self._partial = self._partial, b""
+        drained: list[bytes] = []
+        stream = self.proc.stdout
+        if stream is not None:
+            try:
+                fd = stream.fileno()
+            except (OSError, ValueError):
+                fd = None
+            if fd is not None:
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    try:
+                        ready, _, _ = select.select([fd], [], [], 0.2)
+                    except OSError:
+                        break
+                    if not ready:
+                        break  # nothing more arriving right now — EOF-equivalent for a dead process
+                    try:
+                        chunk = os.read(fd, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break  # real EOF
+                    drained.append(chunk)
+        return b"".join(queued) + tail + b"".join(drained)
 
     def stderr_text(self) -> str:
         """Best-effort snapshot of the child's stderr, for failure diagnostics."""
@@ -438,4 +541,6 @@ def spawn(fake: FakeAgnes, *argv: str, env_extra: dict[str, str] | None = None) 
         env=env,
         cwd=str(REPO_ROOT),
     )
-    return Child(proc)
+    child = Child(proc)
+    child.config_dir = config_dir  # `child_factory`'s teardown removes this
+    return child
