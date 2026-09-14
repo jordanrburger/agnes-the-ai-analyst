@@ -139,8 +139,15 @@
 {% block page_prehead %}
 {# The arrow matches `.apg-back`, the way back every other page draws, and
    is hidden from screen readers — "left arrow Definitions" is not a
-   label. The list page draws the same mark. #}
-<a class="slb-back" href="/semantic-layer"><span aria-hidden="true">&larr;</span> Definitions</a>
+   label. The list page draws the same mark.
+
+   A reader who arrived from a citation chip's provenance line came from a
+   CONVERSATION, and that is where Back belongs (#2258) — the same rule the
+   list page and the detail macro apply. `chat_return` is chrome
+   (`router._chat_return`), built server-side from a session id, so no URL
+   from the query string reaches this href. #}
+{% set _slb_back = chat_return or {'href': '/semantic-layer', 'label': 'Definitions'} %}
+<a class="slb-back" href="{{ _slb_back.href }}"><span aria-hidden="true">&larr;</span> {{ _slb_back.label }}</a>
 {% endblock %}
 
 {# No eyebrow: the back link two lines up already says "← Definitions". #}

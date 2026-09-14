@@ -26,7 +26,10 @@
   here in the middle of a session they were reading. Only a session id
   travels, never a URL — the server builds the one link out of it, so the
   parameter is not a redirect surface. The Library and the parent package or
-  collection stay reachable as plain crumbs; only the arrow moves.
+  collection stay reachable as plain crumbs; only the arrow moves. This
+  covers all three destination shapes: the detail pages through the shared
+  macro, the Definitions list, and a semantic model's own page, each of which
+  draws its back link differently.
 
   The four kinds answer to four different access rules, so the panel resolves
   nothing itself: one server read (`GET /api/chat/citation`) applies each rule

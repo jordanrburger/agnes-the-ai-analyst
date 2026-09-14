@@ -94,6 +94,32 @@ def table_columns(
                         "nullable": col.get("nullable", True),
                     }
                 )
+        except PermissionError:
+            # TODO(#2258 follow-up): two gates disagree, and only in classic
+            # stack mode. The callers of this helper authorize a table on
+            # "admin OR a grant on ANY parent Data Package OR can_access_table";
+            # `build_schema` re-checks with `can_access_table` alone, which is
+            # STACK-gated. With `features.stack_auto_membership` ON (the
+            # default since Wave 0) the two coincide — the stack is required ∪
+            # available, so a granted package is in it. With the explicit
+            # classic opt-out the stack is required ∪ SUBSCRIBED-available, so
+            # a caller holding an unsubscribed optional grant is authorized by
+            # the page and refused here, and an unprofiled table shows an empty
+            # column list to someone who may read it. (Devin Review on #2472.)
+            #
+            # Deliberately NOT fixed here. The fix is to decide which gate
+            # governs a table read and make the other agree — either the page
+            # stops treating a bare package grant as access in classic mode, or
+            # `build_schema` learns to take an authorization already made. The
+            # second means a bypass parameter on a security boundary in a
+            # subsystem this change does not own, which is not something to add
+            # under review pressure for a non-default configuration. Fails
+            # CLOSED meanwhile: no columns, never someone else's.
+            logger.warning(
+                "schema introspection for %s refused by can_access_table though the caller was authorized "
+                "upstream — classic stack mode with an unsubscribed package grant; showing no columns",
+                table_id,
+            )
         except Exception:
             logger.warning("schema introspection fallback failed for %s", table_id, exc_info=True)
 

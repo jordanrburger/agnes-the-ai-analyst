@@ -355,6 +355,37 @@ def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
 # ── documents ───────────────────────────────────────────────────────────────
 
 
+def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(seeded_app):
+    """The provenance line's model link leaves the panel too, so it carries the
+    conversation like every other door — and the model detail page draws its
+    OWN back link rather than going through the detail macro, so it needed
+    covering separately. (Devin Review.)"""
+    c, token = seeded_app["client"], seeded_app["admin_token"]
+    from src.repositories import semantic_model_repo
+
+    semantic_model_repo().upsert(
+        id="manual/_/backtest",
+        slug="backtest",
+        name="Backtest model",
+        description="",
+        document="# fixture",
+        document_json={"semantic_model": [{"name": "backtest", "datasets": []}]},
+        spec_version="0.2.0.dev0",
+        content_hash="hash-backtest",
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+
+    page = c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
+    assert "Back to the conversation" in page
+    assert "/chat?session=chat_abc-1" in page
+    plain = c.get("/semantic-layer/backtest", headers=_auth(token)).text
+    assert "Back to the conversation" not in plain and "/semantic-layer" in plain
+
+
 def test_a_document_citation_that_resolves_to_nothing_says_both_reasons(seeded_app):
     """Zero matches and more-than-one both resolve to no link, and the reader
     cannot tell them apart from here — so the sentence says both rather than
