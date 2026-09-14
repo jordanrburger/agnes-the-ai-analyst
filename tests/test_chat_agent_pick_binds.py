@@ -31,7 +31,7 @@ _SLICES = (
     "function _namedAgentForSession() {",
     "function _selectedAgent() {",
     "function _pendingPickChangesAgent() {",
-    "async function ensureWsReady() {",
+    "async function ensureWsReady(swapAgent = false) {",
 )
 
 AGENTS = [
@@ -81,7 +81,13 @@ def _run(state: dict) -> dict:
             # when they decide to hit send.
             "const shown = _selectedAgent();",
             "calls.shown = shown ? shown.slug : null;",
-            "await ensureWsReady();",
+            # THE REAL ORDER. `submitUserMessage` decides the swap, then marks
+            # the conversation started (which sets `_sessionHasTurns`), and only
+            # then awaits the socket. Reproduced exactly, because doing it the
+            # other way round is precisely the bug this file now guards.
+            "const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();",
+            "_sessionHasTurns = true;   // _markConversationStarted()",
+            "await ensureWsReady(swapAgent);",
             "calls.boundTo = _currentAgentId;",
             "console.log(JSON.stringify(calls));",
         ]
@@ -173,3 +179,55 @@ class TestThePickDoesNotOverreach:
         """The path that already worked, kept working."""
         calls = _run(_landing(currentChatId=None, **_picked("revenue", "a-rev")))
         assert calls["newChat"] == ["revenue"]
+
+
+class TestTheOrderIsTheContract:
+    """The first fix was right and still did nothing, because of where it ran.
+
+    `ensureWsReady` asked "is this still a landing" by reading
+    `_sessionHasTurns` — but `submitUserMessage` calls
+    `_markConversationStarted()`, which sets that flag, BEFORE it awaits the
+    socket. So the question was always answered after the answer had changed,
+    the swap never fired, and the message went to the session's old agent. The
+    unit tests above passed throughout: they set the flag themselves and called
+    `ensureWsReady` in isolation, which is exactly the call order the bug is
+    not in.
+
+    So the order is the contract, and it is asserted as one.
+    """
+
+    def _src(self) -> str:
+        return CHAT.read_text(encoding="utf-8")
+
+    def test_the_swap_is_decided_before_the_conversation_is_marked_started(self):
+        src = self._src()
+        submit = src.index("async function submitUserMessage")
+        end = src.index("\n}\n", submit)
+        body = src[submit:end]
+        decide = body.index("const swapAgent =")
+        mark = body.index("_markConversationStarted()")
+        assert decide < mark, (
+            "the swap decision moved after _markConversationStarted(), which sets "
+            "_sessionHasTurns — the flag the decision reads. It will silently never fire."
+        )
+
+    def test_the_decision_is_passed_in_rather_than_remade(self):
+        """`ensureWsReady` must not re-derive it: by the time it runs, the flag
+        it would read has already been flipped by the line above."""
+        src = self._src()
+        fn = src.index("async function ensureWsReady")
+        end = src.index("\n}\n", fn)
+        body = src[fn:end]
+        assert "_pendingPickChangesAgent()" not in body, (
+            "ensureWsReady re-derives the swap from state its caller has already changed"
+        )
+        assert "swapAgent = false" in src[fn : fn + 80], "the reconnect paths must default to no swap"
+
+    def test_every_other_entry_defaults_to_not_rebinding(self):
+        """Only a submit may rebind. A reconnect re-opening the socket must
+        never move a live conversation to another agent."""
+        src = self._src()
+        calls = [ln for ln in src.splitlines() if "ensureWsReady(" in ln and "function" not in ln]
+        passing = [ln for ln in calls if "ensureWsReady()" not in ln]
+        assert len(passing) == 1, f"expected exactly one caller to request a swap, got {calls}"
+        assert "swapAgent" in passing[0]

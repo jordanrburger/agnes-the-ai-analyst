@@ -8094,8 +8094,17 @@ export function fillComposer(text, opts) {
   } catch (_) { /* a browser that dislikes setSelectionRange still gets focus */ }
 }
 
-async function ensureWsReady() {
+async function ensureWsReady(swapAgent = false) {
   // A pick made on the landing beats an EMPTY session sitting under it.
+  //
+  // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
+  // "was this a landing when the reader hit send", and `submitUserMessage`
+  // calls `_markConversationStarted()` — which sets `_sessionHasTurns` — before
+  // it gets here, for synchronous visual feedback. Asking the question at this
+  // point therefore always answered "live thread, leave the binding alone", so
+  // the pick was silently dropped and the message ran under the session's old
+  // agent (Devin review on #2389). Every other path in is a reconnect, which
+  // must never rebind, so `false` is the right default.
   //
   // This case is the common one, not the corner: "+ New chat" and the
   // `/chat?agent=` deep link both create the session before the landing paints,
@@ -8114,7 +8123,6 @@ async function ensureWsReady() {
   // archived. That is the right way round here: the cost is one stranded empty
   // session against the cap, where the alternative is archiving a conversation
   // that may have turns nobody managed to load.
-  const swapAgent = currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
   if (swapAgent) {
     if (ws) { ws.close(); ws = null; }
     await newChat(_pendingAgentSlug || undefined);
@@ -8168,6 +8176,14 @@ async function submitUserMessage(text, { echo = true } = {}) {
   //    capability cards for the ~5 s it takes the runner to boot, then
   //    everything flips at once — feels like the page is frozen.
   hideCapabilities();
+  // WHICH AGENT THIS MESSAGE GOES TO, decided BEFORE the next line says the
+  // conversation has started. `_markConversationStarted` sets
+  // `_sessionHasTurns`, and that flag is the whole of "is this still a
+  // landing" — so asking after it always answers no, and a pick the reader
+  // made on the landing was dropped, the message running under whatever agent
+  // the eagerly-created session already had. Order is the bug; capturing here
+  // is the fix.
+  const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
   // The conversation is now under way, so the agent is settled for good: a
   // session's scope/memory/model/budget are fixed at creation and cannot be
   // re-pointed mid-thread. Marking it here rather than at session creation is
@@ -8199,7 +8215,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
   //    undo step 1.
   try {
     _resetWsReconnect();
-    await ensureWsReady();
+    await ensureWsReady(swapAgent);
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
