@@ -89,6 +89,11 @@
   carries connection readiness into the metric fallback, which had been
   offering questions over sources that cannot authenticate while the authored
   question from that very package was withheld for exactly that reason.
+- **A credential named inside a connection's `config` now counts.** Readiness
+  read only the `token_env` column, so a SharePoint certificate or a Snowflake
+  key pair — both `*_env` keys in `config` — read as no credential at all, and
+  a working source had its packages' questions withheld. On an instance where
+  every source authenticates that way, that withheld the whole row.
 - **A delegated grant no longer outlives its granter's access.** Only a distinct
   admin's grant to someone else's agent is unconditioned; every other granter's
   scope row survives only while that person can still reach the item, which is

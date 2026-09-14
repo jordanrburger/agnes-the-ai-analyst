@@ -29,7 +29,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
@@ -282,6 +282,42 @@ def _plural(n: int, one: str, many: str) -> str:
 # --- Areas: the three reads the six steps are composed from ----------------
 
 
+#: Substrings that mark a ``*_env`` config key as naming a CREDENTIAL rather
+#: than an ordinary setting. The convention here is that a key ending in
+#: ``_env`` holds the NAME of an environment variable; most are secrets
+#: (``private_key_env``, ``auth_secret_env``, ``client_secret_env``,
+#: ``cert_private_key_env``, ``hmac_key_env``…) but not all — ``deployment_env``
+#: names a deployment. Matching every ``*_env`` would let a non-secret vouch for
+#: a connection, which is the one direction this check must not fail in.
+_CREDENTIAL_KEY_HINTS = ("token", "secret", "key", "cert", "password", "credential")
+
+
+def _config_credential_present(config: Any) -> bool:
+    """Whether this connection's ``config`` names a credential env var that is set.
+
+    ``token_env`` is a column, but it is not the only place a credential
+    reference lives: SharePoint keeps a certificate and Snowflake a key pair,
+    both as ``*_env`` keys inside ``config``. Ignoring those reported a working
+    source as unreadable and withheld its packages' questions (Devin review on
+    #2389). That direction is the safe one — a withheld suggestion, not a broken
+    promise — but it is still wrong, and on an instance whose sources all
+    authenticate this way it withholds everything.
+
+    Presence, like the rest of this module: that the variable holds something,
+    never that it authenticates.
+    """
+    if not isinstance(config, dict):
+        return False
+    for key, value in config.items():
+        k = str(key).lower()
+        if not k.endswith("_env") or not any(h in k for h in _CREDENTIAL_KEY_HINTS):
+            continue
+        name = str(value or "").strip()
+        if name and (os.environ.get(name) or "").strip():
+            return True
+    return False
+
+
 def connection_is_readable(row: dict, secrets=None) -> bool:
     """Can this source connection actually be read?
 
@@ -304,6 +340,8 @@ def connection_is_readable(row: dict, secrets=None) -> bool:
     """
     token_env = (row.get("token_env") or "").strip()
     if token_env and (os.environ.get(token_env) or "").strip():
+        return True
+    if _config_credential_present(row.get("config")):
         return True
     if secrets is None:
         from src.repositories import connection_secrets_repo
@@ -356,7 +394,16 @@ def readable_connection_ids() -> set[str]:
     # only be shown if it can be completed (Devin Review on #2389). An empty
     # name resolves to `None` here and falls through to the vault lookup
     # below, which is the answer it got before.
-    by_env = {r["id"] for r in rows if (os.environ.get((r.get("token_env") or "").strip()) or "").strip()}
+    by_env = {
+        r["id"]
+        for r in rows
+        if (os.environ.get((r.get("token_env") or "").strip()) or "").strip()
+        # …or a credential named inside `config`, which is where a SharePoint
+        # certificate and a Snowflake key pair live. Same rule as the singular
+        # reader above and from the same helper, because those two disagreeing
+        # is its own bug class (see `connection_is_readable`).
+        or _config_credential_present(r.get("config"))
+    }
     rest = [r["id"] for r in rows if r["id"] not in by_env]
     return by_env | connection_secrets_repo().has_many(rest)
 

@@ -228,3 +228,57 @@ class TestTheTwoReadersAgree:
     def test_nothing_anywhere_is_unreadable_to_both(self, monkeypatch):
         one, bulk = self._both(monkeypatch, {"id": "c1", "token_env": ""})
         assert (one, bulk) == (False, False)
+
+
+class TestACredentialCanLiveInConfig:
+    """`token_env` is a column, not the only place a credential is named.
+
+    SharePoint keeps a certificate and Snowflake a key pair as `*_env` keys
+    inside `config`. Reading only the column reported those sources as
+    unreadable and withheld their packages' questions — the safe direction to
+    be wrong in, but on an instance where every source authenticates that way
+    it withholds the entire page.
+    """
+
+    def _both(self, monkeypatch, config, *, token_env=None):
+        import src.repositories as repos
+        from app.services.admin_dashboard import connection_is_readable, readable_connection_ids
+
+        row = {"id": "c1", "token_env": token_env, "config": config}
+
+        class _Conns:
+            def list(self):
+                return [row]
+
+        class _Secrets:
+            def has_many(self, ids):
+                return set()
+
+            def has(self, cid):
+                return False
+
+        monkeypatch.setattr(repos, "source_connections_repo", lambda: _Conns())
+        monkeypatch.setattr(repos, "connection_secrets_repo", lambda: _Secrets())
+        return connection_is_readable(row), "c1" in readable_connection_ids()
+
+    def test_a_private_key_env_that_is_set_counts(self, monkeypatch):
+        monkeypatch.setenv("SF_KEY", "-----BEGIN PRIVATE KEY-----")
+        assert self._both(monkeypatch, {"private_key_env": "SF_KEY"}) == (True, True)
+
+    def test_a_certificate_env_that_is_set_counts(self, monkeypatch):
+        monkeypatch.setenv("SP_CERT", "cert-body")
+        assert self._both(monkeypatch, {"cert_private_key_env": "SP_CERT"}) == (True, True)
+
+    def test_an_unset_credential_env_does_not(self, monkeypatch):
+        monkeypatch.delenv("SF_KEY", raising=False)
+        assert self._both(monkeypatch, {"private_key_env": "SF_KEY"}) == (False, False)
+
+    def test_a_non_credential_env_key_cannot_vouch_for_a_connection(self, monkeypatch):
+        """`deployment_env` names a deployment, not a secret. Letting any
+        `*_env` key count is the one direction this check must not fail in."""
+        monkeypatch.setenv("prod", "yes")
+        assert self._both(monkeypatch, {"deployment_env": "prod"}) == (False, False)
+
+    def test_a_config_that_is_not_a_mapping_is_harmless(self, monkeypatch):
+        assert self._both(monkeypatch, "not-a-dict") == (False, False)
+        assert self._both(monkeypatch, None) == (False, False)
