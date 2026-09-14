@@ -545,6 +545,19 @@ class Coordinator:
                         cli_error(pc["op_id"], "cancel", "transport_error", getattr(exc, "user_message", str(exc)))
                     )
             return
+        except BaseException as exc:
+            # `api_post` only translates `httpx.HTTPError` into
+            # `AgnesTransportError` — anything else (notably
+            # `RedirectHardStop`, a deliberate `BaseException`, raised by
+            # the shared client's response hook) must still resolve this
+            # slot before propagating, or every later `send`/`cancel`
+            # is refused `cancel_pending` forever with no terminal record
+            # ever written for this cancel op.
+            with self.lock:
+                if self.pending_cancel is pc and not pc["resolved"]:
+                    pc["resolved"] = True
+                    self.emit_locked(cli_error(pc["op_id"], "cancel", "internal_error", str(exc)))
+            raise
         with self.lock:
             if self.pending_cancel is pc and not pc["resolved"]:
                 # Re-check against the *current* uncertain_op_id (not the
@@ -668,17 +681,22 @@ def run_turn(coord: Coordinator, op_id: str, text: str) -> None:
 
     Imports `_iter_turn_events` lazily (rather than at module top) because
     `cli.commands.chat` imports this module for its own `--jsonl` branch —
-    a top-level import here would be circular.
+    a top-level import here would be circular. Both that import and the
+    generator's construction live inside the outer `try` (not before it):
+    any exception either raises must still reach `turn_done` or
+    `fatal_from_worker` below, or the coordinator is left stuck in
+    `turn:starting` with `current_op_id` set and no `TURN_END` ever written.
     """
-    from cli.commands.chat import _iter_turn_events
-
     terminal: dict | None = None
     http_error: tuple[int, Any] | None = None
     transport_error: AgnesTransportError | None = None
     dropped = 0
-    gen = _iter_turn_events(coord.session_id, text, with_ids=True, on_headers=lambda: coord.turn_headers(op_id))
+    gen = None
     try:
         try:
+            from cli.commands.chat import _iter_turn_events
+
+            gen = _iter_turn_events(coord.session_id, text, with_ids=True, on_headers=lambda: coord.turn_headers(op_id))
             for item in gen:
                 event = item["event"]
                 if not isinstance(event, dict) or not isinstance(event.get("type"), str):

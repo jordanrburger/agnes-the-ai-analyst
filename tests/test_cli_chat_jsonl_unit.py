@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+import cli.commands.chat as chat_mod
 import cli.commands.chat_jsonl as j
 from cli.client import AgnesTransportError
 
@@ -367,3 +368,101 @@ class TestCoordinatorCancel:
         deferred[0]()
         assert posted == []
         assert next(r for r in _records(out) if r["op_id"] == "c1")["code"] == "stale_target"
+
+    def test_dispatch_cancel_resolves_pending_slot_on_base_exception(self, monkeypatch):
+        # `api_post` only translates `httpx.HTTPError` into `AgnesTransportError`;
+        # a `RedirectHardStop`-style `BaseException` from the shared client's
+        # response hook must still resolve the pending-cancel slot before it
+        # propagates, or the session wedges (every later send/cancel refused
+        # `cancel_pending` forever, with no terminal record for this cancel).
+        class _Stop(BaseException):
+            pass
+
+        c, out = self._running()
+
+        def boom(path, **kw):
+            raise _Stop("stop")
+
+        monkeypatch.setattr(j, "api_post", boom)
+        with pytest.raises(_Stop):
+            c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        rs = [r for r in _records(out) if r["op_id"] == "c1"]
+        assert len(rs) == 1
+        assert rs[0]["type"] == "CLI_ERROR" and rs[0]["code"] == "internal_error"
+        assert c.pending_cancel["resolved"] is True
+
+
+class TestRunTurn:
+    def _start(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "x"}))
+        return c, out
+
+    def test_headers_caps_drops_and_stops_after_terminal(self, monkeypatch):
+        c, out = self._start()
+        closed = []
+
+        def fake_iter(session_id, text, *, with_ids, on_headers):
+            on_headers()
+            assert c.phase == "turn:running"
+            try:
+                yield {"id": "1", "event": "not-a-dict"}
+                yield {"id": "2", "event": {"no": "type"}}
+                big = {"type": "TOOL_CALL_END", "result": "y" * (j.LIMITS["event_payload_bytes"] + 10)}
+                yield {"id": "3", "event": big}
+                yield {"id": "4", "event": {"type": "RUN_FINISHED"}}
+                yield {"id": "5", "event": {"type": "TEXT_MESSAGE_CONTENT", "delta": "never"}}
+            finally:
+                closed.append(True)
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", fake_iter)
+        j.run_turn(c, "t1", "x")
+        r = _records(out)
+        assert [x["type"] for x in r] == ["EVENT", "EVENT", "TURN_END"]
+        assert r[0]["event"] == {"type": "TOOL_CALL_END", "truncated": True, "bytes": r[0]["event"]["bytes"]}
+        assert r[1]["event"] == {"type": "RUN_FINISHED"}
+        te = r[-1]
+        assert te["dropped_records"] == 3 and te["stream_complete"] is False
+        assert te["outcome"] == "finished"
+        assert closed == [True]  # the generator was closed, not merely exhausted
+        assert c.phase == "idle"
+
+    def test_http_error_before_headers(self, monkeypatch):
+        c, out = self._start()
+
+        def fake_iter(session_id, text, *, with_ids, on_headers):
+            raise j.ApiSseError(503, {"detail": "unavailable"})
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", fake_iter)
+        j.run_turn(c, "t1", "x")
+        te = _records(out)[-1]
+        assert (te["outcome"], te["request_state"], te["remote_state"]) == ("http_error", "unknown", "unknown")
+        assert te["error"]["status"] == 503
+
+    def test_transport_error_after_headers(self, monkeypatch):
+        c, out = self._start()
+
+        def fake_iter(session_id, text, *, with_ids, on_headers):
+            on_headers()
+            raise AgnesTransportError("boom")
+            yield  # pragma: no cover - unreachable, keeps this a generator function
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", fake_iter)
+        j.run_turn(c, "t1", "x")
+        te = _records(out)[-1]
+        assert (te["outcome"], te["request_state"], te["remote_state"]) == ("transport_error", "admitted", "unknown")
+
+    def test_other_exception_goes_to_fatal_from_worker_not_turn_done(self, monkeypatch):
+        c, out = self._start()
+        calls = []
+        c.fatal_from_worker = lambda exc: calls.append(exc)
+
+        def fake_iter(session_id, text, *, with_ids, on_headers):
+            on_headers()
+            raise RuntimeError("boom")
+            yield  # pragma: no cover - unreachable, keeps this a generator function
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", fake_iter)
+        j.run_turn(c, "t1", "x")
+        assert len(calls) == 1 and isinstance(calls[0], RuntimeError)
+        assert _records(out) == []  # no TURN_END was ever written
