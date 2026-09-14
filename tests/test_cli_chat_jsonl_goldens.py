@@ -2,9 +2,8 @@
 
 Each fixture under `tests/fixtures/chat_jsonl/*.jsonl` is a full recorded
 stdout transcript of one real `--jsonl` subprocess session, generated (never
-hand-written, `death_without_exit` excepted — see its docstring in
-`tests/test_cli_chat_jsonl.py::TestGoldenTranscripts`) by the scenarios in
-`TestGoldenTranscripts` via:
+hand-written) by the scenarios in `TestGoldenTranscripts`
+(`tests/test_cli_chat_jsonl.py`) via:
 
     AGNES_REGEN_GOLDENS=1 .venv/bin/pytest tests/test_cli_chat_jsonl.py -k Golden -q
 
