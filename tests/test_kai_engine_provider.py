@@ -2245,3 +2245,70 @@ def test_shutdown_prewarm_cancellation_respects_the_drain_budget(tmp_path):
                 await task
 
     asyncio.run(_run())
+
+
+def test_prepare_reuses_one_session_token_per_chat():
+    """A mint INSERTs a `kai_session` row, that scope is exempt from the
+    lifecycle sweeps, and nothing deletes an expired one — so a fresh mint per
+    pre-warm left a row behind per composer focus."""
+
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport
+        )
+        chat_id = str(uuid.uuid4())
+        for _ in range(3):
+            assert await provider.prepare(chat_id=chat_id, user_email="u@x") is True
+        # Three pre-warms, three engine calls, ONE credential.
+        assert len(transport.calls) == 3
+        assert mint_calls == [("u@x", chat_id)]
+        # A different conversation needs its own, scoped to itself.
+        other = str(uuid.uuid4())
+        await provider.prepare(chat_id=other, user_email="u@x")
+        assert len(mint_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_prepare_re_mints_once_the_token_nears_expiry():
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        # A TTL inside the refresh margin: every call must re-mint.
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory(mint_calls, ttl=60),
+            transport=transport,
+        )
+        chat_id = str(uuid.uuid4())
+        await provider.prepare(chat_id=chat_id, user_email="u@x")
+        await provider.prepare(chat_id=chat_id, user_email="u@x")
+        assert len(mint_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_prepare_session_is_refused_once_the_drain_has_begun(tmp_path):
+    """A task registered after shutdown's snapshot would outlive the drain —
+    minting credentials and talking to the engine while the repositories it
+    uses are closing."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        calls: list = []
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            calls.append(chat_id)
+            return True
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
+        mgr._shutting_down = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert calls == []
+
+    asyncio.run(_run())

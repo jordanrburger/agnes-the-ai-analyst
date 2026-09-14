@@ -2094,6 +2094,13 @@ class ChatManager:
         fails, the next message pays the cost it would have saved, which is
         exactly today's behaviour.
         """
+        # Refused once the drain has begun: `shutdown` cancels the pre-warms it
+        # can see, and a task registered after that snapshot would outlive it —
+        # still minting credentials and talking to the engine while the
+        # repositories it uses are being closed. Same gate every other entry
+        # point consults.
+        if self._shutting_down:
+            return False
         now = time.monotonic()
         # Prune before testing, so the map cannot grow with one entry per chat
         # this process has ever served.

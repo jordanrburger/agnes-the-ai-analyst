@@ -1202,6 +1202,16 @@ class KaiEngineProvider:
         #: focus on such a deployment would cost a pointless round trip and an
         #: audit row describing work that cannot happen.
         self._prepare_unsupported = False
+        #: Session tokens minted for pre-warms, per chat, reused until they near
+        #: expiry — the same policy ``KaiEngineHandle._bearer`` applies.
+        #:
+        #: Minting is not free the way signing is: it INSERTS a `kai_session`
+        #: credential row, that scope is exempt from the lifecycle sweeps, and
+        #: nothing deletes a row once it expires. A fresh mint per pre-warm
+        #: therefore left one row behind per composer focus — ~120 an hour for
+        #: a conversation someone keeps clicking into. Reusing the token makes
+        #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
+        self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict) -> KaiEngineHandle:
         try:
@@ -1253,6 +1263,23 @@ class KaiEngineProvider:
         """
         return not self._prepare_unsupported
 
+    async def _prepare_bearer(self, chat_id: str, user_email: str) -> str:
+        """This chat's pre-warm token, minted only when there is no live one.
+
+        See ``_prepare_tokens``: a mint is a database INSERT that nothing ever
+        cleans up, so a pre-warm must not make one per focus.
+        """
+        now = int(time.time())
+        # Drop what has expired before reading, so the map cannot grow with one
+        # entry per chat this process has ever pre-warmed.
+        self._prepare_tokens = {cid: v for cid, v in self._prepare_tokens.items() if v[1] > now}
+        cached = self._prepare_tokens.get(chat_id)
+        if cached is not None and cached[1] - now >= _TOKEN_REFRESH_MARGIN_SECONDS:
+            return cached[0]
+        token, expires_at = await asyncio.to_thread(self._mint, user_email, chat_id)
+        self._prepare_tokens[chat_id] = (token, expires_at)
+        return token
+
     async def prepare(self, *, chat_id: str, user_email: str) -> bool:
         """Ask the engine to build this chat's sandbox now, without a turn.
 
@@ -1285,7 +1312,7 @@ class KaiEngineProvider:
             # answer, so it is simply not a pre-warmable chat.
             return False
         try:
-            token, _expires_at = await asyncio.to_thread(self._mint, user_email, chat_id)
+            token = await self._prepare_bearer(chat_id, user_email)
         except Exception:  # noqa: BLE001 - a pre-warm never surfaces its own failure
             logger.debug("kai engine prepare: could not mint a session token", exc_info=True)
             return False
