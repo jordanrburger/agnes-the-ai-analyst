@@ -601,6 +601,14 @@ class TestToolRegistration:
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.
             "agent_usage",
+            # Agent run history (agent-operations-surface design, wave 1).
+            # Triple-surface with GET /api/v1/agents/{slug}/runs and
+            # `agnes agent runs`/`agent run`. The acknowledge write has no
+            # tool by design — see _AGENT_RUN_ACK_REASON in
+            # tests/test_documentation_api_triple_surface.py.
+            "agent_runs",
+            "agent_run_get",
+            "agent_attention",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +

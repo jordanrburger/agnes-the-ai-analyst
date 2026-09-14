@@ -185,7 +185,7 @@ save applies after the app process restarts):
 
 | Setting | Default |
 |---|---|
-| Concurrent sessions per user | 3 |
+| Concurrent sessions per user (`chat.concurrency_per_user`) | 3 |
 | Idle TTL | 30 min |
 | LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`) | $20 / day (`0` disables) |
 | Tokens billed per conversation, cumulative (`chat.max_session_tokens`) | 2 M (`0` disables) |
@@ -203,6 +203,22 @@ broker accumulates each session's provider-reported usage and the manager
 folds it into the turn at persist (see the provider notes below).
 Message-rate and concurrency caps apply everywhere. `0` disables either
 token-derived cap.
+
+**`chat.concurrency_per_user` is the one limit here that applies without a
+restart.** It is admin-editable in the same "Chat access" section, and every
+process resolves it per new conversation from the merged config, so a save
+reaches a gateway nobody bounced. That is deliberate: the operator raising it
+has somebody being refused a conversation right now, and restarting the app to
+apply a limit would kill every conversation already running. It caps LIVE
+sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
+`chat:{id}` routing leases), so a conversation that goes idle
+(`chat.idle_ttl_seconds`) frees its slot; reaching the cap refuses the NEXT new
+conversation with `429 concurrency_cap` and never cuts a running one short. A
+value below 1 is ignored with a warning and refused by the panel — turning chat
+off is `chat.enabled: false`. Raising it also raises how many of one person's
+agents write the same workspace directory at once (see *Workspace:
+bind-mounted, and durable*), and on the docker provider the host-wide
+`chat.docker_max_total_sandboxes` ceiling still applies on top.
 
 **`chat.max_session_tokens` is a budget, not a context window.** It sums
 the tokens *billed* over a conversation's whole life — input, output and
@@ -896,7 +912,9 @@ the sidecar, the key and the engine's `SANDBOX_KEBOOLA_*` URLs configured,
 while `kai_sandbox_backend` only decides what NEW chats get. To roll back,
 set `kai_sandbox_backend = "e2b"` **and** `kai_sandbox_gateway_enabled =
 true`; drop the gateway only once no chat lives on it (`docker ps --filter
-label=agnes.kai-sandbox=1` is empty). `"docker"` with an explicit `false` is
+label=agnes.kai-sandbox=1` lists nothing but pool spares — see the warm-pool
+section for telling the two apart, and set `KAI_SANDBOX_WARM_POOL=0` to drain
+those first, since nothing removes them once the gateway is gone). `"docker"` with an explicit `false` is
 refused at plan time. By hand, the equivalent is removing
 `SANDBOX_BACKEND_DEFAULT=keboola` from the engine env and leaving the rest.
 
@@ -922,18 +940,59 @@ reconcile never removes another's sandboxes.
 ```bash
 curl -s http://apps-runner:8600/e2b/readyz    # from the app container: {"ready": true, "checks": {...}}
 docker ps --filter label=agnes.kai-sandbox=1                                  # one agnes-kaisbx-* per live chat
+docker logs agnes-apps-runner-1 | grep kai-sandbox                            # the create/pause/reap trail
 ```
+
+Each create logs how it was served and how long it took: `kai-sandbox <id>:
+created (adopted from the pool, … ms, container …)` or `created (cold start,
+… ms, …)`.
 
 `/readyz` answers 503 and names the failing check (key format, image,
 sandbox bridge) when a create could not succeed; `/healthz` is liveness only.
 The engine log line `Created new sandbox` carries `backend: "keboola"` for a
 chat on the local backend and `"e2b"` otherwise. Gateway settings are read
 from the sidecar's process environment: a `.env` change lands when the
-apps-runner container is recreated (the next auto-upgrade tick), not before.
+apps-runner container is recreated (the next auto-upgrade tick), not before —
+and only for the variables `docker-compose.yml` names in the apps-runner
+service, which has no `env_file` of its own.
 
-**Not in this version:** a warm pool of pre-started containers, and any
-persistence beyond the container's own filesystem (a host rebuild loses paused
-sandboxes; the engine recreates them empty).
+The sidecar logs through the same setup as every other Agnes process
+(`services/apps_runner/__main__.py`): one JSON object per line in a
+deployment, the rich text handler under `DEBUG=1`, `LOG_LEVEL` either way. One
+create is one line per sandbox: `kai-sandbox <id>: created`, then `paused at
+deadline`, `deleted`, or `removed after N days paused`.
+
+**Warm pool (`KAI_SANDBOX_WARM_POOL`, default 0 = off).** A create otherwise
+costs a container start plus envd's TLS boot, and that whole wait sits in front
+of a user who has just sent their first message. Set the knob to N and the
+sidecar keeps N pre-started containers around; a create then adopts one and the
+wait collapses to a `docker rename`. Docker cannot re-label a running
+container, so unlike the Kubernetes operator's Pod adoption the rename is the
+whole mechanism: a spare is minted with the sandbox id it will keep (so its
+`agnes.kai-sandbox.id` label and `KAI_SANDBOX_ID` are right from the start) and
+is named `agnes-kaisbx-spare-<id>` until a create renames it to
+`agnes-kaisbx-<id>`.
+
+Sizing is a memory question — a spare holds its `KAI_SANDBOX_MEM_LIMIT` share
+whether or not anyone chats — so the default is off. The pool starts at most
+one container per 5 s tick (an N-spare pool fills over N ticks rather than
+pulling N copies of a ~1.2 GB image into memory at once), replaces a spare
+older than `KAI_SANDBOX_SPARE_MAX_AGE_S` (6 h), and never hands out one whose
+envd does not answer — that one is removed and the create falls back to a cold
+start. A spare is also retired the moment it no longer matches the image
+`KAI_SANDBOX_IMAGE` resolves to, compared by image **id** so a re-pulled
+mutable tag counts: without that, a deploy would look applied while chats kept
+adopting sandboxes built from the previous image. To drain a pool, set the knob to 0: it reaches the process on the next
+container recreate, and the sidecar's reconcile removes the leftovers at that
+start.
+
+```bash
+docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -- -spare-   # the pool
+docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -v -- -spare- # live chats
+```
+
+**Not in this version:** any persistence beyond the container's own filesystem
+(a host rebuild loses paused sandboxes; the engine recreates them empty).
 
 ### Session files — engine wire contract
 

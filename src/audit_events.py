@@ -819,6 +819,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.builder_turn": AuditEvent(
         "agent.builder_turn", "mutation", "An admin exchanged one turn with the agent-profile builder assistant."
     ),
+    "agent_run.acknowledge": AuditEvent(
+        "agent_run.acknowledge",
+        "mutation",
+        "A human marked an agent run's question or failure as seen.",
+    ),
     "agent_schedules.delete": AuditEvent(
         "agent_schedules.delete", "mutation", "A scheduled agent invocation was deleted."
     ),

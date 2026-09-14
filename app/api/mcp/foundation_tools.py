@@ -706,6 +706,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # Agent-as-API monthly usage (agent-api V1b, Task 8) — triple-surface
     # with GET /api/v1/agents/{slug}/usage + `agnes agent usage`.
     "agent_usage",
+    # Agent runs (agent-operations-surface design, wave 1) — triple-surface
+    # with GET /api/v1/agents/{slug}/runs + `agnes agent runs`.
+    "agent_runs",
+    "agent_run_get",
+    "agent_attention",
     # Hosted data apps (data-apps platform plan, Task 11) — triple-surface
     # with /api/data-apps* + `agnes app list/show/deploy/logs`.
     "data_apps_list",
@@ -4909,6 +4914,97 @@ def register_foundation_tools(
                 f"{base_url}/api/v1/agents/{slug}/usage",
                 headers=headers_fn(),
                 params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_runs(
+        slug: str,
+        status: str = "",
+        trigger_kind: str = "",
+        limit: int = 20,
+        cursor: str = "",
+    ) -> dict:
+        """What one of your agents has been doing — every run, newest first.
+
+        One list whatever started each run: a schedule coming due, an
+        inbound call, another agent delegating, or you pressing Run.
+        ``trigger_kind`` narrows it; it is not a separate surface.
+
+        Use this to answer "how did last night go" before digging into a
+        single run with ``agent_run_get``. A run whose ``needs_attention``
+        is true is waiting on a person — either it asked something
+        (``status="needs_input"``, the question is in ``attention_reason``)
+        or it failed.
+
+        Args:
+            slug:         Agent slug (from ``agent_list``).
+            status:       Optional filter — queued/running/succeeded/failed/
+                          needs_input/cancelled/expired.
+            trigger_kind: Optional filter — manual/schedule/webhook/
+                          delegation/api.
+            limit:        Max runs to return (default 20).
+            cursor:       ``next_cursor`` from a previous call, to page back
+                          through older runs.
+
+        Returns ``{"data": [...], "has_more": bool, "next_cursor": str|null}``.
+        Mirrors ``GET /api/v1/agents/{slug}/runs`` and ``agnes agent runs``.
+        """
+        params: dict = {"limit": limit}
+        if status:
+            params["status"] = status
+        if trigger_kind:
+            params["trigger_kind"] = trigger_kind
+        if cursor:
+            params["cursor"] = cursor
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_run_get(slug: str, run_id: str) -> dict:
+        """One run in full — the prompt it was given, and what came of it.
+
+        The prompt and structured outcome are on this detail read only; the
+        ``agent_runs`` list deliberately omits them so a run history stays
+        cheap to scan.
+
+        Args:
+            slug:   Agent slug (from ``agent_list``).
+            run_id: Run id (from ``agent_runs``).
+
+        Mirrors ``GET /api/v1/agents/{slug}/runs/{run_id}`` and
+        ``agnes agent run show``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_attention(limit: int = 20) -> dict:
+        """Which of your agents need you, across all of them.
+
+        Unacknowledged runs that either asked a question or failed. Scoped
+        to agents you OWN — an agent shared to you reports its runs on its
+        own page, but its owner is who gets asked about them.
+
+        Returns ``{"count": int, "data": [...]}``. Mirrors
+        ``GET /api/v1/agent-runs/attention`` and
+        ``agnes agent runs --attention``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agent-runs/attention",
+                params={"limit": limit},
+                headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

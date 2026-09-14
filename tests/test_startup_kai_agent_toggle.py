@@ -597,6 +597,10 @@ def test_tpl_docker_backend_wires_both_halves_off_one_key():
     # docker-compose.yml interpolates into apps-runner's environment.
     assert "KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY" in body
     assert "KAI_SANDBOX_IMAGE=${kai_sandbox_image}" in body
+    # The warm pool is a TF field for the reason kai_agent_mem_limit is one:
+    # .env is rewritten from scratch on every boot, so a hand-set value would
+    # silently drop back to 0 at the next one.
+    assert "KAI_SANDBOX_WARM_POOL=${kai_sandbox_warm_pool}" in body
     # One key, minted once, e2b-shaped (the SDK refuses any other format), and
     # preserved across reboots like APPS_RUNNER_TOKEN.
     assert body.count('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl rand -hex 20)"') == 1
@@ -617,6 +621,29 @@ def test_tpl_docker_backend_wires_both_halves_off_one_key():
     # as the engine image; a failed pull is a WARN, never a boot abort.
     assert 'docker pull "${kai_sandbox_image}"' in body
     assert "gcloud auth configure-docker $KAI_SANDBOX_IMAGE_HOST failed" in body
+
+
+def test_the_warm_pool_is_a_per_vm_field_on_both_instance_types():
+    """A pool nothing reads is a memory ceiling an operator believes they set,
+    so the size is a per-VM field guarded at plan time — and it has to exist on
+    both instance object types or one VM shape cannot set it at all."""
+    body = Path("infra/modules/customer-instance/variables.tf").read_text()
+    assert len(re.findall(r"kai_sandbox_warm_pool\s*=\s*optional\(number, 0\)", body)) == 2
+
+    main = Path("infra/modules/customer-instance/main.tf").read_text()
+    assert "kai_sandbox_warm_pool = each.value.kai_sandbox_warm_pool" in main
+    # Refused when the gateway that would read it is not running, and refused
+    # for a fractional or negative count.
+    assert "each.value.kai_sandbox_warm_pool == 0 || coalesce(" in main
+    assert "floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool" in main
+    # 64 is the gateway's own ceiling, and `_env_float` falls back to the
+    # DEFAULT outside its range — so an over-large value would not clamp, it
+    # would silently run no pool at all. Refused where the operator can see it.
+    assert "each.value.kai_sandbox_warm_pool <= 64" in main
+    gateway = Path("services/apps_runner/kai_sandbox_gateway.py").read_text()
+    assert 'KAI_SANDBOX_WARM_POOL", 0, minimum=0, maximum=64' in gateway, (
+        "the plan-time bound above mirrors the gateway's; move both together"
+    )
 
 
 def test_auto_upgrade_keeps_the_apps_profile_for_the_docker_backend():

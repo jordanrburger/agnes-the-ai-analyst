@@ -21,7 +21,7 @@ from uuid import uuid4
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig
+from app.chat.config import ChatConfig, concurrency_cap
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import build_message_parts, parts_to_tool_calls, parts_to_tool_results
@@ -1185,11 +1185,20 @@ class ChatManager:
             existing = self._repo.get_slack_thread_session(slack_channel_id, slack_thread_ts)
             if existing is not None:
                 return existing
-        active = self._active_count_for_user(user_email)
-        if active >= self._config.concurrency_per_user:
-            raise ConcurrencyCapHit(
-                f"user {user_email} has {active} active sessions; cap = {self._config.concurrency_per_user}"
-            )
+        # ONE enumeration for the two questions this method asks about the
+        # user's other sessions — how many are in use (the cap) and which ones
+        # the empty-session GC below must spare. Both are "is anyone using
+        # this?", and asking twice would double the coordination probes per
+        # create as well as let the two answers drift.
+        open_ids, open_ids_complete = self._open_session_ids(user_email)
+        active = len(open_ids)
+        # Resolved per create, not read off the boot config — an admin who
+        # raises the cap in /admin/server-config must not have to restart the
+        # app (which kills every running conversation) to hand out the slot.
+        # See app/chat/config.concurrency_cap.
+        cap = concurrency_cap(self._config)
+        if active >= cap:
+            raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {cap}")
         created = self._repo.create_session(
             user_email=user_email,
             surface=surface,
@@ -1211,68 +1220,112 @@ class ChatManager:
         # empty one was never archived. Soft-archive prior empties
         # only — never touch sessions with real messages. Slack
         # surfaces de-dupe upstream, so only run this on WEB.
-        if surface == Surface.WEB:
+        #
+        # An ORPHAN is an empty session nobody is holding. An empty session
+        # somebody has OPEN is not one, and archiving it is how a live
+        # conversation disappeared from its owner's history for good: a
+        # second browser tab (or a second window on another gateway) holds a
+        # session that has not been typed into yet, this sweep archived it,
+        # the tab then filled it with real turns — and nothing un-archives a
+        # row, so the rail never showed it again while the transcript kept
+        # growing in /admin/sessions. Protect everything live, here and on
+        # every other gateway, and the sweep still collects what it was
+        # written for: the empties of tabs that are gone.
+        #
+        # And it does not run at all when we could not find out what is live
+        # elsewhere. The cap fails OPEN on a coordination outage (refusing to
+        # start a conversation because a lease store is down is the worse
+        # error), but this sweep must fail CLOSED for the same reason: an
+        # incomplete answer here is a list of sessions to ARCHIVE, and the
+        # cost of skipping a sweep is some `Untitled chat` rows until the next
+        # create, against a conversation stranded for good (Devin review on
+        # this PR).
+        if surface == Surface.WEB and open_ids_complete:
             try:
                 self._repo.archive_empty_user_sessions(
                     user_email,
                     surface=Surface.WEB,
-                    exclude_id=created.id,
+                    exclude_ids={created.id, *open_ids},
                 )
             except Exception:
                 logger.exception(
                     "archive_empty_user_sessions failed for %s; not fatal",
                     user_email,
                 )
+        elif surface == Surface.WEB:
+            logger.warning(
+                "skipping the empty-session sweep for %s: could not enumerate what is live on other gateways",
+                user_email,
+            )
         return created
 
-    def _active_count_for_user(self, user_email: str) -> int:
-        """Count ``user_email``'s live chat sessions ACROSS gateways for the
-        per-user concurrency cap (spec §3.2: cap = count of live chat
-        leases per user).
+    def _open_session_ids(self, user_email: str) -> tuple[set[str], bool]:
+        """``user_email``'s live chat sessions ACROSS gateways — the set the
+        per-user concurrency cap counts (spec §3.2: cap = count of live chat
+        leases per user) AND the set the empty-session GC must not archive.
 
-        Local sessions keep the exact process-local predicate this method
-        always had (NEW/ACTIVE/IDLE states, owner or live co-participant).
-        On top of that, sessions of this user that are NOT in this
-        process's ``self._live`` but whose ``chat:{id}`` routing lease is
-        positively held by a DIFFERENT gateway count too — that is the
-        lease-derived cross-replica counting the routing leases (wave-2F
-        task 1) finally enable. Enumeration goes through the user's
-        non-archived session rows (owned + participant), one ``owner_of``
-        read each — bounded by the per-user session count, which the
-        empty-session GC in ``create_session`` keeps small; chosen over a
-        coordination counter because it has no increment/decrement drift
-        to reconcile after crashes.
+        One predicate for both, because they ask the same thing — is anyone
+        using this session? — and a second copy of the answer is how the GC
+        came to archive conversations somebody had open. Ids rather than a
+        count for the same reason: the GC needs to name what it spares, and a
+        count cannot.
 
-        Failure posture: fail-open to serving. ``routing.owner_of``
-        already degrades to ``None`` on ``CoordinationUnavailable`` (each
-        foreign candidate then simply contributes 0 — i.e. the result
-        collapses to the local count), and any repo/enumeration error is
-        caught the same way. Under the default ``memory`` backend a
-        foreign holder can never exist (single process), so the result is
-        identical to the historical local-only count there.
+        Local sessions keep the exact process-local predicate this has
+        always had (NEW/ACTIVE/IDLE states, owner or live co-participant, so
+        the cap applies to every co-driver). On top of that, sessions of this
+        user that are NOT in this process's ``self._live`` but whose
+        ``chat:{id}`` routing lease is positively held by a DIFFERENT gateway
+        belong here too — that is the lease-derived cross-replica term the
+        routing leases (wave-2F task 1) finally enable. Enumeration goes
+        through the user's non-archived session rows (owned + participant),
+        one ``owner_of`` read each — bounded by the per-user session count,
+        which the empty-session GC in ``create_session`` keeps small; chosen
+        over a coordination counter because it has no increment/decrement
+        drift to reconcile after crashes.
 
-        Known approximation: a foreign PAUSED session still renews its
-        lease, so it counts here while a local PAUSED one does not — the
-        cap errs toward safety for sessions we cannot see the state of.
+        Returns ``(ids, complete)``. ``complete`` is False when the
+        cross-gateway term could not be read, and it exists because the two
+        callers must react to that in OPPOSITE directions: the cap fails open
+        (an unknown foreign count must not refuse a conversation), while the
+        empty-session GC must fail closed (an incomplete answer is a list of
+        rows to archive). Reporting it instead of silently degrading is what
+        lets each caller choose — the same partial result quietly fed to both
+        would archive conversations another gateway is holding.
+
+        ``routing.owner_of`` already degrades to ``None`` on
+        ``CoordinationUnavailable`` (each foreign candidate then simply drops
+        out), and any repo/enumeration error is caught the same way. Under the
+        default ``memory`` backend a foreign holder can never exist (single
+        process), so the result is identical to the historical local-only
+        count there, and ``complete`` is True.
+
+        Known approximation: a foreign PAUSED session still renews its lease,
+        so it is included here while a local PAUSED one is not — both uses err
+        toward safety for sessions we cannot see the state of.
         """
-        n = 0
-        for s in self._live.values():
-            if s.state not in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE):
-                continue
-            # Count the session against both the owner and every live participant
-            # in co-sessions, so the concurrency cap applies to all co-drivers.
-            co_emails = getattr(s, "participant_emails", [])
-            if s.user_email == user_email or user_email in co_emails:
-                n += 1
+        open_ids = {
+            chat_id
+            for chat_id, s in self._live.items()
+            if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
+            and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
+        }
         try:
-            n += count_foreign_lease_sessions(self._repo, user_email, skip_chat_ids=self._live)
+            open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=self._live)
         except Exception:
             logger.warning(
-                "cross-gateway session count for %s failed — falling back to the local count",
+                "cross-gateway session lookup for %s failed — falling back to the local sessions",
                 user_email,
                 exc_info=True,
             )
-        return n
+            return open_ids, False
+        return open_ids, True
+
+    def _active_count_for_user(self, user_email: str) -> int:
+        """How many sessions of ``user_email`` are live — what the cap
+        compares against. The count of :meth:`_open_session_ids`, which owns
+        the predicate; a partial answer is used as-is here, since refusing a
+        conversation over a coordination outage is the worse error."""
+        return len(self._open_session_ids(user_email)[0])
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
@@ -4531,6 +4584,7 @@ class ChatManager:
             # retry must not be mistaken for a duplicate of it.
             await release_user_message_claim(chat_id, client_msg_id)
             raise
+        _unarchive_after_user_message(self._repo, chat_id)
         self._note_accepted(chat_id, client_msg_id)
         # F2d (audit-full-coverage plan, Task 6): the manager's single user_msg
         # ingress point — every surface (web WS, Slack, agent runtime, headless)
@@ -5833,10 +5887,54 @@ def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
         logger.warning("usage_events emit failed for chat.message (session %s)", chat_id)
 
 
-def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_chat_ids=()) -> int:
-    """Count ``user_email``'s sessions whose ``chat:{id}`` routing lease is
-    positively held by a DIFFERENT gateway than this process — the
-    cross-replica half of the per-user concurrency cap (spec §3.2).
+def _unarchive_after_user_message(repo: ChatRepository, chat_id: str) -> None:
+    """A conversation that just received a question belongs in its owner's
+    history — un-archive it if something archived it out from under them.
+
+    The empty-session GC decides "no messages" for an instant and can lose the
+    race with the message about to arrive (``ChatManager.create_session``
+    protects every session it can SEE as open; a row created a moment ago that
+    has not attached yet is the window that leaves). The result was permanent:
+    an archived session with real turns is in no list and nothing un-archives
+    a row, so the conversation grew in the transcript store while its owner
+    could not find it. Best-effort by design — the message is already
+    persisted and a failure here must never cost the turn — and logged at
+    WARNING when it actually fires, because that is the race still happening
+    and we want to hear about it.
+
+    It does not ask WHO archived the row, and the honest reading of that is:
+    a conversation you are still sending messages to belongs in your list.
+    Archiving kills the sandbox and drops the session from the live registry,
+    so a user message can only reach an explicitly archived conversation from
+    a tab still open on it (which re-attaches and resumes) or from a message
+    already past its claim gate when the archive landed — in both cases the
+    person is demonstrably still in that conversation, and the alternative is
+    the defect above: it keeps growing where they cannot see it. Re-archiving
+    is one click; a conversation lost to the rail was not recoverable at all.
+    An earlier version of this docstring claimed a deliberate archive could
+    never be reversed here, which was simply false (Devin review on this PR).
+    """
+    try:
+        if repo.restore_session_if_archived(chat_id):
+            logger.warning(
+                "session %s was archived but received a user message — restored it to the owner's history",
+                chat_id,
+            )
+    except Exception:
+        logger.exception("could not check/restore the archived state of %s", chat_id)
+
+
+def foreign_lease_session_ids(repo: ChatRepository, user_email: str, *, skip_chat_ids=()) -> set[str]:
+    """``user_email``'s sessions whose ``chat:{id}`` routing lease is
+    positively held by a DIFFERENT gateway than this process — i.e. the ones
+    that are live somewhere we cannot see from here.
+
+    The cross-replica half of the per-user concurrency cap (spec §3.2), and
+    also what the empty-session GC must not archive: a conversation open in
+    another gateway's session is somebody's conversation, not an orphan.
+    Both callers share this one predicate so "live elsewhere" is decided in a
+    single place — :func:`count_foreign_lease_sessions` is a thin count over
+    it.
 
     ``skip_chat_ids``: chat_ids already governed by the caller's own local
     predicate (``ChatManager._active_count_for_user`` passes its ``_live``
@@ -5846,10 +5944,10 @@ def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_
 
     May raise on repo/enumeration errors — ``routing.owner_of`` itself
     already degrades to ``None`` on ``CoordinationUnavailable`` (each
-    candidate then contributes 0), and callers wrap the whole call in
-    their own fail-open handling.
+    candidate is then simply not reported), and callers wrap the whole call
+    in their own fail-open handling.
     """
-    n = 0
+    out: set[str] = set()
     this_gw = routing.this_gateway_id()
     candidates = {s.id for s in repo.list_sessions(user_email)}
     for s in repo.list_sessions_for_participant(user_email):
@@ -5859,8 +5957,15 @@ def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_
             continue  # already governed by the caller's local predicate
         owner = routing.owner_of(chat_id)
         if owner is not None and owner != this_gw:
-            n += 1
-    return n
+            out.add(chat_id)
+    return out
+
+
+def count_foreign_lease_sessions(repo: ChatRepository, user_email: str, *, skip_chat_ids=()) -> int:
+    """How many of ``user_email``'s sessions are live on another gateway —
+    the count :func:`foreign_lease_session_ids` implies, kept as its own name
+    because that is what the cap check reads."""
+    return len(foreign_lease_session_ids(repo, user_email, skip_chat_ids=skip_chat_ids))
 
 
 def resolve_or_create_slack_session(
@@ -5899,8 +6004,9 @@ def resolve_or_create_slack_session(
         # Same fail-open-to-serving posture as _active_count_for_user.
         logger.warning("producer-side session count for %s failed — allowing create", user_email, exc_info=True)
         active = 0
-    if active >= config.concurrency_per_user:
-        raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {config.concurrency_per_user}")
+    cap = concurrency_cap(config)
+    if active >= cap:
+        raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {cap}")
     return repo.create_session(
         user_email=user_email,
         surface=surface,
@@ -5978,6 +6084,14 @@ async def produce_inbound_user_message(
     except Exception:
         await release_user_message_claim(chat_id, client_msg_id)
         raise
+    # Unconditional, NOT keyed on the `session` row fetched at the top of this
+    # function: the GC can archive the row during the limit checks, the claim
+    # and the append that happen in between, and that stale `archived=False`
+    # would skip the restore and recreate the vanished-conversation defect on
+    # exactly the forwarded / role-split delivery this path serves (Devin
+    # review on this PR). `restore_session_if_archived` reads before it writes,
+    # so the normal case costs one indexed lookup and no write.
+    _unarchive_after_user_message(repo, chat_id)
     # F2d (audit-full-coverage plan, Task 6): the thin-producer twin of
     # ChatManager.send_user_message's ingress write below — an api-role
     # replica with no local ChatManager (or a cross-gateway forward) reaches

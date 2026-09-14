@@ -147,7 +147,7 @@ const _TRANSIENT_RE =
 // know their own cause should still pass the tone explicitly rather than
 // leave it to a regex reading our own prose back to us.
 const _ACTIONABLE_RE =
-  /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured/i;
+  /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured|unknown command/i;
 // Genuinely broken, and not the reader's to fix.
 const _FAULT_RE = /(^|\D)5\d\d(\D|$)|subprocess_crashed|signal \d|crashed|internal/i;
 
@@ -184,6 +184,19 @@ export function chatErrorCopy(raw, kind) {
   const msg = String(raw == null ? "" : raw).trim();
   const k = String(kind == null ? "" : kind).trim();
   const both = `${k} ${msg}`;
+  /* Mistyping a command, or reaching for a skill this session was never
+     given, is the most ordinary way to get an error frame — and entirely the
+     reader's to fix. The generic copy below framed it as Agnes breaking and
+     then quoted the engine at them, which names no next step. A skill has to
+     be in the Library AND added, before the sandbox has heard of it; a
+     session already open predates anything saved since it started. */
+  const unknownCmd = both.match(/unknown command:\s*(\/?[\w:.-]+)/i);
+  if (unknownCmd) {
+    return "There is no " + unknownCmd[1] + " command in this chat. Check the " +
+      "spelling, and that the skill is in your Library and added to your stack — " +
+      "a chat already open will not see one saved since it started, so start a " +
+      "new chat after adding it.";
+  }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return "Agnes needs a chat engine to answer, and none is configured on this " +
       "instance yet. An admin sets that up — your message was not lost.";

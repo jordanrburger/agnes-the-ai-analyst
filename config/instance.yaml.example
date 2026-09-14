@@ -727,7 +727,8 @@ notifications:
   alert_webhook_url: ""
 
 # --- Issue reporting (optional) ---
-# Where "Report a problem" (web), `agnes issue report` and the report_issue
+# Where "Report a problem" (web, when no operator widget is injected — see
+# instance.custom_scripts above), `agnes issue report` and the report_issue
 # MCP tool mirror a one-message summary: an incoming webhook that accepts
 # {"text": "..."} (Slack, Mattermost, Google Chat, Discord). The report is
 # always stored in the instance; this is the copy for the team's channel.
@@ -1222,6 +1223,12 @@ chat:
   # (app/chat/harness.py) so an alternative can plug in behind the same
   # frame protocol. Unknown values refuse chat at boot.
   harness: "claude-code"
+  # How many conversations ONE person may have live at once, across every
+  # surface. Admin-editable in /admin/server-config → Chat access, and the one
+  # chat limit that does NOT need a restart: it is resolved per new
+  # conversation from the merged config, so a save reaches every process. Caps
+  # LIVE sessions only — an idle one frees its slot after idle_ttl_seconds —
+  # and a value below 1 is ignored (use `enabled: false` to turn chat off).
   concurrency_per_user: 3
   idle_ttl_seconds: 1800              # 30 min
   per_tool_call_seconds: 90

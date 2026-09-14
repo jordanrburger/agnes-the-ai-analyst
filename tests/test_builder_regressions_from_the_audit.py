@@ -46,7 +46,9 @@ def test_the_page_knows_there_is_no_model_before_the_author_types():
     )
     assert "var BUILDER_LLM_READY =" in page, "the server no longer tells the page"
     # ...and with no model, the page must not fire an opening turn at all.
-    assert "if (!llmUnavailable && !openedFor[k]" in page, (
+    # `!editing` joined the guard since (an existing item must not be greeted
+    # as a blank page), so this asserts the rule rather than the line.
+    assert "!llmUnavailable && !openedFor[k]" in page, (
         "the builder still opens a conversation it knows cannot be answered"
     )
 

@@ -500,6 +500,52 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
+    def test_the_thin_producer_restores_a_row_archived_after_it_read_the_session(self, tmp_path):
+        """The forwarded path reads the session row, then runs limit checks, a
+        claim and an append — and the empty-session GC can archive the row
+        anywhere in that window.
+
+        Keying the restore on that first read's ``archived`` therefore
+        recreated the vanished-conversation defect on exactly the role-split
+        delivery this path serves (Devin review on this PR), so the restore is
+        unconditional and the repository's own read decides.
+        """
+        import dataclasses
+
+        from app.chat.manager import produce_inbound_user_message
+
+        mgr = _make_manager(tmp_path)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+
+            class _StaleReadRepo:
+                """Hands out the PRE-archive row, like a read that happened a
+                moment before the sweep landed; every write goes to the real
+                repository."""
+
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def get_session(self, chat_id):
+                    row = self._inner.get_session(chat_id)
+                    return None if row is None else dataclasses.replace(row, archived=False)
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+            mgr._repo.archive_session(s.id)
+            assert mgr._repo.get_session(s.id).archived is True
+
+            await produce_inbound_user_message(
+                _StaleReadRepo(mgr._repo), mgr._config, s.id, "forwarded", client_msg_id="submit-1"
+            )
+
+            restored = mgr._repo.get_session(s.id)
+            assert restored.archived is False, "a forwarded turn left its conversation out of the history"
+
+        asyncio.run(_run())
+
     def test_the_accepted_id_map_is_bounded(self, tmp_path):
         from app.chat.manager import _ACCEPTED_MSG_IDS_MAX_ENTRIES
 
@@ -896,7 +942,7 @@ class TestReattachShowsThatSomethingIsRunning:
         """A submit's own turn must survive a ``ready`` that arrives before
         the server has even received the message."""
         js = _chat_js()
-        submit = _slice(js, "async function submitUserMessage(text) {", "/** Resize the composer textarea")
+        submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
         # The submit disclaims the flag right where it starts its own turn.
         start = submit.index("setTurnInFlight(true, { immediate: true });")
         assert start - submit.index("_reattachGuessedTurn = false;") < 200
@@ -928,11 +974,11 @@ class TestSubmitCarriesAnIdempotencyKey:
     def test_one_id_per_submit_rides_the_user_msg_frame(self):
         js = _chat_js()
         assert 'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));' in js
-        submit = _slice(js, "async function submitUserMessage(text) {", "/** Resize the composer textarea")
+        submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
         assert "const submitId = _newSubmitId();" in submit
 
     def test_the_generator_degrades_without_crypto_random_uuid(self):
-        body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(text) {")
+        body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(")
         assert "randomUUID" in body
         assert "Math.random()" in body
 
