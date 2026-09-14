@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import io
+import json
+
 import pytest
 
 import cli.commands.chat_jsonl as j
@@ -145,3 +148,222 @@ class TestClassifyTurnEnd:
     @pytest.mark.parametrize("admitted,expected", [(True, "admitted"), (False, "unknown")])
     def test_closing(self, admitted, expected):
         assert self.c(closing=True, admitted=admitted)[:3] == ("cancelled_locally", expected, "unknown")
+
+
+def _coord(**kw):
+    out = io.BytesIO()
+    calls = []
+
+    def fake_turn(coord, op_id, text):
+        calls.append(("turn", op_id, text))
+
+    def inline_control(fn):
+        fn()
+
+    c = j.Coordinator(output=j.Output(out), session_id="s1", turn_runner=fake_turn, control_runner=inline_control, **kw)
+    return c, out, calls
+
+
+def _records(out: io.BytesIO) -> list[dict]:
+    return [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+class _FakeResp:
+    def __init__(self, status_code, body=None):
+        self.status_code = status_code
+        self._body = body or {}
+        self.text = json.dumps(self._body)
+
+    def json(self):
+        return self._body
+
+
+class TestCoordinatorSend:
+    def test_send_is_admitted_and_starts_turn(self):
+        c, _out, calls = _coord()
+        c.handle(j.Command("send", "t1", {"input": "hi"}))
+        assert calls == [("turn", "t1", "hi")]
+        assert c.phase == "turn:starting" and c.current_op_id == "t1"
+
+    def test_second_send_during_turn_is_refused_locally(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.handle(j.Command("send", "t2", {"input": "b"}))
+        r = _records(out)
+        assert r[-1]["type"] == "CLI_ERROR" and r[-1]["code"] == "turn_in_flight" and r[-1]["op_id"] == "t2"
+
+    def test_full_turn_emits_events_then_turn_end_and_returns_idle(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.turn_headers("t1")
+        assert c.phase == "turn:running"
+        c.turn_event("t1", "s:1", {"type": "RUN_STARTED"})
+        c.turn_event("t1", None, {"type": "TEXT_MESSAGE_CONTENT", "delta": "x"})
+        c.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        r = _records(out)
+        assert [x["type"] for x in r] == ["EVENT", "EVENT", "TURN_END"]
+        assert r[0] == {"type": "EVENT", "op_id": "t1", "sse_id": "s:1", "event": {"type": "RUN_STARTED"}}
+        assert (
+            r[-1]["outcome"] == "finished" and r[-1]["stream_complete"] is True and r[-1]["remote_state"] == "stopped"
+        )
+        assert c.phase == "idle" and c.uncertain_op_id is None
+
+    def test_dropped_records_flag_stream_incomplete(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.turn_headers("t1")
+        c.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=2)
+        te = _records(out)[-1]
+        assert te["stream_complete"] is False and te["dropped_records"] == 2
+
+    def test_unknown_remote_state_marks_uncertain_and_blocks_send(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.turn_headers("t1")
+        c.turn_done(
+            "t1",
+            terminal={"type": "RUN_ERROR", "message": "x", "code": "idle_timeout"},
+            http_error=None,
+            transport_error=None,
+            dropped_records=0,
+        )
+        assert c.uncertain_op_id == "t1"
+        c.handle(j.Command("send", "t2", {"input": "b"}))
+        r = _records(out)[-1]
+        assert r["code"] == "session_uncertain" and r["uncertain_op_id"] == "t1"
+
+    def test_409_is_rejected_not_uncertain(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.turn_done(
+            "t1",
+            terminal=None,
+            http_error=(409, {"detail": {"code": "turn_in_flight"}}),
+            transport_error=None,
+            dropped_records=0,
+        )
+        te = _records(out)[-1]
+        assert (te["outcome"], te["request_state"], te["remote_state"]) == ("http_error", "rejected", "not_started")
+        assert c.uncertain_op_id is None and c.phase == "idle"
+
+    def test_archived_session_refuses_send(self):
+        c, out, calls = _coord(archived=True)
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        assert calls == [] and _records(out)[-1]["code"] == "session_archived"
+
+    def test_late_worker_callbacks_are_ignored(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.turn_headers("t1")
+        c.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        n = len(_records(out))
+        c.turn_event("t1", None, {"type": "RUN_STARTED"})
+        c.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        assert len(_records(out)) == n
+
+
+class TestCoordinatorCancel:
+    def _running(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.turn_headers("t1")
+        return c, out
+
+    def test_cancel_running_turn_calls_server_and_acks(self, monkeypatch):
+        c, out = self._running()
+        posted = []
+        monkeypatch.setattr(j, "api_post", lambda path, **kw: posted.append(path) or _FakeResp(202))
+        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        assert posted == ["/api/v1/sessions/s1/cancel"]
+        r = _records(out)[-1]
+        assert (
+            r["type"] == "OP_RESULT" and r["op_id"] == "c1" and r["result"] == {"request_sent": True, "applied": None}
+        )
+
+    def test_second_cancel_for_same_turn_is_cancel_pending(self, monkeypatch):
+        c, out = self._running()
+        monkeypatch.setattr(j, "api_post", lambda path, **kw: _FakeResp(202))
+        # make control_runner defer so the first cancel stays pending
+        deferred = []
+        c.control_runner = lambda fn: deferred.append(fn)
+        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        c.handle(j.Command("cancel", "c2", {"target_op_id": "t1"}))
+        assert _records(out)[-1]["code"] == "cancel_pending"
+        c.turn_done(
+            "t1",
+            terminal={"type": "RUN_ERROR", "code": "cancelled", "message": "cancelled"},
+            http_error=None,
+            transport_error=None,
+            dropped_records=0,
+        )
+        c.handle(j.Command("send", "t2", {"input": "b"}))
+        assert _records(out)[-1]["code"] == "cancel_pending"  # pending cancel gates admission
+        deferred[0]()  # control worker runs now
+        assert any(r["type"] == "OP_RESULT" and r["op_id"] == "c1" for r in _records(out))
+
+    def test_latched_cancel_dispatches_after_headers(self, monkeypatch):
+        c, _out, _ = _coord()
+        posted = []
+        monkeypatch.setattr(j, "api_post", lambda path, **kw: posted.append(path) or _FakeResp(202))
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        assert posted == []
+        c.turn_headers("t1")
+        assert posted == ["/api/v1/sessions/s1/cancel"]
+
+    def test_latched_cancel_resolves_when_turn_fails_before_headers(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        c.turn_done("t1", terminal=None, http_error=(503, {}), transport_error=None, dropped_records=0)
+        rs = [r for r in _records(out) if r["op_id"] == "c1"]
+        assert len(rs) == 1 and rs[0]["result"] == {"request_sent": False, "applied": None}
+
+    def test_latched_cancel_on_rejected_send_says_applied_false(self):
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        c.turn_done("t1", terminal=None, http_error=(404, {}), transport_error=None, dropped_records=0)
+        rs = [r for r in _records(out) if r["op_id"] == "c1"]
+        assert rs[0]["result"] == {"request_sent": False, "applied": False}
+
+    @pytest.mark.parametrize(
+        "finish",
+        [
+            {"terminal": {"type": "RUN_FINISHED"}, "http_error": None},
+            {"terminal": None, "http_error": (409, {})},
+        ],
+    )
+    def test_finished_or_rejected_turn_is_stale_target_and_no_server_call(self, monkeypatch, finish):
+        c, out = self._running()
+        posted = []
+        monkeypatch.setattr(j, "api_post", lambda path, **kw: posted.append(path) or _FakeResp(202))
+        c.turn_done("t1", transport_error=None, dropped_records=0, **finish)
+        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        assert posted == [] and _records(out)[-1]["code"] == "stale_target"
+
+    def test_cancel_of_uncertain_turn_clears_flag(self, monkeypatch):
+        c, out = self._running()
+        monkeypatch.setattr(j, "api_post", lambda path, **kw: _FakeResp(202))
+        c.turn_done(
+            "t1",
+            terminal={"type": "RUN_ERROR", "message": "m"},
+            http_error=None,
+            transport_error=None,
+            dropped_records=0,
+        )
+        assert c.uncertain_op_id == "t1"
+        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        assert c.uncertain_op_id is None and _records(out)[-1]["result"] == {"request_sent": True, "applied": None}
+
+    def test_delayed_cancel_revalidates_generation_before_dispatch(self, monkeypatch):
+        c, out = self._running()
+        posted = []
+        monkeypatch.setattr(j, "api_post", lambda path, **kw: posted.append(path) or _FakeResp(202))
+        deferred = []
+        c.control_runner = lambda fn: deferred.append(fn)
+        c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        c.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        deferred[0]()
+        assert posted == []
+        assert next(r for r in _records(out) if r["op_id"] == "c1")["code"] == "stale_target"
