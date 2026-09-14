@@ -126,6 +126,10 @@ class FakeEngine(httpx.AsyncBaseTransport):
         #: Status POST /stop answers with. 200 unless a test wants to see
         #: what happens when the engine refuses to stop a turn.
         self.stop_status = 200
+        #: When set, POST /approval blocks until the test releases it — the
+        #: window in which the world can move on under a timeout task that is
+        #: mid-await.
+        self.approval_gate: "asyncio.Event | None" = None
         self.approvals: list[dict] = []
         #: Per-turn scripts, consumed in order. Each: {"status": int,
         #: "body": dict}, {"raise": exc} or
@@ -156,6 +160,8 @@ class FakeEngine(httpx.AsyncBaseTransport):
             return httpx.Response(200, json={"stopped": True})
         if request.method == "POST" and path.endswith("/approval"):
             self.approvals.append(json.loads(body))
+            if self.approval_gate is not None:
+                await self.approval_gate.wait()
             return httpx.Response(200, json={"success": True, "toolUseId": "x", "approved": True})
         return httpx.Response(404, json={"message": "no such route"})
 
@@ -1630,6 +1636,70 @@ def test_a_stop_that_does_not_land_is_not_reported_as_a_stopped_turn():
         assert handle._stop_requested is False
 
         gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_question_that_expires_after_its_turn_ended_never_stops_the_next_one():
+    """The stop is scoped to the CHAT, not to the tool call that timed out.
+
+    `_resolve_question` discards the id and then awaits a network POST, and in
+    that window the old turn's stream can end and `_main_loop` can start a
+    queued message as the next turn. Posting the stop then cancels the turn
+    the user just asked for — worse than not stopping one that already
+    stopped itself (Devin Review on #2484).
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        held = asyncio.Event()
+        engine.approval_gate = held
+        turn_a_gate = asyncio.Event()
+        second_turn_started = asyncio.Event()
+        engine.turns = [
+            _question_turn(turn_a_gate),
+            # Turn B: ordinary and short. It must survive.
+            {"pre": [{"type": "text-start", "id": "t1"}, {"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "A"})
+        await _await_frame(handle, "question_request")
+
+        # Queue B while A is still in flight, then let the expiry fire and
+        # park inside the denial POST.
+        await _send(handle, {"type": "user_msg", "text": "B"})
+        for _ in range(100):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.approvals, "the question never expired"
+
+        # Now end turn A underneath the parked timeout task, so B starts.
+        turn_a_gate.set()
+        for _ in range(100):
+            if len(engine.chat_requests) == 2:
+                second_turn_started.set()
+                break
+            await asyncio.sleep(0.05)
+        assert second_turn_started.is_set(), "the queued turn never started"
+
+        # Release the denial POST: the timeout task wakes into a world where
+        # its turn is gone.
+        held.set()
+        await asyncio.sleep(0.4)
+        assert engine.stop_count == 0, "the timeout stopped the turn the user had just asked for"
+        assert handle._stop_requested is False
+
         await handle.kill()
 
     asyncio.run(_run())

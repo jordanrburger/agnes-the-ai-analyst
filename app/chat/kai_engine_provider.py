@@ -636,6 +636,24 @@ class KaiEngineHandle:
             "timeout",
             reason=runner.question_timeout_message(self._question_timeout_seconds),
         )
+        if self._turn_state is not state:
+            # The turn this question belonged to is over, and the stop is
+            # scoped to the CHAT, not to the tool call — so posting it now
+            # would cancel whatever is running instead. That is reachable:
+            # `_resolve_question` above discards the id and then awaits a
+            # network POST, and in that window turn A's stream can end
+            # (`_finish_turn` clears `_turn_state`) and `_main_loop` can start
+            # a queued message as turn B. Killing the turn the user just asked
+            # for is worse than not stopping one that already stopped itself
+            # (Devin Review on #2484). The card is already retired as
+            # `timeout`, which is the honest thing to leave on screen — and no
+            # notice either, since nothing was stopped.
+            logger.info(
+                "kai engine handle: question %s on %s expired after its turn ended — not stopping the live turn",
+                request_id,
+                self._chat_id,
+            )
+            return
         # Set BEFORE the post, exactly as the `cancel` branch does: the engine
         # reports an interrupted run as an SSE `error` event, and `_translate`
         # suppresses those only while this flag is up. Without it one
