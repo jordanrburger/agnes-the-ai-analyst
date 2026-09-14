@@ -14556,6 +14556,9 @@ def _chat_agent_reach(
     # …and one `agent_scope` read per agent at most, shared by both hydration
     # helpers below rather than one each.
     _scope_cache: dict = {}
+    # `(granter_id, axis) -> ids that granter can reach`, for the delegated
+    # rows above. Several scope rows commonly name one granter.
+    _granter_reach: dict = {}
     # How far the caller reaches on each axis an agent's scope can name,
     # resolved on first sight of that kind and cached for the render. NOT the
     # `accessible` set the route hands in: that one gates the plain chat,
@@ -14590,7 +14593,7 @@ def _chat_agent_reach(
     # resolved once by the route.
     _own_reach: dict = {"data_package": accessible}
 
-    def _granted_by_another(agent_id, item_id: str, owner_id: str) -> bool:
+    def _granted_by_another(agent_id, item_id: str, owner_id: str, *, kind: str) -> bool:
         """Whether this scope row names a granter who is not the agent's owner.
 
         The runtime resolves a `selected` scope row against its GRANTER, not
@@ -14602,16 +14605,18 @@ def _chat_agent_reach(
         runtime accepts and a turn can query — was reported as data the agent
         cannot reach (Devin Review on #2389).
 
-        Simplified deliberately: a distinct granter means "do not make a
-        negative claim here", without re-deriving whether that granter is an
-        admin or re-resolving their reach. This page is not the enforcement
-        point, the full rule belongs to `resolve_agent_authority` and copying
-        it here is how two copies of one rule drift. The residue is a distinct
-        NON-admin granter who has since lost the item: shown as reachable when
-        the runtime would refuse it. `writer_can_access_item` gates that at
-        write time, so it takes a revocation after the fact to reach — and the
-        page failing open on the rarer of the two is the better direction than
-        telling an owner their working agent is broken.
+        It used to stop at "a distinct granter exists", on the argument that
+        this page is not the enforcement point. The residue of that shortcut is
+        a real case: a distinct NON-admin granter who has since lost the item
+        left the page offering questions the turn refuses, which is the one
+        thing this feature promises not to do (Devin review on #2389). So the
+        runtime's two conditions are asked here as well — is the granter an
+        admin, and if not, can they still reach it — using the same predicates
+        the runtime uses rather than a paraphrase of them.
+
+        Still not the enforcement point: a wrong answer here costs a suggestion
+        shown or withheld, never access. What it must not do is make a
+        CONFIDENT claim either way that the turn then contradicts.
 
         Read lazily and only for an item the gate is about to reject: the rows
         are cached per render, and reading them for every agent would undo the
@@ -14630,10 +14635,50 @@ def _chat_agent_reach(
                 rows = []
             _scope_cache[agent_id] = rows
         for r in rows:
-            if r.get("item_id") == item_id:
-                granter = str(r.get("granted_by") or "")
-                return bool(granter) and granter != owner_id
+            if r.get("item_id") != item_id:
+                continue
+            granter = str(r.get("granted_by") or "")
+            if not granter or granter == owner_id:
+                return False
+            # The RESOLVED kind from the call site, not the row's own
+            # `item_type`: the axis names `identity_ids_for_type` takes are the
+            # resolver's, and a scope row's vocabulary is not guaranteed to be
+            # the same one.
+            return _granter_still_confers(granter, item_id, kind=kind)
         return False
+
+    def _granter_still_confers(granter_id: str, item_id: str, *, kind: str) -> bool:
+        """`_resolve_selected`'s rule, asked of one row.
+
+        A distinct ADMIN's grant is unconditioned — the agent holds that
+        authority in its own right. Every other granter's row survives only
+        while the item is in that identity's own reach, so a granter who has
+        since lost it takes the row down with them.
+
+        Cached per granter per axis: several rows commonly share one granter,
+        and each miss is a membership scan plus a grant join.
+        """
+        try:
+            from src.agent_scope_intersection import _is_user_admin
+
+            if _is_user_admin(granter_id, conn):
+                return True
+        except Exception:
+            logger.debug("chat empty state: granter admin check unavailable", exc_info=True)
+            # Could not tell whether the granter is an admin, so do not make a
+            # negative claim off the back of it.
+            return True
+        key = (granter_id, kind)
+        if key not in _granter_reach:
+            try:
+                from src.agent_scope_intersection import identity_ids_for_type
+
+                _granter_reach[key] = identity_ids_for_type(granter_id, kind, conn)
+            except Exception:
+                logger.debug("chat empty state: granter reach unavailable", exc_info=True)
+                _granter_reach[key] = None
+        allowed = _granter_reach[key]
+        return allowed is None or item_id in allowed
 
     def _own_reach_on(kind: str):
         if kind not in _own_reach:
@@ -14768,7 +14813,9 @@ def _chat_agent_reach(
                 and (obj.get("id") not in _allowed)
                 # …unless a DISTINCT granter put it in scope, whose authority
                 # the runtime honours rather than the owner's.
-                and not _granted_by_another(row.get("id"), item_id, str(row.get("owner_user_id") or ""))
+                and not _granted_by_another(
+                    row.get("id"), item_id, str(row.get("owner_user_id") or ""), kind=kind
+                )
             ):
                 # WHY it is out of the agent's reach decides the sentence: a
                 # grant the reader has lost too, or one they still hold in a

@@ -422,6 +422,8 @@ def reach(monkeypatch):
         metrics=None,
         member_tables=None,
         hide_from_list=(),
+        admins=(),
+        granter_reach=None,
     ):
         # Import EVERY module the resolver reaches lazily before patching the
         # factory. `app/api/agents_builder_shared.py` binds `agents_repo` at
@@ -462,6 +464,12 @@ def reach(monkeypatch):
         # stopped gating still went green — and answering both from one fake
         # is how the two grant stories became indistinguishable.
         def _agent_axis(identity, resource_type=None, conn_arg=None, *a, **k):
+            # IDENTITY-AWARE. A delegated scope row is resolved against its
+            # GRANTER, so a fake that answers the same for everyone cannot tell
+            # "the granter still has it" from "the granter lost it" — which is
+            # the whole of the rule under test.
+            if granter_reach is not None and identity in granter_reach:
+                return granter_reach[identity]
             if grants is not None and resource_type in grants:
                 return grants[resource_type]
             return accessible
@@ -470,6 +478,7 @@ def reach(monkeypatch):
 
         monkeypatch.setattr(rbac, "get_accessible_ids", _own)
         monkeypatch.setattr(scope_intersection, "identity_ids_for_type", _agent_axis)
+        monkeypatch.setattr(scope_intersection, "_is_user_admin", lambda uid, *a, **k: uid in set(admins))
 
         # COUNTED, not just stubbed: the metric list is the same for every
         # agent on a page, so "is it read once per render" is a property worth
@@ -1222,6 +1231,7 @@ class TestADelegatedGrantIsNotCalledUnreachable:
             status={"p1": "ready"},
             # The owner reaches nothing; the grant came from an admin.
             grants={"data_package": frozenset()},
+            admins=("admin-9",),
             scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": "admin-9"}]},
         )
         block = out["revenue"]
@@ -1564,3 +1574,41 @@ class TestScopeResolutionIsBulk:
         )
         assert out["a1"]["state"] != "scope_gone", "a capped list read as a deletion"
         assert [i["name"] for i in out["a1"]["reach"]] == ["Hidden"]
+
+
+class TestADelegatedGrantOutlivesItsGranterOnlyIfTheyStillHaveIt:
+    """The other half of `_resolve_selected`, which this page used to skip.
+
+    Only a distinct ADMIN's grant is unconditioned. Every other granter's row
+    survives while the item is in that identity's own reach — so a colleague
+    who granted a package and later lost it takes the row down with them. The
+    landing accepted any distinct granter, which left it offering questions the
+    turn refuses: the one thing this feature promises not to do.
+    """
+
+    def _row(self, **over):
+        row = _agent(knowledge="[]", owner_user_id="u1")
+        row.update(over)
+        return row
+
+    def _run(self, reach, *, granter_has):
+        return reach(
+            [self._row()],
+            [PKG],
+            status={"p1": "ready"},
+            grants={"data_package": frozenset()},        # the owner reaches nothing
+            admins=(),                                    # …and the granter is not an admin
+            granter_reach={"colleague-7": frozenset({"p1"}) if granter_has else frozenset()},
+            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": "colleague-7"}]},
+        )
+
+    def test_a_granter_who_still_has_it_keeps_the_row_alive(self, reach):
+        block = self._run(reach, granter_has=True)["revenue"]
+        assert block["reach"][0]["status"] == "ready"
+        assert block["starters"], "a package the runtime accepts lost its questions"
+
+    def test_a_granter_who_lost_it_takes_the_row_with_them(self, reach):
+        """Devin's case: the grant was real when written and is not any more."""
+        block = self._run(reach, granter_has=False)["revenue"]
+        assert block["reach"][0]["status"] != "ready"
+        assert block["starters"] == [], "offered a question the turn would refuse"
