@@ -23,3 +23,23 @@ def test_load_corpus_chunks_with_the_real_chunker():
     # document would silently break every arm's evidence.
     for chunk in doc.chunk_texts:
         assert chunk in doc.text
+
+
+def test_load_corpus_scan_pdf_is_present_with_empty_text():
+    # The corpus plants a real, no-text-layer scan PDF
+    # (firm-operations/tooling-notes/signoffs/osprey-scope-signoff-scan.pdf,
+    # ground_truth "trap": "scan") specifically to test that an extraction
+    # arm ABSTAINS on it -- zero ground-truth facts cite its doc_id. The
+    # loader must never raw-byte-decode this file into fake "text": that
+    # would hand every arm ~10k chars of binary noise disguised as prose and
+    # manufacture unearned false positives on the one document designed to
+    # have none. It must load through the production extractor, come back
+    # empty, and still be one of the returned documents.
+    docs, _ = load_corpus(_ROOT)
+    scan_doc_id = "document:26c98825f0d69e9e"
+    matches = [d for d in docs if d.doc_id == scan_doc_id]
+    assert len(matches) == 1
+    scan_doc = matches[0]
+    assert scan_doc.name == "osprey-scope-signoff-scan.pdf"
+    assert scan_doc.text.strip() == ""
+    assert scan_doc.chunk_texts == []
