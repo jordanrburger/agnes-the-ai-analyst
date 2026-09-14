@@ -144,9 +144,15 @@ Eight documents proves the loop and is too thin for confident F1 — several
 ontology types will have one or two instances. The corpus must grow before any
 fine-tuning result means anything, so:
 
-- bootstrap is **incremental** — only unlabelled documents are processed;
-- gold is stored **per document**, so files merge without conflict;
+- bootstrap is **incremental** — a reviewed fact is never re-proposed or
+  overwritten, so re-running over a grown corpus only surfaces what is new;
 - adding document nine costs one bootstrap run and one review pass.
+
+(An earlier draft required gold to be stored one file per document "so files
+merge without conflict". That rationale does not hold: the gold file lives
+outside this repo and is never in git, so there are no merge conflicts to
+avoid. A single file plus an incremental merge gives the same growability
+without the extra machinery.)
 
 ## 7. Scoring
 
