@@ -2082,9 +2082,10 @@ def test_manager_prepare_session_dedupes_per_chat(tmp_path):
 def test_manager_prepare_session_is_false_when_the_provider_cannot_prewarm(tmp_path):
     async def _run():
         mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
-        # MagicMock answers every attribute, so the capability check needs the
-        # attribute genuinely gone — the shape a provider without prepare has.
-        del mgr._provider.prepare
+        # The real shape of "this provider cannot pre-warm": `can_prepare` is a
+        # required member of SandboxProvider (the docker provider answers False
+        # permanently), not an attribute that might be missing.
+        mgr._provider.can_prepare = False
         assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
 
     asyncio.run(_run())

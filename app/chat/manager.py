@@ -1438,6 +1438,17 @@ class ChatManager:
             except Exception:
                 logger.exception("error killing session %s on shutdown", chat_id)
 
+        # Pre-warms are speculative and nobody is waiting on them, so a drain
+        # must not wait on one either — but it must not leave them running
+        # against a half-torn-down process either. Cancel and collect, so the
+        # HTTP clients they hold are closed on the way out rather than left to
+        # loop teardown.
+        prewarms = list(self._prewarm_tasks)
+        for task in prewarms:
+            task.cancel()
+        if prewarms:
+            await asyncio.gather(*prewarms, return_exceptions=True)
+
     # --- attach + runtime methods (Task 5.2 / Task 8) -----------------------
 
     def _get_session_lock(self, chat_id: str) -> asyncio.Lock:
@@ -1875,14 +1886,19 @@ class ChatManager:
         }
         if chat_id in self._prewarm_inflight or chat_id in self._prewarm_started_at:
             return False
-        prepare = getattr(self._provider, "prepare", None)
         # Asked BEFORE anything is scheduled, because the answer this method
         # returns is also what the endpoint reports and what it audits. A
         # provider that would only no-op — the docker provider always, the
         # engine one on a build whose 404 latched the capability off — must not
         # produce a row saying a sandbox was pre-warmed.
-        if prepare is None or not getattr(self._provider, "can_prepare", False):
+        #
+        # Read straight off the provider rather than defensively: both members
+        # are part of `SandboxProvider`, so a provider without them does not
+        # type-check, and pretending otherwise here only hid that from the
+        # reader.
+        if not self._provider.can_prepare:
             return False
+        prepare = self._provider.prepare
         self._prewarm_started_at[chat_id] = now
         self._prewarm_inflight.add(chat_id)
 

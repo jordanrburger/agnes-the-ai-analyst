@@ -670,4 +670,3 @@ class DockerSandboxProvider:
         on this provider's critical path in the first place.
         """
         return False
-
