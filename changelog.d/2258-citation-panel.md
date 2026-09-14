@@ -60,7 +60,23 @@
   be six hundred pixels below the thing it was about, in empty space, styled
   as a footnote.
 
+  The panel also carries the chip's own verdict — whether a tool call in that
+  answer actually touched the thing it names. That signal is the reason the
+  sources row exists, and the panel is now the chip's default destination, so
+  without it a click on an "unverified" chip answered a doubt with an
+  authoritative-looking definition and no trace of the doubt.
+
 ### Fixed
+- **The Definitions link for a metric now lands on the metric.** The
+  All-metrics tab filters on what a row says — name, display name,
+  description, synonyms — and never on the registry id, but a `metric:`
+  citation carries the id. The link built from it opened the page filtered to
+  nothing for a metric that exists. It is built from the row's own name now,
+  the rule the semantic-layer page's own back-link emitter already followed.
+- **A citation that resolves to nothing no longer offers a door onto a dead
+  page.** `/catalog/t/{unregistered-id}` is a 404 and a Definitions tab
+  filtered to a name nothing carries opens empty; all three registry kinds
+  now fall back to the registry's own list, labelled for what it is.
 - **A table with no profile row now shows its columns on `/catalog/t/{id}`
   instead of an empty "What's inside".** The page's schema-introspection
   fallback was written as `BqAccess()`, whose constructor requires an argument

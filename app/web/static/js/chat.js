@@ -1603,7 +1603,7 @@ function renderSourcesChips(bubble, verdict) {
     if (opensPanel) {
       chip.addEventListener("click", (e) => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (e.button != null && e.button !== 0)) return;
-        if (openCitationPanel({ kind: c.kind, ref: c.ref }, chip)) e.preventDefault();
+        if (openCitationPanel({ kind: c.kind, ref: c.ref, verified: c.verified }, chip)) e.preventDefault();
       });
     }
     // The category and the verdict left the chip's FACE; they must not leave

@@ -185,7 +185,29 @@ def test_a_metric_outside_the_callers_stack_is_a_denial_not_a_definition(seeded_
 def test_a_metric_that_is_not_defined_says_so_rather_than_emptying(seeded_app):
     body = _cite(seeded_app["client"], seeded_app["admin_token"], "metric", "nope/nope").json()
     assert body["status"] == "missing"
-    assert body["href"], "the Definitions page stays reachable even when the id resolves to nothing"
+    assert body["href"] == "/semantic-layer?tab=all_metrics", (
+        "the registry stays reachable, but UNFILTERED — a `?q=` for a name nothing carries "
+        "opens the page on 'Nothing matches that search', a control that looks like the way "
+        "forward and is not"
+    )
+    assert body["href_label"] == "Browse all metrics"
+
+
+def test_a_missing_citation_never_keeps_a_door_onto_a_404_or_an_empty_filter(seeded_app):
+    """Four kinds had three behaviours: `_document` dropped its href on a miss
+    and the other three kept one. `/catalog/t/{unregistered}` is a 404, and a
+    Definitions tab filtered to a name nothing carries opens empty. (Review.)"""
+    c, token = seeded_app["client"], seeded_app["admin_token"]
+
+    table = _cite(c, token, "table", "no_such_table").json()
+    assert table["href"] == "/catalog?kind=data" and table["href_label"] == "Browse the catalog"
+    assert c.get("/catalog/t/no_such_table", headers=_auth(token)).status_code == 404, (
+        "…which is exactly why the door may not point there"
+    )
+
+    glossary = _cite(c, token, "glossary", "zzz_no_such_term").json()
+    assert glossary["href"] == "/semantic-layer?tab=all_glossary"
+    assert glossary["href_label"] == "Browse all definitions"
 
 
 def test_a_term_says_which_semantic_model_declares_it(seeded_app):
@@ -424,9 +446,18 @@ def test_every_verifiable_kind_can_open_a_panel_and_nothing_else_can(seeded_app)
 
 
 def test_a_ref_is_model_output_and_never_pasted_into_a_url(seeded_app):
-    """The ref is written by the model and lands in the door's href."""
-    body = _cite(seeded_app["client"], seeded_app["admin_token"], "metric", "gross & net/margin?").json()
-    assert body["href"] == "/semantic-layer?tab=all_metrics&q=gross%20%26%20net/margin%3F"
+    """Everything that reaches a href is model output or a stored name, and
+    both land in a query string."""
+    c, token = seeded_app["client"], seeded_app["admin_token"]
+    from src.repositories import glossary_repo
+
+    glossary_repo().create(id="g_url", term="gross & net margin?", definition="Both margins.")
+    body = _cite(c, token, "glossary", "gross & net margin?").json()
+    assert body["href"] == "/semantic-layer?tab=all_glossary&q=gross%20%26%20net%20margin%3F"
+
+    for hostile in ("a#b", "a&b=c", 'a"b', "a<b>"):
+        href = _cite(c, token, "glossary", hostile).json()["href"]
+        assert "?tab=all_glossary" in href and href.count("?") == 1, f"{hostile!r} broke the query"
 
 
 # ── the client renders what it is handed, and knows nothing else ────────────
@@ -439,6 +470,7 @@ class El {
     this.hidden = false; this.attrs = {}; this.on = {}; this.isConnected = true; this.focused = 0;
   }
   appendChild(c) { this.children.push(c); return c; }
+  insertBefore(c, ref) { const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
   replaceChildren(...c) { this.children = []; c.forEach((x) => this.appendChild(x)); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   addEventListener(t, fn) { (this.on[t] = this.on[t] || []).push(fn); }
@@ -543,6 +575,27 @@ _TABLE = {
     "href": "/catalog/t/subscriptions",
     "href_label": "Open the table page",
 }
+
+
+def test_the_metric_door_uses_the_name_the_tab_actually_indexes(seeded_app):
+    """The All-metrics tab filters on what the ROW says — name, display name,
+    description, synonyms (`data-ft`) — never on the registry id. A `metric:`
+    line carries the id, so sending the id through `?q=` opened the page
+    filtered to nothing: the one door out of the panel landed on "Nothing
+    matches that search" for a metric that exists. (Review.)"""
+    c, token = seeded_app["client"], seeded_app["admin_token"]
+    from src.repositories import metric_repo
+
+    metric_repo().create(
+        id="finance/mrr", name="mrr", display_name="Monthly Recurring Revenue", category="finance", sql="SELECT 1"
+    )
+    body = _cite(c, token, "metric", "finance/mrr").json()
+    assert body["href"] == "/semantic-layer?tab=all_metrics&q=mrr", "the row's own name, not its id"
+
+    page = c.get("/semantic-layer", params={"tab": "all_metrics"}, headers=_auth(token)).text
+    ft = re.findall(r'data-ft="([^"]*)"', page)
+    assert any("mrr" in f for f in ft), "the name is what the tab indexes"
+    assert not any("finance/mrr" in f for f in ft), "…and the id is not, which is the whole bug"
 
 
 def test_the_client_renders_the_payload_and_asks_one_endpoint():
@@ -753,6 +806,33 @@ process.stdout.write(JSON.stringify({
     assert live[0] == "button"
 
 
+def test_nothing_to_preview_renders_no_preview_heading():
+    """A "PREVIEW" heading over "No preview is available for this format" is a
+    labelled empty box, and reads as something failing rather than as
+    something absent. The heading arrives only once there is something under
+    it. (Review.)"""
+    doc = {**_TABLE, "kind": "document", "columns": [], "preview": {"url": "/api/collections/c/files/f/preview"}}
+    res = _run(
+        """
+const DOC = %s;
+RESPONSES = [{status: 200, body: DOC}, {status: 200, body: {kind: "none", reason: "Not ingested yet."}},
+             {status: 200, body: DOC}, {status: 200, body: {kind: "text", text: "Board notes.", truncated: false}}];
+M.openCitationPanel({kind: "document", ref: "a.pptx"});
+await settle(); await settle();
+const empty = panel().find("cloud-chat-cite-section-title").map((n) => n.text);
+M.closeCitationPanel();
+M.openCitationPanel({kind: "document", ref: "a.txt"});
+await settle(); await settle();
+process.stdout.write(JSON.stringify({
+  empty, withText: panel().find("cloud-chat-cite-section-title").map((n) => n.text),
+}));
+"""
+        % json.dumps(doc)
+    )
+    assert "Preview" not in res["empty"], "no heading over nothing"
+    assert "Preview" in res["withText"], "…and a heading once there is text under it"
+
+
 def test_a_format_the_panel_cannot_draw_offers_the_full_preview_but_an_empty_one_does_not():
     """`kind: "none"` is the exception: the modal would open and say the same
     sentence the panel just said. An affordance that can only repeat itself
@@ -783,6 +863,38 @@ process.stdout.write(JSON.stringify({
     assert res["drawable"] == ["Open the preview"], "a PDF the panel cannot draw gets a door to the one that can"
     assert res["empty"] == [], "nothing to preview means no button that would say so again"
     assert res["excerpt"] == ["Board notes."], "text renders in the panel, where the reader already is"
+
+
+def test_the_panel_carries_the_chips_verdict():
+    """The chip renders three states and `renderSourcesChips` calls the middle
+    one "the point of the whole feature". Clicking the chip now opens the
+    panel, so a panel that dropped the verdict would answer "is this number
+    trustworthy?" with an authoritative-looking definition and no trace of the
+    doubt. (Review.)"""
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}, {status: 200, body: %s}];
+const out = {};
+for (const v of [false, true, null]) {
+  M.closeCitationPanel();
+  M.openCitationPanel({kind: "metric", ref: "finance/mrr", verified: v});
+  await settle();
+  out[String(v)] = panel().find("cloud-chat-cite-verdict").map((n) => [n.className, n.text]);
+}
+process.stdout.write(JSON.stringify(out));
+"""
+        % (json.dumps(_METRIC), json.dumps(_METRIC), json.dumps(_METRIC))
+    )
+    (unverified,) = res["false"]
+    assert "is-unverified" in unverified[0] and "nothing ran on it" in unverified[1]
+    (ok,) = res["true"]
+    assert "is-ok" in ok[0] and "used this" in ok[1]
+    assert res["null"] == [], "nothing to check against — the chip stays neutral and so does this"
+
+
+def test_the_chip_hands_the_panel_its_verdict():
+    js = _read(CHAT_JS)
+    assert "openCitationPanel({ kind: c.kind, ref: c.ref, verified: c.verified }, chip)" in js
 
 
 def test_the_panel_yields_the_right_hand_slot_to_the_files_drawer():
@@ -969,7 +1081,9 @@ def test_the_chip_keeps_its_href_and_only_takes_a_plain_left_click():
     block = block[: block.index("// The category and the verdict left the chip's FACE")]
     for mod in ("metaKey", "ctrlKey", "shiftKey", "altKey"):
         assert mod in block, f"{mod} must pass through to the browser's own link handling"
-    assert "if (openCitationPanel({ kind: c.kind, ref: c.ref }, chip)) e.preventDefault();" in block
+    assert (
+        "if (openCitationPanel({ kind: c.kind, ref: c.ref, verified: c.verified }, chip)) e.preventDefault();" in block
+    )
     assert "if (href) chip.href = href;" in js, "the chip stays an anchor to the page it always went to"
 
 

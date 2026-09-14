@@ -1097,6 +1097,13 @@
         // page, so a link to it and a click on its own tab agree.
         if (tab !== 'models') p.set('tab', tab);
         if (q) p.set('q', q);
+        // …and whatever conversation the reader arrived from (#2258). This
+        // rebuilds the query from scratch, so anything not re-set here is
+        // erased from the address on the first apply: the back link kept
+        // working on THIS load (it is rendered server-side) while a reload or
+        // a copied URL silently lost the way back to the conversation.
+        const from = new URLSearchParams(location.search).get('from_chat');
+        if (from) p.set('from_chat', from);
         const url = p.toString() ? location.pathname + '?' + p : location.pathname;
         if (tab !== urlTab) {
             history.pushState({ tab: tab }, '', url);

@@ -66,6 +66,10 @@ let shown = null;
 //: The conversation the reader is in, so a page opened from the foot knows
 //: what Back means. Set by chat.js, which owns the current session id.
 let returnTo = null;
+//: Whether a tool call in the answer's own turn actually touched the thing
+//: this panel is showing. The chip carries it; the panel is now the chip's
+//: default destination, so the panel has to carry it too — see `_verdictLine`.
+let verdict = null;
 
 /** Tell the panel which conversation it is attached to. */
 export function setCitationReturn(chatId) {
@@ -159,6 +163,7 @@ export function closeCitationPanel(returnFocus = true) {
 export function openCitationPanel(claim, anchor) {
   const kind = claim && claim.kind;
   const ref = ((claim && claim.ref) || "").trim();
+  verdict = claim ? claim.verified : null;
   if (!CITATION_PANEL_KINDS.has(kind) || !ref) return false;
   // Clicking the chip the panel is already showing closes it — the chip is
   // the control, and a control that only ever turns something on is half a
@@ -244,7 +249,7 @@ function paint(seq, claim, res) {
   if (res.status === "error") {
     u.eyebrow.textContent = "";
     u.title.textContent = claim.ref;
-    const block = stateBlock("Could not load this", "The request did not come back. The registry may be busy.");
+    const block = stateBlock("Could not load this", "The request did not come back.");
     const retry = el("button", "cloud-chat-cite-retry", "Try again");
     retry.type = "button";
     retry.addEventListener("click", () => paintClaim(claim, { keepTrail: true }));
@@ -255,6 +260,15 @@ function paint(seq, claim, res) {
 
   u.eyebrow.textContent = res.eyebrow || "";
   u.title.textContent = res.title || claim.ref;
+
+  // The one thing the sources row exists to say. The chip renders three
+  // states — a tool call in this turn used this, none did, or there was
+  // nothing to check against — and `renderSourcesChips` calls the middle one
+  // "the point of the whole feature". Clicking the chip now opens THIS, so a
+  // panel that dropped the verdict would answer "is this number trustworthy?"
+  // with an authoritative-looking definition and no trace of the doubt.
+  const line = _verdictLine();
+  if (line) u.body.appendChild(line);
 
   if (res.subtitle && res.subtitle !== res.title) {
     const sub = el("p", "cloud-chat-cite-sub");
@@ -355,6 +369,24 @@ function paint(seq, claim, res) {
   }
 }
 
+function _verdictLine() {
+  if (verdict === true) {
+    const ok = el("p", "cloud-chat-cite-verdict is-ok");
+    ok.appendChild(iconEl("circle-check"));
+    ok.appendChild(el("span", null, "A tool call in this answer used this."));
+    return ok;
+  }
+  if (verdict === false) {
+    const bad = el("p", "cloud-chat-cite-verdict is-unverified");
+    bad.appendChild(iconEl("triangle-alert"));
+    bad.appendChild(el("span", null, "No tool call in this answer touched this — it was named, nothing ran on it."));
+    return bad;
+  }
+  // `null` is "nothing to check against", which the chip also says by staying
+  // neutral. Silence here matches it.
+  return null;
+}
+
 function missingTitle(kind) {
   if (kind === "metric") return "No metric with this id";
   if (kind === "glossary") return "Not in the glossary";
@@ -421,8 +453,14 @@ function stateBlock(title, body, extraClass) {
  *  file asks it and renders the answer; it decides nothing. */
 function renderDocumentPreview(seq, u, res) {
   const holder = el("div", "cloud-chat-cite-preview");
-  u.body.appendChild(section("Preview", holder));
+  // The heading is added only once there is something under it. Rendering
+  // "PREVIEW" first and then "No preview is available for this format"
+  // underneath it built a labelled empty box, which reads as something
+  // failing rather than as something absent.
+  const sec = section(null, holder);
+  u.body.appendChild(sec);
   holder.appendChild(el("p", "cloud-chat-cite-status", "Loading the text…"));
+  const label = () => sec.insertBefore(el("h3", "cloud-chat-cite-section-title", "Preview"), holder);
   fetch(res.preview.url, { headers: { Accept: "application/json" } })
     .then((r) => (r.ok ? r.json() : null))
     .then((p) => {
@@ -439,6 +477,7 @@ function renderDocumentPreview(seq, u, res) {
       // Keying on `kind === "text"` threw that away and told the reader to go
       // open the file, which is the answer this panel exists to avoid giving.
       if (p.text) {
+        label();
         const pre = el("pre", "cloud-chat-cite-excerpt");
         pre.appendChild(el("code", null, p.text));
         holder.appendChild(pre);

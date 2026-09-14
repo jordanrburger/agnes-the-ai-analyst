@@ -78,6 +78,21 @@ _DOOR_LABEL = {
 }
 
 
+def _browse_door(out: dict[str, Any], href: str, label: str) -> dict[str, Any]:
+    """Swap a missing citation's door for the registry's own list.
+
+    A citation that resolves to nothing must not keep the door it would have
+    had. `/catalog/t/{id}` 404s for an unregistered id, and a Definitions tab
+    filtered by `?q=` to a name nothing carries opens on "Nothing matches that
+    search" — both are a control that looks like the way forward and is not.
+    The list itself is the honest destination: the reader came to look
+    something up and can still look.
+    """
+    out["href"] = href
+    out["href_label"] = label
+    return out
+
+
 def _fmt_bytes(n: Optional[int]) -> Optional[str]:
     if not n or n <= 0:
         return None
@@ -164,13 +179,12 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
     from src.repositories import metric_repo
 
     out = _blank("metric", ref)
-    out["href"] = f"/semantic-layer?tab=all_metrics&q={quote(ref)}"
 
     metric = metric_repo().get(ref)
     if metric is None:
         out["status"] = "missing"
         out["detail"] = "The answer named this metric, but nothing by that id is defined here."
-        return out
+        return _browse_door(out, "/semantic-layer?tab=all_metrics", "Browse all metrics")
 
     accessible_ids = get_accessible_tables(user, conn)
     allowed = None if accessible_ids is None else set(accessible_ids)
@@ -180,6 +194,14 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
         # raises — one rule, stated once.
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
 
+    # The tab's `?q=` filters on what the ROW says — name, display name,
+    # description, synonyms — and never on the registry id (`data-ft` in
+    # semantic_layer_list.html). A `metric:` line carries the ID, so sending it
+    # through `q` opened the page filtered to nothing: the one door out of the
+    # panel landed on "Nothing matches that search" for a metric that exists
+    # and is healthy. Built from the row's own `name`, which is the rule
+    # `router._document_metric_hrefs` already follows for this same page.
+    out["href"] = f"/semantic-layer?tab=all_metrics&q={quote(str(metric.get('name') or metric.get('display_name') or ref))}"
     out["title"] = metric.get("display_name") or metric.get("name") or ref
     out["subtitle"] = metric.get("id") or ref
     out["summary"] = plain_description(metric) or None
@@ -264,7 +286,7 @@ def _glossary(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
             for t in near
             if t.get("term") and t["term"] != ref
         ]
-        return out
+        return _browse_door(out, "/semantic-layer?tab=all_glossary", "Browse all definitions")
 
     term = with_definition_text(term)
     out["title"] = term.get("term") or ref
@@ -377,7 +399,10 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
     if not table:
         out["status"] = "missing"
         out["detail"] = "The answer named this table, but no table with that id is registered here."
-        return out
+        # NOT the `/catalog/t/{ref}` door above: that page 404s for an id
+        # nothing is registered under, and a door onto a 404 is worse than
+        # no door.
+        return _browse_door(out, "/catalog?kind=data", "Browse the catalog")
 
     # The gate `/catalog/t/{id}` applies, in the same order: admin god-mode, a
     # grant on ANY Data Package containing the table, or the table-level check.

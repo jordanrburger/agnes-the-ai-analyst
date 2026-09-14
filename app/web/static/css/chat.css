@@ -5787,6 +5787,21 @@ span.cloud-chat-cite-ref.is-dead {
 .cloud-chat-cite-model a { color: var(--ds-primary); text-decoration: none; }
 .cloud-chat-cite-model a:hover { text-decoration: underline; }
 
+/* Whether a tool call in the answer's own turn touched this. The chip says it
+   in one word; the panel — now the chip's destination — says it in a sentence,
+   because here there is room and the reader is mid-doubt. */
+.cloud-chat-cite-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.cloud-chat-cite-verdict svg { width: 13px; height: 13px; flex: 0 0 auto; margin-top: 1px; }
+.cloud-chat-cite-verdict.is-ok { color: var(--ds-text-muted); }
+.cloud-chat-cite-verdict.is-unverified { color: var(--ds-accent-warn-ink); }
+
 /* A table's columns. Two columns of text, not a data table: the panel is
    narrow and the answer to "what is in here" is the names. */
 .cloud-chat-cite-cols {
