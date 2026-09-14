@@ -806,11 +806,12 @@ git commit -m "bench: A0 arm drives the production extractor offline"
 
 **Interfaces:**
 - Consumes: `Document` (Task 1), `GlinerSchema` (Task 2), `ArmResult` (Task 3), `slug` (Task 3).
-- Produces: `GlinerArm(schema: GlinerSchema, model: Any, device: str = "cpu")` with `name = "A1"` and `run(doc) -> ArmResult`; module functions `expand_to_sentence(text: str, start: int, end: int) -> str` and `valid_endpoints(edge_type, src_type, dst_type, schema) -> bool`.
+- Produces: `GlinerArm(schema: GlinerSchema, model: Any, device: str = "cpu")` with `name = "A1"` and `run(doc) -> ArmResult`; module functions `expand_to_sentence(text: str, start: int, end: int) -> str`, `valid_endpoints(edge_type, src_type, dst_type, schema) -> bool` and `attr_schema_for(node_type: str, schema: GlinerSchema) -> dict[str, list[str]]`.
 
-**Two decisions that must not be lost:**
+**Three decisions that must not be lost:**
 1. **Chunk-by-chunk, never whole-document** (spec §5.2). The gate tests membership per chunk; a whole-document offset can straddle a boundary and fail for a reason unrelated to the model.
 2. **Endpoint type validation.** `extract_relations` returns head/tail spans with no type discipline, but the ontology types every edge (`for_client: engagement -> client`). An edge whose endpoints have the wrong types is dropped — a cheap precision win and the guard against co-occurrence soup.
+3. **Typed attributes via `extract_json`.** Spec §3 defines A1 as `entities->nodes, relations->edges, extract_json->attrs`, and spec §8 bars A1 on `attribute accuracy >= 0.70 x A0`. Emitting only `attrs: {"name": ...}` would score ~0 on every typed attribute (`sow_date`, `price_usd`, `status`) and fail that bar for a HARNESS reason rather than a model one. `GlinerSchema.attrs` (Task 2) exists precisely to drive this and must not be left unconsumed.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -820,7 +821,12 @@ from pathlib import Path
 
 import pytest
 
-from scripts.bench_extraction.arms.gliner import GlinerArm, expand_to_sentence, valid_endpoints
+from scripts.bench_extraction.arms.gliner import (
+    GlinerArm,
+    attr_schema_for,
+    expand_to_sentence,
+    valid_endpoints,
+)
 from scripts.bench_extraction.corpus import load_corpus
 from scripts.bench_extraction.ontology import load_model, render_for_gliner
 
@@ -856,6 +862,29 @@ class _FakeModel:
 
     def extract_relations(self, text, labels, **kw):
         return {"relation_extraction": {}}
+
+    def extract_json(self, text, schema, **kw):
+        return {"client": {"name": self._name, "revenue_usd_estimate": "200000000"}}
+
+
+def test_attr_schema_is_built_from_the_ontology_fields():
+    schema = render_for_gliner(load_model(_YAML))
+    built = attr_schema_for("engagement", schema)
+    assert "engagement" in built
+    assert any(entry.startswith("sow_date::") for entry in built["engagement"])
+
+
+def test_typed_attributes_land_on_the_node():
+    docs, _ = load_corpus(_ROOT)
+    doc = docs[0]
+    schema = render_for_gliner(load_model(_YAML))
+    arm = GlinerArm(schema=schema, model=_FakeModel(doc.chunk_texts[0]))
+    result = arm.run(doc)
+    node = next(n for n in result.nodes if n["type"] == "client")
+    # An attribute the ontology declares AND the model returned must land.
+    assert node["attrs"].get("revenue_usd_estimate") == "200000000"
+    # An attribute the ontology does NOT declare for this type must not.
+    assert "sow_date" not in node["attrs"]
 
 
 def test_gliner_quotes_are_verbatim_by_construction():
@@ -943,6 +972,16 @@ def valid_endpoints(edge_type: str, src_type: str, dst_type: str, schema: Gliner
     return (want_src in ("*", src_type)) and (want_dst in ("*", dst_type))
 
 
+def attr_schema_for(node_type: str, schema: GlinerSchema) -> dict[str, list[str]]:
+    """The extract_json field spec for one node type, from the ontology.
+
+    `name` is excluded: it is already the entity span, and re-asking for it
+    would let the model contradict the span the quote was sliced from.
+    """
+    fields = [f"{attr}::str::{attr}" for attr in schema.attrs.get(node_type, []) if attr != "name"]
+    return {node_type: fields} if fields else {}
+
+
 class GlinerArm:
     name = "A1"
 
@@ -970,6 +1009,22 @@ class GlinerArm:
                         {"id": node_id, "type": ent_type, "attrs": {"name": span["text"]}, "evidence": []},
                     )
                     node["evidence"].append({"doc_id": doc.doc_id, "quote": quote})
+
+            # Typed attributes -- one extract_json per node type PRESENT in this
+            # chunk, never per ontology type, so an absent type costs nothing.
+            for ent_type in {types_by_id[i] for i in types_by_id}:
+                fields = attr_schema_for(ent_type, self._schema)
+                if not fields:
+                    continue
+                got = self._model.extract_json(chunk, fields, include_confidence=True) or {}
+                values = got.get(ent_type) or {}
+                declared = set(self._schema.attrs.get(ent_type, []))
+                for node_id, node_type in types_by_id.items():
+                    if node_type != ent_type or node_id not in nodes:
+                        continue
+                    for attr, value in values.items():
+                        if attr in declared and attr != "name" and value not in (None, ""):
+                            nodes[node_id]["attrs"].setdefault(attr, value)
 
             rels = self._model.extract_relations(chunk, list(self._schema.relations), include_spans=True,
                                                  include_confidence=True)
@@ -1005,10 +1060,16 @@ class GlinerArm:
         return None
 ```
 
+**Implementation note:** the `_FakeModel` fixes the `extract_json` return shape this arm
+codes against (`{node_type: {attr: value}}`). Verify that against the REAL `gliner2` API when
+you run the slow test — if the live shape differs (e.g. it wraps values in
+`{"value": ..., "confidence": ...}`), adapt the unwrapping in `run()` and update `_FakeModel`
+to match reality. The fake must mirror the real contract, not define a convenient one.
+
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `.venv/bin/pytest tests/test_bench_extraction_arm_gliner.py -v -m "not slow"`
-Expected: PASS (3 passed)
+Expected: PASS (5 passed)
 
 Then install the model and run the slow test once:
 ```bash
@@ -1339,7 +1400,9 @@ class PrefilterArm:
 
         self.forwarded += 1
         result = self._downstream.run(doc)
-        result.seconds += time.perf_counter() - started - result.seconds if result.seconds else 0.0
+        # Total wall clock INCLUDING the routing pass -- that is what the
+        # report compares against A0's per-document time.
+        result.seconds = time.perf_counter() - started
         return result
 
     @property
