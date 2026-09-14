@@ -41,7 +41,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import typer
 from typer.core import TyperGroup
@@ -162,7 +162,7 @@ def chat_upload(
         "--kind",
         help="File kind: data | image | document",
     ),
-    as_table: Optional[str] = typer.Option(
+    as_table: str | None = typer.Option(
         None,
         "--as-table",
         help="Register uploaded data file as a workspace-local queryable table with this name.",
@@ -409,10 +409,10 @@ class TurnResult:
 
     events: list[dict] = field(default_factory=list)
     answer: str = ""
-    error: Optional[str] = None
-    http_error: Optional[tuple[int, Any]] = None
+    error: str | None = None
+    http_error: tuple[int, Any] | None = None
     cancelled: bool = False
-    transport_error: Optional[AgnesTransportError] = None
+    transport_error: AgnesTransportError | None = None
 
 
 def _best_effort_cancel(session_id: str) -> None:
@@ -446,6 +446,70 @@ def _best_effort_delete_session(session_id: str) -> None:
         api_delete(f"/api/v1/sessions/{session_id}", timeout=10.0)
     except Exception:
         pass
+
+
+def _render_session_error(status: int, body: Any) -> str:
+    msg = render_error(status, body)
+    if status == 404:
+        msg += "\n  List your agents with: agnes agent list"
+    return msg
+
+
+def _open_session(slug: str) -> tuple[str, None] | tuple[None, tuple[int, Any, str]]:
+    """`POST /api/v1/agents/{slug}/sessions` — open a fresh session.
+
+    Returns ``(session_id, None)`` on 201, else ``(None, (status, body,
+    rendered_message))`` where ``rendered_message`` already includes the
+    404 "agent not found" hint.
+    """
+    resp = api_post(f"/api/v1/agents/{slug}/sessions", json={})
+    if resp.status_code == 201:
+        return resp.json()["session_id"], None
+    try:
+        body = resp.json()
+    except Exception:
+        body = resp.text
+    return None, (resp.status_code, body, _render_session_error(resp.status_code, body))
+
+
+def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[int, Any, str]]:
+    """`GET /api/v1/sessions/{id}` — resume an existing session.
+
+    Returns ``(body, None)`` on 200, else ``(None, (status, body,
+    rendered_message))``. The 404 hint is distinct from `_open_session`'s —
+    it explains the several reasons a resume can fail (not yours, agent
+    deleted, ...) and points at `agnes chat sessions`.
+    """
+    resp = api_get(f"/api/v1/sessions/{session_id}")
+    if resp.status_code == 200:
+        return resp.json(), None
+    try:
+        body = resp.json()
+    except Exception:
+        body = resp.text
+    msg = render_error(resp.status_code, body)
+    if resp.status_code == 404:
+        msg += (
+            "\n  Session unavailable: it does not exist, is not yours, has no agent, "
+            "or its agent was deleted. See: agnes chat sessions"
+        )
+    return None, (resp.status_code, body, msg)
+
+
+def _iter_turn_events(session_id: str, text: str, *, with_ids: bool = False, on_headers=None):
+    """Thin wrapper over `api_post_sse` for one turn's SSE stream.
+
+    Exists so both renderers (the live REPL and a future `--jsonl` mode)
+    import one name, and tests keep patching one name
+    (`cli.commands.chat.api_post_sse`) — this wrapper resolves that module
+    global at call time rather than binding it at import time.
+    """
+    return api_post_sse(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": text},
+        with_ids=with_ids,
+        on_headers=on_headers,
+    )
 
 
 def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
@@ -504,8 +568,8 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
     """
     events: list[dict] = []
     answer_parts: list[str] = []
-    final_content: Optional[str] = None
-    error_message: Optional[str] = None
+    final_content: str | None = None
+    error_message: str | None = None
     terminal_seen = False
 
     def _stdout_write(s: str) -> None:
@@ -529,7 +593,7 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
             return streamed
         return final_content or streamed
 
-    gen = api_post_sse(f"/api/v1/sessions/{session_id}/messages", json={"input": text})
+    gen = _iter_turn_events(session_id, text)
     try:
         for event in gen:
             events.append(event)
@@ -617,8 +681,8 @@ def _render_turn_error(result: TurnResult) -> None:
         typer.echo(f"Error: {result.error}", err=True)
 
 
-def _run_interactive(session_id: str, slug: str) -> None:
-    typer.echo(f"Chatting with '{slug}' — session {session_id}.")
+def _run_interactive(session_id: str, label: str, *, owned: bool) -> None:
+    typer.echo(f"Chatting with '{label}' — session {session_id}.")
     typer.echo("Type a message and press enter. /exit or Ctrl-D to quit; Ctrl-C cancels an in-flight turn.")
     try:
         while True:
@@ -657,10 +721,16 @@ def _run_interactive(session_id: str, slug: str) -> None:
                 typer.echo("(no answer)")
     finally:
         # C8: `/exit`, EOF, or an unhandled error all still free the
-        # sandbox on the way out. A killed process / crashed terminal
-        # skips this `finally` entirely — that IS the documented
-        # disconnect-≠-cancel gap; the reaper reclaims it later.
-        _best_effort_delete_session(session_id)
+        # sandbox on the way out — but only for a session THIS invocation
+        # created (`owned=True`, the fresh-session path). A resumed
+        # session (`owned=False`) is left alone: it may still be wanted
+        # for a later `agnes chat --session` resume, so leaving the REPL
+        # must not delete it out from under the user. A killed process /
+        # crashed terminal skips this `finally` entirely either way —
+        # that IS the documented disconnect-≠-cancel gap; the reaper
+        # reclaims an owned session later.
+        if owned:
+            _best_effort_delete_session(session_id)
 
 
 @chat_app.command("_repl", hidden=True)
@@ -673,7 +743,7 @@ def _repl(
             "`agnes chat --agent <slug>` to address it unambiguously."
         ),
     ),
-    once: Optional[str] = typer.Option(
+    once: str | None = typer.Option(
         None, "--once", help="Send a single prompt non-interactively and exit (scriptable)"
     ),
     as_json: bool = typer.Option(
@@ -703,21 +773,13 @@ def _repl(
         typer.echo("Error: --json only applies together with --once.", err=True)
         raise typer.Exit(2)
 
-    resp = api_post(f"/api/v1/agents/{slug}/sessions", json={})
-    if resp.status_code != 201:
-        try:
-            body = resp.json()
-        except Exception:
-            body = resp.text
-        msg = render_error(resp.status_code, body)
-        if resp.status_code == 404:
-            msg += "\n  List your agents with: agnes agent list"
-        typer.echo(msg, err=True)
+    session_id, err = _open_session(slug)
+    if err is not None:
+        typer.echo(err[2], err=True)
         raise typer.Exit(1)
-    session_id = resp.json()["session_id"]
 
     if once is None:
-        _run_interactive(session_id, slug)
+        _run_interactive(session_id, slug, owned=True)
         return
 
     try:

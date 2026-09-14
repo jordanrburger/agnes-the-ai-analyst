@@ -297,7 +297,7 @@ class TestCtrlC:
     def test_keyboard_interrupt_mid_stream_cancels_and_returns_cleanly(self):
         cancel_calls = []
 
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "partial"}
             raise KeyboardInterrupt()
 
@@ -326,7 +326,7 @@ class TestCtrlC:
 
         call_count = {"n": 0}
 
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             call_count["n"] += 1
             if call_count["n"] == 1:
                 yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "partial"}
@@ -439,7 +439,7 @@ class TestTransportErrorSurvival:
     def test_interactive_transport_error_keeps_session_and_prompt_alive(self):
         call_count = {"n": 0}
 
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             call_count["n"] += 1
             if call_count["n"] == 1:
                 raise AgnesTransportError("Server didn't respond within the read timeout (30s).")
@@ -464,7 +464,7 @@ class TestTransportErrorSurvival:
         assert mock_delete.call_args.args[0] == "/api/v1/sessions/sess-1"
 
     def test_once_transport_error_exits_nonzero(self):
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             raise AgnesTransportError("Can't reach the agnes server.")
             yield  # pragma: no cover - unreachable, makes this a generator
 
@@ -486,7 +486,7 @@ class TestDoubleCtrlC:
     REPL — it's swallowed the same as the first."""
 
     def test_second_keyboard_interrupt_during_cancel_does_not_escape(self):
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "partial"}
             raise KeyboardInterrupt()
 
@@ -633,3 +633,37 @@ class TestNextActionsTrailer:
         result = self._run_once(EVENTS_TRAILER_SPLIT, "--json")
         assert result.exit_code == 0
         assert "next_actions" in result.output
+
+
+class TestSessionHelpers:
+    def test_open_session_returns_id(self):
+        with patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "s1"})):
+            assert chat_mod._open_session("bot") == ("s1", None)
+
+    def test_open_session_404_includes_agent_list_hint(self):
+        with patch("cli.commands.chat.api_post", return_value=_resp(404, {"detail": {"code": "agent_not_found"}})):
+            sid, err = chat_mod._open_session("bot")
+        assert sid is None
+        status, _body, msg = err
+        assert status == 404 and "agnes agent list" in msg
+
+    def test_resume_session_returns_body(self):
+        body = {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, body)) as g:
+            assert chat_mod._resume_session("s1") == (body, None)
+        assert g.call_args.args[0] == "/api/v1/sessions/s1"
+
+    @pytest.mark.xfail(strict=True, reason="Task 3 adds --session dispatch")
+    def test_interactive_resume_does_not_delete_on_exit(self):
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete") as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="hello\n/exit\n")
+        assert result.exit_code == 0, result.output
+        assert "Hello world" in result.output
+        mock_delete.assert_not_called()
