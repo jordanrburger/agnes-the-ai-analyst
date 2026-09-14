@@ -1,0 +1,321 @@
+import Foundation
+import XCTest
+
+@testable import AgnesDesktop
+
+final class ChatSessionRunnerTests: XCTestCase {
+  private var scratch: URL!
+
+  override func setUpWithError() throws {
+    scratch = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("agnes-chat-runner-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+  }
+
+  override func tearDownWithError() throws {
+    try? FileManager.default.removeItem(at: scratch)
+  }
+
+  // MARK: helpers
+
+  /// The `ChatFakeChild` executable SwiftPM built next to the test bundle.
+  private var fakeChild: URL {
+    Bundle(for: Self.self).bundleURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("ChatFakeChild")
+  }
+
+  /// Writes an executable `/bin/sh` script that answers one JSON command per
+  /// line. `IFS= read -r` keeps the line intact; `printf '%s\n'` writes it back
+  /// unbuffered.
+  private func writeCommandDrivenFake(replyingToSendWith goldenName: String) throws -> URL {
+    let golden = String(decoding: try ChatFixture.data(goldenName), as: UTF8.self)
+    let helloAndSession = golden.split(separator: "\n").prefix(2).joined(separator: "\n")
+    let turn = golden.split(separator: "\n").dropFirst(2).filter { !$0.contains("\"CLI_EXIT\"") }
+      .joined(separator: "\n")
+    let script = """
+      #!/bin/sh
+      printf '%b\\n' '\(helloAndSession.replacingOccurrences(of: "\n", with: "\\n"))'
+      while IFS= read -r line; do
+        case "$line" in
+          *'"op": "send"'*|*'"op":"send"'*)
+            printf '%b\\n' '\(turn.replacingOccurrences(of: "\n", with: "\\n"))'
+            ;;
+          *'"op": "exit"'*|*'"op":"exit"'*)
+            printf '%b\\n' '{"type":"CLI_EXIT","op_id":null,"reason":"exit","exit_code":0,"session_id":"s1"}'
+            exit 0
+            ;;
+          *)
+            printf '%b\\n' '{"type":"OP_RESULT","op_id":null,"op":"other","ok":true,"result":{}}'
+            ;;
+        esac
+      done
+      printf '%b\\n' '{"type":"CLI_EXIT","op_id":null,"reason":"eof","exit_code":0,"session_id":"s1"}'
+      """
+    let url = scratch.appendingPathComponent("fake-cli.sh")
+    try script.write(to: url, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    return url
+  }
+
+  private func collect(
+    _ connection: ChatConnection,
+    upToTimeout seconds: TimeInterval = 10
+  ) async -> [ChatRecord] {
+    await withTaskGroup(of: [ChatRecord]?.self) { group in
+      group.addTask {
+        var records: [ChatRecord] = []
+        for await record in connection.records { records.append(record) }
+        return records
+      }
+      group.addTask {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        return nil
+      }
+      let first = await group.next()
+      group.cancelAll()
+      return first.flatMap { $0 } ?? []
+    }
+  }
+
+  // MARK: launch
+
+  func testStartThrowsWhenTheExecutableCannotBeLaunched() async {
+    let runner = ChatSessionRunner()
+    let launch = ChatLaunch(
+      executable: scratch.appendingPathComponent("does-not-exist"),
+      arguments: [],
+      environment: [:]
+    )
+    do {
+      _ = try await runner.start(launch: launch)
+      XCTFail("start must throw when Process.run() fails")
+    } catch let error as ChatStartupError {
+      guard case .launchFailed = error else { return XCTFail("expected .launchFailed, got \(error)") }
+    } catch {
+      XCTFail("expected ChatStartupError, got \(error)")
+    }
+  }
+
+  // MARK: delivery and ordering
+
+  func testEveryRecordIsDeliveredInOrderEvenWithADeliberatelySlowConsumer() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(
+        executable: try writeCommandDrivenFake(replyingToSendWith: "success"),
+        arguments: [],
+        environment: [:]
+      ))
+
+    try await connection.commands.send(.send(opID: "t1", input: "ping"))
+    try await connection.commands.send(.exit(opID: "x1"))
+
+    var records: [ChatRecord] = []
+    for await record in connection.records {
+      // A consumer slower than the producer must not lose or reorder anything.
+      try? await Task.sleep(nanoseconds: 2_000_000)
+      records.append(record)
+    }
+
+    guard case .hello = records.first else { return XCTFail("first record is not HELLO") }
+    guard case .session = records[1] else { return XCTFail("second record is not SESSION") }
+    XCTAssertEqual(
+      records.compactMap { if case .turnEnd(let end) = $0 { return end.opID } else { return nil } },
+      ["t1"]
+    )
+    guard case .processExited(let status) = records.last else {
+      return XCTFail("stream must end with processExited, got \(String(describing: records.last))")
+    }
+    XCTAssertEqual(status, 0)
+  }
+
+  func testStreamFinishesOnlyAfterProcessExitAndPipeDrainWithExactlyOneProcessExited() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["partial-eof"], environment: [:]))
+
+    let records = await collect(connection)
+
+    // The complete record survives; the trailing fragment is discarded.
+    XCTAssertEqual(records.count, 2, "expected HELLO + processExited, got \(records)")
+    guard case .hello = records[0] else { return XCTFail("record 0 is not HELLO") }
+    XCTAssertEqual(records[1], .processExited(7))
+    for record in records {
+      if case .malformedLine = record { XCTFail("a partial final line must never be parsed") }
+    }
+  }
+
+  func testMultiByteCharacterSplitAcrossWritesArrivesIntact() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["split-unicode"], environment: [:]))
+
+    let records = await collect(connection)
+
+    XCTAssertEqual(records.first, .cliExit(reason: "exit", exitCode: 0, sessionID: "č"))
+  }
+
+  func testAMultiMegabyteSingleRecordIsDeliveredWhole() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(
+        executable: fakeChild, arguments: ["big-line", "4194304"], environment: [:]))
+
+    let records = await collect(connection, upToTimeout: 30)
+
+    guard case .unknownRecord(let type, let raw) = records.first else {
+      return XCTFail("expected the oversized record, got \(String(describing: records.first))")
+    }
+    XCTAssertEqual(type, "NOTICE")
+    XCTAssertEqual(raw["payload"]?.stringValue?.count, 4_194_304)
+  }
+
+  // MARK: stderr
+
+  func testStderrIsDrainedContinuouslyAndRetainedAsABoundedTail() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["flood-stderr"], environment: [:]))
+
+    _ = await collect(connection)
+    let tail = await connection.stderrTail()
+
+    XCTAssertGreaterThan(tail.count, 0)
+    XCTAssertLessThanOrEqual(
+      tail.utf8.count, 64 * 1_024,
+      "stderr retention must stay bounded at the 64 KiB ring"
+    )
+    XCTAssertTrue(tail.allSatisfy { $0 == "E" })
+  }
+
+  // MARK: commands
+
+  func testEveryCommandIsEncodedAsOneLineCarryingItsOpID() throws {
+    XCTAssertEqual(
+      String(decoding: try ChatCommand.send(opID: "o1", input: "hi").jsonLine(), as: UTF8.self),
+      "{\"input\":\"hi\",\"op\":\"send\",\"op_id\":\"o1\"}\n"
+    )
+    XCTAssertEqual(
+      String(decoding: try ChatCommand.cancel(opID: "o2", targetOpID: "t1").jsonLine(), as: UTF8.self),
+      "{\"op\":\"cancel\",\"op_id\":\"o2\",\"target_op_id\":\"t1\"}\n"
+    )
+    XCTAssertEqual(
+      String(
+        decoding: try ChatCommand.upload(opID: "o3", path: "/tmp/a.csv", kind: "data", asTable: "t")
+          .jsonLine(), as: UTF8.self),
+      "{\"as_table\":\"t\",\"kind\":\"data\",\"op\":\"upload\",\"op_id\":\"o3\",\"path\":\"/tmp/a.csv\"}\n"
+    )
+    XCTAssertEqual(
+      String(decoding: try ChatCommand.history(opID: "o4").jsonLine(), as: UTF8.self),
+      "{\"op\":\"history\",\"op_id\":\"o4\"}\n"
+    )
+    XCTAssertEqual(
+      String(decoding: try ChatCommand.exit(opID: "o5").jsonLine(), as: UTF8.self),
+      "{\"op\":\"exit\",\"op_id\":\"o5\"}\n"
+    )
+    // Interactivity is off in this revision: `send` carries no `interactive`.
+    XCTAssertFalse(
+      String(decoding: try ChatCommand.send(opID: "o6", input: "x").jsonLine(), as: UTF8.self)
+        .contains("interactive"))
+  }
+
+  func testOpIDsAreUniqueWithinAProcess() {
+    let generator = ChatOpIDGenerator()
+    let ids = (0..<1_000).map { _ in generator.next() }
+    XCTAssertEqual(Set(ids).count, 1_000)
+  }
+
+  func testAnOversizedCommandIsRefusedLocallyAgainstTheAnnouncedLimit() async throws {
+    let writer = ChatCommandWriter(
+      handle: FileHandle(forWritingAtPath: "/dev/null")!,
+      stdinLineBytes: 128
+    )
+    do {
+      try await writer.send(.send(opID: "o1", input: String(repeating: "x", count: 4_096)))
+      XCTFail("an oversized line must be refused before it reaches the child")
+    } catch let error as ChatCommandError {
+      guard case .lineTooLong(let bytes, let limit) = error else {
+        return XCTFail("expected .lineTooLong, got \(error)")
+      }
+      XCTAssertGreaterThan(bytes, limit)
+      XCTAssertEqual(limit, 128)
+    }
+  }
+
+  func testWritingToADeadChildThrowsInsteadOfRetrying() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["partial-eof"], environment: [:]))
+    _ = await collect(connection)
+
+    do {
+      try await connection.commands.send(.send(opID: "t1", input: "ping"))
+      // A write into a closed pipe may be swallowed by the OS on the first
+      // attempt; the second must not be.
+      try await connection.commands.send(.send(opID: "t2", input: "ping"))
+      XCTFail("writing to an exited child must throw")
+    } catch let error as ChatCommandError {
+      switch error {
+      case .writeFailed, .closed: break
+      default: XCTFail("expected .writeFailed or .closed, got \(error)")
+      }
+    }
+  }
+
+  // MARK: shutdown
+
+  func testGracefulShutdownCancelsTheRunningTurnThenExitsAndReportsGraceful() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(
+        executable: try writeCommandDrivenFake(replyingToSendWith: "success"),
+        arguments: [],
+        environment: [:]
+      ))
+
+    let consumer = Task { await self.collect(connection, upToTimeout: 15) }
+    let outcome = await connection.shutdown(.graceful(cancelRunningTurn: nil))
+    let records = await consumer.value
+
+    XCTAssertEqual(outcome, .graceful)
+    guard case .processExited(let status) = records.last else {
+      return XCTFail("expected a final processExited, got \(String(describing: records.last))")
+    }
+    XCTAssertEqual(status, 0)
+  }
+
+  func testShutdownEscalatesToSIGKILLForAChildThatIgnoresSIGTERM() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["ignore-sigterm"], environment: [:]))
+
+    let consumer = Task { await self.collect(connection, upToTimeout: 30) }
+    let started = Date()
+    let outcome = await connection.shutdown(.forced)
+    let records = await consumer.value
+
+    XCTAssertEqual(outcome, .forced)
+    XCTAssertLessThan(
+      Date().timeIntervalSince(started), 15,
+      "forced shutdown must be bounded, not open-ended"
+    )
+    guard case .processExited(let status) = records.last else {
+      return XCTFail("expected a final processExited, got \(String(describing: records.last))")
+    }
+    XCTAssertEqual(status, SIGKILL)
+  }
+
+  func testShutdownIsIdempotentAndASecondCallReturnsTheSameOutcome() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["flood-stderr"], environment: [:]))
+
+    let consumer = Task { await self.collect(connection, upToTimeout: 15) }
+    let first = await connection.shutdown(.graceful(cancelRunningTurn: nil))
+    let second = await connection.shutdown(.forced)
+    _ = await consumer.value
+
+    XCTAssertEqual(first, second)
+  }
+}

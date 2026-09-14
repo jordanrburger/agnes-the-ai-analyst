@@ -19,9 +19,15 @@ let package = Package(
         .swiftLanguageMode(.v5)
       ]
     ),
+    .executableTarget(
+      name: "ChatFakeChild",
+      swiftSettings: [
+        .swiftLanguageMode(.v5)
+      ]
+    ),
     .testTarget(
       name: "AgnesDesktopTests",
-      dependencies: ["AgnesDesktop"],
+      dependencies: ["AgnesDesktop", "ChatFakeChild"],
       resources: [
         .copy("Fixtures")
       ],
