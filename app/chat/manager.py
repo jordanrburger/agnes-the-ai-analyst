@@ -1483,6 +1483,15 @@ class ChatManager:
         while True:
             pending = [chat_id for chat_id in list(self._live.keys()) if chat_id not in handled]
             if not pending:
+                # `_live` is drained — but an activation that passed the gate
+                # a moment before it was armed is still invisible here:
+                # attach()/send_user_message() hold the per-chat_id session
+                # lock across their whole spawn tree, and _spawn_live
+                # registers into `_live` only once the spawn RETURNS. Spend
+                # whatever budget the real drain left waiting for it, then
+                # look again.
+                if deadline is not None and await self._await_inflight_activation(_remaining()):
+                    continue
                 return
             for chat_id in pending:
                 handled.add(chat_id)
@@ -1506,6 +1515,39 @@ class ChatManager:
                     self._log_drain_budget_exhausted(handled - {chat_id})
                     return
 
+    async def _await_inflight_activation(self, remaining: float | None) -> bool:
+        """Wait for ONE in-flight session activation to settle.
+
+        Returns True when something was waited on (the caller re-checks
+        ``_live``), False when nothing is in flight or the budget is gone.
+        The lock is released immediately — ``kill()`` takes the same
+        per-chat_id lock, so holding one across the drain would deadlock.
+
+        Deliberately runs only after the live sessions are drained: an
+        in-flight docker spawn can take seconds, and spending the budget on
+        it before the sessions that already exist would starve the drain of
+        its primary job.
+        """
+        held = [(chat_id, lock) for chat_id, lock in list(self._session_locks.items()) if lock.locked()]
+        if not held:
+            return False
+        if remaining is not None and remaining <= 0.0:
+            logger.warning(
+                "chat shutdown: %d session activation(s) still in flight with no drain budget left "
+                "(%s); their sandboxes are left to the successor's startup orphan sweep",
+                len(held),
+                ", ".join(chat_id for chat_id, _ in held[:10]),
+            )
+            return False
+        chat_id, lock = held[0]
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=remaining)
+        except TimeoutError:
+            logger.warning("chat shutdown: activation of %s did not settle within the drain budget", chat_id)
+            return False
+        lock.release()
+        return True
+
     def _log_drain_budget_exhausted(self, handled: set[str]) -> None:
         undrained = [chat_id for chat_id in list(self._live.keys()) if chat_id not in handled]
         logger.warning(
@@ -1520,6 +1562,24 @@ class ChatManager:
         """Pause-or-kill one live session on shutdown — the per-session body
         of :meth:`shutdown`, split out so the budget can bound it."""
         chat_id = live.chat_id
+        # The inbound consumer is deliberately NOT part of `live.tasks` (see
+        # LiveSession.inbound_task) — it outlives a pause so a paused session
+        # still wakes for a cross-gateway message, and it calls _resume_live
+        # directly, so neither attach()'s nor send_user_message()'s gate sees
+        # it. Left running it would un-pause a session this drain has just
+        # parked, seconds before the databases close. Stop it first.
+        if live.inbound_task is not None and not live.inbound_task.done():
+            live.inbound_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await live.inbound_task
+        if live.state == SessionState.PAUSED and self._config.on_detach == "pause":
+            # Already parked exactly as this drain would park it: sandbox
+            # paused, refs persisted, resumable by the successor. Falling
+            # through to kill() would destroy the state a pause-mode restart
+            # exists to preserve — the linger task pauses on WS disconnect,
+            # so on a busy instance most sessions are in this state when a
+            # deploy lands.
+            return
         if live.state == SessionState.ACTIVE and self._config.on_detach == "pause":
             try:
                 # kill_on_failure=False: a failed pause must come back HERE so
@@ -4503,6 +4563,12 @@ class ChatManager:
                         live.inbound_last_seq = seq
                         continue
                     if live.state == SessionState.PAUSED:
+                        if self._shutting_down:
+                            # The drain has parked this session; waking it to
+                            # deliver would hand it a sandbox nothing is left
+                            # to tear down. The message stays in the stream
+                            # (the cursor is not advanced) for the successor.
+                            return
                         await self._resume_live(live)
                     if live.handle is None:
                         live.inbound_last_seq = seq

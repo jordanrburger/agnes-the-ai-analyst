@@ -273,10 +273,12 @@ sandbox when the last WS disconnects instead of pausing. (The removed
 **Graceful shutdown.** On SIGTERM the app drains live sessions before it
 tears anything else down. Under `chat.on_detach: pause` each ACTIVE session
 is paused, so its sandbox — and any turn running inside it — survives the
-restart and the next attach resumes it. Under `kill`, a session whose turn
-was in flight first receives a `server_restarting` notice plus a `done`
-frame, so the composer unwedges and the user can resend instead of watching
-the answer stop mid-generation with no explanation.
+restart and the next attach resumes it; a session the linger task had
+already paused is left exactly as it is, since that is the state the restart
+is meant to preserve. Under `kill`, a session whose turn was in flight first
+receives a `server_restarting` notice plus a `done` frame, so the composer
+unwedges and the user can resend instead of watching the answer stop
+mid-generation with no explanation.
 
 The drain is bounded by what is left of the shared shutdown budget
 (`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
@@ -293,8 +295,9 @@ so api/worker replicas have nothing to drain.
 
 Starting the drain also closes the process to new chat work: creating a
 session, attaching to one, or delivering a message is refused from that
-moment, so nothing — including a background agent job still finishing its
-own turn — can leave a session with a running sandbox behind the drain.
+moment (HTTP `503 chat_shutting_down`, with `Retry-After`), so nothing —
+including a background agent job still finishing its own turn — can leave a
+session with a running sandbox behind the drain.
 
 ## Agent harness
 

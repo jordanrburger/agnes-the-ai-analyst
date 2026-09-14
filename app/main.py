@@ -3690,6 +3690,25 @@ def create_app() -> FastAPI:
             },
         )
 
+    # Local import: `app.chat.manager` is a heavy module the rest of this
+    # file only ever reaches lazily, and pulling it at app/main.py import
+    # time would invert the dependency.
+    from app.chat.manager import ChatShuttingDown
+
+    @app.exception_handler(ChatShuttingDown)
+    async def _chat_shutting_down_handler(request, exc: ChatShuttingDown):
+        """The lifespan's session drain (#2480) has armed, so the ChatManager
+        refuses to make any further session live. Answer 503 + Retry-After
+        rather than a generic 500: the condition is transient by definition —
+        a replacement process is coming up — so the caller (an agent-API
+        client, the in-sandbox relay, a background job) should retry rather
+        than treat it as a fault of its own request."""
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "error": "chat_shutting_down"},
+            headers={"Retry-After": "5"},
+        )
+
     @app.exception_handler(PoliciedRowDistributionError)
     async def _policied_row_distribution_handler(request, exc: PoliciedRowDistributionError):
         """A repository-level upsert would have left a table that carries an

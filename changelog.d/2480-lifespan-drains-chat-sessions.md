@@ -19,3 +19,11 @@
   delivering a message to a session once shutdown has begun is refused
   outright, so an in-flight background agent job cannot leave a session with a
   running sandbox behind the drain and past the database close.
+- **A restart no longer destroys sessions that were already paused.** Under
+  `chat.on_detach: pause` the drain now leaves a PAUSED session exactly as the
+  linger task parked it — sandbox paused, refs persisted — instead of killing
+  it, which is the state a pause-mode restart exists to preserve.
+- **A cross-gateway message can no longer un-pause a session mid-shutdown.**
+  Each session's inbound consumer is stopped as part of the drain; it outlives
+  a pause by design and would otherwise resume a session seconds before the
+  databases close.

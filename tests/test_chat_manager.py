@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import json
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -4102,8 +4103,6 @@ def test_shutdown_resweeps_a_session_that_slipped_in(tmp_path):
         attach_task = asyncio.create_task(mgr.attach(s.id, ws))
         await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
 
-        from datetime import UTC, datetime
-
         now = datetime.now(UTC)
         latecomer = LiveSession(
             chat_id="chat_latecomer",
@@ -4134,6 +4133,141 @@ def test_shutdown_resweeps_a_session_that_slipped_in(tmp_path):
             await attach_task
         except (asyncio.CancelledError, Exception):
             pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_leaves_an_already_paused_session_alone(tmp_path):
+    """A PAUSED session under `on_detach: pause` is already parked exactly as
+    the drain would park it — sandbox paused, refs persisted, resumable by the
+    successor. Killing it would destroy the state a pause-mode restart exists
+    to preserve, and the linger task parks a session on every WS disconnect,
+    so on a busy instance that is most of them when a deploy lands."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        live = mgr._live[s.id]
+        sandbox_id = live.handle.sandbox_id
+
+        # Park it the way a WS disconnect's linger task does.
+        await mgr._pause_live(live)
+        assert live.state == SessionState.PAUSED
+
+        await mgr.shutdown()
+
+        assert live.state == SessionState.PAUSED, "an already-paused session must survive the drain"
+        assert sandbox_id not in mgr._provider.destroyed, "its sandbox must not be destroyed"
+        row = mgr._repo.get_session(s.id)
+        assert row.sandbox_id == sandbox_id, "the refs the successor resumes from must survive"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_stops_the_inbound_consumer(tmp_path):
+    """`inbound_task` is deliberately not part of `live.tasks` — it outlives a
+    pause so a paused session still wakes for a cross-gateway message, and it
+    calls `_resume_live` directly, so neither gate sees it. Left running it
+    un-pauses a session the drain has just parked, seconds before the
+    databases close."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        inbound = mgr._live[s.id].inbound_task
+        assert inbound is not None and not inbound.done()
+
+        await mgr.shutdown()
+
+        assert inbound.done(), "the drain must stop the inbound consumer"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_waits_for_an_activation_already_in_flight(tmp_path):
+    """attach()/send_user_message() hold the per-chat_id session lock across
+    their whole spawn tree, and `_spawn_live` registers into `_live` only once
+    the spawn RETURNS. A spawn that passed the gate a moment before it was
+    armed is therefore invisible to the sweep — and would register a live
+    sandbox while the lifespan is closing the databases."""
+
+    async def _run():
+        mgr = _make_kill_manager(tmp_path)
+        monkeypatch_workdir(mgr)
+
+        lock = mgr._get_session_lock("chat_spawning")
+        await lock.acquire()
+
+        now = datetime.now(UTC)
+        spawned = LiveSession(
+            chat_id="chat_spawning",
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=now,
+            last_activity=now,
+        )
+
+        async def _finish_spawn():
+            # The in-flight attach settles a beat after the drain starts.
+            await asyncio.sleep(0.05)
+            mgr._live["chat_spawning"] = spawned
+            lock.release()
+
+        drained: list[str] = []
+
+        async def _drain(live):
+            drained.append(live.chat_id)
+
+        mgr._drain_one_on_shutdown = _drain
+
+        finisher = asyncio.create_task(_finish_spawn())
+        await mgr.shutdown(budget_s=5.0)
+        await finisher
+
+        assert drained == ["chat_spawning"], f"the in-flight spawn must be drained; got {drained}"
+
+    asyncio.run(_run())
+
+
+def test_shutdown_does_not_wait_out_an_activation_it_cannot_afford(tmp_path):
+    """The in-flight wait spends only what the real drain left. A spawn that
+    never settles must not hold the lifespan open — the budget exists to keep
+    a graceful stop from becoming the SIGKILL that drains nothing."""
+
+    async def _run():
+        mgr = _make_kill_manager(tmp_path)
+        monkeypatch_workdir(mgr)
+
+        lock = mgr._get_session_lock("chat_wedged")
+        await lock.acquire()
+        try:
+            started = time.monotonic()
+            await mgr.shutdown(budget_s=0.2)
+            elapsed = time.monotonic() - started
+            assert elapsed < 5.0, f"a wedged spawn must not hold shutdown, took {elapsed:.1f}s"
+        finally:
+            lock.release()
 
     asyncio.run(_run())
 

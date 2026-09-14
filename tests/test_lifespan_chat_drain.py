@@ -60,3 +60,21 @@ def test_lifespan_shutdown_drains_the_chat_manager(seeded_app_fresh):
     #    singleton, so the drained manager must not still be handed out.
     #    None is a state that path already answers cleanly (503 chat_disabled).
     assert get_current_chat_manager() is None
+
+
+def test_chat_shutting_down_maps_to_a_retryable_503(shared_app):
+    """A caller that reaches the manager after the drain armed gets a typed,
+    retryable answer rather than a generic 500 — the condition is transient by
+    definition (a replacement process is coming up), so an agent-API client or
+    a background job should retry, not treat it as its own request's fault."""
+    import asyncio
+    import json
+
+    from app.chat.manager import ChatShuttingDown
+
+    handler = shared_app.exception_handlers[ChatShuttingDown]
+    response = asyncio.run(handler(None, ChatShuttingDown("the chat server is shutting down; cannot attach")))
+
+    assert response.status_code == 503
+    assert json.loads(response.body)["error"] == "chat_shutting_down"
+    assert response.headers["Retry-After"] == "5"
