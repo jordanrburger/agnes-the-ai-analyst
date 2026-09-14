@@ -201,8 +201,19 @@ jobs:
         # version once published there is immutable, so re-running this
         # workflow for the same tag is expected to hit "already published"
         # every time after the first — that is success, not a retry target.
+        #
+        # mcp-publisher is pinned to an exact release and checksum-verified
+        # before extraction — this step runs with `id-token: write` (the
+        # OIDC login below), so an unpinned `releases/latest` fetch piped
+        # straight into `tar` would hand a compromised upstream release
+        # code execution with that token. Bump MCP_PUBLISHER_VERSION and its
+        # sha256 together, from the checksum published on the release page
+        # (https://github.com/modelcontextprotocol/registry/releases) — this
+        # only targets linux/amd64 because that's what ubuntu-latest is.
         env:
           SHA: ${{ steps.validate.outputs.sha }}
+          MCP_PUBLISHER_VERSION: "1.8.1"
+          MCP_PUBLISHER_SHA256: "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc"
         run: |
           set -euo pipefail
           if ! git cat-file -e "$SHA:server.json" 2>/dev/null; then
@@ -211,8 +222,10 @@ jobs:
           fi
           git show "$SHA:server.json" > server.json
 
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" \
-            | tar xz mcp-publisher
+          curl -fsSL -o mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          tar xzf mcp-publisher.tar.gz mcp-publisher
 
           ./mcp-publisher login github-oidc
           if ! ./mcp-publisher publish; then
