@@ -1225,14 +1225,24 @@ footer {
     color: var(--ds-text-secondary);
 }
 .site-footer__build,
-.site-footer__deploy {
+.site-footer__deploy,
+.site-footer__privacy {
     color: var(--ds-text-muted);
+}
+.site-footer__privacy a {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--ds-border);
+}
+.site-footer__privacy a:hover {
+    color: var(--ds-text-secondary);
 }
 /* Separators ride the segments they precede, so each one disappears with its
    own segment — no dangling bullet when /api/version is unreachable or when
    the instance configures no credit. */
 .site-footer__build::before,
-.site-footer__deploy::before {
+.site-footer__deploy::before,
+.site-footer__privacy::before {
     content: '·';
     margin: 0 6px;
 }
@@ -6472,6 +6482,20 @@ details.section-card > summary {
    jaggedly-indented lines instead of one wrapped paragraph (#1171). */
 .modal-card[data-preserve-newlines] h3,
 .modal-card[data-preserve-newlines] p.sub { white-space: pre-wrap; }
+
+/* --wide: a scrollable content card (e.g. the privacy popup) instead of a
+   short confirm/alert/prompt dialog. Same backdrop/open mechanics, just a
+   bigger, scrolling card with room for a dismiss button in the corner. */
+.modal-card--wide {
+    max-width: 620px; max-height: 82vh; overflow-y: auto; position: relative;
+}
+.modal-card__close {
+    position: absolute; top: 14px; right: 14px; width: 28px; height: 28px;
+    display: grid; place-items: center; border: none; background: transparent;
+    color: var(--ds-text-muted, #6b7280); font-size: 20px; line-height: 1;
+    cursor: pointer; border-radius: 6px;
+}
+.modal-card__close:hover { background: var(--ds-surface-sunken, rgba(0, 0, 0, 0.05)); }
 
 /* Shared inline-icon glyphs (macros/_icon.html) — replaces the pictographic
    emoji we used to inline. Nudge the baseline so an icon sits centered next
