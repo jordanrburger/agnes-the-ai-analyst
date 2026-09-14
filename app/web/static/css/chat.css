@@ -5687,6 +5687,14 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   cursor: pointer;
 }
 .cloud-chat-cite-ref:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+/* A reference neither registry has. Stated, never offered: no border, no
+   pointer, nothing that reads as a control. */
+span.cloud-chat-cite-ref.is-dead {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: default;
+}
 .cloud-chat-cite-ref:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);

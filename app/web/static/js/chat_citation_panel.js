@@ -393,6 +393,15 @@ function columnList(columns) {
 }
 
 function refButton(ref, current) {
+  // Neither registry has it: stated, never linked. A reference to something
+  // that no longer exists must not look clickable — a dead control is worse
+  // than an unlinked word, and the Definitions page draws the same values the
+  // same way.
+  if (!ref.kind) {
+    const dead = el("span", "cloud-chat-cite-ref is-dead", ref.label);
+    dead.title = "No definition with this name";
+    return dead;
+  }
   const b = el("button", "cloud-chat-cite-ref", ref.label);
   b.type = "button";
   b.addEventListener("click", () => followClaim({ kind: ref.kind, ref: ref.ref }, current));
@@ -423,23 +432,25 @@ function renderDocumentPreview(seq, u, res) {
         holder.appendChild(el("p", "cloud-chat-cite-status", "Could not load the preview."));
         return;
       }
-      if (p.kind === "text" && p.text) {
+      // Whatever text came back, whatever the `kind`. A PDF or an image
+      // carries its ingested text alongside `kind: "pdf"`/`"image"` — the
+      // server attaches it deliberately, for exactly the readers that cannot
+      // draw the medium, and its own comment says a PDF usually HAS text.
+      // Keying on `kind === "text"` threw that away and told the reader to go
+      // open the file, which is the answer this panel exists to avoid giving.
+      if (p.text) {
         const pre = el("pre", "cloud-chat-cite-excerpt");
         pre.appendChild(el("code", null, p.text));
         holder.appendChild(pre);
         if (p.truncated) holder.appendChild(el("p", "cloud-chat-cite-status", "Showing the beginning of this file."));
-        return;
+      } else {
+        holder.appendChild(el("p", "cloud-chat-cite-status", p.reason || "This file opens in the full preview."));
       }
-      // An image, a PDF, a deck, a workbook — the full preview surface already
-      // draws every one of those, and a narrow panel re-implementing them
-      // badly would be worse than a door to it.
-      //
-      // `kind: "none"` is the exception and the door is withheld for it: the
-      // modal would open and say the same sentence this panel just said. An
-      // affordance that can only repeat itself teaches the reader to stop
-      // trusting the ones beside it.
-      holder.appendChild(el("p", "cloud-chat-cite-status", p.reason || "This file opens in the full preview."));
-      if (p.kind !== "none" && typeof window.openFilePreview === "function") {
+      // …and the medium itself still deserves a door: the text is what it
+      // SAYS, not what it looks like, and a deck or a chart is often both.
+      // Withheld only for `kind: "none"`, where the modal would open and
+      // repeat the sentence above.
+      if (p.kind !== "none" && p.kind !== "text" && typeof window.openFilePreview === "function") {
         const open = el("button", "cloud-chat-cite-retry", "Open the preview");
         open.type = "button";
         open.addEventListener("click", () =>

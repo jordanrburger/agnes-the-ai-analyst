@@ -271,12 +271,62 @@ def _glossary(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
     out["summary"] = term.get("definition_text") or None
     _provenance(out, _declaring(user, conn).for_term(out["title"]))
     out["facts"] = _facts(("Source", _source_label(term.get("source"))))
-    # A cross-reference is a way TO the other definition, and as often a
-    # metric as a term — `see_also` does not say which, so each is offered as
-    # a glossary lookup and lands on this endpoint's own honest "not in the
-    # glossary" when it is the other kind.
-    out["terms"] = [{"label": s, "kind": "glossary", "ref": s} for s in (term.get("see_also") or []) if s]
+    out["terms"] = _see_also_refs(term.get("see_also") or [], repo, user, conn)
     return out
+
+
+def _see_also_refs(labels, repo, user: dict, conn: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
+    """Each cross-reference resolved against BOTH registries before it is
+    offered — the rule the Definitions page already applies to the same
+    values (`router.semantic_layer_list`'s `see_also_refs`).
+
+    A `see_also` value names another definition and does not say which kind,
+    and "Credit note → Net revenue" points at a metric as often as at a term.
+    Emitting every one as a glossary lookup made the panel answer a metric
+    cross-reference with its own "Not in the glossary" — a false miss about
+    something that is defined, one click from the definition.
+
+    Three outcomes, and the third is why this cannot just try glossary first
+    and fall back: a label that resolves to NEITHER is offered as plain text,
+    never a button. A reference to something that no longer exists must not
+    look clickable; a dead control is worse than an unlinked word.
+
+    The metric side is narrowed per caller (#953), so a cross-reference to a
+    metric outside the reader's stack resolves to nothing rather than to a
+    button that would 403 — the same rule the page's own `visible_metrics`
+    applies before building this list.
+    """
+    from app.api.metrics import _first_inaccessible_table
+    from src.rbac import get_accessible_tables
+    from src.repositories import metric_repo
+
+    wanted = [str(label).strip() for label in labels if str(label or "").strip()]
+    if not wanted:
+        return []
+
+    accessible_ids = get_accessible_tables(user, conn)
+    allowed = None if accessible_ids is None else set(accessible_ids)
+    by_metric_name: dict[str, str] = {}
+    for metric in metric_repo().list():
+        if _first_inaccessible_table(metric, allowed) is not None:
+            continue
+        for name in (metric.get("display_name"), metric.get("name")):
+            if name:
+                by_metric_name.setdefault(str(name).casefold(), str(metric.get("id") or ""))
+
+    refs: list[dict[str, Any]] = []
+    for label in wanted:
+        hit = _exact_term(repo, label)
+        if hit is not None:
+            refs.append({"label": label, "kind": "glossary", "ref": hit.get("term") or label})
+            continue
+        metric_id = by_metric_name.get(label.casefold())
+        if metric_id:
+            refs.append({"label": label, "kind": "metric", "ref": metric_id})
+            continue
+        # Stated, never linked.
+        refs.append({"label": label, "kind": None, "ref": None})
+    return refs
 
 
 def _exact_term(repo, ref: str) -> Optional[dict]:

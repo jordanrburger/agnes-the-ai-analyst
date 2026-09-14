@@ -347,6 +347,15 @@ EXEMPT: frozenset[str] = frozenset(
         # actually run (through `/api/query`, which is policy-wired); it does
         # not make the definition itself policied content.
         "app/api/chat_citation.py::_metric",
+        # `_see_also_refs` resolves a glossary term's cross-references against
+        # BOTH registries so a metric reference opens the metric rather than a
+        # false "not in the glossary". Its `get_accessible_tables` hit is the
+        # same #953 stack gate as `_metric`'s, applied for the same reason —
+        # narrowing the metric NAMES it will offer as links, so a reference to
+        # a metric outside the reader's stack is stated rather than offered.
+        # It reads `metric_definitions` and `glossary_terms`; no rows, no
+        # columns, no parquet, no stored profile.
+        "app/api/chat_citation.py::_see_also_refs",
         # ── app-owned tables write-back store (src/data_apps/tables_store.py) ──
         # A server-side PARQUET WRITER, not a read surface: it creates the
         # per-app extract.duckdb inner view (`read_parquet(<glob>)` appears

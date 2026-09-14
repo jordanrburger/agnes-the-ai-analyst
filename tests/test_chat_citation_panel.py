@@ -100,6 +100,59 @@ def test_a_near_miss_is_offered_never_shown_as_the_citation(seeded_app):
     assert [t["label"] for t in body["terms"]] == ["Recognised revenue"]
 
 
+def test_a_cross_reference_is_resolved_against_both_registries(seeded_app):
+    """A `see_also` value names another definition and does not say which
+    kind — "Credit note -> Net revenue" points at a metric as often as at a
+    term. Emitting every one as a glossary lookup made the panel answer a
+    metric cross-reference with its own "Not in the glossary": a false miss
+    about something that is defined, one click away. (Devin Review.)"""
+    c, token = seeded_app["client"], seeded_app["admin_token"]
+    from src.repositories import glossary_repo, metric_repo
+
+    metric_repo().create(
+        id="revenue/net", name="net_revenue", display_name="Net revenue", category="revenue", sql="SELECT 1"
+    )
+    glossary_repo().create(id="g_credit", term="Credit note", definition="A reversal of an invoice.")
+    glossary_repo().create(
+        id="g_ref",
+        term="Refund",
+        definition="Money returned.",
+        see_also=["Net revenue", "Credit note", "Vanished concept"],
+    )
+
+    refs = _cite(c, token, "glossary", "Refund").json()["terms"]
+    by_label = {r["label"]: r for r in refs}
+    assert by_label["Net revenue"]["kind"] == "metric"
+    assert by_label["Net revenue"]["ref"] == "revenue/net", "a metric is opened by its registry id, not its name"
+    assert by_label["Credit note"]["kind"] == "glossary"
+    assert by_label["Vanished concept"]["kind"] is None, "neither registry has it — stated, never a control"
+
+
+def test_a_cross_reference_to_a_metric_outside_the_stack_is_not_offered(seeded_app):
+    """The metric side is narrowed per caller (#953), so a cross-reference the
+    reader could not open must resolve to nothing rather than to a button that
+    would 403 on the click."""
+    c = seeded_app["client"]
+    from src.repositories import glossary_repo, metric_repo, table_registry_repo
+
+    table_registry_repo().register(id="payroll", name="payroll", source_type="keboola")
+    metric_repo().create(
+        id="people/cost",
+        name="people_cost",
+        display_name="People cost",
+        category="people",
+        sql="SELECT 1",
+        table_name="payroll",
+    )
+    glossary_repo().create(id="g_burn", term="Burn", definition="Cash out.", see_also=["People cost"])
+
+    (ref,) = _cite(c, seeded_app["analyst_token"], "glossary", "Burn").json()["terms"]
+    assert ref["label"] == "People cost" and ref["kind"] is None
+
+    (admin_ref,) = _cite(c, seeded_app["admin_token"], "glossary", "Burn").json()["terms"]
+    assert admin_ref["kind"] == "metric", "…and the caller who CAN read it still gets the door"
+
+
 def test_a_metric_outside_the_callers_stack_is_a_denial_not_a_definition(seeded_app):
     """#953's rule, reaching the panel. The 403 carries the server's own
     sentence — the panel prints it verbatim rather than paraphrasing an access
@@ -621,6 +674,52 @@ process.stdout.write(JSON.stringify({
     assert res["asked"] == 2, "and repaint for the answer it belongs to"
     assert res["firstFocused"] == 0, "focus must not jump to a chip the reader did not click"
     assert res["closed"] is True and res["secondFocused"] == 1, "the panel is now the second chip's to close"
+
+
+def test_a_pdfs_extracted_text_is_shown_rather_than_thrown_away():
+    """The collections preview attaches a medium's ingested text alongside
+    `kind: "pdf"`/`"image"` — deliberately, for readers that cannot draw the
+    medium, and its own comment says a PDF usually has text. Keying on
+    `kind === "text"` threw that away and told the reader to go open the file,
+    which is the answer this panel exists to avoid giving. (Devin Review.)"""
+    doc = {**_TABLE, "kind": "document", "columns": [], "preview": {"url": "/api/collections/c/files/f/preview"}}
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s},
+             {status: 200, body: {kind: "pdf", text: "Board notes for Q3.", truncated: false,
+                                  raw_url: "/api/collections/c/files/f/raw"}}];
+M.openCitationPanel({kind: "document", ref: "board.pdf"});
+await settle(); await settle();
+process.stdout.write(JSON.stringify({
+  excerpt: panel().find("cloud-chat-cite-excerpt").map((n) => n.text),
+  door: panel().find("cloud-chat-cite-retry").map((n) => n.text),
+}));
+"""
+        % json.dumps(doc)
+    )
+    assert res["excerpt"] == ["Board notes for Q3."], "the text is what the document SAYS — show it here"
+    assert res["door"] == ["Open the preview"], (
+        "and the medium still deserves a door: a deck is both what it says and what it looks like"
+    )
+
+
+def test_a_dead_cross_reference_is_not_a_control():
+    res = _run(
+        """
+const DEAD = {...%s, terms: [{label: "Vanished concept", kind: null, ref: null},
+                             {label: "Real term", kind: "glossary", ref: "Real term"}]};
+RESPONSES = [{status: 200, body: DEAD}];
+M.openCitationPanel({kind: "glossary", ref: "Anything"});
+await settle();
+process.stdout.write(JSON.stringify({
+  refs: panel().find("cloud-chat-cite-ref").map((n) => [n.tagName, n.className, n.text]),
+}));
+"""
+        % json.dumps(_METRIC)
+    )
+    dead, live = res["refs"]
+    assert dead[0] == "span" and "is-dead" in dead[1], "a dead link is worse than an unlinked word"
+    assert live[0] == "button"
 
 
 def test_a_format_the_panel_cannot_draw_offers_the_full_preview_but_an_empty_one_does_not():
