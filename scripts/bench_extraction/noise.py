@@ -131,20 +131,35 @@ def inject(docs: list[Document], truth: dict[str, Any], *, seed: int) -> tuple[l
     reports how many of the original evidence entries were re-derivable,
     so a caller (the Tier 1b runner) can abort loudly instead of silently
     scoring a thinned-out corpus.
-    """
 
+    Noise is generated ONCE per unique ``doc_id``, not once per `Document`
+    in the list. The planted corpus deliberately includes byte-identical
+    duplicate files at different paths (e.g. a retrospective note filed
+    under both a client-services folder and a delivery archive) that share
+    one content-hash doc_id -- harmless in Tier 1, where both copies simply
+    carry the same text. Noising each list entry independently would give
+    those two copies of the SAME doc_id two DIFFERENT noised texts, which
+    breaks every downstream `dict[doc_id, Document]` lookup (scoring's own
+    evidence check included): whichever copy that dict happens to keep
+    would silently fail evidence that was sliced, correctly, from the
+    OTHER copy's noised text. Keying the noise (and the RNG draws that
+    produce it) on doc_id first keeps the "one doc_id, one canonical text"
+    invariant the rest of the harness already assumes.
+    """
     rng = random.Random(seed)
+    # doc_id -> (original text, noised text, offset map, chunk texts)
+    canonical: dict[str, tuple[str, str, list[int], list[str]]] = {}
     noised_docs: list[Document] = []
-    original_by_id: dict[str, str] = {}
-    noised_by_id: dict[str, str] = {}
-    offsets_by_id: dict[str, list[int]] = {}
 
     for doc in docs:
-        noised_text, offsets = _noise_text(doc.text, rng)
-        original_by_id[doc.doc_id] = doc.text
-        noised_by_id[doc.doc_id] = noised_text
-        offsets_by_id[doc.doc_id] = offsets
-        noised_docs.append(replace(doc, text=noised_text, chunk_texts=[c.text for c in chunk_text(noised_text)]))
+        cached = canonical.get(doc.doc_id)
+        if cached is None:
+            noised_text, offsets = _noise_text(doc.text, rng)
+            chunk_texts = [c.text for c in chunk_text(noised_text)]
+            cached = (doc.text, noised_text, offsets, chunk_texts)
+            canonical[doc.doc_id] = cached
+        _, noised_text, _, chunk_texts = cached
+        noised_docs.append(replace(doc, text=noised_text, chunk_texts=chunk_texts))
 
     noised_truth = copy.deepcopy(truth)
     total = 0
@@ -153,12 +168,10 @@ def inject(docs: list[Document], truth: dict[str, Any], *, seed: int) -> tuple[l
         kept = []
         for entry in fact.get("evidence") or []:
             total += 1
-            doc_id = entry.get("doc_id")
-            original = original_by_id.get(doc_id)
-            noised = noised_by_id.get(doc_id)
-            quote_offsets = offsets_by_id.get(doc_id)
-            if original is None or noised is None or quote_offsets is None:
+            cached = canonical.get(entry.get("doc_id"))
+            if cached is None:
                 continue
+            original, noised, quote_offsets, _ = cached
             relocated = _relocate_quote(entry.get("quote", ""), original, noised, quote_offsets)
             if relocated is not None:
                 kept.append({**entry, "quote": relocated})

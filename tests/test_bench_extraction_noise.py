@@ -72,3 +72,36 @@ def test_evidence_survival_is_reported_per_seed_not_accumulated_globally():
     _, second = inject(docs, truth, seed=2)
 
     assert first["evidence_survival"]["total"] == second["evidence_survival"]["total"]
+
+
+def test_documents_sharing_a_doc_id_get_identical_noised_text():
+    """The real fixture plants a byte-identical duplicate file at two paths
+    (a client-services account note and a delivery-archive retrospective for
+    the same engagement), so they share one content-hash doc_id -- harmless
+    in Tier 1, where both copies carry the same text either way.
+
+    Noising each `Document` independently would give the two copies of that
+    ONE doc_id two DIFFERENT noised texts, and every downstream
+    `dict[doc_id, Document]` lookup (scoring's own evidence check included)
+    would then silently keep only one of them -- so evidence correctly
+    sliced from the other copy's noised text would fail the verbatim gate
+    for no reason but which copy a dict happened to retain. This is the
+    regression test for that: every Document sharing a doc_id must come out
+    of `inject` with byte-identical noised text and chunks.
+    """
+    docs, truth = load_corpus(_ROOT)
+    by_doc_id: dict[str, list] = {}
+    for d in docs:
+        by_doc_id.setdefault(d.doc_id, []).append(d)
+    duplicated = {doc_id: group for doc_id, group in by_doc_id.items() if len(group) > 1}
+    assert duplicated, "expected the fixture to still plant at least one duplicate doc_id"
+
+    noised, _ = inject(docs, truth, seed=7)
+    noised_by_doc_id: dict[str, list] = {}
+    for d in noised:
+        noised_by_doc_id.setdefault(d.doc_id, []).append(d)
+
+    for doc_id in duplicated:
+        group = noised_by_doc_id[doc_id]
+        assert len({d.text for d in group}) == 1
+        assert len({tuple(d.chunk_texts) for d in group}) == 1
