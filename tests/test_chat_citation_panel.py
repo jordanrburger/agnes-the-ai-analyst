@@ -404,8 +404,19 @@ def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(s
     page = c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
     assert "Back to the conversation" in page
     assert "/chat?session=chat_abc-1" in page
+
+    # …and it survives moving around INSIDE that page. The first render was
+    # never the hard part: the page's own tab links dropped the parameter, so
+    # one click on "Metrics" and the way back was gone. (Devin Review.)
+    tabs = re.findall(r'href="(/semantic-layer/backtest\?tab=[^"]*)"', page)
+    assert tabs, "the model page draws tab links"
+    assert all("from_chat=chat_abc-1" in t for t in tabs), f"a tab link dropped the conversation: {tabs}"
+
     plain = c.get("/semantic-layer/backtest", headers=_auth(token)).text
     assert "Back to the conversation" not in plain and "/semantic-layer" in plain
+    assert not re.findall(r'href="/semantic-layer/backtest\?tab=[^"]*from_chat', plain), (
+        "an ordinary visit must not grow the parameter"
+    )
 
 
 def test_a_document_citation_that_resolves_to_nothing_says_both_reasons(seeded_app):

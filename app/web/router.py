@@ -5569,11 +5569,21 @@ async def semantic_layer_detail(
         for r in relationships
     ]
 
+    #: The validated session id behind `chat_return`, for the in-page links
+    #: below — `_chat_return` builds the href, this is the id it accepted.
+    _return = _chat_return(request)
+    _return_id = _return["href"].split("session=", 1)[1] if _return else ""
     tabs = [
         {
             "key": t,
             "label": _semantic_layer_tab_label(t),
-            "href": f"/semantic-layer/{slug}?tab={t}",
+            # The conversation a citation came from rides every in-page link
+            # (#2258). Built from the SERVER-validated value, never the raw
+            # query parameter: `_chat_return` already rejected anything that
+            # is not a session id, and re-reading the parameter here would
+            # hand that rejection back. Without it, clicking a tab on a model
+            # opened from a citation dropped the way back.
+            "href": f"/semantic-layer/{slug}?tab={t}" + (f"&from_chat={quote(_return_id)}" if _return_id else ""),
             "active": t == active_tab,
         }
         for t in _SEMANTIC_LAYER_TABS

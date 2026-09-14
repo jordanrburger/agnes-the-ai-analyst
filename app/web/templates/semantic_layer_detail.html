@@ -429,6 +429,12 @@
         var p = new URLSearchParams();
         if (tab) p.set('tab', tab);
         if (box.value.trim()) p.set('q', box.value.trim());
+        // …and the conversation a citation came from (#2258). This rebuilds
+        // the query from scratch, so anything not re-set is erased from the
+        // address on the first keystroke — the Back link kept working on THIS
+        // render while a reload or a copied URL lost the way back.
+        var from = new URLSearchParams(location.search).get('from_chat');
+        if (from) p.set('from_chat', from);
         history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p : ''));
     }
 
