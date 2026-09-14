@@ -372,6 +372,55 @@ def _allowed_passthrough_names(caller_user_id: Optional[str]) -> set[str]:
     return {t["exposed_name"] for t in rows if t.get("source_id") in visible_sources}
 
 
+def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
+    """The ``admin_*`` foundation tools ``tools/list`` must hide from THIS
+    caller — empty for an admin, all of them for everyone else.
+
+    Invocation was already gated (each one self-calls a ``require_admin``
+    route, and most render its 403 as a friendly ``admin_required`` payload),
+    so this closes the same *visibility* gap
+    ``install_grant_filtered_list_tools`` was written to close for passthrough
+    tools: a non-admin's listing advertised all 20 with their full input
+    schemas — ~1.8k tokens per chat turn describing a surface that caller can
+    never use (issue #2475).
+
+    The predicate mirrors ``require_admin`` exactly — live Admin-group
+    membership AND the elevation consent gate — rather than re-deriving one,
+    so a paused admin's listing matches what their calls would actually do.
+    The restricted-principal half of that gate needs no mirror here: a
+    transport that cannot express a principal resolves no caller id at all
+    (an agent-session token deliberately carries no ``sub``), which lands on
+    the same "not an admin" branch. Same reason an unresolved caller is
+    treated as a non-admin rather than waved through.
+
+    Fail-closed: any error resolving the caller's authority hides the family.
+    A listing that is one group short costs tokens; one that is a group too
+    long is the leak this exists to prevent. The ONE thing that cannot fail
+    closed is not knowing the family's names at all — an unimportable
+    constant leaves nothing to hide by, so that branch logs and lists them,
+    exactly as the feature filter above does when its switch read blows up.
+    Never raise: this runs inside ``tools/list``, and a filter that throws
+    takes the whole listing with it.
+    """
+    try:
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+    except Exception:
+        logger.exception("admin tools/list filtering unavailable; listing every admin_* tool")
+        return set()
+
+    if not caller_user_id:
+        return set(ADMIN_TOOL_NAMES)
+    try:
+        from app.auth.access import is_user_admin
+        from app.auth.elevation import elevation_paused
+
+        if is_user_admin(caller_user_id) and not elevation_paused(caller_user_id):
+            return set()
+    except Exception:
+        logger.exception("admin tools/list filtering failed; hiding every admin_* tool")
+    return set(ADMIN_TOOL_NAMES)
+
+
 def install_grant_filtered_list_tools(
     mcp_instance: FastMCP,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
@@ -386,9 +435,13 @@ def install_grant_filtered_list_tools(
     ``tool_grants`` (invocation is already gated by ``enforce_passthrough_policy``;
     this closes the *visibility* gap so the SSE / Streamable listing matches the
     REST ``_visible_passthrough_tools`` intersection). Foundation tools are
-    never passthrough-mode, so they remain visible — except the ones whose
-    feature switch is off on this instance (``feature_hidden_tool_names``),
-    which would only 404.
+    never passthrough-mode, so they remain visible — except two families this
+    caller could not use anyway: the ones whose feature switch is off on this
+    instance (``feature_hidden_tool_names``), which would only 404, and the
+    ``admin_*`` family when the caller is not an admin
+    (``_admin_hidden_tool_names``), which would only 403. Both are hidden,
+    never unregistered, so a hidden tool that is called anyway still answers
+    with its own gate's verdict.
 
     The passthrough universe is fixed at install time — pass ``passthrough_names``
     (the ``register_passthrough_tools`` return value) so we don't re-query the
@@ -418,6 +471,16 @@ def install_grant_filtered_list_tools(
 
     async def _filtered_list_tools():
         all_tools = await base_list_tools()
+        # Resolved once, up front: BOTH filters below key off the caller —
+        # the admin one directly, the passthrough one through
+        # ``_allowed_passthrough_names``. A resolver that raises is the
+        # unauthenticated case as far as both are concerned (no admin tools,
+        # no passthrough tools), which is the fail-closed answer.
+        try:
+            caller_user_id = caller_id_fn() if caller_id_fn else None
+        except Exception:
+            logger.exception("tools/list caller resolution failed; filtering as an unidentified caller")
+            caller_user_id = None
         # Foundation tools whose feature switch is off on this instance are
         # hidden too (issue #2161: `fact_search` was offered — and its own
         # description told the agent to call it first — while every call
@@ -426,16 +489,16 @@ def install_grant_filtered_list_tools(
         try:
             from app.api.mcp.foundation_tools import feature_hidden_tool_names
 
-            hidden = feature_hidden_tool_names()
+            hidden = set(feature_hidden_tool_names())
         except Exception:
             logger.exception("feature-gated tools/list filtering failed; listing every foundation tool")
-            hidden = frozenset()
+            hidden = set()
+        hidden |= _admin_hidden_tool_names(caller_user_id)
         if hidden:
             all_tools = [t for t in all_tools if t.name not in hidden]
         if not universe:
             return all_tools
         try:
-            caller_user_id = caller_id_fn() if caller_id_fn else None
             allowed = _allowed_passthrough_names(caller_user_id)
         except Exception:
             # Never let a filtering error expose the unfiltered list — fail
