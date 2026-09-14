@@ -933,6 +933,25 @@ _EXEMPT: dict[str, str] = {
         "is an admin-console action; there is no analyst/agent workflow "
         "that browses individual file grant candidates by name"
     ),
+    "/api/chat/citation": (
+        "one browser-shaped read behind the chat's citation panel (#2258) — "
+        "'what should the panel beside this answer show for this chip'. It "
+        "composes an eyebrow, a title, facts, code blocks, a column list and "
+        "one door out of FOUR different registries, chosen by the chip's kind, "
+        "because those four answer to four different access rules and none of "
+        "them is a rule a browser should hold a copy of. Every FACT it returns "
+        "is already reachable on both other surfaces, by a better route than "
+        "this one: `agnes catalog` / `catalog_tables` and `agnes schema` for a "
+        "table, the metric lookup for a metric, `agnes glossary show|search` "
+        "and the glossary tools for a term, `agnes collections cat` / "
+        "`collection_file_read` for a document's text. What this adds is the "
+        "COMPOSITION and the panel's own vocabulary, which is layout — an "
+        "analyst at a terminal wants the thing, not a description of a panel, "
+        "and an agent that called this would be asking for a UI payload it "
+        "cannot render. Same reasoning as /api/admin/groups/member-search "
+        "above: the durable form of every question here is already served "
+        "elsewhere; this is the shape one page needs"
+    ),
     "/api/knowledge/digests": (
         "enumerating maintained digests for a WEB surface (TCRD-250). Both "
         "other surfaces already RECEIVE digests by a better route than a "

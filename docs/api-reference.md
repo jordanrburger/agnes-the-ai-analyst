@@ -3377,6 +3377,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 
 ### `/api/chat` — Chat sessions
 
+- /api/chat/citation
 - /api/chat/journey
 - /api/chat/sessions
 - /api/chat/sessions/{chat_id}

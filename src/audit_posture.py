@@ -1057,6 +1057,31 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/catalog/metrics/{metric_path:path}": "exempt:ui_support",
     "GET /api/catalog/profile/{table_name}": "exempt:ui_support",
     "GET /api/catalog/tables": "exempt:ui_support",
+    # -- app.api.chat_citation --
+    # What the chat's citation panel shows for one `sources` chip (#2258). It
+    # composes reads that are each already declared here, and takes the
+    # WEAKEST-privilege classification of the set rather than inventing one:
+    # the catalog reads it fans out to are `exempt:ui_support`
+    # (`/api/catalog/tables`, `/api/catalog/profile/{table_name}` — which
+    # serves min/max/sample_values, strictly more than this does), as are the
+    # metric and glossary lookups.
+    #
+    # Deliberately NOT `catalog.schema`, and the distinction is the point:
+    # that action belongs to `GET /api/v2/schema/{table_id}`, the AGENT-facing
+    # schema API an analyst reaches with a durable credential. This route is
+    # browser-only by construction (see its `_EXEMPT` entry in
+    # tests/test_documentation_api_triple_surface.py) and its column list is
+    # the same one `/catalog/t/{table_id}` draws for the same caller through
+    # the same helper (`app.web.catalog_view.table_columns`) — and that route
+    # is declared `exempt:ui_support` a few hundred lines below. Classifying
+    # the panel harder than the page it mirrors would record one read under
+    # two names depending on which pixel the reader clicked.
+    #
+    # Nothing here is an audit gap: a document's TEXT is not served by this
+    # route — the client fetches it from
+    # `/api/collections/{id}/files/{id}/preview`, which is cataloged as
+    # `collection.file_preview` and writes its own row.
+    "GET /api/chat/citation": "exempt:ui_support",
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",

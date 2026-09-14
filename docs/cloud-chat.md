@@ -270,6 +270,35 @@ sandbox when the last WS disconnects instead of pausing. (The removed
 `chat.e2b_kill_on_ws_disconnect` key no longer maps to this — see
 [Removed: the `e2b` provider](#removed-the-e2b-provider).)
 
+**Graceful shutdown.** On SIGTERM the app drains live sessions before it
+tears anything else down. Under `chat.on_detach: pause` each ACTIVE session
+is paused, so its sandbox — and any turn running inside it — survives the
+restart and the next attach resumes it; a session the linger task had
+already paused is left exactly as it is, since that is the state the restart
+is meant to preserve. Under `kill`, a session whose turn was in flight first
+receives a `server_restarting` notice plus a `done` frame, so the composer
+unwedges and the user can resend instead of watching the answer stop
+mid-generation with no explanation.
+
+The drain is bounded by what is left of the shared shutdown budget
+(`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
+drains): pausing N sandboxes is N round-trips, and overrunning the
+container's `stop_grace_period` earns a SIGKILL that drains nothing at all.
+Sessions the budget does not reach are left exactly as a hard stop would
+leave them — a pause-mode row still carries its sandbox refs, so the next
+attach resumes from them, and an unkilled sandbox is reclaimed by the
+successor's startup orphan sweep. An operator who sees the
+"drain budget exhausted" warning on every restart should raise
+`AGNES_DRAIN_TIMEOUT_S`, staying under the grace period their orchestrator
+gives the container. Only a process running the gateway role holds sessions,
+so api/worker replicas have nothing to drain.
+
+Starting the drain also closes the process to new chat work: creating a
+session, attaching to one, or delivering a message is refused from that
+moment (HTTP `503 chat_shutting_down`, with `Retry-After`), so nothing —
+including a background agent job still finishing its own turn — can leave a
+session with a running sandbox behind the drain.
+
 ## Agent harness
 
 The engine driving the in-sandbox session is selected through the

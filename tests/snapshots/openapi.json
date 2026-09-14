@@ -43437,6 +43437,83 @@
         ]
       }
     },
+    "/api/chat/citation": {
+      "get": {
+        "description": "What the chat's citation panel should show for one `sources` claim.\n\nSee the module docstring for why the four kinds are resolved here rather\nthan by four fetches from the browser.",
+        "operationId": "get_citation_api_chat_citation_get",
+        "parameters": [
+          {
+            "description": "One of table / metric / glossary / document",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "One of table / metric / glossary / document",
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The claim's ref, exactly as the answer wrote it",
+            "in": "query",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "description": "The claim's ref, exactly as the answer wrote it",
+              "minLength": 1,
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Citation",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/journey": {
       "get": {
         "description": "Return the caller's own onboarding journey state (self-scoped \u2014\nthe RBAC gate is the chat-access resource; there is no cross-user\nread/write here since the repo call is always keyed off the caller's\nown ``user[\"id\"]``).",
