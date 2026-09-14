@@ -7,6 +7,7 @@ See tests/test_chat_subprocess_provider.py for precedent.
 import asyncio
 import dataclasses
 import json
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -3952,6 +3953,107 @@ def test_shutdown_no_notice_when_idle(tmp_path):
             await attach_task
         except (asyncio.CancelledError, Exception):
             pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path):
+    """`budget_s` bounds the WHOLE drain, not each session.
+
+    Pausing/killing is a remote round-trip per session done one at a time, so
+    without a bound N slow sessions hold the lifespan open past the
+    container's stop_grace_period — earning a SIGKILL, which drains nothing.
+    One hung session must consume the budget and the drain must then return
+    rather than walk the rest (#2480)."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        sessions = []
+        attach_tasks = []
+        for _ in range(2):
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_tasks.append(asyncio.create_task(mgr.attach(s.id, ws)))
+            await _wait_until(lambda sid=s.id: _ws_seated(mgr, sid, ws))
+            sessions.append(s)
+
+        drained: list[str] = []
+        first = next(iter(mgr._live))
+
+        async def _slow_pause(live):
+            drained.append(live.chat_id)
+            if live.chat_id == first:
+                await asyncio.sleep(30)
+
+        mgr._pause_live = _slow_pause
+
+        started = time.monotonic()
+        await mgr.shutdown(budget_s=0.2)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 5.0, f"shutdown must honour the budget, took {elapsed:.1f}s"
+        assert drained == [first], f"the budget was spent on the first session; got {drained}"
+
+        for t in attach_tasks:
+            t.cancel()
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_with_spent_budget_drains_nothing(tmp_path):
+    """A budget already exhausted by the drains ahead of this one (the shared
+    shutdown budget is first-come) must skip the drain outright, not start a
+    remote pause the lifespan has no time left for."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+
+        drained: list[str] = []
+
+        async def _record(live):
+            drained.append(live.chat_id)
+
+        mgr._pause_live = _record
+
+        await mgr.shutdown(budget_s=0.0)
+
+        assert drained == [], "a spent budget must not start a session drain"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_stops_the_idle_reaper(tmp_path):
+    """The reaper pauses/kills sessions on its own tick. Left running across
+    the drain it mutates the sessions shutdown() is walking, and leaves a
+    pending task when the loop closes."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        mgr.start_idle_reaper()
+        reaper = mgr._idle_task
+        assert reaper is not None and not reaper.done()
+
+        await mgr.shutdown()
+
+        assert reaper.cancelled() or reaper.done(), "shutdown must stop the idle reaper"
+        assert mgr._idle_task is None
 
     asyncio.run(_run())
 

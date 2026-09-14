@@ -2282,6 +2282,45 @@ async def lifespan(app):
         _canary_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _canary_task
+        # Drain cloud-chat sessions (#2480): pause them (on_detach='pause')
+        # so they survive the restart with memory + running processes
+        # intact, or kill them with a user-facing "server restarting" notice
+        # so a client whose turn was in flight unwedges its composer instead
+        # of sitting in the "running" state forever. `ChatManager.shutdown()`
+        # implemented all of that from the start but was never called outside
+        # tests, so none of it reached a real restart.
+        #
+        # Placement. After the checkpoint/canary cancels above — those are
+        # sub-millisecond in the healthy case and are the drains that most
+        # directly protect `close_system_db()` below from an abandoned
+        # thread. Before the worker cancel below — the worker's handler
+        # drain has its own, far larger budget (AGNES_WORKER_DRAIN_TIMEOUT_S,
+        # 45s), and queueing the user-visible notice behind it would
+        # routinely push it past the container's stop_grace_period, i.e.
+        # SIGKILL and no notice at all. And well before the DB closes: a
+        # pause writes `sandbox_paused_at` through the session repo.
+        #
+        # Bounded by what remains of the SHARED shutdown budget, never a
+        # fresh one: pausing N sandboxes is N remote round-trips, and an
+        # unbounded wait here is how a graceful stop turns into the SIGKILL
+        # it exists to avoid. Nothing here is role-gated — CHAT-INIT already
+        # leaves `chat_manager` None on every non-gateway process, so an
+        # api/worker replica simply has nothing to drain.
+        _chat_mgr = getattr(app.state, "chat_manager", None)
+        if _chat_mgr is not None:
+            try:
+                from app.api.health_probes import drain_budget_s
+                from app.chat.manager import set_current_chat_manager
+
+                # Stop handing the manager out first: the worker loop is
+                # still running below us and its `agent_response` handler
+                # resolves chat through this singleton. None is a state it
+                # already handles (503 chat_disabled) — a half-drained
+                # manager is not.
+                set_current_chat_manager(None)
+                await _chat_mgr.shutdown(budget_s=drain_budget_s())
+            except Exception:
+                logger.exception("chat session drain failed during shutdown (non-fatal)")
         if _worker_task is not None:
             _worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

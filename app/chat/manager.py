@@ -1370,8 +1370,12 @@ class ChatManager:
                 return False
             await asyncio.sleep(0.1)
 
-    async def shutdown(self) -> None:
+    async def shutdown(self, *, budget_s: float | None = None) -> None:
         """Gracefully shut down all live sessions.
+
+        Called from ``app/main.py``'s lifespan teardown (#2480) — before that
+        wiring this method existed but ran only in tests, so none of the
+        behaviour below reached a real restart.
 
         When on_detach='pause', ACTIVE sessions are paused so they survive the
         restart (sandboxes preserve memory + running processes). When
@@ -1390,35 +1394,92 @@ class ChatManager:
         telling the user to resend there would be wrong and invite a
         duplicate turn. Best-effort and per-session isolated; a broadcast
         failure never blocks the rest of the drain.
+
+        ``budget_s`` bounds the WHOLE drain. Pausing or killing a session is
+        remote work (a sidecar/engine round-trip each) done one session at a
+        time, so N live sessions on a slow backend could otherwise hold the
+        lifespan open past the container's stop_grace_period and earn a
+        SIGKILL — which drains nothing at all. The lifespan passes what is
+        left of the shared shutdown budget
+        (``app.api.health_probes.drain_budget_s``); ``None`` (the default,
+        and what tests use) means unbounded. Sessions not reached before the
+        budget runs out are left to the process dying, i.e. exactly the
+        pre-#2480 behaviour — a partial drain is strictly better than none,
+        and both modes degrade sensibly: an unpaused pause-mode session still
+        has its sandbox refs on the row (the next attach resumes from it),
+        and an unkilled kill-mode sandbox is reclaimed by the successor's
+        startup ``reap_orphan_sandboxes`` sweep.
         """
+        # The idle reaper pauses/kills sessions on its own 60s tick. Leaving
+        # it running across the drain lets it mutate the very sessions this
+        # loop is walking (and leaves a task pending when the loop closes),
+        # so stop it first — nothing it does is wanted once the process is
+        # going down.
+        idle_task = self._idle_task
+        if idle_task is not None and not idle_task.done():
+            idle_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await idle_task
+        self._idle_task = None
+
+        deadline = None if budget_s is None else time.monotonic() + max(budget_s, 0.0)
         chat_ids = list(self._live.keys())
-        for chat_id in chat_ids:
+        for drained_count, chat_id in enumerate(chat_ids):
             live = self._live.get(chat_id)
             if live is None:
                 continue
-            if live.state == SessionState.ACTIVE and self._config.on_detach == "pause":
-                try:
-                    await self._pause_live(live)
-                    continue
-                except Exception:
-                    logger.exception("shutdown pause failed for %s — killing instead", chat_id)
-            if live.turn_in_flight:
-                try:
-                    await self._broadcast(
-                        live,
-                        {
-                            "type": "error",
-                            "kind": "server_restarting",
-                            "message": "The chat server is restarting — please resend your last message.",
-                        },
-                    )
-                    await self._broadcast(live, {"type": "done"})
-                except Exception:
-                    logger.exception("shutdown drain notice failed for %s", chat_id)
+            remaining: float | None = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    self._log_drain_budget_exhausted(len(chat_ids) - drained_count, len(chat_ids))
+                    return
             try:
-                await self.kill(chat_id, reason="server_shutdown")
+                # timeout=None is an unbounded wait, which is what the
+                # no-budget default wants.
+                await asyncio.wait_for(self._drain_one_on_shutdown(live), timeout=remaining)
+            except TimeoutError:
+                # `remaining` WAS the whole remaining budget, so there is
+                # none left for the sessions behind this one either.
+                self._log_drain_budget_exhausted(len(chat_ids) - drained_count, len(chat_ids))
+                return
+
+    def _log_drain_budget_exhausted(self, undrained: int, total: int) -> None:
+        logger.warning(
+            "chat shutdown drain budget exhausted — %d of %d live session(s) left undrained; "
+            "raise AGNES_DRAIN_TIMEOUT_S (staying under the container's stop_grace_period) "
+            "if this recurs",
+            undrained,
+            total,
+        )
+
+    async def _drain_one_on_shutdown(self, live: LiveSession) -> None:
+        """Pause-or-kill one live session on shutdown — the per-session body
+        of :meth:`shutdown`, split out so the budget can bound it."""
+        chat_id = live.chat_id
+        if live.state == SessionState.ACTIVE and self._config.on_detach == "pause":
+            try:
+                await self._pause_live(live)
+                return
             except Exception:
-                logger.exception("error killing session %s on shutdown", chat_id)
+                logger.exception("shutdown pause failed for %s — killing instead", chat_id)
+        if live.turn_in_flight:
+            try:
+                await self._broadcast(
+                    live,
+                    {
+                        "type": "error",
+                        "kind": "server_restarting",
+                        "message": "The chat server is restarting — please resend your last message.",
+                    },
+                )
+                await self._broadcast(live, {"type": "done"})
+            except Exception:
+                logger.exception("shutdown drain notice failed for %s", chat_id)
+        try:
+            await self.kill(chat_id, reason="server_shutdown")
+        except Exception:
+            logger.exception("error killing session %s on shutdown", chat_id)
 
     # --- attach + runtime methods (Task 5.2 / Task 8) -----------------------
 
