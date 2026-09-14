@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1005,6 +1006,51 @@ def test_harvest_session_now_never_raises(
         assert summary.artifacts == []
 
     asyncio.run(_run())
+
+
+def test_harvest_session_now_survives_get_session_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The DB call most likely to fail (an unreachable system DB) must not
+    escape `harvest_session_now` — this is what a DELETE route (Task 4) will
+    `await` before tearing the sandbox down, and an escaped exception there
+    would turn a delete into a 500."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        def _boom(session_id: str):
+            raise RuntimeError("system DB unreachable")
+
+        monkeypatch.setattr(mgr._repo, "get_session", _boom)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "error"
+        assert summary.artifacts == []
+        assert summary.agent_id is None
+        assert summary.owner_user_id is None
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_skip_reasons_are_all_in_the_closed_vocabulary() -> None:
+    """Every literal `_skip(...)` reason `harvest_session_now` can emit must
+    be in `HARVEST_SKIP_REASONS` — the reviewer's own check for the closed
+    vocabulary the module docstring promises."""
+    import inspect
+
+    from app.chat.artifact_harvest import HARVEST_SKIP_REASONS
+    from app.chat.manager import ChatManager
+
+    source = inspect.getsource(ChatManager.harvest_session_now)
+    emitted = set(re.findall(r'_skip\(\s*"([a-z_]+)"', source))
+
+    assert emitted, "no _skip(...) calls found — did the method get renamed?"
+    assert emitted <= set(HARVEST_SKIP_REASONS), emitted - set(HARVEST_SKIP_REASONS)
 
 
 def test_turn_end_harvest_still_goes_through_the_shared_helper(

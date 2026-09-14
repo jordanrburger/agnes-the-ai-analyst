@@ -13,7 +13,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 # `runner` is imported for the stdin-protocol constants it defines (the
@@ -49,6 +49,9 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+
+if TYPE_CHECKING:  # import cost only where it is free
+    from app.chat.artifact_harvest import HarvestSummary
 
 logger = logging.getLogger(__name__)
 
@@ -3512,17 +3515,16 @@ class ChatManager:
         turn already stored nor re-opens a cap the session has already spent.
 
         Never raises: a delivered answer must not become an error, and a
-        delete must not fail, because a harvest did.
+        delete must not fail, because a harvest did. This includes
+        ``self._repo.get_session`` itself (the DB call most likely to fail,
+        e.g. an unreachable system DB) — it runs INSIDE the try below, same
+        as every other step, so ``agent_id`` starts at ``None`` and is only
+        ever read back out through the ``_skip`` closure (never captured by
+        value ahead of time).
         """
-        from app.chat import artifact_harvest
-        from app.chat.artifact_harvest import (
-            HarvestSummary,
-            chat_session_budget,
-            harvest_session_artifacts,
-        )
+        from app.chat.artifact_harvest import HarvestSummary
 
-        session = self._repo.get_session(session_id)
-        agent_id = getattr(session, "agent_id", None)
+        agent_id: str | None = None
 
         def _skip(reason: str, owner_user_id: str | None = None) -> HarvestSummary:
             return HarvestSummary(
@@ -3533,6 +3535,12 @@ class ChatManager:
             )
 
         try:
+            from app.chat import artifact_harvest
+            from app.chat.artifact_harvest import chat_session_budget, harvest_session_artifacts
+
+            session = self._repo.get_session(session_id)
+            agent_id = getattr(session, "agent_id", None)
+
             if artifact_harvest.object_store() is None:
                 # Nowhere to put the bytes (signed-URL distribution not
                 # configured). Checked FIRST so an instance without an object
