@@ -667,6 +667,105 @@ class TestSessionHelpers:
         assert "Hello world" in result.output
         mock_delete.assert_not_called()
 
+    def test_interactive_resume_prints_persisted_history_before_prompt(self):
+        messages = [
+            {
+                "id": "m1",
+                "role": "user",
+                "content": "hi there",
+                "tool_calls": None,
+                "created_at": "2026-01-01T00:00:00",
+            },
+            {
+                "id": "m2",
+                "role": "assistant",
+                "content": "hello back",
+                "tool_calls": None,
+                "created_at": "2026-01-01T00:00:01",
+            },
+        ]
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(
+                    200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": messages}
+                ),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        output = _clean(result.output)
+        assert "Resuming with 2 earlier message(s)" in output
+        you_idx = output.index("you: hi there")
+        agnes_idx = output.index("agnes: hello back")
+        assert you_idx < agnes_idx
+
+    def test_interactive_resume_caps_history_to_last_20(self):
+        messages = [
+            {
+                "id": f"m{i}",
+                "role": "user" if i % 2 == 0 else "assistant",
+                "content": f"message {i}",
+                "tool_calls": None,
+                "created_at": f"2026-01-01T00:00:{i:02d}",
+            }
+            for i in range(25)
+        ]
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(
+                    200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": messages}
+                ),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        output = _clean(result.output)
+        assert "Resuming with the last 20 of 25 earlier messages" in output
+        assert "message 4" not in output  # message index 4 (5th overall) is outside the last 20
+        assert "message 5" in output
+        assert "message 24" in output
+
+    def test_interactive_resume_no_messages_prints_no_resuming_line(self):
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        assert "Resuming with" not in result.output
+
+    def test_interactive_resume_skips_empty_content_message(self):
+        messages = [
+            {"id": "m1", "role": "assistant", "content": "", "tool_calls": [{"name": "search"}], "created_at": "t"},
+            {"id": "m2", "role": "user", "content": "real message", "tool_calls": None, "created_at": "t2"},
+        ]
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(
+                    200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": messages}
+                ),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        output = _clean(result.output)
+        assert "Resuming with 2 earlier message(s)" in output
+        assert "agnes: " not in output
+        assert "you: real message" in output
+
 
 class TestDispatchAndFlags:
     def test_leading_session_option_is_forwarded_to_repl(self):

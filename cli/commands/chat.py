@@ -349,6 +349,12 @@ _NEXT_ACTIONS_CLOSE = "```"
 #: this window is not the trailer and is released.
 _OPENER_HOLD_WINDOW = 64
 
+#: Cap on how many persisted messages `_run_interactive` prints when resuming
+#: a session (see `_print_resume_history`) — the same idea as `--jsonl`'s
+#: `SESSION` replay, but bounded so a long-lived resumed conversation doesn't
+#: dump its entire history into the terminal on every `agnes chat --session`.
+REPL_HISTORY_MAX = 20
+
 
 def _strip_next_actions(text: str) -> str:
     """``text`` without its complete ```next_actions blocks (final content)."""
@@ -743,9 +749,43 @@ def _render_turn_error(result: TurnResult) -> None:
         typer.echo(f"Error: {result.error}", err=True)
 
 
-def _run_interactive(session_id: str, label: str, *, owned: bool) -> None:
+def _print_resume_history(messages: list[dict]) -> None:
+    """Replay a resumed session's persisted messages before the first prompt.
+
+    ``messages`` is `_resume_session`'s `body["messages"]` — chronological,
+    each `{id, role, content, tool_calls, created_at}` (see
+    `app/api/agent_sessions.py::get_session`). Only called with a non-empty
+    list (see the `if history:` guard at the call site), so the "Resuming
+    with ..." line always has something to report.
+
+    Capped to the last `REPL_HISTORY_MAX` messages — the count in the
+    "Resuming with N ..." / "last M of N" line is always the total before
+    capping, matching what a follow-up `agnes chat sessions` / web view
+    would show. A message with empty `content` (a tool-call-only turn) is
+    skipped entirely rather than printed as an empty line.
+    """
+    total = len(messages)
+    if total > REPL_HISTORY_MAX:
+        typer.echo(f"Resuming with the last {REPL_HISTORY_MAX} of {total} earlier messages")
+        window = messages[-REPL_HISTORY_MAX:]
+    else:
+        typer.echo(f"Resuming with {total} earlier message(s)")
+        window = messages
+    for msg in window:
+        content = msg.get("content")
+        if not content:
+            continue
+        role = msg.get("role")
+        prefix = "you" if role == "user" else "agnes" if role == "assistant" else str(role)
+        typer.echo(f"{prefix}: {content}")
+    typer.echo("")
+
+
+def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[dict] | None = None) -> None:
     typer.echo(f"Chatting with '{label}' — session {session_id}.")
     typer.echo("Type a message and press enter. /exit or Ctrl-D to quit; Ctrl-C cancels an in-flight turn.")
+    if history:
+        _print_resume_history(history)
     try:
         while True:
             try:
@@ -869,11 +909,12 @@ def _repl(
         raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol))
 
     if session is not None:
-        _, err = _resume_session(session)
+        body, err = _resume_session(session)
         if err is not None:
             typer.echo(err[2], err=True)
             raise typer.Exit(1)
-        _run_interactive(session, f"session {session}", owned=False)
+        assert body is not None
+        _run_interactive(session, f"session {session}", owned=False, history=body["messages"])
         return
 
     assert slug is not None

@@ -9,3 +9,4 @@
   `--jsonl`); a resumed session is never deleted on exit.
 - `agnes chat sessions [--limit N] [--json]`: list your conversations, the
   same rows as the web history rail.
+- `agnes chat --session <id>` prints the last 20 persisted messages before the prompt, so a resumed conversation (even one continued on the web) opens with its context visible.
