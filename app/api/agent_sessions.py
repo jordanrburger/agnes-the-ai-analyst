@@ -382,7 +382,7 @@ async def post_session_message(
         user_id=principal.user["id"],
         action="agent.session.message",
         resource=f"session:{session_id}",
-        params={"chars": len(effective_input)},
+        params={"chars": len(effective_input), "agent_id": principal.session.agent_id},
     )
 
     request_id = request_id_var.get() or uuid.uuid4().hex
@@ -425,11 +425,21 @@ async def cancel_session(
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
     await manager.cancel(session_id)
-    log_safe(
-        user_id=principal.user["id"],
-        action="agent.session.cancel",
-        resource=f"session:{session_id}",
-    )
+    try:
+        log_safe(
+            user_id=principal.user["id"],
+            action="agent.session.cancel",
+            resource=f"session:{session_id}",
+            params={"agent_id": principal.session.agent_id},
+        )
+    except Exception:
+        # `log_safe` is already best-effort internally (it swallows a write
+        # failure in the underlying audit repository), but this guards the
+        # same "a broken audit trail is a gap, never a failed mutation"
+        # policy against `log_safe` itself being unavailable/broken — the
+        # turn already succeeded (`manager.cancel` above returned) and must
+        # not become a 500 over a logging concern.
+        logger.exception("cancel_session: audit log failed for %s", session_id)
     return {}
 
 
@@ -475,6 +485,7 @@ async def delete_session(
         user_id=principal.user["id"],
         action="agent.session.delete",
         resource=f"session:{session_id}",
+        params={"agent_id": principal.session.agent_id},
     )
 
 

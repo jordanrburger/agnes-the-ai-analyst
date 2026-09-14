@@ -1059,3 +1059,73 @@ def test_delete_on_a_manager_without_the_helper_is_a_no_op_not_a_500(env, monkey
 
     assert r.status_code == 204, r.text
     assert manager.killed == [(sid, "agent_api_delete")]
+
+
+# ---------------------------------------------------------------------------
+# Audit params (spec 2026-09-15): all three mutations carry `agent_id`,
+# null and non-null.
+# ---------------------------------------------------------------------------
+
+
+def _session_audit_params(action: str, session_id: str) -> dict:
+    import json
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action=action, limit=100)
+    matches = [row for row in rows if row.get("resource") == f"session:{session_id}"]
+    assert len(matches) == 1, (action, session_id, rows)
+    params = matches[0].get("params")
+    return json.loads(params) if isinstance(params, str) else (params or {})
+
+
+def test_audit_params_carry_a_null_agent_id_for_an_agentless_session(env, monkeypatch):
+    manager = _HarvestSpyManager()
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+    token = env["owner_token"]
+
+    env["client"].post(f"/api/v1/sessions/{sid}/messages", json={"input": "hi"}, headers=_auth(token))
+    env["client"].post(f"/api/v1/sessions/{sid}/cancel", json={}, headers=_auth(token))
+    env["client"].delete(f"/api/v1/sessions/{sid}", headers=_auth(token))
+
+    message_params = _session_audit_params("agent.session.message", sid)
+    assert message_params["agent_id"] is None
+    assert message_params["chars"] == 2
+    assert _session_audit_params("agent.session.cancel", sid)["agent_id"] is None
+    assert _session_audit_params("agent.session.delete", sid)["agent_id"] is None
+
+
+def test_audit_params_carry_the_agent_id_for_an_agent_bound_session(env, monkeypatch):
+    manager = _HarvestSpyManager()
+    sid = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, manager)
+    token = env["owner_token"]
+
+    env["client"].post(f"/api/v1/sessions/{sid}/messages", json={"input": "hi"}, headers=_auth(token))
+    env["client"].post(f"/api/v1/sessions/{sid}/cancel", json={}, headers=_auth(token))
+    env["client"].delete(f"/api/v1/sessions/{sid}", headers=_auth(token))
+
+    assert _session_audit_params("agent.session.message", sid)["agent_id"] == env["agent_id"]
+    assert _session_audit_params("agent.session.cancel", sid)["agent_id"] == env["agent_id"]
+    assert _session_audit_params("agent.session.delete", sid)["agent_id"] == env["agent_id"]
+
+
+def test_an_audit_failure_does_not_fail_the_mutation(env, monkeypatch):
+    """`log_safe` policy, pinned at this route: a broken audit trail is a gap
+    in the record, never a failed cancel."""
+    import app.api.agent_sessions as agent_sessions
+
+    manager = _HarvestSpyManager()
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+
+    def _boom(**kwargs):
+        raise RuntimeError("audit backend down")
+
+    monkeypatch.setattr(agent_sessions, "log_safe", _boom)
+
+    r = env["client"].post(f"/api/v1/sessions/{sid}/cancel", json={}, headers=_auth(env["owner_token"]))
+
+    assert r.status_code == 202, r.text
+    assert manager.cancelled == [sid]
