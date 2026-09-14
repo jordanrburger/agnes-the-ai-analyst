@@ -100,6 +100,11 @@ let currentChatId = null;
  *  — the plain chat — which posts no `agent_slug` at all. */
 let _pendingAgentSlug = null;
 let _pendingAgentId = null;
+/** Whether a pick was MADE, independent of what it resolved to. Both values
+ *  above are legitimately null for the plain chat, so neither can answer
+ *  "did the reader choose this, or is it just the default?" — and that is the
+ *  question both `_selectedAgent` and `ensureWsReady` actually ask. */
+let _pendingAgentPicked = false;
 
 /** Forget the empty state's uncommitted agent pick.
  *
@@ -118,6 +123,7 @@ let _pendingAgentId = null;
 function _clearPendingAgent() {
   _pendingAgentSlug = null;
   _pendingAgentId = null;
+  _pendingAgentPicked = false;
 }
 /** Bumped by every `openSession` call. A call whose generation is no longer
  *  the newest one has been superseded — the user clicked another conversation,
@@ -2834,7 +2840,10 @@ function _renderAgentSelectMenu(filter) {
     if (!q) return true;
     return `${a._label} ${a.role || ""}`.toLowerCase().includes(q);
   });
-  const currentId = (_namedAgentForSession() || {}).id || null;
+  // What the landing is SHOWING, which before the first turn is the pick —
+  // `_namedAgentForSession()` here ticked the session's own agent, so an
+  // uncommitted pick left the panel disagreeing with the hero above it.
+  const currentId = (_selectedAgent() || {}).id || null;
   list.innerHTML = "";
   if (!rows.length) {
     const none = document.createElement("li");
@@ -2915,6 +2924,7 @@ function _renderAgentSelectMenu(filter) {
       // at the INSERT the first message triggers.
       _pendingAgentSlug = a.slug || null;
       _pendingAgentId = a.is_default ? null : a.id;
+      _pendingAgentPicked = true;
       _syncAgentSelect();
       _renderAgentHero({ animate: true });
     };
@@ -2969,10 +2979,37 @@ function _syncAgentSelect() {
  *  differently: mid-conversation the binding is a fact (`_currentAgentId`,
  *  fixed at session creation), and before it the binding is an intention. */
 function _selectedAgent() {
+  // A pick outranks the session UNTIL the conversation starts.
+  //
+  // "+ New chat" and `/chat?agent=` both spend a session eagerly, so the
+  // landing very often renders over a session row that already exists. Read
+  // naively, `currentChatId` then means "the binding is a fact" and a pick made
+  // on that landing is invisible — the hero kept naming the default agent while
+  // the reader was looking at the one they had just chosen (review on #2389).
+  //
+  // `_sessionHasTurns` is the distinction that was already right everywhere
+  // else in this file: a session ROW is not a conversation. Until it has a
+  // turn, the reader is still on the landing and the binding is an intention.
+  if (!_sessionHasTurns && _pendingAgentPicked) {
+    return _pendingAgentId ? _agentById(_pendingAgentId) : null;
+  }
   const live = _namedAgentForSession();
   if (live) return live;
   if (currentChatId) return null; // a live session on the DEFAULT agent
   return _pendingAgentId ? _agentById(_pendingAgentId) : null;
+}
+
+/** Would starting from this landing go to a DIFFERENT agent than the session
+ *  already sitting under it?
+ *
+ *  Compared on slug, which is what `newChat` posts, and normalised through the
+ *  agents cache so the default agent compares equal however it was reached. An
+ *  agent the cache cannot resolve reads as "different", which fails towards
+ *  honouring the explicit pick rather than silently sending elsewhere. */
+function _pendingPickChangesAgent() {
+  if (!_pendingAgentPicked) return false;
+  const bound = _agentById(_currentAgentId);
+  return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
 }
 
 /** What each agent REACHES, and the starters that follow — embedded at render
@@ -3024,8 +3061,24 @@ const AGENT_BLOCKED_STATES = {
   // Not blocked — narrowed. The switcher marks it because picking it changes
   // what can be asked (the row's suggestions go away), and finding that out
   // by picking is what the marks exist to prevent.
+  //
+  // Which is why this map answers the SWITCHER's question ("is this worth a
+  // mark?") and not the composer's ("can this agent answer from data?"). Read
+  // as the second, a narrowed but perfectly working agent got the can't-reach
+  // placeholder and lost its extras — see `AGENT_CANNOT_REACH_DATA`.
   scope_opaque: "specific tables",
 };
+
+/** The states in which the agent genuinely cannot answer from data.
+ *
+ *  `AGENT_BLOCKED_STATES` above is a different question wearing a similar
+ *  name: it decides what the switcher MARKS, and marking a narrowed agent is
+ *  right there because picking it changes what can be asked. Telling its
+ *  reader the data is unavailable is not — a `scope_opaque` agent reaches
+ *  tables this surface cannot name, which is a display limit, not an outage. */
+const AGENT_CANNOT_REACH_DATA = new Set(
+  Object.keys(AGENT_BLOCKED_STATES).filter(s => s !== "scope_opaque")
+);
 
 /** The reach line: what this agent can see, or why it can see nothing.
  *
@@ -3393,7 +3446,7 @@ function _renderAgentHero({ animate = false } = {}) {
     // selected agent cannot reach anything; it comes back on the next agent,
     // and nothing about the offer's own lifecycle is touched (it is not
     // dismissed, just not shown in a state where it contradicts the page).
-    const cannotReach = !!AGENT_BLOCKED_STATES[state || ""];
+    const cannotReach = AGENT_CANNOT_REACH_DATA.has(state || "");
     const extras = $("chat-empty-extras");
     if (extras) extras.hidden = cannotReach;
     // The composer stops promising data this agent cannot reach. Same element,
@@ -7881,8 +7934,26 @@ export function fillComposer(text, opts) {
 }
 
 async function ensureWsReady() {
-  if (ws && ws.readyState === 1) return;
-  if (currentChatId) {
+  // A pick made on the landing beats an EMPTY session sitting under it.
+  //
+  // This case is the common one, not the corner: "+ New chat" and the
+  // `/chat?agent=` deep link both create the session before the landing paints,
+  // so `currentChatId` is usually already set by the time the switcher is
+  // touched. Without this branch the `currentChatId` path below reused that
+  // session, and the first message went to the agent the reader had NOT picked
+  // — no error, no sign, just an answer from the wrong place.
+  //
+  // Only ever an empty session. Once a conversation has a turn the binding is
+  // a fact and a stale pick has no claim on it. `newChat` archives the one we
+  // leave (`_releaseEmptyCurrentSession`), so this swaps a session rather than
+  // leaking one, and `chat_sessions.agent_id` is still written exactly once.
+  const swapAgent = currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
+  if (swapAgent) {
+    if (ws) { ws.close(); ws = null; }
+    await newChat(_pendingAgentSlug || undefined);
+  } else if (ws && ws.readyState === 1) {
+    return;
+  } else if (currentChatId) {
     await openSession(currentChatId);
   } else {
     // The agent the empty state was showing when the reader hit send. This is
