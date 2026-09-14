@@ -984,7 +984,7 @@ def test_an_unknown_approval_id_is_dropped_locally():
 
 def test_knows_approval_reports_pending_membership():
     async def _run():
-        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        handle, _engine, gate = await _handle_with_pending_approval("call-1")
         try:
             assert handle.knows_approval("call-1") is True
             assert handle.knows_approval("call-2") is False
@@ -1004,7 +1004,7 @@ def test_a_question_answer_that_cannot_be_delivered_resolves_before_it_errors():
     Decision 8)."""
 
     async def _run():
-        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        handle, _engine, gate = await _handle_with_pending_approval("call-1")
         try:
             state = handle._turn_state
             state.pending_questions.add("call-q")
@@ -2034,11 +2034,25 @@ def test_allow_for_session_is_not_remembered_when_the_engine_refused_the_post():
             if frame.get("type") == "approval_request":
                 break
         await _send(handle, {"type": "approval_decision", "request_id": "call-a", "decision": "allow_session"})
+        seen = []
         while True:
             frame = json.loads(await handle.stdout.readline())
+            seen.append(frame)
             if frame.get("type") == "error":
-                assert frame["kind"] == "engine_approval_failed"
                 break
+        # A failed delivery must still retire the card — the claim above
+        # already discarded it from `pending_approvals`, so nothing else
+        # (not the tool-output branch, not turn-end) will ever resolve it,
+        # and `ChatManager` pops `live.pending_approvals` only on
+        # `approval_resolved` — a stale card would replay to every sink
+        # attached for the rest of the session otherwise (Task 3 review,
+        # spec Decision 8).
+        assert [f["type"] for f in seen] == ["approval_resolved", "error"], seen
+        assert seen[0]["request_id"] == "call-a"
+        assert seen[0]["decision"] == "cancelled"
+        assert seen[0]["reason"] == "the decision could not be delivered to the engine"
+        assert seen[1]["kind"] == "engine_approval_failed"
+        assert handle.knows_approval("call-a") is False
         gate.set()
         await _drain_until_done(handle)
 

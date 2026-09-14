@@ -829,6 +829,26 @@ class KaiEngineHandle:
         # resolution frame must still go out
         except Exception:
             logger.warning("kai engine handle: approval post failed for %s", self._chat_id, exc_info=True)
+            # Resolution BEFORE the terminal error, not after — same ordering
+            # as `_resolve_question`'s failure path and for the same reason:
+            # `app.api.agent_sessions._event_stream` and `cli/commands/chat.py
+            # ::_send_turn` both stop consuming at the first RUN_ERROR, so an
+            # `approval_resolved` emitted after one never reaches the client.
+            # Worse here, because the claim above already discarded the id
+            # from `state.pending_approvals` — nothing else (not the
+            # `tool-output-*` branch, not the turn-end sweep) will ever retire
+            # it, so skipping this frame would leave the card replayed to
+            # every newly attached sink for the rest of the session with no
+            # way to answer it again (spec Decision 8).
+            if not claimed:
+                self.stdout.feed_frame(
+                    {
+                        "type": "approval_resolved",
+                        "request_id": request_id,
+                        "decision": "cancelled",
+                        "reason": "the decision could not be delivered to the engine",
+                    }
+                )
             self.stdout.feed_frame(
                 {
                     "type": "error",
