@@ -261,10 +261,17 @@ def chat_sessions(
     if resp.status_code != 200:
         _fail(resp)
     rows = resp.json()
-    if limit is not None:
+    total = len(rows)
+    truncated = limit is not None and limit < total
+    if truncated:
         rows = rows[:limit]
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
+        if truncated:
+            # Command-UX rule: silent partial scope is forbidden. `--json`
+            # stdout stays a bare array (per the documented contract), so
+            # the disclosure goes to stderr instead.
+            typer.echo(f"note: showing {len(rows)} of {total} conversations (--limit)", err=True)
         return
     if not rows:
         typer.echo("No conversations yet. Start one with: agnes chat <slug>")
@@ -277,7 +284,10 @@ def chat_sessions(
             f"{(r.get('last_message_at') or '-'):<25}  {r.get('message_count', 0):>4}  "
             f"{r.get('surface', ''):<8}  {r.get('title') or '(untitled)'}"
         )
-    typer.echo("source: server")
+    if truncated:
+        typer.echo(f"source: server (showing {len(rows)} of {total})")
+    else:
+        typer.echo("source: server")
 
 
 def _guess_content_type(path: Path) -> str:

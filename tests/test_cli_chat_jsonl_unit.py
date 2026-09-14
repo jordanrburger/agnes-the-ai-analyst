@@ -953,3 +953,113 @@ class TestUploadLane:
         assert pool.submit(quick_history) is True
         assert released.wait(timeout=2) is True  # history finished without waiting on the blocked upload
         blocking.set()
+
+
+class TestPoolAndControlWorkerRobustness:
+    """Fix-round (final review): a job that raises must never silently kill
+    its worker thread — both `_Pool` and `_ControlWorker` wrap every job and
+    hand an uncaught exception to `coord.fatal_from_worker` instead.
+    """
+
+    def test_pool_job_exception_produces_fatal_internal_and_cli_exit(self):
+        out = io.BytesIO()
+        pool = j._Pool()
+        exits: list[int] = []
+        coord = j.Coordinator(
+            output=j.Output(out),
+            session_id="s1",
+            turn_runner=lambda c, op_id, text: None,
+            control_runner=lambda fn: None,
+            pool_runner=pool.submit,
+            hard_exit=lambda code: exits.append(code),
+            cli_version="test",
+        )
+        pool.coord = coord
+
+        def boom():
+            raise RuntimeError("bug")
+
+        assert pool.submit(boom) is True
+        deadline = time.monotonic() + 2
+        while not exits and time.monotonic() < deadline:
+            time.sleep(0.01)
+        recs = _records(out)
+        assert recs[-2]["type"] == "FATAL" and recs[-2]["code"] == "internal"
+        assert recs[-1]["type"] == "CLI_EXIT" and recs[-1]["reason"] == "fatal"
+        assert exits == [1]
+
+    def test_control_worker_job_exception_calls_fatal_from_worker(self):
+        worker = j._ControlWorker()
+        calls: list[BaseException] = []
+
+        class FakeCoord:
+            def fatal_from_worker(self, exc: BaseException) -> None:
+                calls.append(exc)
+
+        worker.coord = FakeCoord()  # type: ignore[assignment]
+
+        def boom():
+            raise RuntimeError("bug")
+
+        worker.submit(boom)
+        deadline = time.monotonic() + 2
+        while not calls and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(calls) == 1 and isinstance(calls[0], RuntimeError)
+
+    def test_upload_null_byte_path_is_upload_failed_without_network(self, monkeypatch, tmp_path):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("no network expected"))
+        h.coord.handle(j.Command("upload", "u1", {"path": "a\x00b", "kind": "data", "as_table": None}))
+        h.run_pool()
+        assert h.records()[-1]["code"] == "upload_failed"
+
+    def test_history_non_json_200_body_is_http_error_not_an_exception(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(200, body="<html/>"))
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["type"] == "CLI_ERROR" and r["code"] == "http_error" and r["status"] == 200
+
+    def test_upload_non_json_200_body_is_http_error_not_an_exception(self, monkeypatch, tmp_path):
+        f = tmp_path / "d.csv"
+        f.write_text("a,b\n1,2\n")
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: _FakeResp(200, body="<html/>"))
+        h = _Harness()
+        h.coord.handle(j.Command("upload", "u1", {"path": str(f), "kind": "data", "as_table": None}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["type"] == "CLI_ERROR" and r["code"] == "http_error" and r["status"] == 200
+
+
+class TestParseCommandRecursionError:
+    def test_deeply_nested_array_is_not_json_object_not_an_exception(self):
+        raw = ("[" * 20000).encode()
+        r = j.parse_command(raw, set())
+        assert isinstance(r, j.Rejected)
+        assert r.reason == "not_json_object"
+
+
+class TestStdinReaderThreadRobustness:
+    @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+    def test_readline_error_still_yields_eof_sentinel_and_main_loop_exits(self):
+        # The reader thread's `finally` puts the `None` sentinel and then lets
+        # the `OSError` keep propagating — same as production, where this is
+        # a daemon thread and nothing needs to catch it. That makes this an
+        # *expected* unhandled-thread-exception, hence the filter above.
+        class FlakyStream:
+            def readline(self):
+                raise OSError("boom")
+
+        lines: queue.Queue = queue.Queue()
+        t = threading.Thread(target=j._stdin_reader_thread, args=(FlakyStream(), lines), daemon=True)
+        t.start()
+        t.join(timeout=2)
+        assert not t.is_alive()
+
+        h = _Harness()
+        code = j._main_loop(h.coord, lines)
+        assert code == 0
+        recs = h.records()
+        assert recs[-1]["type"] == "CLI_EXIT" and recs[-1]["reason"] == "eof"

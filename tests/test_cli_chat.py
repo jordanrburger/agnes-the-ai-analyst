@@ -753,7 +753,25 @@ class TestSessionsCommand:
     def test_limit_slices_client_side_in_server_order(self):
         with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
             result = runner.invoke(app, ["chat", "sessions", "--json", "--limit", "2"])
-        assert [r["id"] for r in json.loads(result.output)] == ["s-pinned", "s-web"]
+        # `--json` stdout stays a bare array even when `--limit` truncates —
+        # the disclosure goes to stderr instead (command-UX rule: no silent
+        # partial scope).
+        assert [r["id"] for r in json.loads(result.stdout)] == ["s-pinned", "s-web"]
+        assert result.stderr.strip() == "note: showing 2 of 3 conversations (--limit)"
+
+    def test_limit_below_total_adds_trailer_to_human_output(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "2"])
+        out = _clean(result.stdout)
+        assert out.rstrip().endswith("source: server (showing 2 of 3)")
+
+    def test_limit_at_or_above_total_is_not_truncated(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "10"])
+        assert result.stderr == ""
+        out = _clean(result.stdout)
+        assert out.rstrip().endswith("source: server")
+        assert "showing" not in out
 
     def test_human_output_has_columns_and_source_trailer(self):
         with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):

@@ -45,7 +45,6 @@ LIMITS = {
     "event_payload_bytes": 4 * 1024 * 1024,
 }
 CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit"]
-STARTUP_QUEUE_MAX = 64
 POOL_QUEUE_MAX = 8
 POOL_SIZE = 2
 UPLOAD_QUEUE_MAX = POOL_QUEUE_MAX  # upload gets its own dedicated single-thread lane, same backpressure
@@ -103,7 +102,11 @@ def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
         return Rejected("invalid_utf8", None, None, "stdin line is not valid UTF-8")
     try:
         obj = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # `RecursionError` (deeply nested arrays/objects, still under the
+        # stdin_line_bytes cap) is not a `ValueError` — without this it
+        # escapes parse_command entirely and reaches the caller as an
+        # uncaught exception instead of a normal `not_json_object` rejection.
         obj = None
     if not isinstance(obj, dict):
         return Rejected("not_json_object", None, None, "stdin line is not a JSON object")
@@ -326,7 +329,7 @@ def classify_turn_end(
         status, body = http_error
         err_body = body if isinstance(body, (dict, list)) else {"text": str(body)[:4096]}
         err = {"status": status, "body": err_body}
-        if status == 409 or 400 <= status < 500:
+        if 400 <= status < 500:  # 409 (turn_in_flight) falls in this range too
             return "http_error", "rejected", "not_started", err
         return "http_error", "unknown", "unknown", err
     if transport_error is not None:
@@ -465,8 +468,8 @@ class Coordinator:
     turn at the moment it is about to call the server (see `_dispatch_cancel`).
 
     `pending_cancel` is a single-slot dict (`op_id` — the *cancel* command's
-    own op_id, `target_op_id` — the turn op_id it targets, `target_gen`,
-    `dispatched`, `resolved`) because only one turn (or one uncertain turn)
+    own op_id, `target_op_id` — the turn op_id it targets, `dispatched`,
+    `resolved`) because only one turn (or one uncertain turn)
     can ever be cancellable at a time. `dispatched=False` means the cancel is
     "latched": issued while the turn was still `turn:starting`, so there is
     no admitted request to cancel yet; `turn_headers` promotes it to
@@ -655,7 +658,6 @@ class Coordinator:
             self.pending_cancel = {
                 "op_id": cmd.op_id,
                 "target_op_id": target,
-                "target_gen": self.generation,
                 "dispatched": kind != "starting",
                 "resolved": False,
             }
@@ -830,7 +832,19 @@ class Coordinator:
                     body=_response_body(resp),
                 ),
             )
-        body = resp.json()
+        body = _response_body(resp)
+        if not isinstance(body, dict):
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "history",
+                    "http_error",
+                    "history response was not a JSON object",
+                    status=resp.status_code,
+                    body=body,
+                ),
+            )
         messages, truncated = cap_messages(body.get("messages", []))
         result = {
             "state": body.get("state"),
@@ -849,13 +863,20 @@ class Coordinator:
         semaphore here — one dedicated thread *is* the exclusion, and it
         also means a slow upload can never occupy both of `history`'s pool
         threads the way sharing one queue would.
+
+        `path` is untrusted, process-supplied text: besides the ordinary
+        `OSError`s (missing file, permission denied), a path containing a
+        NUL byte raises `ValueError` from `Path.open` before any syscall is
+        even attempted — caught here alongside `OSError` so it becomes an
+        ordinary `upload_failed` record instead of escaping to the pool
+        thread's caller.
         """
         from cli.commands.chat import _guess_content_type
 
         p = Path(path)
         try:
             fh = p.open("rb")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             return self._finish_pool_op(
                 op_id, cli_error(op_id, "upload", "upload_failed", f"cannot read file {path!r}: {exc}")
             )
@@ -895,7 +916,20 @@ class Coordinator:
                     body=_response_body(resp),
                 ),
             )
-        self._finish_pool_op(op_id, op_result(op_id, "upload", resp.json()))
+        body = _response_body(resp)
+        if not isinstance(body, dict):
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "upload",
+                    "http_error",
+                    "upload response was not a JSON object",
+                    status=resp.status_code,
+                    body=body,
+                ),
+            )
+        self._finish_pool_op(op_id, op_result(op_id, "upload", body))
 
     # ---- delete: exclusive, ends the process ------------------------------
 
@@ -931,7 +965,9 @@ class Coordinator:
                 # `hard_exit` called twice).
                 return
             if self.phase == "deleting":
-                return self.emit_locked(cli_error(op_id, "delete", "bad_request", "a delete is already in progress"))
+                return self.emit_locked(
+                    cli_error(op_id, "delete", "bad_request", "a delete is already in progress", reason="closing")
+                )
             end_rec = self._end_turn_locked(self.turn_admitted)
             if end_rec is not None:
                 self.emit_locked(end_rec)
@@ -1243,11 +1279,21 @@ class _Pool:
     no deadline and no record until both drained — exclusivity ("at most
     one upload in flight") falls out of there being exactly one upload
     thread, with no separate semaphore needed.
+
+    `coord` mirrors `_ControlWorker.coord`: `None` at construction time (a
+    `_Pool` is built before the `Coordinator` it will serve exists — see
+    `run_jsonl`) and set once the `Coordinator` is constructed. `_run`
+    wraps every job the same way `_ControlWorker._run` does: an uncaught
+    `BaseException` escaping a job (a non-JSON 200 body, an unexpected
+    exception type, ...) is handed to `coord.fatal_from_worker` instead of
+    silently killing this thread, which would otherwise strand every op
+    still queued behind it with no terminal record ever written.
     """
 
     def __init__(self) -> None:
         self._q: queue.Queue[Callable[[], None]] = queue.Queue(maxsize=POOL_QUEUE_MAX)
         self._upload_q: queue.Queue[Callable[[], None]] = queue.Queue(maxsize=UPLOAD_QUEUE_MAX)
+        self.coord: Coordinator | None = None
         for i in range(POOL_SIZE):
             threading.Thread(target=self._run, args=(self._q,), daemon=True, name=f"agnes-chat-pool-{i}").start()
         threading.Thread(target=self._run, args=(self._upload_q,), daemon=True, name="agnes-chat-upload").start()
@@ -1266,10 +1312,14 @@ class _Pool:
         except queue.Full:
             return False
 
-    @staticmethod
-    def _run(q: queue.Queue[Callable[[], None]]) -> None:
+    def _run(self, q: queue.Queue[Callable[[], None]]) -> None:
         while True:
-            q.get()()
+            fn = q.get()
+            try:
+                fn()
+            except BaseException as exc:  # noqa: BLE001 - handed to fatal_from_worker, never swallowed
+                if self.coord is not None:
+                    self.coord.fatal_from_worker(exc)
 
 
 def _install_signal_handlers(state: _SignalState) -> None:
@@ -1307,10 +1357,18 @@ def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[bytes | None]) -> 
     after a signal handler returns, so an idle CLI's Ctrl-C would
     otherwise produce no terminal records at all until the hard deadline
     kills the process 2 s later).
+
+    The `finally` guarantees the `None` EOF sentinel is put even when
+    `stream.readline()` itself raises (`OSError` from a closing pty,
+    `ValueError` on an already-closed stream) instead of returning `b""` —
+    without it `_main_loop` would poll `coord.signal_reason` forever with
+    no sentinel ever coming and no deadline of its own to fall back on.
     """
-    for raw in iter(stream.readline, b""):
-        lines.put(raw)
-    lines.put(None)
+    try:
+        for raw in iter(stream.readline, b""):
+            lines.put(raw)
+    finally:
+        lines.put(None)
 
 
 def _main_loop(coord: Coordinator, lines: queue.Queue[bytes | None]) -> int:
@@ -1432,6 +1490,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
         signal_state=signal_state,
     )
     control.coord = coord
+    pool.coord = coord
 
     lines: queue.Queue[bytes | None] = queue.Queue()
     threading.Thread(
