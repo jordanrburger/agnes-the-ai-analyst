@@ -814,7 +814,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         js = self._js()
         assert "const _switchingSession = currentChatId !== chatId;" in js
         assert "if (_switchingSession) _sessionHasTurns = false;" in js
-        block = js[js.index("    await ensureWsReady();") :]
+        block = js[js.index("    await ensureWsReady(") :]
         block = block[: block.index("} catch (err) {")]
         assert "_markConversationStarted();" in block, (
             "a first submit creates the session, so openSession resets the flag "
@@ -995,7 +995,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert "_renderAgentHero({ animate: true })" in choose, (
             "the empty state does not recompose for the agent that was picked"
         )
-        ready = js[js.index("async function ensureWsReady()") :]
+        ready = js[js.index("async function ensureWsReady(") :]
         ready = ready[: ready.index("\n}\n")]
         assert "newChat(_pendingAgentSlug || undefined)" in ready, (
             "the held choice never reaches the session the first message creates"

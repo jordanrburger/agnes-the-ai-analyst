@@ -355,7 +355,11 @@ def test_sending_a_message_refills_the_budget_before_the_socket_wait():
     js = _read()
     submit = js[js.index("async function submitUserMessage(") :]
     reset = submit.index("_resetWsReconnect();")
-    assert reset < submit.index("await ensureWsReady();"), "the refill must precede the reconnect it enables"
+    # Matched on the CALL, not its argument list: `ensureWsReady` grew a
+    # parameter and pinned text like "await ensureWsReady();" silently stopped
+    # matching, which fails as a missing substring rather than as the ordering
+    # claim this test is about.
+    assert reset < submit.index("await ensureWsReady("), "the refill must precede the reconnect it enables"
 
 
 def test_switching_conversations_starts_with_its_own_budget():
@@ -612,7 +616,7 @@ def test_submit_arms_local_submit_pending_right_before_the_bubble_it_protects():
     arm_pos = head.index("_localSubmitPending = true;")
     # After the socket is confirmed ready and any attachments are settled —
     render_pos = head.index('if (echo) renderMessage({ role: "user", content: text });')
-    assert head.index("await ensureWsReady();") < arm_pos
+    assert head.index("await ensureWsReady(") < arm_pos
     if "await ChatAttachments.settle(pendingAttachments);" in head:
         assert head.index("await ChatAttachments.settle(pendingAttachments);") < arm_pos
     # — and immediately before the render it exists to protect, not later.

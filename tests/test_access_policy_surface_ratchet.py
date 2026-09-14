@@ -511,14 +511,20 @@ EXEMPT: frozenset[str] = frozenset(
         # The chat landing's metric FALLBACK — the suggested questions it
         # offers when no data package in reach has an authored one. Same shape
         # as `_registry_href_for_metric` above and for the same reason: it
-        # calls `get_accessible_tables` only to resolve table IDS through
-        # `_first_inaccessible_table`, deciding whether a metric DEFINITION is
-        # visible to this caller at all before its name goes into a question.
-        # It reads no row, no column list and not even the metric's SQL — the
+        # calls `get_accessible_tables` only to resolve table IDS, deciding
+        # whether a data package's questions or a metric DEFINITION may be
+        # offered to this caller at all before either goes on the page. It
+        # reads no row, no column list and not even the metric's SQL — the
         # resolver's four functions each take a `table_id` and produce a
         # relation/SQL/schema for reading that table's content, and this node
         # reads no table.
-        "app/web/router.py::_chat_default_starters",
+        #
+        # Was `_chat_default_starters`, which made the call inline. The chat
+        # landing has two gates that both owe this question (the authored
+        # questions and the metric fallback), so it moved into one helper they
+        # share — the exemption follows the call, and the reasoning is
+        # unchanged because what the call is FOR did not change.
+        "app/web/router.py::_chat_queryable_tables",
         # ── estimate-only: a BQ dry-run byte/row/cost NUMBER, never row
         # content or a column list. select/where/order_by are validated
         # against `build_schema`'s (COVERED) effective schema via
