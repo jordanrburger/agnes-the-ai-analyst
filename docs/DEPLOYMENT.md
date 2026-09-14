@@ -430,7 +430,7 @@ Run these after the first `up -d` with `CADDY_TLS` set:
 2. **The prompt lost its trust step.** Sign in and open `/setup` (or the install-prompt CTA on `/home`): the rendered prompt must no longer start with `0) Trust the Agnes TLS certificate`, and step 1 must be the plain CLI install. If it still shows, a stale `fullchain.pem` from the previous regime is sitting at `AGNES_TLS_FULLCHAIN_PATH` — remove it (or point the var elsewhere) and reload the page.
 3. **A fresh analyst machine is clean.** On a laptop with no Agnes CA exports in its shell profile, `agnes diagnose` reports healthy end to end — server reachable, catalog readable, no TLS/certificate failures — and `agnes pull` completes without `SSL_CERT_FILE` being set.
 
-##### When someone else holds the DNS zone
+##### Custom domain: when someone else holds the DNS zone
 
 A hostname on a domain the operator does not run — the customer's own domain,
 say — needs nothing from its registrar and no zone credential. ACME proves
@@ -595,7 +595,7 @@ Three things do **not** follow `DOMAIN` and must be changed in the same pass:
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
   A domain new to the consent screen must be listed and verified first — see
-  [When someone else holds the DNS zone](#when-someone-else-holds-the-dns-zone).
+  [Custom domain: when someone else holds the DNS zone](#custom-domain-when-someone-else-holds-the-dns-zone).
 - **Already-connected MCP clients** — the issuer changes, so existing
   registrations stop validating and users reconnect once.
 
