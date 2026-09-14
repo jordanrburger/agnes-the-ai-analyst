@@ -881,10 +881,14 @@ def test_resolve_credential_prefers_bootstrap_token_file(monkeypatch, tmp_path):
 
 
 def test_resolve_credential_falls_back_to_saved_token(monkeypatch, tmp_path):
-    """No --setup-code, no bootstrap file, but a token is already saved:
-    report "saved", no browser."""
+    """No --setup-code, no bootstrap file, but a token saved for THIS server
+    is already saved: report "saved", no browser."""
     monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "missing")
     monkeypatch.setattr(onb, "get_token", lambda: "already-have-one")
+    # Isolate from this machine's real ~/.config/agnes/config.yaml — the
+    # server-match check in _saved_credential_email_for would otherwise read
+    # whatever is actually saved there and reject a mismatch.
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://agnes.example.com"})
 
     def _boom(*a, **kw):
         pytest.fail("must not attempt browser login")
@@ -892,6 +896,21 @@ def test_resolve_credential_falls_back_to_saved_token(monkeypatch, tmp_path):
     monkeypatch.setattr("cli.commands.auth.browser_login", _boom)
     source = onb._resolve_onboard_credential(setup_code=None, server_url="https://agnes.example.com", quiet=True)
     assert source == onb.AUTH_SAVED
+
+
+def test_resolve_credential_ignores_a_token_saved_for_another_server(monkeypatch, tmp_path):
+    """A saved token whose recorded server doesn't match --server-url is not
+    a usable credential for THIS onboarding — falls through to browser login
+    instead of handing a foreign token to `agnes init`."""
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "missing")
+    monkeypatch.setattr(onb, "get_token", lambda: "token-for-another-instance")
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://old.example.com"})
+
+    browser_login_calls = []
+    monkeypatch.setattr("cli.commands.auth.browser_login", lambda *a, **kw: browser_login_calls.append((a, kw)))
+    source = onb._resolve_onboard_credential(setup_code=None, server_url="https://new.example.com", quiet=True)
+    assert source == onb.AUTH_BROWSER_LOGIN
+    assert browser_login_calls
 
 
 def test_resolve_credential_falls_back_to_browser_login_when_nothing_else(monkeypatch, tmp_path):

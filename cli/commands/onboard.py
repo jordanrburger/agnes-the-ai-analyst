@@ -349,7 +349,7 @@ def _resolve_onboard_credential(
     if _bootstrap_token_path().is_file():
         return AUTH_TOKEN_FILE
 
-    if get_token():
+    if _saved_credential_email_for(server_url) is not None:
         return AUTH_SAVED
 
     if not quiet:
