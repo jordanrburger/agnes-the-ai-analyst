@@ -262,6 +262,13 @@ embeddings = [
     # src/ingest/embeddings.py. Without it, retrieval runs lexical-only.
     "sentence-transformers>=3.0",
 ]
+session-analysis = [
+    # Language detection for conversation facets (src/session_analysis/
+    # deterministic.py). Small and pure-Python — no torch — but the feature
+    # is default-off, so it stays opt-in and is imported lazily: without it
+    # conversation_language is "und" and every other facet is unaffected.
+    "langdetect>=1.0.9",
+]
 docling = [
     # Layout-aware document parsing (tables, reading order) for the shared
     # converter in src/ingest/convert.py, used by Collections uploads and the
