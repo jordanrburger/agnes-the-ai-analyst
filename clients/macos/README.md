@@ -43,7 +43,7 @@ The longer product direction is captured in the
 The app reuses that CLI configuration. Do not pass a token to the app or put a
 token in a command line.
 
-### Current CLI gaps
+### CLI contract notes
 
 `agnes agent list --json` now works with the CLI's own PAT (since 0.86.0) and
 is the agent picker's discovery source; it no longer requires an interactive
@@ -59,11 +59,16 @@ stdout. See [`docs/cli-chat-jsonl.md`](../../docs/cli-chat-jsonl.md) for the
 full protocol reference. A client driving it must: stream-parse stdout
 continuously with no lifetime byte cap (the 8 MiB cap below is for the
 one-shot `--once`/`--json` runner only and must not be reused here); discard
-an unterminated final line rather than parse it; on window close with a
-running turn, send `cancel` for that turn's `op_id`, wait for its
-`TURN_END`, then `exit` — never just kill the process; and start a fresh
-session rather than keep using one the server reports as `uncertain` (see
-"Cannot prove no running execution" in that doc).
+an unterminated final line rather than parse it; drain stderr continuously
+with bounded retention too (it carries the malformed-SSE warning and crash
+tracebacks; an undrained 64 KiB pipe can wedge the child the same way an
+undrained stdout can); on window close with a running turn, send `cancel`
+for that turn's `op_id`, wait for its `TURN_END`, then `exit` — never just
+kill the process; and start a fresh session rather than keep using one the
+server reports as `uncertain` (see "Cannot prove no running execution" in
+that doc). `--session <id>` must be the **leading** option when combined
+with `--jsonl` (`agnes chat --session <id> --jsonl`, not `agnes chat
+--jsonl --session <id>`) — see that doc's "Command surface" section.
 
 When opened from Finder, the MVP uses the CLI's default on-disk configuration
 under `~/.config/agnes`. Shell-only overrides such as `AGNES_CONFIG_DIR`,

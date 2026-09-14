@@ -24,9 +24,15 @@ opaque per-run SSE record id — neither is part of the protocol's observable
 behavior. A `TURN_END.error.hint` (`transport_error` outcome only, see
 `cli/client.py::_translate_transport_error`) always ends with
 `Full traceback: <path under AGNES_CONFIG_DIR>/last-error.log`, which is a
-fresh temp directory per test run — also normalized away, even though the
-error's `message` field (what actually differs between failure kinds) is
-stable and left untouched.
+fresh temp directory per test run — `_record_transcript`'s
+`_redact_hint_path` already normalizes that path away (to the literal
+`<path>`) before either writing or comparing, so the committed fixture
+itself never bakes in a machine-specific path. `_normalize` here still
+blanks `error.hint` outright (to `<hint>`) for a `transport_error` row, on
+top of that, since the `hint` field only ever appears on `transport_error`
+and carries no protocol-observable information; the error's `message`
+field (what actually differs between failure kinds) is stable and left
+untouched.
 """
 
 from __future__ import annotations
@@ -47,9 +53,10 @@ def _normalize(rec: dict) -> dict:
         rec.pop(k, None)
     if rec.get("type") == "EVENT" and rec.get("sse_id"):
         rec["sse_id"] = "<id>"
-    err = rec.get("error")
-    if isinstance(err, dict) and isinstance(err.get("hint"), str):
-        rec = {**rec, "error": {**err, "hint": "<hint>"}}
+    if rec.get("type") == "TURN_END" and rec.get("outcome") == "transport_error":
+        err = rec.get("error")
+        if isinstance(err, dict) and isinstance(err.get("hint"), str):
+            rec = {**rec, "error": {**err, "hint": "<hint>"}}
     return rec
 
 
@@ -63,6 +70,7 @@ def _normalize(rec: dict) -> dict:
         "rejected_409",
         "fatal_version_floor",
         "death_without_exit",
+        "validation_errors",
     ],
 )
 def test_golden_parses_and_matches_vocabularies(name):

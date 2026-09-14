@@ -582,9 +582,13 @@ def api_post_sse(
     """POST ``path`` and yield each Server-Sent Event on the
     ``text/event-stream`` response as a parsed dict.
 
-    Only ``data:`` field lines contribute to the payload; ``id:``/
-    ``event:``/comment lines are metadata the event's own ``"type"`` key
-    already carries, so they're skipped rather than reconstructed. Per the
+    Only ``data:`` field lines contribute to the payload; ``event:``/comment
+    lines are metadata the event's own ``"type"`` key already carries, so
+    they're skipped rather than reconstructed. ``id:`` lines are likewise
+    never folded into the payload, but they are not simply discarded either:
+    under ``with_ids=True`` each one is captured and returned as that
+    record's own ``id`` (reset per record, never inherited) rather than
+    reconstructed from the payload. Per the
     SSE spec, consecutive ``data:`` lines belonging to one record are
     buffered and joined with ``"\\n"``, and the record is only dispatched
     (JSON-parsed + yielded) on the blank line that terminates it. Coupling
@@ -694,6 +698,11 @@ def api_post_sse(
             timeout_s=_SSE_READ_TIMEOUT_S,
         ) from exc
     finally:
+        # This tally, and the "skipped" wording below, are the same
+        # regardless of `with_ids`: a malformed record is always counted
+        # here for this one summary line, whether or not it was *also*
+        # individually surfaced to the caller as a `{"malformed": True}`
+        # marker (only when `with_ids=True` — see the docstring above).
         if malformed_count:
             sys.stderr.write(
                 f"warning: skipped {malformed_count} malformed SSE data record(s) that failed to parse as JSON\n"

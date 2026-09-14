@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -96,6 +97,28 @@ def _turn_ok():
     }
 
 
+_TRACEBACK_HINT_RE = re.compile(r"Full traceback: \S+")
+
+
+def _redact_hint_path(record: dict) -> dict:
+    """Replace a recorder-machine absolute path in `error.hint` with `<path>`.
+
+    `cli/client.py::_translate_transport_error` always ends its `hint` with
+    `Full traceback: <path under AGNES_CONFIG_DIR>/last-error.log` — a fresh
+    temp directory per test run (and per machine that regenerates the
+    fixture). Redacting it here, before either writing or comparing, keeps
+    the committed fixture itself free of any machine-specific path, so
+    `tests/test_cli_chat_jsonl_goldens.py::_normalize` only needs to blank
+    `error.hint` for `transport_error` rows, not scrub paths out of it.
+    """
+    err = record.get("error")
+    if isinstance(err, dict) and isinstance(err.get("hint"), str):
+        hint = _TRACEBACK_HINT_RE.sub("Full traceback: <path>", err["hint"])
+        if hint != err["hint"]:
+            return {**record, "error": {**err, "hint": hint}}
+    return record
+
+
 def _record_transcript(records: list[dict], path) -> None:
     """Regenerate or verify one golden transcript fixture (`tests/fixtures/chat_jsonl/*.jsonl`).
 
@@ -106,13 +129,15 @@ def _record_transcript(records: list[dict], path) -> None:
     uses (`json.dumps(record, ensure_ascii=False, separators=(",", ":"))`,
     one line each) this is byte-for-byte what the child wrote to stdout,
     since `json.loads` preserves key order and neither `ensure_ascii` nor
-    the separators differ from the original encoding.
+    the separators differ from the original encoding — modulo `_redact_hint_path`
+    normalizing away the recorder's own temp-directory path in `error.hint`.
 
     With `AGNES_REGEN_GOLDENS=1` the bytes are written to `path`; otherwise
     the recorded transcript must equal the committed fixture, modulo the
     free fields `tests/test_cli_chat_jsonl_goldens.py` documents (`_normalize`:
     `cli_version`, `EVENT.sse_id`).
     """
+    records = [_redact_hint_path(r) for r in records]
     raw = b"".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode() + b"\n" for r in records)
     if os.environ.get("AGNES_REGEN_GOLDENS") == "1":
         path.write_bytes(raw)
@@ -481,7 +506,7 @@ class TestGoldenTranscripts:
     Every scenario here mirrors an existing one above (`TestTurns`,
     `TestCancel`, `TestNonTurnAndShutdown`) with the same `fake.script`
     setups; this class exists only to pin the exact resulting wire records
-    into fixture files via `_record_transcript`. Regenerate all seven with:
+    into fixture files via `_record_transcript`. Regenerate all eight with:
 
         AGNES_REGEN_GOLDENS=1 .venv/bin/pytest tests/test_cli_chat_jsonl.py -k Golden -q
 
@@ -618,3 +643,21 @@ class TestGoldenTranscripts:
                 break
         _record_transcript(records, FIXTURES / "death_without_exit.jsonl")
         fake.release.set()  # let the server's held connection thread exit rather than linger
+
+    def test_golden_validation_errors(self, fake, child_factory):
+        """Three rejected stdin lines back to back never disturb the loop, then `exit`."""
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.proc.stdin.write(b"not json\n")
+        c.proc.stdin.flush()
+        records.append(c.read())  # not_json_object
+        c.proc.stdin.write(b'{"op":"send"}\n')
+        c.proc.stdin.flush()
+        records.append(c.read())  # missing_op_id
+        c.send({"op": "history", "op_id": "dup"})
+        records.extend(c.read_until("OP_RESULT", "dup"))
+        c.send({"op": "history", "op_id": "dup"})
+        records.append(c.read())  # duplicate_op_id: op_id null, rejected_op_id="dup"
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "validation_errors.jsonl")

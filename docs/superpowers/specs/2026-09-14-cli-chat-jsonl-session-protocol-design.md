@@ -70,7 +70,7 @@ recovery from an uncertain state is a fresh session (`exit`, then a new
 ### Why a long-lived process, not `session create|send|…` subcommands
 
 Issue #1345 proposed one process per operation. Measured on
-`agnes.keboola.dev` (2026-09-14, three turns, prompt "reply pong"):
+a production instance (2026-09-14, three turns, prompt "reply pong"):
 
 | Path | Session start | First turn | Warm turns |
 |---|---|---|---|
@@ -592,7 +592,7 @@ Run: `--lane impacted` on the diff, then `--lane fast` before push.
 - `response_format` on `send`.
 - A `GET /api/v1/sessions` route: `GET /api/chat/sessions` already returns
   every conversation of the caller and accepts the PAT (verified against
-  `agnes.keboola.dev`).
+  a production instance).
 
 ## Review log (GPT-6 Astra, 2026-09-14)
 
@@ -626,3 +626,7 @@ Round 2 (11 findings, all accepted):
 | 9 | startup ordering and version rejection | dispatch-order wording; bounded startup queue; `exit`/signals abort startup; `--protocol N` refuses before network |
 | 10 | history and record byte limits; malformed-stream ambiguity | `message_content_bytes`, `event_payload_bytes`; `history` result schema; `before` paging removed; `stream_complete` + `dropped_records`; Swift discards an unterminated line |
 | 11 | tests encode the errors; MockTransport cannot reach a subprocess | adversarial barriers (runner continues after history / cancel / cancelled; delayed cancel; delayed delete; undrained pipe); real local HTTP server; failure transcripts and both orderings in the goldens |
+
+Final whole-branch review fix wave (2026-09-14): startup queue: not
+implemented as a bounded queue; the OS pipe buffer provides the bound
+(module docstring); `startup_queue_full` is reserved, never emitted.

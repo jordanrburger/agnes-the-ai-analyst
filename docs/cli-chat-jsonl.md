@@ -86,7 +86,14 @@ Responses to different commands may arrive in any order; only records of one
 ## Startup
 
 1. `HELLO` (`protocol`, `cli_version`, `capabilities`, `limits`) is always
-   the first line, written before any network call.
+   the first line, written before any network call `run_jsonl` itself
+   makes. `HELLO` precedes every session call in that sense, but the CLI's
+   own cached auto-update-check probe (`cli/main.py`'s root callback, once
+   per 24h) can still run *before* `agnes chat` even reaches `run_jsonl` —
+   it is a separate network call outside this protocol's control. Clients
+   that spawn `--jsonl` and expect `HELLO` immediately should set
+   `AGNES_NO_UPDATE_CHECK=1` in the child's environment to rule that probe
+   out entirely.
 2. Then exactly one of:
    - `SESSION` (`session_id`, `agent_id`, `agent_slug`, `state`, `resumed`,
      `messages`, `history_truncated`) on success.
@@ -95,11 +102,15 @@ Responses to different commands may arrive in any order; only records of one
      the following GET failed, so the client can resume it later instead of
      leaking it.
 3. Commands may be sent from the moment `HELLO` is read; until `SESSION` is
-   out they are queued (bounded: 64 commands, beyond that `bad_request
-   reason=startup_queue_full`). `exit`, EOF and signals during startup abort
-   it (the created session, if any, is reported in `CLI_EXIT.session_id`).
-   Clients should wait for `SESSION` before ordinary work — early submission
-   exists only so a client need not special-case the startup window.
+   out, `run_jsonl` has not started reading stdin yet, so anything written
+   in the meantime simply sits in the OS pipe buffer (64 KiB+, far beyond
+   any realistic burst of early commands) and is executed in order, exactly
+   as if it had been typed after `SESSION`, once the session is up — there
+   is no separate bounded queue on the CLI side. `exit`, EOF and signals
+   during startup abort it (the created session, if any, is reported in
+   `CLI_EXIT.session_id`). Clients should wait for `SESSION` before ordinary
+   work — early submission exists only so a client need not special-case the
+   startup window.
 
 ## stdin commands
 
@@ -112,13 +123,25 @@ Responses to different commands may arrive in any order; only records of one
 | `delete` | none | exclusive: refuse further `send`s, `DELETE /sessions/{id}`, then shutdown |
 | `exit` | none | shutdown, **session kept** |
 
+`history` and `upload` each run on a background worker lane rather than the
+main loop: two shared daemon threads for `history`, plus `upload`'s own
+dedicated single-thread lane — each lane has its own bounded queue (8 deep).
+A command that would overflow its lane's queue is refused immediately with
+`bad_request reason=queue_full` rather than blocking the stdin reader.
+`upload` having exactly one thread is what makes "at most one upload in
+flight" hold without a separate semaphore — a second `upload` simply queues
+behind the first. A `send` whose prompt depends on a file an `upload` is
+still registering as a table must wait for that upload's `OP_RESULT` first:
+`send` has no visibility into a still-running upload, so sequencing that
+dependency is the client's job.
+
 Validation precedence for a stdin line: line length, UTF-8, JSON object,
 `op_id` present (string, non-empty), `op_id` unique, `op` known, fields
 present with the right type and non-empty, unknown fields ignored. The first
 failure wins; its `bad_request` record carries `reason` from the closed
 list: `line_too_long`, `invalid_utf8`, `not_json_object`, `missing_op_id`,
 `duplicate_op_id`, `unknown_op`, `missing_field`, `invalid_field`,
-`startup_queue_full`, `queue_full`, `closing`. Lines failing before `op_id`
+`queue_full`, `closing`. Lines failing before `op_id`
 is known produce an uncorrelated error (`op_id: null`, plus
 `rejected_op_id` for a duplicate). Rejected commands have exactly one
 `CLI_ERROR` and no lifecycle.
@@ -137,7 +160,7 @@ command, not a failed HTTP call.
 | `EVENT` | `sse_id` (str or null), `event` (the server's AG-UI object, verbatim) | one per SSE record of an admitted `send` |
 | `TURN_END` | `outcome`, `request_state`, `remote_state`, `stream_complete`, `dropped_records`, `error` (object or null) | exactly once per admitted `send`, always its last record |
 | `OP_RESULT` | `op`, `ok: true`, `result` (object) | `cancel`, `upload`, `history` success; `delete` success |
-| `CLI_ERROR` | `op`, `code`, `message`, `reason`?, `status`?, `body`?, `rejected_op_id`? | one per failed command (never for an admitted `send` — those end in `TURN_END`) |
+| `CLI_ERROR` | `op` (nullable — `null` for a rejection caught before `op` is known, e.g. `not_json_object`, `missing_op_id`, or a `duplicate_op_id` whose `op_id` is also `null` with `rejected_op_id` set instead), `code`, `message`, `reason`?, `status`?, `body`?, `rejected_op_id`? | one per failed command (never for an admitted `send` — those end in `TURN_END`) |
 | `FATAL` | `code`, `message`, `status`?, `body`?, `session_id`? | a process-fatal condition; always followed by `CLI_EXIT` |
 | `CLI_EXIT` | `reason`, `exit_code`, `session_id` | the last record whenever stdout is writable |
 
@@ -161,6 +184,16 @@ previous record's value.
 `cancel_pending`, `upload_failed`, `http_error`, `transport_error`.
 `status`/`body` accompany `http_error` and any code that wraps a server
 response. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
+`CLI_ERROR code=transport_error reason="internal"` is a narrower case than
+the ordinary `transport_error` (`AgnesTransportError`, an httpx failure): it
+is a `cancel` whose `POST /cancel` call raised some other unexpected
+exception (notably `RedirectHardStop`). The coordinator still resolves that
+cancel's pending slot first — so a later `send`/`cancel` is not refused
+`cancel_pending` forever — before re-raising, and the process then exits
+with `FATAL code=internal` right after; a client sees both records, in that
+order. A `delete` whose `DELETE` call raises the same kind of unexpected
+exception has no equivalent `CLI_ERROR`: it goes straight to `FATAL
+code=internal` on the control worker's own catch-all.
 
 `FATAL.code` (closed): `startup_failed`, `protocol_unsupported`,
 `version_floor` (the client's hard version-floor stop), `redirect_hard_stop`,
@@ -176,7 +209,7 @@ answer as possibly incomplete even on `outcome=finished`.
 | `outcome` | `request_state` | `remote_state` | Meaning |
 |---|---|---|---|
 | `finished` | `admitted` | `stopped` | `RUN_FINISHED` seen |
-| `run_error` | `admitted` | `unknown` | `RUN_ERROR` seen; the stream closes on it. Includes `code=cancelled` (delivery of the cancel, not proof of stopping) and `code=idle_timeout` |
+| `run_error` | `admitted` | `unknown` | `RUN_ERROR` seen; the stream closes on it. Includes `code=cancelled` (delivery of the cancel, not proof of stopping) and `code=idle_timeout`. A trailing partial answer, if any, is only in `history` |
 | `http_error` | `rejected` | `not_started` | the POST answered 4xx other than 409: the server refused before admission (`error.status`, `error.body`) |
 | `http_error` | `rejected` | `not_started` | 409 `turn_in_flight`: refused because *another* execution holds the session. This send never ran; the session is **not** marked uncertain on its account, and it is not a cancel target |
 | `http_error` | `unknown` | `unknown` | 5xx or any response the CLI cannot classify (a 504 from a proxy may have forwarded the request) |
@@ -214,15 +247,31 @@ stopped` is asserted only on `RUN_FINISHED`; everything else is `unknown` or
 - Target is the **current turn**, running: the cancel is reserved, `POST
   /cancel` is dispatched on a dedicated control worker (10 s deadline), and
   the client gets `OP_RESULT{request_sent:true, applied:null}` (or
-  `CLI_ERROR transport_error` on failure). The turn's stream is expected to
-  end with `RUN_ERROR code=cancelled`, but **ordering between the
-  `OP_RESULT` and the final `EVENT`/`TURN_END` is not guaranteed** — both
-  orderings are legal and both appear in the golden transcripts below.
+  `CLI_ERROR transport_error` on failure). This is intentionally lenient: a
+  failed HTTP status from `/cancel` itself is not a transport failure, so it
+  still counts as "the request was delivered" — `request_sent` stays `true`
+  and, if this cancel's target was the session's uncertain turn,
+  `uncertain` is still cleared. This is spec-sanctioned, not an oversight:
+  the CLI cannot distinguish "the server rejected the cancel" from "the
+  server accepted it and it simply had no effect" once the POST itself
+  didn't raise. The turn's stream is expected to end with `RUN_ERROR
+  code=cancelled`, but **ordering between the `OP_RESULT` and the final
+  `EVENT`/`TURN_END` is not guaranteed** — both orderings are legal and
+  both appear in the golden transcripts below. Between scheduling and
+  actually running on the control worker, the target may also finish first
+  (the turn completes, or goes uncertain, before the dispatch gets to run):
+  the admission gate re-validates under the lock right before the network
+  call and resolves `CLI_ERROR code=stale_target` with **no server call**
+  in that case, even though the cancel was a valid target when it was
+  submitted.
 - Target is the current turn, still **starting** (headers not back yet): the
   cancel is *latched* and dispatched as soon as the turn is admitted. If the
   turn ends first (transport failure, 4xx/5xx, truncation, shutdown, fatal),
   the latch resolves on that terminal path instead, with
-  `request_sent:false`.
+  `request_sent:false` and `applied:false` when that terminal path is a
+  **rejected** send (the turn never reached the server, so the cancel
+  plainly did not apply); `applied:null` for every other terminal path,
+  where the CLI genuinely cannot tell either way.
 - While a pending cancel is unresolved, a new `send` is refused with
   `cancel_pending`.
 - Target is the **uncertain** turn: dispatch `/cancel`, clear `uncertain`,
@@ -251,6 +300,13 @@ waits for that turn's `TURN_END`, then `exit`.
 On `EPIPE` nothing further is written to stdout; `CLI_EXIT` is skipped and
 the process exits 1. A crash, `SIGKILL`, or `EPIPE` therefore cannot
 guarantee a final record — see the `death_without_exit` golden below.
+
+Shutdown is idempotent and the first trigger to reach the coordinator's lock
+wins: if `delete`'s own confirmation loses that race to some other trigger
+(EOF, a signal, a `FATAL`) that already ran shutdown to completion,
+`delete`'s `OP_RESULT` may never arrive at all — `CLI_EXIT` from whichever
+trigger won is authoritative regardless, and a client must not wait on the
+`delete`'s own result to consider the session closed.
 
 ### `CLI_EXIT.reason` and exit codes
 
@@ -288,9 +344,9 @@ current route.
 | `AGNES_CHAT_JSONL_CANCEL_DEADLINE_S` | `10.0` | control-worker deadline for `POST /cancel` |
 | `AGNES_CHAT_JSONL_DELETE_DEADLINE_S` | `60.0` | control-worker deadline for `DELETE /sessions/{id}` |
 | `AGNES_CHAT_JSONL_HISTORY_DEADLINE_S` | `60.0` | pool-worker deadline for `GET /sessions/{id}` |
-| `AGNES_CHAT_JSONL_UPLOAD_DEADLINE_S` | `600.0` | pool-worker deadline for `POST /api/chat/uploads` |
+| `AGNES_CHAT_JSONL_UPLOAD_DEADLINE_S` | `600.0` | upload-lane deadline for `POST /api/chat/uploads` |
 | `AGNES_CHAT_JSONL_HARD_EXIT_S` | `2.0` | the shutdown hard-deadline timer |
-| `AGNES_CHAT_JSONL_STDIN_POLL_S` | `0.25` | how often the stdin reader thread polls for the next line |
+| `AGNES_CHAT_JSONL_STDIN_POLL_S` | `0.25` | how often the main loop checks for a pending signal while stdin is idle (the stdin reader thread itself blocks in `readline`, not on this poll) |
 
 A deadline expiry yields `CLI_ERROR transport_error reason=deadline` with
 `side_effects: "possible"` — the underlying request is not cancelled
@@ -319,6 +375,10 @@ A client driving `--jsonl` must:
 - **Start a fresh session on `uncertain`.** Offer "start a new conversation"
   rather than trying to keep using a session the client cannot prove has
   stopped running.
+- **Drain stderr continuously with bounded retention.** It carries the
+  malformed-SSE warning (`cli/client.py::api_post_sse`) and crash
+  tracebacks (`fatal_from_worker`'s `internal` path); an undrained 64 KiB
+  pipe can wedge the child the same way an undrained stdout can.
 
 ## Golden transcripts
 
@@ -336,6 +396,7 @@ should accept:
 | `rejected_409.jsonl` | a `409`-rejected `send` (not uncertain, not cancellable — `stale_target`), then a normal second turn |
 | `fatal_version_floor.jsonl` | the server's version-floor headers on a second `send` produce `FATAL code=version_floor`, `exit_code=2` |
 | `death_without_exit.jsonl` | the process is killed (`kill -9`) mid-turn: the transcript ends after an `EVENT`, no `CLI_EXIT` is ever written — the case client obligation #2 above exists for |
+| `validation_errors.jsonl` | three rejected stdin lines back to back — `not_json_object`, `missing_op_id`, `duplicate_op_id` (`op` and `op_id` both `null`, `rejected_op_id` set) — proving none of them disturb the loop, then `exit` |
 
 Both cancel files share the same scenario and differ only in which of the
 fake server's held responses (the `/cancel` reply vs. the turn's own
