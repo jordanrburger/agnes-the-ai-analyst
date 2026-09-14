@@ -103,12 +103,19 @@ def env(tmp_path, monkeypatch, shared_app):
     conn = get_system_db()
     UserRepository(conn).create(id="owner1", email="owner@test.com", name="Owner")
     UserRepository(conn).create(id="other1", email="other@test.com", name="Other")
+    UserRepository(conn).create(id="admin1", email="admin@test.com", name="Admin")
     conn.close()
 
     everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
     user_group_members_repo().add_member("owner1", everyone["id"], source="system_seed")
     user_group_members_repo().add_member("other1", everyone["id"], source="system_seed")
     resource_grants_repo().create(everyone["id"], "chat", "chat")
+
+    from src.db import SYSTEM_ADMIN_GROUP
+
+    user_group_members_repo().add_member("admin1", everyone["id"], source="system_seed")
+    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member("admin1", admin_group["id"], source="system_seed")
 
     agent_id = str(uuid.uuid4())
     agents_repo().create(id=agent_id, owner_user_id="owner1", name="Support Bot", slug="support-bot")
@@ -120,6 +127,7 @@ def env(tmp_path, monkeypatch, shared_app):
         "client": client,
         "owner_token": create_access_token("owner1", "owner@test.com"),
         "other_token": create_access_token("other1", "other@test.com"),
+        "admin_token": create_access_token("admin1", "admin@test.com"),
         "agent_id": agent_id,
         "other_agent_id": other_agent_id,
     }
@@ -150,7 +158,7 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
 
 
 def _patch_manager(monkeypatch, manager: FakeManager) -> None:
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     monkeypatch.setattr(agent_sessions, "get_current_chat_manager", lambda: manager)
 
@@ -165,6 +173,79 @@ def _create_session(env, monkeypatch, slug="support-bot", token=None) -> str:
     )
     assert r.status_code == 201, r.text
     return r.json()["session_id"]
+
+
+def _mint_user_pat(user_id: str, email: str, *, surface: str = "all") -> str:
+    """A REAL registered user PAT (`typ="pat"` + a `personal_access_tokens`
+    row), not a bare session JWT — `pat_resolver` only resolves a PAT it can
+    find and hash-match in the DB. `surface="stack"` is what `agnes login` /
+    `agnes init` mint by default, so both surfaces must be exercised."""
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name=f"test-pat-{surface}",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface=surface,
+    )
+    return jwt_token
+
+
+def _create_agentless_session(user_email: str = "owner@test.com") -> str:
+    """A SOLO session with `agent_id IS NULL` — the row shape Slack DMs,
+    `run_one_shot` without an agent, and pre-2026-08-18 web rows leave
+    behind."""
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().create_session(user_email=user_email, surface=Surface.WEB)
+    assert session.agent_id is None
+    return session.id
+
+
+def _create_co_session() -> str:
+    """An agent-less CO-session (`is_co_session=TRUE`). Out of scope by
+    design — a separate authority model — so it must keep 404ing."""
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    repo = chat_session_repo()
+    source = repo.create_session(user_email="owner@test.com", surface=Surface.WEB)
+    co = repo.fork_session_as_co_session(
+        source.id,
+        owner_email="owner@test.com",
+        owner_user_id="owner1",
+        invitee_email="other@test.com",
+        invitee_user_id="other1",
+    )
+    assert co.agent_id is None and co.is_co_session
+    return co.id
+
+
+#: Every route under `/api/v1/sessions/{id}` — `(method, path template, body)`.
+#: The denial matrix asserts the SAME status and body on all of them.
+_SESSION_ROUTES = [
+    ("POST", "/api/v1/sessions/{sid}/messages", {"input": "hi"}),
+    ("GET", "/api/v1/sessions/{sid}", None),
+    ("POST", "/api/v1/sessions/{sid}/cancel", {}),
+    ("DELETE", "/api/v1/sessions/{sid}", None),
+    ("POST", "/api/v1/sessions/{sid}/memories", {"content": "note"}),
+    ("GET", "/api/v1/sessions/{sid}/artifacts", None),
+    ("GET", "/api/v1/sessions/{sid}/artifacts/art-1", None),
+    ("GET", "/api/v1/sessions/{sid}/artifacts/art-1?redirect=1", None),
+]
+
+
+def _call(client, method: str, url: str, body, token: str):
+    if method == "GET":
+        return client.get(url, headers=_auth(token))
+    if method == "DELETE":
+        return client.delete(url, headers=_auth(token))
+    return client.post(url, json=body or {}, headers=_auth(token))
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +348,7 @@ def test_post_message_idle_timeout_emits_run_error_and_releases_lock(env, monkey
     not hang the response forever — the generator force-terminates with a
     RUN_ERROR after `_IDLE_TIMEOUT_S`, and the turn lock is released so a
     follow-up call isn't wedged too."""
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.05)
 
@@ -671,3 +752,225 @@ def test_delete_session_cross_owner_returns_404(env, monkeypatch):
 
     r = env["client"].delete(f"/api/v1/sessions/{session_id}", headers=_auth(env["other_token"]))
     assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Agent-less sessions (spec 2026-09-15): the CREATOR of a SOLO session with
+# `agent_id IS NULL` may drive every route; everyone else gets the same 404 a
+# nonexistent id gets.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("surface", ["all", "stack"])
+def test_creator_streams_a_turn_on_an_agentless_session_with_either_pat_surface(env, monkeypatch, surface):
+    manager = FakeManager()
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+    token = _mint_user_pat("owner1", "owner@test.com", surface=surface)
+
+    r = env["client"].post(f"/api/v1/sessions/{sid}/messages", json={"input": "hi"}, headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert "RUN_STARTED" in r.text and "RUN_FINISHED" in r.text
+    assert manager.attached == [sid]
+    assert manager.sent_messages == [(sid, "hi", "owner@test.com")]
+
+
+@pytest.mark.parametrize("surface", ["all", "stack"])
+def test_creator_reads_an_agentless_session_with_a_null_agent_id(env, surface):
+    sid = _create_agentless_session()
+    token = _mint_user_pat("owner1", "owner@test.com", surface=surface)
+
+    r = env["client"].get(f"/api/v1/sessions/{sid}", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert r.json()["agent_id"] is None
+    assert r.json()["state"] == "active"
+
+
+def test_creator_cancels_deletes_and_lists_artifacts_on_an_agentless_session(env, monkeypatch):
+    manager = FakeManager()
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+    token = _mint_user_pat("owner1", "owner@test.com")
+
+    assert env["client"].post(f"/api/v1/sessions/{sid}/cancel", json={}, headers=_auth(token)).status_code == 202
+    assert manager.cancelled == [sid]
+
+    r = env["client"].get(f"/api/v1/sessions/{sid}/artifacts", headers=_auth(token))
+    assert r.status_code == 200
+    assert r.json() == {"data": [], "has_more": False, "next_cursor": None}
+
+    r = env["client"].get(f"/api/v1/sessions/{sid}/artifacts/nope", headers=_auth(token))
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "artifact_not_found"
+
+    assert env["client"].delete(f"/api/v1/sessions/{sid}", headers=_auth(token)).status_code == 204
+    assert manager.killed == [(sid, "agent_api_delete")]
+
+    from src.repositories import chat_session_repo
+
+    assert chat_session_repo().get_session(sid).archived is True
+
+
+@pytest.mark.xfail(reason="409 no_agent lands in Task 2", strict=True)
+def test_memory_write_on_an_agentless_session_is_409_not_404(env):
+    """The one route that genuinely needs an agent. Distinct from the denial
+    matrix below: the caller IS authorized, so the status must not be 404."""
+    sid = _create_agentless_session()
+    token = _mint_user_pat("owner1", "owner@test.com")
+
+    r = env["client"].post(f"/api/v1/sessions/{sid}/memories", json={"content": "note"}, headers=_auth(token))
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "no_agent"
+
+
+@pytest.mark.parametrize("method,path,body", _SESSION_ROUTES)
+def test_every_non_creator_gets_the_same_404_as_a_nonexistent_agentless_session(env, monkeypatch, method, path, body):
+    """Existence must never leak: a different user, an unrelated admin, a
+    same-owner agent PAT and any other agent PAT all get byte-identical
+    answers to what an id that does not exist returns — on EVERY route."""
+    manager = FakeManager()
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+
+    same_tid, other_tid = str(uuid.uuid4()), str(uuid.uuid4())
+    same_owner_pat = _mint_agent_pat("owner@test.com", "owner1", env["agent_id"], same_tid)
+    _register_agent_pat_row("owner1", env["agent_id"], same_owner_pat, same_tid)
+    other_agent_pat = _mint_agent_pat("owner@test.com", "owner1", env["other_agent_id"], other_tid)
+    _register_agent_pat_row("owner1", env["other_agent_id"], other_agent_pat, other_tid)
+
+    baseline = _call(env["client"], method, path.format(sid="chat_doesnotexist"), body, env["owner_token"])
+    assert baseline.status_code == 404
+    assert baseline.json()["detail"]["code"] == "session_not_found"
+
+    for token in (env["other_token"], env["admin_token"], same_owner_pat, other_agent_pat):
+        r = _call(env["client"], method, path.format(sid=sid), body, token)
+        assert r.status_code == baseline.status_code, (method, path, r.text)
+        assert r.json() == baseline.json(), (method, path, r.text)
+
+    # …and nothing ran: no attach, no turn, no cancel, no kill.
+    assert manager.attached == []
+    assert manager.sent_messages == []
+    assert manager.cancelled == []
+    assert manager.killed == []
+
+
+def test_a_denied_caller_touches_neither_the_object_store_nor_the_memory_repo(env, monkeypatch):
+    """Side-effect assertion, not just a status assertion: the dependency
+    denies BEFORE any handler body runs, so the two side-effecting seams
+    below must never be reached."""
+    from app.api import agent_memory, agent_sessions
+
+    manager = FakeManager()
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+
+    store_calls: list[str] = []
+
+    class _TripwireStore:
+        def get_bytes(self, key):
+            store_calls.append(key)
+            return b""
+
+    memory_calls: list[str] = []
+
+    class _TripwireMemories:
+        def count_recent(self, *a, **kw):
+            memory_calls.append("count_recent")
+            return 0
+
+        def count_pending(self, *a, **kw):
+            memory_calls.append("count_pending")
+            return 0
+
+        def create(self, **kw):
+            memory_calls.append("create")
+
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: _TripwireStore())
+    monkeypatch.setattr(agent_memory, "agent_memories_repo", lambda: _TripwireMemories())
+
+    for method, path, body in _SESSION_ROUTES:
+        r = _call(env["client"], method, path.format(sid=sid), body, env["other_token"])
+        assert r.status_code == 404, (method, path, r.text)
+
+    assert store_calls == []
+    assert memory_calls == []
+    assert manager.attached == []
+
+
+@pytest.mark.parametrize("method,path,body", _SESSION_ROUTES)
+def test_an_agentless_co_session_is_404_for_its_own_creator(env, monkeypatch, method, path, body):
+    """Co-sessions carry a different authority model (the broker mints a
+    participant-intersection JWT) and are explicitly out of scope."""
+    _patch_manager(monkeypatch, FakeManager())
+    sid = _create_co_session()
+
+    r = _call(env["client"], method, path.format(sid=sid), body, env["owner_token"])
+
+    assert r.status_code == 404, (method, path, r.text)
+    assert r.json()["detail"]["code"] == "session_not_found"
+
+
+def test_agent_bound_sessions_keep_their_old_404s(env, monkeypatch):
+    """Regression pin for the restructured branch: an agent-bound session
+    whose agent was soft-deleted, and a foreign caller on a healthy
+    agent-bound session, must both still answer the SAME 404 — the agent-less
+    branch must not have widened either."""
+    from src.repositories import agents_repo
+
+    _patch_manager(monkeypatch, FakeManager())
+    healthy = _create_session(env, monkeypatch)
+    orphaned = _create_session(env, monkeypatch, slug="other-agent")
+    agents_repo().soft_delete(env["other_agent_id"])
+
+    r = env["client"].get(f"/api/v1/sessions/{orphaned}", headers=_auth(env["owner_token"]))
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "session_not_found"
+
+    r = env["client"].get(f"/api/v1/sessions/{healthy}", headers=_auth(env["other_token"]))
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "session_not_found"
+
+
+def test_a_restricted_principal_is_404_on_an_agentless_session(env):
+    """A `SessionPrincipal` (co-drive credential) carries no single owner
+    identity — hard-denied before the session row is even read."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api.agent_sessions import require_session_principal
+    from app.auth.session_principal import SessionPrincipal
+    from src.db import get_system_db
+
+    sid = _create_agentless_session()
+    principal = SessionPrincipal("co1", ["owner1"], ["owner@test.com"], {})
+    request = SimpleNamespace(state=SimpleNamespace(token_payload=None))
+    conn = get_system_db()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            require_session_principal(sid, request, user=principal, conn=conn)
+    finally:
+        conn.close()
+
+    assert exc.value.status_code == 404
+    assert exc.value.detail == {"code": "session_not_found"}
+
+
+def test_creator_of_an_agentless_session_with_a_revoked_chat_grant_gets_403(env, monkeypatch):
+    """Identity resolved, authorization pulled — 403, not 404: this caller
+    already knows the session exists."""
+    from src.repositories import resource_grants_repo
+
+    _patch_manager(monkeypatch, FakeManager())
+    sid = _create_agentless_session()
+    # Same revoke the existing `test_post_message_revoked_chat_grant_returns_403`
+    # uses — drop the grant for the resource, whoever held it.
+    resource_grants_repo().delete_by_resource("chat", "chat")
+
+    r = env["client"].get(f"/api/v1/sessions/{sid}", headers=_auth(env["owner_token"]))
+
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "chat_access_denied"
