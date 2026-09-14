@@ -1,12 +1,31 @@
-# Phase 2 spec — the initial chat screen and its suggestions
+# Chat landing — design rationale
 
-Design proposal. **No production code written.** Companion to
-`docs/agnes-initial-chat-audit.md`, whose problem numbering (P1–P8) is used
-throughout.
+Why `/chat`'s pre-conversation state resolves the way it does: the content
+model, the gate every suggestion passes, and the state-by-state resolution.
+Shipped in PR #2389; the audit that preceded it is in that PR's history rather
+than here, since it was pinned to one commit and one local instance.
 
-Holds to the six Phase 2 rules: capability-derived, click = send, agent switch
-always refreshes, empty instance tells the truth, cut the copy, progressive
+The rules it holds to: capability-derived, click = send, an agent switch always
+refreshes, an empty instance tells the truth, cut the copy, progressive
 disclosure.
+
+## 0. The problems this answers
+
+The audit these numbers come from lived in the PR rather than the repo; its
+findings, so the `P<n>` references below resolve:
+
+| | Problem |
+|---|---|
+| **P1** | An empty instance offers four confident questions about data it does not have. |
+| **P2** | A member switching to an unscoped agent gets "No suggested actions yet — add more relevant sources and capabilities to your Stack", which is a dead end: they cannot connect a source. |
+| **P3** | An admin switching to an unscoped agent gets a governance question ("Who can see what?") under the agent's name, on the landing page of a data product. |
+| **P4** | "Partially set up" is invisible — the only instance gate is a table count, so a lapsed credential and a working source look identical. |
+| **P5** | First visit is four stacked text blocks between the orb and the composer. |
+| **P6** | Clicking a suggestion fills the composer and stops, so acting on it costs a second gesture. |
+| **P7** | Dead code: unrendered admin tasks, task-dialog CSS, an empty `TASKS` fallback. |
+| **P8** | A redundant affordance at the top of the suggestions area — the "Suggested for you" heading, which labels what is self-evidently a list of suggestions. |
+
+---
 
 ---
 
@@ -75,13 +94,11 @@ ready*: the question is withheld, never shown with a caveat.
 
 ---
 
-## 3. Deriving suggestions — three options
+## 3. Where suggestions come from
 
-### Option A — authored, capability-gated (no generation) · **RECOMMENDED**
-
-Source is the admin-authored `example_questions` on each data package, gated
-by RBAC reach ∩ agent scope ∩ readiness (§2), and by the capability the
-*source kind* implies:
+**Admin-authored `example_questions` on each data package**, gated by RBAC reach
+∩ agent scope ∩ readiness (§2) and by the capability the *source kind* implies —
+no per-question tagging, because the kind implies the capability:
 
 | Source kind | Implied requirement |
 |---|---|
@@ -90,48 +107,25 @@ by RBAC reach ∩ agent scope ∩ readiness (§2), and by the capability the
 | `memory_domain` | `knowledge_search` |
 | `metric` (fallback) | `glossary_search` / `get_semantic_context` |
 
-No per-question tagging needed — the kind implies the capability.
+Resolved server-side in the existing render pass and embedded, so there is no
+latency and no cost, and a failure degrades to fewer suggestions rather than to
+wrong ones.
 
-| | |
-|---|---|
-| Latency | none. Resolved server-side in the existing render pass, embedded. |
-| Cost | zero |
-| Cache | none needed; a handful of indexed reads, memoized per request |
-| On failure | fewer or zero suggestions. Degrades to empty, never to wrong. |
-| Weakness | cold start — an admin must author. Nothing shows on a deployment where nobody has. |
+Two alternatives were considered and rejected. **Per-question declared
+requirements** (`requires: ["query", "plugin:x"]`) means migrating a live field
+and more authoring burden for a case the kind-implication already covers;
+additive later if a real case needs it. **LLM-generated per agent, cached**
+reintroduces the original bug at higher cost — a generated question naming a
+column that does not exist is exactly the unanswerable prompt this work removes
+— and making it safe means validating each one, which is a second round trip per
+question. Revisit only if authored coverage proves inadequate, and then with
+validation mandatory.
 
-### Option B — A, plus per-question declared requirements
-
-`example_questions` entries become objects carrying `requires: ["query", "plugin:x"]`.
-
-| | |
-|---|---|
-| Latency / cost | same as A |
-| On failure | unknown requirement → hide (fail closed) |
-| Weakness | schema migration of a live field, and more authoring burden for a case the kind-implication already covers |
-
-**Not recommended for v1.** Additive later if a real case needs it.
-
-### Option C — LLM-generated per agent, cached
-
-Generate from the agent's scope + semantic model + resolved tools.
-
-| | |
-|---|---|
-| Latency | seconds on a cache miss — unusable inline, must be precomputed by a worker |
-| Cost | one completion per agent per invalidation |
-| Cache | key `(agent_id, scope_hash, semantic_model_version)`; invalidate on scope or model change; needs a store and a job |
-| On failure | fall back to A |
-| Weakness | **it reintroduces the original bug at higher cost.** A generated question naming a column that does not exist is exactly the unanswerable prompt we are removing. Making it safe means validating each one (`validate_semantic_query` exists), which is a second round trip per question. |
-
-**Not recommended.** Revisit only if authored coverage proves inadequate in
-practice — and then with validation mandatory, not optional.
-
-### Recommendation
-
-**Ship A. Build the capability endpoint (§4) anyway**, because it is in scope,
-it is what makes A's tool-gating honest, and it is the seam B and C would both
-plug into.
+The weakness of the authored-only approach is cold start, and it is real: on an
+instance where nobody has written `example_questions` the slot is empty and
+stays empty. Two things shipped against it — questions derived from the metric
+definitions, and an authoring field in the package builder — but neither makes
+authoring happen.
 
 ---
 
