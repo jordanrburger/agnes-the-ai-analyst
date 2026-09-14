@@ -1881,6 +1881,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    # Non-admin owner-scoped job-status/result read — mirrors
+    # "GET /api/v1/jobs/{job_id}" above, same "exempt:noise" classification
+    # (a status poll, not a disclosure-worthy action).
+    "agent_job_get": "exempt:noise",
     "agent_usage": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
