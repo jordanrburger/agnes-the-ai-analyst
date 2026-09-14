@@ -77,6 +77,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCAN_ROOTS = (
     REPO_ROOT / "app" / "api",
     REPO_ROOT / "app" / "web" / "router.py",
+    # `app/web/` is NOT scanned wholesale, but a module that holds a policy
+    # enforcement point has to be — otherwise extracting a filter out of
+    # `router.py` into a helper silently moves it outside this ratchet's
+    # view, which is the blind spot this file's own docstring is about.
+    # `catalog_view.table_columns` is where the column list's
+    # `effective_schema` filter lives now (#2258).
+    REPO_ROOT / "app" / "web" / "catalog_view.py",
     REPO_ROOT / "services",
     REPO_ROOT / "app" / "worker",
     REPO_ROOT / "app" / "chat",
@@ -261,7 +268,19 @@ COVERED: frozenset[str] = frozenset(
         # already via the schema fallback but is now also the basis for
         # the (see EXEMPT note) profile-stat suppression this route itself
         # never rendered in the first place.
+        # …and since #2258 that filtering lives in
+        # `app/web/catalog_view.py::table_columns`, which this route now calls
+        # instead of inlining the three layers. The enforcement is unchanged
+        # and the helper is a COVERED node of its own below; the delegation is
+        # recorded HERE so a reader auditing this entry by reading the source
+        # does not find no `effective_schema` and conclude the filter is gone.
         "app/web/router.py::catalog_table_detail",
+        # #2258 -- the one column-resolution path (profile -> schema
+        # introspection -> access-policy filter) shared by
+        # `catalog_table_detail` and the chat citation panel. Calls
+        # `effective_schema` directly and fails CLOSED (returns [] and shows
+        # no columns at all) when the policy cannot be resolved.
+        "app/web/catalog_view.py::table_columns",
         # Task 17 -- the effective-access self-audit (§10.2): GET
         # /api/me/effective-access and GET /api/admin/users/{id}/effective-
         # access report a per-table `policy` diagnosis (applies/rows_visible/
@@ -302,6 +321,41 @@ COVERED: frozenset[str] = frozenset(
 
 EXEMPT: frozenset[str] = frozenset(
     {
+        # ── the chat citation panel (app/api/chat_citation.py, #2258) ──
+        # `_table` resolves a `table:` chip: the registry row, its sync state,
+        # its parent packages and its COLUMN list. The column list is §11
+        # content, and it is filtered — but by
+        # `app/web/catalog_view.py::table_columns`, the shared helper
+        # `/catalog/t/{id}` also calls, which is a COVERED node above. This
+        # function's own body holds the RBAC gate (`can_access_table` plus the
+        # Data Package check, the same sequence the detail page applies) and
+        # nothing else that touches row or column content, so the enforcement
+        # point is the helper, not here. It never reads rows, a parquet, or a
+        # stored profile's stats: `table_columns` returns name/type/nullable
+        # and no caller of it forwards min/max/sample_values/top_values,
+        # because it never returns them.
+        "app/api/chat_citation.py::_table",
+        # `_metric` resolves a `metric:` chip out of `metric_definitions` —
+        # a DEFINITION (description, grain, expression, the SQL text as
+        # authored), never a registered table's rows or columns. Its
+        # `get_accessible_tables` hit is the stack gate in front of that
+        # definition — `_first_inaccessible_table`, the same predicate
+        # `GET /api/metrics/{id}` applies — not a data read; and the table ids
+        # it resolves for the panel's "Reads from" links come from
+        # `table_registry` rows, which are catalog metadata. A policy on one of
+        # those tables constrains what the metric's SQL may READ when it is
+        # actually run (through `/api/query`, which is policy-wired); it does
+        # not make the definition itself policied content.
+        "app/api/chat_citation.py::_metric",
+        # `_see_also_refs` resolves a glossary term's cross-references against
+        # BOTH registries so a metric reference opens the metric rather than a
+        # false "not in the glossary". Its `get_accessible_tables` hit is the
+        # same #953 stack gate as `_metric`'s, applied for the same reason —
+        # narrowing the metric NAMES it will offer as links, so a reference to
+        # a metric outside the reader's stack is stated rather than offered.
+        # It reads `metric_definitions` and `glossary_terms`; no rows, no
+        # columns, no parquet, no stored profile.
+        "app/api/chat_citation.py::_see_also_refs",
         # ── app-owned tables write-back store (src/data_apps/tables_store.py) ──
         # A server-side PARQUET WRITER, not a read surface: it creates the
         # per-app extract.duckdb inner view (`read_parquet(<glob>)` appears
