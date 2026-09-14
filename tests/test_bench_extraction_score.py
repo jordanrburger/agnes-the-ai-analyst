@@ -5,7 +5,7 @@ import pytest
 
 from scripts.bench_extraction.arms.base import ArmResult, merge
 from scripts.bench_extraction.corpus import load_corpus
-from scripts.bench_extraction.score import score
+from scripts.bench_extraction.score import _entities, _er_collapse, score
 
 _ROOT = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/planted_corpus_small"
 
@@ -126,3 +126,59 @@ def test_merge_combines_per_document_results():
     # aggregate -- `skipped_docs` is the count merge() must not drop
     # (ADDITION B): one arm's routing rate is the only figure it reports.
     assert merged.skipped_docs == 1
+
+
+def test_entities_gives_unkeyed_rows_singleton_folds():
+    """Open Finding 1: `_entities`'s fold key was `r.get("id")` with no guard
+    against a falsy id, so every id-less row collapsed into ONE entity --
+    `type` frozen at the first row's value (`setdefault` never updates an
+    existing entry) while `attrs` was silently overwritten by the last row's
+    values (`dict.update` does). Two unrelated, differently-typed nodes that
+    both lack an `id` must survive folding as two distinct entities with
+    their own type and attrs intact, not merge into one type-corrupted node.
+    """
+    nodes = [
+        {"type": "person", "attrs": {"name": "Alice"}},
+        {"type": "company", "attrs": {"name": "Acme Corp"}},
+    ]
+
+    entities = _entities(nodes)
+
+    assert len(entities) == 2
+    by_type = {e["type"]: e for e in entities}
+    assert set(by_type) == {"person", "company"}
+    assert by_type["person"]["attrs"] == {"name": "Alice"}
+    assert by_type["company"]["attrs"] == {"name": "Acme Corp"}
+
+
+def test_er_collapse_catches_true_duplicates_under_distinct_ids():
+    """Open Finding 2 regression: round 1 removed `_er_collapse`'s id-suffix
+    fallback so it now calls `_node_name` and skips nodes it cannot name --
+    but that fix had no negative test, so a future refactor could reinstate
+    the id fallback without anything failing. Three `finding` nodes (the
+    ontology's `finding` type has no `name` attr, only `finding_type` and
+    `text`) sharing identical `text` under three distinct ids is exactly the
+    entity-resolution collapse this metric exists to catch: an id-suffix
+    fallback would score these as three singleton groups (1.0, "no collapse
+    detected"), which is the bug round 1 removed. Naming by `text` instead
+    correctly folds them into one 3-member group.
+    """
+    nodes = [
+        {
+            "id": "finding:1",
+            "type": "finding",
+            "attrs": {"finding_type": "risk", "text": "Legacy EDI integration is a single point of failure."},
+        },
+        {
+            "id": "finding:2",
+            "type": "finding",
+            "attrs": {"finding_type": "risk", "text": "Legacy EDI integration is a single point of failure."},
+        },
+        {
+            "id": "finding:3",
+            "type": "finding",
+            "attrs": {"finding_type": "risk", "text": "Legacy EDI integration is a single point of failure."},
+        },
+    ]
+
+    assert _er_collapse(nodes) < 1.0

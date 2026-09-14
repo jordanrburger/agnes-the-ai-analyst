@@ -74,10 +74,21 @@ def _entities(rows: Iterable[dict]) -> list[dict]:
     whichever one happened to sort last), indistinguishable from a genuine
     extraction failure. Folding by id first, and unioning attrs across every
     row for that id, is what lets a corpus-perfect arm actually score 1.0.
+
+    Rows WITHOUT a truthy id (missing, ``None``, or ``""``) must NOT fold
+    together just because they share that falsy id -- an arm that leaves
+    `id` unset on several genuinely distinct nodes would otherwise have all
+    of them collapse into one entity, with `type` frozen at the first row's
+    value (`setdefault` doesn't update an existing entry) while `attrs` is
+    silently overwritten by the last row's values (`dict.update` does). Each
+    such row gets its own singleton fold key instead, so it survives as its
+    own entity with its own type and attrs intact.
     """
     out: dict[Any, dict] = {}
-    for r in rows:
-        e = out.setdefault(r.get("id"), {"id": r.get("id"), "type": r.get("type"), "attrs": {}})
+    for i, r in enumerate(rows):
+        row_id = r.get("id")
+        key: Any = row_id if row_id else ("__unkeyed__", i)
+        e = out.setdefault(key, {"id": row_id, "type": r.get("type"), "attrs": {}})
         e["attrs"].update(r.get("attrs") or {})
     return list(out.values())
 
