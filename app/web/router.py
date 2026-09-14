@@ -6997,7 +6997,13 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     ``None`` for every other visit, which leaves the page's own back link
     exactly as it was.
     """
-    raw = request.query_params.get("from_chat") or ""
+    # `getattr`, because `_chrome_ctx` is documented as serving pages
+    # "rendered from a minimal context" and is called with request stubs that
+    # carry only what the page under test needs (see
+    # tests/test_prompts_divergence.py's `_FakeRequest`). A chrome key that
+    # demands a full Request turns every such caller into a 500.
+    params = getattr(request, "query_params", None)
+    raw = (params.get("from_chat") if params else None) or ""
     if not _CHAT_RETURN_ID_RE.match(raw):
         return None
     return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}

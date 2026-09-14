@@ -753,6 +753,20 @@ def test_a_page_opened_from_the_panel_goes_back_to_the_conversation(seeded_app):
     assert "Back to the conversation" not in plain_defs
 
 
+def test_the_back_target_survives_a_request_with_no_query_params():
+    """`chat_return` is a CHROME key, and `_chrome_ctx` is documented as
+    serving pages "rendered from a minimal context" — tests and internal
+    callers hand it request stubs carrying only what the page needs. A chrome
+    key that demands a full Request turns every one of those into a 500, which
+    is how this first showed up (CI, tests/test_prompts_divergence.py)."""
+    from app.web.router import _chat_return
+
+    class _Minimal:
+        pass
+
+    assert _chat_return(_Minimal()) is None
+
+
 def test_the_back_target_is_built_from_an_id_and_never_from_a_url():
     """`?from_chat=` decides where a Back link points on every detail page at
     once, so it is a whitelist of the shape a session id takes — not a path,
