@@ -291,6 +291,11 @@ successor's startup orphan sweep. An operator who sees the
 gives the container. Only a process running the gateway role holds sessions,
 so api/worker replicas have nothing to drain.
 
+Starting the drain also closes the process to new chat work: creating a
+session, attaching to one, or delivering a message is refused from that
+moment, so nothing — including a background agent job still finishing its
+own turn — can leave a session with a running sandbox behind the drain.
+
 ## Agent harness
 
 The engine driving the in-sandbox session is selected through the

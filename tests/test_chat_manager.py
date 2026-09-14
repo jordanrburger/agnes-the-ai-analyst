@@ -15,7 +15,7 @@ import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
-from app.chat.manager import ChatManager, SinkEntry
+from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
@@ -3899,7 +3899,13 @@ def test_shutdown_pause_path_suppresses_notice(tmp_path):
 
 def test_shutdown_pause_failure_falls_back_to_notice(tmp_path):
     """If the pause attempt fails, the session falls back to the kill path —
-    the in-flight turn IS lost there, so the drain notice must fire."""
+    the in-flight turn IS lost there, so the drain notice must fire.
+
+    Drives the REAL ``_pause_live`` with a provider whose ``pause()`` raises
+    (a sidecar that is already going down is the live case), not a stubbed
+    ``_pause_live``: the production implementation catches every pause
+    failure and kills the session ITSELF, which silently skipped the notice
+    — a stub that raises could never have shown that."""
 
     async def _run():
         mgr = _make_pause_manager(tmp_path, linger_seconds=999)
@@ -3910,10 +3916,10 @@ def test_shutdown_pause_failure_falls_back_to_notice(tmp_path):
         await _wait_until(lambda: s.id in mgr._live and mgr._live[s.id].handle is not None and mgr._live[s.id].sinks)
         mgr._live[s.id].turn_in_flight = True
 
-        async def _boom(live):
+        async def _boom(handle):
             raise RuntimeError("pause backend down")
 
-        mgr._pause_live = _boom
+        mgr._provider.pause = _boom
 
         await mgr.shutdown()
 
@@ -3981,7 +3987,7 @@ def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path):
         drained: list[str] = []
         first = next(iter(mgr._live))
 
-        async def _slow_pause(live):
+        async def _slow_pause(live, **kwargs):
             drained.append(live.chat_id)
             if live.chat_id == first:
                 await asyncio.sleep(30)
@@ -4054,6 +4060,80 @@ def test_shutdown_stops_the_idle_reaper(tmp_path):
 
         assert reaper.cancelled() or reaper.done(), "shutdown must stop the idle reaper"
         assert mgr._idle_task is None
+
+    asyncio.run(_run())
+
+
+def test_shutdown_refuses_new_work_once_armed(tmp_path):
+    """Once the drain is armed, nothing may make a session live behind it.
+
+    The worker loop is cancelled AFTER the chat drain, so an `agent_response`
+    handler that already holds the manager is still running while the drain
+    walks `_live`; a session it created afterwards would keep its tasks and
+    sandbox past the lifespan's database close."""
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+
+        await mgr.shutdown()
+
+        with pytest.raises(ChatShuttingDown):
+            await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        with pytest.raises(ChatShuttingDown):
+            await mgr.attach("chat_whatever", FakeWS())
+        with pytest.raises(ChatShuttingDown):
+            await mgr.send_user_message("chat_whatever", "hello?")
+
+    asyncio.run(_run())
+
+
+def test_shutdown_resweeps_a_session_that_slipped_in(tmp_path):
+    """A caller already INSIDE create_session/attach when the gate went up
+    lands its session a moment after the first snapshot. The drain re-sweeps
+    `_live` instead of walking one snapshot, so that session is drained too
+    rather than left owning a sandbox past teardown."""
+
+    async def _run():
+        mgr = _make_kill_manager(tmp_path)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC)
+        latecomer = LiveSession(
+            chat_id="chat_latecomer",
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=now,
+            last_activity=now,
+        )
+        drained: list[str] = []
+        real_drain = mgr._drain_one_on_shutdown
+
+        async def _drain(live):
+            drained.append(live.chat_id)
+            if live.chat_id == s.id:
+                # The race: a session registered while the first sweep runs.
+                mgr._live["chat_latecomer"] = latecomer
+            await real_drain(live)
+
+        mgr._drain_one_on_shutdown = _drain
+
+        await mgr.shutdown()
+
+        assert "chat_latecomer" in drained, f"the re-sweep must reach it; got {drained}"
+
+        attach_task.cancel()
+        try:
+            await attach_task
+        except (asyncio.CancelledError, Exception):
+            pass
 
     asyncio.run(_run())
 

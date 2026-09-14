@@ -11,3 +11,11 @@
   session resumes from its persisted sandbox refs; an unkilled sandbox is
   reclaimed by the successor's startup orphan sweep). Non-gateway replicas have
   no manager and so nothing to drain.
+- **A failed sandbox pause during shutdown no longer kills the session
+  silently.** The fallback to kill now sends the in-flight turn its "please
+  resend" notice first, which the old path skipped whenever the provider's
+  `pause()` raised (a sidecar already going down being the obvious case).
+- **Starting the drain closes chat to new work.** Creating, attaching to, or
+  delivering a message to a session once shutdown has begun is refused
+  outright, so an in-flight background agent job cannot leave a session with a
+  running sandbox behind the drain and past the database close.

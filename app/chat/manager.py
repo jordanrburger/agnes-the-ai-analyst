@@ -337,6 +337,21 @@ class SessionNotFound(Exception):
     pass
 
 
+class ChatShuttingDown(Exception):
+    """Raised once :meth:`ChatManager.shutdown` has begun draining.
+
+    The drain pauses or kills the sessions that are live when it starts; a
+    session created (or resumed) behind it would own tasks and a sandbox
+    that nothing is left to tear down — the lifespan is already on its way
+    to closing the databases. So every entry point that can make a session
+    live refuses from that moment: an in-flight caller (typically the
+    ``agent_response`` job handler, whose worker loop is cancelled AFTER
+    the drain) gets a clean, typed refusal it can report and the successor
+    process can retry, rather than silently leaking a live session past
+    teardown.
+    """
+
+
 #: Track C7 (@delegation MVP) — depth-1 only. A session already at this
 #: ``LiveSession.delegation_depth`` (i.e. itself a delegate target) may not
 #: delegate further.
@@ -638,6 +653,10 @@ class ChatManager:
         self._config = config
         self._live: dict[str, LiveSession] = {}
         self._idle_task: asyncio.Task | None = None
+        #: Set by :meth:`shutdown` before it snapshots the live sessions —
+        #: see :class:`ChatShuttingDown`. Never cleared: a manager whose
+        #: drain has run is finished, and the process is on its way down.
+        self._shutting_down = False
         # Per-user message-rate window (chat-msgs:...) and daily token spend
         # (chat-tokens:...) now live in the coordination backend (see
         # _msg_window_key / _daily_token_keys below) instead of process-local
@@ -1168,6 +1187,7 @@ class ChatManager:
     ) -> ChatSession:
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
+        self._refuse_if_shutting_down("create a session")
         # De-dupe Slack DM / thread to existing live session — BEFORE the
         # concurrency cap, matching the producer twin's documented order
         # (resolve_or_create_slack_session: "De-dupes FIRST — an existing
@@ -1370,6 +1390,15 @@ class ChatManager:
                 return False
             await asyncio.sleep(0.1)
 
+    def _refuse_if_shutting_down(self, what: str) -> None:
+        """Raise :class:`ChatShuttingDown` once the drain has been armed.
+
+        One helper rather than three inline checks so the entry points that
+        can make a session live — create, attach, deliver — refuse with one
+        message and one type."""
+        if self._shutting_down:
+            raise ChatShuttingDown(f"the chat server is shutting down; cannot {what}")
+
     async def shutdown(self, *, budget_s: float | None = None) -> None:
         """Gracefully shut down all live sessions.
 
@@ -1395,6 +1424,13 @@ class ChatManager:
         duplicate turn. Best-effort and per-session isolated; a broadcast
         failure never blocks the rest of the drain.
 
+        Arming the drain closes the manager to new work: every entry point
+        that could make a session live afterwards raises
+        :class:`ChatShuttingDown` (see there), and the loop below re-sweeps
+        ``_live`` rather than walking one snapshot, so a caller that was
+        already inside ``create_session``/``attach`` when the gate went up
+        cannot leave a session with tasks and a sandbox behind the drain.
+
         ``budget_s`` bounds the WHOLE drain. Pausing or killing a session is
         remote work (a sidecar/engine round-trip each) done one session at a
         time, so N live sessions on a slow backend could otherwise hold the
@@ -1410,47 +1446,74 @@ class ChatManager:
         and an unkilled kill-mode sandbox is reclaimed by the successor's
         startup ``reap_orphan_sandboxes`` sweep.
         """
+        # Armed BEFORE anything else, and before the first snapshot below:
+        # from here on no caller may make a session live behind the drain
+        # (see ChatShuttingDown).
+        self._shutting_down = True
+
+        # The deadline starts HERE, not after the reaper stops: cancelling the
+        # reaper mid-sweep can itself wait on remote work (a destroy call), and
+        # a bound that starts after it would not be the whole-drain bound this
+        # method advertises.
+        deadline = None if budget_s is None else time.monotonic() + max(budget_s, 0.0)
+
+        def _remaining() -> float | None:
+            return None if deadline is None else deadline - time.monotonic()
+
         # The idle reaper pauses/kills sessions on its own 60s tick. Leaving
         # it running across the drain lets it mutate the very sessions this
         # loop is walking (and leaves a task pending when the loop closes),
         # so stop it first — nothing it does is wanted once the process is
-        # going down.
+        # going down. It is already cancelled by the time we wait on it, so a
+        # timed-out wait simply moves on.
         idle_task = self._idle_task
         if idle_task is not None and not idle_task.done():
             idle_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await idle_task
+                await asyncio.wait_for(idle_task, timeout=_remaining())
         self._idle_task = None
 
-        deadline = None if budget_s is None else time.monotonic() + max(budget_s, 0.0)
-        chat_ids = list(self._live.keys())
-        for drained_count, chat_id in enumerate(chat_ids):
-            live = self._live.get(chat_id)
-            if live is None:
-                continue
-            remaining: float | None = None
-            if deadline is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0.0:
-                    self._log_drain_budget_exhausted(len(chat_ids) - drained_count, len(chat_ids))
-                    return
-            try:
-                # timeout=None is an unbounded wait, which is what the
-                # no-budget default wants.
-                await asyncio.wait_for(self._drain_one_on_shutdown(live), timeout=remaining)
-            except TimeoutError:
-                # `remaining` WAS the whole remaining budget, so there is
-                # none left for the sessions behind this one either.
-                self._log_drain_budget_exhausted(len(chat_ids) - drained_count, len(chat_ids))
+        # Re-sweep rather than walk one snapshot: a caller already INSIDE
+        # create_session/attach when the gate above was armed can still land
+        # a live session a moment after the first snapshot is taken, and a
+        # session nothing drains keeps its tasks and sandbox past the
+        # lifespan's database close. Each chat_id is drained at most once, so
+        # this terminates even if a drain leaves the entry in `_live`.
+        handled: set[str] = set()
+        while True:
+            pending = [chat_id for chat_id in list(self._live.keys()) if chat_id not in handled]
+            if not pending:
                 return
+            for chat_id in pending:
+                handled.add(chat_id)
+                live = self._live.get(chat_id)
+                if live is None:
+                    continue
+                remaining = _remaining()
+                if remaining is not None and remaining <= 0.0:
+                    # `chat_id` is already in `handled` but was never
+                    # attempted — report it as undrained, which it is.
+                    self._log_drain_budget_exhausted(handled - {chat_id})
+                    return
+                try:
+                    # timeout=None is an unbounded wait, which is what the
+                    # no-budget default wants.
+                    await asyncio.wait_for(self._drain_one_on_shutdown(live), timeout=remaining)
+                except TimeoutError:
+                    # `remaining` WAS the whole remaining budget, so there is
+                    # none left for the sessions behind this one either. This
+                    # one was cancelled mid-drain, so it counts as undrained.
+                    self._log_drain_budget_exhausted(handled - {chat_id})
+                    return
 
-    def _log_drain_budget_exhausted(self, undrained: int, total: int) -> None:
+    def _log_drain_budget_exhausted(self, handled: set[str]) -> None:
+        undrained = [chat_id for chat_id in list(self._live.keys()) if chat_id not in handled]
         logger.warning(
-            "chat shutdown drain budget exhausted — %d of %d live session(s) left undrained; "
+            "chat shutdown drain budget exhausted — %d live session(s) left undrained (%s); "
             "raise AGNES_DRAIN_TIMEOUT_S (staying under the container's stop_grace_period) "
             "if this recurs",
-            undrained,
-            total,
+            len(undrained),
+            ", ".join(undrained[:10]) or "-",
         )
 
     async def _drain_one_on_shutdown(self, live: LiveSession) -> None:
@@ -1459,7 +1522,10 @@ class ChatManager:
         chat_id = live.chat_id
         if live.state == SessionState.ACTIVE and self._config.on_detach == "pause":
             try:
-                await self._pause_live(live)
+                # kill_on_failure=False: a failed pause must come back HERE so
+                # the in-flight turn gets its notice before anything kills the
+                # session (_pause_live's own fallback would kill it silently).
+                await self._pause_live(live, kill_on_failure=False)
                 return
             except Exception:
                 logger.exception("shutdown pause failed for %s — killing instead", chat_id)
@@ -1556,6 +1622,11 @@ class ChatManager:
         until it wants to disconnect, then calling detach_sink().
         """
         async with self._get_session_lock(chat_id):
+            # Inside the lock, so an attach that wins the lock just as the
+            # drain arms the gate still sees it: every branch below either
+            # spawns/resumes a sandbox or seats a sink on one the drain is
+            # about to tear down.
+            self._refuse_if_shutting_down("attach to a session")
             live = self._live.get(chat_id)
             if live is not None and live.state == SessionState.ACTIVE:
                 self._cancel_linger(live)
@@ -1976,7 +2047,7 @@ class ChatManager:
             return  # a sink came back, or state already changed
         await self._pause_live(live)
 
-    async def _pause_live(self, live: LiveSession) -> None:
+    async def _pause_live(self, live: LiveSession, *, kill_on_failure: bool = True) -> None:
         """Snapshot the sandbox and mark the session PAUSED.
 
         Sets state=PAUSED FIRST so _wait_for_exit_and_respawn (which holds
@@ -1984,6 +2055,16 @@ class ChatManager:
         subsequent EOF as intentional rather than a crash.
         Folds the current active segment into active_seconds_accum so the
         max_session_seconds cap counts only real active time.
+
+        ``kill_on_failure=False`` makes a failed provider pause RAISE instead
+        of quietly falling back to ``kill()`` here. Only the shutdown drain
+        passes it, and it needs the difference: killing a session whose turn
+        is in flight without first telling the user leaves the composer
+        wedged in the "running" state forever, which is the exact bug the
+        drain notice exists to fix — and the notice has to reach the sinks
+        BEFORE kill() tears them down. The state is restored to ACTIVE either
+        way, so the caller's own ``kill()`` still does teardown +
+        partial-save.
         """
         # Fold active-time segment before changing state.
         if live.state == SessionState.ACTIVE:
@@ -2005,8 +2086,10 @@ class ChatManager:
             if live.handle is not None:
                 await self._provider.pause(live.handle)
         except Exception:
-            logger.exception("pause failed for %s — falling back to kill", live.chat_id)
             live.state = SessionState.ACTIVE  # let kill() handle teardown + partial-save
+            if not kill_on_failure:
+                raise
+            logger.exception("pause failed for %s — falling back to kill", live.chat_id)
             await self.kill(live.chat_id, reason="pause_failed")
             return
         await self._install_runner(live, None)
@@ -4540,6 +4623,10 @@ class ChatManager:
         inside ``_resume_live``, never the reverse), matching ``attach()``'s
         existing order, so no new deadlock is introduced.
         """
+        # Refused once the drain is armed: this method resumes a PAUSED
+        # session (and spawns one from a repo row), so a message landing
+        # behind the drain would wake a session it has already paused.
+        self._refuse_if_shutting_down("deliver a message")
         # Fast path only: a duplicate this process already accepted is dropped
         # before it can spawn a sandbox. The authoritative check is the atomic
         # claim at the persist below — this one is a check-then-act and cannot
