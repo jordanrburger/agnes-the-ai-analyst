@@ -698,6 +698,11 @@ def test_baseline_arm_uses_the_production_extractor_and_reports_usage():
     assert result.calls == 1
     assert result.input_tokens == 100
     assert result.output_tokens == 20
+    # Cache accounting must be wired even when this stub reports none: the real
+    # extractor sets an ephemeral cache breakpoint on the system prompt, and a
+    # silently-zero cache field would mis-price the arm the cost bar is a ratio of.
+    assert result.cache_read_tokens == 0
+    assert result.cache_creation_tokens == 0
     assert result.seconds > 0
     assert [n["id"] for n in result.nodes] == ["client:acme"]
 
@@ -772,32 +777,58 @@ class ClaudeArm:
             mapping=None,
             user_message=build_user_message(metadata, doc.text),
         )
-        before_in, before_out, before_calls = self._usage()
+        before = self._usage()
         started = time.perf_counter()
         outcome = extract_one(self._extractor, work, retry_mode=self._retry_mode)
         elapsed = time.perf_counter() - started
-        after_in, after_out, after_calls = self._usage()
+        after = self._usage()
+        delta = {k: after[k] - before[k] for k in after}
 
         return ArmResult(
             nodes=list(getattr(outcome, "nodes", []) or []),
             edges=list(getattr(outcome, "edges", []) or []),
-            input_tokens=after_in - before_in,
-            output_tokens=after_out - before_out,
-            calls=after_calls - before_calls,
+            input_tokens=delta["input_tokens"],
+            output_tokens=delta["output_tokens"],
+            cache_read_tokens=delta["cache_read_input_tokens"],
+            cache_creation_tokens=delta["cache_creation_input_tokens"],
+            calls=delta["calls"],
             seconds=elapsed,
             model=self._model,
         )
 
-    def _usage(self) -> tuple[int, int, int]:
+    #: The four token kinds the real extractor accounts for, plus the call
+    #: count. Cache tokens are NOT optional here: `_Extractor` sets a
+    #: `cache_control: {"type": "ephemeral"}` breakpoint on the system prompt
+    #: (facts_extraction.py), so a run may genuinely cache the prompt+ontology
+    #: prefix -- priced at 1.25x input to write and 0.1x to read. Dropping them
+    #: would mis-state A0's cost, which is the number the hybrid arm's bar is a
+    #: ratio OF. Capturing them also settles empirically whether that prefix
+    #: caches at all, which the cost-levers spec left open.
+    _USAGE_FIELDS = (
+        "input_tokens",
+        "output_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "calls",
+    )
+
+    def _usage(self) -> dict[str, int]:
         usage = getattr(self._extractor, "usage", None) or self._extractor
-        return (
-            int(getattr(usage, "input_tokens", 0) or 0),
-            int(getattr(usage, "output_tokens", 0) or 0),
-            int(getattr(usage, "calls", 0) or 0),
-        )
+        out: dict[str, int] = {}
+        for field in self._USAGE_FIELDS:
+            value = usage.get(field) if isinstance(usage, dict) else getattr(usage, field, 0)
+            out[field] = int(value or 0)
+        return out
 ```
 
-**Implementation note for the engineer:** `_Work.__init__` and `_Extractor`'s usage accounting are private. Read `connectors/sharepoint/facts_extraction.py` around `class _Work`, `class _Extractor` and `def extract_one` FIRST and adjust the keyword names and the `_usage()` accessor to whatever those actually expose. The test's assertions on `calls`/`input_tokens`/`output_tokens` are the contract; the accessor path is not. If `extract_one` returns a `_DocResult` whose fields are named differently, follow the real names.
+**Implementation note for the engineer:** `_Extractor`'s usage accumulator is a plain dict in the
+real code (it initialises `input_tokens`/`output_tokens`/`cache_creation_input_tokens`/
+`cache_read_input_tokens` keys), which is why `_usage` above handles both a dict and an object.
+Read the real accumulator and follow its actual shape and key names. Note the naming seam: the
+extractor uses `cache_read_input_tokens` while `ArmResult` uses `cache_read_tokens` — map between
+them, do not rename either side.
+
+`_Work.__init__` and `_Extractor`'s usage accounting are private. Read `connectors/sharepoint/facts_extraction.py` around `class _Work`, `class _Extractor` and `def extract_one` FIRST and adjust the keyword names and the `_usage()` accessor to whatever those actually expose. The test's assertions on `calls`/`input_tokens`/`output_tokens` are the contract; the accessor path is not. If `extract_one` returns a `_DocResult` whose fields are named differently, follow the real names.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -879,7 +910,10 @@ class _FakeModel:
         return {"relation_extraction": {}}
 
     def extract_json(self, text, schema, **kw):
-        return {"client": {"name": self._name, "revenue_usd_estimate": "200000000"}}
+        # Mirrors the REAL observed shape: node type -> LIST of records,
+        # each attribute value a {"text", "confidence"} dict.
+        return {"client": [{"revenue_usd_estimate": {"text": "200000000", "confidence": 0.9},
+                            "name": {"text": "SHOULD BE IGNORED", "confidence": 0.9}}]}
 
 
 def test_attr_schema_is_built_from_the_ontology_fields():
@@ -887,6 +921,25 @@ def test_attr_schema_is_built_from_the_ontology_fields():
     built = attr_schema_for("engagement", schema)
     assert "engagement" in built
     assert any(entry.startswith("sow_date::") for entry in built["engagement"])
+
+
+def test_flatten_attr_record_handles_every_observed_shape():
+    from scripts.bench_extraction.arms.gliner import _flatten_attr_record
+
+    # triple-colon field spec -> {attr: {"text", "confidence"}}
+    assert _flatten_attr_record([{"sow_date": {"text": "November 3, 2025", "confidence": 0.99}}]) == {
+        "sow_date": "November 3, 2025"
+    }
+    # bare field names -> {attr: [{"text", "confidence"}]}
+    assert _flatten_attr_record([{"price_usd": [{"text": "$412,000", "confidence": 0.88}]}]) == {
+        "price_usd": "$412,000"
+    }
+    # fused create_schema() path -> plain scalars
+    assert _flatten_attr_record([{"sow_date": "November 3, 2025"}]) == {"sow_date": "November 3, 2025"}
+    # a bare dict rather than a list, and the empty cases
+    assert _flatten_attr_record({"sow_date": {"text": "x"}}) == {"sow_date": "x"}
+    assert _flatten_attr_record(None) == {}
+    assert _flatten_attr_record([]) == {}
 
 
 def test_typed_attributes_land_on_the_node():
@@ -900,6 +953,31 @@ def test_typed_attributes_land_on_the_node():
     assert node["attrs"].get("revenue_usd_estimate") == "200000000"
     # An attribute the ontology does NOT declare for this type must not.
     assert "sow_date" not in node["attrs"]
+
+
+def test_name_is_not_invented_on_a_type_that_has_no_name_attr():
+    """`finding` is the ontology's only node type without `name`. Inventing
+    one there would be scored against ground truth's `text` and never match."""
+    schema = render_for_gliner(load_model(_YAML))
+    assert "name" not in schema.attrs["finding"]
+    assert "name" in schema.attrs["client"]
+
+    docs, _ = load_corpus(_ROOT)
+    doc = docs[0]
+
+    class _FindingModel(_FakeModel):
+        def extract_entities(self, text, labels, **kw):
+            start = text.index(self._name)
+            return {"entities": {"finding": [{"text": self._name, "start": start,
+                                              "end": start + len(self._name), "confidence": 0.9}]}}
+
+        def extract_json(self, text, schema, **kw):
+            return {"finding": [{"text": {"text": "a real finding sentence", "confidence": 0.9}}]}
+
+    result = GlinerArm(schema=schema, model=_FindingModel(doc.chunk_texts[0])).run(doc)
+    node = next(n for n in result.nodes if n["type"] == "finding")
+    assert "name" not in node["attrs"]
+    assert node["attrs"]["text"] == "a real finding sentence"
 
 
 def test_gliner_quotes_are_verbatim_by_construction():
@@ -987,6 +1065,38 @@ def valid_endpoints(edge_type: str, src_type: str, dst_type: str, schema: Gliner
     return (want_src in ("*", src_type)) and (want_dst in ("*", dst_type))
 
 
+def _flatten_attr_record(raw: Any) -> dict[str, str]:
+    """`extract_json`'s real return, flattened to `{attr: value}`.
+
+    OBSERVED live against fastino/gliner2.5-multi-v1 (gliner2 2.0.0), NOT
+    taken from documentation::
+
+        {"engagement": [{"sow_date":  {"text": "November 3, 2025", "confidence": 0.99},
+                         "price_usd": {"text": "$412,000",         "confidence": 0.99}}]}
+
+    Three shapes occur and all three are handled: the node type maps to a
+    LIST of records (not a flat mapping -- calling ``.items()`` on it raises
+    AttributeError); each attribute value is a ``{"text", "confidence"}``
+    dict with a triple-colon field spec, a LIST of such dicts with bare field
+    names, or a plain scalar via the fused ``create_schema()`` path.
+    """
+    if not raw:
+        return {}
+    records = raw if isinstance(raw, list) else [raw]
+    flat: dict[str, str] = {}
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        for attr, value in record.items():
+            if isinstance(value, list):
+                value = value[0] if value else None
+            if isinstance(value, dict):
+                value = value.get("text")
+            if value not in (None, "") and attr not in flat:
+                flat[attr] = str(value)
+    return flat
+
+
 def attr_schema_for(node_type: str, schema: GlinerSchema) -> dict[str, list[str]]:
     """The extract_json field spec for one node type, from the ontology.
 
@@ -1019,9 +1129,17 @@ class GlinerArm:
                     node_id = f"{ent_type}:{slug(span['text'])}"
                     types_by_id[node_id] = ent_type
                     quote = expand_to_sentence(chunk, span["start"], span["end"])
+                    # `name` is set ONLY where the ontology declares it. The
+                    # span always drives the node id, but inventing a `name`
+                    # on a type that has none (the ontology's `finding` carries
+                    # `finding_type`/`text` instead) both violates the ontology
+                    # and defeats the scorer: relaxed matching falls through
+                    # name -> text -> title, so a fabricated `name` would be
+                    # compared against ground truth's `text` and never match.
+                    attrs = {"name": span["text"]} if "name" in self._schema.attrs.get(ent_type, []) else {}
                     node = nodes.setdefault(
                         node_id,
-                        {"id": node_id, "type": ent_type, "attrs": {"name": span["text"]}, "evidence": []},
+                        {"id": node_id, "type": ent_type, "attrs": attrs, "evidence": []},
                     )
                     node["evidence"].append({"doc_id": doc.doc_id, "quote": quote})
 
@@ -1032,7 +1150,7 @@ class GlinerArm:
                 if not fields:
                     continue
                 got = self._model.extract_json(chunk, fields, include_confidence=True) or {}
-                values = got.get(ent_type) or {}
+                values = _flatten_attr_record(got.get(ent_type))
                 declared = set(self._schema.attrs.get(ent_type, []))
                 for node_id, node_type in types_by_id.items():
                     if node_type != ent_type or node_id not in nodes:
@@ -1084,7 +1202,7 @@ to match reality. The fake must mirror the real contract, not define a convenien
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `.venv/bin/pytest tests/test_bench_extraction_arm_gliner.py -v -m "not slow"`
-Expected: PASS (5 passed)
+Expected: PASS (7 passed)
 
 Then install the model and run the slow test once:
 ```bash
@@ -1654,6 +1772,15 @@ def test_report_writes_json_and_markdown_with_every_arm(tmp_path):
     assert "amortised" in text.lower()
 
 
+def test_an_arm_that_cited_nothing_never_renders_as_perfect_evidence(tmp_path):
+    """evidence_validity is 1.0 when an arm cited nothing at all. Rendering
+    that as "1.000" would rank silence above correct citation."""
+    boards = {"A1": Scoreboard(docs=23, evidence_validity=1.0, evidence_count=0)}
+    text = write_report(boards, {"tier": "1", "evidence_ceiling": 0.9574}, tmp_path).read_text()
+    assert "1.000" not in text
+    assert "no citations" in text
+
+
 def test_report_refuses_to_compare_against_a_documented_baseline(tmp_path):
     boards = {"A1": Scoreboard(docs=23, cost_usd=0.0)}
     text = write_report(boards, {"tier": "1"}, tmp_path).read_text()
@@ -1706,9 +1833,18 @@ def write_report(boards: dict[str, Scoreboard], meta: dict[str, Any], out_dir: P
         b = boards[name]
         cost = "amortised container time" if name in _ZERO_TOKEN_ARMS else f"${b.cost_usd:.4f}"
         trap = "pass" if b.fabrication_trap_passed else "FAIL"
+        # Evidence is rendered against the corpus ceiling, and ALWAYS with the
+        # count: the ratio alone reports 1.000 for an arm that cited nothing,
+        # which would otherwise outrank an arm that cited correctly.
+        ceiling = float(meta.get("evidence_ceiling") or 1.0)
+        evidence = (
+            f"{b.evidence_validity:.3f} ({b.evidence_count} cited"
+            + (f", ceiling {ceiling:.3f}" if ceiling < 1.0 else "")
+            + ")"
+        ) if b.evidence_count else "no citations"
         lines.append(
             f"| {name} | {b.docs} | {b.node_f1_exact:.3f} | {b.node_f1_relaxed:.3f} | "
-            f"{b.edge_f1:.3f} | {b.evidence_validity:.3f} | {trap} | {b.er_collapse:.3f} | "
+            f"{b.edge_f1:.3f} | {evidence} | {trap} | {b.er_collapse:.3f} | "
             f"{cost} | {b.seconds:.1f}s |"
         )
     lines += [
@@ -1755,7 +1891,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.bench_extraction.arms.base import merge  # noqa: E402
+from scripts.bench_extraction.arms.base import ArmResult, merge  # noqa: E402
 from scripts.bench_extraction.corpus import load_corpus  # noqa: E402
 from scripts.bench_extraction.noise import inject  # noqa: E402
 from scripts.bench_extraction.ontology import (  # noqa: E402
@@ -1841,16 +1977,34 @@ def _run(args: argparse.Namespace) -> int:
                   f"(< {_MIN_EVIDENCE_SURVIVAL:.0%}); the tier would measure the harness.", file=sys.stderr)
             return 2
 
+    # The corpus's OWN ground truth does not score 1.0 against the production
+    # verbatim gate: two of its planted quotes lead with a '"' character, which
+    # `_is_meaningful_quote` structurally rejects. Measure that ceiling instead
+    # of pretending it is 1.0, so an arm at the ceiling reads as 100% of
+    # achievable rather than as ~4% fabrication. The fixture is NOT edited to
+    # "fix" this -- doc_id is a content hash, so changing a planted document
+    # would invalidate every ground-truth id.
+    ceiling = score(
+        ArmResult(nodes=list(truth["nodes"]), edges=list(truth["edges"])), truth, docs
+    ).evidence_validity
+
     arms = _build_arms(args.arms.split(","), schema, ontology_text, args.threads)
     boards = {}
     for name, arm in arms.items():
         results = [arm.run(doc) for doc in docs]
         boards[name] = score(merge(results), truth, docs)
         if name == "A3":
-            print(f"A3 routed away {arm.routing_rate:.1%} of documents (no dollar figure — spec §7)")
+            routed = boards[name].skipped_docs
+            print(f"A3 routed away {routed}/{len(docs)} documents "
+                  f"({routed / len(docs):.1%}) — routing rate only, no dollar figure (spec §7)")
 
     out = Path(args.out) / f"tier-{args.tier}"
-    path = write_report(boards, {"tier": args.tier, "threads": args.threads, "gliner_model": _MODEL_ID}, out)
+    path = write_report(
+        boards,
+        {"tier": args.tier, "threads": args.threads, "gliner_model": _MODEL_ID,
+         "evidence_ceiling": round(ceiling, 4)},
+        out,
+    )
     print(f"wrote {path}")
     return 0
 
@@ -1924,7 +2078,7 @@ if __name__ == "__main__":
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `.venv/bin/pytest tests/test_bench_extraction_report.py -v`
-Expected: PASS (2 passed)
+Expected: PASS (3 passed)
 
 Then the full bench test set plus the impacted lane:
 ```bash
