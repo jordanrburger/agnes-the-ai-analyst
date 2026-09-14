@@ -1560,13 +1560,9 @@ class ChatManager:
         # task that swallows `CancelledError` would hold the shutdown open
         # through the very bound meant to stop it. `wait` just returns what is
         # still pending and leaves it to the dying process.
-        _done, pending = await asyncio.wait(
-            prewarms, timeout=None if remaining is None else max(remaining, 0.0)
-        )
+        _done, pending = await asyncio.wait(prewarms, timeout=None if remaining is None else max(remaining, 0.0))
         if pending:
-            logger.warning(
-                "chat shutdown: %d pre-warm(s) did not settle within the drain budget", len(pending)
-            )
+            logger.warning("chat shutdown: %d pre-warm(s) did not settle within the drain budget", len(pending))
 
     async def _await_inflight_activation(self, remaining: float | None) -> bool:
         """Wait for ONE in-flight session activation to settle.
@@ -2128,7 +2124,7 @@ class ChatManager:
         async def _run() -> None:
             try:
                 await prepare(chat_id=chat_id, user_email=user_email)
-            except Exception:  # noqa: BLE001 - speculative work never surfaces
+            except Exception:
                 logger.debug("chat %s: pre-warm failed", chat_id, exc_info=True)
             finally:
                 self._prewarm_inflight.discard(chat_id)
@@ -3496,9 +3492,109 @@ class ChatManager:
 
         task.add_done_callback(_forget)
 
+    async def harvest_session_now(self, session_id: str) -> HarvestSummary:
+        """Copy whatever this session wrote to ``outputs/`` out of the
+        sandbox and into the object store + ``agent_artifacts`` — the ONE
+        harvest both call sites run (#2268, spec 2026-09-15).
+
+        Callers: the turn-end hook (``_harvest_turn_artifacts``) and
+        ``DELETE /api/v1/sessions/{id}`` (``app/api/agent_sessions.py``),
+        which awaits this BEFORE ``kill()`` tears the sandbox down.
+
+        Attribution comes from the SESSION row, never from whoever is live or
+        whoever is deleting: ``users_repo().get_by_email(session.user_email)``
+        for the owner, ``session.agent_id`` (nullable) for the agent. A
+        creator email that no longer resolves to a user row skips the harvest
+        and logs — it is never re-attributed to another identity.
+
+        Budget is the remaining PER-SESSION one (``chat_session_budget``), so
+        calling this again at delete time neither re-reads what an earlier
+        turn already stored nor re-opens a cap the session has already spent.
+
+        Never raises: a delivered answer must not become an error, and a
+        delete must not fail, because a harvest did.
+        """
+        from app.chat import artifact_harvest
+        from app.chat.artifact_harvest import (
+            HarvestSummary,
+            chat_session_budget,
+            harvest_session_artifacts,
+        )
+
+        session = self._repo.get_session(session_id)
+        agent_id = getattr(session, "agent_id", None)
+
+        def _skip(reason: str, owner_user_id: str | None = None) -> HarvestSummary:
+            return HarvestSummary(
+                session_id=session_id,
+                agent_id=agent_id,
+                owner_user_id=owner_user_id,
+                skipped=reason,
+            )
+
+        try:
+            if artifact_harvest.object_store() is None:
+                # Nowhere to put the bytes (signed-URL distribution not
+                # configured). Checked FIRST so an instance without an object
+                # store spends nothing per turn — no user lookup, no engine
+                # token mint, no listing round trip.
+                logger.debug(
+                    "artifact harvest: object store not configured — skipping session %s",
+                    session_id,
+                )
+                return _skip("no_object_store")
+
+            owner_email = getattr(session, "user_email", None)
+            if not owner_email:
+                logger.debug("artifact harvest: no session row for %s — skipping", session_id)
+                return _skip("no_session_row")
+
+            owner_user_id = (users_repo().get_by_email(owner_email) or {}).get("id")
+            if not owner_user_id:
+                logger.debug(
+                    "artifact harvest: no user row for %s — skipping session %s",
+                    owner_email,
+                    session_id,
+                )
+                return _skip("no_user_row")
+
+            live = self._live.get(session_id)
+            if live is None:
+                # Already torn down, paused with no handle, or never spawned a
+                # sandbox at all (a session created but never messaged).
+                return _skip("not_live", owner_user_id)
+
+            budget = chat_session_budget(session_id)
+            if budget is None:
+                # At the session cap. chat_session_budget already logged it;
+                # nothing already harvested is touched.
+                return _skip("at_cap", owner_user_id)
+            max_bytes, max_files = budget
+
+            handle = await self._artifact_files_handle(live)
+            if handle is None:
+                return _skip("no_files_handle", owner_user_id)
+
+            artifacts = await harvest_session_artifacts(
+                session_id,
+                agent_id,
+                owner_user_id,
+                handle,
+                max_bytes=max_bytes,
+                max_files=max_files,
+            )
+            return HarvestSummary(
+                session_id=session_id,
+                agent_id=agent_id,
+                owner_user_id=owner_user_id,
+                artifacts=artifacts,
+            )
+        except Exception:
+            logger.exception("artifact harvest failed for %s — the caller is unaffected", session_id)
+            return _skip("error")
+
     async def _harvest_turn_artifacts(self, live: LiveSession) -> None:
-        """Copy the files this session wrote to ``outputs/`` out of the
-        sandbox and into the object store + ``agent_artifacts`` (#2268).
+        """Turn-end hook: harvest this session's ``outputs/`` (#2268).
 
         A chat deliverable used to live only inside the sandbox, so once the
         idle reaper paused the session its files were gone — for
@@ -3512,56 +3608,10 @@ class ChatManager:
         are read (``harvest_session_artifacts``), so an unchanged
         ``outputs/`` costs exactly that listing.
 
-        Never raises: this hangs off a completed chat turn, and no failure
-        here — object store down, system DB unreachable, engine timeout —
-        may turn a delivered answer into an error.
+        A thin wrapper on purpose: ``harvest_session_now`` is the shared
+        implementation the delete path runs too, so a fix here reaches both.
         """
-        try:
-            from app.chat import artifact_harvest
-
-            if artifact_harvest.object_store() is None:
-                # Nowhere to put the bytes (signed-URL distribution not
-                # configured). Checked FIRST so an instance without an object
-                # store spends nothing per turn — no user lookup, no engine
-                # token mint, no listing round trip.
-                logger.debug(
-                    "artifact harvest: object store not configured — skipping session %s",
-                    live.chat_id,
-                )
-                return
-
-            owner_user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
-            if not owner_user_id:
-                logger.debug(
-                    "artifact harvest: no user row for %s — skipping session %s",
-                    live.user_email,
-                    live.chat_id,
-                )
-                return
-
-            from app.chat.artifact_harvest import chat_session_budget, harvest_session_artifacts
-
-            budget = chat_session_budget(live.chat_id)
-            if budget is None:
-                # At the session cap. chat_session_budget already logged it;
-                # nothing already harvested is touched.
-                return
-            max_bytes, max_files = budget
-
-            handle = await self._artifact_files_handle(live)
-            if handle is None:
-                return
-            session = self._repo.get_session(live.chat_id)
-            await harvest_session_artifacts(
-                live.chat_id,
-                getattr(session, "agent_id", None),
-                owner_user_id,
-                handle,
-                max_bytes=max_bytes,
-                max_files=max_files,
-            )
-        except Exception:
-            logger.exception("artifact harvest failed for %s — the turn is unaffected", live.chat_id)
+        await self.harvest_session_now(live.chat_id)
 
     async def _artifact_files_handle(self, live: LiveSession):
         """The sandbox file API the harvest reads ``outputs/`` through, or
