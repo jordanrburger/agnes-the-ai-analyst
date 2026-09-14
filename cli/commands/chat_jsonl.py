@@ -428,6 +428,23 @@ class Output:
         self._stream.flush()
 
 
+class _SignalState:
+    """The one thing a signal handler is allowed to touch: a plain attribute.
+
+    Shared between `_install_signal_handlers` (which must never take a lock
+    or write to stdout from inside the handler) and everything that needs
+    to observe a signal — `run_jsonl`'s pre-`Coordinator` startup checks,
+    and, once a `Coordinator` exists, its `signal_reason` property (a thin
+    wrapper over this same object, so both sides always see one value).
+    Installed immediately after `HELLO`, before any network call, so a
+    signal delivered during the open/resume-session round trips — before
+    any `Coordinator` exists to catch it any other way — is still caught.
+    """
+
+    def __init__(self) -> None:
+        self.reason: str | None = None
+
+
 class Coordinator:
     """Owns one session's `send`/`cancel`/pool/delete lifecycle and stdout.
 
@@ -477,6 +494,7 @@ class Coordinator:
         upload_runner: Callable[[Callable[[], None]], bool] | None = None,
         hard_exit: Callable[[int], None] = _hard_exit,
         cli_version: str = "unknown",
+        signal_state: _SignalState | None = None,
     ) -> None:
         self.output = output
         self.session_id = session_id
@@ -487,6 +505,12 @@ class Coordinator:
         self.upload_runner = upload_runner if upload_runner is not None else pool_runner
         self.hard_exit = hard_exit
         self.cli_version = cli_version
+        # Own a private `_SignalState` by default so a `Coordinator` built
+        # without one (every existing test) still supports plain
+        # `coord.signal_reason = "..."` assignment via the property below.
+        # `run_jsonl` passes the *same* state object it installed the
+        # signal handlers against before this `Coordinator` even existed.
+        self._signal_state = signal_state if signal_state is not None else _SignalState()
         self.lock = threading.Lock()
         self.phase = "idle"
         self.generation = 0
@@ -499,7 +523,22 @@ class Coordinator:
         self.outstanding: dict[str, str] = {}  # op_id -> op name, queued/running pool work
         self.pipe_broken = False
         self.exited = False
-        self.signal_reason: str | None = None  # set by a signal handler, checked by the main loop
+
+    @property
+    def signal_reason(self) -> str | None:
+        """The reason a signal handler recorded, if any (`"sigint"`/`"sigterm"`).
+
+        A property over `self._signal_state.reason` rather than a plain
+        attribute, so a `Coordinator` and the pre-`Coordinator` startup
+        code in `run_jsonl` that shares its `_SignalState` always observe
+        the same value regardless of which one a signal handler's write
+        landed before.
+        """
+        return self._signal_state.reason
+
+    @signal_reason.setter
+    def signal_reason(self, value: str | None) -> None:
+        self._signal_state.reason = value
 
     # ---- output ---------------------------------------------------------
 
@@ -1094,6 +1133,15 @@ def run_turn(coord: Coordinator, op_id: str, text: str) -> None:
 
             gen = _iter_turn_events(coord.session_id, text, with_ids=True, on_headers=lambda: coord.turn_headers(op_id))
             for item in gen:
+                if item.get("malformed"):
+                    # A `data:` payload that failed to parse as JSON at
+                    # all (`api_post_sse`'s `with_ids=True` path yields
+                    # this marker instead of silently skipping it) — same
+                    # bucket as a wrong-shaped-but-parseable event below,
+                    # just called out explicitly rather than relying on
+                    # `event=None` also failing the `isinstance` check.
+                    dropped += 1
+                    continue
                 event = item["event"]
                 if not isinstance(event, dict) or not isinstance(event.get("type"), str):
                     dropped += 1
@@ -1139,6 +1187,22 @@ def _startup_failed(out: Output, err: tuple[int, Any, str], created: str | None)
     out.write(cli_exit("fatal", 1, created))
     _hard_exit(1)
     return 1
+
+
+def _signal_during_startup(out: Output, reason: str, created: str | None) -> int:
+    """A SIGINT/SIGTERM landed before any `Coordinator` existed to catch it.
+
+    No `FATAL` — a signal isn't an error — just `CLI_EXIT{reason, exit_code,
+    session_id}` per the spec ("exit, EOF and signals during startup abort
+    it; the created session, if any, is reported in `CLI_EXIT.session_id`").
+    `created` is the session `_open_session` had already opened before the
+    signal was noticed, or `None` when none was (a `--session` resume, or
+    the signal landed before `_open_session` even returned).
+    """
+    code = _SIGNAL_EXIT_CODES[reason]
+    out.write(cli_exit(reason, code, created))
+    _hard_exit(code)
+    return code
 
 
 class _ControlWorker:
@@ -1208,19 +1272,24 @@ class _Pool:
             q.get()()
 
 
-def _install_signal_handlers(coord: Coordinator) -> None:
+def _install_signal_handlers(state: _SignalState) -> None:
     """SIGINT/SIGTERM only set a flag and arm the hard deadline — never a lock or a write.
 
-    The main loop (`_main_loop`) polls for `coord.signal_reason` on a short
-    timer and drives the actual `shutdown()` from there, so this fires
-    even while stdin has nothing to offer.
+    Installed by `run_jsonl` immediately after `HELLO`, before any network
+    call — well before any `Coordinator` exists — against a `_SignalState`
+    rather than a `Coordinator` directly, so a signal during the startup
+    (open/resume-session) window is still caught: `run_jsonl` checks
+    `state.reason` itself at that point. Once a `Coordinator` exists, its
+    `signal_reason` property reads from this same `state`, and `_main_loop`
+    polls it on a short timer so this still fires even while stdin has
+    nothing to offer.
     """
 
     def make(reason: str) -> Callable[[int, Any], None]:
         code = _SIGNAL_EXIT_CODES[reason]
 
         def handler(signum: int, frame: Any) -> None:
-            coord.signal_reason = reason
+            state.reason = reason
             _arm_hard_deadline(code)
 
         return handler
@@ -1294,6 +1363,13 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     out = Output(sys.stdout.buffer)
     cli_version = _cli_version()
     out.write(hello(cli_version))
+
+    # Installed immediately, before any network call — well before any
+    # `Coordinator` exists — so a signal during the open/resume-session
+    # round trips below is still caught (see `_signal_during_startup`).
+    signal_state = _SignalState()
+    _install_signal_handlers(signal_state)
+
     if expected_protocol is not None and expected_protocol != PROTOCOL:
         out.write(
             fatal(
@@ -1316,10 +1392,14 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
             if err is not None:
                 return _startup_failed(out, err, None)
             session_id = created
+        if signal_state.reason is not None:
+            return _signal_during_startup(out, signal_state.reason, created)
         assert session_id is not None
         body, err = chat_mod._resume_session(session_id)
         if err is not None:
             return _startup_failed(out, err, created)
+        if signal_state.reason is not None:
+            return _signal_during_startup(out, signal_state.reason, created)
     except AgnesTransportError as exc:
         return _startup_failed(out, (0, {"text": exc.user_message}, exc.user_message), created)
 
@@ -1349,9 +1429,9 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
         hard_exit=_hard_exit,
         cli_version=cli_version,
         archived=body.get("state") == "archived",
+        signal_state=signal_state,
     )
     control.coord = coord
-    _install_signal_handlers(coord)
 
     lines: queue.Queue[bytes | None] = queue.Queue()
     threading.Thread(

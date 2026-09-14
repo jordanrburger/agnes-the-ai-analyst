@@ -604,9 +604,17 @@ def api_post_sse(
 
     ``with_ids=True`` yields ``{"id": <str|None>, "event": <payload>}``
     instead of the bare payload; ``id`` is the record's own ``id:`` line and
-    is reset on every record boundary (never inherited). ``on_headers`` is
-    invoked once, after the status check passed and before any event is
-    yielded — the earliest proof the server admitted the request.
+    is reset on every record boundary (never inherited). A malformed
+    payload under ``with_ids=True`` is yielded rather than skipped, as
+    ``{"id": <str|None>, "event": None, "malformed": True}`` — the caller
+    (``cli.commands.chat_jsonl.run_turn``) needs to count it into
+    ``TURN_END.dropped_records`` itself, which a silent ``continue`` here
+    would otherwise hide from it entirely. ``with_ids=False`` (the
+    default, used by the live REPL) keeps the original behavior — a
+    malformed record is simply skipped, not yielded — since that caller has
+    no per-record accounting to feed. ``on_headers`` is invoked once, after
+    the status check passed and before any event is yielded — the earliest
+    proof the server admitted the request.
 
     Raises:
         ApiSseError: the response status was >= 400 — read entirely before
@@ -662,6 +670,8 @@ def api_post_sse(
                             event = _json.loads(payload)
                         except ValueError:
                             malformed_count += 1
+                            if with_ids:
+                                yield {"id": rid, "event": None, "malformed": True}
                             continue
                         yield {"id": rid, "event": event} if with_ids else event
                     else:

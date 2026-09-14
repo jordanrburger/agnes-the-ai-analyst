@@ -112,6 +112,22 @@ class TestMalformedPayloads:
         assert "2" in captured.err
         assert "malformed" in captured.err.lower()
 
+    def test_with_ids_true_yields_a_malformed_marker_instead_of_skipping(self, monkeypatch):
+        # `with_ids=True` is the `agnes chat --jsonl` path
+        # (`cli.commands.chat_jsonl.run_turn`), which must count every
+        # dropped record into `TURN_END.dropped_records` — a silent skip
+        # here (the `with_ids=False` behavior, unchanged above) would hide
+        # the loss from that caller entirely.
+        body = b"data: not-json-at-all\n\n" + b'data: {"type": "RUN_FINISHED"}\n\n'
+        _install_transport(monkeypatch, _sse_response(body))
+
+        events = list(api_post_sse("/x", with_ids=True))
+
+        assert events == [
+            {"id": None, "event": None, "malformed": True},
+            {"id": None, "event": {"type": "RUN_FINISHED"}},
+        ]
+
 
 class TestHttpErrorBranch:
     def test_status_code_over_400_raises_api_sse_error_with_parsed_json_body(self, monkeypatch):

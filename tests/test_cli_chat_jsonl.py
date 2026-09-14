@@ -190,15 +190,6 @@ class TestTurns:
         c.send({"op": "send", "op_id": "t1", "input": "x"})
         assert c.read_until("TURN_END", "t1")[-1]["outcome"] == "truncated"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "defect: cli/client.py::api_post_sse silently swallows a data: record that "
-            "fails to json.loads (only a stderr warning, no count returned to the caller), "
-            "so run_turn/TURN_END.dropped_records never learns about it — actual dropped_records "
-            "is 3, not the 4 the protocol doc implies for this scenario"
-        ),
-    )
     def test_malformed_and_oversized_payloads_flag_stream_incomplete(self, fake, child_factory):
         # `raw_records` is a fake-server escape hatch: the handler writes
         # those strings verbatim after the SSE headers, bypassing the
@@ -372,20 +363,6 @@ class TestNonTurnAndShutdown:
         assert not any(m == "DELETE" for m, _, _ in fake.requests)
         fake.release.set()  # release the server's held connection so its thread doesn't linger
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "defect: run_jsonl() writes SESSION, THEN builds _Pool()/_ControlWorker()/"
-            "Coordinator() and only then calls _install_signal_handlers() — a signal "
-            "delivered in that window (which a client reacting to SESSION as fast as this "
-            "test does reliably wins) is handled by Python's/the OS's default disposition "
-            "instead of the graceful path: no CLI_EXIT is ever written, confirmed via "
-            "stderr instrumentation (reverted) showing SIGINT unwinds as an uncaught "
-            "KeyboardInterrupt (raw exit 130 is CPython's own convention, not shutdown()) "
-            "and SIGTERM kills the process outright (Popen.returncode -15, no Python "
-            "handler installed yet)"
-        ),
-    )
     @pytest.mark.parametrize("sig,code,reason", [(signal.SIGINT, 130, "sigint"), (signal.SIGTERM, 143, "sigterm")])
     def test_signals(self, fake, child_factory, sig, code, reason):
         c = self._open(fake, child_factory)

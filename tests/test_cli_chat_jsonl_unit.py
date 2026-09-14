@@ -430,6 +430,27 @@ class TestRunTurn:
         assert closed == [True]  # the generator was closed, not merely exhausted
         assert c.phase == "idle"
 
+    def test_malformed_marker_item_is_dropped_and_counted(self, monkeypatch):
+        # `api_post_sse(with_ids=True)` yields `{"id": ..., "event": None,
+        # "malformed": True}` for a `data:` payload that failed to parse as
+        # JSON at all (rather than silently skipping it) — `run_turn` must
+        # count that into `dropped_records` too, not just wrongly-shaped
+        # but parseable events.
+        c, out = self._start()
+
+        def fake_iter(session_id, text, *, with_ids, on_headers):
+            on_headers()
+            yield {"id": "1", "event": None, "malformed": True}
+            yield {"id": "2", "event": {"type": "RUN_FINISHED"}}
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", fake_iter)
+        j.run_turn(c, "t1", "x")
+        r = _records(out)
+        assert [x["type"] for x in r] == ["EVENT", "TURN_END"]
+        te = r[-1]
+        assert te["dropped_records"] == 1 and te["stream_complete"] is False
+        assert te["outcome"] == "finished"
+
     def test_http_error_before_headers(self, monkeypatch):
         c, out = self._start()
 
@@ -678,6 +699,22 @@ class TestShutdown:
 
 
 class TestRunJsonlStartup:
+    @pytest.fixture(autouse=True)
+    def _restore_signal_handlers(self):
+        # `run_jsonl` now installs real SIGINT/SIGTERM handlers immediately
+        # after `HELLO` (fix round 2, defect 2), so every test in this class
+        # that lets `run_jsonl` run for real registers them on *this*
+        # process. Save/restore around each test so a later Ctrl-C (or a
+        # CI timeout's SIGTERM) in the same pytest session hits the normal
+        # default disposition again, not a leftover handler from here that
+        # arms a real `os._exit` timer.
+        import signal as signal_mod
+
+        saved = {sig: signal_mod.getsignal(sig) for sig in (signal_mod.SIGINT, signal_mod.SIGTERM)}
+        yield
+        for sig, handler in saved.items():
+            signal_mod.signal(sig, handler)
+
     def test_protocol_mismatch_refuses_before_network(self, monkeypatch, capsys):
         monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("no network"))
         exits = []
@@ -697,6 +734,48 @@ class TestRunJsonlStartup:
         out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
         assert out[1]["type"] == "FATAL" and out[1]["code"] == "startup_failed" and out[1]["session_id"] == "s-new"
         assert out[2]["type"] == "CLI_EXIT" and out[2]["exit_code"] == 1
+
+    def test_signal_during_startup_between_open_and_resume_aborts_with_cli_exit(self, monkeypatch, capsys):
+        # Fix round 2, defect 2: a signal that arrives during the
+        # open/resume-session round trip (before any `Coordinator` exists)
+        # must still abort with `CLI_EXIT`, reporting the session `_open_
+        # session` had already created. Simulated here by having the
+        # monkeypatched `_open_session` itself set the shared `_SignalState`
+        # object's `reason` — the same effect a real SIGINT handler firing
+        # mid-POST would have — captured by monkeypatching
+        # `_install_signal_handlers` rather than letting it register real
+        # OS signal handlers in this process.
+        captured: dict = {}
+
+        def fake_install(state):
+            captured["state"] = state
+
+        monkeypatch.setattr(j, "_install_signal_handlers", fake_install)
+
+        def fake_open_session(slug):
+            captured["state"].reason = "sigint"
+            return "s-new", None
+
+        monkeypatch.setattr("cli.commands.chat._open_session", fake_open_session)
+        monkeypatch.setattr(
+            "cli.commands.chat._resume_session", lambda session_id: pytest.fail("resume should not be reached")
+        )
+        exits = []
+        monkeypatch.setattr(j, "_hard_exit", lambda code: exits.append(code))
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+
+        code = j.run_jsonl(slug="bot", session_id=None, expected_protocol=None)
+
+        out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
+        assert [r["type"] for r in out] == ["HELLO", "CLI_EXIT"]
+        assert out[-1] == {
+            "type": "CLI_EXIT",
+            "op_id": None,
+            "reason": "sigint",
+            "exit_code": 130,
+            "session_id": "s-new",
+        }
+        assert exits == [130] and code == 130
 
 
 class TestShutdownRaceGuards:
