@@ -139,3 +139,14 @@ class SandboxProvider(Protocol):
     async def destroy(self, *, sandbox_id: str) -> None:
         """Delete a paused sandbox without resuming it. Used by the paused-TTL reaper."""
         ...
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """Build this chat's sandbox NOW, before a turn asks for one.
+
+        Speculative and optional: a provider that cannot usefully pre-warm
+        answers ``False`` and nothing else changes. The caller is the composer
+        getting focus, so nobody is waiting on the result — an implementation
+        must never raise, and must be safe to call repeatedly and to have its
+        work go unused (the user may close the tab without typing).
+        """
+        ...

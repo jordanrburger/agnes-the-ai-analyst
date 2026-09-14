@@ -7847,6 +7847,35 @@ $("chat-form").onsubmit = async (e) => {
 // retains its native newline behavior for Shift+Enter so multi-line
 // prompts stay possible. When the slash menu (see below) is open, arrow
 // keys / Enter / Tab / Escape are claimed by it first.
+// Pre-warm this session's sandbox the moment the composer takes focus.
+//
+// On the engine-backed provider the wait before a first answer is mostly work
+// that does not depend on the question: a container start, the workspace
+// materialization, the agent process booting and connecting its MCP servers.
+// Focus is the earliest honest signal that a message is coming, and it buys
+// however long the user spends typing. The same pattern Claude Code's own
+// composer uses.
+//
+// Deliberately unconditional and unawaited: the server owns the dedupe (one
+// pre-warm per session per cooldown) so a user clicking in and out of the box
+// cannot spawn a container per click, and a failure here must never touch the
+// composer — a session that is not pre-warmed is exactly today's behaviour.
+let _prewarmedChatId = null;
+$("chat-input").addEventListener("focus", () => {
+  const chatId = currentChatId;
+  if (!chatId || _prewarmedChatId === chatId) return;
+  // Per chat id, not per focus: re-focusing the same conversation is the
+  // common case and the server would only dedupe it anyway. A different
+  // conversation is a different bet and gets its own.
+  _prewarmedChatId = chatId;
+  api(`/api/chat/sessions/${chatId}/prepare`, { method: "POST" }).catch(() => {
+    // Let the next focus on this conversation try again — a pre-warm that
+    // failed because the page was offline for a moment should not disable the
+    // feature for the rest of the session.
+    if (_prewarmedChatId === chatId) _prewarmedChatId = null;
+  });
+});
+
 $("chat-input").addEventListener("keydown", (e) => {
   if (_slashMenu.open) {
     if (e.key === "ArrowDown") {

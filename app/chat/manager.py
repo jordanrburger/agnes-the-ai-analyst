@@ -142,6 +142,13 @@ _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 # attach sweep every parked conversation off the box.
 _SPAWN_RECLAIM_MAX_ATTEMPTS = 3
 
+#: How long a started pre-warm suppresses the next one for the same chat.
+#: Shorter than the engine's own idle grace (60 s, after which it parks the
+#: sandbox), so a user who wanders off and comes back re-warms rather than
+#: finding the bet already spent — and long enough that clicking in and out of
+#: the composer costs one pre-warm, not one per click.
+_PREWARM_COOLDOWN_SECONDS = 30.0
+
 # Session routing lease (wave-2F task 1 — see app/chat/routing.py). Claimed
 # for `chat:{chat_id}` when a session becomes live in this process's
 # `self._live` (_spawn_live / _resume_from_row), renewed once per
@@ -656,6 +663,17 @@ class ChatManager:
         #: draft belongs to the author's browser, and a preview that outlived
         #: the tab would be a copy of unfinished work nobody asked us to keep.
         self._session_preview_skills: dict[str, dict] = {}
+        #: When this process last STARTED a speculative pre-warm per chat id
+        #: (monotonic seconds), and which ones are still running. The trigger
+        #: is the composer getting focus — something a user produces many
+        #: times a minute by clicking in and out — so the dedupe is what keeps
+        #: "pre-warm on focus" from becoming "spawn a container per click".
+        #: In memory only: a pre-warm is a performance bet on one process's
+        #: live session, and a replica that has not placed it simply places
+        #: its own.
+        self._prewarm_started_at: dict[str, float] = {}
+        self._prewarm_inflight: set[str] = set()
+        self._prewarm_tasks: set[asyncio.Task] = set()
         # Chat sandbox secret broker: chat_ids this process has itself pushed
         # a current-protocol ticket to (see RELAY_PROTOCOL_VERSION /
         # _push_ticket_frame). Tier 1 (restart-invariant reuse): the
@@ -1833,6 +1851,51 @@ class ChatManager:
         self._accepted_msg_ids.move_to_end((chat_id, client_msg_id))
         while len(self._accepted_msg_ids) > _ACCEPTED_MSG_IDS_MAX_ENTRIES:
             self._accepted_msg_ids.popitem(last=False)
+
+    async def prepare_session(self, chat_id: str, user_email: str) -> bool:
+        """Ask the provider to build this chat's sandbox before a turn needs it.
+
+        Speculative work on a bet the user is about to type. It is started and
+        left running: the caller is an HTTP request the browser fires on focus
+        and must not wait on, and the provider's own call can legitimately take
+        most of a minute (a container start plus a whole agent boot).
+
+        Returns whether a pre-warm was STARTED — ``False`` covers "one is
+        already running", "one ran moments ago", and "this provider does not
+        pre-warm", none of which are failures. The result of the pre-warm
+        itself is deliberately not reported anywhere a user can see: if it
+        fails, the next message pays the cost it would have saved, which is
+        exactly today's behaviour.
+        """
+        now = time.monotonic()
+        # Prune before testing, so the map cannot grow with one entry per chat
+        # this process has ever served.
+        self._prewarm_started_at = {
+            cid: at for cid, at in self._prewarm_started_at.items() if now - at < _PREWARM_COOLDOWN_SECONDS
+        }
+        if chat_id in self._prewarm_inflight or chat_id in self._prewarm_started_at:
+            return False
+        prepare = getattr(self._provider, "prepare", None)
+        if prepare is None:
+            return False
+        self._prewarm_started_at[chat_id] = now
+        self._prewarm_inflight.add(chat_id)
+
+        async def _run() -> None:
+            try:
+                await prepare(chat_id=chat_id, user_email=user_email)
+            except Exception:  # noqa: BLE001 - speculative work never surfaces
+                logger.debug("chat %s: pre-warm failed", chat_id, exc_info=True)
+            finally:
+                self._prewarm_inflight.discard(chat_id)
+
+        task = asyncio.create_task(_run())
+        # Hold a reference until it settles: a bare create_task is only weakly
+        # referenced by the loop, and a pre-warm collected mid-flight would
+        # cancel the very work it exists to do.
+        self._prewarm_tasks.add(task)
+        task.add_done_callback(self._prewarm_tasks.discard)
+        return True
 
     def is_turn_in_flight(self, chat_id: str) -> bool:
         """Whether ``chat_id`` has a turn running right now.

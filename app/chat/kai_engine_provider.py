@@ -144,6 +144,13 @@ _STOP_BUDGET_SECONDS = 5.0
 #: The engine's refusal when a chat already has a message in flight.
 _CONFLICT_STATUS = 409
 
+#: How long a pre-warm may take before Agnes stops waiting on it. Generous,
+#: because the engine does the whole pre-model envelope behind this route (a
+#: container start, the workspace materialization, an SDK process boot and the
+#: MCP connects it blocks on) — but bounded, because a pre-warm is speculative
+#: work nobody is waiting on and must never hold a task open indefinitely.
+_PREPARE_TIMEOUT_SECONDS = 90.0
+
 #: The one tool whose approval request is not an approval request at all.
 #:
 #: The engine parks ``AskUserQuestion`` on the approval channel and merges the
@@ -1189,6 +1196,12 @@ class KaiEngineProvider:
         self._base_url = base_url
         self._mint = mint or _default_mint
         self._transport = transport
+        #: Latched once the engine answers 404 to a pre-warm: this build does
+        #: not speak the route, and it will not start to without a redeploy
+        #: (which replaces this process). Without the latch every composer
+        #: focus on such a deployment would cost a pointless round trip and an
+        #: audit row describing work that cannot happen.
+        self._prepare_unsupported = False
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict) -> KaiEngineHandle:
         try:
@@ -1229,6 +1242,74 @@ class KaiEngineProvider:
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
         )
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """Ask the engine to build this chat's sandbox now, without a turn.
+
+        The engine's pre-model envelope — the container, the workspace
+        materialization, the SDK process and the MCP connects it blocks on —
+        is the same work whether it runs while the user is typing or while
+        they are waiting at a blank screen. On a new chat it is most of the
+        wait: turns that spawned one measured 970–5191 ms to their first frame
+        and seconds more inside the sandbox, against 530–646 ms for a turn that
+        reconnected to a process already running. This asks for that work up
+        front so the first message only has to be handed to a live process.
+
+        Returns whether the engine accepted the pre-warm. Every failure is a
+        ``False`` and never a raise: nobody is waiting on this call, so it must
+        not be able to fail a session that would otherwise work. Two of those
+        are not failures at all — an engine build without the route answers
+        404 (the same "this build does not speak it" that
+        ``app/chat/kai_engine_files.py`` folds into ``supported: false``), and
+        a chat with a turn already in flight answers 409, which means the
+        sandbox this would have built is already there.
+        """
+        if self._prepare_unsupported:
+            return False
+        try:
+            uuid.UUID(chat_id)
+        except (ValueError, TypeError):
+            # The engine keys chats by uuid, so a pre-provider-switch
+            # `chat_<hex>` id cannot name one. `_handle` turns that into the
+            # dead handle a user sees; here there is no user waiting on an
+            # answer, so it is simply not a pre-warmable chat.
+            return False
+        try:
+            token, _expires_at = await asyncio.to_thread(self._mint, user_email, chat_id)
+        except Exception:  # noqa: BLE001 - a pre-warm never surfaces its own failure
+            logger.debug("kai engine prepare: could not mint a session token", exc_info=True)
+            return False
+        try:
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                timeout=httpx.Timeout(
+                    _PREPARE_TIMEOUT_SECONDS,
+                    connect=_CONNECT_TIMEOUT_SECONDS,
+                ),
+            ) as client:
+                resp = await client.post(
+                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/prepare",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={},
+                )
+        except Exception:  # noqa: BLE001 - see the docstring: never raises
+            logger.debug("kai engine prepare: request failed for %s", chat_id, exc_info=True)
+            return False
+        if resp.status_code == 404:
+            # Not an outage: an engine build without the route. Latch it so the
+            # deployment stops paying for a capability it does not have.
+            logger.info("kai engine prepare: this engine build has no prepare route; pre-warm disabled")
+            self._prepare_unsupported = True
+            return False
+        if resp.status_code == _CONFLICT_STATUS:
+            # A turn is already in flight, so the sandbox this would have built
+            # is already there. Nothing to do, and nothing wrong.
+            logger.debug("kai engine prepare for %s: a turn already holds the chat", chat_id)
+            return False
+        if resp.status_code >= 400:
+            logger.info("kai engine prepare for %s refused: HTTP %s", chat_id, resp.status_code)
+            return False
+        return True
 
     async def pause(self, handle: KaiEngineHandle) -> None:
         # Nothing to snapshot: the transcript lives in the engine's own store

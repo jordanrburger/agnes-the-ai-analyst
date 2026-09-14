@@ -994,6 +994,51 @@ docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -v -- 
 **Not in this version:** any persistence beyond the container's own filesystem
 (a host rebuild loses paused sandboxes; the engine recreates them empty).
 
+### Pre-warm — engine wire contract
+
+Most of the wait before a first answer on this provider is work that does not
+depend on what the user asked: the sandbox container, the workspace
+materialization, the in-sandbox agent process booting, and the MCP connects it
+blocks on (`alwaysLoad` servers hold turn 1 until they are connected).
+Measured on a dev instance, a turn that had to spawn a sandbox reached its
+first frame in 970–5191 ms and then spent seconds more inside it, while a turn
+that reconnected to a process already running reached it in 530–646 ms with no
+boot at all.
+
+So Agnes asks for that work as soon as it has an honest signal a message is
+coming — the composer taking focus, the same moment Claude Code's own composer
+uses:
+
+```
+POST {kai_agent_url}/api/chat/{chat_id}/prepare
+    Auth: Authorization: Bearer <session JWT>   (HS256, KAI_HOST_JWT_SECRET,
+          the same iss/aud/scope_id contract every other engine call uses)
+    2xx → the engine accepted the pre-warm
+    404 → an engine build without the route — folded into "not pre-warmed",
+          never an error, exactly as the session-files routes are
+    409 → a turn is already in flight, so the sandbox this would have built
+          is already there
+```
+
+The browser calls Agnes's own `POST /api/chat/sessions/{id}/prepare` (202,
+`{"started": bool}`), which is owner-scoped like ticket re-issue and 404s on an
+unknown or someone else's session. Everything past that gate is best-effort by
+construction: the call is started and left running (a cold pre-warm can take
+most of a minute), nothing reports its outcome to the user, and a failure just
+means the next message pays what it pays today.
+
+**The dedupe is the server's, not the browser's.** Focus is something a user
+produces many times a minute, so `ChatManager.prepare_session` keeps one
+in-flight pre-warm per chat and a 30 s cooldown after one starts — shorter than
+the engine's own 60 s idle grace, so a user who wanders off and comes back
+re-warms rather than finding the bet already spent. Only the branch that
+actually starts one writes an audit row (`chat.session.prepare`).
+
+**Providers that do not pre-warm answer `False`.** `SandboxProvider.prepare` is
+optional in effect: the docker provider returns `False` because the manager
+already spawns its runner on WebSocket attach, before the user has typed, so
+the wait this removes is not on its critical path.
+
 ### Session files — engine wire contract
 
 What Agnes calls (`app/chat/kai_engine_files.py`; the stub in
