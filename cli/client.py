@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
@@ -572,7 +572,13 @@ class ApiSseError(Exception):
         self.body = body
 
 
-def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
+def api_post_sse(
+    path: str,
+    json: dict | None = None,
+    *,
+    with_ids: bool = False,
+    on_headers: Callable[[], None] | None = None,
+) -> Iterator[dict]:
     """POST ``path`` and yield each Server-Sent Event on the
     ``text/event-stream`` response as a parsed dict.
 
@@ -595,6 +601,12 @@ def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
     if any occurred, a one-line warning is written to stderr when the
     stream ends — silently dropping them would otherwise leave no trace
     that events were lost.
+
+    ``with_ids=True`` yields ``{"id": <str|None>, "event": <payload>}``
+    instead of the bare payload; ``id`` is the record's own ``id:`` line and
+    is reset on every record boundary (never inherited). ``on_headers`` is
+    invoked once, after the status check passed and before any event is
+    yielded — the earliest proof the server admitted the request.
 
     Raises:
         ApiSseError: the response status was >= 400 — read entirely before
@@ -632,7 +644,10 @@ def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
                 except Exception:
                     body = response.text
                 raise ApiSseError(response.status_code, body)
+            if on_headers is not None:
+                on_headers()
             data_lines: list[str] = []
+            record_id: str | None = None
             for line in response.iter_lines():
                 if line == "":
                     # Blank line: record boundary. Dispatch only if we
@@ -642,16 +657,22 @@ def api_post_sse(path: str, json: dict | None = None) -> Iterator[dict]:
                     if data_lines:
                         payload = "\n".join(data_lines)
                         data_lines = []
+                        rid, record_id = record_id, None
                         try:
                             event = _json.loads(payload)
                         except ValueError:
                             malformed_count += 1
                             continue
-                        yield event
+                        yield {"id": rid, "event": event} if with_ids else event
+                    else:
+                        record_id = None
+                    continue
+                if line.startswith("id:"):
+                    record_id = line[len("id:") :].removeprefix(" ") or None
                     continue
                 if not line.startswith("data:"):
-                    # event:/id:/retry:/comment lines — metadata we
-                    # don't need to reconstruct.
+                    # event:/retry:/comment lines — metadata we don't need
+                    # to reconstruct.
                     continue
                 value = line[len("data:") :]
                 value = value.removeprefix(" ")
