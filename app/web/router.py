@@ -14387,6 +14387,28 @@ def _chat_default_starters(
 
         _accessible_tables = get_accessible_tables(user, conn)
         _allowed_tables = None if _accessible_tables is None else set(_accessible_tables)
+        # READINESS, which RBAC does not carry. A table stays perfectly
+        # accessible after its source loses its credential, so gating on grants
+        # alone offered "How has Monthly Revenue changed over the last 12
+        # months?" over a connection that cannot authenticate — the authored
+        # question from the very same package having just been withheld for
+        # that exact reason (Devin review on #2389). Folded into the one
+        # predicate rather than checked separately: `list_all` hands back every
+        # id anyway, so god mode (`None`) becomes "everything readable" instead
+        # of a second branch that could disagree with the first.
+        from app.services.admin_dashboard import readable_connection_ids
+        from src.repositories import table_registry_repo
+
+        _readable_conns = readable_connection_ids()
+        _rows = table_registry_repo().list_all() or []
+        _unreadable = {
+            r["id"]
+            for r in _rows
+            if (r.get("connection_id") or "") and r["connection_id"] not in _readable_conns
+        }
+        if _allowed_tables is None:
+            _allowed_tables = {r["id"] for r in _rows}
+        _allowed_tables = _allowed_tables - _unreadable
         pools: list[tuple[int, int, str, list[str]]] = []
         reachable_metrics: list[str] = []
         for index, m in enumerate(metric_repo().list() or []):

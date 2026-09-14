@@ -381,6 +381,17 @@ class _Packages:
         return list(self._rows.values())[:limit]
 
 
+class _TableRegistry:
+    """Only what the metric gate reads: every row, and whether it is pinned to
+    a connection. `list_all` is the real method name, so a rename breaks here."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def list_all(self):
+        return list(self._rows)
+
+
 class _Nothing:
     def get(self, item_id):
         return None
@@ -808,8 +819,10 @@ def plain(monkeypatch):
     """Drive `_chat_default_starters` — the block the landing shows when no
     agent is selected, which is what a reader sees first."""
 
-    def run(packages, metrics, *, tools=frozenset({"query", "glossary_search"}), accessible=frozenset({"p1"})):
+    def run(packages, metrics, *, tools=frozenset({"query", "glossary_search"}), accessible=frozenset({"p1"}),
+            all_tables=("subscriptions",), unreadable=()):
         import app.api.metrics as api_metrics
+        import app.services.admin_dashboard as admin_dash
         import src.rbac as rbac
         import src.repositories as repos
 
@@ -818,7 +831,23 @@ def plain(monkeypatch):
         # `None` is god mode, so every metric's tables are reachable — the
         # grant gate has its own tests; this fixture is about the questions.
         monkeypatch.setattr(rbac, "get_accessible_tables", lambda *a, **k: None)
-        monkeypatch.setattr(api_metrics, "_first_inaccessible_table", lambda m, allowed: None)
+        # The readiness half of the metric gate. `unreadable` names table ids
+        # whose source cannot authenticate; the registry rows and the readable
+        # connection set are what the resolver builds that from.
+        monkeypatch.setattr(
+            repos, "table_registry_repo",
+            lambda: _TableRegistry([{"id": t, "connection_id": ("c_dead" if t in unreadable else None)}
+                                    for t in (all_tables or [])]),
+        )
+        monkeypatch.setattr(admin_dash, "readable_connection_ids", lambda: {"c_live"})
+        monkeypatch.setattr(
+            api_metrics, "_first_inaccessible_table",
+            lambda m, allowed: next(
+                (t for t in (m.get("tables") or ([m["table_name"]] if m.get("table_name") else []))
+                 if allowed is not None and t not in allowed),
+                None,
+            ),
+        )
         return web_router._chat_default_starters(None, {"id": "u1"}, None, tools=tools, accessible=accessible)
 
     return run
@@ -1447,3 +1476,41 @@ class TestTheResolveCapDoesNotDecideWhatWasAuthored:
 
     def test_the_cap_is_high_enough_to_be_a_backstop_not_a_policy(self):
         assert web_router.CHAT_AGENT_RESOLVE_CAP >= 200
+
+
+class TestTheMetricFallbackRespectsReadinessToo:
+    """RBAC says who may ask; it does not say whether the answer can be got.
+
+    A table stays perfectly accessible after its source loses its credential.
+    The authored-question path already withheld that package's questions for
+    exactly that reason — and the metric fallback beneath it then offered a
+    question over the same table, because it gated on grants alone. One
+    package, two answers, and the second one is the confident-but-unanswerable
+    question this whole page exists to stop shipping.
+    """
+
+    def test_a_metric_over_a_dead_source_is_not_offered(self, plain):
+        out = plain(
+            [{**PKG, "example_questions": []}],
+            [MRR],
+            all_tables=("subscriptions",),
+            unreadable=("subscriptions",),
+        )
+        assert out["starters"] == []
+
+    def test_the_same_metric_is_offered_once_the_source_can_be_read(self, plain):
+        """The control. Same metric, same table, credential present."""
+        out = plain([{**PKG, "example_questions": []}], [MRR], all_tables=("subscriptions",))
+        assert [s["source"]["kind"] for s in out["starters"]] == ["metric_value"] * len(out["starters"])
+        assert out["starters"]
+
+    def test_a_metric_over_a_table_pinned_to_nothing_is_still_offered(self, plain):
+        """A table with no connection has nothing to authenticate against —
+        local parquet is the ordinary case, and must not read as broken."""
+        out = plain(
+            [{**PKG, "example_questions": []}],
+            [MRR],
+            all_tables=("subscriptions",),
+            unreadable=(),
+        )
+        assert out["starters"]
