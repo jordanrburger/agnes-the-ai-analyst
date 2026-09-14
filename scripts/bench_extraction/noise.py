@@ -30,6 +30,7 @@ from dataclasses import replace
 from typing import Any
 
 from scripts.bench_extraction.corpus import Document
+from src.ingest.chunking import chunk_text
 
 _SOFT_HYPHEN = "­"
 _NBSP = " "
@@ -131,7 +132,6 @@ def inject(docs: list[Document], truth: dict[str, Any], *, seed: int) -> tuple[l
     so a caller (the Tier 1b runner) can abort loudly instead of silently
     scoring a thinned-out corpus.
     """
-    from src.ingest.chunking import chunk_text
 
     rng = random.Random(seed)
     noised_docs: list[Document] = []
