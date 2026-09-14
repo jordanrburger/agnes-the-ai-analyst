@@ -7,6 +7,7 @@ See tests/test_chat_subprocess_provider.py for precedent.
 import asyncio
 import dataclasses
 import json
+import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -3964,7 +3965,7 @@ def test_shutdown_no_notice_when_idle(tmp_path):
     asyncio.run(_run())
 
 
-def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path):
+def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path, caplog):
     """`budget_s` bounds the WHOLE drain, not each session.
 
     Pausing/killing is a remote round-trip per session done one at a time, so
@@ -3996,11 +3997,19 @@ def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path):
         mgr._pause_live = _slow_pause
 
         started = time.monotonic()
-        await mgr.shutdown(budget_s=0.2)
+        with caplog.at_level(logging.WARNING, logger="app.chat.manager"):
+            await mgr.shutdown(budget_s=0.2)
         elapsed = time.monotonic() - started
 
         assert elapsed < 5.0, f"shutdown must honour the budget, took {elapsed:.1f}s"
         assert drained == [first], f"the budget was spent on the first session; got {drained}"
+
+        # The warning is an operator's only signal here, so it must count the
+        # session that timed out MID-drain as undrained — it was cancelled,
+        # not finished — not just the ones never reached.
+        warning = next(r.getMessage() for r in caplog.records if "drain budget exhausted" in r.getMessage())
+        assert "2 live session(s) left undrained" in warning, warning
+        assert first in warning, warning
 
         for t in attach_tasks:
             t.cancel()
