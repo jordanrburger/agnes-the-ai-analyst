@@ -295,8 +295,15 @@ def connection_is_readable(row: dict, secrets=None) -> bool:
     on whether the sources behind a data package are readable; if it carried
     its own copy of this rule the landing and /admin could disagree about
     whether the same connection works.
+
+    Which is exactly what happened: this accepted a ``token_env`` NAME while
+    `readable_connection_ids` below required that variable to hold a VALUE, so
+    an unset variable had setup reporting the source healthy while the landing
+    withheld its questions. The name is not the credential — one rule, one
+    answer, in the one place that says so.
     """
-    if (row.get("token_env") or "").strip():
+    token_env = (row.get("token_env") or "").strip()
+    if token_env and (os.environ.get(token_env) or "").strip():
         return True
     if secrets is None:
         from src.repositories import connection_secrets_repo
@@ -349,9 +356,7 @@ def readable_connection_ids() -> set[str]:
     # only be shown if it can be completed (Devin Review on #2389). An empty
     # name resolves to `None` here and falls through to the vault lookup
     # below, which is the answer it got before.
-    by_env = {
-        r["id"] for r in rows if (os.environ.get((r.get("token_env") or "").strip()) or "").strip()
-    }
+    by_env = {r["id"] for r in rows if (os.environ.get((r.get("token_env") or "").strip()) or "").strip()}
     rest = [r["id"] for r in rows if r["id"] not in by_env]
     return by_env | connection_secrets_repo().has_many(rest)
 

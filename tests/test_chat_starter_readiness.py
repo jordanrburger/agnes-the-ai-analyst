@@ -51,9 +51,7 @@ def gate(monkeypatch):
             return set(readable)
 
         monkeypatch.setattr(repos, "data_packages_repo", _repo)
-        monkeypatch.setattr(
-            "app.services.admin_dashboard.readable_connection_ids", _readable
-        )
+        monkeypatch.setattr("app.services.admin_dashboard.readable_connection_ids", _readable)
         return web_router._chat_ready_packages()
 
     return run
@@ -151,9 +149,7 @@ class TestWhatCountsAsAReadableConnection:
 
     def test_a_named_variable_with_a_value_is_readable(self, monkeypatch):
         monkeypatch.setenv("AGNES_TEST_TOKEN", "t0ken")
-        assert self._ids(
-            monkeypatch, [{"id": "c1", "token_env": "AGNES_TEST_TOKEN"}]
-        ) == {"c1"}
+        assert self._ids(monkeypatch, [{"id": "c1", "token_env": "AGNES_TEST_TOKEN"}]) == {"c1"}
 
     def test_a_named_variable_that_is_unset_is_not(self, monkeypatch):
         monkeypatch.delenv("AGNES_TEST_TOKEN", raising=False)
@@ -172,9 +168,63 @@ class TestWhatCountsAsAReadableConnection:
         """A row is not written off for naming a variable that is absent —
         it goes through the vault lookup like any other."""
         monkeypatch.delenv("AGNES_TEST_TOKEN", raising=False)
-        assert self._ids(
-            monkeypatch, [{"id": "c1", "token_env": "AGNES_TEST_TOKEN"}], vault={"c1"}
-        ) == {"c1"}
+        assert self._ids(monkeypatch, [{"id": "c1", "token_env": "AGNES_TEST_TOKEN"}], vault={"c1"}) == {"c1"}
 
     def test_no_connections_is_not_an_error(self, monkeypatch):
         assert self._ids(monkeypatch, []) == set()
+
+
+class TestTheTwoReadersAgree:
+    """One rule, two callers, and they gave opposite answers.
+
+    `connection_is_readable` (used by /admin's setup steps) accepted a
+    `token_env` NAME; `readable_connection_ids` (used by this gate) required
+    that variable to hold a VALUE. With the variable unset, setup told an admin
+    the source was healthy while the landing quietly withheld its questions —
+    the exact split the shared helper's docstring says it exists to prevent.
+
+    Driven as a PAIR over the same rows, because either function alone can be
+    right while the two still disagree.
+    """
+
+    def _both(self, monkeypatch, row, *, vault=frozenset()):
+        import src.repositories as repos
+        from app.services.admin_dashboard import connection_is_readable, readable_connection_ids
+
+        class _Conns:
+            def list(self):
+                return [row]
+
+        class _Secrets:
+            def has_many(self, ids):
+                return {i for i in ids if i in vault}
+
+            def has(self, cid):
+                return cid in vault
+
+        monkeypatch.setattr(repos, "source_connections_repo", lambda: _Conns())
+        monkeypatch.setattr(repos, "connection_secrets_repo", lambda: _Secrets())
+        return connection_is_readable(row), row["id"] in readable_connection_ids()
+
+    def test_an_unset_variable_is_unreadable_to_both(self, monkeypatch):
+        monkeypatch.delenv("AGNES_TEST_TOKEN", raising=False)
+        one, bulk = self._both(monkeypatch, {"id": "c1", "token_env": "AGNES_TEST_TOKEN"})
+        assert (one, bulk) == (False, False)
+
+    def test_a_set_variable_is_readable_to_both(self, monkeypatch):
+        monkeypatch.setenv("AGNES_TEST_TOKEN", "t0ken")
+        one, bulk = self._both(monkeypatch, {"id": "c1", "token_env": "AGNES_TEST_TOKEN"})
+        assert (one, bulk) == (True, True)
+
+    def test_the_vault_still_answers_for_both(self, monkeypatch):
+        one, bulk = self._both(monkeypatch, {"id": "c1", "token_env": ""}, vault={"c1"})
+        assert (one, bulk) == (True, True)
+
+    def test_an_unset_variable_rescued_by_the_vault_reads_the_same_way(self, monkeypatch):
+        monkeypatch.delenv("AGNES_TEST_TOKEN", raising=False)
+        one, bulk = self._both(monkeypatch, {"id": "c1", "token_env": "AGNES_TEST_TOKEN"}, vault={"c1"})
+        assert (one, bulk) == (True, True)
+
+    def test_nothing_anywhere_is_unreadable_to_both(self, monkeypatch):
+        one, bulk = self._both(monkeypatch, {"id": "c1", "token_env": ""})
+        assert (one, bulk) == (False, False)
