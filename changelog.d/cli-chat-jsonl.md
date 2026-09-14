@@ -1,0 +1,11 @@
+### Added
+- `agnes chat <slug> --jsonl`: a machine-readable, long-lived session mode for
+  desktop and editor clients — JSON commands on stdin (`send`, `cancel`,
+  `upload`, `history`, `delete`, `exit`), AG-UI events and `TURN_END`
+  completion records on stdout, one per line. Fails closed
+  (`session_uncertain`) when the server cannot confirm a run stopped. See
+  `docs/cli-chat-jsonl.md`. Closes #1345.
+- `agnes chat --session <id>`: resume an existing agent session (REPL or
+  `--jsonl`); a resumed session is never deleted on exit.
+- `agnes chat sessions [--limit N] [--json]`: list your conversations, the
+  same rows as the web history rail.

@@ -29,6 +29,8 @@ import json
 import os
 import queue
 import select
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -160,6 +162,14 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/messages"):
             return self._stream_turn(s)
         if self.path.endswith("/cancel"):
+            # Set BEFORE the hold: the CLI's local pending-cancel reservation
+            # (a synchronous, in-process state-lock update) always happens
+            # before its control worker makes this HTTP call, so a test
+            # blocking on this event — instead of racing a `cancel` command
+            # against some other action with no ordering guarantee between
+            # them — has a deterministic proof that the cancel was already
+            # registered, not just sent.
+            s.cancel_received.set()
             if s.script.get("cancel_hold") is not None:
                 s.script["cancel_hold"].wait(30)
             return self._json(s.script["cancel_status"], {})
@@ -229,6 +239,27 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+        if turn.get("reset_connection"):
+            # A plain `.close()` (above) sends a graceful FIN: for an
+            # `HTTP/1.1` response with no `Content-Length` and no chunked
+            # encoding, "the peer closed the connection" IS the documented
+            # end-of-body signal, so the client reads it as a clean (if
+            # early) stream end, not an error — that is what
+            # `close_without_terminal` exercises (`TURN_END truncated`).
+            # Golden `transport_uncertain` needs a genuine transport-level
+            # failure instead (`TURN_END transport_error`), which requires
+            # a TCP RST rather than a FIN: `SO_LINGER` with a zero timeout
+            # makes the kernel discard any unsent/unacked data and RST the
+            # connection on `close()` instead of finishing the handshake.
+            try:
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            except OSError:
+                pass
+            try:
+                self.connection.close()
+            except OSError:
+                pass
+
 
 class FakeAgnes:
     """Scriptable stand-in for the Agnes server, over a real local socket.
@@ -244,6 +275,11 @@ class FakeAgnes:
     `create_hold` / `messages_hold` / `upload_hold` / `cancel_hold` /
     `delete_hold` are per-scenario `threading.Event`s the test installs
     into `.script` to hold a specific request open at a specific point.
+    `.cancel_received` is set the instant a `/cancel` request arrives
+    (before any `cancel_hold` wait) — a test can block on it for a
+    deterministic proof that the CLI's local pending-cancel state is
+    already registered, instead of racing a `cancel` command against some
+    other action with no ordering guarantee between them.
     `.errors` collects any handler exception that isn't an expected
     disconnect — see `_Server.handle_error` — and is asserted empty by the
     `fake` fixture at teardown.
@@ -252,6 +288,7 @@ class FakeAgnes:
     def __init__(self) -> None:
         self.requests: list[tuple[str, str, Any]] = []
         self.release = threading.Event()
+        self.cancel_received = threading.Event()
         self.chunk_bytes = 64 * 1024
         # Populated by `_Server.handle_error` for any exception that isn't
         # an expected disconnect (`BrokenPipeError`/`ConnectionResetError`)

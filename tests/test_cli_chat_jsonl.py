@@ -21,6 +21,7 @@ stream or a `threading.Event` the fake server blocks on.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import signal
 import sys
@@ -30,6 +31,7 @@ import time
 import pytest
 
 from tests.chat_jsonl_fake_server import Child, FakeAgnes, spawn
+from tests.test_cli_chat_jsonl_goldens import FIXTURES, _normalize
 
 
 @pytest.fixture
@@ -92,6 +94,35 @@ def _turn_ok():
             {"id": "s1:5", "data": {"type": "RUN_FINISHED"}},
         ]
     }
+
+
+def _record_transcript(records: list[dict], path) -> None:
+    """Regenerate or verify one golden transcript fixture (`tests/fixtures/chat_jsonl/*.jsonl`).
+
+    `records` is every stdout record of one full `--jsonl` session, in the
+    order the calling test observed them while driving the scenario (the
+    same `fake.script` setups as the matching test elsewhere in this file).
+    Re-encoded with the exact framing `cli/commands/chat_jsonl.py` itself
+    uses (`json.dumps(record, ensure_ascii=False, separators=(",", ":"))`,
+    one line each) this is byte-for-byte what the child wrote to stdout,
+    since `json.loads` preserves key order and neither `ensure_ascii` nor
+    the separators differ from the original encoding.
+
+    With `AGNES_REGEN_GOLDENS=1` the bytes are written to `path`; otherwise
+    the recorded transcript must equal the committed fixture, modulo the
+    free fields `tests/test_cli_chat_jsonl_goldens.py` documents (`_normalize`:
+    `cli_version`, `EVENT.sse_id`).
+    """
+    raw = b"".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode() + b"\n" for r in records)
+    if os.environ.get("AGNES_REGEN_GOLDENS") == "1":
+        path.write_bytes(raw)
+        return
+    fixture_lines = [line for line in path.read_bytes().split(b"\n") if line]
+    fixture = [json.loads(line) for line in fixture_lines]
+    assert [_normalize(r) for r in records] == [_normalize(r) for r in fixture], (
+        f"{path.name} is stale; regenerate with AGNES_REGEN_GOLDENS=1 "
+        f".venv/bin/pytest tests/test_cli_chat_jsonl.py -k Golden -q"
+    )
 
 
 class TestStartup:
@@ -435,3 +466,155 @@ class TestNonTurnAndShutdown:
         assert r["reason"] == "duplicate_op_id" and r["op_id"] is None and r["rejected_op_id"] == "dup"
         c.send({"op": "send", "op_id": "t1", "input": "x"})
         assert c.read_until("TURN_END", "t1")[-1]["outcome"] == "finished"
+
+
+def _held_turn():
+    turn = _turn_ok()
+    turn["hold_after"] = 2
+    return turn
+
+
+class TestGoldenTranscripts:
+    """Record `tests/fixtures/chat_jsonl/*.jsonl`, the goldens shared with the
+    macOS desktop's Swift parser tests.
+
+    Every scenario here mirrors an existing one above (`TestTurns`,
+    `TestCancel`, `TestNonTurnAndShutdown`) with the same `fake.script`
+    setups; this class exists only to pin the exact resulting wire records
+    into fixture files via `_record_transcript`. Regenerate all seven with:
+
+        AGNES_REGEN_GOLDENS=1 .venv/bin/pytest tests/test_cli_chat_jsonl.py -k Golden -q
+
+    then verify them normally (unset the env var) and via
+    `tests/test_cli_chat_jsonl_goldens.py`.
+    """
+
+    def test_golden_success(self, fake, child_factory):
+        fake.script["turns"] = [_turn_ok()]
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]  # HELLO, SESSION
+        c.send({"op": "send", "op_id": "t1", "input": "ping"})
+        records.extend(c.read_until("TURN_END", "t1"))
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "success.jsonl")
+        assert c.exit_code() == 0
+
+    def test_golden_cancel_ack_first(self, fake, child_factory):
+        """`cancel_hold` released BEFORE the turn: the cancel's `OP_RESULT` precedes `TURN_END`."""
+        fake.script["cancel_hold"] = threading.Event()
+        fake.script["turns"] = [_held_turn()]
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "x"})
+        records.extend(c.read_until("EVENT", "t1"))
+        records.append(c.read())  # two events out, server now holds
+        c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
+        fake.script["cancel_hold"].set()  # let the ack answer first
+        records.extend(c.read_until("OP_RESULT", "c1"))
+        fake.release.set()  # then let the turn finish naturally
+        records.extend(c.read_until("TURN_END", "t1"))
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "cancel_ack_first.jsonl")
+
+    def test_golden_cancel_turn_end_first(self, fake, child_factory):
+        """`cancel_hold` released AFTER the turn: `TURN_END` precedes the cancel's `OP_RESULT`."""
+        fake.script["cancel_hold"] = threading.Event()
+        fake.script["turns"] = [_held_turn()]
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "x"})
+        records.extend(c.read_until("EVENT", "t1"))
+        records.append(c.read())  # two events out, server now holds
+        c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
+        # Deterministic, not timing-based: `cancel_received` is set by the
+        # fake server the instant the `/cancel` request arrives, which can
+        # only happen after the CLI's local pending-cancel state is already
+        # registered (the coordinator reserves the slot synchronously
+        # before dispatching the HTTP call). Without this wait, releasing
+        # the turn right after `send`ing `cancel` races the turn's own
+        # near-instant completion against the CLI merely having read the
+        # `cancel` line yet — losing that race turns "pending cancel
+        # outlives the turn" into a `stale_target` CLI_ERROR instead.
+        assert fake.cancel_received.wait(5), "the CLI never dispatched /cancel"
+        fake.release.set()  # let the turn finish naturally before the ack
+        records.extend(c.read_until("TURN_END", "t1"))
+        fake.script["cancel_hold"].set()  # now let the held /cancel respond
+        records.extend(c.read_until("OP_RESULT", "c1"))
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "cancel_turn_end_first.jsonl")
+
+    def test_golden_transport_uncertain(self, fake, child_factory):
+        """A TCP RST right after headers (not a clean EOF) -> `TURN_END transport_error
+        admitted unknown`, which marks the session `uncertain`; the next `send` is refused.
+
+        No events are scripted: with any body bytes written first, whether
+        they reach the client before the RST invalidates them is a genuine
+        loopback timing race (observed both ways across repeated runs),
+        which would make the fixture's exact record count nondeterministic.
+        Zero body bytes before the reset removes that race entirely — the
+        `TURN_END transport_error` classification is what this golden pins,
+        not incidental partial content.
+        """
+        turn = {"events": [], "reset_connection": True}
+        fake.script["turns"] = [turn]
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "x"})
+        te = c.read_until("TURN_END", "t1")
+        records.extend(te)
+        assert (te[-1]["outcome"], te[-1]["request_state"], te[-1]["remote_state"]) == (
+            "transport_error",
+            "admitted",
+            "unknown",
+        )
+        c.send({"op": "send", "op_id": "t2", "input": "x"})
+        records.append(c.read())  # CLI_ERROR session_uncertain
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "transport_uncertain.jsonl")
+
+    def test_golden_rejected_409(self, fake, child_factory):
+        fake.script["turns"] = [{"status": 409}, _turn_ok()]
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "x"})
+        records.extend(c.read_until("TURN_END", "t1"))
+        c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
+        records.append(c.read())  # stale_target: a 409-rejected send is never a cancel target
+        c.send({"op": "send", "op_id": "t2", "input": "x"})
+        records.extend(c.read_until("TURN_END", "t2"))
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "rejected_409.jsonl")
+
+    def test_golden_fatal_version_floor(self, fake, child_factory):
+        t2 = _turn_ok()
+        t2["headers"] = {"X-Agnes-Min-Version": "999.0.0", "X-Agnes-Latest-Version": "999.0.0"}
+        fake.script["turns"] = [_turn_ok(), t2]
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "x"})
+        records.extend(c.read_until("TURN_END", "t1"))
+        c.send({"op": "send", "op_id": "t2", "input": "x"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "fatal_version_floor.jsonl")
+
+    def test_golden_death_without_exit(self, fake, child_factory):
+        """`kill -9` mid-turn: the transcript ends after an `EVENT`, no `CLI_EXIT` ever written."""
+        fake.script["turns"] = [_held_turn()]
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "x"})
+        records.extend(c.read_until("EVENT", "t1"))
+        records.append(c.read())  # two events out, server now holds
+        c.kill()  # SIGKILL: no signal handler runs, so no CLI_EXIT is possible
+        while True:
+            try:
+                records.append(c.read(timeout=2))
+            except AssertionError:
+                break
+        _record_transcript(records, FIXTURES / "death_without_exit.jsonl")
+        fake.release.set()  # let the server's held connection thread exit rather than linger
