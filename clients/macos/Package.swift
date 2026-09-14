@@ -22,6 +22,9 @@ let package = Package(
     .testTarget(
       name: "AgnesDesktopTests",
       dependencies: ["AgnesDesktop"],
+      resources: [
+        .copy("Fixtures")
+      ],
       swiftSettings: [
         .swiftLanguageMode(.v5)
       ]
