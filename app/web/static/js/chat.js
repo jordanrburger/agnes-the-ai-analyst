@@ -8105,9 +8105,15 @@ async function ensureWsReady() {
   // — no error, no sign, just an answer from the wrong place.
   //
   // Only ever an empty session. Once a conversation has a turn the binding is
-  // a fact and a stale pick has no claim on it. `newChat` archives the one we
-  // leave (`_releaseEmptyCurrentSession`), so this swaps a session rather than
-  // leaking one, and `chat_sessions.agent_id` is still written exactly once.
+  // a fact and a stale pick has no claim on it, and `chat_sessions.agent_id`
+  // is still written exactly once, at the INSERT.
+  //
+  // `newChat` tries to archive the one we leave, but `_releaseEmptyCurrentSession`
+  // now wants PROOF of emptiness (`_sessionEmptyConfirmed`) before it destroys
+  // anything — so a session whose history fetch failed is abandoned rather than
+  // archived. That is the right way round here: the cost is one stranded empty
+  // session against the cap, where the alternative is archiving a conversation
+  // that may have turns nobody managed to load.
   const swapAgent = currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
   if (swapAgent) {
     if (ws) { ws.close(); ws = null; }
