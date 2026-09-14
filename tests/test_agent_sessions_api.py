@@ -813,7 +813,6 @@ def test_creator_cancels_deletes_and_lists_artifacts_on_an_agentless_session(env
     assert chat_session_repo().get_session(sid).archived is True
 
 
-@pytest.mark.xfail(reason="409 no_agent lands in Task 2", strict=True)
 def test_memory_write_on_an_agentless_session_is_409_not_404(env):
     """The one route that genuinely needs an agent. Distinct from the denial
     matrix below: the caller IS authorized, so the status must not be 404."""
