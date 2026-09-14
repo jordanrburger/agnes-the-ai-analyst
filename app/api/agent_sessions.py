@@ -52,7 +52,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from typing import Any, AsyncIterator, Dict, Optional
+from collections.abc import AsyncIterator
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -127,7 +128,19 @@ class SendSessionMessageBody(BaseModel):
     #: `GET /sessions/{id}` need a `schema_valid` flag on the message row?)
     #: that deserves its own task rather than a rushed fit here. Deferred,
     #: not forgotten — filed as a natural Task 7 follow-up.
-    response_format: Optional[Dict[str, Any]] = None
+    response_format: dict[str, Any] | None = None
+
+    #: Opt-in interactivity (spec Decision 2). When true, THIS request's
+    #: `StreamingSink` advertises `supports_approvals`, so an approval or
+    #: question raised during the turn is treated as attended and reaches the
+    #: caller as an `APPROVAL_REQUEST`/`QUESTION_REQUEST` event instead of
+    #: being auto-resolved as `unattended`. Attended-ness is still DERIVED
+    #: from the attached sinks on every read (`ChatManager._approval_attended`)
+    #: and never latched: if this client disconnects while a card is pending,
+    #: the sink is pruned and the card resolves as `unattended` immediately —
+    #: an answer route exists, but no grace period is promised (Decision 3).
+    #: Default false keeps today's behavior byte-for-byte.
+    interactive: bool = False
 
     @field_validator("input")
     @classmethod
@@ -273,7 +286,7 @@ async def _event_stream(
                 frame = await asyncio.wait_for(aiter.__anext__(), timeout=_IDLE_TIMEOUT_S)
             except StopAsyncIteration:
                 break
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 yield sse_bytes(
                     {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
                     None,
@@ -308,7 +321,7 @@ async def post_session_message(
     if not coordination().lease_acquire(lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S):
         raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
 
-    sink = StreamingSink()
+    sink = StreamingSink(supports_approvals=body.interactive)
     try:
         await manager.attach(session_id, sink)
     except SessionNotFound:

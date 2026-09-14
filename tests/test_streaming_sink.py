@@ -127,3 +127,14 @@ def test_send_json_blocks_then_succeeds_once_consumer_drains():
         return [frame async for frame in sink]
 
     assert asyncio.run(_run()) == [{"type": "token", "content": "2"}]
+
+
+def test_streaming_sink_is_not_approval_capable_by_default():
+    # Opt-in on purpose: ChatManager._approval_attended reads this attribute
+    # off every attached sink, and a sink that cannot carry a decision back
+    # must never claim a card nobody can answer.
+    assert StreamingSink().supports_approvals is False
+
+
+def test_streaming_sink_advertises_approvals_when_asked():
+    assert StreamingSink(supports_approvals=True).supports_approvals is True

@@ -3995,6 +3995,72 @@ def test_agent_api_one_shot_denies_approval_immediately(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_interactive_streaming_sink_keeps_an_api_session_attended(manager: ChatManager):
+    """An API-origin session whose caller opted in (`"interactive": true`)
+    seats a card-capable StreamingSink, so the request is NOT auto-denied —
+    the same derivation that lets a Slack session continued on the web
+    approve (spec Decision 2). Attendance is derived from the attached sinks,
+    never latched at spawn time."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", StreamingSink(supports_approvals=True), surface=Surface.API.value
+        )
+        await _pump_one_approval_request(manager, live)
+
+        assert _approval_decisions_written(live.handle) == [], "an interactive API turn must not be auto-denied"
+        pending = list(live.pending_approvals.values())
+        assert pending and pending[0]["attended"] is True
+
+    asyncio.run(_run())
+
+
+def test_non_interactive_streaming_sink_still_denies_immediately(manager: ChatManager):
+    """`interactive` omitted keeps today's behavior byte-for-byte: the sink is
+    push-only, so the API-origin fast deny fires."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", StreamingSink(), surface=Surface.API.value)
+        await _pump_one_approval_request(manager, live)
+
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}
+        ]
+
+    asyncio.run(_run())
+
+
+def test_interactive_client_disconnect_with_a_pending_card_denies_as_unattended(manager: ChatManager):
+    """Disconnect policy, unchanged and documented (spec Decision 3): the sink
+    is pruned by detach_sink, _renotify_unattended_approvals re-derives
+    attendance, and an API-origin session resolves the card immediately as
+    `unattended`. No grace period is promised — the client can resend the
+    prompt."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        sink = StreamingSink(supports_approvals=True)
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", sink, surface=Surface.API.value)
+        await _pump_one_approval_request(manager, live)
+        assert _approval_decisions_written(live.handle) == []
+
+        await manager.detach_sink(s.id, sink)
+
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}
+        ]
+
+    asyncio.run(_run())
+
+
 def test_web_session_with_no_attached_browser_still_waits(manager: ChatManager):
     """A web session whose browser is closed mid-turn keeps the request
     pending — the user reconnects and answers the replayed card. Only
@@ -4695,7 +4761,9 @@ def test_a_resolved_approval_is_recorded_on_the_tool_call_it_gated():
     assert all("approval" not in f or f["tool_use_id"] == "call-2" for f in buffer if f["type"] == "tool_call")
 
     # A turn that ended before anyone answered says nothing on the row.
-    _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"})
+    _record_approval_on_tool_call(
+        buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"}
+    )
     assert "approval" not in buffer[1]
 
     # Denials and timeouts are recorded too — the row says what happened.

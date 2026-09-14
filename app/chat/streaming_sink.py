@@ -25,7 +25,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, AsyncIterator, Optional
+from collections.abc import AsyncIterator
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -67,8 +68,19 @@ class StreamingSink:
         *,
         maxsize: int = DEFAULT_MAXSIZE,
         put_timeout_s: float = DEFAULT_PUT_TIMEOUT_S,
+        supports_approvals: bool = False,
     ) -> None:
-        self._queue: "asyncio.Queue[Any]" = asyncio.Queue(maxsize=maxsize)
+        #: Whether the SSE caller that owns this sink opted in to answering
+        #: approval/question cards (`POST .../messages` body `"interactive":
+        #: true`). Read by `ChatManager._approval_attended` off every attached
+        #: sink — an instance attribute rather than a class attribute
+        #: precisely because it is per-REQUEST here, unlike the web wrapper
+        #: (`app.chat.replay.GapReplayGate.supports_approvals = True`), which
+        #: is capable by construction. Default False keeps every existing
+        #: caller (one-shot `/responses`, a plain `/messages` POST) on the
+        #: push-only path it has today.
+        self.supports_approvals = supports_approvals
+        self._queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=maxsize)
         self._put_timeout_s = put_timeout_s
         # Set once sustained overflow is detected — send_json short-circuits
         # to a no-op from that point on (the terminal error frame is already
@@ -76,7 +88,7 @@ class StreamingSink:
         self._overflowed = False
         # The terminal overflow frame, held back until the queue has fully
         # drained in order (see __aiter__) rather than jumping the queue.
-        self._pending_overflow_frame: Optional[dict] = None
+        self._pending_overflow_frame: dict | None = None
         self._closed = False
 
     async def send_json(self, frame: dict) -> None:
@@ -94,7 +106,7 @@ class StreamingSink:
             return
         try:
             await asyncio.wait_for(self._queue.put(frame), timeout=self._put_timeout_s)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 "StreamingSink: queue full for %.1fs (consumer not draining) — "
                 "emitting terminal stream_overflow and closing this sink",
@@ -132,6 +144,6 @@ class StreamingSink:
                     return
             try:
                 frame = await asyncio.wait_for(self._queue.get(), timeout=_POLL_S)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
             yield frame

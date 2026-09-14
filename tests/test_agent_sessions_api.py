@@ -150,7 +150,7 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
 
 
 def _patch_manager(monkeypatch, manager: FakeManager) -> None:
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     monkeypatch.setattr(agent_sessions, "get_current_chat_manager", lambda: manager)
 
@@ -267,7 +267,7 @@ def test_post_message_idle_timeout_emits_run_error_and_releases_lock(env, monkey
     not hang the response forever — the generator force-terminates with a
     RUN_ERROR after `_IDLE_TIMEOUT_S`, and the turn lock is released so a
     follow-up call isn't wedged too."""
-    import app.api.agent_sessions as agent_sessions
+    from app.api import agent_sessions
 
     monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.05)
 
@@ -382,6 +382,60 @@ def test_post_message_accepts_response_format_without_error(env, monkeypatch):
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 200
+
+
+class _SinkRecordingManager(FakeManager):
+    """Records the `supports_approvals` flag of the sink seated for the turn."""
+
+    def __init__(self):
+        super().__init__()
+        self.seated_supports_approvals: list[bool] = []
+
+    async def attach(self, chat_id, sink, is_primary: bool = True) -> None:
+        self.seated_supports_approvals.append(getattr(sink, "supports_approvals", False))
+        await super().attach(chat_id, sink)
+
+
+def test_interactive_true_makes_the_turn_sink_approval_capable(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch)
+    manager = _SinkRecordingManager()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi", "interactive": True},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert manager.seated_supports_approvals == [True]
+
+
+def test_interactive_defaults_to_false(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch)
+    manager = _SinkRecordingManager()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert manager.seated_supports_approvals == [False]
+
+
+def test_interactive_must_be_a_boolean(env, monkeypatch):
+    # NOT `"yes"`: pydantic v2's lax bool validator accepts "yes"/"on"/"1"
+    # and would coerce it to True, so that value proves nothing. A list is
+    # rejected by every mode.
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, FakeManager())
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi", "interactive": ["maybe"]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 422
 
 
 def test_post_message_empty_input_returns_422(env, monkeypatch):

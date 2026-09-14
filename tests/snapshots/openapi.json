@@ -10668,6 +10668,11 @@
             "title": "Input",
             "type": "string"
           },
+          "interactive": {
+            "default": false,
+            "title": "Interactive",
+            "type": "boolean"
+          },
           "response_format": {
             "anyOf": [
               {
@@ -14688,7 +14693,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.101.0"
+    "version": "0.89.1"
   },
   "openapi": "3.1.0",
   "paths": {
