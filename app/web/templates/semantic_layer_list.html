@@ -529,7 +529,14 @@
 {% endblock %}
 
 {% block page_head %}
-{% set _back = detail_back('semantics', '/library', 'Library') %}
+{# Arrived from a citation chip in the chat? Then the place the reader came
+   from is the conversation, and sending them to the Library instead strands
+   them mid-session somewhere they have never been (#2258). The detail pages
+   apply the same rule inside `macros/_detail.html`; this page draws its own
+   back link, so it applies it here. `chat_return` is chrome
+   (`router._chat_return`), built server-side from a session id — no URL from
+   the query string reaches this href. #}
+{% set _back = chat_return or detail_back('semantics', '/library', 'Library') %}
 {# Same mark as `.apg-back` and as the model detail page: an arrow, not a
    chevron. Two ways back drawn two ways, one screen apart, is the kind of
    near-miss that makes one page feel like a different product. #}

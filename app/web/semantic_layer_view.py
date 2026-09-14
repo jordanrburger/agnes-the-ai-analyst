@@ -426,8 +426,80 @@ def projected_metric_ids(row: dict) -> dict[str, str]:
     return ids
 
 
+#: What a row with no declaring document says about itself, on every surface
+#: that asks. A metric written by hand, imported from a YAML pack or projected
+#: by a connector with no Ossie document behind it is not missing provenance —
+#: it HAS provenance, and this is it.
+DIRECT_LABEL = "Defined directly"
+
+
+class DeclaringModels:
+    """Which semantic model declares a given term or metric.
+
+    Built from the rows a caller may READ, so it can never name a model the
+    asker has no access to — the provenance line degrades to
+    :data:`DIRECT_LABEL` instead, which is the same thing it says for a row no
+    document declares. (A provenance badge is not a side channel: "defined in
+    Finance model" would otherwise confirm the existence and title of a
+    document the caller was never granted.)
+
+    `/semantic-layer` built this inline and the chat's citation panel needed
+    the same answer for one row (#2258). Two hand-rolled walks over the same
+    documents is exactly how the page's own two tabs once came to label the
+    same model two different ways.
+    """
+
+    def __init__(self, rows) -> None:
+        #: term (casefolded) -> [slug, …]; a term can be declared by more than
+        #: one model, and naming whichever was seen last is a provenance claim
+        #: decided by iteration order.
+        self._terms: dict[str, list[str]] = {}
+        self._metrics: dict[str, str] = {}
+        self._titles: dict[str, str] = {}
+        for row in rows:
+            slug = str(row.get("slug") or "")
+            try:
+                doc = model_of(row)
+                self._titles[slug] = row.get("name") or doc.get("name") or slug
+                for entry in model_glossary(doc):
+                    term = str(entry.get("term") or "").strip()
+                    if term:
+                        self._terms.setdefault(term.casefold(), []).append(slug)
+                for mid in projected_metric_ids(row):
+                    self._metrics[mid] = slug
+            except Exception:  # noqa: BLE001 — one bad document costs its own provenance, not the page
+                import logging
+
+                logging.getLogger(__name__).warning("provenance unavailable for semantic model %s", slug)
+
+    def slugs(self) -> list[str]:
+        return sorted(self._titles)
+
+    def title(self, slug: str) -> str:
+        return self._titles.get(slug, slug)
+
+    def slugs_for_term(self, term: str) -> list[str]:
+        return sorted(set(self._terms.get(str(term or "").strip().casefold(), [])))
+
+    def slug_for_metric(self, metric_id: str) -> Optional[str]:
+        return self._metrics.get(str(metric_id or ""))
+
+    def for_term(self, term: str) -> list[dict]:
+        """`[{slug, title, href}, …]` — every model declaring ``term``."""
+        return [self._entry(s) for s in self.slugs_for_term(term)]
+
+    def for_metric(self, metric_id: str) -> list[dict]:
+        slug = self.slug_for_metric(metric_id)
+        return [self._entry(slug)] if slug else []
+
+    def _entry(self, slug: str) -> dict:
+        return {"slug": slug, "title": self.title(slug), "href": f"/semantic-layer/{slug}"}
+
+
 __all__ = [
     "AI_GROUPS",
+    "DIRECT_LABEL",
+    "DeclaringModels",
     "OBJECT_TYPE_LABELS",
     "OBJECT_TYPE_TAB",
     "agnes_extension_payload",

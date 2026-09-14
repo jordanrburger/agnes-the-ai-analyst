@@ -1,0 +1,811 @@
+"""The citation opens beside the answer, and each kind keeps its own read rule.
+
+Every chip under an answer used to NAVIGATE to the thing it named, so checking
+what counts as revenue — or what is actually in the table the figure came from
+— cost the reader their place in the conversation (#2258, following #1134).
+The chip now opens a panel, filled by `GET /api/chat/citation`.
+
+What is actually at stake here is not the panel's chrome. It is that the four
+citable kinds answer to four DIFFERENT access rules, and a panel that answered
+one of them out of the wrong read would leak something the caller cannot have,
+which would be worse than the navigation it replaced:
+
+  * ``metric``   — dropped when it reads a table outside the caller's stack (#953)
+  * ``table``    — admin, a Data Package grant, or ``can_access_table``; and its
+                   column list is filtered AGAIN by the table's access policy
+  * ``glossary`` — deliberately NOT narrowed: business vocabulary, not data
+  * ``document`` — resolvable only inside collections the caller can reach
+
+So these drive the real endpoint through a TestClient as callers with
+different access, and drive the real client module in node over a fake DOM —
+not what the source text contains.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+PANEL_JS = Path("app/web/static/js/chat_citation_panel.js").resolve()
+CHAT_JS = Path("app/web/static/js/chat.js")
+CHAT_CSS = Path("app/web/static/css/chat.css")
+
+
+def _read(p: Path) -> str:
+    return p.read_text(encoding="utf-8")
+
+
+def _code_only(text: str) -> str:
+    """Source with comments and docstrings removed.
+
+    Every "X must not appear here" assertion below has to run against CODE:
+    the comment explaining why `BqAccess()` was wrong necessarily contains
+    `BqAccess()`, and a naive containment check fails on the explanation
+    rather than on the rule.
+    """
+    text = re.sub(r'"""[\s\S]*?"""', "", text)
+    text = re.sub(r"/\*[\s\S]*?\*/", "", text)
+    text = re.sub(r"^\s*(//|#).*$", "", text, flags=re.MULTILINE)
+    return text
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _cite(client, token, kind, ref):
+    return client.get("/api/chat/citation", params={"kind": kind, "ref": ref}, headers=_auth(token))
+
+
+# ── the glossary is open; the metric registry is not ────────────────────────
+
+
+def test_a_term_is_served_to_any_authenticated_caller(seeded_app):
+    """A governed business term is vocabulary, not data. `GET /api/glossary*`
+    narrows for nobody, and the panel must not invent a narrowing of its own —
+    an analyst with no grants at all still gets the definition."""
+    c, token = seeded_app["client"], seeded_app["analyst_token"]
+    from src.repositories import glossary_repo
+
+    glossary_repo().create(id="g1", term="Churn", definition="An account that does not renew.")
+
+    r = _cite(c, token, "glossary", "churn")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["title"] == "Churn", "matched case-insensitively, shown as the glossary spells it"
+    assert body["summary"] == "An account that does not renew."
+    assert body["href"] == "/semantic-layer?tab=all_glossary&q=churn"
+
+
+def test_a_near_miss_is_offered_never_shown_as_the_citation(seeded_app):
+    """The lookup is EXACT, by term. `search` is relevance-ranked, so a term
+    that does not exist still comes back with neighbours — painting the top hit
+    as the definition would be the panel telling a comfortable lie about what
+    the answer cited."""
+    c, token = seeded_app["client"], seeded_app["analyst_token"]
+    from src.repositories import glossary_repo
+
+    glossary_repo().create(id="g2", term="Recognised revenue", definition="Revenue under the policy.")
+
+    body = _cite(c, token, "glossary", "revenue").json()
+    assert body["status"] == "missing"
+    assert body["title"] == "revenue", "the panel keeps saying what the answer claimed"
+    assert body["summary"] is None, "a neighbour is not the definition of the thing cited"
+    assert [t["label"] for t in body["terms"]] == ["Recognised revenue"]
+
+
+def test_a_metric_outside_the_callers_stack_is_a_denial_not_a_definition(seeded_app):
+    """#953's rule, reaching the panel. The 403 carries the server's own
+    sentence — the panel prints it verbatim rather than paraphrasing an access
+    rule — and nothing of the metric travels with it."""
+    c = seeded_app["client"]
+    from src.repositories import metric_repo, table_registry_repo
+
+    table_registry_repo().register(id="hr_headcount", name="hr_headcount", source_type="keboola")
+    metric_repo().create(
+        id="headcount/active",
+        name="active_headcount",
+        display_name="Active headcount",
+        category="headcount",
+        sql="SELECT count(*) FROM hr_headcount",
+        table_name="hr_headcount",
+    )
+
+    denied = _cite(c, seeded_app["analyst_token"], "metric", "headcount/active")
+    assert denied.status_code == 403
+    detail = denied.json()["detail"]
+    assert "hr_headcount" in detail, "the sentence names the table and what to ask for"
+    assert "SELECT" not in json.dumps(denied.json()), "nothing of the definition may travel with a denial"
+
+    allowed = _cite(c, seeded_app["admin_token"], "metric", "headcount/active").json()
+    assert allowed["status"] == "ok"
+    assert allowed["title"] == "Active headcount"
+    assert [b["label"] for b in allowed["blocks"]] == ["SQL"]
+
+
+def test_a_metric_that_is_not_defined_says_so_rather_than_emptying(seeded_app):
+    body = _cite(seeded_app["client"], seeded_app["admin_token"], "metric", "nope/nope").json()
+    assert body["status"] == "missing"
+    assert body["href"], "the Definitions page stays reachable even when the id resolves to nothing"
+
+
+def test_a_term_says_which_semantic_model_declares_it(seeded_app):
+    """The reader opening a citation is already asking a trust question — that
+    is what the whole provenance row is for. "Governed by this model" and
+    "somebody typed this in" are different answers to it, and the panel has to
+    give one."""
+    c, token = seeded_app["client"], seeded_app["admin_token"]
+    from src.repositories import glossary_repo, semantic_model_repo
+
+    glossary_repo().create(id="g3", term="Seat", definition="One licensed user.")
+    semantic_model_repo().upsert(
+        id="manual/_/commercial",
+        slug="commercial",
+        name="Commercial model",
+        description="",
+        document="# fixture",
+        document_json={
+            "semantic_model": [
+                {
+                    "name": "commercial",
+                    "datasets": [],
+                    "custom_extensions": [{"vendor_name": "AGNES", "data": {"glossary": [{"term": "Seat"}]}}],
+                }
+            ]
+        },
+        spec_version="0.2.0.dev0",
+        content_hash="hash-commercial",
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+
+    body = _cite(c, token, "glossary", "Seat").json()
+    assert body["defined_in_label"] == "Defined in"
+    assert body["defined_in"] == [
+        {"slug": "commercial", "title": "Commercial model", "href": "/semantic-layer/commercial"}
+    ]
+
+    undeclared = _cite(c, token, "glossary", "Churn")
+    if undeclared.json()["status"] == "ok":
+        assert "no semantic model declares it" in undeclared.json()["defined_in_label"], (
+            "the absence is an answer too, and a bare label is not a sentence"
+        )
+
+
+def test_provenance_never_names_a_model_the_caller_cannot_read():
+    """A badge is not a side channel: "defined in Finance model" would
+    otherwise confirm the existence and title of a document the caller was
+    never granted. `DeclaringModels` is built from the readable rows alone, so
+    an ungranted model's term degrades to "defined directly" — the same thing
+    a term no document declares says."""
+    import inspect
+
+    from app.api import chat_citation
+
+    src = inspect.getsource(chat_citation._declaring)
+    assert "readable_semantic_model_rows" in src, "provenance must be built from the caller's readable rows"
+
+
+# ── the table's gate, and its column list's second gate ─────────────────────
+
+
+def test_a_table_outside_every_package_the_caller_holds_is_a_denial(seeded_app):
+    """The gate `/catalog/t/{id}` applies, in the same order: admin god-mode, a
+    grant on ANY Data Package containing the table, then the table-level check."""
+    c = seeded_app["client"]
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(id="salaries", name="salaries", source_type="keboola")
+
+    denied = _cite(c, seeded_app["analyst_token"], "table", "salaries")
+    assert denied.status_code == 403
+    assert "salaries" in denied.json()["detail"]
+
+    allowed = _cite(c, seeded_app["admin_token"], "table", "salaries").json()
+    assert allowed["status"] == "ok"
+    assert allowed["title"] == "salaries"
+
+
+def test_a_table_that_is_not_registered_says_so(seeded_app):
+    body = _cite(seeded_app["client"], seeded_app["admin_token"], "table", "not_a_table").json()
+    assert body["status"] == "missing"
+    assert "no table with that id" in body["detail"].lower()
+
+
+def test_an_unprofiled_table_says_why_it_has_no_columns(seeded_app):
+    """An empty column list is a real state — registered, never synced or
+    profiled here. A panel that simply showed nothing would read as a panel
+    that failed."""
+    c = seeded_app["client"]
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(id="never_synced", name="never_synced", source_type="keboola")
+    body = _cite(c, seeded_app["admin_token"], "table", "never_synced").json()
+    assert body["columns"] == []
+    assert "No column list yet" in (body["detail"] or "")
+
+
+def test_the_panel_and_the_table_page_resolve_columns_through_one_helper(seeded_app):
+    """`/catalog/t/{id}` and this endpoint must never list different columns
+    for one table: the access policy that hides a column on the page but not in
+    the panel is a leak, not a cosmetic drift. Asserted on the seam rather
+    than on two rendered outputs — there is exactly one function."""
+    import inspect
+
+    from app.api import chat_citation
+    from app.web import router as web_router
+
+    assert "table_columns(conn, user, ref, table)" in inspect.getsource(chat_citation._table)
+    assert "table_columns(conn, user, table_id, table)" in inspect.getsource(web_router.catalog_table_detail)
+
+
+def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
+    """Regression: the fallback was written as `BqAccess()`, whose constructor
+    requires `projects` — so it raised TypeError on EVERY call and was
+    swallowed by its own `except`. Every table with no `table_profiles` row
+    showed an empty column list on `/catalog/t/{id}`, and the only trace was a
+    WARNING nobody read. `get_bq_access()` resolves the configured projects and
+    returns a not-configured stub on an instance with no BigQuery, so a local
+    or materialized table introspects either way."""
+    src = _code_only(_read(Path("app/web/catalog_view.py")))
+    assert "bq=get_bq_access()" in src
+    assert "BqAccess()" not in src
+
+
+# ── documents ───────────────────────────────────────────────────────────────
+
+
+def test_a_document_citation_that_resolves_to_nothing_says_both_reasons(seeded_app):
+    """Zero matches and more-than-one both resolve to no link, and the reader
+    cannot tell them apart from here — so the sentence says both rather than
+    guessing which."""
+    body = _cite(seeded_app["client"], seeded_app["analyst_token"], "document", "nothing_here.pdf").json()
+    assert body["status"] == "missing"
+    assert "more than one" in body["detail"]
+
+
+def test_the_panel_asks_the_collections_endpoint_for_a_documents_text(seeded_app):
+    """Never re-implemented here: that endpoint is where the tiered-audience
+    text gate lives, where paging is solved, and where every non-text format
+    already has an answer. The citation hands back the URL and nothing else."""
+    import inspect
+
+    from app.api import chat_citation
+
+    src = inspect.getsource(chat_citation._document)
+    assert "/api/collections/" in src and "/preview" in src
+    assert "_document_text_visible" not in _code_only(src), "the text gate has one home and this is not it"
+
+
+# ── the vocabulary ──────────────────────────────────────────────────────────
+
+
+def test_every_verifiable_kind_can_open_a_panel_and_nothing_else_can(seeded_app):
+    """The panel answers for `app.chat.sources.VERIFIABLE_KINDS` — every kind
+    except `assumption`, which names nothing to open."""
+    from app.api.chat_citation import CITATION_KINDS
+    from app.chat.sources import VERIFIABLE_KINDS
+
+    assert set(CITATION_KINDS) == set(VERIFIABLE_KINDS)
+
+    r = _cite(seeded_app["client"], seeded_app["analyst_token"], "assumption", "contractors excluded")
+    assert r.status_code == 400
+
+
+def test_a_ref_is_model_output_and_never_pasted_into_a_url(seeded_app):
+    """The ref is written by the model and lands in the door's href."""
+    body = _cite(seeded_app["client"], seeded_app["admin_token"], "metric", "gross & net/margin?").json()
+    assert body["href"] == "/semantic-layer?tab=all_metrics&q=gross%20%26%20net/margin%3F"
+
+
+# ── the client renders what it is handed, and knows nothing else ────────────
+
+#: A DOM small enough to read and large enough to run the real module.
+_HARNESS = r"""
+class El {
+  constructor(tag) {
+    this.tagName = tag; this.children = []; this.className = ""; this.textContent = "";
+    this.hidden = false; this.attrs = {}; this.on = {}; this.isConnected = true; this.focused = 0;
+  }
+  appendChild(c) { this.children.push(c); return c; }
+  replaceChildren(...c) { this.children = []; c.forEach((x) => this.appendChild(x)); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  addEventListener(t, fn) { (this.on[t] = this.on[t] || []).push(fn); }
+  click() { (this.on.click || []).forEach((fn) => fn({})); }
+  focus() { this.focused += 1; }
+  get classList() {
+    const self = this;
+    const words = () => self.className.split(/\s+/).filter(Boolean);
+    return {
+      contains: (c) => words().includes(c),
+      add: (c) => { if (!words().includes(c)) self.className = [...words(), c].join(" "); },
+      remove: (c) => { self.className = words().filter((x) => x !== c).join(" "); },
+    };
+  }
+  // Own text AND children's: the real DOM keeps both when textContent is set
+  // before an icon is appended, which is exactly how a labelled link is built.
+  get text() {
+    return [this.textContent, ...this.children.map((c) => c.text)].filter(Boolean).join(" ");
+  }
+  find(cls) {
+    const out = [];
+    for (const c of this.children) {
+      if ((c.className || "").split(/\s+/).includes(cls)) out.push(c);
+      out.push(...(c.find ? c.find(cls) : []));
+    }
+    return out;
+  }
+}
+const body = new El("body");
+const docListeners = {};
+globalThis.document = {
+  body,
+  createElement: (t) => new El(t),
+  createElementNS: (_ns, t) => new El(t),
+  createTextNode: (s) => { const n = new El("#text"); n.textContent = String(s); return n; },
+  addEventListener: (t, fn) => { (docListeners[t] = docListeners[t] || []).push(fn); },
+  dispatchEvent: (e) => { (docListeners[e.type] || []).forEach((fn) => fn(e)); return true; },
+};
+globalThis.window = globalThis;
+globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = (init || {}).detail; } };
+
+const ASKED = [];
+let RESPONSES = [];
+globalThis.fetch = async (url) => {
+  ASKED.push(url);
+  const r = RESPONSES.shift();
+  if (!r) throw new Error("no scripted response for " + url);
+  if (r.throws) throw new Error("network");
+  return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body };
+};
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const panel = () => body.children[0];
+// The full preview surface, loaded on the chat page as a classic script.
+globalThis.openFilePreview = () => {};
+"""
+
+
+def _run(script: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    src = _HARNESS + f'const M = await import("file://{PANEL_JS}");\n' + script
+    out = subprocess.run([node, "--input-type=module", "-e", src], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+_METRIC = {
+    "kind": "metric",
+    "ref": "finance/mrr",
+    "status": "ok",
+    "eyebrow": "Metric",
+    "title": "Monthly Recurring Revenue",
+    "subtitle": "finance/mrr",
+    "summary": "Normalized monthly subscription revenue.",
+    "detail": None,
+    "defined_in": [{"title": "Finance model", "href": "/semantic-layer/finance"}],
+    "defined_in_label": "Defined in",
+    "facts": [{"label": "Grain", "value": "monthly"}],
+    "blocks": [{"label": "SQL", "code": "SELECT 1"}],
+    "lists": [],
+    "columns": [],
+    "terms": [{"label": "subscriptions", "kind": "table", "ref": "subscriptions"}],
+    "href": "/semantic-layer?tab=all_metrics&q=finance%2Fmrr",
+    "href_label": "Open in Definitions",
+    "preview": None,
+}
+
+_TABLE = {
+    **_METRIC,
+    "kind": "table",
+    "ref": "subscriptions",
+    "eyebrow": "Table",
+    "title": "subscriptions",
+    "subtitle": "subscriptions",
+    "summary": "One row per subscription month.",
+    "defined_in": [],
+    "defined_in_label": None,
+    "blocks": [],
+    "terms": [],
+    "columns": [{"name": "amount", "type": "DECIMAL"}, {"name": "email", "type": "VARCHAR", "masked": True}],
+    "href": "/catalog/t/subscriptions",
+    "href_label": "Open the table page",
+}
+
+
+def test_the_client_renders_the_payload_and_asks_one_endpoint():
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}];
+M.openCitationPanel({kind: "metric", ref: "finance/mrr"});
+await settle();
+process.stdout.write(JSON.stringify({
+  asked: ASKED,
+  title: panel().find("cloud-chat-cite-title")[0].text,
+  model: panel().find("cloud-chat-cite-model").map((n) => n.text),
+  code: panel().find("cloud-chat-cite-code").map((n) => n.text),
+  refs: panel().find("cloud-chat-cite-ref").map((n) => n.text),
+  door: panel().find("cloud-chat-cite-open").map((n) => [n.text, n.href, n.target]),
+}));
+"""
+        % json.dumps(_METRIC)
+    )
+    assert res["asked"] == ["/api/chat/citation?kind=metric&ref=finance%2Fmrr"], (
+        "one read, server-side — the four kinds' access rules are not the browser's to hold"
+    )
+    assert res["title"] == "Monthly Recurring Revenue"
+    assert "Defined in" in res["model"][0] and "Finance model" in res["model"][0]
+    assert res["code"] == ["SELECT 1"]
+    assert res["refs"] == ["subscriptions"], "the tables a metric reads are citable things of their own"
+    assert res["door"] == [["Open in Definitions", "/semantic-layer?tab=all_metrics&q=finance%2Fmrr", "_blank"]], (
+        "the page the chip used to go to is still a door — in a new tab, so being curious costs nothing"
+    )
+
+
+def test_a_masked_column_is_still_labelled_masked():
+    """The table page that lists it says so; a panel that quietly dropped the
+    badge would be the friendlier of two answers and the wrong one."""
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}];
+M.openCitationPanel({kind: "table", ref: "subscriptions"});
+await settle();
+process.stdout.write(JSON.stringify({
+  cols: panel().find("cloud-chat-cite-col-name").map((n) => n.text),
+  masked: panel().find("cloud-chat-cite-col-masked").map((n) => n.text),
+  heading: panel().find("cloud-chat-cite-section-title").map((n) => n.text),
+}));
+"""
+        % json.dumps(_TABLE)
+    )
+    assert res["cols"] == ["amount", "email"]
+    assert res["masked"] == ["masked"]
+    assert "Columns (2)" in res["heading"]
+
+
+def test_a_denial_renders_the_servers_sentence_and_nothing_of_the_thing():
+    res = _run(
+        """
+RESPONSES = [{status: 403, body: {detail: "'salaries' is not in a data package you have access to."}}];
+M.openCitationPanel({kind: "table", ref: "salaries"});
+await settle();
+process.stdout.write(JSON.stringify({
+  asked: ASKED.length,
+  state: panel().find("cloud-chat-cite-state-title").map((n) => n.text),
+  detail: panel().find("cloud-chat-cite-state-body").map((n) => n.text),
+  facts: panel().find("cloud-chat-cite-meta").length,
+  cols: panel().find("cloud-chat-cite-col-name").length,
+  door: panel().find("cloud-chat-cite-open").length,
+}));
+"""
+    )
+    assert res["asked"] == 1, "a denial is an answer, not a reason to ask somewhere else"
+    assert res["state"] == ["You cannot open this"]
+    assert res["detail"] == ["'salaries' is not in a data package you have access to."]
+    assert res["facts"] == 0 and res["cols"] == 0, "nothing of the thing may render"
+    assert res["door"] == 0, "not even the door — it would 403 the same way, one page-load later"
+
+
+def test_following_a_reference_inside_the_panel_can_be_walked_back():
+    """A metric offers the tables it reads, a term its cross-references.
+    Following one with no way back would replace a lost conversation with a
+    lost definition."""
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}, {status: 200, body: %s}];
+M.openCitationPanel({kind: "metric", ref: "finance/mrr"});
+await settle();
+const backHiddenAtFirst = panel().find("cloud-chat-cite-back")[0] === undefined;
+const back = body.children[0].children.find((c) => c.className === "cloud-chat-cite-back");
+const hiddenFirst = back.hidden;
+panel().find("cloud-chat-cite-ref")[0].click();
+await settle();
+const afterFollow = [panel().find("cloud-chat-cite-title")[0].text, back.hidden];
+back.click();
+await settle();
+process.stdout.write(JSON.stringify({
+  hiddenFirst, afterFollow,
+  backTo: panel().find("cloud-chat-cite-title")[0].text,
+  asked: ASKED,
+}));
+"""
+        % (json.dumps(_METRIC), json.dumps(_TABLE), json.dumps(_METRIC))
+    )
+    assert res["hiddenFirst"] is True, "nothing to go back to on the first open"
+    assert res["afterFollow"] == ["subscriptions", False]
+    assert res["backTo"] == "Monthly Recurring Revenue"
+    assert [u.split("kind=")[1] for u in res["asked"]] == [
+        "metric&ref=finance%2Fmrr",
+        "table&ref=subscriptions",
+        "metric&ref=finance%2Fmrr",
+    ]
+
+
+def test_the_chip_that_opened_the_panel_closes_it_again():
+    """The chip is the control, and a control that only ever turns something
+    on is half a control. It still reports it handled the click — otherwise
+    the second click leaves for the page."""
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}];
+const chip = new El("a");
+M.openCitationPanel({kind: "metric", ref: "finance/mrr"}, chip);
+await settle();
+const opened = M.isCitationPanelOpen();
+const handled = M.openCitationPanel({kind: "metric", ref: "finance/mrr"}, chip);
+process.stdout.write(JSON.stringify({
+  opened, handled, nowOpen: M.isCitationPanelOpen(), asked: ASKED.length, focused: chip.focused,
+}));
+"""
+        % json.dumps(_METRIC)
+    )
+    assert res["opened"] is True and res["nowOpen"] is False
+    assert res["handled"] is True, "the navigation must be cancelled on the closing click too"
+    assert res["asked"] == 1, "closing is not a reason to fetch again"
+    assert res["focused"] == 1, "focus goes back to the chip"
+
+
+def test_a_format_the_panel_cannot_draw_offers_the_full_preview_but_an_empty_one_does_not():
+    """`kind: "none"` is the exception: the modal would open and say the same
+    sentence the panel just said. An affordance that can only repeat itself
+    teaches the reader to stop trusting the ones beside it."""
+    doc = {**_TABLE, "kind": "document", "columns": [], "preview": {"url": "/api/collections/c/files/f/preview"}}
+    res = _run(
+        """
+const DOC = %s;
+RESPONSES = [{status: 200, body: DOC}, {status: 200, body: {kind: "pdf", reason: null}},
+             {status: 200, body: DOC}, {status: 200, body: {kind: "none", reason: "Not ingested yet."}},
+             {status: 200, body: DOC}, {status: 200, body: {kind: "text", text: "Board notes.", truncated: false}}];
+M.openCitationPanel({kind: "document", ref: "a.pdf"});
+await settle(); await settle();
+const drawable = panel().find("cloud-chat-cite-retry").map((n) => n.text);
+M.closeCitationPanel();
+M.openCitationPanel({kind: "document", ref: "a.pdf"});
+await settle(); await settle();
+const empty = panel().find("cloud-chat-cite-retry").map((n) => n.text);
+M.closeCitationPanel();
+M.openCitationPanel({kind: "document", ref: "a.pdf"});
+await settle(); await settle();
+process.stdout.write(JSON.stringify({
+  drawable, empty, excerpt: panel().find("cloud-chat-cite-excerpt").map((n) => n.text),
+}));
+"""
+        % json.dumps(doc)
+    )
+    assert res["drawable"] == ["Open the preview"], "a PDF the panel cannot draw gets a door to the one that can"
+    assert res["empty"] == [], "nothing to preview means no button that would say so again"
+    assert res["excerpt"] == ["Board notes."], "text renders in the panel, where the reader already is"
+
+
+def test_the_panel_yields_the_right_hand_slot_to_the_files_drawer():
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}];
+M.openCitationPanel({kind: "metric", ref: "finance/mrr"});
+await settle();
+const before = M.isCitationPanelOpen();
+document.dispatchEvent(new CustomEvent("chat:side-panel-open", {detail: "files"}));
+process.stdout.write(JSON.stringify({before, after: M.isCitationPanelOpen(), bodyClass: body.className}));
+"""
+        % json.dumps(_METRIC)
+    )
+    assert res["before"] is True and res["after"] is False
+    assert "chat-citation-open" not in res["bodyClass"]
+
+
+def test_escape_closes_and_focus_goes_back_to_the_chip():
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}];
+const chip = new El("a");
+M.openCitationPanel({kind: "metric", ref: "finance/mrr"}, chip);
+await settle();
+const open = M.isCitationPanelOpen();
+docListeners["keydown"].forEach((fn) => fn({key: "Escape"}));
+process.stdout.write(JSON.stringify({open, closed: !M.isCitationPanelOpen(), focused: chip.focused}));
+"""
+        % json.dumps(_METRIC)
+    )
+    assert res["open"] is True and res["closed"] is True and res["focused"] == 1
+
+
+def test_a_failed_request_offers_a_retry_rather_than_a_dead_panel():
+    res = _run(
+        """
+RESPONSES = [{throws: true}, {status: 200, body: %s}];
+M.openCitationPanel({kind: "metric", ref: "finance/mrr"});
+await settle();
+const first = panel().find("cloud-chat-cite-state-title").map((n) => n.text);
+panel().find("cloud-chat-cite-retry")[0].click();
+await settle();
+process.stdout.write(JSON.stringify({first, after: panel().find("cloud-chat-cite-title")[0].text}));
+"""
+        % json.dumps(_METRIC)
+    )
+    assert res["first"] == ["Could not load this"]
+    assert res["after"] == "Monthly Recurring Revenue"
+
+
+def test_the_client_holds_no_copy_of_any_access_rule():
+    """The whole point of the server read. If this file ever learns what a
+    Data Package is, there are two answers to "may this caller see it" and one
+    of them is in a browser."""
+    src = _code_only(_read(PANEL_JS))
+    for leak in ("accessible", "data package", "get_accessible", "is_admin", "resource_grant"):
+        assert leak not in src.lower(), f"the panel must not reason about access ({leak})"
+    imports = re.findall(r'^import .*? from "(.+?)";', _read(PANEL_JS), re.MULTILINE)
+    assert imports == ["./chat_icons.js"], "the panel must not reach into chat.js for the slot it shares"
+
+
+# ── leaving the panel, and coming back ──────────────────────────────────────
+
+
+def test_a_page_opened_from_the_panel_goes_back_to_the_conversation(seeded_app):
+    """Landing on a detail page from a citation and pressing Back used to drop
+    the reader in the Library — somewhere they had never been, in the middle of
+    a session they were reading. That is #2141 item 3's bug in a new place, and
+    the rule the crumb block already states: the arrow belongs to the place the
+    reader actually came from."""
+    c = seeded_app["client"]
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(id="orders", name="orders", source_type="keboola")
+
+    plain = c.get("/catalog/t/orders", headers=_auth(seeded_app["admin_token"])).text
+    assert "Back to the conversation" not in plain, "an ordinary visit keeps the page's own back link"
+
+    from_chat = c.get(
+        "/catalog/t/orders", params={"from_chat": "chat_abc-1"}, headers=_auth(seeded_app["admin_token"])
+    ).text
+    assert "Back to the conversation" in from_chat
+    assert "/chat?session=chat_abc-1" in from_chat
+
+    # …and on the list page the metric/glossary doors open, which draws its own
+    # back link rather than going through the detail macro. Every destination
+    # this panel can reach has to honour it, or the fix is a coin toss from the
+    # reader's side.
+    defs = c.get(
+        "/semantic-layer",
+        params={"tab": "all_glossary", "from_chat": "chat_abc-1"},
+        headers=_auth(seeded_app["admin_token"]),
+    ).text
+    assert "Back to the conversation" in defs
+    assert "/chat?session=chat_abc-1" in defs
+    plain_defs = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+    assert "Back to the conversation" not in plain_defs
+
+
+def test_the_back_target_is_built_from_an_id_and_never_from_a_url():
+    """`?from_chat=` decides where a Back link points on every detail page at
+    once, so it is a whitelist of the shape a session id takes — not a path,
+    not a host, not a scheme. The server builds the one link itself."""
+    from app.web.router import _chat_return
+
+    class _Req:
+        def __init__(self, q):
+            self.query_params = q
+
+    assert _chat_return(_Req({})) is None
+    assert _chat_return(_Req({"from_chat": "demo-1_x"}))["href"] == "/chat?session=demo-1_x"
+    for hostile in ("//evil.example", "https://evil.example", "/logout", "a/../b", "x" * 200, ""):
+        assert _chat_return(_Req({"from_chat": hostile})) is None, f"{hostile!r} must not reach a Back link"
+
+
+def test_every_way_out_of_the_panel_carries_the_conversation():
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}];
+M.setCitationReturn("chat_abc-1");
+M.openCitationPanel({kind: "metric", ref: "finance/mrr"});
+await settle();
+const withReturn = panel().find("cloud-chat-cite-open")[0].href;
+const modelLink = panel().find("cloud-chat-cite-model")[0].children.find((c) => c.tagName === "a").href;
+M.closeCitationPanel();
+M.setCitationReturn(null);
+M.openCitationPanel({kind: "metric", ref: "finance/mrr"});
+await settle();
+process.stdout.write(JSON.stringify({withReturn, modelLink, without: panel().find("cloud-chat-cite-open")[0].href}));
+"""
+        % (json.dumps(_METRIC), json.dumps(_METRIC))
+    )
+    assert res["withReturn"] == "/semantic-layer?tab=all_metrics&q=finance%2Fmrr&from_chat=chat_abc-1", (
+        "appended to the query the href already has, not pasted onto it"
+    )
+    assert res["modelLink"] == "/semantic-layer/finance?from_chat=chat_abc-1", (
+        "the provenance link leaves the panel too, and comes back to the same place"
+    )
+    assert res["without"] == "/semantic-layer?tab=all_metrics&q=finance%2Fmrr", (
+        "no conversation, no parameter — the page's own back link is correct then"
+    )
+
+
+def test_the_door_is_not_stranded_at_the_bottom_of_an_empty_panel():
+    """On a three-line glossary term the one way out sat six hundred pixels
+    below the thing it was about, in empty space. The body takes the height it
+    needs and the foot follows it up; only content that actually fills the
+    panel pushes the door back down."""
+    css = _read(CHAT_CSS)
+    body = css[css.index(".cloud-chat-cite-body {") :]
+    body = body[: body.index("}")]
+    assert "flex: 0 1 auto" in body, "a body that takes every spare pixel pins the foot to the floor"
+    door = css[css.index(".cloud-chat-cite-open {") :]
+    door = door[: door.index("}")]
+    assert "border:" in door and "width: 100%" in door, (
+        "the one control that LEAVES the panel must not read as a footnote in the corner"
+    )
+
+
+# ── the wiring in chat.js ───────────────────────────────────────────────────
+
+
+def test_the_chip_keeps_its_href_and_only_takes_a_plain_left_click():
+    """Progressive enhancement, and not as a formality: cmd-click, middle-click
+    and "open in new tab" are how readers keep a citation around, and a module
+    that failed to load must still leave a working link."""
+    js = _read(CHAT_JS)
+    block = js[js.index("if (opensPanel) {") :]
+    block = block[: block.index("// The category and the verdict left the chip's FACE")]
+    for mod in ("metaKey", "ctrlKey", "shiftKey", "altKey"):
+        assert mod in block, f"{mod} must pass through to the browser's own link handling"
+    assert "if (openCitationPanel({ kind: c.kind, ref: c.ref }, chip)) e.preventDefault();" in block
+    assert "if (href) chip.href = href;" in js, "the chip stays an anchor to the page it always went to"
+
+
+def test_switching_conversations_closes_the_panel():
+    """It is pinned beside ONE answer, and opening another session wipes the
+    transcript that answer lives in — leaving a definition from the previous
+    conversation next to a new one, with the chip it came from gone.
+
+    A reconnect is not a switch. Found by reading the panel and watching it
+    vanish: `ensureWsReady` re-enters `openSession` for the CURRENT
+    conversation whenever the socket drops."""
+    js = _read(CHAT_JS)
+    body = js[js.index("async function openSession(") :]
+    body = body[: body.index("currentChatId = chatId;")]
+    assert "if (_switchingSession) closeCitationPanel(false);" in body, (
+        "the panel belongs to the conversation being left — and ONLY to a real switch: "
+        "ensureWsReady re-enters openSession for the current conversation on every dropped "
+        "socket, and closing on those takes the panel away mid-read"
+    )
+
+
+def test_the_two_panels_arbitrate_one_slot(seeded_app=None):
+    js = _read(CHAT_JS)
+    assert 'document.dispatchEvent(new CustomEvent("chat:side-panel-open", { detail: "files" }));' in js
+    assert 'if (e.detail !== "files" && drawerOpen()) closeFilesDrawer();' in js
+
+
+def test_an_open_panel_makes_the_thread_narrower_instead_of_covering_it():
+    """The thread's pieces are positioned absolutely against `.cloud-chat-main`
+    so they can stack under the frosted bands, which is exactly why
+    `padding-right` on that column moved none of them: an absolutely positioned
+    child resolves `right: 0` against its container's PADDING box, padding
+    included. Both side panels therefore sat ON TOP of the conversation — the
+    end of every line, and the right of the sources row, disappeared under
+    them. A citation panel that covers the answer it is being compared against
+    is the feature failing at its one job."""
+    css = _read(CHAT_CSS)
+    block = css[css.index(".cloud-chat-cite-panel {") :]
+    block = block[: block.index("}")]
+    for rule in ("position: fixed", "right: 0", "border-left", "z-index: 40"):
+        assert rule in block, f"the panel must sit where the files drawer sits ({rule})"
+    assert "body.chat-files-open { --chat-side-panel-w: 380px; }" in css
+    assert "body.chat-citation-open { --chat-side-panel-w: 440px; }" in css
+    for selector in (
+        ".cloud-chat-shell.has-thread .cloud-chat-thread-header,",
+        ".cloud-chat-shell.has-thread .cloud-chat-messages,",
+        ".cloud-chat-shell.has-thread .cloud-chat-main::before,",
+        ".cloud-chat-shell.has-thread .cloud-chat-main::after {",
+    ):
+        assert selector in css, f"{selector} must make room, or the panel covers the answer"
+    assert "right: var(--chat-side-panel-w, 0px);" in css
