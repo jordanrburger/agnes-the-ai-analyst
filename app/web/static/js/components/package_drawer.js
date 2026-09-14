@@ -1893,9 +1893,12 @@
      Blank lines are how people separate thoughts, so they are dropped rather
      than sent as empty questions — an empty string would reach the landing
      page as a row with no words in it. The two caps are the server's own
-     (`_EXAMPLE_QUESTIONS_MAX_COUNT` / `_EXAMPLE_QUESTION_MAX_CHARS` in
+     (`EXAMPLE_QUESTIONS_MAX_COUNT` / `EXAMPLE_QUESTION_MAX_CHARS` in
      app/api/data_packages.py) and are checked here as well so a long paste
-     comes back as a sentence instead of a 422 the admin has to decode. */
+     comes back as a sentence instead of a 422 the admin has to decode.
+     Restated rather than imported — this file cannot read Python — so
+     `tests/test_package_builder_example_questions.py` asserts the two numbers
+     against the endpoint's own constants. */
   var QUESTIONS_MAX = 12;
   var QUESTION_CHARS = 200;
 
