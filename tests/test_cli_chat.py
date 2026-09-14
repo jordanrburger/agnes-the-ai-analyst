@@ -766,6 +766,34 @@ class TestSessionHelpers:
         assert "agnes: " not in output
         assert "you: real message" in output
 
+    def test_interactive_resume_strips_next_actions_trailer_from_assistant_content(self):
+        messages = [
+            {
+                "id": "m1",
+                "role": "assistant",
+                "content": "here you go\n```next_actions\n- a\n- b\n```",
+                "tool_calls": None,
+                "created_at": "t",
+            },
+        ]
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(
+                    200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": messages}
+                ),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        output = _clean(result.output)
+        assert "agnes: here you go" in output
+        assert "next_actions" not in output
+        assert "- a" not in output
+        assert "- b" not in output
+
 
 class TestDispatchAndFlags:
     def test_leading_session_option_is_forwarded_to_repl(self):

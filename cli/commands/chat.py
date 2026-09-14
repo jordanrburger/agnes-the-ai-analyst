@@ -763,6 +763,15 @@ def _print_resume_history(messages: list[dict]) -> None:
     capping, matching what a follow-up `agnes chat sessions` / web view
     would show. A message with empty `content` (a tool-call-only turn) is
     skipped entirely rather than printed as an empty line.
+
+    An assistant message's persisted `content` still carries its trailing
+    ```next_actions fenced block — the live REPL only strips that from
+    streamed deltas (see `_strip_next_actions`), and the web UI strips it at
+    render time, but the raw persisted row is untouched. Reuse the same
+    `_strip_next_actions` here so a resumed history doesn't dump that button
+    chrome into the terminal. A message that was ONLY a next_actions block
+    strips down to empty and is skipped like any other empty-content
+    message.
     """
     total = len(messages)
     if total > REPL_HISTORY_MAX:
@@ -773,9 +782,11 @@ def _print_resume_history(messages: list[dict]) -> None:
         window = messages
     for msg in window:
         content = msg.get("content")
+        role = msg.get("role")
+        if role == "assistant" and content:
+            content = _strip_next_actions(content)
         if not content:
             continue
-        role = msg.get("role")
         prefix = "you" if role == "user" else "agnes" if role == "assistant" else str(role)
         typer.echo(f"{prefix}: {content}")
     typer.echo("")
