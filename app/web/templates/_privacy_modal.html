@@ -15,13 +15,16 @@
   admin_tokens.html), just generalized to open-by-id instead of one
   confirm dialog — there is no shared helper for this yet (modal.js is a
   text-only confirm/alert/prompt API, see its own docstring).
+
+  `aria-labelledby` points at the "Where your data goes" heading itself
+  (`#pv-title`, set in _privacy_content.html), not a wrapper around the
+  whole policy — otherwise a screen reader announces the entire policy
+  text as the dialog's name instead of just its title.
 #}
-<div class="modal-backdrop" id="privacy-modal" role="dialog" aria-modal="true" aria-labelledby="privacy-modal-title">
+<div class="modal-backdrop" id="privacy-modal" role="dialog" aria-modal="true" aria-labelledby="pv-title">
   <div class="modal-card modal-card--wide">
     <button type="button" class="modal-card__close" data-close-modal="privacy-modal" aria-label="Close">&times;</button>
-    <div id="privacy-modal-title">
-      {% include "_privacy_content.html" %}
-    </div>
+    {% include "_privacy_content.html" %}
   </div>
 </div>
 <script>
@@ -63,6 +66,19 @@
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
       document.querySelectorAll(".modal-backdrop.is-open").forEach(function (m) { closeModal(m.id); });
+      return;
+    }
+    if (e.key !== "Tab") return;
+    var open = document.querySelector(".modal-backdrop.is-open");
+    if (!open) return;
+    var focusables = open.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+    if (!focusables.length) return;
+    var first = focusables[0];
+    var last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault(); first.focus();
     }
   });
 })();

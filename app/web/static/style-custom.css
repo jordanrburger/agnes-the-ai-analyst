@@ -6497,6 +6497,30 @@ details.section-card > summary {
 }
 .modal-card__close:hover { background: var(--ds-surface-sunken, rgba(0, 0, 0, 0.05)); }
 
+/* Privacy content (_privacy_content.html) — shared by the bare /privacy
+   page and the in-app popup (_privacy_modal.html). Lives here rather than
+   in the partial's own <style> block because the partial now renders in
+   the BODY of every chrome that carries the footer or the pre-auth popup;
+   repo convention keeps page CSS out of the body. Colors ride --ds-*
+   tokens only. */
+.pv-eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ds-text-muted); margin: 0 0 6px; }
+.pv-title { font-size: 30px; line-height: 1.2; margin: 0 0 14px; color: var(--ds-text-primary); }
+.pv-lede { font-size: 16px; line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 26px; }
+.pv-card { border: 1px solid var(--ds-border); border-radius: 14px; background: var(--ds-surface); padding: 6px 18px; }
+.pv-row { display: flex; gap: 12px; align-items: flex-start; padding: 15px 0; line-height: 1.6; color: var(--ds-text-secondary); }
+.pv-row + .pv-row { border-top: 1px solid var(--ds-border); }
+.pv-row strong { color: var(--ds-text-primary); }
+.pv-mark { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+/* An arrow, not a tick: this row describes what DOES travel. */
+.pv-mark.is-flow { background: var(--ds-info-bg); color: var(--ds-info-ink); }
+.pv-code { background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 4px; padding: 1px 6px; font-family: var(--ds-font-mono, monospace); font-size: 13px; }
+.pv-note { margin-top: 30px; color: var(--ds-text-secondary); line-height: 1.65; }
+.pv-h2 { font-size: 17px; margin: 0 0 8px; color: var(--ds-text-primary); }
+.pv-note p { margin: 0 0 10px; }
+/* In the popup, the content sits inside .modal-card--wide's own padding —
+   the bare /privacy page's .pv-wrap max-width/centering does not apply, so
+   nothing here assumes a fixed reading width. */
+
 /* Shared inline-icon glyphs (macros/_icon.html) — replaces the pictographic
    emoji we used to inline. Nudge the baseline so an icon sits centered next
    to heading/label text. Block-level empty-state icons ignore this. */

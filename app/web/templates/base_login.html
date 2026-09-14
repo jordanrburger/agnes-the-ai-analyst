@@ -63,9 +63,11 @@
       <a href="{{ config.PRIVACY_POLICY_URL }}" target="_blank" rel="noopener" style="color: var(--text-muted, #888);">Privacy</a>
       {% else %}
       <a href="/privacy" data-open-modal="privacy-modal" style="color: var(--text-muted, #888);">Privacy</a>
-      {% include "_privacy_modal.html" %}
       {% endif %}
     </div>
+    {# Outside the small-text wrapper above: its 0.7rem would otherwise be
+       inherited by every unsized element inside the popup's content. #}
+    {% if not config.PRIVACY_POLICY_URL %}{% include "_privacy_modal.html" %}{% endif %}
     {% endif %}
     {# Operator-injected scripts (placement=body_end). Mirrors base.html. #}
     {% for s in custom_scripts | default([]) if s.placement == 'body_end' %}

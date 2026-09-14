@@ -17,7 +17,7 @@
   `config.INSTANCE_SUPPORT`.
 #}
 <p class="pv-eyebrow">Privacy</p>
-<h1 class="pv-title">Where your data goes</h1>
+<h1 class="pv-title" id="pv-title">Where your data goes</h1>
 <p class="pv-lede">
   {{ instance_brand }} is self-hosted: this instance runs on infrastructure
   operated by <strong>{{ config.INSTANCE_NAME or 'the organization that deployed it' }}</strong>.
@@ -67,22 +67,11 @@
   <p>Support contact for this instance: {{ config.INSTANCE_SUPPORT | safe }}</p>
   {% endif %}
 </section>
-
-<style>
-  /* Colors ride --ds-* tokens only (design-system contract). Scoped to
-     pv-* classes so this partial is safe to include from any chrome. */
-  .pv-eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ds-text-muted); margin: 0 0 6px; }
-  .pv-title { font-size: 30px; line-height: 1.2; margin: 0 0 14px; color: var(--ds-text-primary); }
-  .pv-lede { font-size: 16px; line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 26px; }
-  .pv-card { border: 1px solid var(--ds-border); border-radius: 14px; background: var(--ds-surface); padding: 6px 18px; }
-  .pv-row { display: flex; gap: 12px; align-items: flex-start; padding: 15px 0; line-height: 1.6; color: var(--ds-text-secondary); }
-  .pv-row + .pv-row { border-top: 1px solid var(--ds-border); }
-  .pv-row strong { color: var(--ds-text-primary); }
-  .pv-mark { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  /* An arrow, not a tick: this row describes what DOES travel. */
-  .pv-mark.is-flow { background: var(--ds-info-bg); color: var(--ds-info-ink); }
-  .pv-code { background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 4px; padding: 1px 6px; font-family: var(--ds-font-mono, monospace); font-size: 13px; }
-  .pv-note { margin-top: 30px; color: var(--ds-text-secondary); line-height: 1.65; }
-  .pv-h2 { font-size: 17px; margin: 0 0 8px; color: var(--ds-text-primary); }
-  .pv-note p { margin: 0 0 10px; }
-</style>
+{#
+  No <style> here on purpose: this partial now renders in the body of every
+  chrome that carries the footer or the pre-auth popup, and repo convention
+  keeps page CSS out of the body (see the "New web page" playbook). The
+  .pv-* rules live in style-custom.css instead — see its "Privacy content"
+  section — so there's exactly one definition regardless of how many times
+  this partial is included on a page render.
+#}
