@@ -305,6 +305,25 @@ def _config_credential_present(config: Any) -> bool:
 
     Presence, like the rest of this module: that the variable holds something,
     never that it authenticates.
+
+    WHAT IT STILL MISSES, deliberately. A connector may apply a DEFAULT env
+    name when its config omits the key — SharePoint's wizard saves no
+    `cert_private_key_env` when the admin accepts the displayed default, and
+    `resolve_sharepoint_settings` then reads `SHAREPOINT_CERT_PRIVATE_KEY`
+    anyway. Only keys physically present in `config` are seen here, so such a
+    connection reads as unreadable and its packages' questions are withheld
+    (Devin review on #2389).
+
+    Consulting those defaults unconditionally would be worse, not better. The
+    default is used only on the env credential path; a vault-auth connection
+    whose vault secret is missing is genuinely unreadable, and it would start
+    reporting readable the moment that variable happened to be set in the
+    environment for some other connection. That turns a withheld suggestion
+    into an offered question the turn cannot answer — the one direction this
+    page must never fail in. Closing it honestly means resolving per source
+    type through the connector's own settings resolver, or persisting the
+    resolved name at connection-creation time; both are real work with a
+    write-path or a backfill, and neither belongs bolted onto this helper.
     """
     if not isinstance(config, dict):
         return False
