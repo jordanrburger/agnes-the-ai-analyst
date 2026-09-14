@@ -1963,6 +1963,18 @@ _EXEMPT: dict[str, str] = {
     # mirror them onto — `agnes chat <slug>` streams a session, it does not
     # render the panel — and the auto-title already writes the same column
     # server-side. Self-scoped to the caller's own session (404, never 403).
+    # A pure performance hint from the browser, fired when the message box
+    # takes focus so the engine can build the sandbox while the user types. It
+    # returns nothing to read and changes no state a caller could observe —
+    # the same turn happens either way, just sooner. There is nothing for an
+    # analyst to invoke: `agnes chat <slug>` sends a message, which already
+    # builds the sandbox, and a pre-warm an MCP client could call would warm a
+    # conversation it is not about to have.
+    "/api/chat/sessions/{chat_id}/prepare": (
+        "web composer performance hint — asks the engine to build this "
+        "conversation's sandbox while the user types; no analyst CLI/MCP "
+        "analogue, and nothing observable to mirror"
+    ),
     "/api/chat/sessions/{chat_id}/pin": (
         "web chat history-panel affordance — hoists one of the caller's own "
         "conversations into the Pinned group in the rendered list; no analyst "

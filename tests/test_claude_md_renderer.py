@@ -1,5 +1,6 @@
 """Unit tests for the analyst-workspace CLAUDE.md renderer (src/claude_md.py)."""
 
+import datetime as _dt
 import re
 
 import duckdb
@@ -36,6 +37,14 @@ def _collapse_ws(text: str) -> str:
     """Text with runs of whitespace collapsed — prose assertions must not break
     because a template sentence got re-wrapped at 79 columns."""
     return re.sub(r"\s+", " ", text)
+
+
+def _section(text: str, heading: str) -> str:
+    """Just the named section — assertions about what the agent is told FIRST
+    must not be satisfied (or broken) by the CLI reference further down."""
+    start = text.index(heading)
+    nxt = text.find("\n## ", start + len(heading))
+    return text[start:] if nxt == -1 else text[start:nxt]
 
 
 def _user(email="alice@example.com", is_admin=False):
@@ -882,3 +891,56 @@ def test_metrics_summary_degrades_when_table_registry_missing(conn, monkeypatch)
     user_none = {"id": "u-none", "email": "none@example.com", "name": "None", "is_admin": False, "groups": []}
     ctx = build_claude_md_context(conn, user=user_none, server_url="https://example.com")
     assert ctx["metrics"] == {"count": 0, "categories": []}
+
+
+# ---------------------------------------------------------------------------
+# has_cli — the sandbox that ships no `agnes` binary
+# ---------------------------------------------------------------------------
+
+
+def test_has_cli_false_tells_the_agent_to_use_tools_not_the_cli(conn):
+    """The embedded engine's sandbox image ships no `agnes` binary, and the
+    prompt used to open by telling the agent to run `agnes catalog`. On a dev
+    instance that cost real turns: 4 of 175 chats burned a Bash call on
+    `agnes ...: command not found` before recovering."""
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=True, has_cli=False)
+    rules = _collapse_ws(_section(out, "## Rules"))
+    # The opening instructions — the ones that decide the agent's FIRST move —
+    # no longer send it to a binary that is not there...
+    assert "run `agnes catalog --metrics --show" not in rules
+    assert "use `agnes schema <table>` instead" not in rules
+    # ...and name the tools that are.
+    assert "the `catalog` tool" in rules
+    assert "use the `schema` tool instead" in rules
+    # The rest of the document is a laptop-shaped CLI reference far too large to
+    # rewrite per surface, so the agent is told outright how to read it rather
+    # than left to discover it one exit-127 at a time.
+    assert "There is no `agnes` command in this sandbox" in rules
+
+
+def test_has_cli_defaults_to_true_and_keeps_the_cli_instructions(conn):
+    """Every other surface — an analyst's laptop via `agnes init`, and the
+    native/docker sandbox whose image stages the wheel — still has the CLI and
+    must read exactly what it read before."""
+    for is_sandbox in (False, True):
+        out = render_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox)
+        flat = _collapse_ws(out)
+        assert "run `agnes catalog --metrics --show <category>/<name>`" in flat
+        assert "There is no `agnes` command" not in flat
+
+
+def test_has_cli_true_renders_byte_identically_to_the_flagless_render(conn):
+    """The guarantee that makes this change safe for the surfaces it is not
+    about: with the CLI present the template is not merely equivalent, it is
+    the same bytes."""
+    for is_sandbox in (False, True):
+        # `now` is pinned: it defaults to the wall clock, so two contexts built
+        # microseconds apart legitimately differ on it and on nothing else.
+        pinned = _dt.datetime(2026, 1, 1, tzinfo=_dt.timezone.utc)
+        ctx = build_claude_md_context(
+            conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, has_cli=True, now=pinned
+        )
+        no_flag = build_claude_md_context(
+            conn, user=_user(), server_url="https://example.com", is_sandbox=is_sandbox, now=pinned
+        )
+        assert ctx == no_flag

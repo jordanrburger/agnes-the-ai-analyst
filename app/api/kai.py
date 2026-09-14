@@ -1194,7 +1194,15 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> Opt
     # native sandbox's own CLAUDE.md effectively carries, since WorkdirManager
     # renders once at workspace init rather than per turn. Found by Devin
     # Review on this PR.
-    rendered = render_sandbox_workspace_prompt(session.user_email, now=getattr(session, "started_at", None))
+    # `has_cli=False`: this provider's sandbox image ships no `agnes` binary
+    # (the native/docker one stages the wheel at build time, this one is the
+    # engine's own image). Without this the rendered prompt tells the agent to
+    # open with `agnes catalog`, which exits 127 and costs a whole round trip
+    # to recover from — seen in real transcripts on a dev instance. The same
+    # surface is reachable here as MCP tools of the same name.
+    rendered = render_sandbox_workspace_prompt(
+        session.user_email, has_cli=False, now=getattr(session, "started_at", None)
+    )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.
     return rendered if rendered and rendered.strip() else None
