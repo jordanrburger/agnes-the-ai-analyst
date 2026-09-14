@@ -1707,13 +1707,33 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
 Create `tests/db_pg/test_session_facets_pg.py`:
 
 ```python
-"""Contract test for the PG-only session_facets repository."""
+"""Contract test for the PG-only session_facets repository.
+
+PG-first ratchet (A3): brand-new app-state table, no DuckDB half to
+parametrize against. Follows ``tests/db_pg/test_memory_detection_runs_pg.py``
+— the table is created from ``Base.metadata`` for the single model under
+test rather than by running the whole Alembic ladder;
+``tests/db_pg/test_alembic_roundtrip.py`` already owns "the migration and
+the model agree".
+"""
+
+from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-import pytest
 
-pytestmark = pytest.mark.pg
+def _make_repo(pg_engine, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    import src.db_pg as db_pg
+    from src.models.session_facets import SessionFacet
+
+    db_pg.dispose()
+    engine = db_pg.get_engine()
+    SessionFacet.__table__.create(engine, checkfirst=True)
+
+    from src.repositories.session_facets_pg import SessionFacetsPgRepository
+
+    return SessionFacetsPgRepository(engine)
 
 
 def _row(thread_id: str, **overrides):
@@ -1765,16 +1785,16 @@ def _row(thread_id: str, **overrides):
     return base
 
 
-def test_upsert_then_read_cache_keys(pg_repos):
-    repo = pg_repos("session_facets")
+def test_upsert_then_read_cache_keys(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1"))
     keys = repo.get_cache_keys("chat")
     assert "t1" in keys
     assert keys["t1"] == datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
 
 
-def test_upsert_is_idempotent_on_source_and_thread(pg_repos):
-    repo = pg_repos("session_facets")
+def test_upsert_is_idempotent_on_source_and_thread(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1", task_label="first"))
     repo.upsert(_row("t1", task_label="second"))
     assert repo.count_rows("chat") == 1
@@ -1782,15 +1802,15 @@ def test_upsert_is_idempotent_on_source_and_thread(pg_repos):
     assert rows[0]["task_label"] == "second"
 
 
-def test_same_thread_id_in_two_corpora_does_not_collide(pg_repos):
-    repo = pg_repos("session_facets")
+def test_same_thread_id_in_two_corpora_does_not_collide(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("shared", source="chat"))
     repo.upsert(_row("shared", source="analyst"))
     assert repo.count_rows(None) == 2
 
 
-def test_summary_counts_by_category_and_success(pg_repos):
-    repo = pg_repos("session_facets")
+def test_summary_counts_by_category_and_success(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1", task_category="data-analysis", task_succeeded=True))
     repo.upsert(_row("t2", task_category="data-analysis", task_succeeded=False,
                      failure_category="technical", is_technical_failure=True,
@@ -1806,8 +1826,8 @@ def test_summary_counts_by_category_and_success(pg_repos):
     assert by_failure["tool_error"] == 1
 
 
-def test_summary_respects_the_since_window(pg_repos):
-    repo = pg_repos("session_facets")
+def test_summary_respects_the_since_window(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
     old = datetime.now(UTC) - timedelta(days=90)
     repo.upsert(_row("old", conversation_start=old, conversation_end=old))
     repo.upsert(_row("new"))
@@ -1815,23 +1835,23 @@ def test_summary_respects_the_since_window(pg_repos):
     assert out["total"] == 1
 
 
-def test_list_facets_filters_by_success(pg_repos):
-    repo = pg_repos("session_facets")
+def test_list_facets_filters_by_success(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1", task_succeeded=True))
     repo.upsert(_row("t2", task_succeeded=False))
     failed = repo.list_facets(source=None, category=None, succeeded=False, limit=10, offset=0)
     assert [r["thread_id"] for r in failed] == ["t2"]
 
 
-def test_json_columns_round_trip_as_structures(pg_repos):
-    repo = pg_repos("session_facets")
+def test_json_columns_round_trip_as_structures(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1", tools_used=["a", "b"], tool_count_by_name={"a": 2, "b": 1}))
     row = repo.list_facets(source=None, category=None, succeeded=None, limit=1, offset=0)[0]
     assert row["tools_used"] == ["a", "b"]
     assert row["tool_count_by_name"] == {"a": 2, "b": 1}
 ```
 
-**Note on the `pg_repos` fixture:** check `tests/db_pg/conftest.py` for the existing fixture that yields a repo by key against a live test Postgres. If the conftest exposes a differently-named fixture (e.g. `pg_engine` plus direct construction), adapt these tests to that convention rather than adding a new fixture — follow what the neighbouring `tests/db_pg/test_*_pg.py` files already do.
+**Fixture convention (verified):** `pg_engine` is the live-Postgres fixture; there is no repo-by-key fixture. The `_make_repo` helper above is the established pattern — copied from `tests/db_pg/test_memory_detection_runs_pg.py`. Instantiating the repo class directly is correct *here*: PG contract tests are the one place that bypasses the `*_repo()` factory, and `tests/test_backend_split_guard.py` exempts tests accordingly.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -3481,50 +3501,50 @@ The backfill *estimate* is the only backfill surface in this increment: it answe
 Create `tests/test_admin_session_analysis_api.py`:
 
 ```python
-import pytest
-from fastapi.testclient import TestClient
+"""API tests for /api/admin/session-analysis.
+
+``seeded_app`` is a DICT (see tests/conftest.py): ``client`` is a ready
+TestClient over the session-shared app, and ``admin_token`` / ``analyst_token``
+are minted JWTs. Never wrap it in ``TestClient(...)`` and never build the app
+in a fixture — ``tests/test_shared_app_contract.py`` enforces that.
+"""
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch, seeded_app):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    return TestClient(seeded_app)
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
 
 
-def _admin_headers(seeded_tokens):
-    return {"Authorization": f"Bearer {seeded_tokens['admin']}"}
+def test_summary_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/summary")
+    assert resp.status_code in (401, 403)
 
 
-def test_summary_requires_admin(client):
-    assert client.get("/api/admin/session-analysis/summary").status_code in (401, 403)
-
-
-def test_summary_rejects_a_non_admin(client, seeded_tokens):
-    resp = client.get(
+def test_summary_rejects_a_non_admin(seeded_app):
+    resp = seeded_app["client"].get(
         "/api/admin/session-analysis/summary",
-        headers={"Authorization": f"Bearer {seeded_tokens['analyst']}"},
+        headers=_auth(seeded_app["analyst_token"]),
     )
     assert resp.status_code == 403
 
 
-def test_summary_reports_disabled_without_failing(client, seeded_tokens, monkeypatch):
+def test_summary_reports_disabled_without_failing(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
-    resp = client.get("/api/admin/session-analysis/summary", headers=_admin_headers(seeded_tokens))
+    resp = seeded_app["client"].get("/api/admin/session-analysis/summary", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert resp.json()["enabled"] is False
 
 
-def test_summary_returns_aggregates(client, seeded_tokens, monkeypatch):
+def test_summary_returns_aggregates(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
-    body = client.get(
+    body = seeded_app["client"].get(
         "/api/admin/session-analysis/summary?days=30",
-        headers=_admin_headers(seeded_tokens),
+        headers=_auth(seeded_app["admin_token"]),
     ).json()
     assert body["enabled"] is True
     assert body["total"] == 2
@@ -3532,25 +3552,25 @@ def test_summary_returns_aggregates(client, seeded_tokens, monkeypatch):
     assert body["by_category"][0]["task_category"] == "data-analysis"
 
 
-def test_days_parameter_is_bounded(client, seeded_tokens, monkeypatch):
+def test_days_parameter_is_bounded(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
-    assert client.get(
-        "/api/admin/session-analysis/summary?days=0", headers=_admin_headers(seeded_tokens)
+    assert seeded_app["client"].get(
+        "/api/admin/session-analysis/summary?days=0", headers=_auth(seeded_app["admin_token"])
     ).status_code == 422
 
 
-def test_facets_list_passes_filters_through(client, seeded_tokens, monkeypatch):
+def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     repo = _FakeRepo()
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: repo)
-    client.get(
+    seeded_app["client"].get(
         "/api/admin/session-analysis/facets?source=chat&category=data-analysis&succeeded=false",
-        headers=_admin_headers(seeded_tokens),
+        headers=_auth(seeded_app["admin_token"]),
     )
     assert repo.last_list == {
         "source": "chat",
@@ -3561,14 +3581,14 @@ def test_facets_list_passes_filters_through(client, seeded_tokens, monkeypatch):
     }
 
 
-def test_backfill_estimate_reports_cost_without_spending(client, seeded_tokens, monkeypatch):
+def test_backfill_estimate_reports_cost_without_spending(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
     monkeypatch.setattr(mod, "_pending_conversation_count", lambda repo: 1000)
-    body = client.post(
-        "/api/admin/session-analysis/backfill/estimate", headers=_admin_headers(seeded_tokens)
+    body = seeded_app["client"].post(
+        "/api/admin/session-analysis/backfill/estimate", headers=_auth(seeded_app["admin_token"])
     ).json()
     assert body["pending"] == 1000
     assert body["estimated_usd"] > 0
@@ -3611,7 +3631,7 @@ class _FakeRepo:
         return 2
 ```
 
-**Fixture note:** `seeded_app` and its token fixture are described in `CLAUDE.md` → "Writing tests: never build the app per test". Check `tests/conftest.py` for the exact token fixture name (`seeded_tokens` here is the assumed name) and adapt.
+**Fixture convention (verified):** `seeded_app` is a dict — `seeded_app["client"]` is a live `TestClient` over the session-shared app, and `seeded_app["admin_token"]` / `["analyst_token"]` are minted JWTs (`tests/conftest.py:1046`). There is no `seeded_tokens` fixture. Do NOT construct `TestClient(...)` yourself and do NOT enter the client as a context manager — both are called out in that fixture's docstring.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -3813,25 +3833,21 @@ Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>"
 Create `tests/test_admin_session_analysis_page.py`:
 
 ```python
-import pytest
-from fastapi.testclient import TestClient
+"""Page + nav tests for /admin/session-analysis.
+
+``seeded_app`` is a dict; see tests/conftest.py:1046.
+"""
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch, seeded_app):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    return TestClient(seeded_app)
-
-
-def test_page_requires_admin(client):
-    resp = client.get("/admin/session-analysis", follow_redirects=False)
+def test_page_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/admin/session-analysis", follow_redirects=False)
     assert resp.status_code in (302, 303, 401, 403)
 
 
-def test_page_renders_for_an_admin(client, seeded_tokens):
-    resp = client.get(
+def test_page_renders_for_an_admin(seeded_app):
+    resp = seeded_app["client"].get(
         "/admin/session-analysis",
-        headers={"Authorization": f"Bearer {seeded_tokens['admin']}"},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
     assert resp.status_code == 200
     assert "Session analysis" in resp.text
