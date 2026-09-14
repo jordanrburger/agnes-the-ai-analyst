@@ -2285,6 +2285,7 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_SESSION_ID": s.id,
                 "AGNES_USER_EMAIL": s.user_email,
                 "AGNES_APPROVAL_TIMEOUT_SECONDS": str(manager._config.approval_timeout_seconds),
+                "AGNES_QUESTION_TIMEOUT_SECONDS": str(manager._config.question_timeout_seconds),
                 "AGNES_APPROVALS": "on",
             },
         )

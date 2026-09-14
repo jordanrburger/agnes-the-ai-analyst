@@ -84,6 +84,15 @@ class ChatConfig:
     # How long the runner's ApprovalGate waits for the user to answer an
     # approval_request before denying the suspended tool call.
     approval_timeout_seconds: int = 300
+    # How long a question card (AskUserQuestion) waits for an answer. Its own
+    # knob, six times the approval one, because the two waits are opposites:
+    # an approval holds a tool call trying to CHANGE something, so a short
+    # bound and a deny is the safe end of it, while a question holds a call
+    # whose whole purpose is to wait for the person — and five minutes is how
+    # long it takes to fetch a coffee. When it does fire the turn is STOPPED
+    # (``runner.TurnStopSignal.request_stop``) — the model is never told to
+    # guess the answer it just said it could not proceed without.
+    question_timeout_seconds: int = 1800
     # Operator kill-switch. The gate is armed on every surface and whether a
     # request CAN be answered is decided per request from the attached sinks,
     # so this is not a routing knob — it is the escape hatch for a deployment
@@ -563,6 +572,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         rate_messages_per_hour=_raw_int(raw, "rate_messages_per_hour", 100),
         tool_calls_per_turn_budget=_raw_int(raw, "tool_calls_per_turn_budget", 50),
         approval_timeout_seconds=_raw_int(raw, "approval_timeout_seconds", 300),
+        question_timeout_seconds=_raw_int(raw, "question_timeout_seconds", 1800),
         approvals_enabled=_resolve_chat_approvals(raw),
         marketplace_sha_debounce_seconds=_raw_int(raw, "marketplace_sha_debounce_seconds", 5 * 60),
         docker_image=str(raw.get("docker_image") or "agnes-chat-sandbox:latest"),

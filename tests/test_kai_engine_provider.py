@@ -124,6 +124,13 @@ class FakeEngine(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self.chat_requests: list[dict] = []
         self.stop_count = 0
+        #: Status POST /stop answers with. 200 unless a test wants to see
+        #: what happens when the engine refuses to stop a turn.
+        self.stop_status = 200
+        #: When set, POST /approval blocks until the test releases it — the
+        #: window in which the world can move on under a timeout task that is
+        #: mid-await.
+        self.approval_gate: "asyncio.Event | None" = None
         self.approvals: list[dict] = []
         #: Per-turn scripts, consumed in order. Each: {"status": int,
         #: "body": dict}, {"raise": exc} or
@@ -149,9 +156,13 @@ class FakeEngine(httpx.AsyncBaseTransport):
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
         if request.method == "POST" and path.endswith("/stop"):
             self.stop_count += 1
+            if self.stop_status != 200:
+                return httpx.Response(self.stop_status, json={"message": "cannot stop"})
             return httpx.Response(200, json={"stopped": True})
         if request.method == "POST" and path.endswith("/approval"):
             self.approvals.append(json.loads(body))
+            if self.approval_gate is not None:
+                await self.approval_gate.wait()
             return httpx.Response(200, json={"success": True, "toolUseId": "x", "approved": True})
         return httpx.Response(404, json={"message": "no such route"})
 
@@ -1440,8 +1451,10 @@ def test_the_three_unanswered_outcomes_use_the_runners_own_words():
 
 def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
     """The engine never auto-denies an interactive approval — its sandbox waits
-    ~24 h — so the bound lives here, on the same knob the approval card uses.
-    Without it a session parks on a card forever."""
+    ~24 h — so the bound lives here. Without it a session parks on a card
+    forever. On its OWN knob since the deny stopped meaning "carry on": a
+    question is the one call whose purpose is to wait for the person, so it
+    must not inherit the window a write approval gets."""
 
     async def _run():
         engine = FakeEngine()
@@ -1453,7 +1466,10 @@ def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
             env={
                 "AGNES_SESSION_ID": str(uuid.uuid4()),
                 "AGNES_USER_EMAIL": "u@x",
-                "AGNES_APPROVAL_TIMEOUT_SECONDS": "1",
+                # Deliberately BOTH, with the approval one far shorter: a
+                # question expiring on the approval knob is the regression.
+                "AGNES_APPROVAL_TIMEOUT_SECONDS": "0",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
             },
             argv=[],
         )
@@ -1466,6 +1482,259 @@ def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
         assert engine.approvals == [
             {"toolUseId": "call-q", "approved": False, "reason": runner.question_timeout_message(1)}
         ]
+        # The words the model reads are the whole point of the fix: silence is
+        # not consent to guess.
+        (posted,) = engine.approvals
+        assert "do not call any other tools" in posted["reason"].lower()
+        assert "best judgment" not in posted["reason"].lower()
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
+    """The whole complaint: look away and the agent "runs wild on its own
+    assumptions". The agent said it could not proceed without that answer, so
+    the turn is STOPPED — not denied-and-continued, and not left to the model
+    to decide whether to obey the deny text."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "timeout"
+
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        # The user is told what happened and how to resume, in their words:
+        # "no answer provided, type continue for the agent to ask again".
+        assert err["message"] == runner.TURN_STOPPED_NO_ANSWER
+        for _ in range(60):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.stop_count == 1, "an unanswered question must stop the turn"
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_the_stop_suppresses_the_engines_own_interruption_error():
+    """One successful stop must reach the reader as ONE notice.
+
+    The engine reports an interrupted run as an SSE `error` event, which is
+    why the manual-cancel path raises `_stop_requested` BEFORE posting the
+    stop. The timeout path posts the same stop, so it needs the same flag —
+    without it the transcript carried the amber "no answer provided" notice
+    and a red engine-failure one for the same event (Devin Review on #2484).
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        questions = {
+            "questions": [
+                {"question": "Which region?", "header": "Region", "options": [{"label": "EU"}, {"label": "US"}]}
+            ]
+        }
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-q",
+                        "toolName": "AskUserQuestion",
+                        "input": questions,
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-q"},
+                ],
+                # Released by the test once the stop has been posted, so the
+                # engine's interruption error arrives exactly where a real
+                # one would: after the stop.
+                "gate": gate,
+                "post": [{"type": "error", "errorText": "Chat run interrupted: stop requested"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        for _ in range(60):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.stop_count == 1
+
+        gate.set()
+        frames = await _read_trailing(handle, quiet_for=0.4)
+        assert not [f for f in frames if f.get("kind") == "engine_error"], (
+            f"the engine's own interruption surfaced as a failure: {frames}"
+        )
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_stop_that_does_not_land_is_not_reported_as_a_stopped_turn():
+    """Both runtimes reach the stop through a channel that can fail, and both
+    swallow that failure so a recovery path cannot be killed by it. What must
+    not be swallowed is the claim to the reader: a turn still running while
+    the transcript says it stopped is worse than no notice (Devin Review on
+    #2484)."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.stop_status = 500
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        assert err["message"] == runner.TURN_STOP_FAILED_NO_ANSWER
+        assert err["message"] != runner.TURN_STOPPED_NO_ANSWER
+        # And the suppression flag is down again: nothing was interrupted, so
+        # a genuine engine error for the rest of this turn must still reach
+        # the reader.
+        assert handle._stop_requested is False
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_question_that_expires_after_its_turn_ended_never_stops_the_next_one():
+    """The stop is scoped to the CHAT, not to the tool call that timed out.
+
+    `_resolve_question` discards the id and then awaits a network POST, and in
+    that window the old turn's stream can end and `_main_loop` can start a
+    queued message as the next turn. Posting the stop then cancels the turn
+    the user just asked for — worse than not stopping one that already
+    stopped itself (Devin Review on #2484).
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        held = asyncio.Event()
+        engine.approval_gate = held
+        turn_a_gate = asyncio.Event()
+        second_turn_started = asyncio.Event()
+        engine.turns = [
+            _question_turn(turn_a_gate),
+            # Turn B: ordinary and short. It must survive.
+            {"pre": [{"type": "text-start", "id": "t1"}, {"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "A"})
+        await _await_frame(handle, "question_request")
+
+        # Queue B while A is still in flight, then let the expiry fire and
+        # park inside the denial POST.
+        await _send(handle, {"type": "user_msg", "text": "B"})
+        for _ in range(100):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.approvals, "the question never expired"
+
+        # Now end turn A underneath the parked timeout task, so B starts.
+        turn_a_gate.set()
+        for _ in range(100):
+            if len(engine.chat_requests) == 2:
+                second_turn_started.set()
+                break
+            await asyncio.sleep(0.05)
+        assert second_turn_started.is_set(), "the queued turn never started"
+
+        # Release the denial POST: the timeout task wakes into a world where
+        # its turn is gone.
+        held.set()
+        await asyncio.sleep(0.4)
+        assert engine.stop_count == 0, "the timeout stopped the turn the user had just asked for"
+        assert handle._stop_requested is False
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_answering_a_question_stops_nothing():
+    """The stop is for silence only. A turn whose question WAS answered must
+    run on untouched — otherwise the fix breaks the feature it protects."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        await _send(
+            handle,
+            {"type": "question_answer", "request_id": "call-q", "answers": {"Which region?": "EU"}},
+        )
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "answered"
+        # Well past the 1 s window the card was given.
+        await asyncio.sleep(1.5)
+        assert engine.stop_count == 0
 
         gate.set()
         await handle.kill()
