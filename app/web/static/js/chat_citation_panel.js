@@ -66,10 +66,13 @@ let shown = null;
 //: The conversation the reader is in, so a page opened from the foot knows
 //: what Back means. Set by chat.js, which owns the current session id.
 let returnTo = null;
-//: Whether a tool call in the answer's own turn actually touched the thing
-//: this panel is showing. The chip carries it; the panel is now the chip's
-//: default destination, so the panel has to carry it too — see `_verdictLine`.
-let verdict = null;
+//: NOTE on the verdict: it rides the CLAIM object, never a module-level
+//: variable. A verdict belongs to the source claim rendered under ONE answer
+//: — "a tool call in this turn touched this" — so a cross-reference the
+//: server offered from inside the panel has none, and Back has to restore the
+//: one the claim it returns to came with. Carried on the claim, both fall out
+//: for free; held in a global, following a verified metric's table reported
+//: the metric's evidence for a table nothing ran on. (Devin Review.)
 
 /** Tell the panel which conversation it is attached to. */
 export function setCitationReturn(chatId) {
@@ -163,7 +166,6 @@ export function closeCitationPanel(returnFocus = true) {
 export function openCitationPanel(claim, anchor) {
   const kind = claim && claim.kind;
   const ref = ((claim && claim.ref) || "").trim();
-  verdict = claim ? claim.verified : null;
   if (!CITATION_PANEL_KINDS.has(kind) || !ref) return false;
   // Clicking the chip the panel is already showing closes it — the chip is
   // the control, and a control that only ever turns something on is half a
@@ -181,7 +183,7 @@ export function openCitationPanel(claim, anchor) {
   }
   if (anchor) opener = anchor;
   trail = [];
-  paintClaim({ kind, ref }, { keepTrail: true });
+  paintClaim({ kind, ref, verified: claim.verified === undefined ? null : claim.verified }, { keepTrail: true });
   return true;
 }
 
@@ -189,8 +191,11 @@ export function openCitationPanel(claim, anchor) {
  *  cross-reference. Same render, but the current claim is pushed so Back
  *  means something. */
 function followClaim(claim, current) {
+  // `current` goes onto the trail WITH its verdict, so Back restores it. The
+  // thing being followed is a cross-reference the server offered, not a claim
+  // this answer made, so it carries none of its own.
   if (current) trail.push(current);
-  paintClaim(claim, { keepTrail: true });
+  paintClaim({ kind: claim.kind, ref: claim.ref, verified: null }, { keepTrail: true });
 }
 
 function paintClaim(claim, { keepTrail } = {}) {
@@ -267,7 +272,7 @@ function paint(seq, claim, res) {
   // "the point of the whole feature". Clicking the chip now opens THIS, so a
   // panel that dropped the verdict would answer "is this number trustworthy?"
   // with an authoritative-looking definition and no trace of the doubt.
-  const line = _verdictLine();
+  const line = _verdictLine(claim);
   if (line) u.body.appendChild(line);
 
   if (res.subtitle && res.subtitle !== res.title) {
@@ -369,7 +374,8 @@ function paint(seq, claim, res) {
   }
 }
 
-function _verdictLine() {
+function _verdictLine(claim) {
+  const verdict = claim ? claim.verified : null;
   if (verdict === true) {
     const ok = el("p", "cloud-chat-cite-verdict is-ok");
     ok.appendChild(iconEl("circle-check"));

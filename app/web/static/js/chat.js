@@ -2524,6 +2524,14 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    // The citation panel is pinned beside ONE answer in this conversation,
+    // and the wipe below removes every answer in it. `openSession` closes it
+    // on a switch; deletion is the OTHER way an active session ends, and it
+    // used to leave the panel standing next to a new-chat empty state with
+    // every door still carrying the deleted chat's id — a Back link to a
+    // conversation that no longer exists. (Devin Review.)
+    closeCitationPanel(false);
+    setCitationReturn(null);
     _syncSessionUrl(null);
     markActiveSidebar(null);
     if (ws) { ws.close(); ws = null; }

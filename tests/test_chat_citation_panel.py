@@ -892,6 +892,45 @@ process.stdout.write(JSON.stringify(out));
     assert res["null"] == [], "nothing to check against — the chip stays neutral and so does this"
 
 
+def test_a_followed_cross_reference_does_not_inherit_the_verdict():
+    """A verdict belongs to the source claim rendered under ONE answer. A
+    cross-reference the server offered is not a claim that answer made, so it
+    carries none — and Back must restore the one it returns to. Held in a
+    module-level variable, following a verified metric's table reported the
+    metric's evidence for a table nothing ran on. (Devin Review.)"""
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}, {status: 200, body: %s}];
+M.openCitationPanel({kind: "metric", ref: "finance/mrr", verified: true});
+await settle();
+const onClaim = panel().find("cloud-chat-cite-verdict").map((n) => n.text);
+panel().find("cloud-chat-cite-ref")[0].click();
+await settle();
+const onFollowed = panel().find("cloud-chat-cite-verdict").map((n) => n.text);
+const back = body.children[0].children.find((c) => c.className === "cloud-chat-cite-back");
+back.click();
+await settle();
+process.stdout.write(JSON.stringify({
+  onClaim, onFollowed, afterBack: panel().find("cloud-chat-cite-verdict").map((n) => n.text),
+}));
+"""
+        % (json.dumps(_METRIC), json.dumps(_TABLE), json.dumps(_METRIC))
+    )
+    assert len(res["onClaim"]) == 1 and "used this" in res["onClaim"][0]
+    assert res["onFollowed"] == [], "the table is not something this answer claimed"
+    assert res["afterBack"] == res["onClaim"], "Back restores the claim's own verdict"
+
+
+def test_deleting_the_open_conversation_takes_its_panel_with_it():
+    """`openSession` closes the panel on a switch; deletion is the other way an
+    active session ends. It left the panel standing beside a new-chat empty
+    state with every door carrying the deleted chat's id. (Devin Review.)"""
+    js = _read(CHAT_JS)
+    body = js[js.index("async function deleteSession(") :]
+    body = body[: body.index("Conversation deleted")]
+    assert "closeCitationPanel(false);" in body and "setCitationReturn(null);" in body
+
+
 def test_the_chip_hands_the_panel_its_verdict():
     js = _read(CHAT_JS)
     assert "openCitationPanel({ kind: c.kind, ref: c.ref, verified: c.verified }, chip)" in js
