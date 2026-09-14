@@ -3496,6 +3496,15 @@ KNOWN_UNTESTED = {
     "GET /api/chat/skills",  # tested in tests/test_chat_skills_endpoint.py
     "GET /api/chat/journey",  # tested in tests/test_chat_api.py
     "PUT /api/chat/journey",  # tested in tests/test_chat_api.py
+    # Composer pre-warm — asks the provider to build this conversation's
+    # sandbox before a turn needs one. Self-scoped to the caller's own session
+    # (404, never 403, same as ticket re-issue), reads through
+    # chat_repo.get_session and writes nothing: no repo method of its own, no
+    # migration, and nothing a backend could answer differently. Behaviour
+    # (202 both ways, the manager's dedupe, both 404s) covered in
+    # tests/test_chat_api.py, and the provider/manager halves in
+    # tests/test_kai_engine_provider.py.
+    "POST /api/chat/sessions/{chat_id}/prepare",
     # History row menu — pin/unpin and rename. Both are self-scoped writes on
     # the caller's own session; tested in tests/test_chat_pin_conversations.py.
     "PUT /api/chat/sessions/{chat_id}/pin",

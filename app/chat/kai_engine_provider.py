@@ -1243,6 +1243,16 @@ class KaiEngineProvider:
             env=env,
         )
 
+    @property
+    def can_prepare(self) -> bool:
+        """False once an engine build has answered 404 to a pre-warm.
+
+        Read before a pre-warm is scheduled, so on such a deployment nothing is
+        reported as started and nothing is audited — the request that
+        discovered it is the only one that is ever paid for.
+        """
+        return not self._prepare_unsupported
+
     async def prepare(self, *, chat_id: str, user_email: str) -> bool:
         """Ask the engine to build this chat's sandbox now, without a turn.
 

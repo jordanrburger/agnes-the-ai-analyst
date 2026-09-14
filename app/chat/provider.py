@@ -140,6 +140,11 @@ class SandboxProvider(Protocol):
         """Delete a paused sandbox without resuming it. Used by the paused-TTL reaper."""
         ...
 
+    #: Whether this provider can usefully pre-warm AT ALL right now. Read
+    #: before any pre-warm is scheduled, so a provider that would only no-op
+    #: is never reported — or audited — as having started one.
+    can_prepare: bool
+
     async def prepare(self, *, chat_id: str, user_email: str) -> bool:
         """Build this chat's sandbox NOW, before a turn asks for one.
 

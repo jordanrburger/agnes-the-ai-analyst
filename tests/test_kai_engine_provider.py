@@ -2056,6 +2056,7 @@ def test_manager_prepare_session_dedupes_per_chat(tmp_path):
             return True
 
         mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
         chat_id = str(uuid.uuid4())
 
         assert await mgr.prepare_session(chat_id, "u@x") is True
@@ -2089,6 +2090,40 @@ def test_manager_prepare_session_is_false_when_the_provider_cannot_prewarm(tmp_p
     asyncio.run(_run())
 
 
+def test_manager_prepare_session_refuses_a_provider_that_would_only_no_op(tmp_path):
+    """The endpoint reports and AUDITS what this returns, so a provider that
+    cannot pre-warm must not produce a row saying a sandbox was pre-warmed."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        calls: list = []
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            calls.append(chat_id)
+            return False
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = False
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
+        for _ in range(5):
+            await asyncio.sleep(0)
+        # And nothing was scheduled at all — the provider was never asked.
+        assert calls == []
+
+    asyncio.run(_run())
+
+
+def test_prepare_capability_goes_false_once_the_engine_answers_404():
+    async def _run():
+        transport = _PrepareTransport(status=404)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert provider.can_prepare is True
+        await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x")
+        assert provider.can_prepare is False
+
+    asyncio.run(_run())
+
+
 def test_manager_prepare_session_survives_a_provider_that_raises(tmp_path):
     """The pre-warm runs detached; a provider that raises must not leave the
     chat permanently un-warmable (nor surface anywhere)."""
@@ -2100,6 +2135,7 @@ def test_manager_prepare_session_survives_a_provider_that_raises(tmp_path):
             raise RuntimeError("engine exploded")
 
         mgr._provider.prepare = _boom
+        mgr._provider.can_prepare = True
         chat_id = str(uuid.uuid4())
         assert await mgr.prepare_session(chat_id, "u@x") is True
         for _ in range(5):

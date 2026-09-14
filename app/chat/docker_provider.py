@@ -658,6 +658,9 @@ class DockerSandboxProvider:
         ``ChatManager.reap_orphan_sandboxes``."""
         return await self._client.list_sandboxes()
 
+    #: This provider never pre-warms, so nothing schedules one for it.
+    can_prepare = False
+
     async def prepare(self, *, chat_id: str, user_email: str) -> bool:
         """No pre-warm on this provider (see ``SandboxProvider.prepare``).
 

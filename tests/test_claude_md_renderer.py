@@ -917,6 +917,16 @@ def test_has_cli_false_tells_the_agent_to_use_tools_not_the_cli(conn):
     # than left to discover it one exit-127 at a time.
     assert "There is no `agnes` command in this sandbox" in rules
 
+    # The sections that address THIS sandbox directly cannot fall back on that
+    # disclaimer — an instruction to run something here is not a laptop
+    # reference. Both used to promise the CLI outright.
+    sandbox_section = _collapse_ws(_section(out, "## This sandbox"))
+    assert "every `agnes` CLI call" not in sandbox_section
+    assert "`agnes auth whoami` reports" not in sandbox_section
+    metrics = _collapse_ws(_section(out, "## Metrics Workflow"))
+    assert "`agnes catalog --metrics`" not in metrics
+    assert "glossary_search" in metrics
+
 
 def test_has_cli_defaults_to_true_and_keeps_the_cli_instructions(conn):
     """Every other surface — an analyst's laptop via `agnes init`, and the

@@ -1876,7 +1876,12 @@ class ChatManager:
         if chat_id in self._prewarm_inflight or chat_id in self._prewarm_started_at:
             return False
         prepare = getattr(self._provider, "prepare", None)
-        if prepare is None:
+        # Asked BEFORE anything is scheduled, because the answer this method
+        # returns is also what the endpoint reports and what it audits. A
+        # provider that would only no-op — the docker provider always, the
+        # engine one on a build whose 404 latched the capability off — must not
+        # produce a row saying a sandbox was pre-warmed.
+        if prepare is None or not getattr(self._provider, "can_prepare", False):
             return False
         self._prewarm_started_at[chat_id] = now
         self._prewarm_inflight.add(chat_id)
