@@ -101,8 +101,9 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 import httpx
 
@@ -211,7 +212,7 @@ class _StdinFrames:
     torn write cannot desync the stream.
     """
 
-    def __init__(self, queue: "asyncio.Queue[dict]") -> None:
+    def __init__(self, queue: asyncio.Queue[dict]) -> None:
         self._queue = queue
         self._buf = bytearray()
         self._closed = False
@@ -296,10 +297,10 @@ class KaiEngineHandle:
         user_email: str,
         base_url: str,
         mint: Callable[[str, str], tuple[str, int]],
-        transport: Optional[httpx.AsyncBaseTransport] = None,
+        transport: httpx.AsyncBaseTransport | None = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
-        fail_reason: Optional[str] = None,
+        fail_reason: str | None = None,
     ) -> None:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
@@ -310,7 +311,7 @@ class KaiEngineHandle:
         self._approval_timeout_seconds = approval_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
-        self._token: Optional[str] = None
+        self._token: str | None = None
         self._token_expires_at = 0
         self._client = httpx.AsyncClient(
             transport=transport,
@@ -321,18 +322,18 @@ class KaiEngineHandle:
                 pool=_CONNECT_TIMEOUT_SECONDS,
             ),
         )
-        self._frames: "asyncio.Queue[dict]" = asyncio.Queue()
+        self._frames: asyncio.Queue[dict] = asyncio.Queue()
         self.stdin = _StdinFrames(self._frames)
         self.stdout = _FrameReader()
         self.stderr = _FrameReader()
         self.stderr.feed_eof()
-        self._exit: "asyncio.Future[int]" = asyncio.get_running_loop().create_future()
-        self._turn_task: Optional[asyncio.Task] = None
+        self._exit: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        self._turn_task: asyncio.Task | None = None
         #: The in-flight turn's translation state — so a web approval decision
         #: (which arrives outside the turn task) can retire the card from the
         #: same pending set the turn's own resolution paths use, keeping every
         #: card resolved exactly once.
-        self._turn_state: Optional[_TurnState] = None
+        self._turn_state: _TurnState | None = None
         #: Calls (tool + arguments) the user answered "Allow for session" on.
         #: Lives as long as this handle — the live session on this gateway —
         #: which is the same lifetime the native runner's gate gives its own
@@ -404,7 +405,7 @@ class KaiEngineHandle:
         self.stdout.feed_eof()
         try:
             await self._client.aclose()
-        except Exception:  # noqa: BLE001 - closing a client must not fail teardown
+        except Exception:
             logger.debug("kai engine handle: client close failed", exc_info=True)
 
     # --- auth --------------------------------------------------------------
@@ -437,7 +438,7 @@ class KaiEngineHandle:
         engine 409s concurrent turns per chat), which is the same
         keep-for-after-the-turn ordering the in-sandbox runner applies.
         """
-        get_task: "asyncio.Task | None" = None
+        get_task: asyncio.Task | None = None
         try:
             self.stdout.feed_frame({"type": "runner_ready"})
             if self._fail_reason:
@@ -455,7 +456,7 @@ class KaiEngineHandle:
                 if self._turn_task is not None:
                     waits.add(self._turn_task)
                 done, _ = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
-                frame: Optional[dict] = None
+                frame: dict | None = None
                 if get_task in done:
                     frame = get_task.result()
                     get_task = None
@@ -622,8 +623,8 @@ class KaiEngineHandle:
         request_id: str,
         decision: str,
         *,
-        answers: Optional[dict] = None,
-        reason: Optional[str] = None,
+        answers: dict | None = None,
+        reason: str | None = None,
     ) -> None:
         """Send one question outcome to the engine and retire the card.
 
@@ -654,7 +655,7 @@ class KaiEngineHandle:
                 json=body,
             )
             resp.raise_for_status()
-        except Exception:  # noqa: BLE001 - the card must still be retired
+        except Exception:
             logger.warning("kai engine handle: question answer post failed for %s", self._chat_id, exc_info=True)
             self.stdout.feed_frame(
                 {
@@ -700,7 +701,7 @@ class KaiEngineHandle:
                 },
             )
             resp.raise_for_status()
-        except Exception:  # noqa: BLE001 - the turn is already over
+        except Exception:
             logger.debug(
                 "kai engine handle: could not deny abandoned question %s on %s",
                 request_id,
@@ -750,7 +751,7 @@ class KaiEngineHandle:
             # the composer locked until the SSE read timeout — the user pressed
             # Stop and nothing happened, with nothing in the log either.
             resp.raise_for_status()
-        except Exception:  # noqa: BLE001 - a failed stop must not kill the handle
+        except Exception:
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
 
     async def _post_approval(
@@ -794,7 +795,7 @@ class KaiEngineHandle:
                 json={"toolUseId": request_id, "approved": approved},
             )
             resp.raise_for_status()
-        except Exception:  # noqa: BLE001 - resolution frame must still go out
+        except Exception:
             logger.warning("kai engine handle: approval post failed for %s", self._chat_id, exc_info=True)
             self.stdout.feed_frame(
                 {
@@ -816,14 +817,28 @@ class KaiEngineHandle:
                     self._session_approved.add(key)
         if silent:
             return
-        resolved: dict[str, Any] = {
-            "type": "approval_resolved",
-            "request_id": request_id,
-            "decision": "deny" if not approved else decision,
-        }
+        # Built as ONE dict literal (never `resolved["remembered"] = True`
+        # afterwards): `tests/test_agent_sse.py`'s emitter/mapper drift guard
+        # parses this module's AST and only sees literal keys, so a key set
+        # dynamically is invisible to it and the mapper could read a field no
+        # emitter appears to write (spec Decision 8).
         if remembered:
-            resolved["remembered"] = True
-        self.stdout.feed_frame(resolved)
+            self.stdout.feed_frame(
+                {
+                    "type": "approval_resolved",
+                    "request_id": request_id,
+                    "decision": "deny" if not approved else decision,
+                    "remembered": True,
+                }
+            )
+            return
+        self.stdout.feed_frame(
+            {
+                "type": "approval_resolved",
+                "request_id": request_id,
+                "decision": "deny" if not approved else decision,
+            }
+        )
 
     async def _run_turn(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
@@ -943,7 +958,7 @@ class KaiEngineHandle:
                 f"no engine activity for {int(_SSE_READ_TIMEOUT_SECONDS)}s; giving up on the turn",
             )
             return
-        except Exception as exc:  # noqa: BLE001 - a failed turn ends, the handle survives
+        except Exception as exc:
             logger.exception("kai engine turn failed for %s", self._chat_id)
             await self._stop_within_budget("failed-turn")
             self._emit_turn_failure(state, f"engine turn failed: {exc}")
@@ -1177,8 +1192,8 @@ class KaiEngineProvider:
         self,
         *,
         base_url: str,
-        mint: Optional[Callable[[str, str], tuple[str, int]]] = None,
-        transport: Optional[httpx.AsyncBaseTransport] = None,
+        mint: Callable[[str, str], tuple[str, int]] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._mint = mint or _default_mint
@@ -1189,7 +1204,7 @@ class KaiEngineProvider:
             timeout = int(str(env.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "")) or _APPROVAL_TIMEOUT_FALLBACK_SECONDS)
         except ValueError:
             timeout = _APPROVAL_TIMEOUT_FALLBACK_SECONDS
-        fail_reason: Optional[str] = None
+        fail_reason: str | None = None
         try:
             uuid.UUID(chat_id)
         except (ValueError, TypeError):

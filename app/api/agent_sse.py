@@ -16,7 +16,12 @@ Internal frame -> AG-UI event mapping:
 - ``tool_call``         -> ``TOOL_CALL_START`` (name, args)
 - ``tool_result``       -> ``TOOL_CALL_END`` (result)
 - ``done``              -> ``RUN_FINISHED``
-- ``error``             -> ``RUN_ERROR`` (message)
+- ``error``             -> ``RUN_ERROR`` (message, + code per the code/kind rule)
+- ``approval_request``  -> ``APPROVAL_REQUEST``
+- ``approval_resolved`` -> ``APPROVAL_RESOLVED``
+- ``question_request``  -> ``QUESTION_REQUEST``
+- ``question_resolved`` -> ``QUESTION_RESOLVED``
+- ``confirmation_required`` -> ``CONFIRMATION_REQUIRED``
 - ``cancelled``         -> ``RUN_ERROR`` (message="cancelled", code="cancelled")
 - anything else (incl. ``session_renamed``) -> dropped (``None``)
 
@@ -43,13 +48,13 @@ writes, so the next such drift fails instead of shipping.
 from __future__ import annotations
 
 import json
-from typing import Any, Optional
+from typing import Any
 
 #: AG-UI event types after which the SSE stream generator closes.
 SSE_TERMINAL_TYPES = {"RUN_FINISHED", "RUN_ERROR"}
 
 
-def frame_to_agui(frame: dict[str, Any]) -> Optional[dict[str, Any]]:
+def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
     """Map one internal chat frame dict to one AG-UI event dict.
 
     Returns ``None`` for frame types with no AG-UI equivalent (e.g.
@@ -72,17 +77,86 @@ def frame_to_agui(frame: dict[str, Any]) -> Optional[dict[str, Any]]:
         }
     if ftype == "tool_result":
         return {"type": "TOOL_CALL_END", "result": frame.get("result")}
+    if ftype == "approval_request":
+        # Field names are the runner's own (ApprovalGate.__call__). `attended`
+        # is deliberately absent: it is ChatManager's internal record of who
+        # was attached when the card was RAISED, not a statement to a client.
+        return {
+            "type": "APPROVAL_REQUEST",
+            "request_id": frame.get("request_id"),
+            "tool": frame.get("tool"),
+            "command": frame.get("command"),
+            "reason": frame.get("reason"),
+            "timeout_seconds": frame.get("timeout_seconds"),
+        }
+    if ftype == "approval_resolved":
+        resolved: dict[str, Any] = {
+            "type": "APPROVAL_RESOLVED",
+            "request_id": frame.get("request_id"),
+            "decision": frame.get("decision"),
+        }
+        # Optional on the wire, not null-filled: a client reconciling cards by
+        # request_id checks presence, and a `reason: null` on every clean
+        # resolution is noise on the most frequent event of the pair.
+        if frame.get("reason") is not None:
+            resolved["reason"] = frame.get("reason")
+        if frame.get("remembered"):
+            resolved["remembered"] = True
+        return resolved
+    if ftype == "question_request":
+        # `questions` is forwarded verbatim — the item schema (question,
+        # header, options[{label, description}], multiSelect) is whatever the
+        # AskUserQuestion tool produced, and the web composer
+        # (app/web/static/js/chat.js::renderQuestionRequest) consumes exactly
+        # that shape. Re-projecting it here would be a second, drifting copy.
+        return {
+            "type": "QUESTION_REQUEST",
+            "request_id": frame.get("request_id"),
+            "questions": frame.get("questions"),
+            "timeout_seconds": frame.get("timeout_seconds"),
+        }
+    if ftype == "question_resolved":
+        answered: dict[str, Any] = {
+            "type": "QUESTION_RESOLVED",
+            "request_id": frame.get("request_id"),
+            "decision": frame.get("decision"),
+        }
+        if frame.get("answers") is not None:
+            answered["answers"] = frame.get("answers")
+        if frame.get("reason") is not None:
+            answered["reason"] = frame.get("reason")
+        return answered
+    if ftype == "confirmation_required":
+        # `budget` is the integer tool_calls_per_turn. NOT terminal — the
+        # runner's own `done` follows it.
+        return {
+            "type": "CONFIRMATION_REQUIRED",
+            "reason": frame.get("reason"),
+            "budget": frame.get("budget"),
+        }
     if ftype == "done":
         return {"type": "RUN_FINISHED"}
     if ftype == "error":
-        return {"type": "RUN_ERROR", "message": frame.get("message")}
+        # `code` rule (spec Decision 9): `code` when it is a non-empty string,
+        # else `kind` when it is a non-empty string, else absent. Internal
+        # categories (`engine_approval_failed`, `stream_overflow`, ...) are
+        # forwarded UNMAPPED and documented as unstable/informational —
+        # clients tolerate unknown codes and never infer execution state from
+        # one.
+        run_error: dict[str, Any] = {"type": "RUN_ERROR", "message": frame.get("message")}
+        code = frame.get("code")
+        if not (isinstance(code, str) and code):
+            code = frame.get("kind")
+        if isinstance(code, str) and code:
+            run_error["code"] = code
+        return run_error
     if ftype == "cancelled":
         return {"type": "RUN_ERROR", "message": "cancelled", "code": "cancelled"}
 
     return None
 
 
-def sse_bytes(event: dict[str, Any], frame_id: Optional[str]) -> bytes:
+def sse_bytes(event: dict[str, Any], frame_id: str | None) -> bytes:
     """Serialize one AG-UI event dict as a single SSE record.
 
     Emits ``id: {frame_id}`` only when ``frame_id`` is not ``None`` (the
