@@ -1285,3 +1285,22 @@ def test_saved_credential_email_for_requires_matching_server(tmp_path, monkeypat
 
     monkeypatch.setattr(onb, "get_token", lambda: None)
     assert onb._saved_credential_email_for("https://agnes.example.com") is None
+
+
+def test_saved_credential_email_for_env_token_skips_the_stale_saved_server(tmp_path, monkeypatch):
+    """An AGNES_TOKEN override has no on-disk token.json to have a server
+    recorded against — the saved-server check must not reject it just
+    because config.yaml still names a previous, unrelated deployment.
+
+    Devin review (PR #2453): an automation job sets AGNES_SERVER +
+    AGNES_TOKEN for a freshly chosen instance while config.yaml still says
+    `server: https://old.example.com` from an earlier sign-in. The token
+    should be usable for the new server regardless.
+    """
+    from cli.commands import onboard as onb
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))  # no token.json here
+    monkeypatch.setattr(onb, "get_token", lambda: "env-token-for-new-server")
+    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://old.example.com"})
+
+    assert onb._saved_credential_email_for("https://new.example.com") == "you"

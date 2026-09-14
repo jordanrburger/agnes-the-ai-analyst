@@ -261,19 +261,34 @@ def _saved_credential_email_for(server_url: str) -> str | None:
     person is onboarding against. A token saved for another instance is not a
     credential for this one. Falls back to ``"you"`` when the token exists but
     the file carries no email (env-provided tokens).
+
+    The saved-server check applies ONLY to a token read from `token.json` —
+    `config.yaml`'s `server:` key describes THAT file's provenance, not an
+    `AGNES_TOKEN` override. An operator who sets `AGNES_SERVER`+`AGNES_TOKEN`
+    together for one run (unattended onboarding against a freshly chosen
+    deployment) is explicitly naming both, and comparing that token against a
+    stale saved server from a previous, unrelated sign-in would reject a
+    perfectly valid override and fall through to a browser login that has no
+    business happening in that context.
     """
     from cli.config import load_config
 
     if not get_token():
         return None
+    token_file = Path(os.path.expanduser(os.environ.get("AGNES_CONFIG_DIR", "~/.config/agnes"))) / "token.json"
+    try:
+        saved = json.loads(token_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = None
+    if saved is None:
+        # No on-disk token — get_token() found AGNES_TOKEN instead. Nothing
+        # to cross-check it against; the operator supplied it for this
+        # explicit server_url.
+        return "you"
     saved_server = str((load_config() or {}).get("server") or "").rstrip("/")
     if saved_server and saved_server != server_url.rstrip("/"):
         return None
-    token_file = Path(os.path.expanduser(os.environ.get("AGNES_CONFIG_DIR", "~/.config/agnes"))) / "token.json"
-    try:
-        email = json.loads(token_file.read_text(encoding="utf-8")).get("email")
-    except (OSError, ValueError):
-        email = None
+    email = saved.get("email")
     return str(email) if email else "you"
 
 
