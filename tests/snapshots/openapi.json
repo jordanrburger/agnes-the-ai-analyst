@@ -14935,7 +14935,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.101.0"
+    "version": "0.89.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -64848,7 +64848,7 @@
     },
     "/api/v1/sessions/{session_id}/artifacts": {
       "get": {
-        "description": "Cursor-envelope listing of every artifact harvested for this session.\n\nNot actually paginated today \u2014 a session's artifact count is bounded by\n`agent_api_artifact_max_files` (20 by default, C3) per harvest call, so\na single page always covers it \u2014 but the response shape matches the\nproject's standard cursor envelope (`command-ux.md`) so a future caller\ndoesn't have to special-case this endpoint if/when true pagination is\nadded.",
+        "description": "Cursor-envelope listing of every artifact harvested for this session.\n\nNot actually paginated today \u2014 a session's artifact count is bounded by\nthe per-session `CHAT_ARTIFACT_MAX_FILES` (100 by default,\n`app/chat/artifact_harvest.py`), the multi-turn/delete-time budget\n`harvest_session_now` enforces, so a single page always covers it \u2014 but\nthe response shape matches the project's standard cursor envelope\n(`command-ux.md`) so a future caller doesn't have to special-case this\nendpoint if/when true pagination is added.",
         "operationId": "list_session_artifacts_api_v1_sessions__session_id__artifacts_get",
         "parameters": [
           {
