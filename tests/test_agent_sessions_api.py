@@ -973,3 +973,89 @@ def test_creator_of_an_agentless_session_with_a_revoked_chat_grant_gets_403(env,
 
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "chat_access_denied"
+
+
+# ---------------------------------------------------------------------------
+# DELETE harvests through the shared manager helper (spec 2026-09-15)
+# ---------------------------------------------------------------------------
+
+
+class _HarvestSpyManager(FakeManager):
+    """FakeManager + the `harvest_session_now` seam, recording the order the
+    delete path calls things in — the harvest MUST precede the kill, since the
+    sandbox handle is only reachable while the session is still live."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.harvested: list[str] = []
+        self.calls: list[str] = []
+        self.harvest_raises: Exception | None = None
+
+    async def harvest_session_now(self, session_id: str):
+        self.calls.append("harvest")
+        if self.harvest_raises is not None:
+            raise self.harvest_raises
+        self.harvested.append(session_id)
+        from app.chat.artifact_harvest import HarvestSummary
+
+        return HarvestSummary(session_id=session_id, agent_id=None, owner_user_id="owner1")
+
+    async def kill(self, chat_id, *, reason: str) -> None:
+        self.calls.append("kill")
+        await super().kill(chat_id, reason=reason)
+
+
+def test_delete_of_an_agentless_session_harvests_before_killing(env, monkeypatch):
+    manager = _HarvestSpyManager()
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+
+    r = env["client"].delete(f"/api/v1/sessions/{sid}", headers=_auth(env["owner_token"]))
+
+    assert r.status_code == 204, r.text
+    assert manager.harvested == [sid]
+    assert manager.calls == ["harvest", "kill"]
+
+
+def test_delete_of_an_agent_bound_session_uses_the_same_helper(env, monkeypatch):
+    """No second harvest implementation for the agent-bound path: the route
+    passes only the session id, and attribution is the helper's job."""
+    manager = _HarvestSpyManager()
+    _patch_manager(monkeypatch, manager)
+    sid = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].delete(f"/api/v1/sessions/{sid}", headers=_auth(env["owner_token"]))
+
+    assert r.status_code == 204, r.text
+    assert manager.harvested == [sid]
+
+
+def test_delete_still_succeeds_when_the_harvest_blows_up(env, monkeypatch):
+    manager = _HarvestSpyManager()
+    manager.harvest_raises = RuntimeError("object store down")
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+
+    r = env["client"].delete(f"/api/v1/sessions/{sid}", headers=_auth(env["owner_token"]))
+
+    assert r.status_code == 204, r.text
+    assert manager.killed == [(sid, "agent_api_delete")]
+
+    from src.repositories import chat_session_repo
+
+    assert chat_session_repo().get_session(sid).archived is True
+
+
+def test_delete_on_a_manager_without_the_helper_is_a_no_op_not_a_500(env, monkeypatch):
+    """A manager shape that predates the helper (or a test fake) must not
+    break the delete."""
+    manager = FakeManager()
+    assert not hasattr(manager, "harvest_session_now")
+    _patch_manager(monkeypatch, manager)
+    sid = _create_agentless_session()
+
+    r = env["client"].delete(f"/api/v1/sessions/{sid}", headers=_auth(env["owner_token"]))
+
+    assert r.status_code == 204, r.text
+    assert manager.killed == [(sid, "agent_api_delete")]

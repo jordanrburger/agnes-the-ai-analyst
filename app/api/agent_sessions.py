@@ -433,32 +433,27 @@ async def cancel_session(
     return {}
 
 
-async def _harvest_before_kill(manager: Any, session_id: str, agent: dict) -> None:
-    """Best-effort artifact harvest on `DELETE /api/v1/sessions/{id}` (V1b
-    Task 5, C4) — runs BEFORE `manager.kill()` tears the sandbox down,
-    since the handle is only reachable while the session is still live.
+async def _harvest_before_kill(manager: Any, session_id: str) -> None:
+    """Best-effort artifact harvest on `DELETE /api/v1/sessions/{id}`, run
+    BEFORE `manager.kill()` tears the sandbox down (the handle is only
+    reachable while the session is still live).
 
-    No-ops (never raises) when the manager has no live handle for this
-    session — already torn down, paused with no active handle, or the
-    session never actually spawned a sandbox (e.g. a session created but
-    never sent a message).
+    Delegates to `ChatManager.harvest_session_now` — the SAME helper the
+    turn-end harvest runs (spec 2026-09-15). That is what makes the two paths
+    agree on the three things this route used to get wrong on its own:
+    artifacts belong to the SESSION's creator (not the agent's owner, and not
+    the deleting actor), an engine-backed handle is read through the engine
+    adapter rather than skipped, and the remaining per-session budget is
+    respected instead of a fresh per-call cap.
+
+    No-ops (never raises) when the manager has no such helper — a fake or a
+    manager shape that predates it — or when the helper itself fails.
     """
-    list_live = getattr(manager, "list_live", None)
-    if list_live is None:
+    harvest = getattr(manager, "harvest_session_now", None)
+    if harvest is None:
         return
     try:
-        live = next((entry for entry in list_live() if entry.chat_id == session_id), None)
-        if live is None or live.handle is None:
-            return
-        from app.chat.artifact_harvest import caps_from_manager, harvest_session_artifacts
-
-        await harvest_session_artifacts(
-            session_id,
-            agent["id"],
-            agent["owner_user_id"],
-            live.handle,
-            **caps_from_manager(manager),
-        )
+        await harvest(session_id)
     except Exception:
         logger.exception("delete_session: artifact harvest failed for %s", session_id)
 
@@ -470,7 +465,7 @@ async def delete_session(
 ) -> None:
     manager = get_current_chat_manager()
     if manager is not None:
-        await _harvest_before_kill(manager, session_id, principal.agent)
+        await _harvest_before_kill(manager, session_id)
         try:
             await manager.kill(session_id, reason="agent_api_delete")
         except Exception:
