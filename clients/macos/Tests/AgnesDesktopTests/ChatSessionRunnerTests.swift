@@ -243,6 +243,27 @@ final class ChatSessionRunnerTests: XCTestCase {
     }
   }
 
+  func testStdinLineLimitCanBeArmedAfterConstructionThroughTheProtocol() async throws {
+    let writer: any ChatCommandWriting = ChatCommandWriter(
+      handle: FileHandle(forWritingAtPath: "/dev/null")!,
+      stdinLineBytes: nil
+    )
+    // Unarmed: HELLO hasn't arrived yet, so no local limit is enforced.
+    try await writer.send(.send(opID: "o0", input: String(repeating: "x", count: 4_096)))
+
+    writer.setStdinLineLimit(128)
+    do {
+      try await writer.send(.send(opID: "o1", input: String(repeating: "x", count: 4_096)))
+      XCTFail("an oversized line must be refused once the limit is armed")
+    } catch let error as ChatCommandError {
+      guard case .lineTooLong(let bytes, let limit) = error else {
+        return XCTFail("expected .lineTooLong, got \(error)")
+      }
+      XCTAssertGreaterThan(bytes, limit)
+      XCTAssertEqual(limit, 128)
+    }
+  }
+
   func testWritingToADeadChildThrowsInsteadOfRetrying() async throws {
     let runner = ChatSessionRunner()
     let connection = try await runner.start(
@@ -300,6 +321,62 @@ final class ChatSessionRunnerTests: XCTestCase {
       Date().timeIntervalSince(started), 15,
       "forced shutdown must be bounded, not open-ended"
     )
+    guard case .processExited(let status) = records.last else {
+      return XCTFail("expected a final processExited, got \(String(describing: records.last))")
+    }
+    XCTAssertEqual(status, SIGKILL)
+  }
+
+  func testGracefulShutdownStillEscalatesToSIGKILLWhenAWedgedWriteWouldOtherwiseBlockForever() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["ignore-sigterm"], environment: [:]))
+
+    // `ignore-sigterm` never reads stdin, so a payload larger than the pipe's
+    // kernel buffer blocks the writer's serial queue indefinitely — exactly
+    // the wedge forced escalation exists for. Fire-and-forget: it is expected
+    // to still be blocked (or to fail once the child is finally killed) when
+    // this test ends.
+    let hugePath = String(repeating: "x", count: 512 * 1_024)
+    Task {
+      try? await connection.commands.send(.upload(opID: "u1", path: hugePath, kind: "data", asTable: nil))
+    }
+    // Give the saturating write a moment to actually start blocking the queue
+    // before the shutdown's own `exit` command queues up behind it.
+    try? await Task.sleep(nanoseconds: 200_000_000)
+
+    let consumer = Task { await self.collect(connection, upToTimeout: 30) }
+    let started = Date()
+    let outcome = await connection.shutdown(.graceful(cancelRunningTurn: nil))
+    let records = await consumer.value
+
+    XCTAssertEqual(outcome, .forced)
+    XCTAssertLessThan(
+      Date().timeIntervalSince(started), 15,
+      "a wedged stdin write must not block shutdown from escalating"
+    )
+    guard case .processExited(let status) = records.last else {
+      return XCTFail("expected a final processExited, got \(String(describing: records.last))")
+    }
+    XCTAssertEqual(status, SIGKILL)
+  }
+
+  func testGracefulShutdownReturnsRemoteExecutionUnknownRatherThanForcedWhenEscalationWasStillNeeded()
+    async throws
+  {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(executable: fakeChild, arguments: ["ignore-sigterm"], environment: [:]))
+
+    let consumer = Task { await self.collect(connection, upToTimeout: 30) }
+    let outcome = await connection.shutdown(.graceful(cancelRunningTurn: "t1"))
+    let records = await consumer.value
+
+    // The cancelled turn's TURN_END never arrived, so the session's remote
+    // execution state is unknown; even though the child had to be escalated
+    // all the way to SIGKILL, that uncertainty must survive in the outcome
+    // rather than being reported as an ordinary forced shutdown.
+    XCTAssertEqual(outcome, .remoteExecutionUnknown)
     guard case .processExited(let status) = records.last else {
       return XCTFail("expected a final processExited, got \(String(describing: records.last))")
     }

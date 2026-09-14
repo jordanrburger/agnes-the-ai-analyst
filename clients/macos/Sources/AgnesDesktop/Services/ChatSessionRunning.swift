@@ -87,6 +87,11 @@ public enum ChatStartupError: Error, Equatable, Sendable {
 /// commands without a process.
 public protocol ChatCommandWriting: Sendable {
   func send(_ command: ChatCommand) async throws
+  /// Arms local validation against `HELLO.limits.stdin_line_bytes` once the
+  /// controller has read it. `nil` means "unknown, do not pre-validate" —
+  /// the writer starts this way, since the limit isn't known until `HELLO`
+  /// arrives.
+  func setStdinLineLimit(_ bytes: Int?)
 }
 
 /// `.graceful(cancelRunningTurn:)` carries the op id of the turn to cancel, or

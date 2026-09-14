@@ -11,8 +11,8 @@ final class ChatCommandWriter: ChatCommandWriting, @unchecked Sendable {
 
   private let queue = DispatchQueue(label: "com.agnes.desktop.chat.stdin")
   private let handle: FileHandle
-  private let stdinLineBytes: Int?
   private let lock = NSLock()
+  private var stdinLineBytes: Int?
   private var pending = 0
   private var isClosed = false
 
@@ -21,16 +21,25 @@ final class ChatCommandWriter: ChatCommandWriting, @unchecked Sendable {
     self.stdinLineBytes = stdinLineBytes
     // Writing into a pipe whose read end already closed (a child that exited)
     // raises SIGPIPE, whose default disposition kills this process outright.
-    // Ignoring it once, process-wide, is what turns that into the ordinary
-    // POSIX EPIPE `write()` reports — which `handle.write` surfaces as a
-    // thrown error below, exactly the `.writeFailed` a caller can catch.
-    signal(SIGPIPE, SIG_IGN)
+    // `F_SETNOSIGPIPE` is Darwin's per-descriptor equivalent of ignoring it —
+    // scoped to this one fd, unlike `signal(SIGPIPE, SIG_IGN)`, which would
+    // silently change the disposition for every fd in the whole process.
+    // With it set, the same failed `write()` instead returns the ordinary
+    // POSIX `EPIPE`, which `handle.write` surfaces as a thrown error below —
+    // exactly the `.writeFailed` a caller can catch.
+    _ = fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1)
+  }
+
+  /// Arms (or clears, with `nil`) the local `stdin_line_bytes` validation.
+  func setStdinLineLimit(_ bytes: Int?) {
+    lock.withLock { stdinLineBytes = bytes }
   }
 
   func send(_ command: ChatCommand) async throws {
     let line = try command.jsonLine()
-    if let stdinLineBytes, line.count > stdinLineBytes {
-      throw ChatCommandError.lineTooLong(bytes: line.count, limit: stdinLineBytes)
+    let limit = lock.withLock { stdinLineBytes }
+    if let limit, line.count > limit {
+      throw ChatCommandError.lineTooLong(bytes: line.count, limit: limit)
     }
     try lock.withLock {
       if isClosed { throw ChatCommandError.closed }
@@ -54,6 +63,36 @@ final class ChatCommandWriter: ChatCommandWriting, @unchecked Sendable {
     }
   }
 
+  /// Races `send` against `timeout`. The write itself is not cancellable —
+  /// there is no way to abort an in-flight `write()` syscall — so on timeout
+  /// this returns immediately while the underlying attempt is left to
+  /// resolve (or keep blocking the writer's serial queue) on its own. That is
+  /// exactly the shape shutdown escalation needs: a wedged pipe (the child is
+  /// alive but not draining stdin) must not stop the caller from proceeding
+  /// to SIGTERM/SIGKILL, which is itself what eventually frees the blocked
+  /// write by closing the pipe out from under it.
+  func send(_ command: ChatCommand, timeout: TimeInterval) async throws {
+    let outcome = await raceWithTimeout(
+      seconds: timeout,
+      whenTimedOut: .failure(.writeFailed("timed out waiting for the child to accept the command"))
+    ) { (resume: @escaping @Sendable (Result<Void, ChatCommandError>) -> Void) in
+      Task {
+        do {
+          try await self.send(command)
+          resume(.success(()))
+        } catch let error as ChatCommandError {
+          resume(.failure(error))
+        } catch {
+          resume(.failure(.writeFailed(error.localizedDescription)))
+        }
+      }
+    }
+    switch outcome {
+    case .success: return
+    case .failure(let error): throw error
+    }
+  }
+
   /// Closes stdin. EOF is itself a shutdown trigger for the child.
   func close() {
     let alreadyClosed = lock.withLock { () -> Bool in
@@ -63,6 +102,30 @@ final class ChatCommandWriter: ChatCommandWriting, @unchecked Sendable {
     }
     guard !alreadyClosed else { return }
     queue.async { [handle] in try? handle.close() }
+  }
+}
+
+/// Arms a continuation before `register` starts whatever racing work it
+/// wants, then resolves with whichever of "the real event" or `timeout`
+/// happens first. Both racers report through `resume`, wrapped by
+/// `ResumeOnceBox` so only the first call actually resumes anything; unlike
+/// racing inside a `TaskGroup`, neither racer is a structured child task, so
+/// a loser that can never truly be cancelled (an in-flight blocking write, a
+/// callback that may not fire for a long time) never forces this function to
+/// wait for it.
+private func raceWithTimeout<T: Sendable>(
+  seconds: TimeInterval,
+  whenTimedOut: T,
+  register: @escaping (@escaping @Sendable (T) -> Void) -> Void
+) async -> T {
+  let box = ResumeOnceBox<T>()
+  return await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
+    box.arm(continuation)
+    register { value in box.resume(value) }
+    Task {
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      box.resume(whenTimedOut)
+    }
   }
 }
 
@@ -334,17 +397,25 @@ private actor ChatShutdownGate {
     return result
   }
 
+  /// Bound on each shutdown-path `send`. Writing one command line is
+  /// ordinary queueing, not a round trip — but if the child is alive and
+  /// simply not draining stdin (a full pipe buffer), the underlying write
+  /// blocks the writer's serial queue indefinitely, and without this bound
+  /// `run` would never reach `settleBeforeSignal` → `terminate()` →
+  /// `SIGKILL` at all.
+  private static let sendTimeout: TimeInterval = 2
+
   private func run(_ policy: ShutdownPolicy) async -> ShutdownOutcome {
     var remoteUnknown = false
 
     if case .graceful(let cancelTarget) = policy {
       if let cancelTarget {
         // Client obligation: cancel, wait for that turn's TURN_END, then exit.
-        try? await writer.send(.cancel(opID: opIDs.next(), targetOpID: cancelTarget))
+        try? await writer.send(.cancel(opID: opIDs.next(), targetOpID: cancelTarget), timeout: Self.sendTimeout)
         let end = await waitForTurnEnd(cancelTarget, seconds: 3)
         remoteUnknown = end.map(\.marksSessionUncertain) ?? true
       }
-      try? await writer.send(.exit(opID: opIDs.next()))
+      try? await writer.send(.exit(opID: opIDs.next()), timeout: Self.sendTimeout)
       writer.close()
       if await waitForExit(seconds: 3) {
         return remoteUnknown ? .remoteExecutionUnknown : .graceful
@@ -355,11 +426,11 @@ private actor ChatShutdownGate {
 
     await settleBeforeSignal(seconds: 0.5)
     if process.isRunning { process.terminate() }
-    if await waitForExit(seconds: 2) { return .forced }
+    if await waitForExit(seconds: 2) { return remoteUnknown ? .remoteExecutionUnknown : .forced }
 
     if process.isRunning { kill(process.processIdentifier, SIGKILL) }
     _ = await waitForExit(seconds: 2)
-    return .forced
+    return remoteUnknown ? .remoteExecutionUnknown : .forced
   }
 
   /// Waits, briefly and boundedly, for the child to prove it is past its own
