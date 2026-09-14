@@ -433,6 +433,29 @@ def projected_metric_ids(row: dict) -> dict[str, str]:
 DIRECT_LABEL = "Defined directly"
 
 
+def newest_by_slug(rows) -> dict[str, dict]:
+    """`{slug: the newest row carrying it}`.
+
+    Semantic-model slugs are unique only within ``(source, source_ref)`` —
+    ``upsert`` prunes no further than that — so a hand-authored ``manual``
+    model and an imported ``ossie_git`` one can share a slug, and everything
+    that LINKS by slug resolves to the newest readable row
+    (``router._readable_model_by_slug``). Anything that reads the rows must
+    therefore collapse them the same way first, or it will answer a question
+    about one row with a link that opens another: the model list was bitten by
+    this (Devin #1398), so was the per-metric deep-link map, and so was the
+    citation panel's provenance (Devin on #2472) until this became the one
+    definition all three call.
+    """
+    newest: dict[str, dict] = {}
+    for row in rows:
+        slug = row["slug"]
+        current = newest.get(slug)
+        if current is None or str(row.get("updated_at") or "") > str(current.get("updated_at") or ""):
+            newest[slug] = row
+    return newest
+
+
 class DeclaringModels:
     """Which semantic model declares a given term or metric.
 
@@ -456,7 +479,12 @@ class DeclaringModels:
         self._terms: dict[str, list[str]] = {}
         self._metrics: dict[str, str] = {}
         self._titles: dict[str, str] = {}
-        for row in rows:
+        # Collapsed to one row per slug FIRST. `_entry` builds
+        # `/semantic-layer/{slug}`, which resolves to the newest readable row —
+        # so letting an older same-slug row contribute a term or a metric would
+        # label it "defined in <model>" under a link that opens a model not
+        # declaring it. See `newest_by_slug`.
+        for row in newest_by_slug(rows).values():
             slug = str(row.get("slug") or "")
             try:
                 doc = model_of(row)
@@ -513,6 +541,7 @@ __all__ = [
     "model_dialects",
     "model_glossary",
     "model_of",
+    "newest_by_slug",
     "object_counts",
     "object_id",
     "projected_metric_ids",

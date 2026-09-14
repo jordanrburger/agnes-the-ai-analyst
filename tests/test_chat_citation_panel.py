@@ -181,6 +181,44 @@ def test_a_term_says_which_semantic_model_declares_it(seeded_app):
         )
 
 
+def test_provenance_reads_only_the_newest_row_of_a_shared_slug():
+    """Slugs are unique only within `(source, source_ref)`, and everything that
+    LINKS by slug resolves to the newest readable row. So an older same-slug
+    row contributing a term would label it "defined in <model>" under a link
+    that opens a model not declaring it — the same hazard the model list and
+    the per-metric deep-link map were each bitten by. (Devin Review.)"""
+    from app.web.semantic_layer_view import DeclaringModels
+
+    def _row(name, updated, term):
+        return {
+            "slug": "finance",
+            "name": name,
+            "updated_at": updated,
+            "document_json": {
+                "semantic_model": [
+                    {
+                        "name": "finance",
+                        "datasets": [],
+                        "custom_extensions": [{"vendor_name": "AGNES", "data": {"glossary": [{"term": term}]}}],
+                    }
+                ]
+            },
+        }
+
+    # Deliberately oldest-last, so a walk that ignores `updated_at` keeps the
+    # wrong one and the assertion below fires.
+    declaring = DeclaringModels(
+        [_row("Newer finance", "2026-02-01", "Bookings"), _row("Older finance", "2026-01-01", "Margin")]
+    )
+    assert declaring.for_term("Bookings") == [
+        {"slug": "finance", "title": "Newer finance", "href": "/semantic-layer/finance"}
+    ]
+    assert declaring.for_term("Margin") == [], (
+        "a term only the superseded row declares must not be attributed to the link's destination"
+    )
+    assert declaring.title("finance") == "Newer finance"
+
+
 def test_provenance_never_names_a_model_the_caller_cannot_read():
     """A badge is not a side channel: "defined in Finance model" would
     otherwise confirm the existence and title of a document the caller was
@@ -553,6 +591,36 @@ process.stdout.write(JSON.stringify({
     assert res["handled"] is True, "the navigation must be cancelled on the closing click too"
     assert res["asked"] == 1, "closing is not a reason to fetch again"
     assert res["focused"] == 1, "focus goes back to the chip"
+
+
+def test_a_second_chip_citing_the_same_thing_opens_it_rather_than_closing():
+    """Two answers in one conversation routinely cite the same table. On claim
+    equality alone the second chip closed the panel the first had opened and
+    threw focus back to the first chip — a chip doing the opposite of what it
+    says, in the commonest shape there is. (Devin Review.)"""
+    res = _run(
+        """
+RESPONSES = [{status: 200, body: %s}, {status: 200, body: %s}];
+const first = new El("a");
+const second = new El("a");
+M.openCitationPanel({kind: "table", ref: "subscriptions"}, first);
+await settle();
+M.openCitationPanel({kind: "table", ref: "subscriptions"}, second);
+await settle();
+const stillOpen = M.isCitationPanelOpen();
+// …and NOW the second chip is the one that closes it, and takes focus back.
+M.openCitationPanel({kind: "table", ref: "subscriptions"}, second);
+process.stdout.write(JSON.stringify({
+  stillOpen, closed: !M.isCitationPanelOpen(), asked: ASKED.length,
+  firstFocused: first.focused, secondFocused: second.focused,
+}));
+"""
+        % (json.dumps(_TABLE), json.dumps(_TABLE))
+    )
+    assert res["stillOpen"] is True, "a different chip with the same citation must open, not close"
+    assert res["asked"] == 2, "and repaint for the answer it belongs to"
+    assert res["firstFocused"] == 0, "focus must not jump to a chip the reader did not click"
+    assert res["closed"] is True and res["secondFocused"] == 1, "the panel is now the second chip's to close"
 
 
 def test_a_format_the_panel_cannot_draw_offers_the_full_preview_but_an_empty_one_does_not():

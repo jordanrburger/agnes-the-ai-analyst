@@ -67,6 +67,7 @@ from app.web import vocabulary
 from app.api.semantic_models import readable_semantic_model_rows
 from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
+from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import STUDIO_DOMAINS
 from app.web.studio import get_domain as get_studio_domain
 from src.repositories import (
@@ -4804,11 +4805,7 @@ def _document_metric_hrefs(readable_rows: list[dict]) -> dict[str, str]:
     try:
         from app.web.semantic_layer_view import object_id, projected_metric_ids
 
-        newest_by_slug: dict[str, dict] = {}
-        for row in readable_rows:
-            current = newest_by_slug.get(row["slug"])
-            if current is None or str(row.get("updated_at") or "") > str(current.get("updated_at") or ""):
-                newest_by_slug[row["slug"]] = row
+        newest_by_slug = newest_rows_by_slug(readable_rows)
 
         hrefs: dict[str, str] = {}
         for slug, row in newest_by_slug.items():
@@ -5088,11 +5085,7 @@ async def semantic_layer_list(
     # removes the misleading card. Full disambiguation (both reachable) needs a
     # unique-per-row URL, the follow-up noted on `_readable_model_by_slug`.
     readable_rows = readable_semantic_model_rows(user, conn, surface="/semantic-layer")
-    newest_by_slug: dict[str, dict] = {}
-    for row in readable_rows:
-        current = newest_by_slug.get(row["slug"])
-        if current is None or str(row.get("updated_at") or "") > str(current.get("updated_at") or ""):
-            newest_by_slug[row["slug"]] = row
+    newest_by_slug = newest_rows_by_slug(readable_rows)
 
     models = []
     for row in newest_by_slug.values():

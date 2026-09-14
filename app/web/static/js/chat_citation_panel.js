@@ -164,7 +164,13 @@ export function openCitationPanel(claim, anchor) {
   // the control, and a control that only ever turns something on is half a
   // control. Returns true either way: the navigation must still be cancelled,
   // or the chip's second click leaves for the page.
-  if (isCitationPanelOpen() && shown && shown.kind === kind && shown.ref === ref) {
+  //
+  // Keyed on the ANCHOR as well as the claim, and that is not belt-and-braces:
+  // two answers in one conversation routinely cite the same table, and on
+  // claim equality alone the second one's chip closed the panel the first had
+  // opened and threw focus back to the first chip — a chip that did the
+  // opposite of what it says, in the commonest shape there is. (Devin Review.)
+  if (isCitationPanelOpen() && opener === anchor && shown && shown.kind === kind && shown.ref === ref) {
     closeCitationPanel();
     return true;
   }

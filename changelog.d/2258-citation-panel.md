@@ -76,6 +76,12 @@
   semantic-model documents that answers "which model declares this term or
   metric", scoped to the rows the caller may read; `/semantic-layer` built it
   inline.
+- `newest_by_slug` in the same module is now the single definition of
+  "which row does a semantic-model slug resolve to" — a slug is unique only
+  within `(source, source_ref)`, and everything that links by one opens the
+  newest readable row. The model list and the per-metric deep-link map each
+  carried their own copy of that rule after being bitten by it; both now call
+  the shared one.
 - `resolve_document_url` in `app/chat/document_links.py` is now a thin wrapper
   over `resolve_document_file`, which hands back the matched corpus file and
   its collection, so a citation's file is resolved in exactly one place.
