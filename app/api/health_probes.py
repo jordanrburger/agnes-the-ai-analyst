@@ -235,6 +235,18 @@ def _drain_budget_s() -> float:
     return max(0.0, _drain_deadline - time.monotonic())
 
 
+def drain_budget_s() -> float:
+    """What is left of the shared shutdown budget — the public name.
+
+    :func:`_drain_budget_s` is this module's own internal helper (every
+    caller inside it is a drain); callers OUTSIDE it that need to bound a
+    shutdown step against the same budget — ``app/main.py``'s lifespan
+    bounding the cloud-chat session drain — go through this instead of
+    reaching for the underscore name.
+    """
+    return _drain_budget_s()
+
+
 async def to_thread_drain_on_cancel(fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> _T:
     """Run ``fn`` in a worker thread; on cancellation, wait for an in-flight
     call to finish before propagating.
