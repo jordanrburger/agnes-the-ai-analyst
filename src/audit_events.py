@@ -128,6 +128,11 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.chat_cost", "read", "Measured chat token/cost breakdown was read across users."
     ),
     "usage.export": AuditEvent("usage.export", "read", "Usage data was exported."),
+    "usage.feedback_list": AuditEvent("usage.feedback_list", "read", "An admin read chat feedback rows."),
+    "usage.llm_calls": AuditEvent(
+        "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
+    ),
+    "usage.llm_cost": AuditEvent("usage.llm_cost", "read", "An admin read the cross-workload LLM cost summary."),
     "usage.summary": AuditEvent("usage.summary", "read", "A usage summary was read."),
     # -- system: scheduler ticks, startup, broker guardrails, review internals
     "admin_elevation_paused": AuditEvent(
@@ -820,6 +825,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.builder_turn": AuditEvent(
         "agent.builder_turn", "mutation", "An admin exchanged one turn with the agent-profile builder assistant."
     ),
+    "agent_run.acknowledge": AuditEvent(
+        "agent_run.acknowledge",
+        "mutation",
+        "A human marked an agent run's question or failure as seen.",
+    ),
     "agent_schedules.delete": AuditEvent(
         "agent_schedules.delete", "mutation", "A scheduled agent invocation was deleted."
     ),
@@ -832,6 +842,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.delete": AuditEvent("agent.delete", "mutation", "An agent profile was deleted."),
     "agent.create": AuditEvent("agent.create", "mutation", "An agent profile was created."),
     "agent.token_create": AuditEvent("agent.token_create", "mutation", "A PAT scoped to an agent profile was minted."),
+    "agent.admin_delete": AuditEvent(
+        "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
+    ),
+    "agent.admin_tokens_revoke": AuditEvent(
+        "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
+    ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
@@ -852,6 +868,7 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.title_update": AuditEvent(
         "chat.session.title_update", "mutation", "A chat session's title was changed."
     ),
+    "chat.feedback": AuditEvent("chat.feedback", "mutation", "A user rated one chat turn (thumbs up/down)."),
     "chat.copresence.fork": AuditEvent(
         "chat.copresence.fork", "mutation", "A shared chat session was forked into the caller's own copy."
     ),
@@ -1112,6 +1129,9 @@ CATALOG: dict[str, AuditEvent] = {
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),
+    "admin.agents_browse": AuditEvent(
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
+    ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
     ),
@@ -1231,6 +1251,51 @@ CATALOG: dict[str, AuditEvent] = {
         "An end user's traffic reached a deployed data app through the "
         "subdomain proxy. One row per (user, app) per 15-minute window, "
         "not per request — see app/data_apps_subdomain.py.",
+    ),
+    "data_app.viewer_query": AuditEvent(
+        "data_app.viewer_query",
+        "read",
+        "A hosted data app in viewer mode (data_identity='viewer') queried "
+        "Agnes AS ITS VIEWER with the per-request viewer token. Attributed to "
+        "the viewer, one row per (viewer, app) per 15-minute window — see "
+        "app/auth/data_app_viewer.py.",
+    ),
+    "data_app.data_identity_changed": AuditEvent(
+        "data_app.data_identity_changed",
+        "mutation",
+        "A hosted data app's data identity (owner|viewer — whose grants it "
+        "reads data with) was changed by its owner or an Admin; params carry "
+        "from/to and whether the container was redeployed.",
+    ),
+    # App-owned tables (data-apps write-back path, task C) —
+    # src/data_apps/tables_service.py.
+    "data_app.table_declare": AuditEvent(
+        "data_app.table_declare",
+        "mutation",
+        "A hosted data app's table was declared (created) or additively "
+        "evolved (new columns only) — see src/data_apps/tables_service.py"
+        "::declare_table.",
+    ),
+    "data_app.table_rows_append": AuditEvent(
+        "data_app.table_rows_append",
+        "mutation",
+        "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
+    ),
+    "data_app.table_delete": AuditEvent(
+        "data_app.table_delete",
+        "mutation",
+        "A hosted data app's table was deleted — parquet, registry row, and declaration all removed.",
+    ),
+    "data_app.tables_apply": AuditEvent(
+        "data_app.tables_apply",
+        "mutation",
+        "A deploy applied an app's agnes-config/tables.json declarations "
+        "(task F — src/data_apps/tables_service.py::apply_tables_file).",
+    ),
+    "data_app.tables_compact": AuditEvent(
+        "data_app.tables_compact",
+        "mutation",
+        "The nightly compaction sweep merged old parquet parts for one or more app-owned tables (task G).",
     ),
     "notifications.ws_connect": AuditEvent(
         "notifications.ws_connect",
@@ -1518,6 +1583,45 @@ CATALOG: dict[str, AuditEvent] = {
         "access_policy.columns_view",
         "read",
         "An admin read a table's schema + sample values for the no-SQL policy builder.",
+    ),
+    # -- issue reports (app/api/issues.py) ----------------------------------
+    # "Report a problem" from any surface; the record stays in the instance.
+    "issue.report": AuditEvent("issue.report", "mutation", "A user filed an issue report"),
+    "issue.screenshot": AuditEvent(
+        "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
+    ),
+    "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    # Reads that return somebody's words. A reporter paging their OWN list is
+    # ui_support noise, but an admin opening the queue or a single report is
+    # reading another person's report body, their identity and the page they
+    # were on — the cross-user read CONTRIBUTING.md wants on the record
+    # (#2402).
+    "issue.queue_read": AuditEvent(
+        "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
+    ),
+    "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
+    # policy is written once at startup so the decision is in the trail.
+    # Written by src/observability/content_policy.py with no actor: nobody
+    # asks for it per request; the process announces what it will export.
+    # The basis TEXT stays in instance.yaml — the row records only that one
+    # was recorded.
+    "observability.content_export": AuditEvent(
+        "observability.content_export",
+        "system",
+        "The instance's effective content-export policy (mode, placement, approver) at startup.",
+    ),
+    # -- 2026-09-08 LLM observability design §3.12 -- the evaluation-corpus
+    # export, both deliveries (pull and the scheduled push sink). One row
+    # per pull request or push batch: window, count, content_mode,
+    # placement and delivery ("pull"/"push") -- never the exported content
+    # itself.
+    "conversations.export": AuditEvent(
+        "conversations.export",
+        "read",
+        "A conversation-corpus export was delivered -- an admin's pull request or a "
+        "scheduled push-sink batch -- under the content-export policy.",
     ),
 }
 

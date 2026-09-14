@@ -1266,11 +1266,54 @@ authoring-suggestions queue (never an admin-direct write).
 - /api/admin/telemetry/chat-cost
 - /api/admin/telemetry/export
 - /api/admin/telemetry/facets
+- /api/admin/telemetry/feedback
 - /api/admin/telemetry/kpis
+- /api/admin/telemetry/llm-calls
+- /api/admin/telemetry/llm-cost
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
 - /api/admin/telemetry/reprocess
 - /api/admin/telemetry/summary
+
+  `llm-cost`, `llm-calls` and `feedback` are the LLM observability read
+  surfaces (design 2026-09-08): cross-workload cost grouped by workload /
+  agent / user / model / purpose, the underlying `llm_calls` detail rows for
+  one session/turn/job/user, and the chat-turn thumbs feedback queue. All
+  three are admin-only, Postgres-backed only (typed `501
+  requires_postgres_backend` on the frozen DuckDB app-state backend), and
+  mirrored by `agnes admin usage llm-cost|llm-calls|feedback`.
+### `/api/admin/conversations/corpus` — Conversation corpus export (evaluation, design 2026-09-08 §3.12)
+
+One COMPLETE record per chat session (every surface), for an evaluation pipeline —
+the opposite shape from the telemetry above, which is one row per LLM call with
+content capped. See [`observability.md`](observability.md) → *Conversation corpus
+export* for the full field table, the content-export policy gate, and a pull example.
+
+`GET /api/admin/conversations/corpus?since=&until=&surface=&agent_id=&format=jsonl|json&limit=&cursor=`
+— admin-only, Postgres-only (typed `501` on the frozen DuckDB backend), `since` required
+(`400 since_required` without it), refuses `403 content_export_disabled` when the
+instance's `observability.content_export` policy is off/basis-less/excludes workload
+`chat`. Newline-delimited JSON by default (`format=json` for one array); keyset
+cursor on `(last_message_at, id)`, `limit` at most 500, `X-Next-Cursor` header +
+`next_cursor` in the JSON body. CLI: `agnes admin conversations export --since …
+--out <file> [--json]`, following the cursor until exhausted. Audit action
+`conversations.export` (read; params: window, count, `content_mode`, `placement`,
+`delivery` — never content).
+
+### `/api/admin/agents` — Agent governance (admin)
+
+The two admin actions behind `/admin/agents`, the cross-owner agent inventory.
+`/api/v1/agents` is owner-scoped by design (an admin may read a foreign agent
+there but every mutation answers 403 `agent_not_owned`); these are the admin's
+own verbs, each audited under its own action (`agent.admin_tokens_revoke`,
+`agent.admin_delete`). `POST …/revoke-tokens` kills every live agent PAT
+minted for the agent and keeps the agent; `DELETE` is the owner's delete done
+by an admin — soft-delete, token revocation, cascade, grant cleanup — and
+refuses the seeded default agent (400 `default_agent_undeletable`) exactly as
+the owner route does.
+
+- /api/admin/agents/{agent_id}
+- /api/admin/agents/{agent_id}/revoke-tokens
 
 ### `/api/admin/sessions` — Session management (admin)
 
@@ -1407,6 +1450,25 @@ connection is a status code (404).
 - /api/admin/source-connections/{connection_id}/test
 - /api/admin/source-connections/{connection_id}/tables
 - /api/admin/source-connections/{connection_id}/chat-tools
+
+`PUT/DELETE …/{connection_id}/secret` selects a slot with `kind`: `storage`
+(default, the credential the source authenticates with), `master` (a Keboola
+owner token, `keboola` only), or `passphrase` (a Snowflake key-pair private
+key's passphrase, `snowflake` only). Each is per connection; see
+`docs/DATA_SOURCES.md` → "Credential slots on a connection".
+
+The type restriction is enforced on `PUT` only — storing a secret nothing will
+ever read is a mistake worth a 400, while a `DELETE` of a slot that cannot
+exist is a no-op, and refusing it would make idempotent cleanup something every
+caller has to special-case by source type. `kind=passphrase` also accepts an
+empty value on `PUT`, which is how a connection records "this key is not
+encrypted" (the three slot states are in `docs/DATA_SOURCES.md`).
+
+A connection response reports that slot as `passphrase_state`
+(`absent` | `unencrypted` | `set`) — a boolean cannot carry three states —
+alongside `has_passphrase_secret`, which is true only for `set`. An
+undecryptable slot reads as `set`: something is stored, it simply cannot be
+read, and calling it `unencrypted` would report the opposite of the truth.
 
 `POST …/{connection_id}/chat-tools` lends the chat agent the connected project's
 own upstream MCP tools (SQL, buckets/tables, search, semantic context): it derives
@@ -2290,8 +2352,15 @@ column the extraction dispatch bookkeeping already lives in, carried forward
 on every generic connection edit. The crawl polls this flag at the same
 quiescent points its own `extraction.timeout_s` ceiling already checks
 (unconditionally between delta pages, every 10 completed items between
-files) and stops there exactly like a timeout — `interrupted_reason:
-"stopped"`, a run that is resumable, state saved. Unlike the four routes
+files) — and, since the shard planner got a checkpoint of its own, during a
+large site's minutes-long shard planning too — stopping there exactly like a
+timeout: `interrupted_reason: "stopped"`, a run that is resumable, state
+saved. The flag also records `stop_job_id`, the connection's in-flight
+`corpus-extraction` job at the moment Stop was pressed, which is how a run
+starting later tells a stop aimed at itself (pressed while its own job was
+still queued or still planning) apart from one left over from an earlier run
+— by identity, never by comparing two wall clocks written by two different
+roles. Unlike the four routes
 above, this one touches no `extraction_runs` row, so it answers `202` on
 BOTH app-state backends (`source_connections`/`config_patch` predate the A3
 Postgres-only ratchet) even though the run-state reads next to it are
@@ -2381,9 +2450,16 @@ finds it false, and stops extending, no separate worker-side mechanism
 required; (3) closes the `extraction_runs` row immediately as `interrupted`
 with `interrupted_reason: "cancelled"` — never waiting on the crawl to
 notice. A zombie handler thread may keep running a while longer (Python
-cannot force-kill a thread), but its eventual `complete()`/`fail()` call
-carries the now-stale lease token and is a guaranteed no-op, so it can never
-resurrect the state this call just wrote. Returns `{connection_id, ...}` —
+cannot force-kill a thread): its eventual `complete()`/`fail()` call carries
+the now-stale lease token and is a guaranteed no-op, so it can never
+resurrect the state this call just wrote — and its *crawl-side* side effects
+(file walks, crawl-state writes, shard-child enqueues) are bounded by the
+connection's **run generation**, a monotonic counter every trigger claims
+atomically and every actor re-checks at its own checkpoints. The next trigger
+claims a newer one, at which point the zombie raises `CrawlSuperseded` and
+stops; its shard children carry the generation they were planned under, in
+their idempotency key as well as their payload, so they can neither run for a
+superseded plan nor collide with the fresh run's children. Returns `{connection_id, ...}` —
 the rest is the run's new projection, same shape as every other run read in
 this module, so the caller repaints without a second fetch. `404
 run_not_found` for an unknown run id; `409 run_not_active` when the run's
@@ -2980,6 +3056,76 @@ chat agent offers to call when it cannot support its own answer),
 `semantic_feedback_list`, `semantic_feedback_resolve`. UI:
 `/admin/semantic-layer?tab=feedback`.
 
+### `/api/issues` — "Report a problem" (issue reporting, step 1)
+
+- /api/issues
+- /api/issues/{issue_id}
+- /api/issues/{issue_id}/screenshot
+- /api/issues/{issue_id}/comments
+- /api/issues/mine
+- /api/admin/issues
+- /api/admin/issues/{issue_id}/resolve
+
+A single gesture on every surface (web rail, `agnes issue …`, MCP) that files
+a report with page/session/version context attached automatically, keeps the
+record in the instance, and mirrors a text summary to the operator's chat
+webhook.
+
+`POST /api/issues` (**any signed-in caller**, deliberately not admin) files
+one: `{title, body?, kind?, page_url?, context?}`. Only `title` is required.
+`kind` is one of `bug | wrong_answer | request | question | other`, default
+`bug`. `context` is free-form JSON the client captured (browser, chat
+session id, recent client-side errors) — every string leaf is capped at 300
+chars and the whole payload at 32 KB server-side; the server merges in its
+own `app_version` / `app_commit` / `request_id`. `source_surface` (`web` /
+`cli` / `mcp`) is derived server-side from the `X-Agnes-Client` header, never
+client-supplied. A 201 triggers a `BackgroundTasks` post of a `{"text": …}`
+summary to `issues.webhook_url` (env `AGNES_ISSUES_WEBHOOK_URL`) when one is
+configured; `webhook_delivered_at` on the row records whether it landed.
+
+`GET /api/issues/mine[?status=open|resolved&limit=]` lists the caller's own
+reports, newest activity first: `{"data": [...], "count": n, "truncated":
+{"limit", "total"} | null}`. `GET /api/issues/{issue_id}` returns one report
+plus its comment thread (`{...row, "comments": [...]}`); `issue_id` accepts
+the `iss_…` id or the bare/`#`-prefixed number. Someone else's report answers
+`404 issue_not_found`, never `403` — ids must not be probeable.
+`POST /api/issues/{issue_id}/comments` (`{body}`) adds a follow-up; the
+reporter's own comment is stamped `author_kind: "reporter"`, an admin's
+`"admin"`.
+
+`PUT /api/issues/{issue_id}/screenshot` (raw `image/png` body, owner only)
+attaches one PNG (magic-byte checked, 3 MiB cap) under
+`{DATA_DIR}/issues/{id}/screenshot.png`; `GET .../screenshot` streams it back
+(reporter or admin) with a `frame-ancestors 'self'` CSP header.
+
+`GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
+every reporter, same envelope as `/mine`. `POST
+/api/admin/issues/{issue_id}/resolve` (admin, `{resolution_note?}`) closes
+one: `404` when it does not exist, `409 already_resolved` when somebody
+already closed it — the transition is guarded, so a second admin never
+overwrites who actually fixed it.
+
+Error bodies follow the standard `{"detail": {"error": "<code>", "message":
+"...", "hint"?: "..."}}` shape, with codes `missing_title`,
+`context_too_large`, `screenshot_too_large`, `screenshot_not_png`,
+`already_resolved`, `issue_not_found`.
+
+**Postgres-only.** All seven routes read `issue_reports` / `issue_comments`,
+which exist on Postgres only (see `docs/migrations.md` → "Adding a PG-only
+feature"); on an instance still running the frozen DuckDB app-state backend
+they answer `501` with `error: "requires_postgres_backend"`.
+
+CLI: `agnes issue report "<title>" [-m …] [--kind …] [--url …]
+[--screenshot <path>]`, `agnes issue list [--status open] [--json]`, `agnes
+issue show <id>`, `agnes issue comment <id> "<text>"` (any signed-in caller
+— placement follows authority, same split as `semantic-model feedback
+submit` vs `admin semantic feedback`); `agnes admin issue list|show|reply
+<id> "<text>"|resolve <id> [--note …]` (admin). MCP: `report_issue`,
+`list_my_issues`, `get_issue`, `issue_comment` (any signed-in caller, also
+registered on the sandboxed stdio server), `issue_queue_list`,
+`issue_reply`, `issue_resolve` (admin, HTTP transport only). UI: rail-foot
+button + user-menu item, every page.
+
 ### `/api/admin/semantic-models` and `/api/semantic-models` — Open semantic-layer contract
 
 Admin CRUD over canonical Apache Ossie semantic-model documents, plus a
@@ -3235,6 +3381,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived
+- /api/chat/sessions/{chat_id}/feedback
 - /api/chat/sessions/{chat_id}/files
 - /api/chat/sessions/{chat_id}/files/download
 - /api/chat/sessions/{chat_id}/files/preview
@@ -3286,9 +3433,22 @@ the prompt. With no AI credential configured the endpoint answers
 The owner-scoped counterpart to `/api/access` (which is admin-only): the creator
 of a Library item may share it with groups they belong to, plus `Everyone`
 (workspace-wide). Writes the same `resource_grants` rows as the admin layer.
-Shareable resource types are `collection` and `agent` — skills are excluded
-because an approved store entity is already readable by every authenticated
-user.
+Shareable resource types are `collection`, `corpus_file`, `agent`, and
+`data_app` (the resource id is the app's slug) — skills are excluded because
+an approved store entity is already readable by every authenticated user.
+
+**CLI/MCP (`data_app` resource type only, TCRD-291).** `agnes app share
+<slug>` with no flags prints the current state (visibility + resolved group
+names); `--group NAME [--group NAME ...] [--everyone] [--private]` sets the
+desired END STATE, replacing the whole audience rather than adding to it —
+`--group` accepts a group name (case-insensitive) or id, `--everyone` adds
+the `"everyone"` sentinel, `--private` clears sharing (`group_ids: []`) and
+is mutually exclusive with `--group`/`--everyone`. MCP: `data_app_share_get`
+(read) and `data_app_share(slug, groups, everyone)` (write) mirror the same
+two calls — `data_app_share_get` additionally resolves `GET /api/sharing/groups`
+so its `groups`/`available_groups` fields carry names, not just ids. Other
+resource types (`collection`, `corpus_file`, `agent`) stay REST/web-only —
+see the reasoning in `tests/test_documentation_api_triple_surface.py`.
 
 **Track C6 — agent-sharing needs admin approval (Postgres-backed instances).**
 A user may build agents freely, but when a NON-ADMIN actor shares an `agent`
@@ -3449,7 +3609,27 @@ separate bounded path and is unaffected). The backing GIN index
 a table over 1,000,000 rows to avoid a long lock during startup; see that
 migration's docstring for the `CREATE INDEX CONCURRENTLY` statement an
 operator must then run out-of-band. Full-text search works without the
-index either way, just via a slower sequential scan.
+index either way, just via a slower sequential scan. Ranking reads a stored
+tokenized copy of each chunk (`corpus_chunks.tsv`, migration
+`0114_corpus_chunks_tsv`, written on every insert) rather than re-tokenizing
+the text per matched row; on a table over 200,000 rows that migration adds
+the column but leaves populating existing rows to
+`scripts/backfill_corpus_chunks_tsv.py` (batched, idempotent, run off-peak —
+see `docs/migrations.md`), and until then those rows rank through a per-row
+fallback — slower, identical results.
+
+`…/files/{file_id}/preview` returns one file's text a page at a time.
+Optional `offset` (characters, default `0`) and `limit` (default and maximum
+20 000; both clamped, never a `422`) select the page; the response echoes the
+`offset` it used and adds `next_offset` (`null` when the page reaches the end
+of the text) and `total_chars`, while `truncated` means "this response is not
+the end of the text". Chain `offset=next_offset` until it is `null` to read
+the whole file — that is what `agnes collections cat` and the
+`collection_file_read` MCP tool do. The per-call cap is the guarantee that one
+read cannot flood a context window; paging is how the rest is reached. A
+plain-text upload is read from disk up to 512 KiB: `total_chars` counts that
+window, and when the file continues past it the last page still says
+`truncated: true` with no `next_offset`.
 
 - /api/collections
 - /api/collections/search
@@ -3479,10 +3659,24 @@ does not exist or has no readable claim. `search` also accepts an OPTIONAL
 `q` — a free-text name lookup matched against `fact_aliases.natural_key`
 ONLY (never a claim's quote or attrs, so it cannot reopen the §5 attribute
 oracle): the query is normalized (casefolded, spaces -> hyphens) and matched
-as a substring, filtering candidates before `limit` applies, then ranked —
-an exact match on the alias's slug first, a prefix match second, any other
-substring match last (no `pg_trgm`/extension similarity ranking; this
-schema does not enable one). All three request models are `extra="forbid"`
+as a substring — except that a normalized `q` under four characters must
+start a name token of the alias slug (`llr` matches `llr-corp` and
+`acme-llr`, not `fullrange`), because a 2–3 character fragment is a
+substring of a large share of any real alias set — filtering candidates
+before `limit` applies, then ranked — an exact match on the alias's slug
+first, a prefix match second, any other match last (no `pg_trgm`/extension
+similarity ranking; this schema does not enable one). The candidate set a
+`q` search ranks is bounded (500 readable name matches per call, selected
+in rank order so the page is always the best-ranked visible matches); when
+more readable names match than that, the response carries the additive
+`candidates_capped: true` — narrow `q` or add `type` rather than reading the
+page as complete; visibility and attribute `filters` are evaluated after the
+cap, so a capped page can be short or empty while matches exist beyond it,
+and `filters` alone cannot widen it. `limit_applied` keeps its own meaning
+(the caller's OWN visible set exceeds `limit`). A search that outlives the server's statement
+timeout answers `504 {"reason": "facts_search_timeout", "hint": ...}` with
+the next step (narrow `q`, add `type`, lower `limit`), never the raw
+database error. All three request models are `extra="forbid"`
 — an unrecognized field `422`s rather than being silently ignored. Triple-
 surface: `agnes facts search|neighbors|claims` (CLI; `search` takes an
 optional second positional `[query]` for `q`) and `fact_search`/
@@ -3679,12 +3873,36 @@ Admin, or a group holding a `resource_grants` row on `(data_app, <slug>)`
 may view; only owner or Admin may mutate. Gated behind
 `data_apps.enabled` in `instance.yaml` (404 `data_apps_disabled` when off).
 CLI: `agnes app list/show/create/deploy/stop/delete/logs/git-credential`
-plus `agnes app draft create/delete`. MCP tools (list/show/deploy/logs plus
-the wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split
-above): `data_apps_list`, `data_app_get`, `data_app_deploy`,
-`data_app_logs`, `data_app_create_draft`, `data_app_delete_draft`,
-`data_app_git_credential` — no MCP analogue for
-create/stop/delete/secrets/reap-idle.
+plus `agnes app draft create/delete`, `agnes app share` (see `/api/sharing`
+above), `agnes app set-identity` (below), and `agnes app tables
+list/show/declare/append/delete`. MCP tools (list/show/deploy/logs plus the
+wave 3B AI-authoring flow, matching the view-vs-mutate RBAC split above):
+`data_apps_list`, `data_app_get`, `data_app_deploy`, `data_app_logs`,
+`data_app_create_draft`, `data_app_delete_draft`, `data_app_git_credential`,
+`data_app_share_get`/`data_app_share`, `data_app_set_data_identity`,
+`data_app_tables_list`, `data_app_table_declare`, `data_app_table_append`,
+`data_app_table_delete` — no MCP analogue for
+create/stop/delete/secrets/reap-idle/compact-tables, or for `tables show` (redundant with
+`data_app_tables_list`'s per-table stats).
+
+**Data identity (TCRD-291, Postgres-backed instances only).** `data_identity`
+on the app row is `"owner"` (default — the app's server-side data calls run
+as its creator) or `"viewer"` (narrowed to whoever is currently loading the
+app, so a shared app's data access follows the viewer rather than always the
+creator). `PATCH /{slug}` accepts `{"data_identity": "owner"|"viewer"}`
+(alongside/instead of `description`; `400 nothing_to_update` if the body has
+neither) and `GET /{slug}` echoes the current value. A successful PATCH also
+returns `{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}` —
+`triggered` is `true` only when the app was already deployed (a data-identity
+change takes effect on the running container only after a fresh deploy);
+`ok`/`detail` are present only when `triggered` is `true` and mirror the same
+runner-outcome pair `POST /{slug}/deploy` reports. PG-only (A3 ratchet): a
+DuckDB-backed instance answers `501 requires_postgres_backend` for a PATCH
+that includes `data_identity` — a `description`-only PATCH is unaffected.
+CLI: `agnes app set-identity <slug> owner|viewer` prints
+`Data identity: <value>` plus a `Redeploy: …` line; the friendly PG-only
+message is `Requires the Postgres app-state backend…`. MCP:
+`data_app_set_data_identity(slug, data_identity)`.
 
 **Linked (externally-hosted) apps (v108):** a `repo_mode='linked'` row points at
 an app running elsewhere (e.g. a Keboola-platform data app ingested via an MCP
@@ -3699,6 +3917,7 @@ set-description` + MCP `data_app_set_description` and the `kind` arg on
 by-slug surface but keep their grants for a lossless re-link.
 
 - /api/data-apps
+- /api/data-apps/compact-tables
 - /api/data-apps/reap-idle
 - /api/data-apps/runner-events
 - /api/data-apps/{slug}
@@ -3711,6 +3930,9 @@ by-slug surface but keep their grants for a lossless re-link.
 - /api/data-apps/{slug}/readiness
 - /api/data-apps/{slug}/secrets
 - /api/data-apps/{slug}/stop
+- /api/data-apps/{slug}/tables
+- /api/data-apps/{slug}/tables/{table}
+- /api/data-apps/{slug}/tables/{table}/rows
 
 `POST /{slug}/deploy` fast-forwards the app's internal git repo's
 `agnes-live` branch, mints a fresh PAT scoped to `data-app:<slug>` (revoking
@@ -3727,6 +3949,18 @@ second into the first blames a healthy, responding process; `GET /{slug}/logs`
 reports the same pair the same way. `POST /reap-idle` is `require_admin`-gated (the
 scheduler's shared-secret token resolves to a synthetic Admin user) and
 stops any `running` app idle longer than its own `idle_timeout_s`.
+
+`POST /compact-tables` is the same `require_admin`/scheduler shape as
+`/reap-idle`, over every declared app-owned table (`data_app_tables`,
+task C's write-back path) across every app instead of every running
+container: it merges each table's parquet parts older than
+`tables_compact_after_hours` into one new `compact-*` part (skipping a
+table over `tables_compact_max_bytes` as `too_large`, and one whose lock a
+concurrent append already holds as `lock_busy`, rather than blocking), then
+runs one `SyncOrchestrator().rebuild()` only if something actually
+compacted. A per-table failure is recorded in the response's `errors` list
+and never aborts the rest of the sweep, the same shape as `/reap-idle`'s own
+per-app fault isolation.
 
 `POST /{slug}/git-credential` mints a 24h-scoped PAT (`data-app-git:<slug>`)
 for an AI-authoring session and returns it embedded in a `git+https` clone
@@ -3759,6 +3993,38 @@ exact slug in place of a normal session/PAT; the token is rejected outright
 on this JSON control-plane API. Chat-only MCP tools
 (`agnes_data_app_preview`/`_refresh`/`_close`/`_credentials`, no REST/CLI
 analogue) drive the in-chat split-pane preview iframe on top of this grant.
+
+**App-owned tables** (write-back path, `app/api/data_apps_tables.py`,
+`src/data_apps/tables_service.py`) — Postgres app-state only (A3 PG-first
+ratchet; a DuckDB-backed instance answers a typed `501
+requires_postgres_backend` on every route below). RBAC: owner, Admin, or the
+app's own `data-app:<slug>` service token may reach every route except
+`DELETE`, which never accepts a service token (`403
+service_token_cannot_delete`) — a resource-grants viewer of the app is
+refused everywhere here, since this surface manages the app's OWN data, not
+read access to it. `PUT /{slug}/tables/{table}` declares a new table
+(`{"columns": [{"name", "type"}], "primary_key"?, "description"?}`, 201) or
+additively evolves an existing one (200, `columns_added` lists the new
+column names) — a type change or column removal fails 409
+`schema_incompatible`; `rebuild` is `"ok"` or `"pending"` (the table is
+declared, but the master-view refresh failed and is retried by the next
+declaration/append on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
+(`{"rows": [...], "idempotency_key"?: "<≤128 chars>"}` — every value a scalar
+or null); rows land as an immutable parquet part carrying
+`_submission_id`/`_submitted_at`/`_submitted_by` alongside the declared
+columns (response `{"table", "rows_written", "part", "replayed"}`; the same
+`idempotency_key` on a retry replays the earlier part, `replayed: true`,
+instead of appending again, and a failed counter update withdraws the part
+so a retry never duplicates), so the table is queryable
+through the normal catalog/`agnes query` path immediately (`query_mode:
+"local"`, `server_only: true` — synced server-side, never distributed to
+`agnes pull`). `GET /{slug}/tables` / `GET /{slug}/tables/{table}` return the
+declaration plus running stats (`row_count`/`size_bytes`/`part_count`) —
+never row content. `DELETE /{slug}/tables/{table}` removes the parquet,
+`table_registry` row, and declaration; an admin may also purge an orphaned
+declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
+`tables_max_rows_per_request`, `tables_max_bytes_per_app`, etc.) come from
+`instance.yaml`'s `data_apps:` block — see `config/instance.yaml.example`.
 
 ### `/api/data-packages` — Public data packages
 
@@ -4144,6 +4410,20 @@ directory, and the kai-agent provider packs the same bytes into its workspace
 tarball, so the preview cannot work on one provider and silently do nothing on
 the other.
 
+`POST /api/chat/sessions/{chat_id}/feedback` records a thumbs up/down on one
+completed chat turn (`{turn_id, verdict: "up"|"down", comment?}`) — the LLM
+observability design's quality signal (§3.5). Gated like the session's other
+routes: the owner or a live participant, 404 for a stranger (never 403), and
+the turn must be one of THIS session's turns — one the session's own
+messages carry — else 404 as well, so rating one conversation never lets a
+caller attach feedback to another's turns. One
+row per `(turn_id, user_id)` — resubmitting for the same turn UPDATEs it
+rather than adding a second opinion. Postgres-only (A3 ratchet): the feedback
+repository is resolved as a dependency, so a DuckDB-backed instance answers
+the typed `501 requires_postgres_backend` before the body is even validated.
+The comment never enters the audit trail or the structured log line — only
+`session_id`, `turn_id` and `verdict` do.
+
 `POST /api/store/entities/builder/preview-agent` backs that builder's Preview
 tab for agent TEMPLATES. A template is a system prompt, so trying one means
 running an agent with it — which needs a row, because a chat session runs as
@@ -4456,6 +4736,29 @@ CLI: `agnes agent schedule list|add|remove|enable|disable <slug> ...` (`add` tak
 - /api/v1/agents/{slug}/schedules
 - /api/v1/agents/{slug}/schedules/{schedule_id}
 - /api/v1/agents/run-due
+
+### `/api/v1/agents/{slug}/runs` and `/api/v1/agent-runs/attention` — agent run history
+
+One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md`). Before this, a scheduled run's only record was `agent_schedules.last_status` — a *dispatch* status overwritten on every tick — while the outcome sat unjoined across `jobs.payload_json["result"]`, the resulting `chat_sessions` row and `llm_usage`. The row is opened at DISPATCH (so a queued run is visible, not a gap) and closed by the worker at the single terminal seam every `agent_response` outcome funnels through; a synchronous `/responses` turn closes its own run, since the worker never sees it. `agent_schedules.last_status`/`last_job_id` are kept, demoted to a cache of the newest run.
+
+**Postgres-only** (A3 PG-first ratchet): on a DuckDB-backed instance these routes answer `501 {"error": "requires_postgres_backend"}`, and every write path swallows the same error — recording a run must never be able to break the run.
+
+`GET /api/v1/agents/{slug}/runs?status=&trigger_kind=&limit=&cursor=` — `200 {data: [...], has_more, next_cursor}`, newest first. One list for every trigger, because "how did it go" is the same question whatever started the run; `trigger_kind` (`manual|schedule|webhook|delegation|api`) is a filter, not a separate surface. `status` is one of `queued|running|succeeded|failed|needs_input|cancelled|expired`. Keyset-paginated on `(started_at, id)` rather than OFFSET, so a run opened mid-scroll cannot shift the page boundary and hide a row — pass a previous response's `next_cursor` back as `cursor`. An unknown `status`/`trigger_kind` is `400 {"code": "invalid_status"|"invalid_trigger_kind"}` (with the accepted values as a hint) rather than a silently empty page. A malformed cursor is `400 {"code": "invalid_cursor"}`. Each row carries `{id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, status, needs_attention, attention_reason, summary, session_id, job_id, error_code, error_message, usage: {input, output, cache_read, cache_creation}, cost_usd, started_at, finished_at, duration_ms, acknowledged_at}`. `needs_attention` is DERIVED (`status` in `needs_input|failed` and not yet acknowledged), never stored — a boolean column would be a second source of truth for what those two already decide. `cost_usd` comes from `src/llm_pricing.py`, the one model- and cache-aware price table.
+
+`GET /api/v1/agents/{slug}/runs/{run_id}` — the same shape plus `prompt` and `outcome`. Those two are on the detail read only: repeating every prompt inline would make a run history both wide and expensive. `404 {"code": "run_not_found"}` for an unknown id or one belonging to a different agent — 404 not 403, the same not-leaking-existence posture `GET /api/v1/jobs/{job_id}` documents.
+
+`POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` — `200` (the updated run). Marks that a human has seen this run's question or failure. Deliberately does NOT change `status`: acknowledging is about the reader, not about rewriting what the run did, so a failed run stays failed and simply stops asking. Idempotent — a second call is not a second event.
+
+`GET /api/v1/agent-runs/attention?limit=` — `200 {count, data: [...]}`: unacknowledged questions and failures across every agent the caller OWNS. The one query behind the rail's attention badge. It is deliberately NOT at `/api/v1/agents/attention`: `agents_admin` owns that prefix, declares `GET /{agent_id}`, and registers first, so `/agents/attention` would resolve as `agent_id="attention"` and 404 — and the path it has reads better anyway, since "what needs me" spans an owner's agents rather than belonging to any one of them.
+
+Auth on the per-agent routes is `require_agent_runtime_principal` — the same owner-or-runnable-grantee chain every other `/api/v1/agents/{slug}/...` runtime route uses. `/agent-runs/attention` is scoped to `owner_user_id` and requires a real session (an agent PAT is refused with `403 {"code": "session_required"}`): an agent shared TO you surfaces its runs on the agent's own page, but its owner is who gets asked about them.
+
+CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent run <slug> <run-id>`. MCP: `agent_runs`, `agent_run_get`, `agent_attention`. `acknowledge` is REST + UI only by design — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_RUN_ACK_REASON`.
+
+- /api/v1/agents/{slug}/runs
+- /api/v1/agents/{slug}/runs/{run_id}
+- /api/v1/agents/{slug}/runs/{run_id}/acknowledge
+- /api/v1/agent-runs/attention
 
 ### `/api/v2` — v2 catalog and query APIs
 

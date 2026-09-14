@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 import duckdb
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.auth.access import require_admin, require_admin_all_surface
@@ -55,6 +55,7 @@ from src.repositories import (
     users_repo,
 )
 from src.scheduler import is_valid_schedule
+from src.store_versions import safe_to_remove_whole_item
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 
 logger = logging.getLogger(__name__)
@@ -505,6 +506,43 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(
             status_code=422,
             detail=(f"materialize.lock_ttl_seconds must be between {_LOCK_TTL_MIN} and {_LOCK_TTL_MAX} (got {ttl})"),
+        )
+
+
+#: ``chat.concurrency_per_user`` is a live-resolved cap
+#: (``app/chat/config.py::concurrency_cap``) that IGNORES a value below 1 —
+#: refusing every conversation on the instance is what ``chat.enabled: false``
+#: is for. A save the runtime would then ignore is worse than a refusal: the
+#: panel would show the stored 0 while the enforcement kept the old number and
+#: nothing on screen would explain the difference, so the write is rejected
+#: here instead of being silently dropped at read time.
+_CHAT_CONCURRENCY_MIN = 1
+
+
+def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Validate the chat section patch when present.
+
+    Only the leaf whose out-of-range value the runtime silently discards; the
+    other ``chat.*`` limits document ``0`` as "disabled" and need no floor.
+    """
+    chat = sections.get("chat")
+    if not isinstance(chat, dict):
+        return
+    cap = chat.get("concurrency_per_user")
+    if cap is None:
+        return
+    if not isinstance(cap, int) or isinstance(cap, bool):
+        raise HTTPException(
+            status_code=422,
+            detail="chat.concurrency_per_user must be an integer",
+        )
+    if cap < _CHAT_CONCURRENCY_MIN:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"chat.concurrency_per_user must be at least {_CHAT_CONCURRENCY_MIN} (got {cap}) — "
+                "set chat.enabled to false to turn chat off instead"
+            ),
         )
 
 
@@ -1211,6 +1249,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
+        # The one chat limit that is NOT boot-only: it is resolved per
+        # session-create from the merged config (app/chat/config.py::
+        # concurrency_cap), because the operator who needs to raise it has
+        # somebody being refused a conversation right now and a restart to
+        # apply it would kill every conversation already running. The
+        # section's `restart` verdict in _SECTION_BASELINE_EFFECT is a
+        # per-SECTION statement and stays as it is — conservative, never
+        # under-claiming — so the honest per-KEY answer lives in the hint the
+        # operator reads next to the input.
+        "concurrency_per_user": {
+            "kind": "int",
+            "default": _chat_config_default("concurrency_per_user"),
+            "hint": (
+                "How many chat conversations ONE person may have live at the "
+                "same time, across every surface (web, Slack, agent API). "
+                "Reaching it refuses the NEXT new conversation with a 429 "
+                "until one is closed or goes idle (chat.idle_ttl_seconds); "
+                "conversations already running are never cut short. Live "
+                "sessions of one person share one workspace directory, so "
+                "raising this also raises the chance two agents write the same "
+                "files. Takes effect on the next new conversation — no restart "
+                "— and a value below 1 is refused here (turning chat off is "
+                "chat.enabled). On the docker provider the host-wide "
+                "chat.docker_max_total_sandboxes ceiling still applies on top."
+            ),
+        },
     },
     "studio": {
         "enabled": {
@@ -1630,6 +1694,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "builder is the supported path. Both POST handlers carry the gate "
                 "too, so a stale external button gets a redirect home rather than "
                 "a silent publish."
+            ),
+        },
+        "onboarding_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "onboarding_enabled", True),
+            "hint": (
+                "The unattended ANALYST onboarding layer: the four guided "
+                "coach-mark tours (the welcome walkthrough on /chat, the /agents "
+                "and Connect cards, the skill-builder mark) and the analyst "
+                "checklist card in the rail foot, with its popover, its replay "
+                'control and the profile menu\'s "Start over onboarding" entry. '
+                "ON by default — a kill switch for an instance whose users already "
+                "know the product, not a new feature. The ADMIN setup chain is a "
+                "different card and is not affected. Hides UI only: "
+                "/api/chat/journey keeps serving and keeps recording steps, so "
+                "turning this back on resumes every user exactly where they were."
             ),
         },
         "store_moderation_enabled": {
@@ -3465,11 +3545,41 @@ def _known_fields_resolved() -> dict:
     fields["auth"]["keboola"]["fields"]["project_id"]["required"] = (
         switch_value("keboola_multi_project_mode") == "disabled"
     )
+    # `chat.concurrency_per_user` resolves LIVE from the MERGED config
+    # (app/chat/config.py::concurrency_cap), so the runtime honours a value
+    # that sits in the static `config/instance.yaml` base — a file this panel
+    # never renders, since it only lists the writable overlay's keys. Rendering
+    # the dataclass default there would offer 3 for an instance actually
+    # enforcing 5, and `collectSection` posts every rendered leaf: one routine
+    # chat-section save would silently lower the cap. Same failure mode as the
+    # preset-coupled leaves above, so the same fix — render what is in force.
+    fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
     _apply_extraction_env_locks(fields)
     return fields
+
+
+def _chat_concurrency_in_force() -> int:
+    """The per-user session cap the chat runtime would enforce right now.
+
+    Same overlay-only ChatConfig source `_chat_flag_runtime_view` uses for the
+    chat flags, handed to the runtime's own resolver so the panel and the
+    enforcement can never disagree. Never raises: an unreadable overlay falls
+    back to the dataclass default, which is what `load_chat_config` applies to
+    an absent file anyway.
+    """
+    try:
+        from app.chat.config import concurrency_cap, load_chat_config
+        from app.secrets import _state_dir
+
+        return concurrency_cap(load_chat_config(_state_dir() / "instance.yaml"))
+    except Exception:
+        logger.exception("could not resolve the chat concurrency cap in force; rendering the built-in default")
+        from app.chat.config import ChatConfig
+
+        return ChatConfig().concurrency_per_user
 
 
 def _feature_flags_inventory() -> list[dict[str, Any]]:
@@ -3852,6 +3962,11 @@ async def update_server_config(
     # extraction.*: field-level constraints AND the env-lock refusal (409
     # field_locked_by_deployment) for a leaf a deploy-time env var pins.
     _validate_extraction_section(request.sections)
+
+    # chat.concurrency_per_user: floor of 1 — the runtime ignores anything
+    # lower, so storing it would leave the panel and the enforcement
+    # disagreeing with nothing on screen to explain it.
+    _validate_chat_section(request.sections)
 
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.
@@ -4553,6 +4668,103 @@ def _rebuild_databricks_remote_extract() -> str | None:
     return None
 
 
+def _databricks_default_catalog(connection_id: str | None) -> str:
+    """Resolve the default catalog a schema-only ``bucket`` (no dotted
+    ``catalog.schema``) falls back on.
+
+    Connection-scoped when the row is pinned (``connection_id`` set): reads
+    the pinned ``source_connections`` row's own ``config.catalog`` — never
+    the legacy ``data_source.databricks.catalog`` instance config, which is
+    an entirely different workspace's setting on an instance whose Databricks
+    source is configured only through ``source_connections`` (no legacy
+    ``data_source.databricks.*`` block at all). An unknown or wrong-source-
+    type ``connection_id`` never reaches this function at all —
+    ``_validate_connection_id_coherence`` runs earlier in the register/
+    update flow and reports that as its own 400; this function only
+    decides what catalog to fall back on for a row that turns out to be
+    validly pinned.
+
+    When ``connection_id`` is ``None`` the row uses the type's DEFAULT
+    connection, so that row's ``config.catalog`` is what the table contract
+    (and ``resolve_databricks_settings``, which materialization goes
+    through) will actually use — read it from ``get_default("databricks")``
+    first, so registration and materialization agree. The legacy
+    ``data_source.databricks.catalog`` instance config is the last resort,
+    for an instance that predates the connection registry and has no
+    Databricks connection row at all.
+    """
+    from src.repositories import source_connections_repo
+
+    repo = source_connections_repo()
+    conn = repo.get(connection_id) if connection_id else repo.get_default("databricks")
+    if conn is not None:
+        return str((conn.get("config") or {}).get("catalog") or "").strip()
+    if connection_id:
+        return ""
+    from app.instance_config import get_value
+
+    return get_value("data_source", "databricks", "catalog", default="") or ""
+
+
+def _unpinned_catalog_remedy() -> str:
+    """The remedy to offer an UNPINNED row whose catalog resolved to nothing.
+
+    An unpinned row takes its catalog from the type's DEFAULT connection —
+    both here and in materialization (`resolve_source_connection` is
+    `get_default` too), so the two agree. But `registered` counts any
+    connection of the type, so an instance holding Databricks connections
+    where none is marked default answers `registered` and then lands here.
+    Telling that operator to edit instance.yaml points at the wrong lever:
+    the catalog they want is already on a connection row, it is just not the
+    default one. Name that when it is the case, and keep the legacy config
+    advice for an instance with no Databricks connection at all.
+    """
+    def _names(rows: list) -> str:
+        return ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
+
+    try:
+        from src.repositories import source_connections_repo
+
+        repo = source_connections_repo()
+        rows = repo.list(source_type="databricks") or []
+        if rows and repo.get_default("databricks") is None:
+            # Marking a connection default only helps if that connection HAS a
+            # catalog — a Databricks connection is valid without one, so
+            # "pick a default" on its own can send the admin round the same
+            # 422. Name the ones that would actually resolve; when none would,
+            # say the catalog has to be set first.
+            # A connection config takes arbitrary JSON, so `catalog` can be a
+            # number, a list, an object — anything. This list answers one
+            # question: which connections would actually resolve a usable
+            # catalog if promoted. So the test is a non-empty STRING, which
+            # settles both ways of getting it wrong: calling `.strip()` on a
+            # non-string raises and the catch-all below would then discard a
+            # remedy that was available (the usable connection beside the
+            # malformed one), while coercing with `str()` would offer a
+            # dict-valued catalog as a promotion candidate whose generated SQL
+            # cannot survive identifier validation. Neither is a candidate,
+            # and neither hides the ones that are.
+            with_catalog = [
+                r
+                for r in rows
+                if isinstance((r.get("config") or {}).get("catalog"), str)
+                and ((r.get("config") or {}).get("catalog") or "").strip()
+            ]
+            if with_catalog:
+                return (
+                    f"one of the Databricks connections that carries a catalog as the default "
+                    f"({_names(with_catalog)}) — an unpinned table resolves its catalog from the "
+                    "default one, or "
+                )
+            return (
+                f"a catalog on a registered Databricks connection ({_names(rows)}) and mark that one "
+                "the default — an unpinned table resolves its catalog from the default one, or "
+            )
+    except Exception:  # noqa: BLE001 — the remedy hint must never replace the real error
+        logger.exception("databricks: could not inspect connections for the catalog remedy hint")
+    return "data_source.databricks.catalog in instance.yaml / /admin/server-config, or "
+
+
 def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
     """Enforce Databricks-specific shape on a register/update request.
 
@@ -4593,18 +4805,21 @@ def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
                 "bucket is the schema, or 'catalog.schema' to override the default catalog)"
             ),
         )
-    from app.instance_config import get_value
     from connectors.databricks.extractor import full_table_sql, split_bucket
 
-    default_catalog = get_value("data_source", "databricks", "catalog", default="") or ""
+    default_catalog = _databricks_default_catalog(req.connection_id)
     catalog, schema = split_bucket(req.bucket.strip(), default_catalog)
     if not catalog:
         raise HTTPException(
             status_code=422,
             detail=(
                 "databricks: no catalog to resolve against — set "
-                "data_source.databricks.catalog in instance.yaml / "
-                "/admin/server-config, or use a dotted bucket 'catalog.schema'"
+                + (
+                    f"catalog on connection '{req.connection_id}', or "
+                    if req.connection_id
+                    else _unpinned_catalog_remedy()
+                )
+                + "use a dotted bucket 'catalog.schema'"
             ),
         )
     try:
@@ -5129,6 +5344,62 @@ _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE: frozenset[str] = frozenset(
 )
 
 
+def _source_type_has_real_configuration(source_type: str | None) -> bool:
+    """True when ``source_type`` is backed by something real on this
+    instance — a named ``source_connections`` row of that type, a match
+    with the instance's primary ``data_source.type``, a non-empty legacy
+    ``data_source.<source_type>`` yaml block, or membership in
+    ``_SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE`` (Jira/local — no
+    connection concept to check at all).
+
+    False only for the one case ``_validate_source_type_configured`` still
+    lets THROUGH (its bootstrap-permissive branch): a fresh/local-only
+    instance registering some other source_type with nothing behind it —
+    no connection, no credential, nothing. Shared by that validator (which
+    raises when this is False AND the primary isn't local/csv) and
+    ``register_table``'s ``registered``/``registered_unverified`` status
+    (TCRD-277 item 2) — a row that only got through because of the
+    bootstrap-permissive branch is exactly the "claiming work it did not
+    do" defect the Databricks warehouse probe (item 1) closes one layer up.
+
+    A bare/None ``source_type`` reads as configured (True) — legacy CLI
+    scripts that omit it are a pre-existing tolerance, not this predicate's
+    concern.
+
+    Deliberately EXISTENCE, not readiness: a ``source_connections`` row of
+    the type counts even if its credentials are wrong or its coordinates
+    incomplete. Proving readiness costs a round-trip to the warehouse, which
+    this predicate — called on every register — must not pay. That is the
+    probe's job (TCRD-277 item 1), and it is why the status it feeds reads
+    ``registered`` / ``registered_unverified`` rather than anything claiming
+    the source was reached.
+    """
+    if not source_type:
+        return True
+    if source_type in _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE:
+        return True
+
+    from app.instance_config import get_data_source_type, get_value
+
+    if source_type == get_data_source_type():
+        return True
+
+    # Registry is the source of truth (spec 2026-06-12): a configured
+    # `source_connections` row of this type means the row can sync, regardless
+    # of the legacy `data_source.type`. Checked before the instance.yaml
+    # fallback below — a keboola connection added via /admin/data-sources must
+    # count as configured even on a bigquery-primary instance.
+    from src.repositories import source_connections_repo
+
+    if source_connections_repo().list(source_type=source_type):
+        return True
+
+    # Legacy fallback (instance.yaml is a first-boot seed, not the authority):
+    # a non-empty `data_source.<source_type>` block counts too. Empty
+    # dict / None / "" all count as "not configured".
+    return bool(get_value("data_source", source_type, default=None))
+
+
 def _validate_source_type_configured(source_type: str | None) -> None:
     """Refuse register-table requests whose ``source_type`` isn't actually
     configured on this instance.
@@ -5139,18 +5410,8 @@ def _validate_source_type_configured(source_type: str | None) -> None:
     No upfront error, no operator-visible signal until they noticed the
     table was missing from `agnes catalog`.
 
-    A source_type is considered configured when:
-
-    - a named ``source_connections`` row of that type exists — the registry
-      is the source of truth (spec 2026-06-12); a connection added via
-      /admin/data-sources lets that type register regardless of the legacy
-      ``data_source.type``, OR
-    - it matches the instance's primary ``data_source.type``, OR
-    - a non-empty ``data_source.<source_type>`` block exists in the
-      effective `instance.yaml` (legacy first-boot seed), OR
-    - it's in the small allowlist of types that don't sit under
-      `data_source.*` at all (Jira, local — see
-      ``_SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE``).
+    See :func:`_source_type_has_real_configuration` for what counts as
+    configured.
 
     Special case: when the configured primary is ``'local'`` (or its
     documented alias ``'csv'`` — the default when an instance is freshly
@@ -5160,40 +5421,17 @@ def _validate_source_type_configured(source_type: str | None) -> None:
     against a not-yet-fully-configured instance. The misconfiguration that
     this validator targets is the *explicit mismatch*: `type=bigquery`
     instance + `source_type=keboola` payload with no keboola connection and
-    no `data_source.keboola.*` block. That case still 422s.
-
-    A bare/None source_type is tolerated for backward compat with legacy
-    CLI scripts; the route resolves it later against
-    ``get_data_source_type()``.
+    no `data_source.keboola.*` block. That case still 422s. (This
+    permissive branch is also the one gap ``register_table`` reports back
+    as ``registered_unverified`` rather than a bare ``registered`` — see
+    the shared predicate's docstring.)
     """
-    if not source_type:
-        return
-    if source_type in _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE:
+    if _source_type_has_real_configuration(source_type):
         return
 
-    from app.instance_config import get_data_source_type, get_value
+    from app.instance_config import get_data_source_type
 
     configured_primary = get_data_source_type()
-    if source_type == configured_primary:
-        return
-
-    # Registry is the source of truth (spec 2026-06-12): a configured
-    # `source_connections` row of this type means the row can sync, regardless
-    # of the legacy `data_source.type`. Checked before the instance.yaml
-    # fallbacks below — a keboola connection added via /admin/data-sources must
-    # let keboola tables register even on a bigquery-primary instance.
-    from src.repositories import source_connections_repo
-
-    if source_connections_repo().list(source_type=source_type):
-        return
-
-    # Legacy fallback (instance.yaml is a first-boot seed, not the authority):
-    # accept if a non-empty `data_source.<source_type>` block exists. Empty
-    # dict / None / "" all count as "not configured".
-    secondary_block = get_value("data_source", source_type, default=None)
-    if secondary_block:
-        # Truthy non-empty dict / mapping / scalar — treat as configured.
-        return
 
     # Bootstrap-friendliness: a primary of 'local' (or its documented alias
     # 'csv') means the instance hasn't been pointed at a real source yet (or
@@ -5214,6 +5452,50 @@ def _validate_source_type_configured(source_type: str | None) -> None:
             "instance.yaml or via /admin/server-config."
         ),
     )
+
+
+def _validate_connection_id_coherence(connection_id: str | None, source_type: str | None) -> None:
+    """v79 FK check, extended: the pinned connection must both exist AND
+    belong to the same ``source_type`` as this row.
+
+    Pre-fix, only existence was checked — a keboola ``connection_id`` on a
+    databricks payload passed straight through, and connection-scoped
+    readers downstream (e.g. ``_databricks_default_catalog``, which reads
+    the pinned row's own ``config.catalog``) silently resolved against an
+    unrelated connection's config instead of failing loudly.
+
+    Both call sites (register_table, update_table) run this BEFORE the
+    per-source-type payload validators (``_validate_databricks_register_
+    payload`` and friends) — a bad ``connection_id`` must always surface as
+    this 400, never get masked by one of those validators' own error (e.g.
+    a databricks schema-only bucket 422ing on "no catalog to resolve
+    against" when the real problem is the connection itself).
+    """
+    if connection_id is None:
+        return
+    from src.repositories import source_connections_repo
+
+    conn = source_connections_repo().get(connection_id)
+    if conn is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"connection_id '{connection_id}' not found in source_connections",
+        )
+    if source_type is None:
+        # No source_type was declared for this row, so there is no type for
+        # the connection to disagree with. `RegisterTableRequest.source_type`
+        # is nullable for legacy clients, and comparing a concrete connection
+        # type against `None` rejected every one of them — a legacy
+        # `{"name": ..., "connection_id": "conn-kbc"}` started returning
+        # "is a 'keboola' connection, not None". Existence (checked above) is
+        # what that path always enforced; keep it at that.
+        return
+    conn_source_type = conn.get("source_type")
+    if conn_source_type != source_type:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"connection_id '{connection_id}' is a {conn_source_type!r} connection, not {source_type!r}"),
+        )
 
 
 class UpdateTableRequest(BaseModel):
@@ -5541,8 +5823,14 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
         )
 
 
+# Bound automatic dashboard reads across tabs without changing the contract
+# of ordinary CLI/UI/MCP reads. Polls opt into fast rejection and retry.
+_registry_read_lock = threading.Lock()
+
+
 @router.get("/registry")
-async def list_registry(
+def list_registry(
+    request: Request,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5570,7 +5858,9 @@ async def list_registry(
         builder's picker offers it as a toggle. One batched membership read,
         like the sync_state join above; False for every row if that read
         fails, since a filter that silently claims everything is unpackaged
-        is worse than one that offers nothing.
+        is worse than one that offers nothing. The top-level
+        `packaged_read_ok` says whether that read succeeded, so a consumer
+        can tell "genuinely unpackaged" from "the stamp is a fallback".
       - `policy_mapping_status` (#2147): present only on a row with a
         policy attached (`access_policy_sql`). A list of
         `{"mapping_table": <id>, "state": "ok"|"empty"|"never_synced"|
@@ -5583,6 +5873,17 @@ async def list_registry(
         never disagrees with (or is more expensive than) what a real query
         through the policy would do. Absent entirely on an unpolicied row.
     """
+    if request.headers.get("X-Agnes-Registry-Poll") != "1":
+        return _read_registry()
+    if not _registry_read_lock.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail="Registry read already in progress", headers={"Retry-After": "3"})
+    try:
+        return _read_registry()
+    finally:
+        _registry_read_lock.release()
+
+
+def _read_registry():
     repo = table_registry_repo()
     tables = repo.list_all()
 
@@ -5621,12 +5922,19 @@ async def list_registry(
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
 
     packaged: set = set()
+    # `packaged_read_ok` tells a reader whether the stamps below are real. On a
+    # failed membership read every row is stamped False -- which, read naively,
+    # claims every table is orphaned -- so a composed consumer (the
+    # `admin_access_picture` MCP tool) needs the flag to fall back rather than
+    # fabricate a gap list. The per-row fallback itself is unchanged.
+    packaged_read_ok = True
     try:
         from src.repositories import data_packages_repo
 
         for ids in data_packages_repo().list_member_ids_bulk().values():
             packaged.update(ids)
     except Exception:
+        packaged_read_ok = False
         logger.exception("Failed to read data-package membership for registry")
     for t in tables:
         t["packaged"] = t.get("id") in packaged
@@ -5654,7 +5962,7 @@ async def list_registry(
                 s["last_sync"] = ls.isoformat() if hasattr(ls, "isoformat") else ls
             t["policy_mapping_status"] = statuses
 
-    return {"tables": tables, "count": len(tables)}
+    return {"tables": tables, "count": len(tables), "packaged_read_ok": packaged_read_ok}
 
 
 # Wall-clock budget for the synchronous BQ materialization that runs after
@@ -5952,6 +6260,15 @@ def register_table(
     # they wonder why `agnes catalog` is missing the table.
     _validate_source_type_configured(request.source_type)
 
+    # v79 — validate connection_id FK (+ source_type coherence) before any
+    # source-type-specific payload validator runs below. Must precede those
+    # validators: a databricks row with a schema-only bucket AND an unknown
+    # connection_id would otherwise 422 out of
+    # `_validate_databricks_register_payload` ("no catalog to resolve
+    # against") instead of reporting the real, actionable problem as this
+    # 400.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
+
     # BQ rows go through the extra validation + post-insert materialization
     # contract from issue #108. Other source types keep the legacy insert-only
     # flow — Keboola materialization happens via the scheduled sync, Jira via
@@ -5988,16 +6305,6 @@ def register_table(
             parse_bq_fqn(request.bq_fqn)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
-
-    # v79 — validate connection_id FK before persisting.
-    if request.connection_id is not None:
-        from src.repositories import source_connections_repo
-
-        if source_connections_repo().get(request.connection_id) is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"connection_id '{request.connection_id}' not found in source_connections",
-            )
 
     # §3.2 (table access policies design doc) — the physical-source twin.
     # Must run against the fully-normalized request (after the BQ coercion
@@ -6107,6 +6414,24 @@ def register_table(
 
     if not is_bigquery:
         message = None
+        # TCRD-277 item 2: on a fresh instance (an unset `data_source.type`
+        # defaults to 'local'/'csv'), `_validate_source_type_configured`
+        # above lets a registration through via its bootstrap-permissive
+        # branch even when NOTHING backs the source_type — no
+        # `source_connections` row, no credential, nothing. The row still
+        # answered a bare `{"status": "registered"}`, indistinguishable from
+        # one pointed at a real, working connection — the same "claiming
+        # work it did not do" defect the Databricks warehouse probe (item 1)
+        # exists to close, one layer up. `_source_type_has_real_
+        # configuration` is the SAME predicate the validator above uses to
+        # decide whether to raise — reused rather than re-derived, so this
+        # can't drift from what "configured" means there (in particular: a
+        # legacy `data_source.<type>` yaml block, or a match with the
+        # instance's primary type, both count as configured and must NOT
+        # read as unverified — only the bootstrap-permissive gap does).
+        status_label = (
+            "registered" if _source_type_has_real_configuration(request.source_type) else "registered_unverified"
+        )
         if request.source_type == "databricks" and request.query_mode == "remote":
             # A remote Databricks row is queryable the moment it is registered
             # — `agnes query --remote` reads the registry directly and ships
@@ -6168,7 +6493,7 @@ def register_table(
         # Keboola / Jira / local rows are insert-only here. 201 Created — the
         # decorator no longer carries a default status, so each branch is
         # explicit about its code (BQ branch overrides via JSONResponse).
-        content = {"id": table_id, "name": request.name, "status": "registered"}
+        content = {"id": table_id, "name": request.name, "status": status_label}
         if message:
             content["message"] = message
         return JSONResponse(status_code=201, content=content)
@@ -6364,6 +6689,16 @@ def register_table_precheck(
     """
     if not request.name or not request.name.strip():
         raise HTTPException(status_code=422, detail="Table name cannot be empty")
+
+    # Same connection_id FK + source_type coherence the real register route
+    # runs, and for the same reason it runs there before the per-source-type
+    # validators. The CLI's `--dry-run` reports this response as whether
+    # registration can proceed, so leaving the check out of the early
+    # validation-only returns below made the dry run say OK for a payload
+    # the real POST then 400s on — `register-table --source-type databricks
+    # --connection-id conn-kbc --dry-run` passed, and the same payload
+    # without `--dry-run` failed.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
 
     if request.source_type == "snowflake":
         # Snowflake precheck is validation-only (no round-trip to the
@@ -7362,20 +7697,52 @@ async def update_table(
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
 
-        # v79 — validate connection_id FK before persisting, mirroring
-        # register_table. Checked directly against the request field (not
-        # `updates`) so an explicit `connection_id: null` (meaning "use the
-        # default connection") is treated the same as omission -- both skip
-        # the FK lookup, and an omitted field never clobbers the stored value
-        # once `updates`/`merged` below apply exclude_unset=True.
-        if request.connection_id is not None:
-            from src.repositories import source_connections_repo
-
-            if source_connections_repo().get(request.connection_id) is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"connection_id '{request.connection_id}' not found in source_connections",
-                )
+        # v79 — validate connection_id FK (+ source_type coherence) before
+        # persisting, mirroring register_table. Judged against the row's
+        # EFFECTIVE post-merge connection_id, not the raw request field: an
+        # omitted `connection_id` retains the existing row's pinned
+        # connection (the PUT-shape contract — see `updates`/`merged` below),
+        # and that retained connection must still be coherent with whatever
+        # source_type this PUT leaves the row on. A PUT that changes only
+        # `source_type` and says nothing about `connection_id` used to skip
+        # this check entirely, silently keeping a now-incompatible pinned
+        # connection. An explicit `connection_id: null` still means "use the
+        # default connection" and is unaffected — it resolves to `None` below
+        # exactly as it did before, and `_validate_connection_id_coherence`
+        # no-ops on `None`. `source_type` is the request's own value when
+        # this PUT also re-pins the row to a different source_type, else the
+        # existing row's — a re-pin that flips both fields at once must be
+        # judged against the NEW type, not the one it's leaving. Runs before
+        # the per-source-type payload validators below (e.g.
+        # `_validate_databricks_register_payload`) for the same reason as
+        # register_table: a bad connection_id must surface as this 400, not
+        # get masked by that validator's own error.
+        _effective_connection_id = (
+            request.connection_id if "connection_id" in request.model_fields_set else existing.get("connection_id")
+        )
+        # `source_type` needs the same omitted-vs-explicit-null split as
+        # `connection_id` above. Reading it as `request.source_type is not
+        # None` judged an explicit `source_type: null` against the type the
+        # row is LEAVING, while `exclude_unset=True` below then persisted the
+        # null — the row ended up with no source_type at all, coherent with
+        # nothing, and every source-specific sync path skips it. A row
+        # without a source_type is not a state the registry can act on, so
+        # refuse it rather than inventing a meaning for it.
+        if "source_type" in request.model_fields_set and request.source_type is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "source_type cannot be cleared: a row with no source_type is skipped by every "
+                    "sync path. Omit the field to keep the current one, or send a different source_type."
+                ),
+            )
+        _effective_source_type = (
+            request.source_type if "source_type" in request.model_fields_set else existing.get("source_type")
+        )
+        _validate_connection_id_coherence(
+            _effective_connection_id,
+            _effective_source_type,
+        )
 
         # `exclude_unset=True` honors the PUT-shape distinction between
         # "field omitted from body" (keep existing) vs "field sent as null"
@@ -7564,6 +7931,13 @@ async def update_table(
                         sync_strategy=merged.get("sync_strategy") or "full_refresh",
                         sync_schedule=merged.get("sync_schedule"),
                         server_only=bool(merged.get("server_only") or False),
+                        # Carried through so a schema-only `bucket` resolves
+                        # against the ROW's own pinned connection catalog,
+                        # not the legacy instance config — see
+                        # `_databricks_default_catalog`. Omitting this here
+                        # would silently fall back to the legacy path on
+                        # every edit of an already-pinned row.
+                        connection_id=merged.get("connection_id"),
                     )
                 except ValidationError as e:
                     raise HTTPException(status_code=422, detail=str(e)) from e
@@ -11299,8 +11673,6 @@ def run_jira_consistency_check(
 # runs surfaces.
 # ---------------------------------------------------------------------------
 
-import shutil as _shutil
-
 
 @router.get("/store/submissions")
 async def admin_list_store_submissions(
@@ -11738,13 +12110,45 @@ async def admin_delete_store_submission(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Hard-delete a submission record + its linked bundle (if any).
+    """Delete a spam / accidental upload, bundle and all.
 
-    Use this for spam / accidental uploads after override-publish is the
-    wrong call. The audit_log row preserves what was deleted in case
-    triage needs the evidence trail later.
+    Only for an upload nobody depends on — never published, nothing
+    installed, no versions beyond this submission. Anything else returns
+    409 ``item_has_dependents``: removing an item people rely on is done
+    from the item itself (``DELETE /api/store/entities/{id}?hard=true``),
+    not from the review queue.
+
+    Removes the item, its bundle and its votes / lint findings. Submission
+    rows are kept as ``status='deleted'`` tombstones, so the verdict, size
+    and sha256 stay readable. 204 on success.
     """
-    from app.api.store import _entity_dir, _notify_submitter
+    # TCRD-276. The button used to read "Delete" under a confirm reading
+    # "Delete submission and its bundle?" while the handler dropped the whole
+    # entity, its directory and every user's install — so an admin triaging
+    # one queue row could remove a published skill from everyone who had it.
+    #
+    # Truthful copy alone would not have fixed that: a review queue should
+    # never be one click from removing something people depend on. Hence the
+    # bound, which is deliberately about DEPENDENTS and not about version
+    # count — a published skill that only ever had one version is still
+    # somebody's skill, and "sole version" waved through the majority of
+    # published items. See src/store_versions.py for the rule and why each of
+    # its four conditions is load-bearing.
+    #
+    # Within the bound the reach IS the item: a rejected first upload has no
+    # other home to be removed from, and leaving it would strand the bundle on
+    # disk with no queue row pointing at it.
+    #
+    # Removing a single version is deliberately not offered, and is not a gap
+    # this route should close: `_entity_review_blocked` treats ANY rejected
+    # submission row as a standing flag on the whole item, so an action that
+    # made one disappear would let a failed review be un-flagged.
+    #
+    # The cleanup is not open-coded here — it goes through
+    # `app.api.store._purge_entity`, the same path the entity hard-delete
+    # uses, so this route cannot leave the orphan votes, lint findings and
+    # dangling sibling `entity_id` pointers it used to.
+    from app.api.store import _notify_submitter, _purge_entity
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -11753,10 +12157,32 @@ async def admin_delete_store_submission(
 
     entity_id = sub.get("entity_id")
     if entity_id:
-        user_store_installs_repo().delete_all_for_entity(entity_id)
-        store_entities_repo().delete(entity_id)
-        _shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
-    subs.delete(submission_id)
+        # One rule, shared with the nightly purge — see src/store_versions.py.
+        if not safe_to_remove_whole_item(
+            entity_id,
+            subs_repo=subs,
+            ents_repo=store_entities_repo(),
+            installs_repo=user_store_installs_repo(),
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "item_has_dependents",
+                    "hint": "Somebody depends on this item — it is published, "
+                    "installed, shared with a group, or has versions beyond this submission — so "
+                    "removing it is an item-level decision, not a queue action. "
+                    f"Do it from the item's own page (/marketplace/flea/{entity_id}), "
+                    "where the confirm covers every version and install.",
+                },
+            )
+        removed = _purge_entity(entity_id)
+    else:
+        subs.delete(submission_id)
+        removed = {
+            "installs_removed": 0,
+            "submissions_tombstoned": 0,
+            "votes_removed": 0,
+        }
 
     audit_repo().log(
         user_id=user["id"],
@@ -11767,6 +12193,7 @@ async def admin_delete_store_submission(
             "submitter_id": sub.get("submitter_id"),
             "name": sub.get("name"),
             "status": sub.get("status"),
+            **removed,
         },
     )
 
@@ -11885,7 +12312,21 @@ async def run_blocked_purge(
         client_kind=client_kind_from_user(user),
         action="run_blocked_purge",
         resource="job:store-blocked-purge",
-        params={"ttl_days": ttl, "purged": result.get("purged", 0), "skipped": result.get("skipped", False)},
+        # `items_spared` is the whole point of the TCRD-276 change to this
+        # job: the sweep used to drop a live item along with a rejected
+        # version's bytes, and it now leaves such items standing. The count
+        # was already returned — `purge_blocked_bundles`' own docstring says
+        # it exists "so the admin endpoint can emit a sensible audit row" —
+        # and this row dropped it, so the one job that runs unattended at
+        # 04:00 reported nothing about the case it was fixed for. An admin
+        # can now read on /admin/activity that it spared something rather
+        # than having to read the logs to find out.
+        params={
+            "ttl_days": ttl,
+            "purged": result.get("purged", 0),
+            "items_spared": result.get("items_spared", 0),
+            "skipped": result.get("skipped", False),
+        },
     )
     return {"ok": True, "details": result}
 
@@ -11927,7 +12368,8 @@ async def run_audit_prune(
 
 # ---------------------------------------------------------------------------
 # Track E3 Slice 1: scheduled retention pruning of the other unbounded
-# audit/activity trails (sync_history, llm_usage, agent_scope_snapshots)
+# audit/activity trails (sync_history, llm_usage, agent_scope_snapshots,
+# llm_calls)
 # ---------------------------------------------------------------------------
 
 
@@ -11936,7 +12378,7 @@ async def run_retention_prune(
     user: dict = Depends(require_admin),
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
-    ``llm_usage``, and ``agent_scope_snapshots``.
+    ``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -11948,10 +12390,14 @@ async def run_retention_prune(
     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
     keeps its own standalone job (``POST /api/admin/usage/prune``) — see
     ``src/audit_retention.py``'s module docstring for why those two aren't
-    folded into this sweep.
+    folded into this sweep. ``llm_calls`` is Postgres-only (the LLM
+    observability ledger, design 2026-09-08); its pruner reports nothing
+    pruned on a DuckDB-backed instance rather than raising.
     """
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
+        get_chat_feedback_retention_days,
+        get_llm_calls_retention_days,
         get_llm_usage_retention_days,
         get_sync_history_retention_days,
     )
@@ -11961,6 +12407,8 @@ async def run_retention_prune(
         "sync_history": get_sync_history_retention_days(),
         "llm_usage": get_llm_usage_retention_days(),
         "agent_scope_snapshots": get_agent_scope_snapshots_retention_days(),
+        "llm_calls": get_llm_calls_retention_days(),
+        "chat_feedback": get_chat_feedback_retention_days(),
     }
     result = run_retention_sweep(windows)
 

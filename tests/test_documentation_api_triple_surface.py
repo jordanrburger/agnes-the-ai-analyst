@@ -265,6 +265,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Agent-as-API monthly usage (agent-api V1b, Task 8). CLI
     # `agnes agent usage` + MCP `agent_usage` both map to this GET.
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
+    # Agent run history (agent-operations-surface design, wave 1).
+    "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
+    "/api/v1/agents/{slug}/runs/{run_id}": ("agent run", "agent_run_get"),
+    "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -296,6 +300,31 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/facts/neighbors": ("facts neighbors", "fact_neighbors"),
     "/api/facts/edges": ("facts edges", "fact_edges"),
     "/api/facts/{subject_id}/claims": ("facts claims", "fact_claims"),
+    # Owner-scoped sharing (TCRD-291) — was _EXEMPT (a web-only affordance on
+    # /library) until `agnes app share` / `data_app_share_get` / `data_app_share`
+    # landed for the `data_app` resource type. `GET /api/sharing/groups` is
+    # shared plumbing (the audience picker), so it's asserted against the
+    # `share` command rather than a bespoke one.
+    "/api/sharing/groups": ("app share", "data_app_share_get"),
+    "/api/sharing/{resource_type}/{resource_id}": ("app share", "data_app_share"),
+    # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
+    # reporting-step1-design.md) — "report a problem" from any surface.
+    # REST (app/api/issues.py) + CLI (`agnes issue ...` / `agnes admin issue
+    # ...`) + MCP (app/api/mcp/foundation_tools.py) landed together.
+    "/api/issues": ("issue report", "report_issue"),
+    "/api/issues/mine": ("issue list", "list_my_issues"),
+    "/api/issues/{issue_id}": ("issue show", "get_issue"),
+    "/api/issues/{issue_id}/comments": ("issue comment", "issue_comment"),
+    "/api/admin/issues": ("admin issue list", "issue_queue_list"),
+    "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
+    # App-owned tables (hosted data apps write-back path, task C) —
+    # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
+    # get one cohort row each; DELETE and the rows-append POST share their
+    # path's declare row (path-level classification, not per-method — see
+    # `_live_surface_paths`), so they need no separate entries here.
+    "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
+    "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
+    "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
 }
 
 
@@ -458,9 +487,15 @@ _LIBRARY_RAW_REASON = (
     "content has `collection_file_read` / `agnes collections cat`, which read "
     "the sibling `…/preview` endpoint. That endpoint is NOT exempt: it carries "
     "the triple-surface contract in _COHORT above, so removing either surface "
-    "fails this test rather than passing silently. `…/preview` is capped "
-    "(_PREVIEW_MAX_CHARS) and says so via `truncated`; an uncapped paginated "
-    "whole-file reader would still be its own feature."
+    "fails this test rather than passing silently. `…/preview` returns one "
+    "page (_PREVIEW_MAX_CHARS) at a time and pages via `offset` / "
+    "`next_offset`, so both readers reach the whole file through it."
+)
+_ISSUE_SCREENSHOT_REASON = (
+    "the issue screenshot is a raw PNG body: PUT uploads bytes the browser captured, GET streams "
+    "them back for the browser to draw — neither has a JSON analogue for MCP, and the CLI attaches "
+    "a file through `agnes issue report --screenshot` against the same PUT (binary-body precedent: "
+    "_COLLECTIONS_FILES_REASON / _LIBRARY_RAW_REASON)"
 )
 
 
@@ -602,6 +637,20 @@ _AGENT_SCHEDULES_REASON = (
     "that could give itself new autonomous cadences is the same "
     "self-service-authority-widening class _AGENT_TOKENS_REASON and "
     "_AGENT_SCOPE_REASON already exempt."
+)
+_AGENT_RUN_ACK_REASON = (
+    "marking an agent run's question or failure as SEEN (agent-operations-"
+    "surface design, wave 1). The run READS are triple-surface — "
+    "`agnes agent runs`/`agent runs --attention`/`agent run`, and the "
+    "`agent_runs`/`agent_run_get`/`agent_attention` MCP tools — so this is "
+    "not a landed-later gap; only the acknowledge write is exempt, and "
+    "permanently. Acknowledging is a READER's gesture ('I have seen this'), "
+    "which makes it a UI affordance rather than an operation: its whole "
+    "value is that a human looked. Handing an agent a tool to clear its own "
+    "failure notice would let it silence the signal that it needs "
+    "attention — the same self-service-authority-widening class "
+    "_AGENT_SCHEDULES_REASON and _AGENT_TOKENS_REASON already exempt, and "
+    "here the thing widened is the owner's own visibility."
 )
 _AGENT_SCHEDULES_RUN_DUE_REASON = (
     "scheduled agent runs — the admin/scheduler-driven sweep (agent-schedules "
@@ -767,24 +816,18 @@ _AGENTS_BUILDER_TURN_REASON = (
     "`/api/agents` by the agent-core consolidation (remediation Track C)."
 )
 
-_LIBRARY_SHARING_REASON = (
-    "Owner-initiated sharing of Library items — a web affordance on /library "
-    "(share dialog). The equivalent grant writing already has analyst-facing "
-    "surfaces on the ADMIN side (`agnes admin grant …`); this endpoint only "
-    "narrows those same `resource_grants` writes to what an item's owner may do, "
-    "so a second CLI/MCP vocabulary for it would duplicate the admin one."
-)
-
 _SHARE_REQUESTS_ADMIN_REASON = (
-    "Track C6 agent-sharing approval queue — web-only, same reasoning as "
-    "_LIBRARY_SHARING_REASON above: the underlying write is the exact same "
-    "`resource_grants` row the admin `agnes admin grant …` CLI already "
-    "mints, so approve/reject here only decides a QUEUED instance of that "
-    "same grant. The queue itself has no analyst-facing use — it exists "
-    "purely so an admin can review a non-admin owner's agent-share request, "
-    "a decision made from the admin moderation hub (`/admin/store`), never "
-    "scripted. No CLI/MCP vocabulary is warranted for either the list or "
-    "the approve/reject verbs."
+    "Track C6 agent-sharing approval queue — web-only. The underlying write "
+    "is the exact same `resource_grants` row `PUT /api/sharing/{resource_type}/"
+    "{resource_id}` writes directly for an admin actor (or once a queued "
+    "request is approved) — THAT endpoint's own CLI/MCP surface landed via "
+    "`agnes app share` / `data_app_share` for the `data_app` resource type "
+    "(TCRD-291), so approve/reject here only decides a QUEUED instance of a "
+    "write that already has a CLI/MCP path elsewhere. The queue itself has no "
+    "analyst-facing use — it exists purely so an admin can review a "
+    "non-admin owner's agent-share request, a decision made from the admin "
+    "moderation hub (`/admin/store`), never scripted. No CLI/MCP vocabulary "
+    "is warranted for either the list or the approve/reject verbs."
 )
 
 _DATA_APPS_PREVIEW_GRANT_REASON = (
@@ -828,6 +871,23 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/agents/{agent_id}": (
+        "admin-console governance write behind /admin/agents: an admin deleting "
+        "ANOTHER person's agent when offboarding them (the owner's own delete is "
+        "`agnes agent delete` over /api/v1/agents). Same class as "
+        "/api/admin/users/{user_id}/revoke-sessions below — a one-off "
+        "incident-response click taken while looking at who owned what, not a "
+        "scriptable analyst task, so no CLI verb; and an agent must not hold a "
+        "lever that deletes other people's agents, so no MCP tool"
+    ),
+    "/api/admin/agents/{agent_id}/revoke-tokens": (
+        "admin-console governance write behind /admin/agents: revoking every "
+        "live agent PAT of another person's agent when offboarding them. Same "
+        "one-off incident-response class as /api/admin/users/{user_id}/"
+        "revoke-sessions below (the admin credential kill-switch, likewise no CLI "
+        "verb and no MCP tool); the scriptable sibling is the owner's own "
+        "`agnes agent token` flow over /api/v1/agents"
+    ),
     "/api/admin/grants/reconcile-everyone-scope": (
         "the operator action that finishes migration 0098's deferred "
         "scope='everyone' conversion. It HAS a CLI (`agnes admin grant "
@@ -1083,8 +1143,6 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
-    "/api/sharing/groups": _LIBRARY_SHARING_REASON,
-    "/api/sharing/{resource_type}/{resource_id}": _LIBRARY_SHARING_REASON,
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/me/elevation": (
@@ -1104,6 +1162,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -1268,6 +1327,23 @@ _EXEMPT: dict[str, str] = {
         "summary` and `/export`: the MCP foundation tools are the ANALYST "
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
+    ),
+    "/api/admin/telemetry/llm-cost": (
+        "admin-only cross-workload cost telemetry read (LLM observability "
+        "design 2026-09-08), same shape as its sibling `/api/admin/"
+        "telemetry/chat-cost` right above. CLI surface `agnes admin usage "
+        "llm-cost`. No MCP tool: an agent has no business reading every "
+        "user's spend."
+    ),
+    "/api/admin/telemetry/llm-calls": (
+        "admin-only LLM call ledger detail read, same reasoning as "
+        "llm-cost above. CLI surface `agnes admin usage llm-calls`. No MCP "
+        "tool."
+    ),
+    "/api/admin/telemetry/feedback": (
+        "admin-only chat feedback queue read, same reasoning as llm-cost "
+        "above. CLI surface `agnes admin usage feedback`. No MCP tool: an "
+        "agent has no business reading every user's feedback."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,
@@ -1909,6 +1985,19 @@ _EXEMPT: dict[str, str] = {
         "conversations, the same column the Haiku auto-title writes; no "
         "analyst CLI/MCP analogue"
     ),
+    # Thumbs on a completed assistant bubble (LLM observability design §3.5) —
+    # a web-chat UI affordance keyed on the live turn id the client learns
+    # from the WS frames. The admin read side is GET
+    # /api/admin/telemetry/feedback with `agnes admin usage feedback`; no
+    # analyst CLI/MCP analogue — an agent rating its own answers is not a
+    # signal.
+    "/api/chat/sessions/{chat_id}/feedback": (
+        "web-chat UI affordance keyed on the live turn id the client learns "
+        "from the WS frames; the admin read side is GET "
+        "/api/admin/telemetry/feedback with `agnes admin usage feedback`; no "
+        "analyst CLI/MCP analogue — an agent rating its own answers is not a "
+        "signal"
+    ),
     # Chats page (/chats) archive lifecycle. Same class as pin/title: these
     # manage how the WEB inventory presents the caller's own conversations.
     # Archived is the name the plain DELETE's long-standing soft-archive state
@@ -2021,6 +2110,14 @@ _EXEMPT: dict[str, str] = {
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
         "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
     ),
+    # compact-tables (task G) — same exemption class as reap-idle immediately
+    # above: a scheduler-triggered admin maintenance op over every declared
+    # app-owned table, not an analyst query surface.
+    "/api/data-apps/compact-tables": (
+        "scheduler-driven app-owned-tables compaction sweep (data-apps platform Task G) — "
+        "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "
+        "run-corporate-memory exemptions; no analyst CLI/MCP analogue"
+    ),
     "/api/admin/semantic-auto-draft-sweep": (
         "scheduler-driven semantic-layer auto-draft sweep trigger "
         "(semantic-phase5 wave 2) — admin/scheduler maintenance op, mirrors "
@@ -2075,6 +2172,21 @@ _EXEMPT: dict[str, str] = {
         "apps-runner container-lifecycle event report (wave 2, audit-coverage "
         "plan) — system-to-system, X-Runner-Token authenticated; no user-facing "
         "CLI subcommand or MCP analogue"
+    ),
+    "/api/issues/{issue_id}/screenshot": _ISSUE_SCREENSHOT_REASON,
+    # Conversation corpus export (design 2026-09-08 §3.12) — CLI-covered
+    # (`agnes admin conversations export`), MCP-exempt by design: it is a
+    # bulk, admin-only pull of OTHER users' full conversation content (every
+    # message, every tool call, feedback, memory writes) meant to leave the
+    # instance via a deliberate admin action under the content-export
+    # policy, not a tool a live chat/agent-api turn could reach for on its
+    # own — a different risk than an admin's own scoped queries.
+    "/api/admin/conversations/corpus": (
+        "the evaluation-corpus pull (design 2026-09-08 §3.12) — CLI-covered "
+        "(`agnes admin conversations export`); no MCP tool by design — handing "
+        "a live agent a tool that reads back the whole corpus (other users' "
+        "conversations, tool call bodies) under the content-export policy is a "
+        "bulk admin export, not an agent-facing query"
     ),
 }
 

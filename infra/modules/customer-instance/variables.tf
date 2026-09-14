@@ -171,6 +171,44 @@ variable "prod_instance" {
     # of the shared-secret pair come from one Secret Manager secret, so they
     # cannot drift. Requires the module-level kai_agent_* variables.
     kai_agent_enabled = optional(bool, false)
+    # Where this VM's engine runs its chat sandboxes: "e2b" (E2B microVMs, the
+    # engine's own default) or "docker" — containers of the module-level
+    # `kai_sandbox_image` on THIS VM, driven through the apps-runner sidecar's
+    # E2B-compatible gateway (docs/cloud-chat.md → "Sandbox backend: E2B or
+    # local Docker"). Per-VM so a dev-first rollout never moves prod. "docker"
+    # requires kai_agent_enabled and kai_sandbox_image (plan-time check in
+    # main.tf), brings up the apps-runner sidecar (`--profile apps`) and mints
+    # the shared gateway key into both the engine env and the app .env. Chats
+    # that already have an E2B sandbox keep it; only NEW chats follow this.
+    kai_sandbox_backend = optional(string, "e2b")
+    # Whether this VM runs the local sandbox GATEWAY (sidecar, key, engine
+    # SANDBOX_KEBOOLA_* URLs) — separate from which backend NEW chats get.
+    # null (default) = follows kai_sandbox_backend. The engine pins every chat
+    # to the backend it started on, so to roll the default back to "e2b"
+    # without stranding chats whose sandbox is a local container, set
+    # kai_sandbox_backend = "e2b" AND kai_sandbox_gateway_enabled = true, and
+    # drop the gateway only once those chats are gone. "docker" with an
+    # explicit false is refused at plan time.
+    kai_sandbox_gateway_enabled = optional(bool)
+    # How many pre-started sandbox containers the gateway keeps ready, so a
+    # chat's first turn adopts one (a rename) instead of paying for a container
+    # start plus envd's TLS boot — measured on a dev VM at 592 ms -> 45 ms.
+    # 0 (default) = off, the same default the Kubernetes operator's pool has.
+    # Each spare holds its full per-sandbox memory ceiling whether or not
+    # anyone chats, so this is a sizing decision: N spares reserve N times that
+    # ceiling on top of the live sandboxes. Inert without the gateway.
+    #
+    # Lands on VM RECREATE only, like every other startup-script-owned value:
+    # it reaches the VM through metadata_startup_script, which the lifecycle
+    # block below excludes from updates, and nothing rewrites /opt/agnes/.env
+    # between boots. Changing it on a running VM does nothing until an apply
+    # with -replace on that instance.
+    kai_sandbox_warm_pool = optional(number, 0)
+    # Per-VM engine image override (full ref, immutable tag); "" = the
+    # module-level kai_agent_image. Lets one VM run a newer engine build than
+    # the rest — e.g. a build that has the sandbox-backend selector — without
+    # moving every VM in the deployment at once.
+    kai_agent_image = optional(string, "")
     # Engine container resource ceilings, written to /opt/agnes/.env like
     # app_mem_limit above — per-VM TF fields and not .env hand-edits, because
     # the startup script rewrites .env from scratch on every boot and a
@@ -547,6 +585,13 @@ variable "dev_instances" {
     # Per-VM embedded kai-agent turn engine — see prod_instance for the
     # rationale. Same "must be on the type" rule as the fields above.
     kai_agent_enabled = optional(bool, false)
+    # Engine sandbox backend + per-VM engine image override — see
+    # prod_instance for the contract; same defaults, same "must be on the
+    # type" rule.
+    kai_sandbox_backend         = optional(string, "e2b")
+    kai_sandbox_gateway_enabled = optional(bool)
+    kai_sandbox_warm_pool       = optional(number, 0)
+    kai_agent_image             = optional(string, "")
     # Engine resource ceilings — see prod_instance; same defaults, same
     # "must be on the type" rule.
     kai_agent_mem_limit    = optional(string, "2g")
@@ -1099,6 +1144,23 @@ variable "kai_agent_e2b_key_secret" {
     app's own cloud chat uses via runtime_secret_env). Module grants the VM SA
     secretAccessor; fetch fails loudly at boot when the engine is enabled.
     Required when any instance enables the engine.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "kai_sandbox_image" {
+  description = <<-EOT
+    Full image ref (with tag) of the kai sandbox image — the container the
+    engine's chat sandboxes run in when an instance sets
+    `kai_sandbox_backend = "docker"` (envd + the Agent SDK runtime; built from
+    the operator's kai-sandbox-image repository and mirrored into a registry
+    the VM can pull from). Pin an immutable tag. Pulled at boot by the startup
+    script (same registry-auth posture as kai_agent_image) and on first use by
+    the apps-runner sidecar; the gateway only ever runs exactly this ref.
+
+    Required when any instance selects the docker sandbox backend; ignored
+    otherwise.
   EOT
   type        = string
   default     = ""

@@ -36,6 +36,8 @@
 <link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
+{# The per-table read-out under Effective access (js/components/table_policy.js). #}
+<link rel="stylesheet" href="{{ static_url('css/table_policy.css') }}">
 <style>
   /* Page chrome only — every colour rides a --ds-* token. The person's own
      identity (avatar, aside head) uses the --ds-agnes platform accent, the
@@ -647,13 +649,22 @@ async function pfSaveName() {
       // grants exist, which sibling groups carry them) instead of a flat
       // "Full access" pill that hid the wiring.
       const items = data.items || [];
+      // What Agnes shows YOU in each table you can reach. `items` is the
+      // grant graph; this is the row-level truth on top of it, and it is the
+      // half that answers "why does this table come back empty for me?".
+      // Positive-only by design on this endpoint — a self-audit never names
+      // the tables you cannot reach (see `_table_access_diagnoses`).
+      const tablesBand = (window.AgnesTablePolicy
+        ? window.AgnesTablePolicy.render(data, { audience: "self" })
+        : "");
       if (sum) {
         sum.textContent = items.length === 1 ? "1 resource" : `${items.length} resources`;
       }
       if (asideCount) { asideCount.textContent = String(items.length); }
       if (items.length === 0) {
         host.innerHTML = `<div class="dsec-empty"><strong>No resource access yet</strong>
-          Resources are granted to groups; ask an admin to add you to one with the access you need.</div>`;
+          Resources are granted to groups; ask an admin to add you to one with the access you need.</div>`
+          + tablesBand;
         return;
       }
       // Map ResourceType -> the categorical accent that type already wears in
@@ -687,7 +698,7 @@ async function pfSaveName() {
         </li>`;
       }
       html += `</ul>`;
-      host.innerHTML = html;
+      host.innerHTML = html + tablesBand;
     })
     .catch(() => {
       host.innerHTML = `<div class="dsec-empty"><strong>Failed to load</strong>
@@ -757,4 +768,7 @@ async function unlinkChannel(channel) {
 }
 </script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+{# NOT deferred: the effective-access fetch below can resolve first, and the
+   band would then be dropped silently. #}
+<script src="{{ static_url('js/components/table_policy.js') }}"></script>
 {% endblock %}

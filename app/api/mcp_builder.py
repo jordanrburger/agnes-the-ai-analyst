@@ -46,7 +46,6 @@ from app.api.builder_core import (
     ENGINE_STUB,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
-    SUGGESTIONS_DESCRIPTION,
     BuilderMessage,
     Slot,
     history_prompt_section,
@@ -226,11 +225,11 @@ def _schema() -> Dict[str, Any]:
                 },
                 "additionalProperties": False,
             },
-            "suggestions": {
-                "type": "array",
-                "description": SUGGESTIONS_DESCRIPTION,
-                "items": {"type": "string"},
-            },
+            # No `suggestions`. Every builder page stopped rendering the model's
+            # follow-up chips — a chip is a command whose effect cannot be known
+            # before the click — so asking for them spent tokens on three sentences
+            # nothing displays. The response envelope still carries the key (empty),
+            # so no caller breaks.
         },
         "required": ["reply"],
         "additionalProperties": False,
@@ -341,30 +340,34 @@ def _stub_turn(message: str, draft: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "reply": (f"Noted. Next: {first}." if first else "That is everything I need."),
         "patch": patch,
-        "suggestions": ["It needs a bearer token", "There is no auth"],
+        "suggestions": [],  # nothing renders these — see builder_core.usable_suggestions
     }
 
 
-def _llm_turn(prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+def _llm_turn(
+    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> Dict[str, Any]:
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
+    from src.observability.llm_context import llm_context
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
-    return extractor.extract_json(
-        prompt=prompt,
-        max_tokens=2000,
-        json_schema=schema,
-        schema_name="mcp_builder_turn",
-        system=SYSTEM,
-    )
+    with llm_context(workload="builder", purpose="mcp_builder_turn", user_id=user_id, subject_id=subject_id):
+        return extractor.extract_json(
+            prompt=prompt,
+            max_tokens=2000,
+            json_schema=schema,
+            schema_name="mcp_builder_turn",
+            system=SYSTEM,
+        )
 
 
 @router.post("/builder/turn")
-async def mcp_builder_turn(payload: McpTurnRequest):
+async def mcp_builder_turn(payload: McpTurnRequest, user: dict = Depends(require_admin)):
     """Run one turn of the MCP builder. Proposes into the panel; writes nothing.
 
     Registering the source, storing its secret and granting its tools are all
@@ -381,8 +384,14 @@ async def mcp_builder_turn(payload: McpTurnRequest):
         result: Dict[str, Any] = _stub_turn(message, draft)
     else:
         try:
+            # No subject_id: an MCP source draft has no row until the admin
+            # registers it — there is nothing yet to attribute this turn's
+            # calls to.
             result = await asyncio.to_thread(
-                _llm_turn, _prompt(message=message, history=payload.history, draft=draft), _schema()
+                _llm_turn,
+                _prompt(message=message, history=payload.history, draft=draft),
+                _schema(),
+                user_id=user["id"],
             )
         except ValueError as e:
             logger.warning("mcp builder: no LLM configured: %s", e)

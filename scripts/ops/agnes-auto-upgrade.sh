@@ -579,10 +579,26 @@ esac
 # here would stop the sandbox runner on the next tick and 503 every chat
 # session on a VM whose chat was fine a moment earlier.
 [ "$CHAT_PROVIDER" = "docker" ] && APPS_PROFILE_WANTED=1
+# Third consumer: the kai-agent engine's local Docker sandbox backend. Its
+# E2B-compatible gateway lives in the same sidecar, and the startup script
+# writes the gateway key into .env only for that backend — so the key's
+# presence is the enablement signal, exactly like AGNES_DATA_APPS_ENABLED.
+[ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1
 # Guard the append: COMPOSE_PROFILES in .env is already folded into flags
 # above, so a VM carrying `apps` there would otherwise get it twice.
 if [ "$APPS_PROFILE_WANTED" = "1" ] && [[ " ${PROFILE_ARGS[*]-} " != *" apps "* ]]; then
     PROFILE_ARGS+=( --profile apps )
+fi
+
+# Chat egress proxy: same flag-not-COMPOSE_PROFILES rule, derived from the
+# configured mode through the shared gate (sourced above) so this tick can
+# never disagree with the boot script — or with the app, which reads its
+# ChatConfig from the same instance.yaml. Without the profile every `docker
+# compose up -d` below simply ignores the sidecar, which is how an exited
+# proxy stayed down and unnoticed while sandboxes lost all egress (#1250).
+if agnes_chat_egress_allowlist_active "$STATE_DIR" \
+    && [[ " ${PROFILE_ARGS[*]-} " != *" chat-docker-egress "* ]]; then
+    PROFILE_ARGS+=( --profile chat-docker-egress )
 fi
 
 # --scale extraction-worker=N (TCRD-296 gap #76): threaded through every
@@ -639,6 +655,29 @@ if [ -n "$DATA_APPS_RUNTIME_IMAGE" ]; then
     esac
 fi
 
+# Same for the kai sandbox image (the engine's docker sandbox backend): not a
+# compose service either, so the pull above never sees it. The startup script
+# pre-pulls it at boot; pulling here too means a host whose boot-time pull
+# failed catches up on the next tick instead of on the first chat (inline,
+# inside the gateway's Docker call), and a KAI_SANDBOX_IMAGE bump that reached
+# .env lands without waiting for the first chat either. Gated on the gateway
+# key like the `apps` profile above; same best-effort posture.
+KAI_SANDBOX_IMAGE="$(_env_get KAI_SANDBOX_IMAGE)"
+if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; then
+    docker pull "$KAI_SANDBOX_IMAGE" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
+fi
+
+# Keep the kai sandbox bridge cut off from the cloud metadata server. The
+# startup script installs the DOCKER-USER rule at boot; the rule is bound to
+# the network's subnet, so a network recreated since (prune + compose up)
+# would sit unprotected until the next boot — re-applying the idempotent
+# helper here closes that window within one tick. Same gate as the pull.
+if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/agnes-metadata-harden.sh ]; then
+    /opt/agnes/scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox" >/dev/null 2>&1 \
+      || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
+fi
+
 # Retry the optional kai-agent engine on EVERY tick it is found down, not
 # only when drift is detected: an engine that failed at boot (bad image,
 # failed migrate) would otherwise stay down until something unrelated about
@@ -655,6 +694,22 @@ if [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
     if [ -z "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q --status running kai-agent 2>/dev/null)" ]; then
         docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d kai-agent >/dev/null 2>&1 \
             || logger -t agnes-auto-upgrade "WARN: kai-agent engine sidecar failed to start; retrying next tick"
+    fi
+fi
+
+# The egress proxy gets the same every-tick down-retry, for a sharper reason:
+# in allowlist mode it is the sandboxes' only route out, so every session runs
+# with no egress while it is down (fail-closed, but broken), and the app only
+# re-evaluates its own boot gate on a restart. `restart: unless-stopped` does
+# not rescue a process that exited on a config error rather than crashing, and
+# the drift-gated recreate below never fires on a quiet box — which together
+# are exactly how one container sat Exited for five days (#1250). Gated on the
+# profile being active so a non-allowlist VM never names a service its
+# resolved compose config does not define.
+if [[ " ${PROFILE_ARGS[*]-} " == *" chat-docker-egress "* ]]; then
+    if [ -z "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q --status running egress-proxy 2>/dev/null)" ]; then
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d egress-proxy >/dev/null 2>&1 \
+            || logger -t agnes-auto-upgrade "WARN: egress-proxy sidecar failed to start; chat sandboxes have no egress until it does — retrying next tick"
     fi
 fi
 

@@ -321,6 +321,40 @@ const WS_CLOSE_REJECTED = new Set([4404]);
 // caller's. Anything else — 408/429, a 5xx, a refused connection — is the
 // transient case retrying exists for.
 const WS_MINT_FATAL_STATUS = new Set([401, 403, 404]);
+
+/** A 401 anywhere in the chat path means the BROWSER'S SESSION is gone, not
+ *  that chat is broken — and the two need opposite reactions from the reader.
+ *  Rendering the raw status left them with "Could not start chat: 401" and
+ *  nothing to do; the actual fix was to sign in again, which nobody has a
+ *  reason to guess from a number.
+ *
+ *  Says what happened, then goes to the login they need, carrying the page
+ *  they were on in `?next=` so signing in returns them here instead of the
+ *  dashboard.
+ *
+ *  403 is the OTHER half and must NOT be answered the same way. That caller
+ *  IS signed in — `require_chat_access` refuses them because their group's
+ *  grant on chat was revoked or never made. Sending them to a login they will
+ *  pass and bounce straight off again is a loop that hides the real cause, so
+ *  403 gets its own sentence, naming who can undo it, and stays on the page.
+ *
+ *  Returns true when it handled the error, so a caller can skip its generic
+ *  branch — and false for every other failure, which is still a real chat
+ *  error and must keep its own message. */
+function handleExpiredSession(err) {
+  const status = err && err.status;
+  if (status === 403) {
+    setStatus("You do not have access to chat — ask an administrator to grant it.", "error");
+    return true;
+  }
+  if (status !== 401) return false;
+  setStatus("Your session expired — taking you to sign in\u2026", "error");
+  const next = encodeURIComponent(location.pathname + location.search);
+  // A beat before navigating: the sentence above is the only explanation the
+  // reader gets, and a redirect fired in the same tick renders it unread.
+  setTimeout(() => { location.href = `/login?next=${next}`; }, 1200);
+  return true;
+}
 let _wsReconnectAttempts = 0;
 let _wsReconnectTimer = null;
 // Invalidates a recovery already past its `setTimeout`. Clearing the timer
@@ -379,18 +413,8 @@ function _scheduleWsReconnect(chatId) {
       const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
       if (gen !== _wsReconnectGen) return;
       if (currentChatId !== chatId) return;
-      // History and replay are one source or the other, never both. The
-      // reload below re-renders every PERSISTED message, and a REST row
-      // carries no seq to advance the watermark with — so asking for a
-      // gap replay from the pre-drop watermark hands us the same
-      // ``assistant_message`` a second time for any turn that completed
-      // during the outage, and ``finalizeAssistantMessage`` (no streaming
-      // bubble to finalize after the reload) appends a duplicate answer.
-      // Dropping the watermark is what the ``full_refresh`` handler already
-      // does for the identical reason. Nothing is lost: an in-flight turn is
-      // re-sent from ``attach``'s own turn buffer regardless of last_seq,
-      // and unanswered approval cards are replayed explicitly.
-      lastSeenSeqByChat.delete(chatId);
+      // The watermark is dropped by `openSession` itself now, for every caller
+      // rather than only this one — see the comment at the top of it.
       await openSession(chatId, t.ws_url, {
         reconnecting: true,
         // #1973's working state, which the ticket alone knows before the
@@ -1674,6 +1698,32 @@ const _NEXT_ACTIONS_OPEN_RE = /```next_actions[ \t]*\r?\n/i;
 const _NEXT_ACTIONS_CLOSE = "```";
 const _NEXT_ACTIONS_MAX = 3;
 
+//: Every chip PRE-FILLS the composer and stops there — it never sends. Two
+//: live incidents in two days, both from the same one-click submit:
+//:
+//: 1. (2026-09-09) The model wrote a suggestion with fill-in-the-blank
+//:    brackets left in — `Client is [name], [industry], <engagement type>` —
+//:    and the chip sent the template back to the model verbatim. Three lost
+//:    round-trips in one session, the model's own reply naming the mechanism
+//:    ("those one-click suggestions send verbatim").
+//: 2. (2026-09-10) A reader clicked a chip under an answer they had left open
+//:    for two hours. The suggestion went out as THEIR message — persisted as a
+//:    plain `user` row under their address, indistinguishable in the transcript
+//:    from a sentence they typed — and started an eight-minute agentic turn
+//:    they had to stop twice. The report: "Agnes made up a query from me. This
+//:    was not my query."
+//:
+//: The first was patched by detecting placeholders and pre-filling only those.
+//: The second says the distinction was never the point: what the reader is
+//: owed is not a better guess at which suggestions are safe to send, but the
+//: chance to SEE the sentence in the composer before it becomes theirs. So the
+//: guarded branch is now the only branch, and the placeholder regex it needed
+//: is gone with the send it guarded.
+//:
+//: The chip still does its job in one click: the text is in the composer, the
+//: cursor is in it, and Enter sends. That keystroke is the whole cost, and it
+//: buys back authorship of every message in the thread.
+
 function extractNextActions(markdown) {
   let out = markdown || "";
   const actions = [];
@@ -1810,24 +1860,32 @@ function renderNextActions(bubble, actions, pending = false) {
     btn.appendChild(text);
     // `pending` is the mid-stream draw: the trailer has closed but the turn
     // has not. Showing the row there is the point — the reader learns the
-    // follow-ups exist while the tail is still arriving — but CLICKING it
-    // must not be possible yet. The click submits, submitUserMessage has no
-    // in-flight guard (typing into the composer mid-turn is already allowed
-    // and the runner buffers the second user_msg), and it calls
-    // _resetStreamingState(), which drops the stream pointers: the old
-    // turn's remaining frames — the sources verdict, the final
-    // assistant_message — would then land in a fresh bubble BELOW the new
-    // user message. Finalize re-renders this same row enabled a moment
-    // later. (Copilot review on this PR.)
+    // follow-ups exist while the tail is still arriving — but it must not be
+    // usable yet: the suggestions belong to an answer that has not finished
+    // saying what it wanted to suggest, and finalize re-renders this same row
+    // enabled a moment later. (It also used to be a correctness gate, back
+    // when the click submitted: submitUserMessage calls _resetStreamingState(),
+    // which drops the stream pointers, so the old turn's remaining frames
+    // landed in a fresh bubble below the new user message. Pre-filling the
+    // composer cannot do that — this is now UX only.)
     btn.disabled = pending;
     btn.addEventListener("click", () => {
       if (btn.disabled) return;
       const ta = $("chat-input");
       if (!ta) return;
+      // Pre-fill and stop. NEVER submit from here — see the note above
+      // `extractNextActions` for the two live incidents that bought this rule.
+      // The reader sees the sentence in their own composer and presses Enter,
+      // which is what makes the resulting message theirs.
       ta.value = action;
       ta.focus();
-      const form = $("chat-form");
-      if (form) form.dispatchEvent(new SubmitEvent("submit", { cancelable: true }));
+      // The assignment above is programmatic and does not fire the textarea's
+      // own "input" listener — the one that owns autosizing, prompt-history
+      // reset, and slash-menu sync — so a chip clicked while e.g. the slash
+      // menu was open left the menu open and the box at its old height.
+      // Dispatch it ourselves so that one synchronisation path runs instead of
+      // a second, duplicated one here.
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
     });
     row.appendChild(btn);
   }
@@ -2571,6 +2629,41 @@ let _currentAgentId = null;
  * exist", because a session row exists the moment you click "+ New chat". */
 let _sessionHasTurns = false;
 
+/** Whether we have actually SEEN this conversation's history and it was
+ * empty — not merely "we have not seen a turn yet".
+ *
+ * `_sessionHasTurns` conflates two different states, and one of the two
+ * places that reads it must not: `_releaseEmptyCurrentSession` archives the
+ * conversation we are leaving, and a conversation whose history request
+ * FAILED (offline, a 500, a superseded open) looks exactly like an empty one
+ * through that flag. It archived real conversations for that reason — they
+ * left the history rail while their transcript kept growing, recoverable
+ * only via /chats → Archived → Restore, if you knew to look.
+ *
+ * So: `false` means "empty, unknown, or unreadable" and only a successful
+ * history fetch of zero messages sets it. Archiving needs proof, not the
+ * absence of contrary evidence. */
+let _sessionEmptyConfirmed = false;
+
+/** A frame just proved this conversation is under way — so it is no longer a
+ * candidate for `_releaseEmptyCurrentSession`.
+ *
+ * `_sessionEmptyConfirmed` records what the history fetch saw at ONE moment,
+ * and turns can start without this tab sending anything: in a co-drive session
+ * the peer's first message begins a shared turn, and the frames of it stream in
+ * here. Without this the flag stayed true through the whole turn, and this
+ * tab's next "+ New chat" archived — and killed — a conversation somebody else
+ * was in the middle of (Devin review on this PR). The local-send path clears it
+ * through `_markConversationStarted`; this is the same statement for turns we
+ * did not start.
+ *
+ * Cheap enough to call per token: `_markConversationStarted` only re-asserts
+ * flags, the thread title and the `?session=` param, all idempotent. */
+function _noteIncomingActivity() {
+  if (_sessionHasTurns && !_sessionEmptyConfirmed) return;
+  _markConversationStarted();
+}
+
 /** The conversation has started: settle the agent AND raise the thread
  * header.
  *
@@ -2589,6 +2682,7 @@ let _sessionHasTurns = false;
  * empty-state layout it had before the switch. */
 function _markConversationStarted() {
   _sessionHasTurns = true;
+  _sessionEmptyConfirmed = false;
   _syncAgentIdentity();
   const meta = _sessionsCache.find(s => s.id === currentChatId);
   setThreadTitle(meta && meta.title ? meta.title : "Untitled chat");
@@ -2836,7 +2930,7 @@ function _renderAgentSelectMenu(filter) {
       // value, and the slugless default entry must post the plain create.
       newChat(a.slug || undefined).catch((err) => {
         console.error("chat: could not start a session as agent", err);
-        if (window.appToast) {
+        if (!handleExpiredSession(err) && window.appToast) {
           window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
         }
       });
@@ -3001,9 +3095,18 @@ function _agentStartMessage(err) {
  * Only ever an EMPTY session, and only the one we are leaving: a conversation
  * with a single turn in it is somebody's work. Best-effort — a failure here
  * must never be the reason a new chat cannot start, so the create runs either
- * way and the cap simply behaves as it did before. */
+ * way and the cap simply behaves as it did before.
+ *
+ * "Empty" means CONFIRMED empty (`_sessionEmptyConfirmed`): a successful
+ * history fetch that came back with nothing. `!_sessionHasTurns` alone was not
+ * that — a history request that failed or was superseded leaves the same
+ * absence of turns, and this function then archived a real conversation out of
+ * its owner's history rail (the transcript kept growing; the way back was
+ * /chats → Archived → Restore, if you knew to look). A slot we fail to release
+ * costs one refused "+ New chat" until it goes idle; a conversation we archive
+ * by mistake costs the conversation. */
 async function _releaseEmptyCurrentSession() {
-  if (!currentChatId || _sessionHasTurns) return;
+  if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
   const leaving = currentChatId;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
@@ -3069,12 +3172,31 @@ async function loadAndRenderHistory(chatId) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
-    setStatus(`Could not load history: ${err.message}`, "warn");
+    // Same split as every other entry path: a signed-out reader gets the
+    // login, not a warning about history they cannot reach either way.
+    const authHandled = handleExpiredSession(err);
+    if (!authHandled) {
+      setStatus(`Could not load history: ${err.message}`, "warn");
+    }
     // #1973: the outcome is the caller's to act on — a RESTORE that cannot
     // read its own history must show an error, not the empty-state hero.
-    return { ok: false, error: err.message, count: 0 };
+    //
+    // `authHandled` is what stops the caller overwriting the sentence just
+    // written: a 401 is mid-redirect and its explanation is the only thing
+    // the reader gets to read before the page goes, and a 403 is a grant
+    // they lack, not the "deleted, archived, or someone else's" that
+    // `_renderRestoreFailure` would claim (Devin Review on 8906f735).
+    // The STATUS travels with the flag: the caller has to tell the two
+    // handled cases apart. A 401 is mid-redirect and the page is about to be
+    // replaced, so it must be left exactly as it is; a 403 stays, and a
+    // caller that treats it the same way leaves the reader on a blank chat.
+    return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };
   }
   if (history.length === 0) {
+    // Proof, not assumption: the fetch above came back and this conversation
+    // genuinely has nothing in it, which is the only state
+    // `_releaseEmptyCurrentSession` may archive.
+    _sessionEmptyConfirmed = true;
     // A conversation with an agent opens with that agent introducing itself —
     // the `greeting` its owner authored in the builder (agents.greeting, v110),
     // which until now was only ever shown in the builder's preview bubble.
@@ -3184,7 +3306,18 @@ function scrollToLatestMessage() {
  *  Leaves the page in a usable pre-conversation state: no session pointer, no
  *  socket, the dashboard back, the dead id out of the URL so a reload does not
  *  re-run the same failure. */
-function _renderRestoreFailure(detail) {
+/** Put the page back to a usable, sessionless state after a restore that
+ *  cannot proceed.
+ *
+ *  Factored out because there are now TWO such endings — the conversation
+ *  could not be READ (`_renderRestoreFailure`) and the reader is not allowed
+ *  to read it (`_renderAccessDeniedRestore`) — and they differ only in what
+ *  they SAY. Everything below is what makes the page usable again, and the
+ *  two must not drift apart: leaving any of it out is what left a denied
+ *  restore on a blank chat with the inaccessible id still current, the
+ *  `?session=` URL still pointing at it, its row still lit in the sidebar and
+ *  the capability panel still hidden (Devin Review on 9526b6e4). */
+function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
   _syncSessionUrl(null);
@@ -3194,6 +3327,31 @@ function _renderRestoreFailure(detail) {
   const host = $("chat-messages");
   if (host) host.innerHTML = "";
   showCapabilities();
+}
+
+/** A deep-linked restore the reader is not permitted to open (403).
+ *
+ *  Terminal HERE, unlike a 401: no redirect is coming — signing in again
+ *  cannot conjure a grant — so this is the reader's final state and it has to
+ *  be a page they can use. Says what `_renderRestoreFailure` must not say
+ *  ("deleted, or belongs to someone else" is wrong and alarming when the
+ *  truth is a missing grant), and re-states the sentence
+ *  `handleExpiredSession` already set so this state reads the same however it
+ *  was reached. */
+function _renderAccessDeniedRestore() {
+  _clearInaccessibleRestore();
+  renderSystemNote(
+    "You do not have access to that conversation. Nothing was lost from it — " +
+      "ask an administrator to grant you chat access, then open it again. " +
+      "This is a new chat in the meantime.",
+    "error",
+  );
+  setStatus("You do not have access to chat — ask an administrator to grant it.", "error");
+  showToast("You do not have access to that conversation.", "error", { durationMs: 6000 });
+}
+
+function _renderRestoreFailure(detail) {
+  _clearInaccessibleRestore();
   renderSystemNote(
     "That conversation could not be opened — it may have been deleted, or it " +
       "belongs to someone else. Nothing was lost from it; this is a new chat." +
@@ -3250,6 +3408,20 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // transcript, `currentChatId` or `ws`.
   const openGen = ++_openGeneration;
   if (ws) { ws.close(); ws = null; }
+  // History and replay are one source or the other, never both — and this
+  // function ALWAYS reloads history (`loadAndRenderHistory` below, which wipes
+  // and re-renders every persisted message). A REST row carries no seq, so the
+  // watermark left over from the previous socket still points at whatever we
+  // last saw live; sending it as `last_seq` asks the server to replay every
+  // frame of a turn that COMPLETED while we were away, and those tokens stream
+  // into a brand-new bubble on top of the copy the reload just drew. Dropping
+  // it here rather than at each call site is what makes that impossible: the
+  // reconnect path used to do this for itself, and the paths that did not —
+  // `ensureWsReady` after a drop, and switching to another chat and back —
+  // are where the duplicated answer came from. Nothing is lost: an in-flight
+  // turn is re-sent from `attach`'s own turn buffer regardless of `last_seq`,
+  // and unanswered approval cards are replayed explicitly.
+  lastSeenSeqByChat.delete(chatId);
   // The streaming pointers belong to the conversation being left: without
   // this, a pending 150 ms tick paints into a node the wipe below detaches,
   // and a token arriving on the new socket (no submit in between) appends
@@ -3308,6 +3480,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // Only a genuinely different conversation starts out "no turns yet";
   // loadAndRenderHistory raises the flag again if this one has messages.
   if (_switchingSession) _sessionHasTurns = false;
+  // ...and nothing is known about the new conversation's emptiness until its
+  // history request answers. Cleared on EVERY open, switch or not: a
+  // `full_refresh` re-opens the same conversation and its fetch can fail too.
+  _sessionEmptyConfirmed = false;
   // #1914: mirror `_sessionHasTurns` into the URL right away rather than
   // waiting on loadAndRenderHistory below — a history/sidebar/palette/
   // deep-link open of an ALREADY-started conversation (the common case,
@@ -3334,7 +3510,17 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // rather than dropping the reader on the "Ask anything" hero with the
   // conversation they asked for silently missing (#1973).
   if (restoring && !hydrated.ok) {
-    _renderRestoreFailure(hydrated.error);
+    // An auth failure has already been explained accurately by
+    // `handleExpiredSession`; every ORDINARY restore failure (404, a 5xx)
+    // still gets the panel, which is the case it was written for.
+    if (!hydrated.authHandled) {
+      _renderRestoreFailure(hydrated.error);
+    } else if (hydrated.authStatus !== 401) {
+      // Handled, but nothing is coming to replace the page: a 403 is the
+      // reader's final state here, so it needs the cleanup too or the
+      // inaccessible session stays current over an empty transcript.
+      _renderAccessDeniedRestore();
+    }
     return;
   }
   // A recovery nobody asked for must not cost the reader their transcript.
@@ -3372,6 +3558,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       // review). Keep the transcript, the id and the URL, and say it is
       // retryable: sending a message re-mints a ticket via ensureWsReady,
       // and so does a reload of this same URL.
+      // An expired login cannot be retried by sending another message, which
+      // is what the resume copy tells the reader to do — so it is handled
+      // first and the retryable-failure panel is skipped.
+      if (handleExpiredSession(err)) return;
       _renderResumeFailure(err.message);
       return;
     }
@@ -3388,6 +3578,9 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // guard could not do (#2156).
   _reattachGuessedTurn = !!turnInFlight;
   setTurnInFlight(!!turnInFlight, { immediate: true });
+  // Arms the reconciliation check in handleFrame's `ready`/`runner_ready`
+  // case — see `_historyRecheckPending`'s own comment.
+  _historyRecheckPending = true;
 
   // Reconnect replay (wave-2F task 3): tell the server the highest seq we
   // already saw for this chat so it can resend anything we missed (or
@@ -3497,6 +3690,36 @@ function handleFrame(frame) {
         _reattachGuessedTurn = true;
         setTurnInFlight(true, { immediate: true });
       }
+      // Reconcile the REST-fetch-to-attach gap (see `_historyRecheckPending`).
+      // Consumed on the first ready/runner_ready after every open, whichever
+      // it is — a later `ready` broadcast this tab was never gated for (a
+      // resume-from-pause, e.g.) must not retrigger this.
+      if (_historyRecheckPending) {
+        _historyRecheckPending = false;
+        // `_turnInFlight` (read AFTER the reattach-guess correction above, so
+        // a guess this frame just proved wrong doesn't count) catches a
+        // submit whose turn has already started; `_localSubmitPending`
+        // catches one that hasn't yet — a fresh chat's own first send draws
+        // its bubble right after `ensureWsReady()` resolves, but settling any
+        // attachments and the (network-round-trip) onboarding check both run
+        // BEFORE `_turnInFlight` goes true, and either can let this exact
+        // `ready` land first with the server's honest "nothing running yet".
+        // Every other case this reconciles — reopening a chat, reconnecting
+        // mid-idle — has no submit of its own in flight, so both flags are
+        // already false and this still fires.
+        if (frame.turn_in_flight === false && currentChatId && !_turnInFlight && !_localSubmitPending) {
+          // Recorded (not just fired) so a submit that reaches its own render
+          // point while this is still in flight can wait its turn — see
+          // `_historyRecheckInFlight`'s own comment.
+          const chatId = currentChatId;
+          const promise = loadAndRenderHistory(chatId).finally(() => {
+            if (_historyRecheckInFlight && _historyRecheckInFlight.promise === promise) {
+              _historyRecheckInFlight = null;
+            }
+          });
+          _historyRecheckInFlight = { chatId, promise };
+        }
+      }
       // Unblock any in-flight ``submitUserMessage`` that's awaiting the
       // server's confirmation that the runner is alive. Two frames fire
       // (``ready`` once after WS open, ``runner_ready`` after subprocess
@@ -3509,9 +3732,11 @@ function handleFrame(frame) {
       if (resolveServerReady) resolveServerReady();
       break;
     case "token":
+      _noteIncomingActivity();
       appendToken(frame.text);
       break;
     case "tool_call":
+      _noteIncomingActivity();
       // Data-app preview/refresh/close/credentials tools drive the split
       // pane instead of the generic "running…" tool block — suppress the
       // usual start-render for them (see handlePreviewDirective below), and
@@ -3576,6 +3801,7 @@ function handleFrame(frame) {
       break;
     }
     case "assistant_message":
+      _noteIncomingActivity();
       // A turn that COMPLETED proves the connection, so the next drop starts
       // with a full retry budget again. Deliberately not the `ready` frame: a
       // socket that merely opened proves nothing, and refilling on it would
@@ -3898,6 +4124,16 @@ function attachMessageActions(article, copyText) {
   };
   wrap.appendChild(copy);
 
+  // Thumbs up/down on a completed assistant turn (LLM observability design
+  // §3.5) — only when the article carries the turn id the client learns
+  // from the WS frames (finalizeAssistantMessage / renderMessage stamp it
+  // onto `article.dataset.turnId`). A row with no turn id (a synthetic
+  // system card, an orphaned/interrupted turn) gets no thumbs — there is
+  // nothing to key the rating on.
+  if (article.classList.contains("msg-assistant") && article.dataset.turnId) {
+    wrap.appendChild(buildFeedbackControls(article.dataset.turnId));
+  }
+
   // "↻ Ask again" — only meaningful on assistant turns; CSS keeps
   // it hidden on every assistant message except .is-latest-assistant
   // so the user sees one button at a time at the bottom of the
@@ -3925,6 +4161,107 @@ function attachMessageActions(article, copyText) {
   }
 
   appendRow();
+}
+
+/** Build the thumbs up/down control for one completed assistant turn (LLM
+ *  observability design §3.5). Verdict POSTs on click; a thumbs-down also
+ *  reveals a one-line optional comment box whose Enter/blur re-submits WITH
+ *  the comment — server-side this is the SAME `(turn_id, user_id)` row,
+ *  upserted, never a second opinion. */
+function buildFeedbackControls(turnId) {
+  const wrap = document.createElement("div");
+  wrap.className = "msg-feedback";
+  let commentInput = null;
+
+  const removeComment = () => {
+    if (commentInput) {
+      commentInput.remove();
+      commentInput = null;
+    }
+  };
+  const select = (verdict) => {
+    up.classList.toggle("is-selected", verdict === "up");
+    down.classList.toggle("is-selected", verdict === "down");
+  };
+
+  const up = document.createElement("button");
+  up.type = "button";
+  up.className = "msg-feedback-btn";
+  up.dataset.verdict = "up";
+  up.title = "Good answer";
+  up.setAttribute("aria-label", "Good answer");
+  up.innerHTML =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M2 14h2.5V6.5H2V14Z"/>' +
+    '<path d="M6 6.5l1-4a1.4 1.4 0 0 1 2.75.4V6H12a1.5 1.5 0 0 1 1.46 1.82l-.9 4.5A2 2 0 0 1 10.6 14H6V6.5Z"/>' +
+    "</svg>";
+  up.onclick = async (e) => {
+    e.stopPropagation();
+    removeComment();
+    if (await submitFeedback(turnId, "up")) select("up");
+  };
+  wrap.appendChild(up);
+
+  const down = document.createElement("button");
+  down.type = "button";
+  down.className = "msg-feedback-btn";
+  down.dataset.verdict = "down";
+  down.title = "Bad answer";
+  down.setAttribute("aria-label", "Bad answer");
+  down.innerHTML =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M14 2h-2.5v7.5H14V2Z"/>' +
+    '<path d="M10 9.5l-1 4a1.4 1.4 0 0 1-2.75-.4V10H4a1.5 1.5 0 0 1-1.46-1.82l.9-4.5A2 2 0 0 1 5.4 2H10v7.5Z"/>' +
+    "</svg>";
+  down.onclick = async (e) => {
+    e.stopPropagation();
+    if (!(await submitFeedback(turnId, "down"))) return;
+    select("down");
+    if (commentInput) return;
+    commentInput = document.createElement("input");
+    commentInput.type = "text";
+    commentInput.className = "msg-feedback-comment";
+    commentInput.maxLength = 2000;
+    commentInput.placeholder = "What was wrong? (optional)";
+    const resend = () => {
+      const comment = commentInput.value.trim();
+      if (comment) submitFeedback(turnId, "down", comment);
+    };
+    commentInput.addEventListener("click", (ev) => ev.stopPropagation());
+    commentInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        commentInput.blur();
+      }
+    });
+    commentInput.addEventListener("blur", resend);
+    wrap.appendChild(commentInput);
+    commentInput.focus();
+  };
+  wrap.appendChild(down);
+
+  return wrap;
+}
+
+/** POST one turn's verdict (LLM observability design §3.5). Resolves true on
+ *  success — callers gate the ``is-selected`` state on it so a failed submit
+ *  never shows a rating that did not actually land. */
+async function submitFeedback(turnId, verdict, comment) {
+  const body = { turn_id: turnId, verdict };
+  if (comment) body.comment = comment;
+  try {
+    await api(`/api/chat/sessions/${currentChatId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return true;
+  } catch (err) {
+    showToast(
+      err.status === 501 ? "Feedback needs the Postgres app-state backend." : "Couldn't send feedback.",
+      "warn",
+    );
+    return false;
+  }
 }
 
 /** Whether a persisted assistant row is a partial-save of an interrupted turn
@@ -3961,7 +4298,25 @@ function _isInterruptedRow(m) {
  *  the only honest one — the ordering those rows lost is not in the data, and
  *  placing cards by guess would show tool calls where they never ran.
  */
+/** Quote a value for use inside a `[attr="…"]` CSS selector. Row ids are
+ *  server-minted (`msg_<hex>`) and would need no escaping today; doing it
+ *  anyway costs one line and means a future id shape cannot turn a lookup
+ *  into a selector-syntax error. */
+function _attrValue(v) {
+  return String(v).replace(/["\\]/g, "\\$&");
+}
+
 function renderMessage(m) {
+  // One persisted row, one bubble. The transcript is drawn from two sources
+  // that can overlap — the REST history reload and whatever the socket
+  // replays — and every append path below is unconditional, so a row that
+  // arrives twice was simply drawn twice. The server has always sent the row
+  // id (`app/api/chat.py`'s history payload); nothing read it.
+  //
+  // This is a backstop, not the fix for any one bug: a bubble with NO id (the
+  // optimistic echo of a submit, a streaming answer) cannot be recognised
+  // here and still must not be drawn twice in the first place.
+  if (m.id && $("chat-messages").querySelector(`[data-message-id="${_attrValue(m.id)}"]`)) return;
   const parts = Array.isArray(m.parts) && m.parts.length ? m.parts : null;
   //: DOM nodes in the order they will be appended. Built first, appended
   //: after, so the collapse cap can measure a node that is already in the
@@ -4048,6 +4403,12 @@ function renderMessage(m) {
   const tailBubble = tailArticle.querySelector(".msg-bubble");
   if (m.role === "assistant") renderSourcesChips(tailBubble, m.sources);
 
+  // The feedback thumbs (attachMessageActions, below) key off this — a
+  // history row from GET /sessions/{id}/messages carries the same `turn_id`
+  // the live frame does (§3.2), NULL for a pre-migration row or the frozen
+  // DuckDB backend, in which case the thumbs simply don't render.
+  if (m.role === "assistant" && m.turn_id) tailArticle.dataset.turnId = m.turn_id;
+
   // Copy keeps the sources fence — provenance is record, hidden from the eye
   // only (see the note on stripSourcesFence) — but drops the next_actions
   // trailer: suggestions are chrome, and a copied transcript loses nothing
@@ -4073,6 +4434,11 @@ function renderMessage(m) {
   // than the wall it was built from. Applied AFTER the interrupted-turn note
   // is pushed, so the note lands where it belongs — outside the run, under it,
   // which is also what its position in `nodes` already says.
+  // Stamp the row id on the bubble that carries it, so a second delivery of
+  // the same row is recognisable at the top of this function. Grouping wraps
+  // nodes rather than replacing them, so the marker survives into the DOM.
+  const idCarrier = primary || nodes[0] || null;
+  if (m.id && idCarrier && idCarrier.dataset) idCarrier.dataset.messageId = String(m.id);
   for (const node of _groupConsecutiveToolCards(nodes)) $("chat-messages").appendChild(node);
   if (m.role === "assistant") _markLatestAssistant(tailArticle);
   // Measured after insertion, and against the tail article only: the cards
@@ -4232,16 +4598,20 @@ function maybeMakeCollapsible(article) {
     toggle.type = "button";
     toggle.className = "msg-toggle-collapse";
     toggle.textContent = "Show more";
+    toggle.setAttribute("aria-expanded", "false");
     toggle.onclick = (e) => {
       e.stopPropagation();
       const expanded = bubble.classList.toggle("is-expanded");
       toggle.textContent = expanded ? "Show less" : "Show more";
+      toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
     };
-    // Insert the toggle before the actions row so the actions sit
-    // beneath it visually.
-    const actions = bubble.querySelector(".msg-actions");
-    if (actions) bubble.insertBefore(toggle, actions);
-    else bubble.appendChild(toggle);
+    // The toggle sits DIRECTLY under the clipped body, not in the tail. It
+    // used to go before the actions row, which put it under the sources and
+    // assumptions rows — two rows and ~150px below the fade it undoes, where
+    // it read as a control of the assumptions list, and a reader reported the
+    // clipped answer as having "no way to expand". A control belongs next to
+    // the thing it controls: the cut is here, so the button is here.
+    body.insertAdjacentElement("afterend", toggle);
   });
 }
 
@@ -4524,6 +4894,51 @@ let thinkingEl = null;
  *  server has even received the message. */
 let _reattachGuessedTurn = false;
 let _turnInFlight = false;
+/** Armed on every `openSession` open, consumed by the very first `ready`/
+ *  `runner_ready` frame that follows. `openSession` always reloads history
+ *  from REST BEFORE the replacement socket attaches, and a turn that
+ *  completes (and persists) in exactly that gap is invisible to both
+ *  recovery paths: the REST snapshot already ran, and `last_seq`-based
+ *  replay is deliberately dropped for every open (see the comment above
+ *  `lastSeenSeqByChat.delete(chatId)`), so only a turn STILL in flight at
+ *  attach time is covered — by `_seat_sink`'s unconditional turn-buffer
+ *  resend, not by this flag. When the attach's own verdict (the `ready`
+ *  frame's `turn_in_flight`) says nothing is running, that gap might have
+ *  swallowed exactly such a turn, so the transcript is reloaded once more
+ *  to reconcile — the same "just resync from REST" answer `full_refresh`
+ *  already gives a less confident replay. Left alone when a turn IS
+ *  running: the turn buffer already covers that case, and reloading now
+ *  would wipe the streaming bubble it just started painting. */
+let _historyRecheckPending = false;
+/** `{ chatId, promise }` while the reconciliation reload above is actually
+ *  running, else `null`. That reload isn't awaited where it's kicked off —
+ *  the `ready` handler isn't async-aware of the render it might race — so
+ *  without this, a submit whose own `ensureWsReady()`/attachment wait was
+ *  already past the point `_historyRecheckPending` got consumed could reach
+ *  its render while the reconciliation's fetch is still in flight: the
+ *  reload wipes `#chat-messages` the instant it starts (synchronous, before
+ *  its own `await`), so the new bubble would land in that empty container
+ *  and the fetched history would then render either below it or (an empty
+ *  chat) replace it with the dashboard. `submitUserMessage` awaits this,
+ *  for the SAME chat, right before drawing its bubble, so the reconciled
+ *  transcript is always fully settled first — never the other way round. */
+let _historyRecheckInFlight = null;
+/** True from the moment `submitUserMessage` draws its (unpersisted)
+ *  optimistic bubble until that submit's turn is genuinely tracked — set
+ *  right before the render, cleared alongside the real `setTurnInFlight
+ *  (true, ...)`. `_turnInFlight` alone arrives too late to guard the
+ *  reconciliation above: the render happens before the onboarding check
+ *  (a network round trip) that precedes `_turnInFlight` going true, and a
+ *  `ready` landing in that gap would otherwise see `_turnInFlight` still
+ *  false. Deliberately NOT armed any earlier (before `ensureWsReady`,
+ *  during attachment settlement) — nothing of THIS submit is on screen yet
+ *  at that point, so the reconciliation must stay free to recover a turn
+ *  that finished while this chat was disconnected, which is exactly what a
+ *  reconnecting submit's own `ready` is there to do. Never cleared on the
+ *  onboarding-takeover return: that path's card is just as unpersisted as
+ *  the bubble above it, and the one-shot reconciliation this guards has
+ *  nothing left to protect against by the next open regardless. */
+let _localSubmitPending = false;
 
 /** The turn's running/stopped state, and the ONLY writer of it.
  *
@@ -4964,6 +5379,8 @@ function finalizeAssistantMessage(frame) {
     renderSourcesChips(bubble, frame && frame.sources);
     renderNextActions(bubble, extractNextActions(content).actions);
     renderFactsScopeLine(bubble);
+    // Before attachMessageActions renders the feedback thumbs off it (§3.5).
+    if (frame && frame.turn_id) article.dataset.turnId = frame.turn_id;
     attachMessageActions(article, stripNextActionsFence(content));
     _markLatestAssistant(article);
     // Every other finish path caps an over-long answer; this one must too, or
@@ -4988,6 +5405,8 @@ function finalizeAssistantMessage(frame) {
     renderSourcesChips(currentAssistantBody.closest(".msg-bubble"), frame && frame.sources);
     renderNextActions(currentAssistantBody.closest(".msg-bubble"), extractNextActions(content).actions);
     renderFactsScopeLine(currentAssistantBody.closest(".msg-bubble"));
+    // Before attachMessageActions renders the feedback thumbs off it (§3.5).
+    if (frame && frame.turn_id) currentAssistantArticle.dataset.turnId = frame.turn_id;
     // The copy row hands over the WHOLE answer — the bubble shows the tail,
     // but nobody copying "the answer" wants it cut at the last tool card.
     attachMessageActions(currentAssistantArticle, stripNextActionsFence(content));
@@ -5006,6 +5425,8 @@ function finalizeAssistantMessage(frame) {
       tool_calls: frame && frame.tool_calls,
       sources: frame && frame.sources,
       created_at: new Date().toISOString(),
+      // renderMessage stamps this onto the article for the feedback thumbs.
+      turn_id: frame && frame.turn_id,
     });
     // This fallback path (no streamed article — e.g. a tokenless turn) must
     // end in the same state as the streamed one: chips under the answer.
@@ -7095,7 +7516,7 @@ function _newSubmitId() {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function submitUserMessage(text) {
+async function submitUserMessage(text, { echo = true } = {}) {
   const submitId = _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
@@ -7153,7 +7574,12 @@ async function submitUserMessage(text) {
     // mid-send. The session is new; the conversation is not.
     _markConversationStarted();
   } catch (err) {
-    setStatus(`Could not start chat: ${err.message}`, "error");
+    // An expired login is not a broken chat — it gets its own sentence and a
+    // way out. The composer restore below still runs either way: the turn
+    // never started, so the text belongs to the reader whichever it was.
+    if (!handleExpiredSession(err)) {
+      setStatus(`Could not start chat: ${err.message}`, "error");
+    }
     showCapabilities();
     // Step 1 cleared the composer optimistically, but no turn ever started:
     // give the text back rather than destroying what they typed. A chat
@@ -7202,7 +7628,36 @@ async function submitUserMessage(text) {
   // the previous turn gets put back on the stream by their own submit, not left
   // watching a transcript that has moved on without them.
   resumeFollowingStream();
-  renderMessage({ role: "user", content: text });
+  // `echo` is false on exactly one caller: the onboarding gap-resolver's
+  // `resubmit`. That path already drew this bubble on the first pass — the
+  // draw below happens BEFORE the onboarding takeover check further down, and
+  // has to, or the resolver's card would appear above the message it is
+  // answering — so re-running the whole function to send the message for real
+  // drew the user's own text twice. One `user_msg` on the wire and one row
+  // persisted, two bubbles on screen, and a reload made the second vanish.
+  //
+  // The reverse race: the reconciliation reload above can already be running
+  // — wiping `#chat-messages` the instant it started, before this submit
+  // ever reached this line — when this point is reached. Waiting for it here
+  // is what keeps the bubble below from landing in that empty container
+  // ahead of the reconciled history (see `_historyRecheckInFlight`'s own
+  // comment). Scoped to THIS chat: a reconciliation for a conversation the
+  // reader has since switched away from is none of this submit's concern.
+  if (_historyRecheckInFlight && _historyRecheckInFlight.chatId === currentChatId) {
+    await _historyRecheckInFlight.promise;
+    // An empty result there calls `showCapabilities()` — step 1 already hid
+    // it for this submit, and nothing between here and the render below
+    // hides it again.
+    hideCapabilities();
+  }
+  // Armed here, immediately before the bubble it protects — not any earlier:
+  // a `ready` arriving anywhere before this line (waiting on `ensureWsReady`,
+  // settling attachments above) has nothing of THIS submit's on screen yet,
+  // so the reconciliation above must stay free to recover a genuinely
+  // unrelated turn that finished while this chat was disconnected. Only from
+  // here on is there an unpersisted bubble the reconciliation could wipe.
+  _localSubmitPending = true;
+  if (echo) renderMessage({ role: "user", content: text });
   lastUserText = text;
   // History stores what the user TYPED. Recalling a prompt must not re-attach
   // a path to a file this turn already consumed.
@@ -7221,8 +7676,11 @@ async function submitUserMessage(text) {
   try {
     // rawText, not the composed text: the gap resolver matches on what the
     // user typed ("add sales"), and an appended attachment line is not part
-    // of that sentence.
-    if (await onboardingOnUserMessage(rawText, {})) {
+    // of that sentence. `composedText` (the SETTLED message, attachment
+    // reference already merged in) rides along separately — the gap
+    // resolver's resubmit sends that, not `rawText`, or an attachment-only
+    // prompt would resubmit empty and never reach the model.
+    if (await onboardingOnUserMessage(rawText, { composedText: text })) {
       setTurnInFlight(false);
       return;
     }
@@ -7232,6 +7690,8 @@ async function submitUserMessage(text) {
 
   _reattachGuessedTurn = false;   // this turn is the submit's, not a reattach's guess
   setTurnInFlight(true, { immediate: true });
+  // `_turnInFlight` now stands in for it on the reconciliation guard above.
+  _localSubmitPending = false;
   // Arm the long-run nudge here — AFTER the onboarding takeover check, so a
   // turn that never reaches the model (gap resolver, "add X") doesn't start a
   // clock, and BEFORE the runner-ready wait, because a slow runner is exactly
@@ -7364,7 +7824,9 @@ async function startNewChatFromGesture() {
     _endToolGroup();
     showCapabilities();
     setThreadTitle(null);
-    setStatus(chatErrorCopy(err.message, err.code || "session_create_failed"), "error");
+    if (!handleExpiredSession(err)) {
+      setStatus(chatErrorCopy(err.message, err.code || "session_create_failed"), "error");
+    }
   }
 }
 
@@ -9633,7 +10095,7 @@ const ChatAttachments = (() => {
     hideCapabilities();
     newChat(_agentSlug).catch((err) => {
       console.error("chat: could not start a session as agent", err);
-      if (window.appToast) {
+      if (!handleExpiredSession(err) && window.appToast) {
         window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
       }
       // Put the page back. The dashboard was hidden one line up in anticipation
@@ -9654,7 +10116,7 @@ const ChatAttachments = (() => {
       const host = $("chat-messages");
       if (host) host.appendChild(el);
     },
-    resubmit: (text) => submitUserMessage(text),
+    resubmit: (text) => submitUserMessage(text, { echo: false }),
     scrollToBottom: () => maybeScrollToBottom(),
     // Unconditionally bring the newest message into view — used as a fallback
     // when maybeScrollToBottom() no-ops (user scrolled up, or the thread was

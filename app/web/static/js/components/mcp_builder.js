@@ -41,7 +41,22 @@
   ];
 
   var mount = null, draft = null, groups = null, groupsErr = false;
-  var conv = [], convBusy = false, convErr = null, convDraft = '', convChips = [];
+  var conv = [], convBusy = false, convErr = null, convDraft = '';
+  /* STARTERS. This builder used to show the model's follow-up suggestions
+     instead — "It needs a bearer token", against a source already half
+     registered — and fire the turn on click. A chip is a command whose effect
+     cannot be known until after the click, so the follow-ups are gone; these
+     are page-authored examples of what to CONNECT, shown only before the
+     admin has said anything, and clicking one fills the box rather than
+     sending it. Same rule on every builder — see skills.html. */
+  var STARTERS = [
+    'A Jira server over HTTPS with a bearer token',
+    'Our internal docs server, read-only',
+    'A command-line server the data team runs locally'
+  ];
+  function startersApply() {
+    return !editing && !conv.some(function (m) { return m.role === 'user'; });
+  }
   var convEngine = null, opened = false;
   var convPatchNote = null;    // what the last reply wrote, and what it left alone
   var llmUnavailable = false;  // latched when a turn says this instance has no model
@@ -208,7 +223,7 @@
     var opening = !text && !conv.length;
     if (!text && !opening) return;
     if (!opening) conv = conv.concat([{ role: 'user', text: text }]);
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     /* The panel as it stood when this turn was dispatched: a field the admin
        edits while it is in flight belongs to them, not to the reply. */
     var sentDraft = JSON.parse(JSON.stringify(draft));
@@ -233,9 +248,6 @@
     }).then(function (body) {
       conv = BuilderShell.trimHistory(
         conv.concat([{ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') }]));
-      // An opening turn's suggestions are invented — the author has said
-      // nothing for them to be grounded in.
-      convChips = (!opening && body.suggestions && body.suggestions.length) ? body.suggestions : [];
       convEngine = body.engine || null;
       /* Applying a patch used to be a blind merge followed by a full repaint,
          so a reply landing while the author typed took their caret and, if it
@@ -257,6 +269,9 @@
     }).catch(function (e) {
       if (e.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = e.message || 'The assistant could not answer.';
+      /* The author's own doing, not a failure to report back at them — the
+         composer coming alive with their work in it says everything. */
+      if (e.kind === 'stopped') convErr = null;
       // Hand the message back — it was cleared optimistically and, on a
       // failure, existed nowhere the author could retrieve it.
       if (text) {
@@ -1144,7 +1159,11 @@
         placeholder: llmUnavailable
           ? 'No AI is configured here — fill the configuration on the right by hand.'
           : (editing ? 'Tell me what should change…' : 'Tell me what you are connecting…'),
-        chips: convBusy || llmUnavailable ? [] : convChips,
+        chips: (convBusy || llmUnavailable || !startersApply()) ? [] : STARTERS,
+        prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
   }
 
@@ -1198,7 +1217,7 @@
     document.addEventListener('click', function (e) {
       var t = e.target.closest('[data-mcp-seg],[data-mcp-field],[data-mcp-check],[data-mcp-tool],' +
         '[data-mcp-openpick],[data-mcp-pick],[data-mcp-unpick],[data-ag-pick-close],' +
-        '[data-ag-toggle-sec],[data-ag-send],[data-ag-chip],[data-ag-back],#mcp-save,#mcp-done,' +
+        '[data-ag-toggle-sec],[data-ag-send],[data-ag-stop],[data-ag-chip],[data-ag-back],#mcp-save,#mcp-done,' +
         window.LinkedAppsPanel.SELECTOR);
       if (!t) {
         if (pickerOpen && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) closePicker();
@@ -1239,7 +1258,11 @@
         var text = box ? box.value.trim() : '';
         if (text) sendTurn(text);
       }
-      else if (t.hasAttribute('data-ag-chip')) { sendTurn(t.getAttribute('data-ag-chip')); }
+      else if (t.hasAttribute('data-ag-stop')) { BuilderShell.abortTurn(); }
+      else if (t.hasAttribute('data-ag-chip')) {
+        /* Pre-fills, never sends — same as every other builder. */
+        convDraft = BuilderShell.prefillComposer(mount, 'create', t.getAttribute('data-ag-chip'));
+      }
       else if (t.hasAttribute('data-ag-back')) { window.location.href = '/library'; }
       else if (panel().handle(t)) { /* the apps panel owns its own targets */ }
       else if (t.id === 'mcp-save') { save(); }

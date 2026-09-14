@@ -303,6 +303,64 @@ class TestBranding:
         check = _check(report, "branding")
         assert check["status"] == "ok"
 
+    def test_customized_name_that_contains_the_word_agnes_is_ok(self, seeded_app, monkeypatch):
+        """A legitimate customization can contain the product word "Agnes" as
+        part of a larger, operator-identifying name ("Acme Agnes Portal") —
+        the operator identity this check requires ("Acme") is right there.
+        Only the BARE title ("Login - Agnes") is the unattributed state,
+        indistinguishable from the OSS product itself."""
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "Acme Agnes Portal")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "ok"
+
+    def test_bare_agnes_name_is_still_an_error(self, seeded_app, monkeypatch):
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "Agnes")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "error"
+        assert "operator identity" in check["detail"]
+
+    def test_non_latin_operator_name_is_ok(self, seeded_app, monkeypatch):
+        """A non-Latin custom name must not have every identifying character
+        stripped before the filler-word check runs — `[A-Za-z0-9]+` would
+        leave nothing for a name like this, incorrectly reporting it as
+        unattributed."""
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "日本語データ分析")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "ok"
+
+    def test_underscore_only_name_is_still_an_error(self, seeded_app, monkeypatch):
+        """A run of underscores is not an identifying word — `\\w+` would
+        treat it as one and wrongly pass an unattributed title."""
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "___")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "error"
+        assert "operator identity" in check["detail"]
+
+    def test_product_word_plus_generic_filler_is_still_an_error(self, seeded_app, monkeypatch):
+        """ "Agnes Portal" is no more attributed than bare "Agnes" — "Portal"
+        is generic filler any deployment could carry, so it supplies no
+        operator identity either. Distinguishes this from the legitimate
+        "Acme Agnes Portal" case above, where "Acme" is the identity."""
+        import app.web.router as web_router
+
+        monkeypatch.setattr(web_router, "get_instance_name", lambda: "Agnes Portal")
+        report = _run(seeded_app["client"], seeded_app["admin_token"])
+        check = _check(report, "branding")
+        assert check["status"] == "error"
+        assert "operator identity" in check["detail"]
+
 
 class TestProbeProviders:
     """The provider probe helper this doctor rides on (app/auth/provider_registry)."""

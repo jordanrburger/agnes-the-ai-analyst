@@ -80,6 +80,8 @@ def ensure_semantic_drafter_user(conn: Optional[object] = None) -> dict:
 # this row is what satisfies that constraint for a profile nobody personally
 # owns.
 MEMORY_CURATOR_USER_EMAIL = "memory-curator@system.local"
+
+
 MEMORY_CURATOR_USER_NAME = "Memory Curator"
 
 

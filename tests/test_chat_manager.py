@@ -5,6 +5,7 @@ See tests/test_chat_subprocess_provider.py for precedent.
 """
 
 import asyncio
+import dataclasses
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -107,6 +108,155 @@ def test_create_session_web_does_not_archive_sessions_with_messages(
         _ = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ar = manager._repo.get_session(a.id)
         assert ar is not None and ar.archived is False
+
+    asyncio.run(_run())
+
+
+def test_create_session_web_spares_an_empty_session_that_is_open(manager: ChatManager):
+    """The GC collects ORPHANS, and an empty session somebody has open is not
+    one.
+
+    A second browser tab holds a session that has not been typed into yet;
+    the sweep archived it, the tab then filled it with real turns, and
+    nothing un-archives a row — so the conversation grew in the transcript
+    store while never appearing in its owner's history again. Everything the
+    manager can see as live is excluded now.
+    """
+
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+
+    async def _run():
+        a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        # What attaching does: the session joins the live registry. States
+        # NEW/ACTIVE/IDLE are "somebody is holding this" — the same predicate
+        # the concurrency cap counts.
+        manager._live[a.id] = LiveSession(
+            chat_id=a.id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+        b = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        ar = manager._repo.get_session(a.id)
+        br = manager._repo.get_session(b.id)
+        assert ar is not None and ar.archived is False, "a session someone has open was archived"
+        assert br is not None and br.archived is False
+
+    asyncio.run(_run())
+
+
+def test_create_session_web_still_collects_an_empty_session_nobody_holds(
+    manager: ChatManager,
+):
+    """The other half of the same rule: a DEAD live entry is a tab that is
+    gone, so its empty session is exactly the orphan this sweep was written
+    for — the fix must not turn the GC off."""
+
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+
+    async def _run():
+        a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._live[a.id] = LiveSession(
+            chat_id=a.id,
+            user_email="u@x",
+            state=SessionState.DEAD,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        ar = manager._repo.get_session(a.id)
+        assert ar is not None and ar.archived is True
+
+    asyncio.run(_run())
+
+
+def test_create_session_enforces_the_cap_an_admin_just_saved(manager: ChatManager, tmp_path, monkeypatch):
+    """The cap is resolved per create, so raising it in /admin/server-config
+    hands out the next slot without a restart — restarting to apply a limit
+    would kill every conversation currently running, which is the opposite of
+    what the operator is trying to do.
+
+    The manager's own config still says 2 throughout: what changes is the
+    overlay file the panel writes.
+    """
+    import app.instance_config as ic
+    from app.chat.manager import ConcurrencyCapHit, LiveSession
+    from app.chat.types import SessionState
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+
+    def _hold(chat_id: str) -> None:
+        """Make `chat_id` count against the cap, the way an attach does."""
+        from datetime import datetime, timezone
+
+        manager._live[chat_id] = LiveSession(
+            chat_id=chat_id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=None,
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+        )
+
+    async def _run():
+        (state / "instance.yaml").write_text("instance:\n  name: test\n")
+        ic.reset_cache()
+        # Nothing saved → the cap this process booted with (2) is in force.
+        _hold((await manager.create_session(user_email="u@x", surface=Surface.WEB)).id)
+        _hold((await manager.create_session(user_email="u@x", surface=Surface.WEB)).id)
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        # The admin raises it. No restart, no new ChatManager.
+        (state / "instance.yaml").write_text("chat:\n  concurrency_per_user: 3\n")
+        ic.reset_cache()
+        third = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _hold(third.id)
+        with pytest.raises(ConcurrencyCapHit):
+            await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+    try:
+        asyncio.run(_run())
+    finally:
+        ic.reset_cache()
+
+
+def test_create_session_skips_the_gc_when_it_cannot_see_other_gateways(manager: ChatManager, monkeypatch):
+    """The sweep fails CLOSED.
+
+    The cap fails open on a coordination outage — refusing to start a
+    conversation because a lease store is down is the worse error. This sweep
+    cannot: an incomplete "what is live" answer is a list of rows to ARCHIVE,
+    and the row it cannot see is a conversation somebody is holding on another
+    gateway. Some `Untitled chat` rows until the next create is the cheaper
+    failure (Devin review on this PR).
+    """
+    import app.chat.manager as manager_mod
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("coordination is down")
+
+    monkeypatch.setattr(manager_mod, "foreign_lease_session_ids", _boom)
+
+    async def _run():
+        abandoned = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        row = manager._repo.get_session(abandoned.id)
+        assert row is not None and row.archived is False, (
+            "the sweep ran on a partial view of what is live"
+        )
 
     asyncio.run(_run())
 
@@ -418,14 +568,26 @@ def test_crash_respawns_with_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path):
-    """Per-user sliding-window rate limit: more than rate_messages_per_hour
-    messages within the last hour from one user gets refused.
+def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatch):
+    """Per-user message-rate cap: more than rate_messages_per_hour messages
+    from one sender inside one window gets refused.
+
+    The window key is pinned for the duration of the test. The limiter buckets
+    by UTC hour (`ChatManager._msg_window_key`), so a run that happens to
+    straddle an hour boundary put the 4th message in a FRESH bucket, counted
+    it as 1, and refused nothing — the assertion below then failed with "DID
+    NOT RAISE" for a reason that had nothing to do with the code under test.
+    That is a real property of a fixed-window limiter and is documented on
+    `_msg_window_key`; it is simply not what this test is about.
     """
     from datetime import datetime, timezone
 
     from app.chat.manager import LiveSession
     from app.chat.types import SessionState
+
+    monkeypatch.setattr(
+        ChatManager, "_msg_window_key", staticmethod(lambda sender: f"chat-msgs:{sender}:test-window")
+    )
 
     conn = duckdb.connect(":memory:")
     _ensure_schema(conn)
@@ -468,6 +630,67 @@ def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path):
             await mgr.send_user_message(s.id, "msg3")
         kinds = [c.args[0].get("kind") for c in ws.send_json.call_args_list]
         assert "rate_limit" in kinds
+
+    asyncio.run(_run())
+
+
+def test_send_user_message_restores_a_session_that_was_archived_under_it(tmp_path):
+    """A conversation that receives a question belongs in its owner's history.
+
+    The empty-session GC decides "no messages" for one instant and can lose
+    the race with the message about to arrive; the row is then archived AND
+    has turns, which is in no list and which nothing ever puts back. So the
+    user-message path un-archives it — the self-heal for a race that would
+    otherwise cost the conversation.
+    """
+    from datetime import datetime, timezone
+
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    mgr = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(
+            enabled=True,
+            concurrency_per_user=5,
+            daily_anthropic_spend_usd=10**6,
+            max_session_tokens=10**9,
+        ),
+    )
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = MagicMock()
+        ws.send_json = AsyncMock()
+        mgr._live[s.id] = LiveSession(
+            chat_id=s.id,
+            user_email="u@x",
+            state=SessionState.ACTIVE,
+            handle=FakeHandle(),
+            started_at=datetime.now(timezone.utc),
+            last_activity=datetime.now(timezone.utc),
+            sinks=[SinkEntry(participant_email="u@x", sink=ws)],
+        )
+        # What losing the race looks like: the row is archived while the tab
+        # holding it is still very much alive.
+        repo.archive_session(s.id)
+        assert repo.get_session(s.id).archived is True
+
+        await mgr.send_user_message(s.id, "still here?")
+
+        restored = repo.get_session(s.id)
+        assert restored.archived is False, "an archived session that got a turn stayed hidden"
+        assert restored.message_count >= 1
+        # And it is back where its owner looks for it.
+        assert s.id in {row.id for row in repo.list_sessions("u@x")}
 
     asyncio.run(_run())
 
@@ -3520,6 +3743,91 @@ class TestRestoreContext:
             handles[0].killed = True
             await _wait_until(lambda: any(m.get("type") == "ready" for m in ws.sent))
             assert _stdin_user_texts(handles[1]) == []
+
+            await manager.kill(s.id, reason="test_done")
+            handles[1].emit_eof()
+            await attach_task
+
+        asyncio.run(_run())
+
+    def test_crash_respawn_redelivery_reuses_persisted_turn_id(self, manager: ChatManager, monkeypatch):
+        """#2365 review finding: the redelivered pending question must join
+        the SAME turn as the answer that follows it, exactly like every
+        other delivery path this PR touched (the direct send, the
+        role-split producer, the interrupted _partial_save). The stored
+        row's turn_id/id (set on Postgres, since both persist-before-deliver
+        paths mint one before the INSERT) must be threaded into
+        ``_deliver_local_user_message`` rather than letting it mint a brand
+        new one — otherwise the answer never pairs with the question it
+        answers."""
+        monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+        async def _run():
+            from app.chat.turn_context import read_turn
+
+            handles = [FakeHandle(), FakeHandle()]
+            spawn_calls = iter(handles)
+
+            async def fake_spawn(**kw):
+                return next(spawn_calls)
+
+            manager._provider.spawn = fake_spawn
+
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_task = asyncio.create_task(manager.attach(s.id, ws))
+            await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+            stored = manager._repo.append_message(session_id=s.id, role="user", content="pending question?")
+            # The DuckDB backend above always drops turn_id on write (A3) --
+            # stand in for the Postgres row, which keeps it.
+            with_turn = dataclasses.replace(stored, turn_id="turn-abc-123")
+            monkeypatch.setattr(manager._repo, "list_recent_messages", lambda *a, **k: [with_turn])
+            handles[0].emit_eof()
+            handles[0].killed = True
+            await _wait_until(lambda: any(m.get("type") == "ready" for m in ws.sent))
+            await _wait_until(lambda: "pending question?" in _stdin_user_texts(handles[1]))
+
+            assert manager._live[s.id].turn_id == "turn-abc-123"
+            record = read_turn(s.id)
+            assert record is not None
+            assert record.message_id == stored.id
+
+            await manager.kill(s.id, reason="test_done")
+            handles[1].emit_eof()
+            await attach_task
+
+        asyncio.run(_run())
+
+    def test_crash_respawn_redelivery_mints_fresh_turn_id_when_stored_row_has_none(
+        self, manager: ChatManager, monkeypatch
+    ):
+        """A legacy row written before the turn_id column existed -- and
+        every row on the frozen DuckDB backend, which drops the column on
+        write (A3) -- has turn_id=None. Redelivery must fall back to
+        minting a fresh one exactly as it always has, never deliver with a
+        None turn id."""
+        monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+        async def _run():
+            handles = [FakeHandle(), FakeHandle()]
+            spawn_calls = iter(handles)
+
+            async def fake_spawn(**kw):
+                return next(spawn_calls)
+
+            manager._provider.spawn = fake_spawn
+
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_task = asyncio.create_task(manager.attach(s.id, ws))
+            await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+            manager._repo.append_message(session_id=s.id, role="user", content="pending question?")
+            handles[0].emit_eof()
+            handles[0].killed = True
+            await _wait_until(lambda: any(m.get("type") == "ready" for m in ws.sent))
+            await _wait_until(lambda: "pending question?" in _stdin_user_texts(handles[1]))
+
+            assert manager._live[s.id].turn_id, "must still mint a fresh turn id"
 
             await manager.kill(s.id, reason="test_done")
             handles[1].emit_eof()

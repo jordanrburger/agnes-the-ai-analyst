@@ -53,6 +53,7 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_news_enabled,
+    get_onboarding_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -319,6 +320,23 @@ def _data_apps_nav_enabled() -> bool:
         return False
 
 
+def _issue_reporting_available() -> bool:
+    """Whether the "Report a problem" rail/user-menu entry and dialog should
+    render. Issue reports (``issue_reports``/``issue_comments``) are a
+    Postgres-only table pair (A3 PG-first ratchet) — a DuckDB-backed instance
+    shows no button rather than one that 501s. Read live (never cached at
+    import time), same reasoning as ``_data_apps_nav_enabled`` above: an
+    instance's app-state backend does not flip mid-process today, but the
+    live read costs nothing and keeps this in step with the source of truth
+    rather than a snapshot of it."""
+    try:
+        from src.repositories import use_pg
+
+        return bool(use_pg())
+    except Exception:
+        return False
+
+
 def _admin_setup_rail() -> object:
     """The admin's setup chain for the rail, or None.
 
@@ -371,6 +389,45 @@ def _journey_rail(user_id: object) -> object:
 
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
+
+
+def _onboarding_enabled() -> bool:
+    """Whether the unattended onboarding layer renders at all
+    (``features.onboarding_enabled``, the ``onboarding`` switch).
+
+    A Jinja global for the same reason `data_apps_enabled` above is: the three
+    surfaces it gates live in `_app_rail.html` and `_app_scripts.html`, shared
+    by both context builders (`_build_context` for `base.html`, `_chrome_ctx`
+    for `base_ds.html`/`base_page.html`), so threading it per-route would gate
+    one layout and miss the other.
+
+    Off hides the checklist card, its popover, the profile menu's "Start over
+    onboarding" entry, and stamps `window._agOnboardingEnabled = false` — which
+    is what stops `tour.js` launching or resuming a tour and
+    `chat_onboarding.js` painting the checklist. Nothing server-side is
+    disabled: `/api/chat/journey` keeps recording steps, so flipping the switch
+    back on resumes each user where they were.
+
+    Delegates to `instance_config.get_onboarding_enabled` rather than reading
+    the switch itself: `/api/admin/config-surface` resolves the same knob
+    through that function, and a second read path here is how the pages and
+    the operator-facing inventory come to disagree.
+
+    Re-read per call (not cached at import) so an admin flipping it in
+    /admin/server-config takes effect without a process restart — and so the
+    env-var override the tests set applies immediately.
+
+    True on any failure: onboarding is the pre-switch behaviour, and a config
+    read that throws must not silently retire a surface every instance has.
+    """
+    try:
+        return get_onboarding_enabled()
+    except Exception:
+        logger.warning("rail: onboarding switch unreadable — leaving onboarding on", exc_info=True)
+        return True
+
+
+templates.env.globals["onboarding_enabled"] = _onboarding_enabled
 
 
 def _is_paper_theme() -> bool:
@@ -1673,7 +1730,16 @@ async def me_connections_page(
         connected_source=connected,
         connected_name=connected_name,
         connect_error=CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
-        retry_source=retry,
+        # `retry` (the authorize URL) is useless for this one code — the
+        # authorize call would just 303 right back with the same error, since
+        # nothing about retrying changes whether a client is registered. An
+        # admin gets a link to the fix instead; a non-admin already has the
+        # fixed "contact your admin" message and no action of their own to
+        # take, so no link renders for them.
+        connect_error_admin_fix_source=(
+            retry if error_code == "client_registration_missing" and caller_is_admin else ""
+        ),
+        retry_source=retry if error_code != "client_registration_missing" else "",
     )
     return templates.TemplateResponse(request, "me_connections.html", ctx)
 
@@ -2214,6 +2280,21 @@ def _artefact_format(first_file: dict | None) -> str:
 #: this slot ever says, and they are only true of a store entity. They are also
 #: why the slot must never be overwritten with an editability phrase like
 #: "Shared with you" — see ``_library_row_base`` callers below.
+#: What the ITEM is doing, for the review queue's "Item state" column
+#: (TCRD-276). Deliberately NOT `_SKILL_VISIBILITY`: that map answers a
+#: member's "who can see this?" on their own Library row, where "Everyone" is
+#: the audience and the right word. A reviewer is asking a different question
+#: — "did we block this, or did the author just not publish it?" — and
+#: "Everyone" is not an answer to it. `hidden` is absent on purpose: it needs
+#: the submission history to disambiguate, so the route resolves it.
+#: `pending` and `hidden` are deliberately absent: both are written by more
+#: than one path and need the submission history to disambiguate, so the route
+#: resolves them off `entity_has_adverse_verdict`.
+_QUEUE_ITEM_STATE: dict[str, str] = {
+    "approved": "Published",
+    "archived": "Archived",
+}
+
 _SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
     "approved": ("workspace", "Everyone"),
     "pending": ("private", "In review"),
@@ -3202,7 +3283,7 @@ async def library_page(
                     title=s.get("name") or "",
                     description=s.get("description") or "",
                     href=f"/marketplace/flea/{s['id']}?from=library",
-                    glyph="plugins" if _etype == "plugin" else "doc",
+                    glyph={"plugin": "plugins", "agent": "agent_template"}.get(_etype, "doc"),
                     type_key=_etype,
                     type_label=_type_label,
                     origin=origin,
@@ -3695,7 +3776,7 @@ async def library_page(
                 title=inst.get("name"),
                 description=inst.get("description"),
                 href=f"/marketplace/flea/{inst['id']}?from=library",
-                glyph="doc",
+                glyph="agent_template",
                 type_key="agent",
                 # "Agent" was the row's tag while the section above it said
                 # "Agent templates" and /agents held something else entirely
@@ -4254,7 +4335,9 @@ async def library_page(
         "files": ("library", "library"),
         "skill": ("skill", "skill"),
         "plugin": ("plugin", "plugins"),
-        "agent": ("agent", "agent"),
+        # Colour stays the agent hue; the GLYPH is the template's own — the
+        # band lists role definitions, not the running agents /agents holds.
+        "agent": ("agent", "agent_template"),
         "recipe": ("recipe", "recipes"),
         "data_package": ("data", "data"),
         "data_app": ("app", "app"),
@@ -4584,14 +4667,38 @@ async def agents_page(
     if not get_agent_profiles_enabled():
         return RedirectResponse("/", status_code=302)
 
+    from app.auth.access import can_access
+    from app.resource_types import ResourceType
     from app.services.agent_ingredients import knowledge_sources_for
 
     knowledge_sources = knowledge_sources_for(user)
+    # The same predicate `require_agent_runtime_principal` answers 403
+    # `chat_access_denied` with (`app/api/agent_runtime.py`) — `can_access`,
+    # not the rail's stricter `has_explicit_grant` — so the page warns exactly
+    # the people the runtime would refuse, and no one else.
+    # "Enabled" is not "running": startup can leave `chat_config.enabled` true
+    # while `chat_manager` is None after a provider/secret/runtime failure, and
+    # every chat call then answers 503 `chat_disabled` (`app/api/chat.py::
+    # _get_manager`). But the manager is only expected HERE when this process
+    # holds the gateway role: in a role-split deployment the API replicas serve
+    # this page while the reverse proxy sends `/api/chat/*` to the gateway
+    # (deploy/caddy/Caddyfile.mtier), so an absent local manager there means
+    # "chat lives elsewhere", not "chat is down". Same split `app/main.py`
+    # applies when it decides whether to start the manager at all.
+    from app.roles import Role, role_enabled
+
+    chat_cfg = getattr(request.app.state, "chat_config", None)
+    chat_runs_here = role_enabled(Role.GATEWAY)
+    chat_started = getattr(request.app.state, "chat_manager", None) is not None
+    chat_enabled = bool(chat_cfg and chat_cfg.enabled) and (chat_started or not chat_runs_here)
+    can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
 
     ctx = _build_context(
         request,
         user=user,
         knowledge_sources=knowledge_sources,
+        chat_enabled=chat_enabled,
+        can_chat_here=can_chat_here,
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
 
@@ -6422,7 +6529,7 @@ async def catalog_table_detail(
     """
     from app.resource_types import ResourceType
     from src.access_policy import effective_schema
-    from src.rbac import get_accessible_ids
+    from src.rbac import can_access_table, get_accessible_ids
 
     table_repo = table_registry_repo()
     table = table_repo.get(table_id)
@@ -6471,10 +6578,13 @@ async def catalog_table_detail(
                     has_grant = True
     except Exception:
         logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
-    if not (is_admin or has_grant):
+    if not (is_admin or has_grant or can_access_table(user, table_id, conn)):
         # Same door the package 403 opens, same reason: the route 404s a table
         # that does not exist, so a 403 already confirms existence and naming
         # it leaks nothing while making the request-access copy worth sending.
+        # can_access_table also covers an app-owned (source_type='data_app')
+        # table's owner (or admin, already short-circuited above), same as
+        # any other read path — see src/rbac.py.
         raise HTTPException(status_code=403, detail=f"not_shared:table:{table.get('name') or table_id}")
 
     # Resolve any pairs_well_with ids to (id, name) pairs the template
@@ -7088,6 +7198,10 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
+        # "Report a problem" rail/user-menu entry + dialog — issue reports
+        # are a Postgres-only table pair (A3 PG-first ratchet), so a
+        # DuckDB-backed instance shows no button rather than one that 501s.
+        "can_report_issue": _issue_reporting_available(),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -7248,6 +7362,8 @@ async def data_app_detail_page(
     hiding it for a viewer avoids a page-load fetch that would 403).
     """
     from app.api.data_apps import _can_view, _serialize
+    from app.resource_types import ResourceType
+    from app.services.library_sharing import visibility_for
     from src.repositories import data_apps_repo, users_repo
 
     row = data_apps_repo().get_by_slug(slug)
@@ -7262,6 +7378,11 @@ async def data_app_detail_page(
     is_admin = is_user_admin(user["id"])
     is_owner = user["id"] == row["owner_user_id"]
     can_manage = is_owner or is_admin
+    # A linked app's owner_user_id is a synthetic `system` row that never
+    # matches a real visitor, so only Admin (never a "linked app owner")
+    # gets the sharing control there — the same predicate `can_manage`
+    # already encodes.
+    can_share = can_manage
 
     owner = users_repo().get_by_id(row["owner_user_id"])
     serialized = _serialize(row)
@@ -7277,6 +7398,8 @@ async def data_app_detail_page(
             "is_owner": is_owner,
             "is_admin": is_admin,
             "can_manage": can_manage,
+            "can_share": can_share,
+            "visibility": visibility_for(ResourceType.DATA_APP.value, slug),
         },
     )
 
@@ -7289,6 +7412,29 @@ async def me_memory_mining(
     """User-facing privacy control: opt in/out of having one's own session
     transcripts mined into shared corporate memory (design spec §4.4)."""
     return templates.TemplateResponse(request, "me_memory_mining.html", _chrome_ctx(request, user))
+
+
+@router.get("/me/issues", response_class=HTMLResponse)
+async def me_issues_page(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """A reporter's own "Report a problem" filings — step 3 of the issue-
+    reporting design, pulled forward on its own (see
+    docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
+
+    The page itself is a static shell: list, filter and detail are all
+    fetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,
+    ``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by
+    ``issue_pages.js`` — no new REST surface. Gated the same way the rail's
+    "Report a problem" button and dialog are: issue reports are a
+    Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
+    instance redirects home rather than rendering a page that fetches a
+    501 on load.
+    """
+    if not _issue_reporting_available():
+        return RedirectResponse("/", status_code=302)
+    return templates.TemplateResponse(request, "me_issues.html", _chrome_ctx(request, user))
 
 
 @router.get("/admin/store/lint", response_class=HTMLResponse)
@@ -7332,6 +7478,28 @@ async def store_lint_admin_page(
             "include_dismissed": include_dismissed,
         },
     )
+
+
+@router.get("/admin/issues", response_class=HTMLResponse)
+async def admin_issues_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    """The issue-report queue across every reporter — step 3 of the issue-
+    reporting design, pulled forward on its own (see ``/me/issues`` above and
+    docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
+
+    Same static-shell shape as ``/me/issues``: list, filter, detail, reply
+    and resolve all run against the EXISTING JSON API (``GET
+    /api/admin/issues``, ``GET /api/issues/{id}``, ``POST
+    /api/issues/{id}/comments``, ``POST /api/admin/issues/{id}/resolve``) via
+    ``issue_pages.js`` in its admin mode — no new REST surface. Same
+    Postgres-only gate as ``/me/issues``: a DuckDB-backed instance redirects
+    home rather than rendering a queue that would 501 on load.
+    """
+    if not _issue_reporting_available():
+        return RedirectResponse("/", status_code=302)
+    return templates.TemplateResponse(request, "admin_issues.html", _chrome_ctx(request, user))
 
 
 @router.get("/admin/studio", response_class=HTMLResponse)
@@ -11350,7 +11518,11 @@ def _shares_owned_by(owner_id: str) -> dict:
     grants = resource_grants_repo()
     items: list[dict] = []
     for a in agents_repo().list_for_user(owner_id) or []:
-        items.append({"kind": "agent", "id": a["id"], "name": a.get("name") or a["id"], "href": None})
+        # `/admin/agents#agent-<id>` — the admin inventory, which lands on
+        # this one row. Was `None` while no admin page for an agent existed.
+        items.append(
+            {"kind": "agent", "id": a["id"], "name": a.get("name") or a["id"], "href": f"/admin/agents#agent-{a['id']}"}
+        )
     for c in file_corpora_repo().list_all() or []:
         if str(c.get("created_by") or "") == owner_id:
             # `/library/{slug}` — the route resolves by SLUG, and there is
@@ -11413,6 +11585,37 @@ def _shares_owned_by(owner_id: str) -> dict:
         "kinds_covered": ["agents", "collections"],
         "kinds_missing": ["data apps", "skills"],
     }
+
+
+@router.get("/admin/agents", response_class=HTMLResponse)
+def admin_agents_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    """Every agent on the instance, whoever owns it — Content → Agents
+    (TCRD-282 / TCRD-283 item 5).
+
+    `/agents` lists the CALLER's agents; `agent` has long been a grantable
+    `ResourceType`, so an admin could grant what they could not list, and a
+    leaver's agents — with the agent PATs minted for them — were invisible.
+    Server-rendered from one batched projection
+    (`app.services.admin_agents_inventory.build_inventory`); the two admin
+    actions the rows offer live in `app/api/admin_agents.py`.
+
+    Reading other people's agents is new admin reach, so the route declares
+    a real audit action (`admin.agents_browse`) rather than an exemption.
+    Not gated on the agent-profiles toggle: a disabled instance still holds
+    seeded default agents and their tokens, and governance must reach them.
+
+    Plain ``def``, not ``async def`` — the inventory is a stack of synchronous
+    repository reads with zero ``await``s, so FastAPI offloads it to the worker
+    pool instead of blocking the event loop (Tier-1 convention,
+    `tests/test_event_loop_offload_guard.py`).
+    """
+    from app.services.admin_agents_inventory import build_inventory
+
+    ctx = _build_context(request, user=user, inventory=build_inventory())
+    return templates.TemplateResponse(request, "admin_agents.html", ctx)
 
 
 @router.get("/admin/usage")
@@ -12119,6 +12322,72 @@ async def admin_store_submissions_page(
         skip=skip,
     )
 
+    # TCRD-276: the queue could not tell a private draft from a publication
+    # candidate. `list_for_admin` has always carried the item's live
+    # `visibility_status` (its LEFT JOIN selects it as
+    # `entity_visibility_status`) and no column rendered it, so a row the
+    # author deliberately made Private sat in the Pending chip pulsing
+    # "awaiting review" and would never be published.
+    #
+    # `hidden` CANNOT be labelled off `visibility_status` alone. It is written
+    # by two opposite paths — the author choosing Private, and guardrail
+    # quarantine — and the submission history is the only thing that separates
+    # them (see `is_own_unflagged_private`, and #1177 / #1178 for the two bugs
+    # a visibility-only read already caused). On THIS page, of all pages,
+    # rendering a quarantined item as "Private" would misreport the state the
+    # queue exists to act on. So `hidden` splits on
+    # `entity_has_adverse_verdict` — the exported predicate the detail page
+    # uses, not a second copy of the rule.
+    #
+    # The split is exhaustive because `hidden` is never the default: an
+    # entity is created at `pending` (store_entities.create's default), and a
+    # normally-submitted item sits there until a verdict promotes it. `hidden`
+    # is written only by the author choosing Private at save time, or by
+    # quarantine. So a `hidden` row with a review still in flight is a private
+    # item whose review cannot publish it (`set_visibility_if_pending` only
+    # promotes from `pending`) — "Private draft" is right for it, not a gap.
+    #
+    # One call per DISTINCT item, not per row: a page of 50 submissions is
+    # usually far fewer items, and each call scans that item's whole
+    # submission chain.
+    from app.api.store import entity_has_adverse_verdict
+
+    _adverse: dict[str, bool] = {}
+    for _item in items:
+        _eid = _item.get("entity_id")
+        if not _eid:
+            # No item at all: the bundle was TTL-purged or predates entities.
+            # Any state word here would be a claim about something absent.
+            _item["entity_visibility_label"] = ""
+            continue
+        _vis = _item.get("entity_visibility_status") or ""
+        if _vis == "pending":
+            # `pending` is NOT only "awaiting a verdict". `pending_llm →
+            # blocked_llm` leaves the entity at `pending` (see the transition
+            # table in src/db.py), so a first upload that review REJECTED sat
+            # here reading "In review" — the verdict had landed and nothing
+            # was in flight. On the column added to stop this page misreporting
+            # state, and inconsistent with `blocked_inline`, which writes
+            # `hidden` and so correctly read "Quarantined".
+            if _eid not in _adverse:
+                _adverse[_eid] = entity_has_adverse_verdict(_eid)
+            _item["entity_visibility_label"] = "Rejected, not published" if _adverse[_eid] else "In review"
+        elif not _vis:
+            # The row points at an item that is GONE. A hard delete tombstones
+            # the submission (`status='deleted'`) and deliberately keeps its
+            # `entity_id` so the audit timeline and the sha256/size/verdict
+            # stay readable — so the LEFT JOIN finds no entity and yields
+            # NULL here, which is not the same as the row never having had an
+            # item. Falling through to the lookup rendered these "Unknown",
+            # on the queue's own Deleted filter where every row is one.
+            _item["entity_visibility_label"] = "Deleted"
+        elif _vis == "hidden":
+            if _eid not in _adverse:
+                _adverse[_eid] = entity_has_adverse_verdict(_eid)
+            _item["entity_visibility_label"] = "Quarantined" if _adverse[_eid] else "Private draft"
+        else:
+            _item["entity_visibility_label"] = _QUEUE_ITEM_STATE.get(_vis, "Unknown")
+
     # Resolve submitter_id → email for the active-filter chip when set.
     # (The submitter id is opaque to admins; show the human label instead.)
     submitter_email = ""
@@ -12174,11 +12443,21 @@ async def admin_store_submission_detail_page(
     # loop always picked v1, mislabeling every reupload as v1). Same
     # fix as PR #330 for the runner / override paths; we missed this
     # display site at the time.
+    # Initialised up front: the delete-scope resolver below reads `ent` on a
+    # path where it is bound, but only because of branch order.
+    ent = None
     entity_visibility_status = None
     entity_version_no = None
     submission_version_no = None
+    entity_installer_count = 0
     sibling_submissions: list = []
     if sub.get("entity_id"):
+        # How many people currently have this installed. The Delete button
+        # on this page removes the whole entity, so the confirm has to say
+        # out loud how many installs go with it (TCRD-276) — an admin
+        # triaging one queue row should never learn the blast radius after
+        # the fact.
+        entity_installer_count = user_store_installs_repo().installer_count(sub["entity_id"])
         ent = store_entities_repo().get(sub["entity_id"])
         if ent:
             entity_visibility_status = ent.get("visibility_status")
@@ -12220,6 +12499,106 @@ async def admin_store_submission_detail_page(
                         "is_current": row["id"] == submission_id,
                     }
                 )
+
+    # Which delete, if any, the queue may offer for this row (TCRD-276).
+    # Bounded to an upload nobody depends on — the spam case the button
+    # exists for. Anything published, installed or multi-version is an
+    # item-level decision, so the queue links out to the item's own page
+    # instead and triage is never one click from removing something people
+    # rely on. The 409 in app.api.admin.admin_delete_store_submission is the
+    # real guard; this only decides what to render, off the same predicate
+    # so the two cannot disagree.
+    from src.store_versions import LIVE_VISIBILITY_STATUSES, safe_to_remove_whole_item
+
+    entity_manage_url = ""
+    delete_blocked_reason = ""
+    if not sub.get("entity_id"):
+        submission_delete_scope = "record"
+    elif ent is None:
+        # The pointer is set but the item is GONE — a hard delete tombstones
+        # the submission and keeps `entity_id` for the audit timeline. Without
+        # this branch `safe_to_remove_whole_item` answered True (a missing
+        # entity row "counts as safe", which is right for the purge reclaiming
+        # debris and wrong as a UI scope signal), so the page rendered
+        # "entity gone" beside a "Delete item + all installs" button whose
+        # confirm itemised versions, bundles and votes that no longer exist.
+        # That is this ticket's own defect inverted: an action labelled for a
+        # whole item, describing the destruction of things that are not there.
+        submission_delete_scope = "gone"
+    elif safe_to_remove_whole_item(
+        sub["entity_id"],
+        subs_repo=store_submissions_repo(),
+        ents_repo=store_entities_repo(),
+        installs_repo=user_store_installs_repo(),
+    ):
+        submission_delete_scope = "item"
+    else:
+        submission_delete_scope = "elsewhere"
+        entity_manage_url = f"/marketplace/flea/{sub['entity_id']}"
+        # Say WHICH of the reasons apply, so the admin is not left guessing why
+        # Delete is absent from this row and present on another.
+        #
+        # Every reason that is true, not the first one found: an item can be
+        # published AND installed, and naming only "it is published" left the
+        # people out of a sentence whose whole job is naming who is affected —
+        # while `entity_installer_count` sat on the page already. Ordered by
+        # what an admin acts on: people first, then the public commitment,
+        # then history.
+        # Each reason carries a long form and a short one. Alone, a reason
+        # gets to explain itself ("it is published, so anyone can install
+        # it"); in a list that trailing clause turns the sentence into a
+        # run-on, because the joining commas collide with its own — "12
+        # people have it installed, it is published, so anyone can install it
+        # and it has versions...". In a list the clauses stay short and
+        # parallel, and the count already carries the weight.
+        reasons: list[tuple[str, str]] = []
+        if entity_installer_count:
+            people = (
+                f"{entity_installer_count} "
+                f"{'person has' if entity_installer_count == 1 else 'people have'} it installed"
+            )
+            reasons.append((people, people))
+        # A group grant lets its members install the item with no install
+        # row existing yet — the fifth half of the predicate, and the one
+        # an install count cannot see.
+        try:
+            from src.repositories import resource_grants_repo
+
+            granted_groups = {
+                g.get("group_id")
+                for g in resource_grants_repo().list_all(resource_type="store_entity")
+                if g.get("resource_id") == sub["entity_id"]
+            }
+        except Exception:
+            granted_groups = set()
+        if granted_groups:
+            shared = f"it is shared with {len(granted_groups)} {'group' if len(granted_groups) == 1 else 'groups'}"
+            reasons.append((f"{shared}, whose members can install it", shared))
+        if entity_visibility_status in LIVE_VISIBILITY_STATUSES:
+            if entity_visibility_status == "approved":
+                reasons.append(("it is published, so anyone can install it", "it is published"))
+            else:
+                reasons.append(
+                    (
+                        "it is archived, and people who installed it are still served it",
+                        "it is archived",
+                    )
+                )
+        # The remaining halves of `safe_to_remove_whole_item`'s bound. Only
+        # claimed when actually known — a version can exist with no submission
+        # row, so neither test implies the other.
+        if (entity_version_no or 1) > 1 or len(sibling_submissions) > 1:
+            reasons.append(("it has versions beyond this submission", "it has other versions"))
+        if len(reasons) > 1:
+            short = [r[1] for r in reasons]
+            delete_blocked_reason = ", ".join(short[:-1]) + f" and {short[-1]}"
+        elif reasons:
+            delete_blocked_reason = reasons[0][0]
+        else:
+            # The predicate refused for a reason this page cannot see (an
+            # unreadable history reads as unsafe, by design). Say that rather
+            # than inventing one.
+            delete_blocked_reason = "its history could not be read, so it is treated as depended on"
 
     other_count = store_submissions_repo().count_for_submitter(
         sub["submitter_id"],
@@ -12311,6 +12690,10 @@ async def admin_store_submission_detail_page(
         entity_visibility_status=entity_visibility_status,
         entity_version_no=entity_version_no,
         submission_version_no=submission_version_no,
+        entity_installer_count=entity_installer_count,
+        submission_delete_scope=submission_delete_scope,
+        entity_manage_url=entity_manage_url,
+        delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=sibling_submissions,
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
     )
