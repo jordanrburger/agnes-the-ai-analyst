@@ -335,6 +335,75 @@ def test_request_ids_are_unique_across_gate_instances():
     assert len(set(seen)) == 6, f"request ids collided across gate instances: {seen}"
 
 
+def test_runner_subprocess_stops_the_turn_when_nobody_answers(tmp_path):
+    """The stop, end to end through the real runner process.
+
+    The unit tests above prove the gate raises the signal; this proves the
+    TURN acts on it — the frames a client actually receives are the timeout
+    notice and nothing else. Without this the fake harness answered the
+    question gate and carried on regardless of the signal, so no subprocess
+    test could tell a stopped turn from a denied tool call (Devin Review on
+    #2484).
+    """
+
+    async def _run():
+        env = os.environ.copy()
+        env["PYTHONPATH"] = _PROJECT_ROOT + os.pathsep + env.get("PYTHONPATH", "")
+        env["AGNES_RUNNER_FAKE_AGENT"] = "1"
+        env["AGNES_SESSION_ID"] = "chat_ques_stop"
+        # Short enough to expire inside the test, and deliberately NOT the
+        # approval knob — a question expiring on that window is the
+        # regression this split exists to prevent.
+        env["AGNES_APPROVAL_TIMEOUT_SECONDS"] = "30"
+        env["AGNES_QUESTION_TIMEOUT_SECONDS"] = "1"
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "app.chat.runner",
+            "--session-id",
+            "chat_ques_stop",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+            cwd=str(tmp_path),
+        )
+        assert proc.stdin and proc.stdout
+
+        line = await asyncio.wait_for(proc.stdout.readline(), 10)
+        assert json.loads(line) == {"type": "runner_ready"}
+
+        proc.stdin.write((json.dumps({"type": "user_msg", "text": "__question__:Which color?"}) + "\n").encode())
+        await proc.stdin.drain()
+
+        req = json.loads(await asyncio.wait_for(proc.stdout.readline(), 10))
+        assert req["type"] == "question_request"
+        assert req["timeout_seconds"] == 1, "the card must label the question window, not the approval one"
+
+        # Answer nothing. The gate expires, raises the signal, and the turn
+        # ends on the notice.
+        frames = []
+        for i in range(3):
+            try:
+                frames.append(json.loads(await asyncio.wait_for(proc.stdout.readline(), 10)))
+            except TimeoutError:
+                proc.kill()
+                raise AssertionError(f"missing frame {i + 1}/3; got so far: {frames}") from None
+        by_type = {f["type"]: f for f in frames}
+        assert by_type["question_resolved"]["decision"] == "timeout"
+        assert by_type["error"]["kind"] == "human_input_timeout"
+        assert by_type["error"]["message"] == TURN_STOPPED_NO_ANSWER
+        assert "done" in by_type
+        # The point of the whole change: no answer was invented.
+        assert "assistant_message" not in by_type, f"the turn produced an answer anyway: {frames}"
+
+        proc.stdin.close()
+        rc = await asyncio.wait_for(proc.wait(), 10)
+        assert rc == 0
+
+    asyncio.run(_run())
+
+
 def test_runner_subprocess_roundtrip(tmp_path):
     """Full stdin round-trip through the fake-agent runner: __question__:
     trigger → question_request frame out → question_answer in →

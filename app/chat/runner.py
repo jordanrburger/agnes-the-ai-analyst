@@ -315,6 +315,18 @@ TURN_STOPPED_NO_ANSWER = (
     'Reply with your answer — or type "continue" — and it will pick up from this point.'
 )
 
+#: Same moment, but the stop did not land. Both runtimes reach for the stop
+#: through a channel that can fail (an SDK control request; an HTTP POST to
+#: the engine), and both swallow that failure so a recovery path cannot be
+#: killed by it. What must NOT be swallowed is the claim to the reader: a
+#: turn still running while the transcript says "Agnes stopped here" is worse
+#: than no notice at all, because the next thing they see is work they think
+#: was cancelled (Devin Review on #2484).
+TURN_STOP_FAILED_NO_ANSWER = (
+    "No answer provided. Agnes tried to stop this turn and could not, so it may keep going — "
+    "press Stop if it does. Your answer is still welcome; reply and it will be picked up."
+)
+
 
 class TurnStopSignal:
     """The two human gates' shared "nobody is answering" latch.
@@ -1592,6 +1604,7 @@ async def _fake_agent_loop(
     tool_calls_per_turn: int = 50,
     gate: "ApprovalGate | None" = None,
     question_gate: "QuestionGate | None" = None,
+    stop_signal: "TurnStopSignal | None" = None,
 ) -> None:
     """Used by tests via AGNES_RUNNER_FAKE_AGENT=1. Echoes user_msg back.
 
@@ -1608,7 +1621,25 @@ async def _fake_agent_loop(
       synthetic AskUserQuestion input so tests exercise the real stdin
       round-trip (question_request out → question_answer in) without the
       SDK.
+
+    Both gate triggers also honour ``stop_signal``: when a round-trip ends
+    with nobody having answered, the turn emits the human-timeout error
+    frame and produces NO assistant_message, which is what the real loop's
+    interrupt does. Modelling it here is the difference between a subprocess
+    test that can see the stop and one that can only see the gate's return
+    value (Devin Review on #2484). There is no SDK client to interrupt, so
+    "stopping" is simply not emitting the answer the real turn never gets to
+    finish.
     """
+
+    def _turn_stopped() -> bool:
+        """True when a gate gave up on an absent human during this turn."""
+        return stop_signal is not None and stop_signal.stop_requested.is_set()
+
+    def _emit_stop_notice() -> None:
+        _emit({"type": "error", "kind": "human_input_timeout", "message": TURN_STOPPED_NO_ANSWER})
+        _emit({"type": "done"})
+
     while True:
         frame = await queue.get()
         if frame.get("type") == "_eof":
@@ -1621,11 +1652,18 @@ async def _fake_agent_loop(
             continue
         if frame.get("type") == "user_msg":
             text = frame.get("text", "")
+            # Same turn boundary the real loop keeps: a new message means the
+            # user is back, so no turn inherits the previous one's give-up.
+            if stop_signal is not None:
+                stop_signal.reset()
             if text.startswith("__approval__:") and gate is not None:
                 command = text.split(":", 1)[1]
 
                 async def _run_gate(cmd: str) -> None:
                     out = await gate.check({"tool_name": "Bash", "tool_input": {"command": cmd}}, None, {})
+                    if _turn_stopped():
+                        _emit_stop_notice()
+                        return
                     decision = (out.get("hookSpecificOutput") or {}).get("permissionDecision", "allow")
                     _emit({"type": "assistant_message", "content": f"gate:{decision}"})
                     _emit({"type": "done"})
@@ -1650,6 +1688,9 @@ async def _fake_agent_loop(
                             ]
                         }
                     )
+                    if _turn_stopped():
+                        _emit_stop_notice()
+                        return
                     _emit(
                         {
                             "type": "assistant_message",
@@ -1956,15 +1997,21 @@ async def _real_agent_loop(
             flush=True,
         )
 
-    async def _interrupt(client) -> None:
+    async def _interrupt(client) -> bool:
         # interrupt() is a coroutine — an un-awaited call never reaches the
         # CLI and the turn keeps running (the historical cancel-does-nothing
         # bug). Best-effort: a cancel racing the turn's natural end must not
         # kill the runner.
+        #
+        # Returns whether the control request landed. The cancel path ignores
+        # that (the user pressed Stop and is watching), but the human-timeout
+        # path must not tell the reader a turn stopped when it did not.
         try:
             await client.interrupt()
+            return True
         except Exception as exc:  # noqa: BLE001
             print(f"interrupt failed: {exc}", file=sys.stderr, flush=True)
+            return False
 
     async with ClaudeSDKClient(options=ClaudeAgentOptions(**options_kwargs)) as client:
         # ``__aenter__`` above already connected (empty-stream streaming mode)
@@ -2063,19 +2110,29 @@ async def _real_agent_loop(
                         # Stop does, rather than let the model spend the rest
                         # of it acting on answers it made up.
                         stop_task = None
-                        _emit(
-                            {
-                                "type": "error",
-                                "kind": "human_input_timeout",
-                                "message": TURN_STOPPED_NO_ANSWER,
-                            }
-                        )
                         if gate is not None:
                             gate.cancel_all()
                         if question_gate is not None:
                             question_gate.cancel_all()
+                        # The notice goes out AFTER the interrupt, and says
+                        # which of the two things happened. Emitting it first
+                        # meant a failed control request still announced a
+                        # stopped turn (Devin Review on #2484).
+                        stopped = await _interrupt(client)
+                        # Unconditionally True even when the interrupt did not
+                        # land, and deliberately: all it governs is whether a
+                        # turn_task exception is swallowed, and an interrupt
+                        # racing the turn's natural end raises for a perfectly
+                        # benign reason. Letting that kill the runner would
+                        # trade a missed stop for a respawned session.
                         interrupted_this_turn = True
-                        await _interrupt(client)
+                        _emit(
+                            {
+                                "type": "error",
+                                "kind": "human_input_timeout",
+                                "message": TURN_STOPPED_NO_ANSWER if stopped else TURN_STOP_FAILED_NO_ANSWER,
+                            }
+                        )
                     if ft.done():
                         next_frame_task = None
                         mid = ft.result()
@@ -2642,6 +2699,7 @@ async def amain() -> None:
             tool_calls_per_turn=tool_calls_per_turn,
             gate=gate,
             question_gate=question_gate,
+            stop_signal=stop_signal,
         )
     else:
         loop_fn = _select_harness(os.environ.get("AGNES_HARNESS"))

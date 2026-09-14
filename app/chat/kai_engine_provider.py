@@ -636,10 +636,25 @@ class KaiEngineHandle:
             "timeout",
             reason=runner.question_timeout_message(self._question_timeout_seconds),
         )
+        # Set BEFORE the post, exactly as the `cancel` branch does: the engine
+        # reports an interrupted run as an SSE `error` event, and `_translate`
+        # suppresses those only while this flag is up. Without it one
+        # successful stop reached the reader as an amber "no answer provided"
+        # AND a red engine-failure notice (Devin Review on #2484).
+        self._stop_requested = True
+        stopped = await self._stop_within_budget("question-timeout")
+        if not stopped:
+            # Nothing was interrupted, so there is no interruption error to
+            # suppress — and leaving the flag up would swallow a genuine
+            # engine error for the rest of a turn that is still running.
+            self._stop_requested = False
         self.stdout.feed_frame(
-            {"type": "error", "kind": "human_input_timeout", "message": runner.TURN_STOPPED_NO_ANSWER}
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+            }
         )
-        await self._stop_within_budget("question-timeout")
 
     async def _resolve_question(
         self,
@@ -733,8 +748,8 @@ class KaiEngineHandle:
                 exc_info=True,
             )
 
-    async def _stop_within_budget(self, why: str) -> None:
-        """Post a stop, bounded and best-effort.
+    async def _stop_within_budget(self, why: str) -> bool:
+        """Post a stop, bounded and best-effort. True when it landed.
 
         Every caller is already recovering from something — a teardown, an
         orphaned turn, a read timeout, a failed turn — so the stop must not
@@ -748,9 +763,10 @@ class KaiEngineHandle:
         its own recovery, which is worse.
         """
         try:
-            await asyncio.wait_for(self._post_stop(), _STOP_BUDGET_SECONDS)
+            return await asyncio.wait_for(self._post_stop(), _STOP_BUDGET_SECONDS)
         except Exception:  # noqa: BLE001 - includes TimeoutError; recovery is best-effort
             logger.warning("kai engine handle: %s stop did not complete for %s", why, self._chat_id)
+            return False
 
     def _spawn_side_task(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -763,7 +779,14 @@ class KaiEngineHandle:
 
     # --- engine HTTP -----------------------------------------------------------
 
-    async def _post_stop(self) -> None:
+    async def _post_stop(self) -> bool:
+        """POST the stop. Returns whether the engine accepted it.
+
+        The return is new, and only the human-timeout path reads it: every
+        other caller is already recovering from something and has nothing
+        better to do with a failure than log it. That path does — it is about
+        to tell the reader their turn stopped (Devin Review on #2484).
+        """
         try:
             token = await self._bearer()
             resp = await self._client.post(
@@ -775,8 +798,10 @@ class KaiEngineHandle:
             # the composer locked until the SSE read timeout — the user pressed
             # Stop and nothing happened, with nothing in the log either.
             resp.raise_for_status()
+            return True
         except Exception:  # noqa: BLE001 - a failed stop must not kill the handle
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
+            return False
 
     async def _post_approval(
         self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False

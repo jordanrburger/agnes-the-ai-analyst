@@ -123,6 +123,9 @@ class FakeEngine(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self.chat_requests: list[dict] = []
         self.stop_count = 0
+        #: Status POST /stop answers with. 200 unless a test wants to see
+        #: what happens when the engine refuses to stop a turn.
+        self.stop_status = 200
         self.approvals: list[dict] = []
         #: Per-turn scripts, consumed in order. Each: {"status": int,
         #: "body": dict}, {"raise": exc} or
@@ -148,6 +151,8 @@ class FakeEngine(httpx.AsyncBaseTransport):
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
         if request.method == "POST" and path.endswith("/stop"):
             self.stop_count += 1
+            if self.stop_status != 200:
+                return httpx.Response(self.stop_status, json={"message": "cannot stop"})
             return httpx.Response(200, json={"stopped": True})
         if request.method == "POST" and path.endswith("/approval"):
             self.approvals.append(json.loads(body))
@@ -1517,6 +1522,112 @@ def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
                 break
             await asyncio.sleep(0.05)
         assert engine.stop_count == 1, "an unanswered question must stop the turn"
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_the_stop_suppresses_the_engines_own_interruption_error():
+    """One successful stop must reach the reader as ONE notice.
+
+    The engine reports an interrupted run as an SSE `error` event, which is
+    why the manual-cancel path raises `_stop_requested` BEFORE posting the
+    stop. The timeout path posts the same stop, so it needs the same flag —
+    without it the transcript carried the amber "no answer provided" notice
+    and a red engine-failure one for the same event (Devin Review on #2484).
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        questions = {
+            "questions": [
+                {"question": "Which region?", "header": "Region", "options": [{"label": "EU"}, {"label": "US"}]}
+            ]
+        }
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-q",
+                        "toolName": "AskUserQuestion",
+                        "input": questions,
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-q"},
+                ],
+                # Released by the test once the stop has been posted, so the
+                # engine's interruption error arrives exactly where a real
+                # one would: after the stop.
+                "gate": gate,
+                "post": [{"type": "error", "errorText": "Chat run interrupted: stop requested"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        for _ in range(60):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.stop_count == 1
+
+        gate.set()
+        frames = await _read_trailing(handle, quiet_for=0.4)
+        assert not [f for f in frames if f.get("kind") == "engine_error"], (
+            f"the engine's own interruption surfaced as a failure: {frames}"
+        )
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_stop_that_does_not_land_is_not_reported_as_a_stopped_turn():
+    """Both runtimes reach the stop through a channel that can fail, and both
+    swallow that failure so a recovery path cannot be killed by it. What must
+    not be swallowed is the claim to the reader: a turn still running while
+    the transcript says it stopped is worse than no notice (Devin Review on
+    #2484)."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.stop_status = 500
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        assert err["message"] == runner.TURN_STOP_FAILED_NO_ANSWER
+        assert err["message"] != runner.TURN_STOPPED_NO_ANSWER
+        # And the suppression flag is down again: nothing was interrupted, so
+        # a genuine engine error for the rest of this turn must still reach
+        # the reader.
+        assert handle._stop_requested is False
 
         gate.set()
         await handle.kill()

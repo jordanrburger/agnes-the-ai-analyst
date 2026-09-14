@@ -457,7 +457,11 @@ opposite of the dismissal's: stop, do not guess, do not call another tool.
 And then the turn is actually **stopped** — `TurnStopSignal.request_stop`
 on the in-sandbox path, a `POST /stop` on the `kai-agent` one — with
 `runner.TURN_STOPPED_NO_ANSWER` shown to the user: *no answer provided,
-reply or type "continue" and it picks up from there*. Asking the model
+reply or type "continue" and it picks up from there*. Both stop channels
+can fail — an SDK control request, an HTTP POST — and both swallow that
+failure so a recovery path cannot be killed by it; the notice does not
+swallow it, and says so (`TURN_STOP_FAILED_NO_ANSWER`) rather than
+claiming a turn stopped while it is still running. Asking the model
 nicely to stop is not the same as stopping it, which is the lesson the
 kai-agent engine wrote down after its own write-approval loop (AI-3432):
 a prompt-only "don't retry" nudge did not reliably hold. The old
