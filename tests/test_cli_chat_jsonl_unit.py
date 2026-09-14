@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import io
 import json
+import queue
+import threading
+import time
 
 import pytest
 
@@ -694,3 +697,180 @@ class TestRunJsonlStartup:
         out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
         assert out[1]["type"] == "FATAL" and out[1]["code"] == "startup_failed" and out[1]["session_id"] == "s-new"
         assert out[2]["type"] == "CLI_EXIT" and out[2]["exit_code"] == 1
+
+
+class TestShutdownRaceGuards:
+    """Fix-round-1 findings 1: nothing gets written after `CLI_EXIT`, ever,
+    even when a command's own lock acquisition lands *after* some other
+    trigger already ran `shutdown` to completion. Each test calls the
+    internal `_op_*`/`_run_*` method directly (bypassing `handle`'s own
+    `exited` check) to deterministically reproduce that race without real
+    threads.
+    """
+
+    def test_delete_in_flight_when_another_shutdown_wins_writes_nothing(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_delete", lambda path, **kw: _FakeResp(204))
+        h.coord.handle(j.Command("delete", "d1", {}))  # phase -> deleting; _run_delete queued but not run yet
+        assert h.coord.phase == "deleting"
+        h.coord.shutdown("eof", 0)  # a different trigger wins the race and finishes shutdown first
+        n = len(h.records())
+        h.run_control()  # d1's DELETE call now happens, and its post-DELETE write is attempted
+        assert len(h.records()) == n  # nothing new: no OP_RESULT d1, no second CLI_EXIT
+        assert h.exits == [0]  # hard_exit called exactly once, by the eof shutdown
+
+    def test_pool_op_submitted_after_shutdown_writes_nothing(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(
+            j, "api_get", lambda path, **kw: _FakeResp(200, {"state": "active", "agent_id": "a", "messages": []})
+        )
+        h.coord.shutdown("eof", 0)
+        n = len(h.records())
+        h.coord._op_history(j.Command("history", "h1", {}))  # simulates handle()'s own race window
+        assert h.pool == []  # never enqueued — shutdown would never have a chance to claim it
+        assert len(h.records()) == n
+
+    def test_delete_after_shutdown_does_not_reopen_phase_or_run_second_shutdown(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_delete", lambda path, **kw: _FakeResp(204))
+        h.coord.shutdown("eof", 0)
+        n = len(h.records())
+        h.coord._op_delete(j.Command("delete", "d9", {}))  # simulates handle()'s own race window
+        assert h.coord.phase == "closing"  # never flipped back to "deleting"
+        assert h.control == []  # _run_delete was never dispatched
+        assert len(h.records()) == n
+        assert h.exits == [0]  # hard_exit still called exactly once
+
+
+class TestMainLoop:
+    """Fix-round-1 finding 2: `_main_loop`, fed by a plain `queue.Queue` so
+    it is testable without a real stdin or real signals. Each test also
+    proves the specific scenario `_install_signal_handlers` cannot: a
+    signal that arrives while the queue is empty still produces the right
+    `CLI_EXIT` promptly, because the loop polls with `STDIN_POLL_S` rather
+    than blocking forever on an idle queue.
+    """
+
+    def test_rejected_line_becomes_bad_request_then_eof_exits(self):
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()
+        lines.put(b'{"op":"nope","op_id":"z"}\n')
+        lines.put(None)  # EOF sentinel
+        code = j._main_loop(h.coord, lines)
+        assert code == 0
+        r = h.records()
+        assert r[0]["type"] == "CLI_ERROR" and r[0]["code"] == "bad_request" and r[0]["op_id"] == "z"
+        assert r[-1]["type"] == "CLI_EXIT" and r[-1]["reason"] == "eof" and r[-1]["exit_code"] == 0
+
+    def test_exit_command_shuts_down_with_exit_0(self):
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()
+        lines.put(b'{"op":"exit","op_id":"e1"}\n')
+        code = j._main_loop(h.coord, lines)
+        assert code == 0
+        assert h.records()[-1] == {
+            "type": "CLI_EXIT",
+            "op_id": None,
+            "reason": "exit",
+            "exit_code": 0,
+            "session_id": "s1",
+        }
+
+    def test_eof_sentinel_alone_shuts_down_with_eof_0(self):
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()
+        lines.put(None)
+        code = j._main_loop(h.coord, lines)
+        assert code == 0
+        assert h.records()[-1]["reason"] == "eof" and h.records()[-1]["exit_code"] == 0
+
+    def test_signal_reason_with_empty_queue_still_shuts_down(self, monkeypatch):
+        monkeypatch.setattr(j, "STDIN_POLL_S", 0.01)  # keep the test fast
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()  # never fed — simulates an idle stdin
+        h.coord.signal_reason = "sigint"
+        code = j._main_loop(h.coord, lines)
+        assert code == 0
+        assert h.records()[-1]["reason"] == "sigint" and h.records()[-1]["exit_code"] == 130
+
+    def test_sigterm_reason_maps_to_143(self, monkeypatch):
+        monkeypatch.setattr(j, "STDIN_POLL_S", 0.01)
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()
+        h.coord.signal_reason = "sigterm"
+        code = j._main_loop(h.coord, lines)
+        assert code == 0
+        assert h.records()[-1]["reason"] == "sigterm" and h.records()[-1]["exit_code"] == 143
+
+
+class TestHardExitGuard:
+    """Fix-round-1 finding 3: `shutdown`'s real-process check must compare
+    against a reference frozen at import time (`_REAL_HARD_EXIT`), never
+    against the live `_hard_exit` module global — otherwise the sanctioned
+    `monkeypatch.setattr(j, "_hard_exit", recorder)` pattern used throughout
+    this file would arm a real 2-second `os._exit` timer inside the test
+    process (the recorder becomes indistinguishable from the real thing
+    once it *is* the live global).
+    """
+
+    def test_monkeypatched_hard_exit_never_arms_the_real_timer(self, monkeypatch):
+        armed = []
+        monkeypatch.setattr(j, "_arm_hard_deadline", lambda code: armed.append(code))
+        exits = []
+        monkeypatch.setattr(j, "_hard_exit", lambda code: exits.append(code))
+        # Mirrors what `run_jsonl` does: resolve the (now-patched) module
+        # global at Coordinator-construction time.
+        coord = j.Coordinator(
+            output=j.Output(io.BytesIO()),
+            session_id="s1",
+            turn_runner=lambda c, op_id, text: None,
+            control_runner=lambda fn: None,
+            hard_exit=j._hard_exit,
+        )
+        coord.shutdown("exit", 0)
+        assert armed == []  # the real hard-deadline timer was never armed
+        assert exits == [0]  # the injected recorder still ran
+
+
+class TestUploadLane:
+    """Fix-round-1 finding 4: `upload` no longer shares `history`'s 2-thread
+    pool (nor a semaphore) — it has its own dedicated single-thread lane,
+    so a slow upload can never leave a queued `history` stuck behind it
+    with no deadline and no record.
+    """
+
+    def test_history_behind_a_still_queued_upload_still_completes(self, monkeypatch, tmp_path):
+        # The harness's default `upload_runner` falls back to `pool_runner`
+        # (the same fake list `_Harness` uses for `history`) — this proves
+        # the *coordinator's own bookkeeping* never serializes on
+        # submission order: `history` can be run to completion while an
+        # earlier-submitted `upload` job just sits there, un-run. The real
+        # concurrency guarantee (separate threads never blocking each
+        # other) is proven directly against `_Pool` below.
+        h = _Harness()
+        monkeypatch.setattr(
+            j, "api_get", lambda path, **kw: _FakeResp(200, {"state": "active", "agent_id": "a", "messages": []})
+        )
+        h.coord.handle(j.Command("upload", "u1", {"path": str(tmp_path / "big.csv"), "kind": "data", "as_table": None}))
+        h.coord.handle(j.Command("history", "h1", {}))
+        assert len(h.pool) == 2  # both queued, neither run yet
+        h.pool[1]()  # run only the history job — the upload job (index 0) is left "blocked"/un-run
+        r = h.records()
+        assert r[-1]["type"] == "OP_RESULT" and r[-1]["op"] == "history" and r[-1]["op_id"] == "h1"
+
+    def test_pool_upload_lane_is_independent_of_history_threads(self):
+        pool = j._Pool()
+        blocking = threading.Event()
+        released = threading.Event()
+
+        def slow_upload():
+            blocking.wait(timeout=5)
+
+        def quick_history():
+            released.set()
+
+        assert pool.submit_upload(slow_upload) is True
+        time.sleep(0.05)  # let the dedicated upload thread pick the job up and block
+        assert pool.submit(quick_history) is True
+        assert released.wait(timeout=2) is True  # history finished without waiting on the blocked upload
+        blocking.set()

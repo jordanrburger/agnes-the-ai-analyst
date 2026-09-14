@@ -48,6 +48,11 @@ CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit"]
 STARTUP_QUEUE_MAX = 64
 POOL_QUEUE_MAX = 8
 POOL_SIZE = 2
+UPLOAD_QUEUE_MAX = POOL_QUEUE_MAX  # upload gets its own dedicated single-thread lane, same backpressure
+
+# reason -> exit code for a signal-triggered shutdown; the single source of
+# truth so `_install_signal_handlers` and `_main_loop` never duplicate 130/143.
+_SIGNAL_EXIT_CODES = {"sigint": 130, "sigterm": 143}
 
 
 def _env_float(name: str, default: float) -> float:
@@ -63,6 +68,7 @@ DELETE_DEADLINE_S = _env_float("DELETE_DEADLINE_S", 60.0)
 HISTORY_DEADLINE_S = _env_float("HISTORY_DEADLINE_S", 60.0)
 UPLOAD_DEADLINE_S = _env_float("UPLOAD_DEADLINE_S", 600.0)
 HARD_EXIT_S = _env_float("HARD_EXIT_S", 2.0)
+STDIN_POLL_S = _env_float("STDIN_POLL_S", 0.25)
 
 _KINDS = {"data", "image", "document"}
 
@@ -380,6 +386,17 @@ def _hard_exit(code: int) -> None:
         os._exit(code)
 
 
+# Captured once, at import time, before any test can monkeypatch the module
+# attribute `_hard_exit`. `Coordinator.shutdown` compares `self.hard_exit`
+# against *this* frozen reference (never the live `_hard_exit` global) to
+# decide whether to arm the real `os._exit` timer — comparing against the
+# live global would make `monkeypatch.setattr(j, "_hard_exit", recorder)`
+# followed by `Coordinator(hard_exit=_hard_exit, ...)` (which resolves the
+# now-patched global) arm a real 2-second timer inside the test process,
+# since `self.hard_exit is _hard_exit` would then hold for the recorder too.
+_REAL_HARD_EXIT = _hard_exit
+
+
 def _arm_hard_deadline(code: int) -> None:
     """Arm a daemon timer that force-exits after `HARD_EXIT_S` regardless.
 
@@ -441,9 +458,11 @@ class Coordinator:
 
     `outstanding` maps op_id -> op name for every queued/running `history`/
     `upload` pool job, so `shutdown` can claim terminal-record ownership of
-    each one. `pool_runner`, `control_runner`, `hard_exit` and `pool` are
+    each one. `pool_runner` (history), `upload_runner` (upload's own lane —
+    defaults to `pool_runner` when not given, which is what every test that
+    only injects `pool_runner` gets), `control_runner` and `hard_exit` are
     injected so tests can substitute recorders for the real thread pools
-    and `os._exit`; `pool_runner=None` refuses every pool op up front.
+    and `os._exit`; a `None` runner refuses every op that would use it.
     """
 
     def __init__(
@@ -455,9 +474,9 @@ class Coordinator:
         control_runner: Callable[[Callable[[], None]], None],
         archived: bool = False,
         pool_runner: Callable[[Callable[[], None]], bool] | None = None,
+        upload_runner: Callable[[Callable[[], None]], bool] | None = None,
         hard_exit: Callable[[int], None] = _hard_exit,
         cli_version: str = "unknown",
-        pool: _Pool | None = None,
     ) -> None:
         self.output = output
         self.session_id = session_id
@@ -465,9 +484,9 @@ class Coordinator:
         self.control_runner = control_runner
         self.archived = archived
         self.pool_runner = pool_runner
+        self.upload_runner = upload_runner if upload_runner is not None else pool_runner
         self.hard_exit = hard_exit
         self.cli_version = cli_version
-        self.pool = pool
         self.lock = threading.Lock()
         self.phase = "idle"
         self.generation = 0
@@ -485,7 +504,16 @@ class Coordinator:
     # ---- output ---------------------------------------------------------
 
     def emit_locked(self, record: dict) -> None:
-        """Write `record`, unless it's an `EVENT` arriving while `closing`."""
+        """Write `record`, unless already `exited`, or it's an `EVENT` arriving while `closing`.
+
+        The `exited` guard is what makes "nothing after `CLI_EXIT`" hold
+        even for a caller that reached this method through a race (its own
+        lock acquisition happened to land after `shutdown` had already
+        finished and released the lock) rather than through `handle`'s own
+        `exited` check.
+        """
+        if self.exited:
+            return
         if self.phase == "closing" and record["type"] == "EVENT":
             return
         self.output.write(record)
@@ -673,33 +701,44 @@ class Coordinator:
             cli_error(op_id, "cancel", "stale_target", "target_op_id does not refer to a cancellable turn")
         )
 
-    # ---- history / upload: the shared worker pool ------------------------
+    # ---- history / upload: the worker pool + upload's own lane -----------
 
     def _op_history(self, cmd: Command) -> None:
-        self._submit_pool_op(cmd.op_id, "history", lambda: self._run_history(cmd.op_id))
+        self._submit_pool_op(cmd.op_id, "history", lambda: self._run_history(cmd.op_id), self.pool_runner)
 
     def _op_upload(self, cmd: Command) -> None:
         op_id = cmd.op_id
         path, kind, as_table = cmd.fields["path"], cmd.fields["kind"], cmd.fields["as_table"]
-        self._submit_pool_op(op_id, "upload", lambda: self._run_upload(op_id, path, kind, as_table))
+        self._submit_pool_op(op_id, "upload", lambda: self._run_upload(op_id, path, kind, as_table), self.upload_runner)
 
-    def _submit_pool_op(self, op_id: str, op: str, job: Callable[[], None]) -> None:
-        """Enqueue one `history`/`upload` job on the shared worker pool.
+    def _submit_pool_op(
+        self, op_id: str, op: str, job: Callable[[], None], runner: Callable[[Callable[[], None]], bool] | None
+    ) -> None:
+        """Enqueue one `history`/`upload` job on its worker lane.
 
-        Claims `outstanding[op_id]` under the lock *before* handing `job`
-        to `pool_runner`, so a concurrent `shutdown` can see and terminate
-        it even if the pool has not started running it yet. `pool_runner`
-        itself performs no network or file I/O — it only enqueues; the
-        actual work happens later, off this thread, inside `job`.
+        Refuses outright once `closing` — a command that raced past
+        `handle`'s own `exited` check but only reaches this method's lock
+        acquisition after `shutdown` has already fully run (and cleared
+        `outstanding`) must never add itself to `outstanding` at that
+        point: `shutdown` would never see it, and this pool job's own
+        completion would then write its terminal record with no earlier
+        `CLI_EXIT`-ownership check to stop it — exactly the "record after
+        `CLI_EXIT`" bug this guard exists to prevent. Otherwise claims
+        `outstanding[op_id]` under the lock *before* handing `job` to
+        `runner`, so a concurrent `shutdown` can see and terminate it even
+        if the lane has not started running it yet. `runner` itself
+        performs no network or file I/O — it only enqueues; the actual
+        work happens later, off this thread, inside `job`.
         """
         with self.lock:
-            if self.pool_runner is None:
+            if self.phase == "closing":
+                return
+            if runner is None:
                 return self.emit_locked(
                     cli_error(op_id, op, "bad_request", "the command pool is unavailable", reason="queue_full")
                 )
             self.outstanding[op_id] = op
-            pool_runner = self.pool_runner
-        if pool_runner(job):
+        if runner(job):
             return
         with self.lock:
             self.outstanding.pop(op_id, None)
@@ -763,12 +802,14 @@ class Coordinator:
         self._finish_pool_op(op_id, op_result(op_id, "history", result))
 
     def _run_upload(self, op_id: str, path: str, kind: str, as_table: str | None) -> None:
-        """Pool worker body for `upload`: mirrors `chat.chat_upload`'s POST.
+        """Upload-lane worker body: mirrors `chat.chat_upload`'s POST.
 
-        A missing/unreadable file never reaches the network. At most one
-        upload runs at a time when `self.pool` is set (`upload_slot`);
-        a `Coordinator` built without a real `_Pool` (most tests) skips
-        the semaphore entirely.
+        A missing/unreadable file never reaches the network. Exclusivity
+        ("at most one upload at a time") comes from `upload_runner`'s own
+        single-threaded lane (the real `_Pool.submit_upload`) rather than a
+        semaphore here — one dedicated thread *is* the exclusion, and it
+        also means a slow upload can never occupy both of `history`'s pool
+        threads the way sharing one queue would.
         """
         from cli.commands.chat import _guess_content_type
 
@@ -783,21 +824,14 @@ class Coordinator:
         if as_table:
             data["register_as_table"] = "true"
             data["table_name"] = as_table
-        slot = self.pool.upload_slot if self.pool is not None else None
         try:
-            if slot is not None:
-                slot.acquire()
-            try:
-                with fh:
-                    resp = api_post(
-                        "/api/chat/uploads",
-                        files={"file": (p.name, fh, _guess_content_type(p))},
-                        data=data,
-                        timeout=UPLOAD_DEADLINE_S,
-                    )
-            finally:
-                if slot is not None:
-                    slot.release()
+            with fh:
+                resp = api_post(
+                    "/api/chat/uploads",
+                    files={"file": (p.name, fh, _guess_content_type(p))},
+                    data=data,
+                    timeout=UPLOAD_DEADLINE_S,
+                )
         except AgnesTransportError as exc:
             return self._finish_pool_op(
                 op_id,
@@ -849,6 +883,14 @@ class Coordinator:
     def _op_delete(self, cmd: Command) -> None:
         op_id = cmd.op_id
         with self.lock:
+            if self.phase == "closing":
+                # A command that raced past `handle`'s own `exited` check
+                # but only reaches this lock after `shutdown` already ran
+                # to completion: refuse rather than flip phase back to
+                # `"deleting"` and dispatch a `_run_delete` that would go
+                # on to run a second full `shutdown` (double `CLI_EXIT`,
+                # `hard_exit` called twice).
+                return
             if self.phase == "deleting":
                 return self.emit_locked(cli_error(op_id, "delete", "bad_request", "a delete is already in progress"))
             end_rec = self._end_turn_locked(self.turn_admitted)
@@ -862,7 +904,13 @@ class Coordinator:
         """Control-worker body for `delete`: `DELETE /sessions/{id}`.
 
         Confirmed or not, this always ends the process — an ambiguous
-        delete never returns the session to normal operation.
+        delete never returns the session to normal operation. Guarded by
+        `self.exited`: this delete may have been dispatched before some
+        *other* shutdown trigger (EOF, a signal, a `FATAL`) won the race
+        and already ran `shutdown` to completion while the `DELETE` was in
+        flight — in that case this write, and the follow-up `shutdown`
+        call, must be skipped entirely, or they land after the `CLI_EXIT`
+        that other trigger already wrote.
         """
         try:
             resp = api_delete(f"/api/v1/sessions/{self.session_id}", timeout=DELETE_DEADLINE_S)
@@ -873,6 +921,8 @@ class Coordinator:
             confirmed = 200 <= resp.status_code < 300
             error = None if confirmed else {"status": resp.status_code, "body": _response_body(resp)}
         with self.lock:
+            if self.exited:
+                return
             result: dict[str, Any] = {"confirmed": confirmed}
             if not confirmed:
                 result["error"] = error
@@ -887,21 +937,28 @@ class Coordinator:
     def shutdown(self, reason: str, exit_code: int, *, fatal: dict | None = None) -> None:
         """Claim terminal-record ownership of everything outstanding, then exit.
 
-        Idempotent: a second call returns immediately (`phase == "closing"`).
-        Order: the hard deadline is armed first, before any lock, but only
-        in the real process (`hard_exit is _hard_exit` — an injected test
-        recorder never gets a background `os._exit` timer). Then, under the
+        Idempotent: a second call returns immediately (`phase == "closing"`
+        or `self.exited` — checked as an "or" so a caller that already
+        cleared `phase` back to something else, e.g. a stale `_op_delete`
+        race, still can't re-run this). Order: the hard deadline is armed
+        first, before any lock, but only in the real process
+        (`hard_exit is _REAL_HARD_EXIT` — a *frozen* reference captured at
+        import time, so an injected test recorder can never satisfy this
+        check even when it also happens to be the current value of the
+        module-level `_hard_exit` name, e.g. after
+        `monkeypatch.setattr(j, "_hard_exit", recorder)`). Then, under the
         lock: phase -> `closing`; `FATAL` when this is a fatal shutdown; the
         in-flight turn's `TURN_END cancelled_locally`; the pending cancel's
         `OP_RESULT`; every outstanding pool op's `CLI_ERROR`, in insertion
         order; and finally `CLI_EXIT`. `self.exited` becomes True the
-        instant `CLI_EXIT` is out, and `handle()` checks it first, so no
-        command accepted afterwards produces any record at all.
+        instant `CLI_EXIT` is out, and `handle()`/`emit_locked` both check
+        it first, so no command accepted afterwards produces any record at
+        all.
         """
-        if self.hard_exit is _hard_exit:  # real process: arm before any lock
+        if self.hard_exit is _REAL_HARD_EXIT:  # real process: arm before any lock
             _arm_hard_deadline(exit_code)
         with self.lock:
-            if self.phase == "closing":
+            if self.phase == "closing" or self.exited:
                 return
             self.phase = "closing"
             if fatal is not None:
@@ -1113,42 +1170,116 @@ class _ControlWorker:
 
 
 class _Pool:
-    """`POOL_SIZE` daemon threads over a bounded queue; at most one upload in flight."""
+    """`POOL_SIZE` daemon threads for `history`, plus `upload`'s own single lane.
+
+    `upload` gets a dedicated single daemon thread with its own bounded
+    queue rather than sharing the `history` pool: a slow (up to 600 s)
+    upload occupying one pool thread plus a second queued upload occupying
+    the other would otherwise leave a `history` submitted behind them with
+    no deadline and no record until both drained — exclusivity ("at most
+    one upload in flight") falls out of there being exactly one upload
+    thread, with no separate semaphore needed.
+    """
 
     def __init__(self) -> None:
         self._q: queue.Queue[Callable[[], None]] = queue.Queue(maxsize=POOL_QUEUE_MAX)
-        self.upload_slot = threading.Semaphore(1)
+        self._upload_q: queue.Queue[Callable[[], None]] = queue.Queue(maxsize=UPLOAD_QUEUE_MAX)
         for i in range(POOL_SIZE):
-            threading.Thread(target=self._run, daemon=True, name=f"agnes-chat-pool-{i}").start()
+            threading.Thread(target=self._run, args=(self._q,), daemon=True, name=f"agnes-chat-pool-{i}").start()
+        threading.Thread(target=self._run, args=(self._upload_q,), daemon=True, name="agnes-chat-upload").start()
 
     def submit(self, fn: Callable[[], None]) -> bool:
+        return self._submit(self._q, fn)
+
+    def submit_upload(self, fn: Callable[[], None]) -> bool:
+        return self._submit(self._upload_q, fn)
+
+    @staticmethod
+    def _submit(q: queue.Queue[Callable[[], None]], fn: Callable[[], None]) -> bool:
         try:
-            self._q.put_nowait(fn)
+            q.put_nowait(fn)
             return True
         except queue.Full:
             return False
 
-    def _run(self) -> None:
+    @staticmethod
+    def _run(q: queue.Queue[Callable[[], None]]) -> None:
         while True:
-            self._q.get()()
+            q.get()()
 
 
 def _install_signal_handlers(coord: Coordinator) -> None:
     """SIGINT/SIGTERM only set a flag and arm the hard deadline — never a lock or a write.
 
-    The main loop checks `coord.signal_reason` after every `handle()` call
-    and drives the actual `shutdown()` from there.
+    The main loop (`_main_loop`) polls for `coord.signal_reason` on a short
+    timer and drives the actual `shutdown()` from there, so this fires
+    even while stdin has nothing to offer.
     """
 
-    def make(reason: str, code: int) -> Callable[[int, Any], None]:
+    def make(reason: str) -> Callable[[int, Any], None]:
+        code = _SIGNAL_EXIT_CODES[reason]
+
         def handler(signum: int, frame: Any) -> None:
             coord.signal_reason = reason
             _arm_hard_deadline(code)
 
         return handler
 
-    signal.signal(signal.SIGINT, make("sigint", 130))
-    signal.signal(signal.SIGTERM, make("sigterm", 143))
+    signal.signal(signal.SIGINT, make("sigint"))
+    signal.signal(signal.SIGTERM, make("sigterm"))
+
+
+def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[bytes | None]) -> None:
+    """Daemon thread body: push raw stdin lines into `lines`, then `None` for EOF.
+
+    Exists so the main thread (`_main_loop`) never blocks on `readline()`
+    itself — a blocked `readline()` would prevent it from ever noticing
+    `coord.signal_reason` while stdin is idle (PEP 475 restarts the read
+    after a signal handler returns, so an idle CLI's Ctrl-C would
+    otherwise produce no terminal records at all until the hard deadline
+    kills the process 2 s later).
+    """
+    for raw in iter(stream.readline, b""):
+        lines.put(raw)
+    lines.put(None)
+
+
+def _main_loop(coord: Coordinator, lines: queue.Queue[bytes | None]) -> int:
+    """Drive `coord` from a queue of raw stdin lines (`None` means EOF).
+
+    Runs on the main thread, fed by `_stdin_reader_thread`. Polls `lines`
+    with a `STDIN_POLL_S` timeout so it can check `coord.signal_reason`
+    after every line *and* after every timeout — the only way a signal
+    that arrives while stdin is idle still produces `TURN_END`/`CLI_EXIT`
+    promptly rather than only after the hard deadline.
+    """
+    seen: set[str] = set()
+    while True:
+        try:
+            raw = lines.get(timeout=STDIN_POLL_S)
+        except queue.Empty:
+            pass
+        else:
+            if raw is None:  # EOF
+                coord.shutdown("eof", 0)
+                return 0
+            raw = raw.rstrip(b"\r\n")
+            if raw:
+                parsed = parse_command(raw, seen)
+                if isinstance(parsed, Rejected):
+                    extra = {"rejected_op_id": parsed.rejected_op_id} if parsed.rejected_op_id else {}
+                    coord.emit(
+                        cli_error(parsed.op_id, None, "bad_request", parsed.message, reason=parsed.reason, **extra)
+                    )
+                elif parsed.op == "exit":
+                    coord.shutdown("exit", 0)
+                    return 0
+                else:
+                    coord.handle(parsed)
+        if coord.signal_reason is not None:
+            reason = coord.signal_reason
+            coord.shutdown(reason, _SIGNAL_EXIT_CODES.get(reason, 1))
+            return 0
 
 
 def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: int | None) -> int:
@@ -1214,35 +1345,20 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
         turn_runner=run_turn,
         control_runner=control.submit,
         pool_runner=pool.submit,
+        upload_runner=pool.submit_upload,
         hard_exit=_hard_exit,
         cli_version=cli_version,
-        pool=pool,
         archived=body.get("state") == "archived",
     )
     control.coord = coord
     _install_signal_handlers(coord)
 
+    lines: queue.Queue[bytes | None] = queue.Queue()
+    threading.Thread(
+        target=_stdin_reader_thread, args=(sys.stdin.buffer, lines), daemon=True, name="agnes-chat-stdin"
+    ).start()
     try:
-        seen: set[str] = set()
-        for raw in iter(sys.stdin.buffer.readline, b""):
-            raw = raw.rstrip(b"\r\n")
-            if not raw:
-                continue
-            parsed = parse_command(raw, seen)
-            if isinstance(parsed, Rejected):
-                extra = {"rejected_op_id": parsed.rejected_op_id} if parsed.rejected_op_id else {}
-                coord.emit(cli_error(parsed.op_id, None, "bad_request", parsed.message, reason=parsed.reason, **extra))
-                continue
-            if parsed.op == "exit":
-                coord.shutdown("exit", 0)
-                return 0
-            coord.handle(parsed)
-            if coord.signal_reason is not None:
-                signal_reason = coord.signal_reason
-                coord.shutdown(signal_reason, 130 if signal_reason == "sigint" else 143)
-                return 0
-        coord.shutdown("eof", 0)
-        return 0
+        return _main_loop(coord, lines)
     except BaseException as exc:  # noqa: BLE001 - handed to fatal_from_worker, never swallowed
         coord.fatal_from_worker(exc)
         return 1
