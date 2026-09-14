@@ -923,6 +923,41 @@ def test_attr_schema_is_built_from_the_ontology_fields():
     assert any(entry.startswith("sow_date::") for entry in built["engagement"])
 
 
+def test_attribute_floor_drops_a_forced_choice_guess():
+    """`extract_json` answers EVERY field regardless of support. Measured live:
+    a correct sow_date at 0.9996 beside an `end_date` of "Manufacturing
+    industry" at 0.006. Without a floor A1 emits the garbage too."""
+    from scripts.bench_extraction.arms.gliner import _flatten_attr_record
+
+    raw = [{"sow_date": {"text": "November 3, 2025", "confidence": 0.9996},
+            "end_date": {"text": "Manufacturing industry", "confidence": 0.006}}]
+    assert _flatten_attr_record(raw, min_confidence=0.5) == {"sow_date": "November 3, 2025"}
+    # No floor keeps both -- which is exactly the failure this guards.
+    assert len(_flatten_attr_record(raw, min_confidence=0.0)) == 2
+    # A plain scalar carries no confidence and must survive any floor.
+    assert _flatten_attr_record([{"sow_date": "November 3, 2025"}], min_confidence=0.9) == {
+        "sow_date": "November 3, 2025"
+    }
+
+
+def test_entity_floor_drops_a_low_confidence_span():
+    schema = render_for_gliner(load_model(_YAML))
+    docs, _ = load_corpus(_ROOT)
+    doc = docs[0]
+
+    class _LowConfidence(_FakeModel):
+        def extract_entities(self, text, labels, **kw):
+            start = text.index(self._name)
+            return {"entities": {"client": [
+                {"text": self._name, "start": start, "end": start + len(self._name), "confidence": 0.2}
+            ]}}
+
+    kept = GlinerArm(schema=schema, model=_FakeModel(doc.chunk_texts[0]), entity_confidence=0.5).run(doc)
+    dropped = GlinerArm(schema=schema, model=_LowConfidence(doc.chunk_texts[0]), entity_confidence=0.5).run(doc)
+    assert kept.nodes
+    assert dropped.nodes == []
+
+
 def test_flatten_attr_record_handles_every_observed_shape():
     from scripts.bench_extraction.arms.gliner import _flatten_attr_record
 
@@ -1065,7 +1100,7 @@ def valid_endpoints(edge_type: str, src_type: str, dst_type: str, schema: Gliner
     return (want_src in ("*", src_type)) and (want_dst in ("*", dst_type))
 
 
-def _flatten_attr_record(raw: Any) -> dict[str, str]:
+def _flatten_attr_record(raw: Any, *, min_confidence: float = 0.0) -> dict[str, str]:
     """`extract_json`'s real return, flattened to `{attr: value}`.
 
     OBSERVED live against fastino/gliner2.5-multi-v1 (gliner2 2.0.0), NOT
@@ -1090,8 +1125,15 @@ def _flatten_attr_record(raw: Any) -> dict[str, str]:
         for attr, value in record.items():
             if isinstance(value, list):
                 value = value[0] if value else None
+            confidence = 1.0
             if isinstance(value, dict):
+                confidence = float(value.get("confidence") or 0.0)
                 value = value.get("text")
+            # A forced-choice API answers every field; the floor is what
+            # separates "found it" from "guessed". A plain scalar (the fused
+            # create_schema path) carries no confidence and is taken as-is.
+            if confidence < min_confidence:
+                continue
             if value not in (None, "") and attr not in flat:
                 flat[attr] = str(value)
     return flat
@@ -1107,13 +1149,42 @@ def attr_schema_for(node_type: str, schema: GlinerSchema) -> dict[str, list[str]
     return {node_type: fields} if fields else {}
 
 
+#: Confidence floors. `extract_json` is a FORCED-CHOICE extractor: it returns
+#: a value for EVERY requested field whether the text supports it or not.
+#: Measured on one real chunk with the ontology's 10 engagement attributes,
+#: the correct `sow_date` came back at 0.9996 while `end_date` was
+#: "Manufacturing industry" at 0.006 and `price_note` was an unrelated clause
+#: at 0.0009. Accepting any non-empty value would populate all ten attributes,
+#: mostly with garbage, and A1's attribute accuracy would collapse for a
+#: HARNESS reason rather than a model one -- using a forced-choice API with no
+#: floor measures a misuse of the model, not the model. Entity labels need the
+#: same treatment: the client "Vantable Systems" came back typed
+#: `service_offering` at 0.60.
+#:
+#: These are TUNED ON TIER 1, which is the dev set and exists for exactly this;
+#: Tier 2 stays held out. Both values are reported in the run metadata so a
+#: result can never be read without the floor that produced it.
+DEFAULT_ENTITY_CONFIDENCE = 0.5
+DEFAULT_ATTR_CONFIDENCE = 0.5
+
+
 class GlinerArm:
     name = "A1"
 
-    def __init__(self, *, schema: GlinerSchema, model: Any, device: str = "cpu") -> None:
+    def __init__(
+        self,
+        *,
+        schema: GlinerSchema,
+        model: Any,
+        device: str = "cpu",
+        entity_confidence: float = DEFAULT_ENTITY_CONFIDENCE,
+        attr_confidence: float = DEFAULT_ATTR_CONFIDENCE,
+    ) -> None:
         self._schema = schema
         self._model = model
         self._device = device
+        self._entity_confidence = float(entity_confidence)
+        self._attr_confidence = float(attr_confidence)
 
     def run(self, doc: Document) -> ArmResult:
         started = time.perf_counter()
@@ -1126,6 +1197,8 @@ class GlinerArm:
                                                 include_confidence=True)
             for ent_type, spans in (ents.get("entities") or {}).items():
                 for span in spans:
+                    if float(span.get("confidence") or 0.0) < self._entity_confidence:
+                        continue
                     node_id = f"{ent_type}:{slug(span['text'])}"
                     types_by_id[node_id] = ent_type
                     quote = expand_to_sentence(chunk, span["start"], span["end"])
@@ -1150,7 +1223,7 @@ class GlinerArm:
                 if not fields:
                     continue
                 got = self._model.extract_json(chunk, fields, include_confidence=True) or {}
-                values = _flatten_attr_record(got.get(ent_type))
+                values = _flatten_attr_record(got.get(ent_type), min_confidence=self._attr_confidence)
                 declared = set(self._schema.attrs.get(ent_type, []))
                 for node_id, node_type in types_by_id.items():
                     if node_type != ent_type or node_id not in nodes:
@@ -1202,7 +1275,7 @@ to match reality. The fake must mirror the real contract, not define a convenien
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `.venv/bin/pytest tests/test_bench_extraction_arm_gliner.py -v -m "not slow"`
-Expected: PASS (7 passed)
+Expected: PASS (9 passed)
 
 Then install the model and run the slow test once:
 ```bash
@@ -1235,7 +1308,16 @@ git commit -m "bench: A1 GLiNER arm, chunk-scoped spans with typed endpoints"
 
 ```python
 # tests/test_bench_extraction_arm_hybrid.py
-from scripts.bench_extraction.arms.hybrid import render_span_catalogue, resolve_span_citations
+from scripts.bench_extraction.arms.base import ArmResult
+from scripts.bench_extraction.arms.hybrid import (
+    HybridArm,
+    render_span_catalogue,
+    resolve_span_citations,
+)
+from scripts.bench_extraction.corpus import Document
+
+_DOC = Document(doc_id="document:aa", stable_id="", name="n.md", path="n.md",
+                text="Acme ships widgets.", chunk_texts=["Acme ships widgets."])
 
 
 def test_catalogue_numbers_every_span_with_its_type_and_text():
@@ -1259,6 +1341,52 @@ def test_span_citations_resolve_to_the_sliced_quote_not_model_text():
               "attrs": {}, "evidence": [{"span_id": "s1"}]}]
     resolved = resolve_span_citations(edges, nodes)
     assert resolved[0]["evidence"] == [{"doc_id": "document:aa", "quote": "Acme ships widgets."}]
+
+
+def test_hybrid_caches_its_system_prompt_and_records_cache_tokens():
+    """A2's cost bar is a RATIO of A0's, and A0 caches its system prompt.
+    Denying A2 the same breakpoint would fail it for a harness reason."""
+
+    class _Recorder:
+        def __init__(self):
+            self.kwargs = None
+
+        class _M:
+            def __init__(self, outer):
+                self._outer = outer
+
+            def create(self, **kwargs):
+                self._outer.kwargs = kwargs
+
+                class _R:
+                    content = [type("B", (), {"text": "NODES\nEDGES\n"})()]
+                    usage = type("U", (), {"input_tokens": 10, "output_tokens": 2,
+                                           "cache_read_input_tokens": 7,
+                                           "cache_creation_input_tokens": 3})()
+
+                return _R()
+
+        @property
+        def messages(self):
+            return self._M(self)
+
+    class _NoSpans:
+        def run(self, doc):
+            return ArmResult()
+
+    client = _Recorder()
+    arm = HybridArm.__new__(HybridArm)
+    arm._gliner = _NoSpans()
+    arm._client = client
+    arm._model = "m"
+    arm._system = "RULES"
+    result = arm.run(_DOC)
+
+    system = client.kwargs["system"]
+    assert isinstance(system, list), "system must be a block list to carry cache_control"
+    assert system[0]["cache_control"] == {"type": "ephemeral"}
+    assert result.cache_read_tokens == 7
+    assert result.cache_creation_tokens == 3
 
 
 def test_an_unresolvable_span_citation_drops_the_fact():
@@ -1373,17 +1501,27 @@ class HybridArm:
         response = self._client.messages.create(
             model=self._model,
             max_tokens=4096,
-            system=self._system,
+            # SAME caching posture as A0. `_Extractor` puts an ephemeral
+            # breakpoint on its system prompt -- production calls that "the
+            # single largest cost lever this stage has" -- and this arm's
+            # system message is likewise byte-identical across documents.
+            # Granting A0 a cache and denying it to A2 would inflate A2's
+            # cost against a bar that is a RATIO of A0's, failing the arm for
+            # a harness reason rather than a modelling one.
+            system=[{"type": "text", "text": self._system, "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": f"CATALOGUE\n{catalogue}\n"}],
         )
         text = "".join(getattr(block, "text", "") for block in response.content)
         nodes, edges = _parse_streams(text)
+        usage = response.usage
 
         return ArmResult(
             nodes=resolve_span_citations(nodes, spans.nodes) or spans.nodes,
             edges=resolve_span_citations(edges, spans.nodes),
-            input_tokens=int(response.usage.input_tokens),
-            output_tokens=int(response.usage.output_tokens),
+            input_tokens=int(getattr(usage, "input_tokens", 0) or 0),
+            output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
+            cache_read_tokens=int(getattr(usage, "cache_read_input_tokens", 0) or 0),
+            cache_creation_tokens=int(getattr(usage, "cache_creation_input_tokens", 0) or 0),
             calls=1,
             seconds=time.perf_counter() - started,
             model=self._model,
@@ -1414,7 +1552,7 @@ def _parse_streams(text: str) -> tuple[list[dict], list[dict]]:
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `.venv/bin/pytest tests/test_bench_extraction_arm_hybrid.py -v`
-Expected: PASS (3 passed)
+Expected: PASS (4 passed)
 
 - [ ] **Step 5: Commit**
 
@@ -1917,7 +2055,7 @@ def _load_gliner(threads: int, *, device: str = "cpu"):
     return AutoExtractor.from_pretrained(_MODEL_ID, device=device)
 
 
-def _build_arms(names, schema, ontology_text, threads):
+def _build_arms(names, schema, ontology_text, threads, entity_confidence=0.5, attr_confidence=0.5):
     arms = {}
     gliner_model = _load_gliner(threads) if {"A1", "A2", "A3"} & set(names) else None
 
@@ -1937,7 +2075,8 @@ def _build_arms(names, schema, ontology_text, threads):
     if "A1" in names:
         from scripts.bench_extraction.arms.gliner import GlinerArm
 
-        arms["A1"] = GlinerArm(schema=schema, model=gliner_model)
+        arms["A1"] = GlinerArm(schema=schema, model=gliner_model,
+                               entity_confidence=entity_confidence, attr_confidence=attr_confidence)
 
     if "A2" in names:
         from anthropic import Anthropic
@@ -1988,7 +2127,8 @@ def _run(args: argparse.Namespace) -> int:
         ArmResult(nodes=list(truth["nodes"]), edges=list(truth["edges"])), truth, docs
     ).evidence_validity
 
-    arms = _build_arms(args.arms.split(","), schema, ontology_text, args.threads)
+    arms = _build_arms(args.arms.split(","), schema, ontology_text, args.threads,
+                       args.entity_confidence, args.attr_confidence)
     boards = {}
     for name, arm in arms.items():
         results = [arm.run(doc) for doc in docs]
@@ -2002,7 +2142,12 @@ def _run(args: argparse.Namespace) -> int:
     path = write_report(
         boards,
         {"tier": args.tier, "threads": args.threads, "gliner_model": _MODEL_ID,
-         "evidence_ceiling": round(ceiling, 4)},
+         "evidence_ceiling": round(ceiling, 4),
+         # Reported, never implicit: A1's numbers are meaningless without the
+         # forced-choice floors that produced them, and these were tuned on
+         # Tier 1 (the dev set) with Tier 2 held out.
+         "entity_confidence": args.entity_confidence,
+         "attr_confidence": args.attr_confidence},
         out,
     )
     print(f"wrote {path}")
@@ -2057,6 +2202,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--arms", default="A0,A1")
     run.add_argument("--threads", type=int, default=2, help="torch threads; 2 models the worker container")
     run.add_argument("--seed", type=int, default=7)
+    run.add_argument("--entity-confidence", type=float, default=0.5, dest="entity_confidence",
+                     help="A1/A2/A3 entity span floor; reported in the run metadata")
+    run.add_argument("--attr-confidence", type=float, default=0.5, dest="attr_confidence",
+                     help="A1 extract_json floor; extract_json answers every field regardless of support")
     run.add_argument("--out", default="build/bench")
     run.set_defaults(func=_run)
 
