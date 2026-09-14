@@ -51,4 +51,13 @@ def build_arm(spec: ModelSpec, *, schema: GlinerSchema, ontology_yaml: Path) -> 
             device=device,
             name=spec.key,
         )
-    raise ValueError(f"unknown adapter {spec.adapter!r} for model {spec.key!r}; known adapters: span")
+    if spec.adapter == "llm":
+        from scripts.bench_extraction.adapters.llm import LlmAdapter, build_client
+
+        return LlmAdapter(
+            ontology_yaml=ontology_yaml,
+            client=build_client(spec.config.get("provider", "anthropic")),
+            model=spec.config["model"],
+            name=spec.key,
+        )
+    raise ValueError(f"unknown adapter {spec.adapter!r} for model {spec.key!r}; known adapters: span, llm")

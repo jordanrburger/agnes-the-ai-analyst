@@ -37,6 +37,24 @@ def test_registry_parses_declared_models(registry_file):
     assert reg["spanmodel"].config["checkpoint"] == "some/checkpoint"
 
 
+def test_build_arm_wires_a_span_model_through_the_registry(registry_file, monkeypatch):
+    """`build_arm`'s span branch, exercised end-to-end from a registry entry
+    to a constructed adapter -- previously verified only by inspection."""
+    monkeypatch.setattr(
+        "scripts.bench_extraction.adapters.span.load_span_model",
+        lambda checkpoint, *, device="cpu": object(),
+    )
+    from scripts.bench_extraction.adapters.span import SpanAdapter
+
+    schema = render_for_gliner(load_model(_YAML))
+    reg = load_registry(registry_file)
+    arm = build_arm(reg["spanmodel"], schema=schema, ontology_yaml=_YAML)
+    assert isinstance(arm, SpanAdapter)
+    assert arm.name == "spanmodel"
+    assert arm.entity_confidence == 0.4
+    assert arm.attr_confidence == 0.6
+
+
 def test_span_adapter_passes_descriptions_not_bare_type_names(registry_file):
     """Giving one model bare type names while another gets the full ontology
     means they are not being asked the same question — and the type-name
