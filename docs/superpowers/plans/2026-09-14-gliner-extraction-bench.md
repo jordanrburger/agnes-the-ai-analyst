@@ -14,7 +14,7 @@
 
 - **Tier 2 is OUT OF SCOPE.** This plan builds Tier 1 (23-doc dev set) and Tier 1b (noise-injected). The 1,000-doc held-out verdict run is a separate approval.
 - **Never re-implement production logic — import it.** A0 that drifts from production is a strawman and voids the comparison (spec §3).
-- **`gliner2` is NOT added to `pyproject.toml`.** It pulls torch; adding it forces a `uv lock` and inflates every CI install for an experiment. Install into the local venv only: `.venv/bin/pip install "gliner2[local]"`. All GLiNER imports are lazy and inside functions. Tests use `pytest.importorskip("gliner2")`.
+- **`gliner2` is NOT added to `pyproject.toml`.** It pulls torch; adding it forces a `uv lock` and inflates every CI install for an experiment. Install into the local venv only: `uv pip install --python .venv/bin/python "gliner2[local]"` — this venv is a **uv venv with no `pip` module**, so `.venv/bin/pip` does not exist and `uv pip` is the only working form. `uv pip install` does NOT modify `pyproject.toml` or `uv.lock`, so CI's blocking lock-check is unaffected. All GLiNER imports are lazy and inside functions. Tests use `pytest.importorskip("gliner2")`.
 - **Model id is pinned:** `fastino/gliner2.5-multi-v1`. Never `gliner2.5-base-v1` (the docs' example checkpoint, English-oriented).
 - **All prices come from `src/llm_pricing.cost_usd`.** Never hardcode a per-token rate.
 - **Comparisons are against A0 re-measured in the same tier**, never against the documented historical $0.0542/doc (spec §1 — that figure predates `repair_verbatim_failures` shipping).
@@ -1073,7 +1073,7 @@ Expected: PASS (5 passed)
 
 Then install the model and run the slow test once:
 ```bash
-.venv/bin/pip install "gliner2[local]"
+uv pip install --python .venv/bin/python "gliner2[local]"
 .venv/bin/pytest tests/test_bench_extraction_arm_gliner.py -v -m slow
 ```
 
@@ -1935,7 +1935,7 @@ git commit -m "bench: runner, report and CPU speed harness"
 - [ ] **Step 1: Install the model**
 
 ```bash
-.venv/bin/pip install "gliner2[local]"
+uv pip install --python .venv/bin/python "gliner2[local]"
 ```
 
 Confirm: `.venv/bin/python -c "from gliner2 import AutoExtractor; print('ok')"`
