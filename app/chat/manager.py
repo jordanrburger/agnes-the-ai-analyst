@@ -1478,6 +1478,15 @@ class ChatManager:
         def _remaining() -> float | None:
             return None if deadline is None else deadline - time.monotonic()
 
+        # Pre-warms go first, before any session is drained. They are
+        # speculative work nobody is waiting on, so a drain must neither wait on
+        # one nor let it keep running against a half-torn-down process — and
+        # cancelling them up front frees whatever they hold for the real drain
+        # that follows. Cancelled tasks settle immediately (the pre-warm body
+        # catches `Exception`, not `BaseException`), so this costs the budget
+        # nothing in practice; it is bounded anyway rather than trusted to.
+        await self._cancel_prewarms(_remaining())
+
         # The idle reaper pauses/kills sessions on its own 60s tick. Leaving
         # it running across the drain lets it mutate the very sessions this
         # loop is walking (and leaves a task pending when the loop closes),
@@ -1532,6 +1541,32 @@ class ChatManager:
                     # one was cancelled mid-drain, so it counts as undrained.
                     self._log_drain_budget_exhausted(handled - {chat_id})
                     return
+
+    async def _cancel_prewarms(self, remaining: float | None) -> None:
+        """Cancel every in-flight pre-warm and wait for them to settle.
+
+        Bounded by whatever is left of the drain budget: a pre-warm holds an
+        HTTP client mid-request, and the point of cancelling is to close it on
+        the way out rather than leave it to loop teardown. A task that somehow
+        outlives its cancellation must not then hold the whole shutdown.
+        """
+        prewarms = list(self._prewarm_tasks)
+        if not prewarms:
+            return
+        for task in prewarms:
+            task.cancel()
+        # `asyncio.wait`, not `wait_for(gather(...))`: on timeout `wait_for`
+        # cancels what it is waiting on and then AWAITS that cancellation, so a
+        # task that swallows `CancelledError` would hold the shutdown open
+        # through the very bound meant to stop it. `wait` just returns what is
+        # still pending and leaves it to the dying process.
+        _done, pending = await asyncio.wait(
+            prewarms, timeout=None if remaining is None else max(remaining, 0.0)
+        )
+        if pending:
+            logger.warning(
+                "chat shutdown: %d pre-warm(s) did not settle within the drain budget", len(pending)
+            )
 
     async def _await_inflight_activation(self, remaining: float | None) -> bool:
         """Wait for ONE in-flight session activation to settle.
@@ -1624,17 +1659,6 @@ class ChatManager:
             await self.kill(chat_id, reason="server_shutdown")
         except Exception:
             logger.exception("error killing session %s on shutdown", chat_id)
-
-        # Pre-warms are speculative and nobody is waiting on them, so a drain
-        # must not wait on one either — but it must not leave them running
-        # against a half-torn-down process either. Cancel and collect, so the
-        # HTTP clients they hold are closed on the way out rather than left to
-        # loop teardown.
-        prewarms = list(self._prewarm_tasks)
-        for task in prewarms:
-            task.cancel()
-        if prewarms:
-            await asyncio.gather(*prewarms, return_exceptions=True)
 
     # --- attach + runtime methods (Task 5.2 / Task 8) -----------------------
 

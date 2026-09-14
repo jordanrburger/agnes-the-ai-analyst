@@ -23,6 +23,7 @@ asyncio.run() per the project convention (no pytest-asyncio).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import base64
 import hashlib
 import hmac
@@ -2172,5 +2173,75 @@ def test_prepare_does_not_latch_off_on_a_conflict():
         assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
         assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
         assert len(transport.calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_shutdown_cancels_prewarms_before_draining_sessions(tmp_path):
+    """Pre-warms are speculative, so a drain neither waits on them nor leaves
+    them running against a half-torn-down process. Cancelling first also frees
+    what they hold for the real drain."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        release = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return True
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is True
+        await asyncio.sleep(0)
+
+        await mgr.shutdown()
+
+        assert cancelled.is_set(), "shutdown must cancel an in-flight pre-warm"
+        assert not mgr._prewarm_tasks, "and collect it rather than leave it pending"
+
+    asyncio.run(_run())
+
+
+def test_shutdown_prewarm_cancellation_respects_the_drain_budget(tmp_path):
+    """A pre-warm that outlives its own cancellation must not hold the whole
+    shutdown open — which is why the wait is `asyncio.wait` and not
+    `wait_for(gather(...))`, whose timeout awaits the cancellation it just
+    requested."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        stop = asyncio.Event()
+
+        async def _stubborn(*, chat_id: str, user_email: str) -> bool:
+            # Swallows cancellation until the test lets it go — the shape the
+            # bound exists for.
+            while not stop.is_set():
+                try:
+                    await asyncio.sleep(0.05)
+                except asyncio.CancelledError:
+                    continue
+            return True
+
+        mgr._provider.prepare = _stubborn
+        mgr._provider.can_prepare = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is True
+        await asyncio.sleep(0)
+
+        started = time.monotonic()
+        await mgr.shutdown(budget_s=0.2)
+        elapsed = time.monotonic() - started
+        assert elapsed < 5, f"the budget must bound the wait, took {elapsed:.1f}s"
+
+        # Let the stubborn task finish so it does not outlive the event loop.
+        stop.set()
+        for task in list(mgr._prewarm_tasks):
+            with contextlib.suppress(Exception):
+                await task
 
     asyncio.run(_run())
