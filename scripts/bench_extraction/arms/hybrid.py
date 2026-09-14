@@ -72,6 +72,37 @@ def resolve_span_citations(facts: list[dict], nodes: list[dict]) -> list[dict]:
     return resolved
 
 
+def merge_node_citations(base_nodes: list[dict], resolved_facts: list[dict]) -> list[dict]:
+    """Merge validly-cited LLM NODES facts onto GLiNER's node set, by `id`.
+
+    This is a merge, not a swap: `base_nodes` (GLiNER's anchored spans) is
+    the floor, and a GLiNER node the LLM never re-cited is still returned
+    unchanged. Asserting attributes is precisely the LLM's job here -- the
+    system prompt invites it, and it is the expected way to recover
+    attributes for the multi-node-per-type cases `GlinerArm.run()`
+    deliberately skips -- so citing only a subset of the catalogue in a
+    non-empty `NODES` stream is the *normal* case, not a failure one.
+
+    `resolved_facts` must already have passed through
+    `resolve_span_citations` (an unresolvable citation was dropped there,
+    not repaired). Only a fact's `attrs` are taken here: its resolved
+    `evidence` names whatever span the LLM cited to justify the attribute,
+    which need not be -- and need not even mention -- the node's own
+    anchoring quote, so a merged node keeps GLiNER's original evidence
+    untouched. A fact whose `id` matches no GLiNER node is dropped: this
+    arm never manufactures a node the span pass didn't anchor.
+    """
+    facts_by_id = {fact["id"]: fact for fact in resolved_facts if fact.get("id") is not None}
+    merged: list[dict] = []
+    for node in base_nodes:
+        fact = facts_by_id.get(node.get("id"))
+        if fact is None:
+            merged.append(node)
+            continue
+        merged.append({**node, "attrs": {**(node.get("attrs") or {}), **(fact.get("attrs") or {})}})
+    return merged
+
+
 class HybridArm:
     name = "A2"
 
@@ -112,7 +143,7 @@ class HybridArm:
         usage = response.usage
 
         return ArmResult(
-            nodes=resolve_span_citations(nodes, spans.nodes) or spans.nodes,
+            nodes=merge_node_citations(spans.nodes, resolve_span_citations(nodes, spans.nodes)),
             edges=resolve_span_citations(edges, spans.nodes),
             input_tokens=int(getattr(usage, "input_tokens", 0) or 0),
             output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
