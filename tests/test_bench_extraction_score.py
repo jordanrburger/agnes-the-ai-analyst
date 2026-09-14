@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
 
-from scripts.bench_extraction.arms.base import ArmResult
+import pytest
+
+from scripts.bench_extraction.arms.base import ArmResult, merge
 from scripts.bench_extraction.corpus import load_corpus
 from scripts.bench_extraction.score import score
 
@@ -44,3 +46,83 @@ def test_relaxed_node_match_forgives_a_wrong_slug():
     board = score(result, truth, docs)
     assert board.node_f1_exact == 0.0
     assert board.node_f1_relaxed == 1.0  # names still match -> "found it, mis-IDed it"
+
+
+def test_perfect_arm_scores_one_on_every_metric():
+    """Covers attr_accuracy, evidence_validity, fabrication_trap_passed and
+    er_collapse -- the four Scoreboard fields that had zero test coverage,
+    including the one metric that a last-wins `{id: ...}` dict silently
+    breaks (attr_accuracy: ground_truth.json stores claim-rows, not
+    entities, so a node's attributes are spread across several rows sharing
+    one id -- see the score.py module docstring and `_entities`).
+    """
+    docs, truth = load_corpus(_ROOT)
+    result = _perfect_result(truth)
+    board = score(result, truth, docs)
+
+    assert board.node_f1_exact == 1.0
+    assert board.edge_f1 == 1.0
+    assert board.er_collapse == 1.0
+    assert board.fabrication_trap_passed is True
+
+    # Every attribute the ground truth carries scores 1.0 for a perfect arm.
+    # Folding claim-rows by id (CRITICAL 1) is what makes this true: an
+    # unfolded, last-wins `{id: ...}` dict reports 0.0 on attributes such as
+    # `org`/`title`/`sow_date` that only live on a row other than whichever
+    # one happened to sort last for that id.
+    assert board.attr_accuracy, "expected at least one attribute to be scored"
+    for attr, accuracy in board.attr_accuracy.items():
+        assert accuracy == 1.0, f"attr {attr!r} scored {accuracy}, expected 1.0"
+
+    # evidence_validity has a real, expected ceiling below 1.0 -- do NOT
+    # "fix" this number. Two of the fixture's 47 planted evidence quotes
+    # begin with a literal `"` character, which production's
+    # `_is_meaningful_quote` structurally rejects (it requires a leading
+    # word character). The fixture is a content-hashed, frozen artifact
+    # (`doc_id` derives from it), so it cannot be edited to dodge this --
+    # the ceiling is handled by a later task, not this one.
+    assert board.evidence_count == 47
+    assert board.evidence_validity == pytest.approx(45 / 47, abs=1e-9)
+
+
+def test_merge_combines_per_document_results():
+    a = ArmResult(
+        nodes=[{"id": "person:a"}],
+        edges=[{"src": "person:a", "type": "knows", "dst": "person:b"}],
+        input_tokens=10,
+        output_tokens=5,
+        cache_read_tokens=100,
+        cache_creation_tokens=50,
+        calls=1,
+        seconds=0.5,
+        model="claude-x",
+        skipped=False,
+    )
+    b = ArmResult(
+        nodes=[{"id": "person:b"}],
+        edges=[],
+        input_tokens=20,
+        output_tokens=7,
+        cache_read_tokens=200,
+        cache_creation_tokens=0,
+        calls=1,
+        seconds=0.75,
+        model=None,
+        skipped=True,
+    )
+
+    merged = merge([a, b])
+
+    assert merged.nodes == [{"id": "person:a"}, {"id": "person:b"}]
+    assert merged.edges == [{"src": "person:a", "type": "knows", "dst": "person:b"}]
+    assert merged.input_tokens == 30
+    assert merged.output_tokens == 12
+    assert merged.cache_read_tokens == 300
+    assert merged.cache_creation_tokens == 50
+    assert merged.calls == 2
+    assert merged.seconds == pytest.approx(1.25)
+    assert merged.model == "claude-x"  # first non-None model wins
+    # `skipped` on the merged result is a per-document flag, not an
+    # aggregate -- `skipped_docs` is the count merge() must not drop
+    # (ADDITION B): one arm's routing rate is the only figure it reports.
+    assert merged.skipped_docs == 1

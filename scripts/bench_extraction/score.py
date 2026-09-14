@@ -4,6 +4,16 @@ Node matching is scored TWICE on purpose (spec 6): exact `id` is the
 production contract, relaxed `(type, slug(name))` separates "missed the
 entity" from "found it, mis-IDed it" -- the distinction that decides how to
 read the GLiNER-only arm, which emits spans, not slugs.
+
+``ground_truth.json`` stores claim-rows, not entities: a single logical node
+(e.g. ``person:tomas-padrak``) can appear as several rows, each carrying a
+*partial* attribute set plus its own evidence -- and `merge()` (arms/base.py)
+concatenates a real arm's per-document nodes/edges the same way, without
+deduplicating, so a multi-document arm's merged output has the identical
+shape. Every node-level metric below therefore folds rows into entities by
+id (`_entities`) BEFORE scoring, on both the predicted and the truth side --
+never `{node["id"]: ...}` by comprehension, which keeps only the last row
+sharing an id and silently discards every other row's attributes.
 """
 
 from __future__ import annotations
@@ -35,10 +45,12 @@ class Scoreboard:
     edge_f1: float = 0.0
     attr_accuracy: dict[str, float] = field(default_factory=dict)
     evidence_validity: float = 0.0
+    evidence_count: int = 0
     fabrication_trap_passed: bool = False
     er_collapse: float = 0.0
     cost_usd: float = 0.0
     seconds: float = 0.0
+    skipped_docs: int = 0
 
 
 def _prf(predicted: set, expected: set) -> tuple[float, float, float]:
@@ -49,6 +61,25 @@ def _prf(predicted: set, expected: set) -> tuple[float, float, float]:
     recall = tp / len(expected) if expected else 0.0
     f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
     return precision, recall, f1
+
+
+def _entities(rows: Iterable[dict]) -> list[dict]:
+    """Fold claim-rows sharing one id into one entity with merged attrs.
+
+    A plain ``{row["id"]: row for row in rows}`` comprehension keeps only the
+    LAST row for a repeated id and silently drops every earlier row's
+    attributes -- verified end-to-end against the real fixture: scoring
+    ground truth against itself with that comprehension reports 0% on
+    `org`/`title`/`sow_date` (attributes that only appear on a row other than
+    whichever one happened to sort last), indistinguishable from a genuine
+    extraction failure. Folding by id first, and unioning attrs across every
+    row for that id, is what lets a corpus-perfect arm actually score 1.0.
+    """
+    out: dict[Any, dict] = {}
+    for r in rows:
+        e = out.setdefault(r.get("id"), {"id": r.get("id"), "type": r.get("type"), "attrs": {}})
+        e["attrs"].update(r.get("attrs") or {})
+    return list(out.values())
 
 
 def _node_name(node: dict) -> str:
@@ -68,13 +99,23 @@ def _node_name(node: dict) -> str:
     return str(attrs.get("name") or attrs.get("text") or attrs.get("title") or "")
 
 
-def _node_keys(nodes: Iterable[dict], *, relaxed: bool) -> set[Any]:
+def _node_keys(entities: Iterable[dict], *, relaxed: bool) -> set[Any]:
+    """Key one already-folded entity list for exact or relaxed matching.
+
+    Relaxed keying SKIPS a node `_node_name` cannot name rather than keying
+    it on `(type, "")` -- a degenerate bucket that would hand out a free true
+    positive to any arm emitting one attribute-less node of that type against
+    every truth row that also happens to be unnameable.
+    """
     keys: set[Any] = set()
-    for node in nodes:
+    for entity in entities:
         if relaxed:
-            keys.add((node.get("type"), slug(_node_name(node))))
+            name = _node_name(entity)
+            if not name:
+                continue
+            keys.add((entity.get("type"), slug(name)))
         else:
-            keys.add(node.get("id"))
+            keys.add(entity.get("id"))
     return keys
 
 
@@ -85,28 +126,40 @@ def _edge_keys(edges: Iterable[dict]) -> set:
 def score(result: ArmResult, truth: dict[str, Any], docs: list[Document]) -> Scoreboard:
     from src.llm_pricing import cost_usd
 
-    board = Scoreboard(docs=len(docs), seconds=result.seconds)
+    board = Scoreboard(docs=len(docs), seconds=result.seconds, skipped_docs=result.skipped_docs)
+
+    pred_entities = _entities(result.nodes)
+    truth_entities = _entities(truth["nodes"])
 
     board.node_precision, board.node_recall, board.node_f1_exact = _prf(
-        _node_keys(result.nodes, relaxed=False), _node_keys(truth["nodes"], relaxed=False)
+        _node_keys(pred_entities, relaxed=False), _node_keys(truth_entities, relaxed=False)
     )
-    _, _, board.node_f1_relaxed = _prf(_node_keys(result.nodes, relaxed=True), _node_keys(truth["nodes"], relaxed=True))
+    _, _, board.node_f1_relaxed = _prf(
+        _node_keys(pred_entities, relaxed=True), _node_keys(truth_entities, relaxed=True)
+    )
     board.edge_precision, board.edge_recall, board.edge_f1 = _prf(_edge_keys(result.edges), _edge_keys(truth["edges"]))
 
-    board.attr_accuracy = _attr_accuracy(result.nodes, truth["nodes"])
-    board.evidence_validity = _evidence_validity(result, docs)
+    board.attr_accuracy = _attr_accuracy(pred_entities, truth_entities)
+    board.evidence_validity, board.evidence_count = _evidence_stats(result, docs)
     board.fabrication_trap_passed = _fabrication_trap_passed(result, truth)
-    board.er_collapse = _er_collapse(result.nodes)
-    board.cost_usd = cost_usd(model=result.model, input_tokens=result.input_tokens, output_tokens=result.output_tokens)
+    board.er_collapse = _er_collapse(pred_entities)
+    board.cost_usd = cost_usd(
+        model=result.model,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+        cache_read_tokens=result.cache_read_tokens,
+        cache_creation_tokens=result.cache_creation_tokens,
+    )
     return board
 
 
 def _attr_accuracy(predicted: list[dict], expected: list[dict]) -> dict[str, float]:
-    by_id = {n["id"]: (n.get("attrs") or {}) for n in predicted}
+    """Per-attribute accuracy. Callers pass already-`_entities`-folded lists."""
+    by_id = {n.get("id"): (n.get("attrs") or {}) for n in predicted}
     hits: dict[str, int] = {}
     totals: dict[str, int] = {}
     for node in expected:
-        got = by_id.get(node["id"])
+        got = by_id.get(node.get("id"))
         for attr, want in (node.get("attrs") or {}).items():
             totals[attr] = totals.get(attr, 0) + 1
             if got is not None and _attr_equal(got.get(attr), want):
@@ -125,8 +178,18 @@ def _attr_equal(got: Any, want: Any) -> bool:
     return str(got).strip() == str(want).strip()
 
 
-def _evidence_validity(result: ArmResult, docs: list[Document]) -> float:
-    """Fraction of emitted facts whose quote passes the REAL gate."""
+def _evidence_stats(result: ArmResult, docs: list[Document]) -> tuple[float, int]:
+    """(fraction valid, count examined) for every emitted evidence quote.
+
+    The ratio is scored against the REAL verbatim gate
+    (`quote_is_verbatim`), never an approximation. `total`, returned
+    alongside it as `evidence_count`, is what keeps the ratio honest at the
+    extremes: an arm that cites NO evidence at all gets `1.0` from
+    `valid / total if total else 1.0` -- correct as a ratio (there is nothing
+    to fail), but indistinguishable from a perfect arm's `1.0` unless a
+    downstream report also renders how many entries that ratio is actually
+    over.
+    """
     from connectors.sharepoint.facts_extraction import quote_is_verbatim
 
     by_doc = {d.doc_id: d for d in docs}
@@ -135,15 +198,14 @@ def _evidence_validity(result: ArmResult, docs: list[Document]) -> float:
     for fact in [*result.nodes, *result.edges]:
         for entry in fact.get("evidence") or []:
             doc = by_doc.get(entry.get("doc_id"))
-            if doc is None:
-                total += 1
-                continue
             total += 1
+            if doc is None:
+                continue
             if quote_is_verbatim(
                 entry.get("quote") or "", chunk_texts=doc.chunk_texts, filename=doc.name, path=doc.path
             ):
                 valid += 1
-    return valid / total if total else 1.0
+    return (valid / total if total else 1.0), total
 
 
 def _fabrication_trap_passed(result: ArmResult, truth: dict[str, Any]) -> bool:
@@ -155,12 +217,23 @@ def _fabrication_trap_passed(result: ArmResult, truth: dict[str, Any]) -> bool:
     return not (traps & emitted)
 
 
-def _er_collapse(nodes: list[dict]) -> float:
-    """1.0 when every (type, slugged name) maps to exactly one id."""
+def _er_collapse(entities: list[dict]) -> float:
+    """1.0 when every (type, slugged name) maps to exactly one id.
+
+    Groups nodes `_node_name` can actually name -- the id-suffix fallback
+    this used to fall back on under-reports the exact failure this metric
+    exists to catch: e.g. three `finding` nodes with identical `text` under
+    distinct ids are a genuine ER collapse, but keying on the id suffix
+    scores them as three singleton groups (1.0, "no collapse detected")
+    instead of one group of three. Callers pass an already-`_entities`-folded
+    list.
+    """
     groups: dict[tuple, set] = {}
-    for node in nodes:
-        name = (node.get("attrs") or {}).get("name") or node.get("id", "").split(":", 1)[-1]
-        groups.setdefault((node.get("type"), slug(str(name))), set()).add(node.get("id"))
+    for entity in entities:
+        name = _node_name(entity)
+        if not name:
+            continue
+        groups.setdefault((entity.get("type"), slug(name)), set()).add(entity.get("id"))
     if not groups:
         return 1.0
     return sum(1 for ids in groups.values() if len(ids) == 1) / len(groups)
