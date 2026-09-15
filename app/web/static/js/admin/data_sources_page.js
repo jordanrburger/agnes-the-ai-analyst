@@ -541,10 +541,14 @@ function _sharepointIdentityLine(config) {
   bits.push(tenantId ? `<code>${_esc(tenantId.slice(0, 8))}…</code>` : "(no tenant configured)");
   const scopes = Array.isArray(config.scopes) ? config.scopes : [];
   if (scopes.length) {
-    // `display_path` separates with a bare "/" ("00_Customers/_Private
-    // Equity/HIG"), so splitting on " / " never matched and every path
-    // counted as its own site: a connection with ONE site read "388 scopes ·
-    // 388 sites" on the card.
+    // `display_path` has two producers with DIFFERENT separators: Graph
+    // search joins with " / " (connectors/sharepoint/graph_client.py), while
+    // a child scope is built as `parent/child` with a bare "/"
+    // (acl_sync.py). Splitting on " / " alone therefore left the bare-"/"
+    // paths whole, so every path counted as its own site and a connection
+    // with ONE site could read "388 scopes · 388 sites" on the card.
+    // Splitting on "/" and trimming handles both, and is exactly what the
+    // server's own `scope_rel_root` does with the same field.
     const sites = new Set(scopes.map((s) => String((s && s.display_path) || "").split("/")[0].trim()).filter(Boolean));
     const siteLabel = sites.size === 1 ? [...sites][0] : `${sites.size} sites`;
     bits.push(`${scopes.length} scope${scopes.length === 1 ? "" : "s"} · ${_esc(siteLabel)}`);
@@ -800,8 +804,8 @@ function _spScopesViewState(connId) {
 }
 
 /* The parent folder a scope hangs under — its path minus the last segment.
-   "00_Customers/_Private Equity/HIG" groups under "00_Customers/_Private
-   Equity"; "00_Customers/Offen" under "00_Customers". */
+   "Clients/Region One/Acme Corp" groups under "Clients/_Private
+   Equity"; "Clients/Region Two" under "Clients". */
 function _spScopeGroupKey(s) {
   const parts = String((s && s.display_path) || "").split("/").filter(Boolean);
   return parts.length > 1 ? parts.slice(0, -1).join("/") : "";

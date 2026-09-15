@@ -2481,7 +2481,7 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
     # holding the SAME value on every row. These pin the collapse.
 
     @staticmethod
-    def _scopes(n, *, prefix="00_Customers/_Private Equity", **over):
+    def _scopes(n, *, prefix="Clients/Region One", **over):
         base = {
             "collection": {"id": "c", "slug": "s", "name": "Coll"},
             "no_group_warning": False,
@@ -2540,9 +2540,9 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
         """388 rows in one flat table is the complaint. Group under the
         parent folder, collapsed, with a count — so the first paint is a
         handful of headings, not the whole estate."""
-        scopes = self._scopes(30) + self._scopes(12, prefix="00_Customers")
+        scopes = self._scopes(30) + self._scopes(12, prefix="Clients")
         html = self._scopes_table(scopes)
-        assert "00_Customers/_Private Equity" in html
+        assert "Clients/Region One" in html
         assert ">30<" in html and ">12<" in html          # the counts
         assert "<tr>" not in html                          # collapsed: no rows yet
         assert 'aria-expanded="false"' in html
@@ -2563,7 +2563,7 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
             scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n'
         )
         assert "sp-scopes__group-head" not in html
-        assert "00_Customers/_Private Equity/Customer 7" in html
+        assert "Clients/Region One/Customer 7" in html
         assert html.count('class="ds-sp-scope-row"') == 1
 
     def test_a_filter_matching_nothing_says_so(self):
