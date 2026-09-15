@@ -42,6 +42,10 @@ public final class ChatModel: ObservableObject {
   @Published public private(set) var isTransitioning = false
   @Published public private(set) var connectionError: String?
   @Published public private(set) var sessionInfo: ChatSessionInfo?
+  // `internal(set)` for the same reason as `pending` above: `ChatModelDirectory.swift`
+  // (Task 6), in another file, writes it.
+  @Published public internal(set) var directoryError: String?
+  @Published public var isAgentPickerPresented = false
 
   public private(set) var connectionGeneration = 0
   public private(set) var appliedRecordCount = 0
@@ -202,7 +206,7 @@ public final class ChatModel: ObservableObject {
     await captureRetention(from: controller, key: conversationKey)
     self.controller = nil
     isConnected = false
-    clearLiveState()
+    clearLiveState(key: conversationKey)
   }
 
   /// Resets everything about the *live connection* to its ground state,
@@ -212,7 +216,24 @@ public final class ChatModel: ObservableObject {
   /// of them can leave the model reporting a running turn, a pending
   /// command, or a retained draft-in-flight against a controller that no
   /// longer exists.
-  private func clearLiveState() {
+  ///
+  /// `key` names the conversation this teardown belongs to — every call site
+  /// still has it (it is either `conversationKey`, unchanged since the
+  /// controller being torn down was launched, or a `key` parameter already in
+  /// hand), and it is what lets a dropped `history`/`upload` reservation be
+  /// surfaced on the right conversation's transcript rather than silently
+  /// discarded along with `pending`.
+  private func clearLiveState(key: String) {
+    if pending.history != nil {
+      appendActivity(
+        "History request abandoned: the connection closed before a result arrived.",
+        raw: nil, key: key)
+    }
+    if pending.upload != nil {
+      appendActivity(
+        "Upload request abandoned: the connection closed before a result arrived.",
+        raw: nil, key: key)
+    }
     turn = .idle
     pending = PendingCommands()
     openAgentItemID = nil
@@ -352,22 +373,12 @@ public final class ChatModel: ObservableObject {
     }
     mutate(info.sessionID) {
       $0.isReadOnly = info.isArchived
-      $0.historyTruncated = info.historyTruncated
     }
     if !conversations.contains(where: { $0.id == info.sessionID }) {
       conversations.insert(
         ConversationRow(id: info.sessionID, agentID: info.agentID), at: 0)
     }
-    applyHistory(info.messages, key: info.sessionID)
-  }
-
-  /// Task 6 replaces this with the full reconciliation; Task 5 needs only the
-  /// empty-history case the recorded goldens carry.
-  func applyHistory(_ messages: [ChatHistoryMessage], key: String) {
-    guard !messages.isEmpty else { return }
-    mutate(key) { state in
-      state.items = messages.map(Self.historyItem) + state.items.filter { !$0.isPersisted }
-    }
+    applyHistory(info.messages, historyTruncated: info.historyTruncated, key: info.sessionID)
   }
 
   static func historyItem(_ message: ChatHistoryMessage) -> TranscriptItem {
@@ -451,7 +462,7 @@ public final class ChatModel: ObservableObject {
     // teardown path; `disconnect` must too, or the model keeps reporting a
     // running turn (and a live watchdog) against a controller that is
     // already `nil`.
-    clearLiveState()
+    clearLiveState(key: conversationKey)
     if outcome == .remoteExecutionUnknown {
       mutate(conversationKey) { $0.executionMayContinue = true }
     }
@@ -719,7 +730,7 @@ public final class ChatModel: ObservableObject {
         $0.uncertainOpID = self.turn.opID
       }
     }
-    clearLiveState()
+    clearLiveState(key: key)
     mutate(key) { $0.lastDisconnection = summary }
     if sawCLIExit { isConnected = false }
     Task { await self.refreshConversations() }
@@ -821,12 +832,8 @@ public final class ChatModel: ObservableObject {
   func setUncertainForTesting() {
     mutate(conversationKey) { $0.executionMayContinue = true }
   }
-}
 
-// Implemented in Task 6 (ChatModelDirectory.swift); these three land there and
-// are removed from this file in that task.
-extension ChatModel {
-  func refreshConversations() async {}
-  func applyHistoryResult(_ result: JSONValue, key: String) {}
-  func applyUploadResult(_ result: JSONValue, opID: String, key: String) {}
+  /// Used by `ChatModelDirectory.swift`'s `refreshHistory`, `upload` and
+  /// `cancelUncertainTurn` to reserve an op id the same way `send()` does.
+  func nextOpID() -> String { opIDs.next() }
 }

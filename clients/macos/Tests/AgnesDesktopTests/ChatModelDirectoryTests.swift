@@ -1,0 +1,321 @@
+import Foundation
+import XCTest
+
+@testable import AgnesDesktop
+
+@MainActor
+final class ChatModelDirectoryTests: XCTestCase {
+  private var runner: FakeChatSessionRunner!
+  private var cli: ChatTestCLI!
+  private var model: ChatModel!
+
+  private let hello = """
+    {"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.89.1",\
+    "capabilities":["send","cancel","upload","history","delete","exit"],\
+    "limits":{"stdin_line_bytes":1048576,"history_messages":200,\
+    "message_content_bytes":262144,"event_payload_bytes":4194304}}
+    """
+
+  override func setUp() async throws {
+    runner = FakeChatSessionRunner()
+    cli = ChatTestCLI()
+    let runnerBox = runner!
+    model = ChatModel(
+      runnerFactory: { runnerBox },
+      cli: cli,
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+  }
+
+  private func connect(_ line: String) async {
+    async let opened: Void = model.openNew(agentSlug: "bot")
+    // `waitUntilStarted()`, not a bare `Task.yield()`: `emitLine` before the
+    // fake runner's stream continuation exists silently drops the record
+    // rather than buffering it (see `FakeChatSessionRunner`'s own doc
+    // comment) — a real XCTest run under a real scheduler does not reliably
+    // give `openNew()` enough turns for `Task.yield()` alone to be safe.
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(line)
+    await opened
+  }
+
+  private func waitForRecords(_ count: Int) async {
+    let deadline = Date().addingTimeInterval(2)
+    while model.appliedRecordCount < count, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+  }
+
+  private var emptySession: String {
+    """
+    {"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":"bot",\
+    "state":"active","resumed":false,"messages":[],"history_truncated":false}
+    """
+  }
+
+  // MARK: discovery
+
+  func testConversationRowsComeFromTheSessionsListing() async {
+    cli.sessions = [
+      ConversationRow(
+        id: "s1", title: "Revenue", agentID: "a1", surface: "web",
+        lastMessageAt: "2026-09-15T08:00:00+00:00", messageCount: 4, pinned: true),
+      ConversationRow(id: "s2", title: "No agent", agentID: nil, messageCount: 1),
+    ]
+
+    await model.refreshConversations()
+
+    XCTAssertEqual(model.conversations.map(\.id), ["s1", "s2"])
+    XCTAssertTrue(model.conversations[0].isResumable)
+    XCTAssertFalse(model.conversations[1].isResumable, "agent_id null is not resumable here")
+  }
+
+  func testAgentRowsComeFromTheAgentListingAndResolveTheResumedAgentByID() async {
+    cli.agents = [AgentRow(id: "a1", slug: "bot", name: "Analyst bot")]
+    await model.refreshAgents()
+    await connect(
+      """
+      {"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":null,\
+      "state":"active","resumed":true,"messages":[],"history_truncated":false}
+      """)
+
+    XCTAssertEqual(model.agentForCurrentConversation?.slug, "bot")
+  }
+
+  func testAFailedListingSurfacesAsAnErrorAndKeepsThePreviousRows() async {
+    cli.sessions = [ConversationRow(id: "s1", agentID: "a1")]
+    await model.refreshConversations()
+    cli.sessionsError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "offline")
+
+    await model.refreshConversations()
+
+    XCTAssertEqual(model.conversations.map(\.id), ["s1"])
+    XCTAssertNotNil(model.directoryError)
+  }
+
+  // MARK: history
+
+  func testResumedHistoryBecomesTranscriptItemsKeyedByServerID() async throws {
+    let records = try ChatFixture.records("handauthored_history_content_truncated")
+    guard case .session(let info) = records[1] else { return XCTFail("record 1 is not SESSION") }
+
+    await connect(String(decoding: try ChatFixture.lines("handauthored_history_content_truncated")[1], as: UTF8.self))
+
+    let items = model.currentState.items
+    XCTAssertEqual(items.map(\.id), info.messages.map(\.id))
+    XCTAssertEqual(items.map(\.kind), [.user, .agent, .agent, .note])
+    XCTAssertTrue(items.allSatisfy(\.isPersisted))
+    XCTAssertEqual(items[2].contentTruncated, true)
+    XCTAssertEqual(items[3].role, "system", "an unexpected role is kept, not dropped")
+    XCTAssertEqual(
+      items[1].text, "Here is the summary", "the persisted trailer is lifted on resume too")
+    XCTAssertEqual(items[1].actions, ["Show the top rows", "Chart it by month"])
+  }
+
+  func testTheConversationLevelCapMarkerIsDistinctFromThePerMessageOne() async throws {
+    await connect(String(decoding: try ChatFixture.lines("handauthored_history_truncated")[1], as: UTF8.self))
+
+    XCTAssertTrue(model.currentState.historyTruncated)
+    XCTAssertFalse(model.currentState.items.contains(where: \.contentTruncated))
+  }
+
+  func testReconciliationKeepsUnconfirmedLocalItemsAfterThePersistedOnes() async {
+    await connect(emptySession)
+    model.setDraft("local one")
+    await model.send()
+    let opID = model.turn.opID!
+    runner.emit(.processExited(1))
+    runner.finish()
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    model.applyHistoryForTesting(
+      [
+        ChatHistoryMessage(
+          id: "m1", role: "user", content: "persisted", toolCalls: nil,
+          createdAt: nil, contentTruncated: false)
+      ],
+      historyTruncated: false,
+      key: "s1")
+
+    let items = model.currentState.items
+    XCTAssertEqual(items.first?.id, "m1")
+    XCTAssertTrue(items.last!.isUnconfirmed)
+    XCTAssertEqual(items.last?.id, opID, "never deduplicated by text")
+  }
+
+  func testAStaleHistoryResultFromAnOlderGenerationIsRejected() async {
+    await connect(emptySession)
+    let stale = model.connectionGeneration - 1
+    model.applyForTesting(
+      generation: stale,
+      record: .opResult(
+        opID: "h1", op: "history",
+        result: .object(["messages": .array([]), "history_truncated": .bool(true)])))
+
+    XCTAssertFalse(model.currentState.historyTruncated)
+  }
+
+  func testRefreshHistoryNeverClearsTheUncertaintyMarker() async {
+    await connect(emptySession)
+    model.setUncertainForTesting()
+
+    await model.refreshHistory()
+    let opID = model.pending.history
+    XCTAssertNotNil(opID)
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(opID!)","op":"history","ok":true,"result":{"state":"active","agent_id":"a1","messages":[],"history_truncated":false}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertNil(model.pending.history)
+    XCTAssertTrue(
+      model.currentState.executionMayContinue,
+      "a snapshot of persisted messages proves nothing about execution")
+  }
+
+  // MARK: uploads
+
+  func testUploadReservesItsSlotBeforeSuspendingAndBlocksASecondUpload() async {
+    await connect(emptySession)
+    let file = URL(fileURLWithPath: "/tmp/report.csv")
+
+    async let a: Void = model.upload(url: file, kind: .data, asTable: "report")
+    async let b: Void = model.upload(url: file, kind: .data, asTable: "report")
+    _ = await (a, b)
+
+    XCTAssertEqual(
+      runner.sentCommands().filter { if case .upload = $0 { return true } else { return false } }
+        .count, 1)
+    XCTAssertNotNil(model.pending.upload)
+    model.setDraft("ping")
+    XCTAssertFalse(model.canSend, "an upload in flight blocks Send")
+  }
+
+  func testAnUploadResultBecomesAnHonestChipAndAComposerReference() async {
+    await connect(emptySession)
+    await model.upload(url: URL(fileURLWithPath: "/tmp/report.csv"), kind: .data, asTable: "report")
+    let opID = model.pending.upload!
+
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(opID)","op":"upload","ok":true,"result":{"filename":"report.csv","workspace_path":"uploads/report.csv","size_bytes":10,"kind":"data","table_name":"report","hint":"registered"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertNil(model.pending.upload)
+    let attachment = model.currentState.attachments.first
+    XCTAssertEqual(attachment?.summary, "uploads/report.csv — registered as report")
+    XCTAssertTrue(model.currentState.draft.contains("Attached: uploads/report.csv"))
+  }
+
+  func testAnUnregisteredDataUploadSaysSoRatherThanClaimingATable() async {
+    await connect(emptySession)
+    await model.upload(url: URL(fileURLWithPath: "/tmp/notes.csv"), kind: .data, asTable: nil)
+    let opID = model.pending.upload!
+
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(opID)","op":"upload","ok":true,"result":{"filename":"notes.csv","workspace_path":"uploads/notes.csv","size_bytes":10,"kind":"data","table_name":null,"hint":"column names could not be inferred"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertEqual(
+      model.currentState.attachments.first?.summary,
+      "uploads/notes.csv — not registered: column names could not be inferred")
+  }
+
+  func testAFailedUploadClearsTheSlotAndIsNeverRetriedAutomatically() async {
+    await connect(emptySession)
+    await model.upload(url: URL(fileURLWithPath: "/tmp/big.csv"), kind: .data, asTable: nil)
+    let opID = model.pending.upload!
+
+    runner.emitLine(
+      #"{"type":"CLI_ERROR","op_id":"\#(opID)","op":"upload","code":"transport_error","message":"deadline","reason":"deadline"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertNil(model.pending.upload)
+    XCTAssertTrue(model.currentState.attachments.isEmpty)
+    XCTAssertEqual(
+      runner.sentCommands().filter { if case .upload = $0 { return true } else { return false } }
+        .count, 1,
+      "side_effects possible means no automatic retry")
+  }
+
+  func testUploadKindIsInferredFromTheExtensionAndIsOverridable() {
+    XCTAssertEqual(ChatUploadKind.inferred(for: URL(fileURLWithPath: "/tmp/a.csv")), .data)
+    XCTAssertEqual(ChatUploadKind.inferred(for: URL(fileURLWithPath: "/tmp/a.png")), .image)
+    XCTAssertEqual(ChatUploadKind.inferred(for: URL(fileURLWithPath: "/tmp/a.pdf")), .document)
+  }
+
+  // MARK: uncertainty actions
+
+  func testCancelUncertainTurnSendsACancelAndKeepsTheBanner() async {
+    await connect(emptySession)
+    model.setDraft("ping")
+    await model.send()
+    let turnOpID = model.turn.opID!
+    runner.emitLine(
+      """
+      {"type":"TURN_END","op_id":"\(turnOpID)","outcome":"transport_error",\
+      "request_state":"admitted","remote_state":"unknown","stream_complete":true,\
+      "dropped_records":0,"error":null}
+      """)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertTrue(model.currentState.executionMayContinue)
+
+    await model.cancelUncertainTurn()
+    let cancelOpID = model.pending.cancel!.opID
+    XCTAssertEqual(runner.sentCommands().last, .cancel(opID: cancelOpID, targetOpID: turnOpID))
+
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(cancelOpID)","op":"cancel","ok":true,"result":{"request_sent":true,"applied":null}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertTrue(
+      model.currentState.executionMayContinue,
+      "a best-effort cancel with applied:null never clears the marker")
+    XCTAssertTrue(
+      model.currentState.items.contains { $0.text.contains("unknown") },
+      "the ack is reported honestly")
+  }
+
+  func testContinueAnywayIsTheOnlyExplicitClearAndItRecordsTheUserPolicy() async {
+    await connect(emptySession)
+    model.setUncertainForTesting()
+
+    model.continueAnyway()
+
+    XCTAssertFalse(model.currentState.executionMayContinue)
+    XCTAssertNil(model.currentState.uncertainOpID)
+    XCTAssertTrue(
+      model.currentState.items.contains { $0.text.contains("checked on the web") },
+      "\(model.currentState.items.map(\.text))")
+  }
+
+  func testStartFreshOpensANewConversationWithTheSameAgentResolvedByID() async {
+    cli.agents = [AgentRow(id: "a1", slug: "bot", name: "Analyst bot")]
+    await model.refreshAgents()
+    await connect(emptySession)
+    model.setUncertainForTesting()
+
+    let startsBeforeFresh = runner.startCount
+    async let fresh: Void = model.startFresh()
+    await runner.waitUntilStartCount(atLeast: startsBeforeFresh + 1)
+    runner.emitLine(hello)
+    runner.emitLine(
+      """
+      {"type":"SESSION","op_id":null,"session_id":"s9","agent_id":"a1","agent_slug":"bot",\
+      "state":"active","resumed":false,"messages":[],"history_truncated":false}
+      """)
+    await fresh
+
+    XCTAssertEqual(model.lastLaunch?.arguments, ["chat", "--agent", "bot", "--jsonl"])
+    XCTAssertEqual(model.selectedConversationID, "s9")
+    XCTAssertFalse(model.currentState.executionMayContinue)
+  }
+
+  func testStartFreshWithAnUnknownAgentAsksInsteadOfGuessing() async {
+    await connect(emptySession)
+    model.agents = []
+
+    await model.startFresh()
+
+    XCTAssertTrue(model.isAgentPickerPresented)
+    XCTAssertEqual(runner.startCount, 1, "no second launch was attempted")
+  }
+}

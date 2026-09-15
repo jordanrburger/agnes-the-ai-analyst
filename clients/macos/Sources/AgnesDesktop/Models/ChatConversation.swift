@@ -128,12 +128,3 @@ public struct ConversationState: Equatable {
 
   public init() {}
 }
-
-// Moved to `ChatUpload.swift` in Task 6 together with the upload flow.
-public struct ChatAttachment: Identifiable, Equatable, Sendable {
-  public let id: String
-  public let filename: String
-  public let workspacePath: String
-  public let tableName: String?
-  public let hint: String
-}

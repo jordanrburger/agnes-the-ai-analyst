@@ -491,6 +491,10 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
     }
   }
 
+  // The one-shot screen never calls either of these.
+  func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow] { [] }
+  func listAgents(executable: URL) async throws -> [AgentRow] { [] }
+
   func failNextMarketplaceSearch(with error: Error) {
     lock.withLock { nextSearchError = error }
   }

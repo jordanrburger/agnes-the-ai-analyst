@@ -153,13 +153,30 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   }
 }
 
-/// A CLI double that answers nothing. Task 6 extends it with the two chat
-/// discovery methods; until then every call is unreachable from these tests.
+/// A CLI double that answers nothing beyond the two chat discovery methods
+/// Task 6 needs. Every other call is unreachable from these tests.
 ///
-/// `@unchecked Sendable`: the class holds no stored state at all — every
-/// method is a fixed constant or an immediate throw — so there is nothing for
-/// concurrent access to race on.
+/// `@unchecked Sendable`: `sessions`/`agents`/`*Error` are configured by the
+/// test on `@MainActor` before the model (also `@MainActor`) ever calls into
+/// this double, and read back on that same actor — there is no concurrent
+/// writer, so the unsynchronized storage is safe in practice even though the
+/// compiler cannot see that through the protocol existential.
 final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
+  var sessions: [ConversationRow] = []
+  var agents: [AgentRow] = []
+  var sessionsError: Error?
+  var agentsError: Error?
+
+  func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow] {
+    if let sessionsError { throw sessionsError }
+    return sessions
+  }
+
+  func listAgents(executable: URL) async throws -> [AgentRow] {
+    if let agentsError { throw agentsError }
+    return agents
+  }
+
   func version(executable: URL) async throws -> String { "agnes test" }
   func searchMarketplace(
     executable: URL, query: String?, type: MarketplaceItemType?, source: MarketplaceSource?,

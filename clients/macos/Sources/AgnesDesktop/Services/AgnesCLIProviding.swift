@@ -27,6 +27,8 @@ public protocol AgnesCLIProviding: Sendable {
   ) async throws -> AgentRunResult
   func cancel(requestID: UUID)
   func cancelAll()
+  func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow]
+  func listAgents(executable: URL) async throws -> [AgentRow]
 }
 
 public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
@@ -182,6 +184,20 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
 
   public func cancelAll() {
     runner.cancelAll()
+  }
+
+  public func listChatSessions(executable: URL, limit: Int? = nil) async throws -> [ConversationRow]
+  {
+    var arguments = ["chat", "sessions"]
+    if let limit { arguments.append(contentsOf: ["--limit", String(max(1, limit))]) }
+    arguments.append("--json")
+    let output = try await run(executable: executable, arguments: arguments)
+    return try AgnesCLIOutputParser.parseChatSessions(output.standardOutput)
+  }
+
+  public func listAgents(executable: URL) async throws -> [AgentRow] {
+    let output = try await run(executable: executable, arguments: ["agent", "list", "--json"])
+    return try AgnesCLIOutputParser.parseAgents(output.standardOutput)
   }
 
   private func run(executable: URL, arguments: [String]) async throws -> AgnesCLIProcessOutput {
@@ -411,6 +427,48 @@ enum AgnesCLIOutputParser {
     let collapsed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     guard !collapsed.isEmpty else { return nil }
     return collapsed.count > 220 ? String(collapsed.prefix(217)) + "…" : collapsed
+  }
+
+  /// `agnes chat sessions --json` prints the server rows verbatim as an array.
+  static func parseChatSessions(_ text: String) throws -> [ConversationRow] {
+    let value: JSONValue
+    do {
+      value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    } catch {
+      throw AgnesCLIError.invalidJSON(error.localizedDescription)
+    }
+    guard let rows = value.arrayValue else {
+      throw AgnesCLIError.invalidJSON("expected an array of conversation rows")
+    }
+    return rows.compactMap { row in
+      guard let id = row["id"]?.stringValue else { return nil }
+      return ConversationRow(
+        id: id,
+        title: row["title"]?.stringValue,
+        agentID: row["agent_id"]?.stringValue,
+        surface: row["surface"]?.stringValue,
+        lastMessageAt: row["last_message_at"]?.stringValue,
+        messageCount: row["message_count"]?.intValue ?? 0,
+        pinned: row["pinned"]?.boolValue ?? false
+      )
+    }
+  }
+
+  /// `agnes agent list --json` prints the `data` array of `GET /api/v1/agents`.
+  static func parseAgents(_ text: String) throws -> [AgentRow] {
+    let value: JSONValue
+    do {
+      value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    } catch {
+      throw AgnesCLIError.invalidJSON(error.localizedDescription)
+    }
+    guard let rows = value.arrayValue else {
+      throw AgnesCLIError.invalidJSON("expected an array of agents")
+    }
+    return rows.compactMap { row in
+      guard let id = row["id"]?.stringValue, let slug = row["slug"]?.stringValue else { return nil }
+      return AgentRow(id: id, slug: slug, name: row["name"]?.stringValue ?? slug)
+    }
   }
 
   private static func prettyJSON(_ value: Any) -> String {
