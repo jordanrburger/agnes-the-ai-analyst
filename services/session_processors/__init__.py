@@ -14,6 +14,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from services.session_pipeline.contract import SessionProcessor
+from services.session_processors.facets import build_facets_processor
 from services.session_processors.usage import UsageProcessor
 from services.session_processors.verification import build_verification_processor
 
@@ -34,6 +35,13 @@ def _build_registry() -> dict[str, SessionProcessor]:
         # bad config), the endpoint will report a clean 400 "unknown
         # processor" rather than a 500 at import time. The error is logged
         # by build_verification_processor.
+        pass
+    try:
+        registry["facets"] = build_facets_processor()
+    except Exception:
+        # Off by default, and needs an LLM. A missing processor surfaces as a
+        # clean "unknown processor" 400 from the admin endpoint rather than a
+        # 500 at import time — same posture as verification above.
         pass
     return registry
 

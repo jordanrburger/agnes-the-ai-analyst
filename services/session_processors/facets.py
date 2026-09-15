@@ -1,0 +1,203 @@
+"""Analyst-corpus driver — facet extraction over Claude Code session JSONL.
+
+A ``SessionProcessor`` on the existing session-pipeline framework, so it
+inherits the per-``(processor, session_file)`` state row, content-hash
+idempotency, ``version``-bump backfill and scheduler cadence unchanged. The
+only thing this module owns is the JSONL -> ``ConversationRecord`` mapping;
+every facet decision lives in ``src/session_analysis``, shared with the chat
+driver.
+
+Two caches sit in front of the LLM and they answer different questions. The
+framework's own file-hash state answers "did this FILE change"; the
+``conversation_end`` check here answers "did this CONVERSATION change". Both
+are needed: a resumed session rewrites the file without necessarily adding a
+turn, and the expensive call is worth skipping in that case.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from connectors.llm.base import StructuredExtractor
+from services.session_pipeline.contract import ProcessorResult
+from services.session_pipeline.lib import parse_jsonl
+from src.session_analysis.extract import extract_facets
+from src.session_analysis.prompt import MAX_TRANSCRIPT_CHARS
+from src.session_analysis.record import ConversationRecord, Message
+
+logger = logging.getLogger(__name__)
+
+#: Roles that count as a tool result when reconstructing conversation flow.
+_TOOL_ROLES = {"tool", "tool_result"}
+
+
+def _content_text(content: Any) -> str:
+    """Flatten Claude Code's content shapes to text.
+
+    ``content`` is a string on user turns and a list of typed blocks on
+    assistant turns. Non-text blocks (tool_use, thinking) contribute nothing
+    to the transcript the model classifies.
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                parts.append(str(block.get("text", "")))
+            elif isinstance(block, str):
+                parts.append(block)
+        return "\n".join(parts)
+    return ""
+
+
+def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
+    """Map parsed session JSONL onto the shared input contract."""
+    from datetime import datetime
+
+    messages: list[Message] = []
+    tool_names: list[str] = []
+    tool_errors = 0
+    user_turns = 0
+    timestamps: list[datetime] = []
+    model: str | None = None
+
+    for turn in turns:
+        raw_ts = turn.get("timestamp")
+        if isinstance(raw_ts, str):
+            try:
+                timestamps.append(datetime.fromisoformat(raw_ts.replace("Z", "+00:00")))
+            except ValueError:
+                pass
+
+        msg = turn.get("message") or {}
+        role = str(msg.get("role") or turn.get("type") or "")
+        if role == "user":
+            user_turns += 1
+        if not model and isinstance(msg, dict) and msg.get("model"):
+            model = str(msg["model"])
+
+        content = _content_text(msg.get("content"))
+        if role:
+            messages.append(Message(role=role, content=content))
+
+        for block in msg.get("content") if isinstance(msg.get("content"), list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                tool_names.append(str(block.get("name") or "unknown"))
+            if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
+                tool_errors += 1
+
+    transcript = "\n".join(f"{m.role}: {m.content}" for m in messages if m.content)[:MAX_TRANSCRIPT_CHARS]
+
+    return ConversationRecord(
+        source="analyst",
+        thread_id=thread_id,
+        conversation_start=min(timestamps) if timestamps else None,
+        conversation_end=max(timestamps) if timestamps else None,
+        transcript=transcript,
+        messages=tuple(messages),
+        turn_count=user_turns,
+        message_count=len(messages),
+        tool_call_count=len(tool_names),
+        tool_names=tuple(tool_names),
+        tool_error_count=tool_errors,
+        # The JSONL carries no run-status field; absence of evidence is not
+        # an error, so this stays clean and the LLM verdict decides.
+        last_run_status=None,
+        error_types=(),
+        # No thumbs on this corpus. None, never 0 — 0 would read as neutral
+        # feedback that was never given.
+        explicit_feedback_rating=None,
+        total_tokens=None,
+        total_cost=None,
+        primary_model=model,
+    )
+
+
+class FacetsProcessor:
+    """Extract facets for one analyst session per call."""
+
+    name = "facets"
+    #: Hourly. Facet extraction is not time-critical and each tick can cost
+    #: real money, so it runs far less often than the cheap local processors.
+    cadence_minutes = 60
+    #: Bump ONLY with a deliberate prompt change — it reprocesses everything.
+    version = 1
+
+    def __init__(
+        self,
+        extractor: StructuredExtractor,
+        *,
+        model: str,
+        repo_factory: Callable[[], Any],
+    ) -> None:
+        self._extractor = extractor
+        self._model = model
+        self._repo_factory = repo_factory
+
+    def process_session(
+        self,
+        session_path: Path,
+        username: str,
+        session_key: str,
+        conn: duckdb.DuckDBPyConnection,
+    ) -> ProcessorResult:
+        turns = parse_jsonl(session_path)
+        if not turns:
+            return ProcessorResult(items_count=0)
+
+        thread_id = next((str(t["sessionId"]) for t in turns if t.get("sessionId")), session_key)
+        record = record_from_turns(turns, thread_id=thread_id)
+
+        repo = self._repo_factory()
+        cached_end = repo.get_cache_keys("analyst").get(thread_id, _MISSING)
+        if cached_end is not _MISSING and cached_end == record.conversation_end:
+            logger.debug("facets: %s unchanged, skipping", thread_id)
+            return ProcessorResult(items_count=0)
+
+        # A raise here is deliberate: the runner will NOT mark the session
+        # processed, so a transient LLM failure retries on the next tick.
+        facets = extract_facets(record, self._extractor, model=self._model)
+        repo.upsert(facets.to_row())
+        return ProcessorResult(items_count=1)
+
+
+#: Sentinel distinguishing "no cached row" from "cached row with a NULL end".
+_MISSING = object()
+
+
+def build_facets_processor() -> FacetsProcessor:
+    """Construct from instance config + env. Raises when the feature is off
+    or the LLM is unconfigured — the registry catches that and simply omits
+    the processor, exactly as it does for verification."""
+    from app.instance_config import get_session_analysis_config
+    from connectors.llm import create_extractor_from_env_or_config
+    from src.repositories import session_facets_repo
+
+    cfg = get_session_analysis_config()
+    if cfg is None:
+        raise RuntimeError("session_analysis is disabled")
+    if "analyst" not in cfg["corpora"]:
+        raise RuntimeError("session_analysis: analyst corpus not enabled")
+
+    try:
+        from app.instance_config import load_instance_config
+
+        try:
+            instance_config = load_instance_config()
+        except (ValueError, FileNotFoundError):
+            instance_config = {}
+        ai_config = instance_config.get("ai") if instance_config else None
+        if cfg["model"] and ai_config:
+            ai_config = {**ai_config, "model": cfg["model"]}
+    except Exception:
+        ai_config = None
+
+    extractor = create_extractor_from_env_or_config(ai_config)
+    model = cfg["model"] or (ai_config or {}).get("model", "") or "unknown"
+    return FacetsProcessor(extractor=extractor, model=model, repo_factory=session_facets_repo)
