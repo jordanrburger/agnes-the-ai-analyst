@@ -4144,6 +4144,20 @@ async def set_entity_publisher(
     entity = repo.get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
+    # The same invariant creation enforces (see the coercion in the upload
+    # route): "Organization" is a trust mark, and an entity the organization
+    # cannot see has no organization standing behind it. Creation coerces
+    # because the author picked Private and never really asked for the
+    # publisher; here an admin asked for it explicitly on a known-hidden
+    # entity, so the honest answer is to say why it cannot hold rather than
+    # to store something quietly different from what was requested.
+    # Devin Review on #2434: without this the invariant held only until the
+    # first PUT after creation.
+    if payload.publisher_kind == "organization" and entity.get("visibility_status") == "hidden":
+        raise HTTPException(
+            status_code=409,
+            detail="private_entity_cannot_be_org_published",
+        )
     if not repo.set_publisher_kind(entity_id, payload.publisher_kind, by_user_id=user["id"]):
         raise HTTPException(status_code=404, detail="entity_not_found")
     _audit(

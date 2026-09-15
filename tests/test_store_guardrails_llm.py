@@ -820,6 +820,52 @@ class TestVertexMode:
         with patch("connectors.llm.factory.vertex_config_or_none", return_value=("p", "global")):
             assert default_api_key_loader() == ""
 
+    def test_selected_but_broken_vertex_never_becomes_anthropic(self, monkeypatch):
+        """Devin Review on #2434. `vertex_config_or_none` returns None BOTH for
+        "another provider" and for "vertex, with incomplete settings" — it is
+        documented as never raising. Keying only on it meant an instance that
+        explicitly selected Vertex but was missing `project_id`, while a stale
+        ANTHROPIC_API_KEY sat in the environment, silently sent guardrail
+        review to the direct Anthropic API: the exact substitution this loader
+        exists to prevent, just in the misconfigured case.
+        """
+        from src.store_guardrails.runner import default_api_key_loader
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-stale")
+        with (
+            patch("connectors.llm.factory.configured_provider", return_value="vertex"),
+            patch(
+                "connectors.llm.factory.assert_vertex_configured",
+                side_effect=ValueError("ai.vertex.project_id is required"),
+            ),
+            pytest.raises(ValueError, match="project_id"),
+        ):
+            default_api_key_loader()
+
+    def test_selected_and_valid_vertex_returns_the_sentinel(self, monkeypatch):
+        """The other half of the same branch: a complete Vertex selection is
+        keyless, and must stay keyless even with a static key present."""
+        from src.store_guardrails.runner import default_api_key_loader
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-stale")
+        with (
+            patch("connectors.llm.factory.configured_provider", return_value="vertex"),
+            patch("connectors.llm.factory.assert_vertex_configured", return_value=("p", "global")),
+        ):
+            assert default_api_key_loader() == ""
+
+    def test_another_explicit_provider_still_reads_the_static_key(self, monkeypatch):
+        """The guard is scoped to Vertex: naming any other provider must not
+        start refusing a perfectly good key."""
+        from src.store_guardrails.runner import default_api_key_loader
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-static")
+        with (
+            patch("connectors.llm.factory.configured_provider", return_value="anthropic"),
+            patch("connectors.llm.factory.vertex_config_or_none", return_value=None),
+        ):
+            assert default_api_key_loader() == "sk-static"
+
     def test_llm_api_key_does_not_beat_configured_vertex(self, monkeypatch):
         """Same precedence for the LLM_API_KEY back-compat alias."""
         from src.store_guardrails.runner import default_api_key_loader

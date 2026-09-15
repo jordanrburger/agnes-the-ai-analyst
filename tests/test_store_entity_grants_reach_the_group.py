@@ -357,3 +357,45 @@ class TestPrivateIsNotSubmittedForReview:
         assert r.status_code not in (409,), (
             f"admin cannot review a Private row before publishing it: {r.text}"
         )
+
+
+class TestPrivateItemKeepsItsPublisher:
+    """Creation coerces a Private item's publisher to `user`, because
+    "Organization" is a trust mark and a private item has no organization
+    standing behind it. Devin Review on #2434: that invariant held only until
+    the first `PUT .../publisher`, which accepted `organization` for any
+    visibility and handed the card its trust mark back.
+    """
+
+    def test_creation_coerces_organization_to_user(self, client):
+        _, admin = _user(client, "pubroot1@x.com", admin=True)
+        eid = _private_entity(client, admin, publisher="organization")
+        got = client.get(f"/api/store/entities/{eid}", cookies=admin).json()
+        assert got["publisher_kind"] == "user"
+
+    def test_publisher_update_refuses_to_org_publish_a_private_item(self, client):
+        _, admin = _user(client, "pubroot2@x.com", admin=True)
+        eid = _private_entity(client, admin)
+        r = client.put(
+            f"/api/store/entities/{eid}/publisher",
+            cookies=admin,
+            json={"publisher_kind": "organization"},
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "private_entity_cannot_be_org_published"
+        # And the stored value is untouched — refused, not half-applied.
+        got = client.get(f"/api/store/entities/{eid}", cookies=admin).json()
+        assert got["publisher_kind"] == "user"
+
+    def test_publisher_update_still_works_the_other_way(self, client):
+        """The guard is about one direction only: handing a private item back
+        to its author must keep working."""
+        _, admin = _user(client, "pubroot3@x.com", admin=True)
+        eid = _private_entity(client, admin)
+        r = client.put(
+            f"/api/store/entities/{eid}/publisher",
+            cookies=admin,
+            json={"publisher_kind": "user"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["publisher_kind"] == "user"

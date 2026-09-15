@@ -273,6 +273,25 @@ def _load_ai_config_or_none() -> dict | None:
         return None
 
 
+def configured_provider(ai_config: dict | None = None) -> str | None:
+    """The provider this instance EXPLICITLY selected, or None when the choice
+    is left to environment fallbacks.
+
+    Separate from :func:`vertex_config_or_none` on purpose. That function
+    answers "can Vertex be used right now", and returns None both when another
+    provider was chosen AND when Vertex was chosen but its settings are
+    incomplete — it is deliberately non-raising. A caller that needs to know
+    what was ASKED FOR cannot tell those apart from its return value, and one
+    that guesses will silently fall back to a static key on a misconfigured
+    Vertex instance (Devin Review on #2434).
+    """
+    cfg = ai_config if ai_config is not None else _load_ai_config_or_none()
+    if not isinstance(cfg, dict):
+        return None
+    provider = cfg.get("provider")
+    return provider.strip().lower() if isinstance(provider, str) and provider.strip() else None
+
+
 def vertex_config_or_none(ai_config: dict | None = None) -> tuple[str, str] | None:
     """(project_id, region) when this instance should use Vertex, else None.
 
@@ -310,6 +329,18 @@ def vertex_config_or_none(ai_config: dict | None = None) -> tuple[str, str] | No
         # and let the creation paths be the ones that raise.
         logger.warning("Vertex env fallback is set but malformed: %s", e)
         return None
+
+
+def assert_vertex_configured(ai_config: dict | None = None) -> tuple[str, str]:
+    """(project_id, region) for an instance that SELECTED Vertex — raising,
+    like :func:`create_vertex_extractor`, when the settings are incomplete.
+
+    For callers that need the validation without building an extractor. Uses
+    the same loader as every other function here, so it cannot disagree with
+    them about what the instance is configured to do.
+    """
+    cfg = ai_config if ai_config is not None else _load_ai_config_or_none()
+    return resolve_vertex_settings(cfg.get("vertex") if isinstance(cfg, dict) else None)
 
 
 def create_vertex_extractor(model: str, ai_config: dict | None = None) -> VertexExtractor:

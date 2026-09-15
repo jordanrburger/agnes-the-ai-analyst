@@ -526,7 +526,25 @@ def default_api_key_loader() -> str:
     only when there is no ``ai:`` block at all), so deferring to it means
     this path no longer re-decides and cannot disagree.
     """
-    from connectors.llm.factory import vertex_config_or_none
+    from connectors.llm.factory import (
+        assert_vertex_configured,
+        configured_provider,
+        vertex_config_or_none,
+    )
+
+    # Ask what was SELECTED before asking what is usable. `vertex_config_or_none`
+    # returns None both for "another provider" and for "vertex, but its settings
+    # are incomplete" — it never raises — so keying only on it let a broken
+    # Vertex instance with a stale ANTHROPIC_API_KEY fall through to the direct
+    # Anthropic API, which is the very substitution this loader exists to stop
+    # (Devin Review on #2434).
+    if configured_provider() == "vertex":
+        # Raises ValueError naming the missing setting, exactly as
+        # `create_vertex_extractor` does for the same configuration — a
+        # selected-but-broken Vertex setup must fail loudly, never quietly
+        # become a different provider.
+        assert_vertex_configured()
+        return ""
 
     if vertex_config_or_none():
         return ""
