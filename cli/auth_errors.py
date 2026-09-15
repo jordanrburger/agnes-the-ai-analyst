@@ -1,52 +1,110 @@
-"""The two credential failures every Agnes command reports the same way.
+"""The credential failures every Agnes command reports the same way.
 
-Spec §5.8: one code per state so a client (the desktop) can map both to the
-single "Sign in to Agnes" screen instead of guessing from prose that differs
-per command.
+Spec §5.2/§5.8: a shared code per state so a client (the desktop, a script)
+can branch on `error` instead of parsing prose that differs per command —
+and, per task-9 review C-1, shared by *every* CLI command, not just the
+three (`auth`, `library`, `chat`) that render it specially.
 
-``classify_401`` is the ONE place that turns a 401 response body into one of
-these two codes — reused by `cli/v2_client.py::_raise_for_status` (which
-raises the typed error directly for every 401 any `/api/v2/*` or `/api/*`
-call makes through this client) and by `cli/commands/auth.py::_classify_401`
-(kept for the handful of call sites that already caught a plain
-`V2ClientError` before this module existed). It string-matches against
-`MISSING_AUTH_HEADER_DETAIL` — the SAME constant `app/auth/dependencies.py`
-raises with, imported from `src/auth_error_literals.py` rather than
-duplicated as a second literal, so the two sides cannot drift apart
-silently (see `tests/test_cli_auth_status.py`'s pinning test).
+``AuthError`` subclasses `cli.v2_client.V2ClientError` (rather than a bare
+``Exception``) specifically so that every pre-existing ``except
+V2ClientError`` handler across the CLI — ``catalog``, ``connectors``,
+``my_stack``, ``snapshot``, every MCP tool body in ``cli/mcp/server.py``,
+and so on — keeps catching a 401 and rendering *something* readable exactly
+as it did before this module existed, with the SAME exit code. The three
+migrated commands additionally special-case ``isinstance(exc, AuthError)``
+*before* their generic `V2ClientError` handling to render the shared typed
+vocabulary (`emit`, below) instead of the generic body-dump renderer.
+
+``classify_401`` is the ONE place a 401 response body becomes one of three
+codes — reused by `cli/v2_client.py::_raise_for_status` (which raises the
+typed error directly for every 401 any `/api/v2/*` or `/api/*` call makes
+through this client). It string-matches against `MISSING_AUTH_HEADER_DETAIL`
+and the `_REAUTH_FIXES_IT` vocabulary — both read from
+`src/auth_error_literals.py` / `app/auth/dependencies.py`'s actual 401
+payloads rather than duplicated as guesses, so the CLI's classification
+cannot silently drift from what the server actually sends.
 """
 
 from __future__ import annotations
 
 import json as _json
-from typing import Any
+from typing import Any, NoReturn
 
 import typer
 
+from cli.v2_client import V2ClientError
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 
 CODE_NOT_SIGNED_IN = "not_signed_in"
 CODE_CREDENTIAL_EXPIRED = "credential_expired"
+CODE_CREDENTIAL_REJECTED = "credential_rejected"
+
+#: 401 `detail` strings (`app/auth/dependencies.py`'s `_AUTH_DETAIL_BY_REASON`)
+#: that mean "a credential WAS sent and it simply no longer works" — signing
+#: in again as the SAME account fixes it. Everything else that is not the
+#: missing-header literal is a STRUCTURAL rejection (wrong surface, wrong
+#: account state, wrong project) that re-running `agnes auth login` will not
+#: fix, and gets `CredentialRejected` instead (task-9 review I-1).
+_REAUTH_FIXES_IT = frozenset(
+    {
+        "Token unknown",
+        "Token revoked",
+        "Token expired",
+        "Token mismatch",
+        "Invalid or expired token",
+        "Session revoked — please sign in again",
+    }
+)
 
 
-class AuthError(Exception):
+class AuthError(V2ClientError):
+    """Base for the credential failures every Agnes command reports the
+    same way. Always `status_code == 401`.
+
+    Deliberately NOT the dataclass-generated `__init__` — `code` /
+    `default_message` are class attributes naming the typed vocabulary, not
+    dataclass fields alongside `status_code`/`body`/`message`. `__str__` is
+    overridden too: a caller that does `str(exc)` (the fallback path every
+    non-migrated command's error rendering already uses) sees the friendly
+    `message`, never `V2ClientError`'s structured-body pretty-printer —
+    there is no structured detail to print for a bare 401 rejection.
+    """
+
     code = ""
-    message = ""
+    default_message = ""
 
-    def __init__(self, message: str | None = None) -> None:
-        super().__init__(message or self.message)
-        if message:
-            self.message = message
+    def __init__(self, message: str | None = None, *, body: Any = None) -> None:
+        self.status_code = 401
+        self.body = body
+        self.message = message or self.default_message
+
+    def __str__(self) -> str:
+        return self.message
 
 
 class NotSignedIn(AuthError):
     code = CODE_NOT_SIGNED_IN
-    message = "Not signed in. Run: agnes auth login"
+    default_message = "Not signed in. Run: agnes auth login"
 
 
 class CredentialExpired(AuthError):
     code = CODE_CREDENTIAL_EXPIRED
-    message = "Your credential expired. Run: agnes auth login"
+    default_message = "Your credential expired. Run: agnes auth login"
+
+
+class CredentialRejected(AuthError):
+    """A 401 for a reason re-signing in as the SAME credential will not
+    fix — a wrong-surface agent PAT (`agent_pat_wrong_surface`), a
+    deactivated account, a project/role mismatch on a Keboola-header
+    caller, or an unexpected server-side verification failure (see
+    `app/auth/dependencies.py`'s `_AUTH_DETAIL_BY_REASON` /
+    `_KEBOOLA_HEADER_DETAIL`). The server's own `detail` text IS the
+    message passed to the constructor — never the "run agnes auth login"
+    line, which would send the analyst on a retry that fails identically.
+    """
+
+    code = CODE_CREDENTIAL_REJECTED
+    default_message = "This credential was rejected by the server."
 
 
 def _detail_of(body: Any) -> Any:
@@ -57,21 +115,30 @@ def _detail_of(body: Any) -> Any:
 
 
 def classify_401(body: Any) -> AuthError:
-    """Map a 401 response body to one of the two typed codes.
+    """Map a 401 response body to one of the three typed classes.
 
-    `not_signed_in` only when the server itself says no credential arrived
-    at all (`MISSING_AUTH_HEADER_DETAIL` — `app/auth/dependencies.py`); a
-    token WAS sent for every other rejection (revoked, expired, wrong
-    account/instance, unrecognized), so those all map to
-    `credential_expired`: a credential existed and no longer works, fixed
-    the same way either way (sign in again).
+    - `NotSignedIn` only when the server itself says no credential arrived
+      at all (`MISSING_AUTH_HEADER_DETAIL`).
+    - `CredentialExpired` when a token WAS sent and the server's reason is
+      one where signing in again fixes it (revoked, expired, unrecognized,
+      mismatched, or a revoked session — `_REAUTH_FIXES_IT`).
+    - `CredentialRejected` for every other 401 detail — passed through
+      verbatim as the message, since re-running `agnes auth login` would
+      fail again in exactly the same way. An empty/non-string detail falls
+      back to `CredentialExpired`'s canned message rather than an empty
+      `CredentialRejected` message.
     """
-    if _detail_of(body) == MISSING_AUTH_HEADER_DETAIL:
-        return NotSignedIn()
-    return CredentialExpired()
+    detail = _detail_of(body)
+    if detail == MISSING_AUTH_HEADER_DETAIL:
+        return NotSignedIn(body=body)
+    if isinstance(detail, str) and detail:
+        if detail in _REAUTH_FIXES_IT:
+            return CredentialExpired(body=body)
+        return CredentialRejected(detail, body=body)
+    return CredentialExpired(body=body)
 
 
-def emit(exc: AuthError, *, as_json: bool) -> None:
+def emit(exc: AuthError, *, as_json: bool) -> NoReturn:
     """Render one auth failure and exit 1 — the only renderer, so the wording
     and the code cannot drift between commands."""
     if as_json:

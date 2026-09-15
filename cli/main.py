@@ -397,10 +397,19 @@ def main() -> None:
     traceback to the analyst's terminal. Now: one clean line + a hint,
     return code 1.
     """
+    from cli.auth_errors import AuthError, emit
     from cli.client import AgnesTransportError, RedirectHardStop, _log_traceback
 
     try:
         app()
+    except AuthError as exc:
+        # A command that does not (yet) special-case `isinstance(exc,
+        # AuthError)` — anything outside `agnes auth`/`library`/`chat` — still
+        # gets the shared typed rendering here rather than falling through to
+        # the generic "internal CLI error" net below (task-9 review C-1): the
+        # same message/exit code `emit` gives every migrated command, printed
+        # to stderr since this wrapper has no `--json` context to honor.
+        emit(exc, as_json=False)
     except RedirectHardStop as exc:
         # A redirect the CLI will not follow. It used to print here-and-now
         # from inside the response hook and call `sys.exit(2)`; rendering it

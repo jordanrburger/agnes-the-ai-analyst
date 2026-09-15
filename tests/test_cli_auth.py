@@ -414,11 +414,13 @@ class TestAuthImportToken:
 
 class TestAuthWhoami:
     def test_whoami_no_token(self):
-        """Whoami exits when no token is stored."""
+        """Whoami exits when no token is stored, via the shared
+        `not_signed_in` typed error (task-9 review I-3)."""
         with patch("cli.commands.auth.get_token", return_value=None):
             result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 1
-        assert "Not logged in" in result.output
+        assert "Not signed in" in result.output
+        assert "agnes auth login" in result.output
 
     def test_whoami_sandbox_reports_brokered_identity(self, monkeypatch):
         """In a chat sandbox (AGNES_SESSION_ID set, no token by design) whoami

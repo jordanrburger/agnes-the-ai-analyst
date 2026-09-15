@@ -62,18 +62,24 @@ def test_a_reachable_servers_401_is_the_typed_credential_expired_error(monkeypat
     """task-7-review C-1: a REACHABLE server's refusal of an existing
     credential (revoked/expired/wrong-instance) must be reported as-is via
     the typed `credential_expired` code — never papered over by falling
-    back to the stale local JWT decode."""
-    from cli.v2_client import V2ClientError
+    back to the stale local JWT decode.
+
+    A real 401 now arrives as `cli.auth_errors.classify_401`'s own typed
+    class (raised directly by `cli/v2_client.py::_raise_for_status`, task-9
+    review C-1) rather than a bare `V2ClientError` — so this constructs the
+    same way a genuine `/api/me` 401 does, via `classify_401` itself, one
+    shared message set (task-9 review I-3)."""
+    from cli.auth_errors import classify_401
 
     def _raise():
-        raise V2ClientError(status_code=401, body={"detail": "Invalid or expired token"})
+        raise classify_401({"detail": "Invalid or expired token"})
 
     monkeypatch.setattr("cli.commands.auth._fetch_me", _raise)
     result = runner.invoke(app, ["whoami", "--json"])
     assert result.exit_code == 1
     assert json.loads(result.stdout) == {
         "error": "credential_expired",
-        "message": "Your Agnes credential is no longer valid. Run: agnes login",
+        "message": "Your credential expired. Run: agnes auth login",
     }
 
 
@@ -81,15 +87,34 @@ def test_a_reachable_servers_missing_credential_is_not_signed_in(monkeypatch):
     """The other half of the spec §5.2 vocabulary: the server saying no
     credential arrived at all maps to `not_signed_in`, not
     `credential_expired`."""
-    from cli.v2_client import V2ClientError
+    from cli.auth_errors import classify_401
+    from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 
     def _raise():
-        raise V2ClientError(status_code=401, body={"detail": "Missing or invalid Authorization header"})
+        raise classify_401({"detail": MISSING_AUTH_HEADER_DETAIL})
 
     monkeypatch.setattr("cli.commands.auth._fetch_me", _raise)
     result = runner.invoke(app, ["whoami", "--json"])
     assert result.exit_code == 1
     assert json.loads(result.stdout)["error"] == "not_signed_in"
+
+
+def test_a_reachable_servers_structural_401_is_credential_rejected(monkeypatch):
+    """task-9 review I-1: a 401 for a reason re-signing in will not fix (a
+    wrong-surface agent PAT, a deactivated account, ...) is its own third
+    code, carrying the server's own message instead of a canned "expired"
+    claim that cannot be acted on."""
+    from cli.auth_errors import classify_401
+
+    def _raise():
+        raise classify_401({"detail": "Agent token not valid on this surface"})
+
+    monkeypatch.setattr("cli.commands.auth._fetch_me", _raise)
+    result = runner.invoke(app, ["whoami", "--json"])
+    assert result.exit_code == 1
+    body = json.loads(result.stdout)
+    assert body["error"] == "credential_rejected"
+    assert body["message"] == "Agent token not valid on this surface"
 
 
 def test_an_unreachable_server_falls_back_to_the_cached_token(monkeypatch):

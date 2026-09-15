@@ -106,9 +106,16 @@ agnes auth status --json
 Reach for `agnes auth whoami [--json]` instead when you need the fuller
 identity payload (name, features, onboarding journey) or want a non-zero
 exit when the stored credential is rejected — `whoami` surfaces that
-rejection as a typed error (`{"error": "not_signed_in"}` or
-`{"error": "credential_expired"}`), the same vocabulary every Agnes CLI
-command uses for a bad credential.
+rejection as a typed error, one of `{"error": "not_signed_in"}` (no
+credential sent at all), `{"error": "credential_expired"}` (revoked,
+expired, or otherwise fixed by running `agnes auth login` again), or
+`{"error": "credential_rejected"}` (a structural refusal — a wrong-surface
+agent PAT, a deactivated account — where re-running `agnes auth login`
+would fail again identically; the `message` field carries the server's own
+explanation instead of a generic "expired" claim). Every Agnes CLI command
+shares this vocabulary: `cli/auth_errors.py` is the one place a 401 becomes
+one of these three codes, raised directly by the shared HTTP client for
+every command, not only `auth`/`library`/`chat`.
 
 ## Signing out
 
@@ -116,9 +123,11 @@ command uses for a bad credential.
 agnes auth logout [--json]
 ```
 
-Always clears the locally stored token, and best-effort revokes it on the
-server (only possible for a token this server still recognizes — the
-`--json` body's `server_token_revoked` field says whether that succeeded):
+Local-first: the locally stored token is cleared immediately, and only then
+does the CLI best-effort revoke it on the server (only possible for a token
+this server still recognizes — the `--json` body's `server_token_revoked`
+field says whether that succeeded). This order means an interrupted or
+offline revoke never leaves the machine still signed in locally:
 
 ```json
 {"signed_out": true, "server_token_revoked": true}

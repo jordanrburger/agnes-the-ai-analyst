@@ -74,6 +74,7 @@ from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
 
@@ -713,7 +714,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     # load on Postgres) — same run_in_threadpool discipline as the runner calls.
     user, via_preview = await run_in_threadpool(_resolve_proxy_caller, request, slug, conn)
     if user is None:
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
+        raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     if not via_preview and not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
 

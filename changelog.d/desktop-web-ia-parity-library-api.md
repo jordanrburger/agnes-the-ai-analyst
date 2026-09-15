@@ -54,18 +54,26 @@
   when), distinct from `whoami`'s fuller identity payload and non-zero exit
   on a rejected credential (spec §5.8). See `docs/HEADLESS_USAGE.md`.
 - **`agnes auth logout` gains `--json`** and now best-effort revokes the
-  stored token on the server before clearing it locally, reporting both
-  outcomes (`{"signed_out": true, "server_token_revoked": <bool>}`); the
-  local sign-out is unconditional even when the server-side revoke cannot
-  be confirmed.
+  stored token on the server, reporting both outcomes
+  (`{"signed_out": true, "server_token_revoked": <bool>}`). Local-first: the
+  token file is cleared before the network call runs, so an interrupted or
+  offline revoke never leaves the machine still signed in locally.
 - **`cli/auth_errors.py`** — the one shared typed-error vocabulary for a
-  rejected or missing credential (`not_signed_in` / `credential_expired`,
-  spec §5.2), raised directly by `cli/v2_client.py` for every 401 and
-  rendered identically by `agnes auth`, `agnes library` and `agnes chat`.
-  The "no credential arrived at all" literal is now a single constant
-  (`src/auth_error_literals.py`) shared between the server
-  (`app/auth/dependencies.py`) and the CLI, so the two classifications
-  cannot drift apart silently.
+  rejected or missing credential, now shared by *every* CLI command (not
+  only `agnes auth`/`library`/`chat`): `not_signed_in`, `credential_expired`
+  (a token that simply needs renewing), and `credential_rejected` (a
+  structural refusal — wrong-surface agent PAT, deactivated account, and
+  so on — where the server's own message is shown verbatim instead of a
+  generic "expired" claim that re-signing in cannot fix). Raised directly by
+  `cli/v2_client.py` for every 401; `AuthError` subclasses the CLI's
+  existing `V2ClientError` so every pre-existing command keeps rendering a
+  readable message with the same exit code, and `cli/main.py`'s top-level
+  handler renders the typed message for any command that does not
+  special-case it. The "no credential arrived at all" literal is a single
+  constant (`src/auth_error_literals.py`) imported by every server 401 site
+  that raises it (`app/auth/dependencies.py`, `app/api/initial_workspace.py`,
+  `app/api/data_apps.py`, `app/api/data_apps_proxy.py`) and by the CLI, so
+  the classification cannot drift apart silently.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

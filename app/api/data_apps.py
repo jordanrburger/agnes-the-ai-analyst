@@ -78,6 +78,7 @@ from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
@@ -2388,7 +2389,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     _feature_gate()
     user, via_preview = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
     if user is None:
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
+        raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     row = _get_row_or_404(slug)
     # `via_preview` is already pinned to THIS slug by the resolver's scope
     # check, which is what makes skipping the grant check safe here.

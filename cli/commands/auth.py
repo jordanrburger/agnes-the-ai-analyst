@@ -1,5 +1,5 @@
-"""Auth commands — agnes login, agnes logout, agnes whoami, agnes auth status,
-agnes auth import-token."""
+"""Auth commands — agnes auth login, agnes auth logout, agnes auth status,
+agnes whoami, agnes auth import-token."""
 
 import socket
 
@@ -18,7 +18,6 @@ from cli.config import (
     save_token,
 )
 from cli.server_moved import is_redirect, moved_server_message
-from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 
 auth_app = typer.Typer(help="Authentication commands")
 
@@ -235,8 +234,13 @@ def login(
     typer.echo(f"Logged in as {data['email']} (token valid until {expires}).")
 
 
-def _revoke_server_token() -> bool:
-    """Best-effort server-side revocation of the CLI's OWN stored token.
+def _revoke_server_token(token: str | None = None) -> bool:
+    """Best-effort server-side revocation of a CLI token.
+
+    ``token`` defaults to whatever is currently stored — pass the value
+    explicitly (as `logout` does, task-9 review I-4) when the local file has
+    already been cleared by the time this runs, since `get_token()` would
+    otherwise see nothing.
 
     Every token this CLI ever stores (browser loopback login, `--password`
     login, `import-token`) is minted through `app.api.tokens.mint_pat`
@@ -247,14 +251,18 @@ def _revoke_server_token() -> bool:
     enough to find "our own" token without listing every token the account
     owns.
 
+    Uses the shared `BEST_EFFORT_TIMEOUT` (5s), not `cli.client.api_delete`'s
+    30s default — this is exactly the kind of best-effort read that timeout
+    exists for (task-9 review I-4): `logout` must not hang on a slow/offline
+    server for a call whose failure changes only what gets reported, never
+    whether the local sign-out happened.
+
     Returns ``True`` only on a confirmed 204 revocation. ``False`` for every
     other outcome — no token, an undecodable token, a 404 (already revoked,
     or predates PATs), or an unreachable server — so `logout` can report
     what actually happened server-side instead of assuming success.
-    Clearing the LOCAL token file is `logout`'s job either way: a failed
-    server-side revoke must never block the local sign-out.
     """
-    token = get_token()
+    token = token if token is not None else get_token()
     if not token:
         return False
     try:
@@ -269,7 +277,7 @@ def _revoke_server_token() -> bool:
     try:
         from cli.client import api_delete
 
-        resp = api_delete(f"/auth/tokens/{token_id}")
+        resp = api_delete(f"/auth/tokens/{token_id}", timeout=BEST_EFFORT_TIMEOUT)
     except Exception:
         return False
     return resp.status_code == 204
@@ -279,14 +287,18 @@ def _revoke_server_token() -> bool:
 def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
     """Clear stored token, and best-effort revoke it on the server.
 
-    The LOCAL token file is always cleared — that is what makes this
-    machine "signed out". The server-side revoke (`_revoke_server_token`)
-    is best-effort on top of that: it only succeeds when the stored
-    credential is a PAT this server still recognizes, so its failure never
-    blocks the local sign-out, only changes what is reported.
+    Local-first (task-9 review I-4): the token is read once, the LOCAL file
+    is cleared IMMEDIATELY — that alone is what makes this machine "signed
+    out" — and only THEN does the best-effort server-side revoke
+    (`_revoke_server_token`) run, with a 5s timeout. A Ctrl-C at any point
+    during that network call still leaves the credential removed from disk;
+    the old order (revoke first, clear second, with a 30s default timeout)
+    could leave an analyst who interrupted a slow/offline revoke still
+    signed in locally.
     """
-    revoked = _revoke_server_token()
+    token = get_token()
     clear_token()
+    revoked = _revoke_server_token(token)
     if as_json:
         import json as _json
 
@@ -297,9 +309,9 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo("Server-side token revoked.")
     else:
         typer.echo(
-            "Note: could not confirm server-side token revocation "
-            "(no token, unreachable server, or already revoked) — "
-            "the token may still work until it expires.",
+            "Server-side revocation not confirmed (offline, already revoked, "
+            "or this credential predates personal access tokens) — it will "
+            "still stop working once it expires.",
             err=True,
         )
 
@@ -388,34 +400,11 @@ def _whoami_sandbox() -> None:
         typer.echo("Admin: no")
 
 
-def _classify_401(exc) -> tuple[str, str]:
-    """Map a `GET /api/me` 401/403 to one of the two CLI-wide typed codes
-    (spec §5.2 vocabulary: `not_signed_in` / `credential_expired`) so a
-    caller (the desktop, a script) reacts to one code instead of parsing
-    prose. `not_signed_in` only when the server itself says no credential
-    arrived at all (`MISSING_AUTH_HEADER_DETAIL` — the SAME constant
-    `app/auth/dependencies.py` raises with, imported from
-    `src/auth_error_literals.py` so this and the server-side literal cannot
-    drift apart); a token WAS sent here (the `get_token()` gate above
-    already refused an empty one), so every other rejection — revoked,
-    expired, wrong account/instance, unrecognized — is `credential_expired`:
-    the caller had a credential and it no longer works, fixed the same way
-    either way (sign in again).
-
-    Kept alongside `cli.auth_errors.classify_401` (which `cli/v2_client.py`
-    now raises directly for every 401 it sees) for the handful of call
-    sites — this whoami() path included — that catch a plain
-    `V2ClientError` constructed directly (e.g. in tests) rather than one
-    routed through `_raise_for_status`. Both read the exact same literal, so
-    the two codepaths cannot classify the same body two different ways.
-    """
-    detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
-    if detail == MISSING_AUTH_HEADER_DETAIL:
-        return "not_signed_in", "Not signed in. Run: agnes login"
-    return "credential_expired", "Your Agnes credential is no longer valid. Run: agnes login"
-
-
 def _emit_typed_error(code: str, message: str, *, as_json: bool) -> None:
+    """Render a non-auth typed error (the one remaining case: `whoami`'s
+    "request_failed" fallback for a non-401 `V2ClientError`, e.g. a 5xx).
+    Every CREDENTIAL failure goes through `cli.auth_errors.emit` instead —
+    task-9 review I-3: one message set, not two."""
     if as_json:
         import json as _json
 
@@ -429,15 +418,16 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     """Show current user info (spec §5.5).
 
     The CLI's identity answer IS the server's answer: `GET /api/me` is
-    consulted first, and a REACHABLE server's refusal (401/403 — a revoked,
-    expired, or wrong-instance credential) is reported as-is via the typed
-    `not_signed_in` / `credential_expired` codes (spec §5.2) and exits
-    non-zero — never papered over with a stale local decode (task-7-review
-    C-1). The stored JWT is decoded locally ONLY when the server could not
-    be reached at all (a connection error or timeout) — labelled
-    "offline (from the cached token)" so nothing mistakes it for a live
-    answer, and carrying `"source": "cached_token"` under `--json` where the
-    primary path carries `"source": "server"`.
+    consulted first, and a REACHABLE server's refusal (a missing, expired,
+    revoked, or structurally-rejected credential) is reported as-is via the
+    typed `not_signed_in` / `credential_expired` / `credential_rejected`
+    codes (spec §5.2, task-9 review I-1) and exits non-zero — never papered
+    over with a stale local decode (task-7-review C-1). The stored JWT is
+    decoded locally ONLY when the server could not be reached at all (a
+    connection error or timeout) — labelled "offline (from the cached
+    token)" so nothing mistakes it for a live answer, and carrying
+    `"source": "cached_token"` under `--json` where the primary path
+    carries `"source": "server"`.
     """
     import os
 
@@ -445,32 +435,24 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
 
     from cli.v2_client import V2ClientError
 
-    token = get_token()
-    if not token:
-        if os.environ.get("AGNES_SESSION_ID"):
-            _whoami_sandbox()
-            return
-        typer.echo("Not logged in. Run: agnes login")
-        raise typer.Exit(1)
+    if not get_token() and os.environ.get("AGNES_SESSION_ID"):
+        _whoami_sandbox()
+        return
 
+    token = get_token()
     body: dict | None = None
     try:
         body = _fetch_me()
     except AuthError as exc:
-        # `_fetch_me` (or `cli.v2_client`'s `_raise_for_status`, via
-        # `api_get_json`) already classified this — a REACHABLE server's
-        # 401, or a locally-detected missing token. Same renderer every
-        # typed-error command uses (spec §5.8).
+        # `_fetch_me` raises `NotSignedIn` directly when there is no local
+        # token, and `cli.v2_client`'s `_raise_for_status` raises the typed
+        # class for every 401 a REACHABLE server sends back — the SAME
+        # renderer every typed-error command uses (spec §5.8, one message
+        # set per task-9 review I-3).
         emit(exc, as_json=as_json)
     except V2ClientError as exc:
-        # A REACHABLE server rejected the credential in some OTHER shape
-        # (kept for callers that construct `V2ClientError` directly — see
-        # `_classify_401`'s docstring) — report its verdict, never the stale
-        # local decode below.
-        if exc.status_code in (401, 403):
-            code, message = _classify_401(exc)
-            _emit_typed_error(code, message, as_json=as_json)
-            raise typer.Exit(1)
+        # Some OTHER non-2xx status (a 5xx, a non-auth 4xx) — report its
+        # verdict, never the stale local decode below.
         _emit_typed_error("request_failed", str(exc), as_json=as_json)
         raise typer.Exit(1)
     except httpx.TransportError:
@@ -537,7 +519,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             else:
                 typer.echo("Linked identity: none")
     except (jwt.exceptions.PyJWTError, ValueError):
-        typer.echo("Invalid token. Run: agnes login")
+        typer.echo("Invalid token. Run: agnes auth login")
         raise typer.Exit(1)
 
 
@@ -547,20 +529,22 @@ def _auth_status_payload() -> dict:
     No token at all: `signed_in: False`, everything else `None` — a purely
     local read, no HTTP call.
 
-    A token exists: `signed_in: True` (a stored token IS this machine's
-    sign-in state, even before we know whether the server still honors it —
-    matching the desktop's "Sign in to Agnes" screen, which distinguishes
-    "no credential" from "credential rejected" via the SEPARATE typed-error
-    codes any other command surfaces, not via this field). `credential` /
-    `account_id` / `instance_id` come from `GET /api/me` when it succeeds;
-    `expires_at` is always the LOCAL JWT `exp` claim (`cli.token_status`,
-    the same decode-without-verify `whoami`'s offline fallback and the
-    proactive-renewal nudge already use — the server has no separate
-    "expires_at" field on `/api/me` to prefer). A server that cannot be
-    reached (`_fetch_me` raising anything other than a definitive rejection)
-    still yields `signed_in: True` — a locally-present token is not
-    downgraded to "signed out" by a network problem — but `credential` /
-    `account_id` / `instance_id` stay `None` rather than a guess.
+    A token exists: whether it answers `signed_in: True` depends on what a
+    live server says, when one is reachable. A REACHABLE server's 401
+    (`_fetch_me` raising `cli.auth_errors.AuthError`) means the credential
+    itself no longer works, so this reports `signed_in: False` — a rejected
+    token is not usefully "signed in" — while still surfacing the local
+    `expires_at` (it may explain WHY the server rejected it). An
+    UNREACHABLE server (timeout, DNS failure, connection refused — anything
+    else `_fetch_me` can raise) leaves `signed_in: True`: a locally-present
+    token is not downgraded to "signed out" by a network problem alone, but
+    `credential` / `account_id` / `instance_id` stay `None` rather than a
+    guess. `credential` / `account_id` / `instance_id` come from
+    `GET /api/me` when it succeeds; `expires_at` is always the LOCAL JWT
+    `exp` claim (`cli.token_status`, the same decode-without-verify
+    `whoami`'s offline fallback and the proactive-renewal nudge already
+    use — the server has no separate "expires_at" field on `/api/me` to
+    prefer).
     """
     from cli.token_status import decode_expiry
 
@@ -781,7 +765,7 @@ def refresh_groups(
     """
     token = get_token()
     if not token:
-        typer.echo("Not logged in. Run: agnes login", err=True)
+        typer.echo("Not logged in. Run: agnes auth login", err=True)
         raise typer.Exit(1)
 
     server = get_server_url().rstrip("/")
