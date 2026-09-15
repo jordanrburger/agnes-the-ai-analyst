@@ -70941,6 +70941,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
