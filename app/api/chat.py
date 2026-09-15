@@ -746,6 +746,29 @@ async def list_skills(
     }
 
 
+@router.get("/suggestions")
+async def get_suggestions(
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The caller's "Suggested for you" list (spec §5.4).
+
+    Ports the selection ``chat_dashboard.js`` used to do client-side to
+    ``app.chat.suggestions.build_suggestions`` — see that module's docstring
+    for the full selection rule. Never cached across users: the snapshot it
+    selects on (``_chat_capability_snapshot``) is the caller's own
+    RBAC-scoped table count, computed fresh on every call.
+    """
+    _reject_restricted_principal(user, "read suggested actions")
+    from app.auth_context import build_auth_context
+    from app.chat.suggestions import build_suggestions
+    from app.web.router import _chat_capability_snapshot
+
+    auth = build_auth_context(user, request=request, conn=conn)
+    return build_suggestions(auth, _chat_capability_snapshot(conn, user))
+
+
 class JourneyUpdateBody(BaseModel):
     """Partial update — every field optional; only the ones present change."""
 

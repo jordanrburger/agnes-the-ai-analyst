@@ -1090,6 +1090,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/sessions": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
     "GET /api/chat/skills": "exempt:ui_support",
+    "GET /api/chat/suggestions": "exempt:ui_support",
     # -- app.api.chat_copresence --
     "GET /api/chat/{session_id}/messages": "exempt:self",
     # -- app.api.chat_session_files --
