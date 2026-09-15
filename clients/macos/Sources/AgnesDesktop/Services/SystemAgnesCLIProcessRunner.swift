@@ -28,6 +28,20 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
   private var pendingCancellationIDs: Set<UUID> = []
   private let standardOutputLimit: Int
   private let standardErrorLimit: Int
+  /// Test seam: how many times `escalateIfStillRunning` has actually run,
+  /// across all three call sites. A real end-to-end test cannot reliably
+  /// force a freshly-`exec`'d child to survive a signal sent immediately
+  /// after `Process.run()` returns — on a lightly-loaded machine the initial
+  /// `interrupt()` routinely kills the child before it (or even the
+  /// dynamic linker) has run a single instruction, regardless of whether
+  /// escalation is wired in, which would make a purely signal-outcome-based
+  /// test pass identically before and after the fix. Counting the actual
+  /// call is what lets a test tell "the pre-launch branch wires into
+  /// escalation" apart from "the child happened to die from the first
+  /// signal anyway" (re-review round 3).
+  private var escalationCount = 0
+
+  func escalationCountForTesting() -> Int { lock.withLock { escalationCount } }
 
   init(
     standardOutputLimit: Int = defaultStandardOutputLimit,
@@ -95,7 +109,14 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
       do {
         try process.run()
         if lock.withLock({ activeProcesses[requestID]?.cancelRequested == true }) {
+          // Re-review round 3: a cancel recorded in `pendingCancellationIDs`
+          // before `Process.run()` (the caller cancelled before the child
+          // even launched) must escalate exactly like the other two call
+          // sites (`cancel(requestID:)`, `cancelAll()`) — a bare
+          // `interrupt()` here left a child that ignores SIGINT orphaned,
+          // since nothing else was ever going to send it SIGTERM/SIGKILL.
           process.interrupt()
+          escalateIfStillRunning(process)
         }
       } catch {
         clearActiveProcess(requestID: requestID, process: process)
@@ -141,6 +162,7 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
   /// installed before this is ever called) is what resolves the caller's
   /// awaited result, whichever signal actually ends up killing the child.
   private func escalateIfStillRunning(_ process: Process) {
+    lock.withLock { escalationCount += 1 }
     Task.detached {
       try? await Task.sleep(
         nanoseconds: UInt64(AgentRunShutdownEnvelope.sigintWait * 1_000_000_000))

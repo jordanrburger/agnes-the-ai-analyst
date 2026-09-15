@@ -6,6 +6,15 @@ import XCTest
 final class AgnesCLIClientTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
 
+  /// The `ChatFakeChild` executable SwiftPM built next to the test bundle —
+  /// `ignore-sigterm` mode also ignores SIGINT (only SIGKILL stops it),
+  /// which is exactly what a pre-launch-cancel escalation test needs.
+  private var fakeChild: URL {
+    Bundle(for: Self.self).bundleURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("ChatFakeChild")
+  }
+
   func testVersionUsesDirectVersionArgument() async throws {
     let runner = StubRunner(outputs: [
       .success(.init(exitCode: 0, standardOutput: "agnes 1.2.3\n", standardError: ""))
@@ -564,6 +573,67 @@ final class AgnesCLIClientTests: XCTestCase {
     XCTAssertEqual(fast.exitCode, 0)
     XCTAssertEqual(fast.standardOutput, "still-running")
     XCTAssertNotEqual(cancelled.exitCode, 0)
+  }
+
+  /// Re-review round 3: the pre-launch cancel path (`run(...)`'s own
+  /// `process.interrupt()` right after `Process.run()`, for a request
+  /// already recorded in `pendingCancellationIDs`) must escalate exactly
+  /// like `cancel(requestID:)`/`cancelAll()` do. Before the fix, a bare
+  /// `interrupt()` there left a child that ignores SIGINT running forever —
+  /// nothing else was ever going to send it SIGTERM/SIGKILL.
+  ///
+  /// This asserts `escalationCountForTesting()` rather than only the
+  /// eventual signal/exit code: a freshly-`exec`'d child racing against a
+  /// signal sent immediately after `Process.run()` returns is not a fair
+  /// fight on a lightly-loaded machine — the initial `interrupt()` reliably
+  /// kills even a native, statically-fast child before it (or the dynamic
+  /// linker) has run a single instruction, `escalateIfStillRunning` present
+  /// or not (verified empirically: `/bin/sh`, a compiled C binary, and
+  /// `python3` all die from the bare initial SIGINT 100% of the time in this
+  /// environment, regardless of the fix). An outcome-only assertion would
+  /// therefore pass identically before and after the fix. Counting the
+  /// actual call is what makes this fail before / pass after: before the
+  /// fix, the pre-launch branch never calls `escalateIfStillRunning` at all
+  /// (count stays 0 no matter how the child dies); after the fix, it always
+  /// does (count becomes 1), independent of which signal ultimately reaps
+  /// the child.
+  func testSystemRunnerEscalatesAPreLaunchCancelAgainstAChildIgnoringSIGINT() async throws {
+    let runner = SystemAgnesCLIProcessRunner()
+    let requestID = UUID()
+    runner.cancel(requestID: requestID)
+
+    let fakeChild = self.fakeChild
+    let output = await withTaskGroup(of: AgnesCLIProcessOutput?.self) { group in
+      group.addTask {
+        try? await runner.run(
+          requestID: requestID,
+          executable: fakeChild,
+          arguments: ["ignore-sigterm"],
+          environment: [:]
+        )
+      }
+      group.addTask {
+        // Generous relative to `AgentRunShutdownEnvelope.worstCase` (6s),
+        // but this is a bound against a hang, not a tight fit — a genuine
+        // regression should fail this test promptly rather than wedge the
+        // whole suite.
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        return nil
+      }
+      let first = await group.next() ?? nil
+      group.cancelAll()
+      return first
+    }
+
+    XCTAssertEqual(
+      runner.escalationCountForTesting(), 1,
+      "the pre-launch cancel branch must call escalateIfStillRunning exactly once")
+
+    guard let output else {
+      return XCTFail(
+        "the pre-launch-cancelled child was never reaped within the escalation bound")
+    }
+    XCTAssertNotEqual(output.exitCode, 0)
   }
 }
 
