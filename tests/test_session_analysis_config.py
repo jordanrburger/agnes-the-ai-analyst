@@ -69,3 +69,21 @@ def test_numeric_bounds_are_clamped(monkeypatch):
 def test_garbage_numbers_fall_back_to_defaults(monkeypatch):
     _patch_config(monkeypatch, {"enabled": True, "max_concurrent": "lots"})
     assert get_session_analysis_config()["max_concurrent"] == 8
+
+
+@pytest.mark.parametrize("falsy_string", ["false", "no", "off", "0", ""])
+def test_string_enabled_falsy_values_stay_disabled(monkeypatch, falsy_string):
+    # An `${ENV_VAR}` substitution in instance.yaml always yields a string,
+    # never a real bool. Raw `bool(...)` truthiness would turn every one of
+    # these non-empty strings ON (`bool("false") is True`) — the exact
+    # regression this test guards against.
+    _patch_config(monkeypatch, {"enabled": falsy_string, "model": "m"})
+    assert get_session_analysis_config() is None
+
+
+@pytest.mark.parametrize("truthy_string", ["true", "yes"])
+def test_string_enabled_truthy_values_still_enable(monkeypatch, truthy_string):
+    _patch_config(monkeypatch, {"enabled": truthy_string})
+    cfg = get_session_analysis_config()
+    assert cfg is not None
+    assert cfg["corpora"] == ("chat", "analyst")

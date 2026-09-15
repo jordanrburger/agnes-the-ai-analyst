@@ -2564,7 +2564,7 @@ def get_session_analysis_config() -> Optional[dict]:
     a scheduler tick, and a typo in ``instance.yaml`` should degrade the
     feature, not take the tick down with it.
     """
-    if not bool(get_value("session_analysis", "enabled", default=False)):
+    if not feature_enabled("session_analysis", "enabled", default=False):
         return None
 
     model = str(get_value("session_analysis", "model", default="") or "").strip()
