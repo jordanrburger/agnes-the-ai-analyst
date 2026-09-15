@@ -63,6 +63,14 @@ The capture-and-compare test (``tests/test_chat_suggestions_parity.py``)
 against a frozen JS-output fixture is what holds all of the above true across
 the migration — this module changes the SOURCE of the list, never its
 content.
+
+**Eligibility is dropped, deliberately.** Every JS task carried an
+``available`` flag (render enabled vs. disabled-with-a-hint); in practice
+every entry in every one of the four arrays was always ``True`` — no task
+was ever conditionally disabled. This port does not carry the field at
+all: every item this module returns is unconditionally actionable, and the
+wire shape has no eligibility key for a future task to disable one without
+first deciding what a disabled item on the wire should look like.
 """
 
 from __future__ import annotations
@@ -86,6 +94,7 @@ _MEMBER_TASKS: tuple[dict[str, Any], ...] = (
         "id": "summarize",
         "label": "Summarize a document",
         "icon": "doc",
+        "description": "Key points from any document in your company knowledge",
         "text": (
             "Help me summarize a document from our company knowledge. Ask me which document and "
             "how I'd like it summarized (executive, key decisions, action items, or detailed), "
@@ -96,6 +105,7 @@ _MEMBER_TASKS: tuple[dict[str, Any], ...] = (
         "id": "find-owner",
         "label": "Find an owner or expert",
         "icon": "person",
+        "description": "Who owns — or knows the most about — a topic, dataset, or area",
         "text": (
             "Help me find who owns or knows the most about something. Ask me the topic, dataset, "
             "project, or area, then search our company knowledge and tell me who to talk to — "
@@ -106,6 +116,7 @@ _MEMBER_TASKS: tuple[dict[str, Any], ...] = (
         "id": "explain-metric",
         "label": "Explain a metric or term",
         "icon": "chart",
+        "description": "Grounded in your company's canonical definitions",
         "text": (
             "Help me understand a metric or term we use. Ask me which one, then explain it using "
             "our canonical definition (from the catalog), how it's calculated, and who owns it — "
@@ -116,6 +127,7 @@ _MEMBER_TASKS: tuple[dict[str, Any], ...] = (
         "id": "compare-revenue",
         "label": "Compare revenue trends",
         "icon": "bars",
+        "description": "Across products, regions, or time periods",
         "text": (
             "Help me compare revenue trends. Ask me the metric, whether to break it down by "
             "product, region, or time, and the time range — then run the numbers from our data "
@@ -131,6 +143,7 @@ _ADMIN_TASKS: tuple[dict[str, Any], ...] = (
         "id": "admin-who-sees-what",
         "label": "Who has access to which data?",
         "icon": "person",
+        "description": "Which groups can reach each data package, and how many people that is",
         "text": (
             "Give me an access picture of this instance: which data packages exist, which groups "
             "are granted each one, and roughly how many people are in those groups. Check the "
@@ -141,6 +154,7 @@ _ADMIN_TASKS: tuple[dict[str, Any], ...] = (
         "id": "admin-unreachable",
         "label": "What is shared with no one?",
         "icon": "search",
+        "description": "Tables in no package and packages granted to no group — invisible to every analyst",
         "text": (
             "Find the things nobody can reach in this instance: registered tables that are in no "
             "data package, and packages that are granted to no group. Both are invisible to "
@@ -152,6 +166,7 @@ _ADMIN_TASKS: tuple[dict[str, Any], ...] = (
         "id": "admin-definitions",
         "label": "What are we missing definitions for?",
         "icon": "chart",
+        "description": "Metrics people will ask about that have no canonical answer",
         "text": (
             "Look at what data is registered here and tell me which important metrics have no "
             "canonical definition in the catalog yet — the ones where two people would compute a "
@@ -162,6 +177,7 @@ _ADMIN_TASKS: tuple[dict[str, Any], ...] = (
         "id": "admin-try-as-analyst",
         "label": "What does a non-admin see?",
         "icon": "compare",
+        "description": "This workspace from a member's side: what they can ask, and where they hit a wall",
         "text": (
             "Describe what someone on my team with ordinary (non-admin) access would find in "
             "this workspace right now — what they could ask about, and what they would hit a "
@@ -177,6 +193,7 @@ _ADMIN_ZERO_TASKS: tuple[dict[str, Any], ...] = (
         "id": "zero-how-to-connect",
         "label": "How do I connect our data?",
         "icon": "doc",
+        "description": "What Agnes needs from your warehouse, and in what order",
         "text": (
             "I am an admin setting this instance up and nothing is connected yet. Walk me "
             "through connecting our data: ask which system it lives in, then tell me what you "
@@ -188,6 +205,7 @@ _ADMIN_ZERO_TASKS: tuple[dict[str, Any], ...] = (
         "id": "zero-what-possible",
         "label": "What will people be able to ask?",
         "icon": "chat",
+        "description": "What Agnes can answer once data is connected",
         "text": (
             "Nothing is connected here yet. Explain what my team will be able to ask you once "
             "our data is connected and shared — the kinds of questions you can answer well, and "
@@ -203,6 +221,7 @@ _MEMBER_ZERO_TASKS: tuple[dict[str, Any], ...] = (
         "id": "zero-what-is-here",
         "label": "What is in this workspace?",
         "icon": "search",
+        "description": "What exists here, and what you can reach",
         "text": (
             "I cannot reach any company data here yet. Tell me what this workspace contains, "
             "what I personally have access to, and what I would need access to before I can ask "
@@ -213,6 +232,7 @@ _MEMBER_ZERO_TASKS: tuple[dict[str, Any], ...] = (
         "id": "zero-get-access",
         "label": "How do I get access?",
         "icon": "person",
+        "description": "Who grants it, and what to ask them for",
         "text": (
             "I do not have access to any data here. Explain how access works in Agnes — who "
             "grants it, what the unit of access is called, and exactly what I should ask my "
@@ -256,6 +276,7 @@ def build_suggestions(auth: AuthContext, snapshot: dict[str, Any]) -> dict[str, 
                 "id": task["id"],
                 "label": task["label"],
                 "icon": task["icon"],
+                "description": task["description"],
                 "action": {"kind": _ACTION_PROMPT, "text": task["text"]},
                 "sources": [],
             }

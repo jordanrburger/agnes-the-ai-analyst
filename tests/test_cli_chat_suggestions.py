@@ -16,6 +16,7 @@ def test_suggestions_json_is_the_server_body(monkeypatch):
                 "id": "summarize",
                 "label": "Summarize a document",
                 "icon": "doc",
+                "description": "Key points from any document in your company knowledge",
                 "action": {"kind": "prompt", "text": "…"},
                 "sources": [],
             }
@@ -27,13 +28,14 @@ def test_suggestions_json_is_the_server_body(monkeypatch):
     assert json.loads(result.stdout) == body
 
 
-def test_plain_output_lists_labels(monkeypatch):
+def test_plain_output_lists_labels_and_descriptions(monkeypatch):
     body = {
         "items": [
             {
                 "id": "summarize",
                 "label": "Summarize a document",
                 "icon": "doc",
+                "description": "Key points from any document in your company knowledge",
                 "action": {"kind": "prompt", "text": "…"},
                 "sources": [],
             },
@@ -41,6 +43,7 @@ def test_plain_output_lists_labels(monkeypatch):
                 "id": "find-owner",
                 "label": "Find an owner or expert",
                 "icon": "person",
+                "description": "Who owns — or knows the most about — a topic, dataset, or area",
                 "action": {"kind": "prompt", "text": "…"},
                 "sources": [],
             },
@@ -50,7 +53,9 @@ def test_plain_output_lists_labels(monkeypatch):
     result = runner.invoke(app, ["chat", "suggestions"])
     assert result.exit_code == 0
     assert "Summarize a document" in result.stdout
+    assert "Key points from any document in your company knowledge" in result.stdout
     assert "Find an owner or expert" in result.stdout
+    assert "Who owns — or knows the most about — a topic, dataset, or area" in result.stdout
 
 
 def test_empty_and_failed_are_distinguishable(monkeypatch):

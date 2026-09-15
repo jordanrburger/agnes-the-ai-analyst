@@ -45,8 +45,30 @@ def test_unknown_capabilities_fall_through_to_the_normal_set():
 
 def test_items_carry_the_wire_shape():
     for item in build_suggestions(_auth(), {"tables_total": 3, "is_admin": False})["items"]:
-        assert set(item) == {"id", "label", "icon", "action", "sources"}
+        assert set(item) == {"id", "label", "icon", "description", "action", "sources"}
         assert item["icon"] in ICON_KEYS
+        assert item["description"].strip()
         assert item["action"]["kind"] == "prompt"
         assert item["action"]["text"].strip()
         assert isinstance(item["sources"], list)
+
+
+def test_every_task_set_uses_a_known_icon_key():
+    """M1 (review round 1): the wire shape's icon vocabulary (ICON_KEYS) is a
+    closed vocabulary only by convention — nothing validated `_ADMIN_TASKS` /
+    `_ADMIN_ZERO_TASKS` / `_MEMBER_ZERO_TASKS` against it (only the
+    member-with-data set was walked by `test_items_carry_the_wire_shape`
+    above). A typo there would render an empty icon tile
+    (`ICONS[item.icon] || ""` in chat_dashboard.js) with no test failing.
+    Walk all four selectable sets here."""
+    snapshots = [
+        {"tables_total": 3, "is_admin": False},  # _MEMBER_TASKS
+        {"tables_total": 3, "is_admin": True},  # _ADMIN_TASKS
+        {"tables_total": 0, "is_admin": False},  # _MEMBER_ZERO_TASKS
+        {"tables_total": 0, "is_admin": True},  # _ADMIN_ZERO_TASKS
+    ]
+    for snapshot in snapshots:
+        items = build_suggestions(_auth(bool(snapshot["is_admin"])), snapshot)["items"]
+        assert items, snapshot
+        for item in items:
+            assert item["icon"] in ICON_KEYS, (snapshot, item["id"], item["icon"])

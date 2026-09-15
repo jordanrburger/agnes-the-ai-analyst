@@ -67,7 +67,7 @@ def test_admin_gets_the_admin_starters(seeded_app):
         "admin-try-as-analyst",
     ]
     for item in body["items"]:
-        assert set(item) == {"id", "label", "icon", "action", "sources"}
+        assert set(item) == {"id", "label", "icon", "description", "action", "sources"}
 
 
 def test_member_with_no_reachable_tables_gets_the_zero_set(seeded_app):

@@ -83,17 +83,21 @@ const ICONS = {
 /** One server item -> the shape `_renderActionCard` reads. Every server
  *  item is always clickable (the endpoint only ever returns the caller's
  *  own honest set — there is no "unavailable" item on the wire), so
- *  `available` is always true here; `reason` has no server-side
- *  equivalent (the endpoint carries no description field) and stays
- *  empty — it is DOM-only and hidden in CSS regardless (see
- *  `.rdb-action-reason` in chat_dashboard.css). */
+ *  `available` is always true here. `reason` comes from the wire's
+ *  `description` field (app.chat.suggestions.build_suggestions) — the
+ *  same relevance line the pre-migration TASKS arrays carried — so the
+ *  card's accessible name (`_renderActionCard`'s aria-label) reads
+ *  "<title> — <description>" exactly as it did before this module fetched
+ *  the list instead of building it (review round 1, C2). It is DOM-only
+ *  and hidden in CSS regardless (see `.rdb-action-reason` in
+ *  chat_dashboard.css). */
 function _actionFromItem(item, i) {
   return {
     id: item.id,
     kind: "task",
     task: { opener: item.action?.text || "" },
     title: item.label,
-    reason: "",
+    reason: item.description || "",
     icon: ICONS[item.icon] || "",
     priority: 10 + i,
     available: true,
@@ -158,9 +162,45 @@ function _renderActionCard(action) {
   return li;
 }
 
+// In-flight GET /api/chat/suggestions, shared by every caller (review round
+// 1, I1). `initChatDashboard` fires one call at boot and chat.js fires a
+// second, unawaited, after its sidebar sync — both used to start their own
+// fetch, and if the sidebar's finished first (clearing the list, then
+// awaiting) while the boot call's response was still landing, the two
+// appends interleaved onto the same emptied list and duplicated every card.
+// A single shared promise means a second call while one is running gets the
+// SAME result rather than starting its own request: exactly one network
+// call per page load, and both callers render from one fetch instead of
+// racing two.
+let _suggestionsFetchPromise = null;
+
+/** The caller's suggestions, fetched at most once concurrently. Resolves to
+ *  `{items: [...]}` on success; rejects on any failure (network, non-2xx,
+ *  bad JSON) — callers distinguish "fetch failed" from "zero items"
+ *  themselves, same as before. Clears the shared promise once it settles
+ *  (success or failure) so the NEXT call — e.g. the retry button, or a
+ *  future page load — starts a fresh request rather than replaying a
+ *  stale result forever. */
+function _fetchSuggestionsOnce() {
+  if (!_suggestionsFetchPromise) {
+    _suggestionsFetchPromise = (async () => {
+      const resp = await fetch("/api/chat/suggestions");
+      if (!resp.ok) throw new Error(`GET /api/chat/suggestions -> ${resp.status}`);
+      return resp.json();
+    })();
+    _suggestionsFetchPromise.finally(() => {
+      _suggestionsFetchPromise = null;
+    });
+  }
+  return _suggestionsFetchPromise;
+}
+
 /** Fetch + render the Suggested-next-actions card row. Idempotent — safe to
- *  call on init and again from chat.js. `sessions` is unused (kept for the
- *  chat.js call signature); the row is the server's own selection.
+ *  call on init and again from chat.js; concurrent calls share one fetch
+ *  (see `_fetchSuggestionsOnce`) and render the same resolved result, so
+ *  they cannot race each other into duplicated cards or a failed panel
+ *  shown over a populated list. `sessions` is unused (kept for the chat.js
+ *  call signature); the row is the server's own selection.
  *
  *  Three states, matching the markup in chat.html's #rdb-actions section:
  *    - items      -> #rdb-actions-list populated, #rdb-actions-empty and
@@ -174,7 +214,10 @@ function _renderActionCard(action) {
  *                    This is NEVER collapsed into the empty state — "no
  *                    suggestions" and "couldn't ask the server" are
  *                    different facts and read very differently to a user
- *                    staring at an empty composer.
+ *                    staring at an empty composer. The list itself is left
+ *                    untouched on failure — a fresh (empty) list is not
+ *                    cleared before its data arrives, and a previously
+ *                    populated list is never wiped by a failed refresh.
  */
 export async function updateDashboardSuggestions(_sessions) {
   const section = $("rdb-actions");
@@ -185,15 +228,11 @@ export async function updateDashboardSuggestions(_sessions) {
   const failed = $("rdb-actions-failed");
 
   if (loading) loading.hidden = false;
-  if (empty) empty.hidden = true;
   if (failed) failed.hidden = true;
-  list.innerHTML = "";
 
   let items;
   try {
-    const resp = await fetch("/api/chat/suggestions");
-    if (!resp.ok) throw new Error(`GET /api/chat/suggestions -> ${resp.status}`);
-    const body = await resp.json();
+    const body = await _fetchSuggestionsOnce();
     items = Array.isArray(body?.items) ? body.items : [];
   } catch (err) {
     console.warn("chat suggestions fetch failed", err);
@@ -203,9 +242,16 @@ export async function updateDashboardSuggestions(_sessions) {
   }
 
   if (loading) loading.hidden = true;
+  // Build the new row off-DOM, then swap it in with one assignment — the
+  // list is never cleared before the data that replaces it is ready, so a
+  // slow request never shows a blank strip and two overlapping calls (now
+  // sharing one fetch anyway) can never both append onto an emptied list.
   const actions = items.map((item, i) => _actionFromItem(item, i));
+  const fragment = document.createDocumentFragment();
+  for (const action of actions) fragment.appendChild(_renderActionCard(action));
+  list.innerHTML = "";
+  list.appendChild(fragment);
   if (empty) empty.hidden = actions.length > 0;
-  for (const action of actions) list.appendChild(_renderActionCard(action));
 }
 
 // ---- init ---------------------------------------------------------------------

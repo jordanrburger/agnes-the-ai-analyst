@@ -185,8 +185,10 @@ def chat_suggestions(
     if not items:
         typer.echo("No suggested actions yet")
         return
+    label_w = max(len(item.get("label", "")) for item in items)
     for item in items:
-        typer.echo(f"  {item['label']}")
+        desc = item.get("description") or ""
+        typer.echo(f"  {item.get('label', ''):<{label_w}}  {desc}")
 
 
 @chat_app.command("upload")

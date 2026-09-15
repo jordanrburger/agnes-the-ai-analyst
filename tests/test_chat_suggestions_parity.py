@@ -41,4 +41,5 @@ def test_python_output_matches_the_captured_js_output():
         assert [i["id"] for i in py] == [j["id"] for j in js], case
         assert [i["label"] for i in py] == [j["title"] for j in js], case
         assert [i["icon"] for i in py] == [j["icon_key"] for j in js], case
+        assert [i["description"] for i in py] == [j["description"] for j in js], case
         assert [i["action"]["text"] for i in py] == [j["opener"] for j in js], case
