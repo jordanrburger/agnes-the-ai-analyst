@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import re
 from urllib.parse import urlsplit
 
 from starlette.requests import Request
@@ -47,28 +48,38 @@ class _InvalidDomainAlias(ValueError):
     """Internal signal: a raw ``DOMAIN_ALIAS`` value isn't a single bare host."""
 
 
+# One DNS name / IPv4 literal (labels of letters, digits and hyphens joined by
+# dots) or one bracketed IPv6 literal, optionally followed by ``:port``.
+_ALIAS_VALUE_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*"
+    r"|\[[0-9A-Fa-f:.]+\])"
+    r"(?::[0-9]{1,5})?$"
+)
+
+
 def _parse_domain_alias_value(raw: str) -> tuple[str, int | None]:
     """Parse one non-empty ``DOMAIN_ALIAS`` value into ``(host, port)``.
 
-    Accepts a bare host (``old.example.com``, lower-cased) or a ``host:port``
-    pair — the same value Caddy uses verbatim as the alias site address, so
-    the two layers can never disagree about it. Raises ``_InvalidDomainAlias``
-    for anything else: a URL with a scheme (Caddy would bind ``http://…`` as a
-    plain-HTTP site while the app advertised the pinned scheme), a
-    comma-joined list, whitespace, or a value carrying a path, query or
-    fragment — Caddy's site address can only ever name one host, so a value
-    that doesn't reduce to exactly one is a misconfiguration, not a list to
-    pick from.
+    Accepts exactly one host — a DNS name or IPv4 literal (``old.example.com``,
+    lower-cased) or a bracketed IPv6 literal — with an optional ``:port``: the
+    same value Caddy uses verbatim as the alias site address, so the two
+    layers can never disagree about it. Everything else raises
+    ``_InvalidDomainAlias``: a URL with a scheme (Caddy would bind ``http://…``
+    as a plain-HTTP site while the app advertised the pinned scheme), a
+    wildcard (``*.example.com`` — Caddy routes it, the literal never matches a
+    dialled host), userinfo (``user@host``), a comma-joined list, whitespace,
+    or a value carrying a path, query or fragment. Caddy's site address can
+    only ever name one host, so a value that doesn't reduce to exactly one is
+    a misconfiguration, not a list to pick from.
     """
-    if "," in raw or "://" in raw or "/" in raw or any(ch.isspace() for ch in raw):
+    if not _ALIAS_VALUE_RE.fullmatch(raw):
         raise _InvalidDomainAlias(raw)
-    candidate = f"//{raw}"
     try:
-        parsed = urlsplit(candidate)
-        if not parsed.hostname or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        parsed = urlsplit(f"//{raw}")
+        if not parsed.hostname:
             raise _InvalidDomainAlias(raw)
         port = parsed.port
-    except ValueError as exc:  # unbalanced IPv6 brackets, non-numeric or out-of-range port
+    except ValueError as exc:  # malformed IPv6 literal, non-numeric or out-of-range port
         raise _InvalidDomainAlias(raw) from exc
     return parsed.hostname, port
 

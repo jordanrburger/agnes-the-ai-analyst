@@ -143,6 +143,11 @@ def test_alias_hosts_rereads_the_env_on_every_call(monkeypatch):
         "old.example.com:99999",
         "[::1",
         "old.example.com]",
+        "*.example.com",
+        "user@old.example.com",
+        "user:pw@old.example.com",
+        "old.example.com.",
+        "-old.example.com",
     ],
 )
 def test_alias_hosts_rejects_malformed_values(monkeypatch, raw):
