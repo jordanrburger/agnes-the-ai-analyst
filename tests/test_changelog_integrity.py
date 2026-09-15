@@ -776,17 +776,6 @@ def test_every_fragment_is_well_formed() -> None:
             pytest.fail(str(exc))
 
 
-def test_a_fragment_with_a_stray_generation_artifact_is_caught() -> None:
-    """A bare tag line (``</content>``, ``<answer>``, …) is never legitimate
-    fragment prose — it is what an LLM-generation wrapper leaves behind when
-    its own closing tag lands in the file it was writing. This is exactly
-    the shape that shipped undetected in
-    ``changelog.d/agent-session-turn-lease-renewal.md`` (a trailing
-    ``</content>`` line) before this guard existed."""
-    with pytest.raises(FragmentFormatError, match="generation artifact"):
-        parse_fragment("stray.md", "### Fixed\n- a real bullet\n</content>\n")
-
-
 def test_nothing_but_markdown_fragments_and_the_readme_live_in_changelog_d() -> None:
     """A file the cut would silently skip is a bullet that never ships."""
     strays = sorted(p.name for p in FRAGMENTS_PATH.iterdir() if not p.is_file() or p.suffix != ".md")

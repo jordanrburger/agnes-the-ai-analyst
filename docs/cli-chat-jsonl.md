@@ -46,7 +46,12 @@ agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/
   Ctrl-A/E/W) is unchanged — only the prompt text itself ("> ", or a card's
   own rendered text) is printed by whichever side is about to take a line,
   rather than by `input()`. Not a `--jsonl`-mode concern either way, since
-  machine mode never used `input()`.
+  machine mode never used `input()`. GNU readline holds the tty for as long
+  as the reader thread is inside it, which is effectively the whole session
+  — typing while the agent's response is streaming can visibly garble the
+  display (readline's own redisplay computes from a cursor position the
+  streamed text has since moved), an inherent cost of the single-reader
+  design rather than a bug to chase.
 - `--jsonl` is mutually exclusive with `--once` and `--json` (exit 2).
 - `--session <id>` is mutually exclusive with a positional slug and with
   `--agent` (exit 2). On resume the agent comes from the server; a `SESSION`
@@ -247,11 +252,21 @@ previous record's value.
 - `artifacts`: `{data: [...], has_more: bool, next_cursor: str|null}` — the
   server's artifact-listing envelope verbatim.
 
+`approve`/`answer`/`artifacts` fail closed on a malformed server body: if the
+`202`/`200` response is missing a required field or mistypes one (`delivered`
+not a bool, `outcome` not a string, `data` not a list, `has_more` not a bool,
+`next_cursor` neither a string nor null), the op ends in
+`CLI_ERROR code=http_error reason="malformed_response"` instead of a
+defaulted re-projection — a client must never read a fabricated `delivered:
+false` or an invented empty `data: []` as if the server had actually said so.
+
 `CLI_ERROR.code` (closed): `bad_request`, `turn_in_flight`,
 `session_uncertain`, `session_archived`, `session_deleting`, `stale_target`,
 `cancel_pending`, `upload_failed`, `http_error`, `transport_error`.
 `status`/`body` accompany `http_error` and any code that wraps a server
 response. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
+`http_error`'s `reason` is unset for most cases (the status/body already say
+enough) except `reason="malformed_response"` above.
 `CLI_ERROR code=transport_error reason="internal"` is a narrower case than
 the ordinary `transport_error` (`AgnesTransportError`, an httpx failure): it
 is a `cancel` whose `POST /cancel` call raised some other unexpected

@@ -65,6 +65,14 @@ try:
 except ImportError:  # pragma: no cover - platform-dependent
     pass
 
+try:
+    # POSIX only (not present on a stock Windows Python) — used by
+    # `_LineSource` to restore the tty's mode on `close()`; see final
+    # re-review NEW-A.
+    import termios as _termios
+except ImportError:  # pragma: no cover - platform-dependent
+    _termios = None  # type: ignore[assignment]
+
 
 class _ChatGroup(TyperGroup):
     """Redirect an unrecognized first token to the hidden `_repl` command.
@@ -508,6 +516,27 @@ class _LineSource:
         self._stream = stream if stream is not None else sys.stdin
         self._cond = threading.Condition()
         self._lines: deque[str | None] = deque()
+        # GNU readline (engaged by `input()` in `_run` below, final review
+        # Important 5) puts the tty into raw mode (ECHO/ICANON off) for as
+        # long as the reader thread is parked inside it — which, since this
+        # thread is a daemon that `close()` never joins, is effectively the
+        # whole process lifetime. `readline` itself restores the terminal
+        # (`rl_deprep_terminal`) only when ITS OWN call returns; an abandoned
+        # `input()` at process exit never gets that chance, so the terminal
+        # is left raw for the user's shell after `/exit` (final re-review
+        # NEW-A — reproduced under a real pty). Saved here, restored in
+        # `close()`, best-effort and tty-only.
+        self._saved_termios_attrs: list[Any] | None = None
+        if _termios is not None:
+            try:
+                if self._stream.isatty():
+                    self._saved_termios_attrs = _termios.tcgetattr(self._stream)
+            except (OSError, ValueError, AttributeError, TypeError):
+                # TypeError: a `stream` that answers `isatty()` but has no
+                # `fileno()` (or an unusual one) — an injected fake in tests,
+                # never a real `sys.stdin`. Best-effort either way: no saved
+                # attrs just means `close()` skips the restore below.
+                self._saved_termios_attrs = None
         # A single line a card-open drain rejected (see `_drain_pending_
         # lines` / `reserve_for_others`): visible to `read()`/`peek_nowait`/
         # `take_nowait` (the REPL prompt, or a LATER card's own drain), but
@@ -725,6 +754,17 @@ class _LineSource:
             self._closed = True
             self._eof = True
             self._cond.notify_all()
+        # Restore the tty mode `input()`'s readline left raw (see the
+        # `_saved_termios_attrs` comment in `__init__`) BEFORE closing the
+        # stream — `TCSADRAIN` lets any already-buffered output drain first,
+        # matching what GNU readline's own `rl_deprep_terminal` does on a
+        # normal return. Best-effort: an unreadable/already-closed fd must
+        # not block process exit.
+        if _termios is not None and self._saved_termios_attrs is not None:
+            try:
+                _termios.tcsetattr(self._stream, _termios.TCSADRAIN, self._saved_termios_attrs)
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
         close_fn = getattr(self._stream, "close", None)
         if callable(close_fn):
             try:

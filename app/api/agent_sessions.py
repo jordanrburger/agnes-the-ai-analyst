@@ -574,16 +574,20 @@ async def _event_stream(
             await manager.detach_sink(session_id, sink)
         finally:
             try:
-                # `asyncio.shield` (final review Minor 13): this `finally`
-                # can itself run inside an already-cancelled context (the
-                # generator's `aclose()` path), and a bare `await` there
-                # would raise `CancelledError` BEFORE the release call ever
-                # runs — leaving the session locked for the lease's full TTL
-                # (up to 600s) instead of releasing it immediately. Shielding
-                # lets the release complete regardless of what happens to
-                # the awaiting coroutine; a `CancelledError` can still
-                # surface here once the release itself is done, so it is
-                # caught below rather than left to propagate a second time.
+                # `asyncio.shield` (final review Minor 13, comment narrowed
+                # per NEW-D): this `finally` can itself run inside an
+                # already-cancelled context (the generator's `aclose()`
+                # path), and a bare `await` there would raise
+                # `CancelledError` BEFORE the release call ever runs —
+                # leaving the session locked for the lease's full TTL (up to
+                # 600s) instead of releasing it immediately. `shield` does
+                # NOT guarantee the release has finished by the time this
+                # `except` below runs — only that it keeps executing
+                # independently in the background even if THIS coroutine is
+                # cancelled while awaiting it, which is what `CancelledError`
+                # surfacing here actually means: the cancellation reached us
+                # before the shielded release completed, and the release
+                # continues unobserved (fire-and-forget) from this point.
                 await asyncio.shield(asyncio.to_thread(coordination().lease_release, lock_key, lock_holder))
             except CoordinationUnavailable:
                 # Best-effort: the lease then just expires on its own TTL —
@@ -591,12 +595,12 @@ async def _event_stream(
                 # same failure mode (finding 8).
                 logger.warning("agent-session turn lease release unavailable for %s", lock_key, exc_info=True)
             except asyncio.CancelledError:
-                # The release itself already ran to completion (or failed on
-                # its own terms, handled above) — this is only the awaiting
-                # coroutine's own cancellation surfacing after the shield.
-                # Swallowed here, not re-raised: we are already inside a
-                # `finally` during teardown, and there is nothing further to
-                # cancel.
+                # This coroutine's own cancellation, surfaced once shielding
+                # can no longer defer it further. Swallowed here, not
+                # re-raised: we are already inside a `finally` during
+                # teardown, there is nothing further in this coroutine left
+                # to cancel, and the shielded release keeps running to its
+                # own conclusion regardless of what we do here.
                 pass
 
 

@@ -14,6 +14,7 @@ vocabulary) — no real HTTP/SSE parsing is exercised here, that's
 from __future__ import annotations
 
 import json
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1666,6 +1667,100 @@ class TestLineSourceClose:
 
         assert result.exit_code == 0
         assert closed == [True], "the REPL's shared _LineSource must be closed exactly once on exit"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="pty/termios are POSIX-only")
+    def test_close_restores_the_ttys_termios_mode(self):
+        """Final re-review NEW-A: `input()` (engaged for Important 5's
+        readline fix) puts the tty into raw mode for as long as the reader
+        thread is parked inside it — effectively the whole process lifetime,
+        since `close()` deliberately never joins the daemon reader thread.
+        Without restoring it, the user's shell is left with echo disabled
+        after `/exit` ("the new CLI broke my shell").
+
+        GNU readline manipulates the REAL process fd 0/1, not merely
+        whatever object `sys.stdin`/`sys.stdout` happen to reference — so
+        reassigning those to a pty-backed file object in-process never
+        engages raw mode at all. A genuinely separate child PROCESS whose
+        fd 0/1/2 truly ARE the pty slave is what reproduces the bug, exactly
+        as a real interactive `agnes chat` session's are — spawned via
+        `subprocess.Popen` (a fork+exec, safe under pytest's own
+        multi-threaded process) rather than `pty.fork()` (a bare `fork()`,
+        which deadlocks unpredictably in a multi-threaded parent — observed
+        directly under this suite). An out-of-band pair of pipes (never the
+        tty itself) gives lockstep synchronization so the parent's
+        `termios.tcgetattr` checks land exactly at start, mid-read, and
+        post-`close()` — not merely "eventually consistent"."""
+        import os
+        import pty
+        import subprocess
+        import termios
+        from pathlib import Path
+
+        repo_root = Path(__file__).resolve().parents[1]
+        master_fd, slave_fd = pty.openpty()
+        to_parent_r, to_parent_w = os.pipe()
+        from_parent_r, from_parent_w = os.pipe()
+
+        def _readline_pipe(fd: int) -> bytes:
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = os.read(fd, 1)
+                if not chunk:
+                    break
+                buf += chunk
+            return buf
+
+        child_script = (
+            "import os, sys, termios, time\n"
+            "from cli.commands.chat import _LineSource\n"
+            f"to_parent_w, from_parent_r = {to_parent_w}, {from_parent_r}\n"
+            "os.write(to_parent_w, b'ready\\n')\n"
+            "os.read(from_parent_r, 16)\n"  # wait for "go"
+            "src = _LineSource()\n"
+            "fd = sys.stdin.fileno()\n"
+            "baseline = termios.tcgetattr(fd)\n"
+            "deadline = time.monotonic() + 5.0\n"
+            "while termios.tcgetattr(fd) == baseline and time.monotonic() < deadline:\n"
+            "    time.sleep(0.02)\n"
+            "os.write(to_parent_w, b'reading\\n')\n"
+            "os.read(from_parent_r, 16)\n"  # wait for "close"
+            "src.close()\n"
+            "os.write(to_parent_w, b'closed\\n')\n"
+        )
+
+        proc = subprocess.Popen(
+            [sys.executable, "-c", child_script],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            pass_fds=(to_parent_w, from_parent_r),
+            cwd=str(repo_root),
+            close_fds=True,
+        )
+        os.close(slave_fd)
+        os.close(to_parent_w)
+        os.close(from_parent_r)
+        try:
+            assert _readline_pipe(to_parent_r) == b"ready\n"
+            attrs_before = termios.tcgetattr(master_fd)
+            os.write(from_parent_w, b"go\n")
+
+            assert _readline_pipe(to_parent_r) == b"reading\n"
+            attrs_while_reading = termios.tcgetattr(master_fd)
+            assert attrs_while_reading != attrs_before, (
+                "the child never entered input()/raw mode — test setup is not exercising the bug"
+            )
+            os.write(from_parent_w, b"close\n")
+
+            assert _readline_pipe(to_parent_r) == b"closed\n"
+            attrs_after = termios.tcgetattr(master_fd)
+        finally:
+            proc.wait(timeout=5)
+            os.close(master_fd)
+            os.close(to_parent_r)
+            os.close(from_parent_w)
+
+        assert attrs_after == attrs_before, "close() must restore the tty's termios mode to what it was before"
 
 
 class TestEmptyQuestionsGuard:
