@@ -341,6 +341,39 @@ final class AppModelTests: XCTestCase {
     XCTAssertEqual(model.runs.first?.state, .stopped)
   }
 
+  /// Re-review round 2, Important 1: `submitRun()`'s own `runTask` tail
+  /// unconditionally calls `refreshAgentUsage(for:executable:)` once a run
+  /// finishes — including a run that finishes *normally* (not cancelled)
+  /// after termination has already begun. That call must be refused by the
+  /// same latch `submitRun()` itself checks, or a fresh `agnes agent usage`
+  /// child is spawned inside the shutdown window.
+  func testARunFinishingAfterTerminationBeginsSpawnsNoFollowUpCLICall() async throws {
+    let executable = try makeExecutable()
+    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
+    let cli = ModelTestCLI(blockRun: true)
+    let model = AppModel(cli: cli)
+    model.preferredExecutablePath = executable.path
+    await model.bootstrap()
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    model.submitRun()
+    await cli.waitUntilRunStarted()
+
+    model.beginTerminating()
+    // The run finishes on its own (success), not via cancellation —
+    // `runTask`'s tail still runs and still tries to refresh agent usage.
+    cli.completeBlockedRun()
+    await waitForAgentRunToFinish(in: model)
+    // Give the (wrongly, if the guard is missing) scheduled usage refresh
+    // every remaining scheduling opportunity to run before asserting it
+    // never did.
+    for _ in 0..<50 { await Task.yield() }
+
+    XCTAssertEqual(
+      cli.capturedAgentUsageCallCount(), 0,
+      "a run finishing after termination began must never spawn agnes agent usage")
+  }
+
   private func waitForAgentRunToFinish(in model: AppModel) async {
     for _ in 0..<50 where model.isRunningAgent {
       await Task.yield()
@@ -404,6 +437,7 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var usageContinuation: CheckedContinuation<AgentUsage, Never>?
   private var usageStarted = false
   private var usageStartWaiters: [CheckedContinuation<Void, Never>] = []
+  private var agentUsageCallCount = 0
 
   init(
     initiallyInstalled: Bool = false,
@@ -476,6 +510,7 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
 
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {
+    lock.withLock { agentUsageCallCount += 1 }
     guard blockUsage else { return makeUsage(agentSlug: agentSlug) }
     return await withCheckedContinuation { continuation in
       let waiters = lock.withLock {
@@ -547,6 +582,21 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
       cancel(requestID: requestID)
     }
   }
+
+  /// Test-only completion path distinct from `cancel`: resumes a blocked
+  /// `runAgent` with a normal, successful result rather than throwing —
+  /// exercises the "the run finishes on its own after termination began"
+  /// case, as opposed to "the run was cancelled".
+  func completeBlockedRun() {
+    let continuation: CheckedContinuation<AgentRunResult, Error>? = lock.withLock {
+      let continuation = runContinuation
+      runContinuation = nil
+      return continuation
+    }
+    continuation?.resume(returning: completedRunResult())
+  }
+
+  func capturedAgentUsageCallCount() -> Int { lock.withLock { agentUsageCallCount } }
 
   // The one-shot screen never calls either of these.
   func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow] { [] }

@@ -1,5 +1,19 @@
 import Foundation
 
+/// Named bounds for escalating a cancelled one-shot CLI process from SIGINT
+/// to SIGTERM to SIGKILL — the one-shot run's equivalent of
+/// `ChatShutdownEnvelope`, same shape for the same reason: a child that
+/// ignores an earlier signal must still be forced to exit on a bounded
+/// timer, or `AppModel.cancelForTermination()`'s `await runTask?.value` (and
+/// the whole quit, since `TerminationCoordinator` awaits that) can hang on a
+/// misbehaving CLI process indefinitely (re-review round 2, Important 1).
+enum AgentRunShutdownEnvelope {
+  static let sigintWait: TimeInterval = 2
+  static let terminateWait: TimeInterval = 2
+  static let killWait: TimeInterval = 2
+  static let worstCase: TimeInterval = sigintWait + terminateWait + killWait
+}
+
 /// Foundation `Process` implementation with request-scoped cancellation.
 ///
 /// Marketplace reads and an agent run may execute concurrently. A Stop action
@@ -105,6 +119,7 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
     }
     guard let process, process.isRunning else { return }
     process.interrupt()
+    escalateIfStillRunning(process)
   }
 
   func cancelAll() {
@@ -116,6 +131,25 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
     }
     for process in processes where process.isRunning {
       process.interrupt()
+      escalateIfStillRunning(process)
+    }
+  }
+
+  /// Escalates a cancelled process from SIGINT to bounded SIGTERM then
+  /// SIGKILL if it does not exit in time. Runs detached and does not itself
+  /// observe process exit — `run(...)`'s `terminationHandler` (already
+  /// installed before this is ever called) is what resolves the caller's
+  /// awaited result, whichever signal actually ends up killing the child.
+  private func escalateIfStillRunning(_ process: Process) {
+    Task.detached {
+      try? await Task.sleep(
+        nanoseconds: UInt64(AgentRunShutdownEnvelope.sigintWait * 1_000_000_000))
+      guard process.isRunning else { return }
+      process.terminate()
+      try? await Task.sleep(
+        nanoseconds: UInt64(AgentRunShutdownEnvelope.terminateWait * 1_000_000_000))
+      guard process.isRunning else { return }
+      kill(process.processIdentifier, SIGKILL)
     }
   }
 

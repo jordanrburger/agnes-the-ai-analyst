@@ -140,14 +140,23 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
   inspector;
 - closing the window or quitting cancels an in-flight turn, waits for its
   `TURN_END`, sends `exit`, and waits for the process to exit, escalating to
-  SIGTERM and SIGKILL only on a bounded timer. The real worst case of that
-  escalation is ~14.5s (2s cancel send + 3s TURN_END wait + 2s exit send + 3s
-  exit wait + 0.5s settle + 2s SIGTERM wait + 2s SIGKILL wait), and
-  `TerminationCoordinator` bounds the whole quit at that figure plus a 2s
-  margin (~16.5s, `TerminationCoordinator.defaultDeadline`, derived from
-  `ChatShutdownEnvelope`'s named constants rather than a separately-chosen
-  literal) so `applicationShouldTerminate` always replies, worst case with
-  the escalation outcome recorded as forced;
+  SIGTERM and SIGKILL only on a bounded timer. One gate run's real worst case
+  is ~14.5s (2s cancel send + 3s TURN_END wait + 2s exit send + 3s exit wait +
+  0.5s settle + 2s SIGTERM wait + 2s SIGKILL wait, `ChatShutdownEnvelope.
+  worstCase`) — but `TerminationCoordinator`'s single deadline bounds the
+  *whole* quit, not just one gate run: quitting mid-launch or mid-switch can
+  run the gate twice (a detach's shutdown, then either a hung launch's own
+  reap or a fresh connection's own final shutdown) with a startup attempt
+  (`ChatSessionController.defaultStartupTimeout`, 10s) in between. The
+  coordinator's deadline is therefore `2 * worstCase + startupTimeout` plus a
+  2s scheduling margin — **~41s** (`TerminationCoordinator.defaultDeadline`,
+  every term a named constant, no separately-chosen literal on either side).
+  One-shot runs (the Runs screen) get their own, much smaller escalation —
+  SIGINT, then bounded SIGTERM/SIGKILL, ~6s worst case
+  (`AgentRunShutdownEnvelope.worstCase`) — folded into the same coordinator
+  deadline rather than awaited separately and unboundedly. Whichever finishes
+  last, `applicationShouldTerminate` always replies exactly once, worst case
+  with the outcome recorded as forced;
 - an uncertain session offers "start a new conversation" as the safe recovery,
   and sending stays disabled until the marker is explicitly resolved.
 
@@ -174,7 +183,11 @@ name in the composer; only one upload runs at a time, with no automatic retry.
 Known limits: only one live conversation runs at a time; a web-originated
 conversation without an agent attached is resumable only once the server-side
 change proposed in PR #2487 lands, and until then such rows show as
-read-only.
+read-only. Text deltas are throttled to the spec's ≤30 Hz, but activity rows
+(tool calls/results, unknown events, refusals) and item-list changes are not
+— a tool-call-heavy turn can republish the transcript snapshot faster than
+30 Hz, a deviation from the spec's "snapshots are published at ≤30 Hz"
+wording that batching every kind of update would close but is not done here.
 
 ### Manual acceptance checklist
 
@@ -200,7 +213,7 @@ Run against a real instance with `agnes auth login` already done.
    survives, the in-flight message is tagged "interrupted (no CLI_EXIT)", and
    the stderr tail is still readable in the inspector.
 8. **Quit with a turn running** — press ⌘Q mid-turn. The app waits (worst case
-   ~16.5s, see the client obligations above), then quits; `ps` shows no
+   ~41s, see the client obligations above), then quits; `ps` shows no
    orphaned `agnes` process.
 9. **Bad executable path** — put a non-executable path in Settings. Chat shows
    a clear error and does **not** silently fall back to another `agnes`.

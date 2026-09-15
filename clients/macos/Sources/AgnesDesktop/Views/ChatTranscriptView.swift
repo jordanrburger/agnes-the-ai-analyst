@@ -59,7 +59,23 @@ struct ChatTranscriptView: View {
     case .activity:
       activityRow(item)
     case .note:
+      noteRow(item)
+    }
+  }
+
+  /// A non-standard history role (e.g. `tool`, `system`): rendered as a
+  /// plain bubble plus the same raw-payload disclosure `.activity` rows get,
+  /// so it is genuinely "inspectable" rather than a bubble with no way to
+  /// see the message it came from (re-review round 2, Minor 9).
+  private func noteRow(_ item: TranscriptItem) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
       bubble(item, alignment: .leading, background: AgnesTheme.surfaceMuted)
+      if let raw = item.raw {
+        DisclosureGroup("Inspect \(item.role)") {
+          LazyRawJSONView(raw: raw).frame(minHeight: 120)
+        }
+        .font(.caption)
+      }
     }
   }
 

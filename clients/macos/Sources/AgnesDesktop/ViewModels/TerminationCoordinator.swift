@@ -16,20 +16,34 @@ final class TerminationCoordinator {
   private(set) var replyCount = 0
   private(set) var lastOutcome: ShutdownOutcome?
 
-  /// Margin added on top of `ChatShutdownEnvelope.worstCase` (~14.5 s) for
-  /// this coordinator's own scheduling between here and the gate's first
-  /// step — never a margin against the escalation itself, which the
-  /// envelope already accounts for in full.
-  ///
-  /// Final review, finding 5: the earlier deferred plan was "the
-  /// coordinator's deadline equals the spec's literal envelope (3+3+2=8s)" —
-  /// that would reply `true` *before* the real worst case (SIGTERM wait +
-  /// SIGKILL wait alone add another 4s past 8s) ever reaches SIGKILL,
-  /// orphaning the child. Deriving from the gate's own constants instead of
-  /// a second, independently-chosen literal is what keeps the two from
-  /// drifting apart again.
+  /// Margin added on top of the derived envelope below for this
+  /// coordinator's own scheduling between here and the first real step —
+  /// never a margin against any escalation itself, each of which already
+  /// accounts for its own worst case in full.
   static let deadlineMargin: TimeInterval = 2
-  static let defaultDeadline: TimeInterval = ChatShutdownEnvelope.worstCase + deadlineMargin
+
+  /// Re-review round 2, Important 2: a single deadline for the WHOLE quit,
+  /// not just `ChatShutdownGate`'s own escalation. `chat.disconnect(_:)`
+  /// first awaits any in-flight `transitionTask` before running its own
+  /// shutdown, and that task can itself be a `detach()` (one full graceful
+  /// shutdown, `ChatShutdownEnvelope.worstCase`) followed by a `launch(_:)`
+  /// whose `controller.start()` can hang for the full
+  /// `ChatSessionController.defaultStartupTimeout` before its own
+  /// `.failed`-path reap runs. Two mutually exclusive worst paths follow
+  /// that first wait:
+  ///   (a) detach (`worstCase`) → launch hangs → startup timeout → launch's
+  ///       own forced reap, all bounded by another `worstCase` as a safe
+  ///       upper bound on that reap;
+  ///   (b) detach (`worstCase`) → launch succeeds quickly → `disconnect`'s
+  ///       own final graceful shutdown of the new connection (`worstCase`).
+  /// Both land at `2 * worstCase + defaultStartupTimeout` in the worst case
+  /// (path (a)) or `2 * worstCase` (path (b), safely under (a)), so
+  /// `2 * worstCase + startupTimeout` covers either. Deliberately generous
+  /// rather than tightly fit to one path — this is a hard upper bound, not a
+  /// typical case.
+  static let defaultDeadline: TimeInterval =
+    2 * ChatShutdownEnvelope.worstCase + ChatSessionController.defaultStartupTimeout
+    + deadlineMargin
 
   init(chat: ChatModel, runs: AppModel, deadline: TimeInterval = TerminationCoordinator.defaultDeadline) {
     self.chat = chat
@@ -56,14 +70,17 @@ final class TerminationCoordinator {
     let cancelRunningTurn = chat.turn.isActive
 
     Task {
-      async let runCancellation: Void = runs.cancelForTermination()
+      // Re-review round 2, Important 1 + 2: the transition join, `disconnect`,
+      // AND the one-shot run's own cancellation now share ONE clock — moving
+      // `await runCancellation` inside `raceWithDeadline`'s operation closure
+      // (rather than awaiting it separately afterward, unbounded) is what
+      // makes the whole quit bounded rather than only the chat side of it.
       let outcome = await Self.raceWithDeadline(seconds: self.deadline) {
-        await self.chat.disconnect(cancelRunningTurn: cancelRunningTurn)
+        async let runCancellation: Void = self.runs.cancelForTermination()
+        let outcome = await self.chat.disconnect(cancelRunningTurn: cancelRunningTurn)
+        await runCancellation
+        return outcome
       }
-      // Task 8 Minor 12: await the one-shot run's own cancellation rather
-      // than firing it and moving on — otherwise `AppModel.runTask` could
-      // still be talking to the CLI process after `reply(true)`.
-      await runCancellation
       self.lastOutcome = outcome
       self.replyCount += 1
       reply(true)
@@ -72,13 +89,16 @@ final class TerminationCoordinator {
 
   /// Races `operation` against `seconds`. If the deadline wins, `.forced` is
   /// recorded — the escalation is presumed to be at (or past) SIGKILL, the
-  /// only outcome `ChatShutdownGate` itself would still produce this late —
-  /// and `operation` is left running: it is not cancelled, and there is
-  /// nothing left here to observe its eventual result.
+  /// only outcome the underlying gates would still produce this late — and
+  /// `operation` is left running: it is not cancelled, and there is nothing
+  /// left here to observe its eventual result.
   private static func raceWithDeadline(
     seconds: TimeInterval,
     operation: @escaping @Sendable () async -> ShutdownOutcome
   ) async -> ShutdownOutcome {
+    // Re-review round 2, Minor 3: reuses `ChatSessionRunner`'s
+    // `ResumeOnceBox` (widened to module visibility for exactly this) rather
+    // than keeping a second, independently-maintained verbatim copy.
     let box = ResumeOnceBox<ShutdownOutcome>()
     return await withCheckedContinuation { (continuation: CheckedContinuation<ShutdownOutcome, Never>) in
       box.arm(continuation)
@@ -90,25 +110,6 @@ final class TerminationCoordinator {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
         box.resume(.forced)
       }
-    }
-  }
-}
-
-/// Resumes a `CheckedContinuation` at most once, whichever of two racing
-/// callers (the real event, or the deadline) gets there first.
-private final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<T, Never>?
-
-  func arm(_ continuation: CheckedContinuation<T, Never>) {
-    lock.withLock { self.continuation = continuation }
-  }
-
-  func resume(_ value: T) {
-    lock.withLock {
-      guard let continuation else { return }
-      self.continuation = nil
-      continuation.resume(returning: value)
     }
   }
 }

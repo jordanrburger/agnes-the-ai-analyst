@@ -284,6 +284,7 @@ final class AppModel: ObservableObject {
 
   func loadPresentedMarketplaceDetail() async {
     guard
+      !isTerminating,
       !isLoadingMarketplaceDetail,
       !isRefreshingMarketplace,
       !isChangingMarketplaceStack,
@@ -314,6 +315,7 @@ final class AppModel: ObservableObject {
 
   func setPresentedMarketplaceItemInstalled(_ installed: Bool) async {
     guard
+      !isTerminating,
       !hasActiveMarketplaceCommand,
       let executable = executableURL,
       let item = presentedMarketplaceItem,
@@ -473,7 +475,13 @@ final class AppModel: ObservableObject {
   /// rather than firing the cancel and moving on (Task 8 Minor 12, paired
   /// with `beginTerminating()` above): without the `await`, `runTask` could
   /// still be talking to the CLI process after `applicationShouldTerminate`
-  /// has already replied `true`.
+  /// has already replied `true`. `cli.cancel`/`cancelAll` (implemented by
+  /// `SystemAgnesCLIProcessRunner`) now escalate SIGINT to bounded SIGTERM
+  /// then SIGKILL on their own (re-review round 2, Important 1) — a run
+  /// whose CLI ignores SIGINT no longer hangs this `await` (and therefore
+  /// the whole quit) forever. `TerminationCoordinator` additionally bounds
+  /// this whole call under its own single deadline, so even a bug in that
+  /// escalation cannot hang the quit past the coordinator's own bound.
   func cancelForTermination() async {
     if let activeRequestID {
       isStoppingAgent = true
@@ -520,6 +528,7 @@ final class AppModel: ObservableObject {
   }
 
   private func resolveAndVerifyExecutable() async -> URL? {
+    guard !isTerminating else { return nil }
     guard let executable = resolveExecutable() else {
       let message = "Agnes CLI was not found. Choose its executable in Settings."
       cliStatus = .unavailable(message)
@@ -537,6 +546,7 @@ final class AppModel: ObservableObject {
   }
 
   private func refreshMarketplaceShelf(_ shelf: MarketplaceShelf, executable: URL) async {
+    guard !isTerminating else { return }
     setMarketplaceError(nil, for: shelf)
 
     do {
@@ -600,6 +610,13 @@ final class AppModel: ObservableObject {
   }
 
   private func refreshAgentUsage(for slug: String, executable: URL) async {
+    // Re-review round 2, Important 1: `submitRun()`'s own `runTask` tail
+    // calls this unconditionally once the run finishes — a run that
+    // finishes normally (not cancelled) after `beginTerminating()` latched
+    // would otherwise still spawn a fresh `agnes agent usage` child inside
+    // the shutdown window, the same class of orphan finding 3 closed on the
+    // chat side.
+    guard !isTerminating else { return }
     guard !isLoadingAgentUsage else { return }
     isLoadingAgentUsage = true
     agentUsageError = nil

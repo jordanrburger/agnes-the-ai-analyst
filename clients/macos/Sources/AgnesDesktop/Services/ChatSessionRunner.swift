@@ -165,7 +165,10 @@ private func raceWithTimeout<T: Sendable>(
 /// `readabilityHandler` fires on Foundation's own queue; every handler hops
 /// here immediately, which is what makes stdout ordering and the EOF contract
 /// (exit **and** both pipes drained) a single-threaded decision.
-private final class ChatRunnerState: @unchecked Sendable {
+/// `internal`, not `private` (re-review round 2, Minor 4): the descendant-pipe
+/// test pins its elapsed time against `postExitDrainTimeout` through
+/// `@testable import`, which needs at least module visibility.
+final class ChatRunnerState: @unchecked Sendable {
   private let queue = DispatchQueue(label: "com.agnes.desktop.chat.session")
   private var framer = ChatLineFramer()
   private var continuation: AsyncStream<ChatRecord>.Continuation?
@@ -629,7 +632,12 @@ private actor ChatShutdownGate {
 
 /// Resumes a `CheckedContinuation` at most once, whichever of two racing
 /// callers (the real event, or a cancellation handler) gets there first.
-private final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
+///
+/// `internal`, not `private` (re-review round 2, Minor 3): `TerminationCoordinator`
+/// wants the exact same "resume once from two racers" primitive for its own
+/// deadline race and used to keep a verbatim duplicate rather than reusing
+/// this one.
+final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: CheckedContinuation<T, Never>?
 

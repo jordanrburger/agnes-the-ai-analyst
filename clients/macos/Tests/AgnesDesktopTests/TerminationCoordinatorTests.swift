@@ -349,4 +349,54 @@ final class TerminationCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(replies, [true])
   }
+
+  /// Re-review round 2, Important 2: termination requested while a launch is
+  /// mid-startup (the child never sends `HELLO`/`SESSION`, and never exits
+  /// on its own) must still reply — bounded by `ChatSessionController.
+  /// defaultStartupTimeout` (10s) plus the launch's own bounded reap of the
+  /// now-abandoned child, both well inside the coordinator's much larger
+  /// derived deadline — and the child must actually be reaped, not merely
+  /// have `reply(true)` fire while a "the deadline won" `.forced` fallback
+  /// papers over a still-live process.
+  func testTerminationDuringAStartupThatNeverCompletesRepliesWithinTheBoundAndReapsTheChild() async {
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner },
+      cli: ChatTestCLI(),
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    async let opened: Void = chat.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    // Deliberately never emit HELLO/SESSION and never finish the runner —
+    // `ChatSessionController.start()` can only resolve via its own 10s
+    // startup timeout.
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    var replies: [Bool] = []
+    coordinator.beginTermination { replies.append($0) }
+
+    // Generous relative to the ~10s startup timeout, but far under the
+    // coordinator's own ~41s deadline — proves this replied because the
+    // startup timeout + reap actually completed, not because the
+    // coordinator's own deadline fired first.
+    let deadline = Date().addingTimeInterval(20)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+
+    XCTAssertEqual(replies, [true])
+    XCTAssertEqual(coordinator.replyCount, 1)
+    // The launch's own `.failed`-path reap (`ChatModel.launch(_:)`) is what
+    // actually shut the abandoned child down — evidence the escalation, not
+    // the coordinator's own timeout, resolved this. Both `ChatSessionController`'s
+    // own fire-and-forget reap and `launch(_:)`'s explicit await call
+    // `shutdown(.forced)` (idempotent for real against `ChatShutdownGate`;
+    // `FakeChatSessionRunner` just records both calls verbatim), so this
+    // asserts every recorded call was `.forced` rather than an exact count.
+    let calls = runner.shutdownCalls()
+    XCTAssertFalse(calls.isEmpty, "the abandoned child must have been reaped")
+    XCTAssertTrue(calls.allSatisfy { $0 == .forced })
+
+    await opened
+  }
 }

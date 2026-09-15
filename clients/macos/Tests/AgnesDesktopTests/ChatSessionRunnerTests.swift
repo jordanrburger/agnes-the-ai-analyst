@@ -153,11 +153,23 @@ final class ChatSessionRunnerTests: XCTestCase {
   /// forever waiting for a double EOF that will never come from this alone.
   func testADescendantHoldingThePipeDoesNotStallProcessExitedForever() async throws {
     let runner = ChatSessionRunner()
+    let start = Date()
     let connection = try await runner.start(
       launch: ChatLaunch(
         executable: fakeChild, arguments: ["descendant-holds-pipe"], environment: [:]))
 
     let records = await collect(connection, upToTimeout: 10)
+    let elapsed = Date().timeIntervalSince(start)
+
+    // Re-review round 2, Minor 4: pin the mechanism, not just the outcome —
+    // without this, the test would pass unchanged even if the fake's
+    // descendant failed to hold the pipe open at all (an immediate natural
+    // EOF also produces the same three records, just in milliseconds
+    // instead of via the drain timer). Only a genuinely held-open pipe
+    // forces `.processExited` to wait for `postExitDrainTimeout`.
+    XCTAssertGreaterThanOrEqual(
+      elapsed, ChatRunnerState.postExitDrainTimeout,
+      "processExited arrived before the drain bound — the descendant did not actually hold the pipe")
 
     // Both complete lines this fake wrote before forking are drained
     // normally by the ordinary readability path — only EOF (never coming

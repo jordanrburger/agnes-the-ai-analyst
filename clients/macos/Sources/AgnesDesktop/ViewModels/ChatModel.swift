@@ -512,10 +512,25 @@ public final class ChatModel: ObservableObject {
       ? NextActionsTrailer.parse(message.content)
       : NextActionsTrailer.Result(text: message.content, actions: [])
     let kind: TranscriptItem.Kind
+    // Re-review round 2, Minor 9: the spec calls a non-standard history role
+    // "rendered as inspectable entries" — carrying the original message
+    // payload onto the item is what makes that literally true, now that
+    // `TranscriptItem.raw` is a `JSONValue?` a view can format lazily
+    // (finding 4) instead of a pre-formatted string this method would have
+    // had to build eagerly.
+    var raw: JSONValue?
     switch message.role {
     case "user": kind = .user
     case "assistant": kind = .agent
-    default: kind = .note
+    default:
+      kind = .note
+      raw = .object([
+        "id": .string(message.id),
+        "role": .string(message.role),
+        "content": .string(message.content),
+        "tool_calls": message.toolCalls ?? .null,
+        "created_at": message.createdAt.map(JSONValue.string) ?? .null,
+      ])
     }
     return TranscriptItem(
       id: message.id,
@@ -525,7 +540,8 @@ public final class ChatModel: ObservableObject {
       actions: parsed.actions,
       isOpen: false,
       isPersisted: true,
-      contentTruncated: message.contentTruncated
+      contentTruncated: message.contentTruncated,
+      raw: raw
     )
   }
 

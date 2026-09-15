@@ -208,6 +208,39 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(
       items[1].text, "Here is the summary", "the persisted trailer is lifted on resume too")
     XCTAssertEqual(items[1].actions, ["Show the top rows", "Chart it by month"])
+    // Re-review round 2, Minor 9: a non-standard role must carry its raw
+    // payload, or "rendered as inspectable entries" (the spec's own wording)
+    // is not actually true — there would be nothing to inspect.
+    XCTAssertNotNil(items[3].raw, "a non-standard history role must be inspectable")
+  }
+
+  /// Same requirement as above, isolated to the pure mapping function rather
+  /// than a full fixture round-trip.
+  func testHistoryItemCarriesRawForNonStandardRolesSoTheyAreInspectable() {
+    let message = ChatHistoryMessage(
+      id: "m9", role: "tool", content: "tool output", toolCalls: nil,
+      createdAt: "2026-01-01T00:00:00Z", contentTruncated: false)
+
+    let item = ChatModel.historyItem(message)
+
+    XCTAssertEqual(item.kind, .note)
+    XCTAssertEqual(item.raw, .object([
+      "id": .string("m9"),
+      "role": .string("tool"),
+      "content": .string("tool output"),
+      "tool_calls": .null,
+      "created_at": .string("2026-01-01T00:00:00Z"),
+    ]))
+  }
+
+  /// Standard roles must not gain a raw payload they never had before —
+  /// this is additive only for the roles that had nothing to inspect.
+  func testHistoryItemDoesNotAddARawPayloadForStandardRoles() {
+    let user = ChatModel.historyItem(
+      ChatHistoryMessage(
+        id: "u1", role: "user", content: "hi", toolCalls: nil, createdAt: nil,
+        contentTruncated: false))
+    XCTAssertNil(user.raw)
   }
 
   func testTheConversationLevelCapMarkerIsDistinctFromThePerMessageOne() async throws {
