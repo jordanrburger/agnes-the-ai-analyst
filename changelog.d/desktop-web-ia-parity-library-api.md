@@ -31,11 +31,18 @@
   one call to learn who you are signed in as and what this instance offers
   you: account id, display name, email, admin/elevation state, credential
   kind, the rail's own feature flags, the instance's brand and externally
-  reachable `web_url`, and onboarding journey progress. `agnes whoami` is
-  now a top-level alias of `agnes auth whoami` (same command, two names,
-  like `self-upgrade`/`self-update`). `agnes status --json` also gains
-  `api_url`, `account_id` and `instance_id` so a client can key its cache
-  before a `whoami` call succeeds.
+  reachable `web_url`, linked external identity, and onboarding journey
+  progress (the same counters the web rail's onboarding card uses).
+  `agnes whoami` is now a top-level alias of `agnes auth whoami` (same
+  command, two names, like `self-upgrade`/`self-update`); its `--json`
+  body carries `"source": "server"` on the normal path, or
+  `"source": "cached_token"` when the server is unreachable and it falls
+  back to the locally-stored token (clearly labelled "Offline" in the
+  human output too — a reachable server's own refusal of the credential is
+  never papered over this way, it is reported as the typed
+  `not_signed_in` / `credential_expired` error instead). `agnes status
+  --json` also gains `api_url`, `account_id` and `instance_id` so a client
+  can key its cache before a `whoami` call succeeds.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

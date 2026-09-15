@@ -280,11 +280,23 @@ class TestMetricsProbeSmoke:
 
 class TestMeSmoke:
     COVERED_ROUTES = {
+        "GET /api/me",
         "GET /api/me/home-stats",
         "GET /api/me/effective-access",
         "POST /api/me/onboarded",
         "POST /api/me/elevation",
     }
+
+    def test_me_identity(self, seeded_app_both):
+        """GET /api/me (spec §5.5, task-7-review I-2) — must answer 200 on
+        both app-state backends; `external_identity` in particular touches
+        a Postgres-only repo (A3) and must degrade to `None` rather than a
+        500 on the DuckDB side."""
+        r = seeded_app_both["client"].get("/api/me", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["is_admin"] is True
+        assert "external_identity" in body
 
     def test_me_home_stats(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/home-stats", headers=_admin_headers(seeded_app_both))
@@ -4292,9 +4304,7 @@ class TestAgentRunsSmoke:
         assert attention.status_code == 200, attention.text
         assert attention.json()["count"] == 1
 
-        acked = env["client"].post(
-            "/api/v1/agents/run-smoke/runs/run_smoke_1/acknowledge", headers=headers
-        )
+        acked = env["client"].post("/api/v1/agents/run-smoke/runs/run_smoke_1/acknowledge", headers=headers)
         assert acked.status_code == 200, acked.text
         # Acknowledging is about the reader — the run still failed.
         assert acked.json()["status"] == "failed"
@@ -4312,9 +4322,7 @@ class TestAgentRunsSmoke:
 
         from src.repositories import agents_repo
 
-        agents_repo().create(
-            id=str(_uuid.uuid4()), owner_user_id="admin1", name="Not Yours", slug="not-yours"
-        )
+        agents_repo().create(id=str(_uuid.uuid4()), owner_user_id="admin1", name="Not Yours", slug="not-yours")
         r = env["client"].get("/api/v1/agents/not-yours/runs", headers=self._headers(env))
         assert r.status_code == 404, r.text
 
@@ -4323,9 +4331,7 @@ class TestAgentRunsSmoke:
         if env["backend"] == "duckdb":
             pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         self._seed_agent(env)
-        r = env["client"].get(
-            "/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env)
-        )
+        r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
 
