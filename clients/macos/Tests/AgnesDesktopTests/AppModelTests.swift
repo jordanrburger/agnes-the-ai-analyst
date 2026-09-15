@@ -20,6 +20,18 @@ final class AppModelTests: XCTestCase {
     super.tearDown()
   }
 
+  /// Round 1, Minor 11: the navigation wiring itself had no test — a future
+  /// edit could silently drop `.chat` as the first case or change the
+  /// default destination without any suite catching it.
+  func testChatIsTheFirstDestinationAndTheDefaultSelection() {
+    let model = AppModel(cli: ChatTestCLI())
+
+    XCTAssertEqual(model.selectedDestination, .chat)
+    XCTAssertEqual(
+      AppModel.Destination.allCases, [.chat, .marketplace, .runs, .settings])
+    XCTAssertEqual(AppModel.Destination.runs.title, "One-shot runs")
+  }
+
   func testBootstrapLoadsBrowseAndAuthoritativeStackWithoutAgentList() async throws {
     let executable = try makeExecutable()
     defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }

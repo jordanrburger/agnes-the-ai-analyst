@@ -18,7 +18,7 @@ struct ContentView: View {
         case .runs:
           ChatWorkspaceView(model: model)
         case .settings:
-          SettingsView(model: model)
+          SettingsView(model: model, chat: chat)
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -28,8 +28,8 @@ final class TerminationCoordinator {
     runs.cancelForTermination()
     let cancelRunningTurn = chat.turn.isActive
 
-    Task { [chat] in
-      let outcome = await chat.disconnect(cancelRunningTurn: cancelRunningTurn)
+    Task {
+      let outcome = await self.chat.disconnect(cancelRunningTurn: cancelRunningTurn)
       self.lastOutcome = outcome
       self.replyCount += 1
       reply(true)

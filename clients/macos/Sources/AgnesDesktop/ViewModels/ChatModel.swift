@@ -336,6 +336,11 @@ public final class ChatModel: ObservableObject {
   }
 
   private func launch(_ request: Transition) async {
+    // Round 1, Important 1: a queued transition must not start a child
+    // after shutdown has begun — `disconnect()` sets `isShuttingDown` before
+    // awaiting this task, so a `launch(_:)` that has not yet reached this
+    // line has nothing else guaranteeing it won't spawn an orphan.
+    guard !isShuttingDown else { return }
     connectionGeneration += 1
     directoryEpoch += 1
     let generation = connectionGeneration
@@ -524,11 +529,32 @@ public final class ChatModel: ObservableObject {
     }
   }
 
-  /// Bounded disconnect used by the termination coordinator and by Settings.
+  /// Bounded disconnect used by the termination coordinator and by
+  /// `handleExecutablePathChanged()` below (Settings changing the CLI path
+  /// while connected).
+  ///
+  /// Round 1, Important 1: `isShuttingDown` is set, and any in-flight
+  /// `transitionTask` awaited, BEFORE the `controller` guard below — not
+  /// after. `transition()` runs `detach()` then `launch(next)` on the
+  /// MainActor with real suspension points in between (each an actor hop
+  /// into `ChatSessionController`), so a caller landing between them would
+  /// otherwise see `self.controller == nil` — the state right after
+  /// `detach()` clears the outgoing controller but before `launch()`
+  /// assigns the incoming one — and return `.graceful` immediately. That
+  /// let the still-running `launch()` go on to spawn a brand new child for
+  /// the destination conversation with nothing left to ever shut it down.
+  /// Awaiting `transitionTask` first lets that pair finish: `detach()`'s own
+  /// shutdown call handles the outgoing controller, and `launch(_:)`'s own
+  /// `isShuttingDown` guard (see below) stops the incoming one from ever
+  /// starting, so there is always exactly one coherent outcome by the time
+  /// this guard runs.
   public func disconnect(cancelRunningTurn: Bool) async -> ShutdownOutcome {
-    guard let controller else { return .graceful }
     isShuttingDown = true
     defer { isShuttingDown = false }
+    if let running = transitionTask {
+      await running.value
+    }
+    guard let controller else { return .graceful }
     let policy: ShutdownPolicy = .graceful(
       cancelRunningTurn: cancelRunningTurn ? turn.opID : nil)
     let outcome = await controller.shutdown(policy)
@@ -544,6 +570,22 @@ public final class ChatModel: ObservableObject {
       mutate(conversationKey) { $0.executionMayContinue = true }
     }
     return outcome
+  }
+
+  /// Round 1, Important 2 (ruling): called by Settings when the configured
+  /// Agnes CLI path changes while a conversation is connected. The live
+  /// child was launched from the OLD executable, so leaving it running would
+  /// silently contradict what Settings now shows as selected — this
+  /// disconnects it (never cancelling a running turn; only termination does
+  /// that) and leaves the conversation's existing `lastDisconnection` banner
+  /// as an explicit reconnect notice. A no-op while nothing is connected.
+  public func handleExecutablePathChanged() async {
+    guard isConnected else { return }
+    _ = await disconnect(cancelRunningTurn: false)
+    mutate(conversationKey) {
+      $0.lastDisconnection =
+        "The Agnes CLI path changed in Settings. Reconnect to use the new executable."
+    }
   }
 
   // MARK: - Record application

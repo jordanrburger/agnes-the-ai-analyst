@@ -16,6 +16,14 @@ final class TerminationCoordinatorTests: XCTestCase {
     "state":"active","resumed":false,"messages":[],"history_truncated":false}
     """
 
+  private func sessionLine(id: String, agent: String? = "bot", resumed: Bool) -> String {
+    let slug = agent.map { "\"\($0)\"" } ?? "null"
+    return """
+      {"type":"SESSION","op_id":null,"session_id":"\(id)","agent_id":"a1","agent_slug":\(slug),\
+      "state":"active","resumed":\(resumed),"messages":[],"history_truncated":false}
+      """
+  }
+
   private func makeConnectedModel(_ runner: FakeChatSessionRunner) async -> ChatModel {
     let model = ChatModel(
       runnerFactory: { runner },
@@ -88,6 +96,103 @@ final class TerminationCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(replies, 1, "reply(toApplicationShouldTerminate:) must be called exactly once")
     XCTAssertEqual(runner.shutdownCalls().count, 1)
+  }
+
+  /// Round 1, Important 1: `applicationShouldTerminate` can land while a
+  /// transition's `launch()` has not yet assigned `self.controller` (the
+  /// window between `openNew`/`select` being called and the child's `HELLO`/
+  /// `SESSION` arriving). Termination must wait for that in-flight launch to
+  /// finish and then shut down the child it produced, rather than reading
+  /// `controller == nil` and replying `true` with the just-spawned child
+  /// still running.
+  func testTerminationDuringAnInFlightLaunchWaitsForItThenShutsDownTheJustLaunchedChild() async {
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner },
+      cli: ChatTestCLI(),
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    async let opened: Void = chat.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    var replies: [Bool] = []
+    coordinator.beginTermination { replies.append($0) }
+
+    // Only now does startup resolve — after termination was already
+    // requested. The coordinator's `disconnect` must wait for this to
+    // complete rather than seeing a `nil` controller and returning early.
+    runner.emitLine(hello)
+    runner.emitLine(session)
+    await opened
+
+    let deadline = Date().addingTimeInterval(3)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+
+    XCTAssertEqual(replies, [true])
+    XCTAssertEqual(coordinator.replyCount, 1)
+    XCTAssertEqual(
+      runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)],
+      "the child launched while termination was already pending must still be shut down")
+  }
+
+  /// Round 1, Important 1: termination requested while a conversation switch
+  /// is already under way must not let that switch's own `launch()` spawn a
+  /// brand new child after shutdown has begun. Before the fix, `disconnect()`
+  /// read `self.controller` directly without waiting for the in-flight
+  /// `transitionTask`; if it ran while the OLD controller was still
+  /// assigned, it shut that one down and replied immediately, leaving the
+  /// switch's `launch()` free to go on and start a fresh child for the
+  /// destination conversation with nothing left to ever shut it down.
+  func testTerminationDuringAConversationSwitchNeverLetsTheSwitchSpawnAnOrphanedChild() async {
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner },
+      cli: ChatTestCLI(),
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    chat.conversations = [
+      ConversationRow(id: "s1", agentID: "a1"),
+      ConversationRow(id: "s2", agentID: "a1"),
+    ]
+
+    async let opened: Void = chat.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "s1", resumed: false))
+    await opened
+
+    let startsBeforeSwitch = runner.startCount
+    async let switched: Void = chat.select(conversationID: "s2")
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    var replies: [Bool] = []
+    coordinator.beginTermination { replies.append($0) }
+
+    let deadline = Date().addingTimeInterval(3)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+    XCTAssertEqual(replies, [true])
+    XCTAssertEqual(coordinator.replyCount, 1)
+
+    // Give the switch's own task every remaining scheduling opportunity to
+    // spawn a child for "s2" before asserting it never did. If it does,
+    // satisfy the switch so the test does not leave a dangling `async let`.
+    var attempts = 0
+    while runner.startCount == startsBeforeSwitch, attempts < 200 {
+      await Task.yield()
+      attempts += 1
+    }
+    XCTAssertEqual(
+      runner.startCount, startsBeforeSwitch,
+      "a conversation switch still in flight when termination begins must not spawn a new child")
+    if runner.startCount > startsBeforeSwitch {
+      runner.emitLine(hello)
+      runner.emitLine(sessionLine(id: "s2", resumed: true))
+    }
+    await switched
   }
 
   func testTerminationWithNoLiveConnectionStillReplies() async {

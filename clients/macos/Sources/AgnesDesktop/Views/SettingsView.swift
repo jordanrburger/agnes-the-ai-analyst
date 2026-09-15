@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
   @ObservedObject var model: AppModel
+  @ObservedObject var chat: ChatModel
 
   var body: some View {
     ScrollView {
@@ -25,6 +26,13 @@ struct SettingsView: View {
       .frame(maxWidth: .infinity, alignment: .topLeading)
     }
     .background(AgnesTheme.canvas)
+    // Round 1, Important 2 (ruling): a path change while Chat is connected
+    // must not leave the live child silently running the old executable —
+    // disconnect it and let the Chat screen's own reconnect banner explain
+    // why.
+    .onChange(of: model.preferredExecutablePath) { _, _ in
+      Task { await chat.handleExecutablePathChanged() }
+    }
   }
 
   private var cliCard: some View {
@@ -144,7 +152,7 @@ struct SettingsView: View {
       }
 
       Text(
-        "The three --jsonl invocations drive the Chat screen: one long-lived process per "
+        "The two --jsonl invocations drive the Chat screen: one long-lived process per "
           + "conversation, JSON commands on stdin, JSON records on stdout. The protocol "
           + "reference is docs/cli-chat-jsonl.md in the Agnes repository."
       )

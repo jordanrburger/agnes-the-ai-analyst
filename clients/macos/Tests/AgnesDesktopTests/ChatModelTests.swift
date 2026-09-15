@@ -758,6 +758,45 @@ final class ChatModelTests: XCTestCase {
     XCTAssertFalse(model.isConnected)
   }
 
+  /// Round 1, Important 2 (ruling): changing the CLI path in Settings while
+  /// a conversation is connected must disconnect it gracefully (never kill a
+  /// running turn) and leave a reconnect notice behind — the same
+  /// `lastDisconnection` banner an unexpected drop already shows, complete
+  /// with its "Reconnect" button — rather than silently leaving the live
+  /// child running against the path Settings no longer shows as selected.
+  func testHandleExecutablePathChangedDisconnectsGracefullyAndLeavesAReconnectNotice() async throws {
+    await connect()
+
+    await model.handleExecutablePathChanged()
+
+    XCTAssertFalse(model.isConnected)
+    XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)])
+    let notice = try XCTUnwrap(model.currentState.lastDisconnection)
+    XCTAssertTrue(
+      notice.localizedCaseInsensitiveContains("reconnect"),
+      "the notice must point the user at reconnecting, not just report the disconnect")
+  }
+
+  /// A turn already in flight must not be cancelled by a Settings-triggered
+  /// disconnect — only termination cancels a running turn.
+  func testHandleExecutablePathChangedNeverCancelsARunningTurn() async throws {
+    await connect()
+    try await startTurn()
+    let turnOpID = try XCTUnwrap(model.turn.opID)
+
+    await model.handleExecutablePathChanged()
+
+    XCTAssertEqual(runner.shutdownCalls(), [.graceful(cancelRunningTurn: nil)])
+    _ = turnOpID
+  }
+
+  func testHandleExecutablePathChangedIsANoOpWhenNotConnected() async {
+    await model.handleExecutablePathChanged()
+
+    XCTAssertEqual(runner.shutdownCalls(), [])
+    XCTAssertNil(model.currentState.lastDisconnection)
+  }
+
   // MARK: canSend
 
   func testCanSendRequiresEveryGateAtOnce() async throws {
