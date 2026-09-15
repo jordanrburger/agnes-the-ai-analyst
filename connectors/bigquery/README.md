@@ -68,13 +68,20 @@ measures at 50-100× slower than letting BQ run the statement. So server-side
 for **both** entity kinds, and it is that rewrite — not the view body — that
 buys full predicate pushdown.
 
-The rewrite is the normal path; the un-pushed catalog read is the fallback the
-planner drops to, by its four documented skip rules: the statement names no
-registered `query_mode='remote'` BQ row, it already contains
-`bigquery_query(` (never double-wrapped), it also references a non-BQ master
-view (wrapping would lose those references, so the cross-source query falls
-through to ATTACH-catalog), or BigQuery is unconfigured and there is no
-project to wrap with. None of the four turns on the entity type.
+The rewrite is the normal path; the un-pushed catalog read is the fallback.
+`_bq_remote_execution_plan` bails out to it in several situations, and its
+docstring's numbered "skip rules" are the main ones rather than the whole
+set — read the function before relying on a list. The ones a query author
+meets in practice: the statement names no registered `query_mode='remote'`
+BQ row; it already contains `bigquery_query(` (never double-wrapped); it also
+references a non-BQ master view, so wrapping would lose those references and
+the cross-source query falls through to ATTACH-catalog; BigQuery is
+unconfigured, leaving no project to wrap with. The implementation also bails
+on a project-qualified (dotted) bucket, on a name registered both BQ-remote
+and local, and on a registry read failure.
+
+What matters for cost is that **none of them turns on the entity type** — so
+`BASE TABLE` is not the cheap case and `VIEW` is not the expensive one.
 
 Consequence for cost: a narrow `WHERE`/`COUNT` is cheap on either entity kind
 once the rewrite applies, and expensive on either kind when it does not.
