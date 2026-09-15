@@ -37,6 +37,7 @@ from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from app.services.journey import mark_journey_by_email
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
 from src.repositories import (
@@ -4914,6 +4915,18 @@ class ChatManager:
                 sender_email=sender_email or live.user_email,
                 turn_id=turn_id,
             )
+            # "A question was asked" — recorded HERE, at the persist, because
+            # this is where it is true regardless of who asked or from what.
+            # It used to be written only by the browser
+            # (chat_onboarding.js's onUserMessage), which made it the one
+            # milestone in the journey that was NOT surface-agnostic: a
+            # question asked from Slack, the CLI, MCP or the agent API left
+            # the checklist saying "Ask your first question" forever, and so
+            # did any page where the onboarding module was not loaded. The
+            # module's own contract says milestones belong on the endpoint
+            # that carries out the action; this one had drifted off it.
+            # Best-effort by construction — `mark_journey_by_email` swallows.
+            mark_journey_by_email(sender_email or live.user_email, first_asked=True)
         except Exception:
             # Hand the claim back: the row does not exist, so the client's
             # retry must not be mistaken for a duplicate of it.
@@ -6416,6 +6429,11 @@ async def produce_inbound_user_message(
             sender_email=sender,
             turn_id=turn_id,
         )
+        # Same milestone, the forwarded half of the same ingress — see the note
+        # on the direct-owner path above. Both persists, or a role-split
+        # deployment records the step only when the session happens to be
+        # hosted in the process the message arrived at.
+        mark_journey_by_email(sender, first_asked=True)
     except Exception:
         await release_user_message_claim(chat_id, client_msg_id)
         raise
