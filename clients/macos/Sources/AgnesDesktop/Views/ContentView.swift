@@ -64,14 +64,30 @@ struct ContentView: View {
       // again (foreground)" — this first pass covers the app's own launch,
       // which is not itself a `didBecomeActiveNotification`.
       await coordinator.refreshAll(reason: .foreground, executable: model.executableURL)
-      coordinator.startTimer(executable: model.executableURL)
+      coordinator.startTimer(executableProvider: { model.executableURL })
     }
     .onDisappear { coordinator.stopTimer() }
     // Spec 3.9: "after a browser jump returns focus" is the same signal as
     // the app becoming active again — macOS does not distinguish the two.
+    // The timer restarts here too (Fix round 1, Important 2: it must not
+    // keep sweeping while the app is inactive, minimized or occluded).
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) {
       _ in
-      Task { await coordinator.refreshAll(reason: .foreground, executable: model.executableURL) }
+      Task {
+        await coordinator.refreshAll(reason: .foreground, executable: model.executableURL)
+        coordinator.startTimer(executableProvider: { model.executableURL })
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) {
+      _ in
+      coordinator.stopTimer()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { _ in
+      coordinator.stopTimer()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) {
+      _ in
+      coordinator.startTimer(executableProvider: { model.executableURL })
     }
   }
 

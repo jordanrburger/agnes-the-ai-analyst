@@ -1,5 +1,20 @@
 import Foundation
 
+/// The clock `RefreshCoordinator`'s timer sleeps against — a protocol so a
+/// test can drive ticks on demand instead of waiting on the wall clock (Fix
+/// round 1, Important 2).
+public protocol RefreshScheduling: Sendable {
+  func sleep(_ seconds: TimeInterval) async
+}
+
+/// The production clock: a real `Task.sleep`.
+public struct SystemRefreshScheduler: RefreshScheduling {
+  public init() {}
+  public func sleep(_ seconds: TimeInterval) async {
+    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+  }
+}
+
 /// Spec 3.9's rules in one place: what refreshes, when, and what a workspace
 /// change invalidates first. Owning them here keeps four screens from each
 /// inventing their own timer, and is what lets the currently open
@@ -11,7 +26,6 @@ public final class RefreshCoordinator: ObservableObject {
     case foreground
     case timer
     case mutation
-    case browserReturn
     case workspaceChanged
   }
 
@@ -25,20 +39,35 @@ public final class RefreshCoordinator: ObservableObject {
   private let chats: ChatsBrowseModel
   private let dashboard: ChatDashboardModel
   private let chat: ChatModel
+  private let scheduler: any RefreshScheduling
   private var timerTask: Task<Void, Never>?
-  /// Set by `attach()`'s `onWorkspaceChanged` handler the instant a change is
-  /// observed — the actual cache drop is deferred to the next `refreshAll`
-  /// call so it happens as that call's very first step, never mid-flight
-  /// against whichever refresh happens to be running when the change lands.
-  private var pendingInvalidation = false
   /// The last executable any `refreshAll` was given — what a mutation fired
   /// from a screen's own callback (which knows nothing about the current
   /// executable) refreshes against.
   private var lastExecutable: URL?
 
+  /// Fix round 1, Important 3: `refreshAll` no longer runs unboundedly
+  /// concurrently with itself. One sweep in flight, at most one more
+  /// reason recorded as pending (the latest coalesces over any earlier
+  /// one) — the same shape `ChatModel.transition(_:)` already uses with
+  /// `pendingTransition`/`transitionTask`.
+  private var sweepTask: Task<Void, Never>?
+  private var pendingSweep: (reason: Reason, executable: URL?)?
+
+  /// Test seam: the reason a not-yet-started sweep will run with next, if
+  /// one has been recorded while another sweep is in flight.
+  var pendingSweepReasonForTesting: Reason? { pendingSweep?.reason }
+
+  /// Test seam: called with the reason of every sweep that actually runs
+  /// (i.e. every one a coalesced caller's request was not merely absorbed
+  /// into) — lets a test observe exactly how many sweeps a burst of calls
+  /// produced without inferring it from CLI call counts.
+  var onSweepForTesting: (@MainActor (Reason) -> Void)?
+
   public init(
     account: AccountModel, library: LibraryBrowseModel, agents: AgentsBrowseModel,
-    chats: ChatsBrowseModel, dashboard: ChatDashboardModel, chat: ChatModel
+    chats: ChatsBrowseModel, dashboard: ChatDashboardModel, chat: ChatModel,
+    scheduler: any RefreshScheduling = SystemRefreshScheduler()
   ) {
     self.account = account
     self.library = library
@@ -46,90 +75,142 @@ public final class RefreshCoordinator: ObservableObject {
     self.chats = chats
     self.dashboard = dashboard
     self.chat = chat
+    self.scheduler = scheduler
   }
 
-  /// Subscribes to every callback spec 3.9 depends on. A workspace change
-  /// marks every cache for invalidation, which the next refresh performs
-  /// BEFORE it fetches; a Library membership mutation refreshes everything
-  /// so the rail's counts and the dashboard's suggestions never lag (Task 4
-  /// review, Minor 10); a delete/rename on the Chats page reconciles the
-  /// currently open conversation immediately, without waiting for the next
-  /// scheduled refresh.
+  /// Subscribes to every callback spec 3.9 depends on.
+  ///
+  /// Fix round 1, Critical 2: a workspace change invalidates every cache
+  /// IMMEDIATELY, synchronously, in this handler — never merely a flag
+  /// consumed by some later `refreshAll` call, which left old-workspace
+  /// data visible for a full sweep (and, if that sweep raced the switch,
+  /// let a fresh new-workspace fetch land only to be overwritten by the
+  /// NEXT sweep's drop).
+  ///
+  /// A Library membership mutation refreshes only the Library and the
+  /// dashboard's suggestions (Fix round 1, Important 3 — spec 3.9 asks for
+  /// exactly this, not the six-command sweep every other reason runs).
+  ///
+  /// A delete on the Chats page is the desktop's OWN action — reconciled
+  /// silently via `reconcileLocallyDeletedConversation` (Fix round 1,
+  /// Important 6), never through the "deleted on the web" path. A rename
+  /// only ever updates a row `chat.conversations` already has (Fix round
+  /// 1, Minor 8) — an archived row renamed from the Chats page's archived
+  /// filter must not appear, newly inserted, at the top of the rail's
+  /// active list.
   public func attach() {
     account.onWorkspaceChanged = { [weak self] _ in
-      self?.pendingInvalidation = true
+      self?.invalidateCaches()
     }
     library.onMembershipChanged = { [weak self] in
       guard let self else { return }
       Task { await self.refreshAll(reason: .mutation, executable: self.lastExecutable) }
     }
     chats.onConversationDeleted = { [weak self] id in
-      guard let self else { return }
-      let remaining = self.chat.conversations.filter { $0.id != id }
-      self.chat.conversations = remaining
-      self.chat.reconcileSelectedConversation(with: remaining)
+      self?.chat.reconcileLocallyDeletedConversation(id)
     }
     chats.onConversationRenamed = { [weak self] row in
       guard let self else { return }
-      var updated = self.chat.conversations
-      if let index = updated.firstIndex(where: { $0.id == row.id }) {
-        updated[index] = row
-      } else {
-        updated.insert(row, at: 0)
+      guard let index = self.chat.conversations.firstIndex(where: { $0.id == row.id }) else {
+        return
       }
+      var updated = self.chat.conversations
+      updated[index] = row
       self.chat.conversations = updated
       self.chat.reconcileSelectedConversation(with: updated)
     }
   }
 
-  /// Starts the visible-while-active timer; a no-op if one is already
-  /// running (the caller is expected to `stopTimer()` first if it wants to
-  /// restart with a different executable).
-  public func startTimer(executable: URL?) {
+  /// Starts the visible-while-active timer. Always stops any previous loop
+  /// first, so calling this twice leaves exactly one loop running, never
+  /// two. `executableProvider` is read AGAIN on every tick (Fix round 1,
+  /// Minor 3) rather than captured once — a Settings CLI-path change while
+  /// the timer is running must not leave it refreshing against a binary
+  /// that is no longer the one selected.
+  public func startTimer(executableProvider: @escaping @MainActor () -> URL?) {
     stopTimer()
     timerTask = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(
-          nanoseconds: UInt64(Self.visibleRefreshInterval * 1_000_000_000))
+        guard let self else { return }
+        await self.scheduler.sleep(Self.visibleRefreshInterval)
         guard !Task.isCancelled else { return }
-        await self?.refreshAll(reason: .timer, executable: executable)
+        await self.refreshAll(reason: .timer, executable: executableProvider())
       }
     }
   }
 
-  /// Stops the timer; called whenever the window is no longer visible.
+  /// Stops the timer; called whenever the window is no longer visible
+  /// (backgrounded, minimized, or occluded — Fix round 1, Important 2).
   public func stopTimer() {
     timerTask?.cancel()
     timerTask = nil
   }
 
-  /// Drops every cached list — called as `refreshAll`'s first step on a
-  /// workspace change, and available directly for a caller (a test, or a
-  /// future explicit "sign out") that needs the drop without a refresh
-  /// alongside it.
+  /// Drops every cached list — the chat directory (Fix round 1, Critical
+  /// 2) included, not just Library/Agents/Chats/the dashboard.
   public func invalidateCaches() {
     library.invalidate()
     agents.invalidate()
     chats.invalidate()
     dashboard.invalidate()
-    chat.invalidateTrust()
+    chat.invalidateWorkspace()
   }
 
-  /// Spec 3.9's one refresh path. A workspace change (or one observed since
-  /// the last call, via `attach()`'s handler) drops every cache BEFORE
-  /// anything is fetched; the currently selected conversation is then
-  /// reconciled against the freshly listed rows once `chat.conversations`
-  /// itself has been refreshed.
+  /// Spec 3.9's one refresh path. Coalesces: a call while a sweep is
+  /// already running records its `reason`/`executable` as pending (the
+  /// latest overwrites any earlier one) and returns once that pending
+  /// sweep — not just the one already in flight — has actually run, so
+  /// `await coordinator.refreshAll(...)` never returns before ITS OWN
+  /// request has been honoured.
   public func refreshAll(reason: Reason, executable: URL?) async {
-    if pendingInvalidation || reason == .workspaceChanged {
-      pendingInvalidation = false
+    pendingSweep = (reason, executable)
+    if let running = sweepTask {
+      await running.value
+      return
+    }
+    let task = Task { @MainActor in
+      defer { sweepTask = nil }
+      while let next = pendingSweep {
+        pendingSweep = nil
+        await self.runSweep(reason: next.reason, executable: next.executable)
+      }
+    }
+    sweepTask = task
+    await task.value
+  }
+
+  private func runSweep(reason: Reason, executable: URL?) async {
+    onSweepForTesting?(reason)
+    if reason == .workspaceChanged {
+      // Idempotent with the immediate drop in `attach()`'s handler — this
+      // covers a caller that invokes `refreshAll(reason: .workspaceChanged)`
+      // directly (as this file's own tests do) without going through
+      // `AccountModel.onWorkspaceChanged` first.
       invalidateCaches()
     }
     guard let executable else { return }
     lastExecutable = executable
+
+    if reason == .mutation {
+      // Fix round 1, Important 3: "a mutation triggers only the affected
+      // refreshes" — Library's own counts and the suggestions a Library
+      // change can affect, never the rail/agents/chats sweep.
+      await library.refresh(executable: executable)
+      await dashboard.refresh(executable: executable)
+      return
+    }
+
     await account.refresh(executable: executable)
     await chat.refreshConversations()
-    chat.reconcileSelectedConversation(with: chat.conversations)
+    // Fix round 1, Critical 1: reconcile against a FRESH, unmerged `--all`
+    // fetch, never against `chat.conversations` (which `refreshConversations`
+    // just merged, deliberately retaining anything the listing didn't
+    // mention) — only an `--all` fetch can tell "archived" apart from
+    // "deleted", and only an unmerged one can prove "absent" rather than
+    // "not yet caught up".
+    if let rows = await chat.fetchAllConversationsForReconciliation(executable: executable) {
+      chat.reconcileSelectedConversation(with: rows)
+    }
     await dashboard.refresh(executable: executable)
     await library.refresh(executable: executable)
     if AppModel.Destination.agents.isVisible(for: account.identity) {

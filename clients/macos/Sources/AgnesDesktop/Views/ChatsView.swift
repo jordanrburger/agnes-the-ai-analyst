@@ -27,8 +27,9 @@ struct ChatsView: View {
       .frame(maxWidth: .infinity)
     }
     .background(AgnesTheme.canvas)
+    // `onAuthenticationFailure` is assigned once, centrally, by
+    // `ContentView` (Fix round 1, Minor 2) — not here too.
     .task(id: executable) {
-      model.onAuthenticationFailure = { error in account.handle(error) }
       guard let executable else { return }
       // The Agent column resolves `agentID` against the roster (fix round
       // 1, Important 3); this screen may be the first one opened this

@@ -175,6 +175,12 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
 final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private let lock = NSLock()
   private var _sessions: [ConversationRow] = []
+  /// Task 8 fix round 1: a per-scope override, consulted before falling
+  /// back to `_sessions` — lets a test give `.active` and `.all` two
+  /// distinguishable answers (an archived/deleted row absent from one,
+  /// present in the other), which the un-scope-aware `_sessions` alone
+  /// cannot express.
+  private var _sessionsByScope: [ChatSessionScope: [ConversationRow]] = [:]
   private var _agents: [AgentRow] = []
   private var _sessionsError: Error?
   private var _agentsError: Error?
@@ -264,6 +270,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
     set { lock.withLock { _sessions = newValue } }
+  }
+  func setSessions(_ rows: [ConversationRow], forScope scope: ChatSessionScope) {
+    lock.withLock { _sessionsByScope[scope] = rows }
   }
   var agents: [AgentRow] {
     get { lock.withLock { _agents } }
@@ -428,7 +437,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
       _listChatSessionsCalls.append((scope: scope, limit: limit, cursor: cursor))
       let block = _blockNextListChatSessions
       _blockNextListChatSessions = false
-      return (block, _sessions, _sessionsError)
+      return (block, _sessionsByScope[scope] ?? _sessions, _sessionsError)
     }
     if shouldBlock {
       await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in

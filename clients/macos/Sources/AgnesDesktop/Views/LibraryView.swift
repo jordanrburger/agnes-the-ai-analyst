@@ -38,8 +38,9 @@ struct LibraryView: View {
     // Review fix round 1, Minor 15: keyed on the executable so a Library
     // appearance that beats `ContentView`'s bootstrap (executable still nil)
     // re-runs once it resolves, instead of loading nothing forever.
+    // `onAuthenticationFailure` is assigned once, centrally, by
+    // `ContentView` (Fix round 1, Minor 2) — not here too.
     .task(id: executable) {
-      model.onAuthenticationFailure = { error in account.handle(error) }
       guard let executable else { return }
       await model.refresh(executable: executable)
       await consumePendingReveal(executable: executable)
@@ -259,20 +260,25 @@ struct LibraryView: View {
       // network, server error — anything that is not the missing-command
       // state above) must never read as "you own nothing".
       errorState(error)
-    } else if model.isEmpty {
-      ContentUnavailableView(model.emptyStateText, systemImage: "tray")
-        .frame(maxWidth: .infinity, minHeight: 220)
     } else {
       VStack(alignment: .leading, spacing: AgnesTheme.sectionSpacing) {
-        // Task 8 carried fix (Task 4 review, N5): a refresh failure while a
+        // Task 8 carried fix (Task 4 review, N5); fix round 1, Minor 5:
+        // hoisted above the `isEmpty` branch — a refresh failure while a
         // page is already loaded (the common case: the visible-timer or
-        // foreground refresh) must never wipe it — it shows as a banner
-        // over the stale content instead, mirroring `AgentsView`.
+        // foreground refresh) must never wipe it, INCLUDING when the
+        // loaded page happens to be empty, which used to fall through to
+        // the bare "your library is empty" state with no hint that the
+        // fetch behind it had just failed.
         if let error = model.errorMessage {
           staleDataBanner(error)
         }
-        ForEach(model.currentTab?.sections ?? []) { section in
-          sectionView(section)
+        if model.isEmpty {
+          ContentUnavailableView(model.emptyStateText, systemImage: "tray")
+            .frame(maxWidth: .infinity, minHeight: 220)
+        } else {
+          ForEach(model.currentTab?.sections ?? []) { section in
+            sectionView(section)
+          }
         }
       }
     }

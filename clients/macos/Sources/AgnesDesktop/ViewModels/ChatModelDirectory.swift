@@ -46,6 +46,23 @@ extension ChatModel {
     }
   }
 
+  /// Fix round 1, Critical 1: a fresh, UNMERGED `chat sessions --all`
+  /// listing, used ONLY to reconcile the currently open conversation
+  /// (`reconcileSelectedConversation(with:)`). Unlike `refreshConversations()`
+  /// — which merges into the retained `conversations` array so a listing
+  /// lagging the rail never drops a locally known row — this must return
+  /// the server's rows exactly as given: an id absent here is proof the
+  /// server does not have it (deleted), not merely "this particular
+  /// listing hasn't caught up". `--all` (rather than `--active`) is what
+  /// lets an archived row be told apart from a deleted one at all — both
+  /// are absent from `--active`. Returns `nil` on any failure (including
+  /// mid-shutdown), so a caller never reconciles against a failed fetch.
+  public func fetchAllConversationsForReconciliation(executable: URL) async -> [ConversationRow]? {
+    guard !isTerminating else { return nil }
+    return try? await cli.listChatSessions(
+      executable: executable, scope: .all, limit: nil, cursor: nil)
+  }
+
   /// Same epoch/merge rationale as `refreshConversations()`.
   public func refreshAgents() async {
     // Same guard as `refreshConversations()` above, same reason.

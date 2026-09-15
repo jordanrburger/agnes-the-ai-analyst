@@ -133,7 +133,14 @@ struct ChatView: View {
           icon: "lock.fill", tint: AgnesTheme.textMuted
         ) { EmptyView() }
       }
-      if model.currentState.executionMayContinue {
+      // Fix round 1, Important 1 / Minor 6: takes priority over the
+      // uncertainty and reconnect banners below — once the server has
+      // confirmed this conversation is gone, offering "Reconnect" (which
+      // would only spawn `agnes chat --session <deleted id>` and fail) is
+      // a dead end, not a recovery.
+      if let notice = model.deletedElsewhereNotice {
+        banner(notice, icon: "trash.slash", tint: AgnesTheme.textMuted) { EmptyView() }
+      } else if model.currentState.executionMayContinue {
         banner(model.uncertainBannerText, icon: "questionmark.circle.fill", tint: .orange) {
           HStack(spacing: 8) {
             Button(Vocabulary.commonCancel) { Task { await model.cancelUncertainTurn() } }

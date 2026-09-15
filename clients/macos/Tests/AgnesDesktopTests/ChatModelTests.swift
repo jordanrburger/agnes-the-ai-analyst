@@ -498,10 +498,13 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(model.turn, .idle)
     XCTAssertEqual(model.currentState.draft, "ping", "a rejected send returns its text to the composer")
     let userItem = try XCTUnwrap(model.currentState.items.last(where: { $0.kind == .user }))
-    // Task 8 (spec 3.9): a rejection's inline tag renders the spec's own
-    // wording, not the raw wire code — `session_uncertain` is not the
-    // named `conversation_busy` 409, so it gets the general fallback.
-    XCTAssertTrue(userItem.tags.contains(Vocabulary.chatSendRejected), "\(userItem.tags)")
+    // Fix round 1, Minor 4: `session_uncertain` means the previous request
+    // MAY STILL BE RUNNING — the opposite of "could not accept that
+    // message" — so it gets no inline tag at all; `executionMayContinue`'s
+    // own uncertainty banner is the truthful indicator for this case.
+    XCTAssertFalse(
+      userItem.tags.contains(Vocabulary.chatSendRejected),
+      "session_uncertain must not read as a flat rejection: \(userItem.tags)")
     XCTAssertTrue(model.currentState.executionMayContinue)
   }
 
@@ -535,6 +538,12 @@ final class ChatModelTests: XCTestCase {
     XCTAssertTrue(
       model.currentState.items.contains { $0.tags.contains(Vocabulary.chatSendRejected) })
     XCTAssertEqual(model.currentState.draft.count, 64)
+    // Fix round 1, Minor 7: pins that the raw wire code still survives
+    // SOMEWHERE (the activity feed) now that the inline tag no longer
+    // carries it — the diagnostic path, not merely the user-facing one.
+    XCTAssertTrue(
+      model.currentState.items.contains { $0.text.contains("bad_request") },
+      "the raw code must still reach the activity feed")
   }
 
   // MARK: FATAL, CLI_EXIT, death

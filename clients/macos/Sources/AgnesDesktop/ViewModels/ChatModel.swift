@@ -323,19 +323,53 @@ public final class ChatModel: ObservableObject {
     lastRefreshSucceeded = false
   }
 
+  /// Fix round 1, Critical 2: a workspace (account/instance) change drops
+  /// the WHOLE chat directory — not just the trust flag. `conversations`
+  /// and `agents` are retained, process-independent state that
+  /// `refreshConversations()`/`refreshAgents()` deliberately MERGE into
+  /// (`mergedByID` keeps a row the latest listing did not mention) rather
+  /// than replace, precisely so a listing lagging the same workspace never
+  /// drops a row it simply hasn't caught up to yet. That same merge is
+  /// exactly why a workspace switch must clear these arrays outright: a
+  /// previous workspace's rows are not "not yet caught up", they belong to
+  /// a different account/instance and must never be merged with the new
+  /// one's. `agentCards` and every per-conversation `states` transcript
+  /// cache are dropped for the same reason.
+  public func invalidateWorkspace() {
+    conversations = []
+    agents = []
+    agentCards = []
+    agentCardsError = nil
+    states = [:]
+    lastRefreshSucceeded = false
+  }
+
   /// Spec 3.9: a rename on the web updates the open conversation's title in
-  /// place; an archive is left to the Chats page's own filter (the row
-  /// simply stops matching "active" there); a delete shows the note and
-  /// disconnects — a running turn is not force-cancelled (only termination
-  /// does that), but the connection itself is torn down since the server no
-  /// longer has this conversation to talk to.
+  /// place; an archive marks it read-only and is otherwise left to the
+  /// Chats page's own filter (the row simply stops matching "active"
+  /// there); an id absent from `rows` shows the note and disconnects — a
+  /// running turn is not force-cancelled (only termination does that), but
+  /// the connection itself is torn down since the server no longer has this
+  /// conversation to talk to (or, for the "archived" case, cannot resume it
+  /// from here).
   ///
-  /// `rows` is always the FULL freshly refreshed listing, never a partial
-  /// one — a caller with only a single changed row (a Chats-page rename or
-  /// delete) is expected to splice it into `conversations` itself first.
+  /// Fix round 1, Critical 1 (ruling): `rows` MUST be a fresh, unmerged
+  /// `chat sessions --all` listing — never `chat.conversations` (which
+  /// `mergedByID` deliberately keeps rows the latest `--active` listing did
+  /// not mention) and never an `--active`-only listing (which cannot
+  /// distinguish "archived" from "deleted": both are simply absent). Only
+  /// against an `--all` fetch is "absent" proof of an actual delete rather
+  /// than an archive or a caching lag. See
+  /// `ChatModelDirectory.fetchAllConversationsForReconciliation`.
+  ///
+  /// Fix round 1, Minor 6: idempotent — a conversation already flagged
+  /// deleted does not re-enter the notice/disconnect branch on every
+  /// subsequent refresh (each of which would otherwise flip
+  /// `isShuttingDown` again and spawn another no-op `disconnect` `Task`).
   public func reconcileSelectedConversation(with rows: [ConversationRow]) {
     guard let id = selectedConversationID, !id.hasPrefix("new:") else { return }
     guard let fresh = rows.first(where: { $0.id == id }) else {
+      guard deletedElsewhereNotice == nil else { return }
       deletedElsewhereNotice = Vocabulary.chatDeletedOnTheWeb
       Task { _ = await disconnect(cancelRunningTurn: false) }
       return
@@ -344,17 +378,44 @@ public final class ChatModel: ObservableObject {
     if let index = conversations.firstIndex(where: { $0.id == id }) {
       conversations[index] = fresh
     }
+    if fresh.archived == true {
+      mutate(id) { $0.isReadOnly = true }
+    }
+  }
+
+  /// Fix round 1, Important 6 (ruling): a mutation the DESKTOP itself just
+  /// performed (today: a Chats-page delete) reconciles silently — the user
+  /// did it, there is nothing on the web to explain, and it may well be a
+  /// reversible soft delete (Task 6's own ruling). Never the "deleted on
+  /// the web" wording, which `reconcileSelectedConversation` reserves for a
+  /// refresh that finds the row genuinely gone server-side.
+  public func reconcileLocallyDeletedConversation(_ id: String) {
+    conversations.removeAll { $0.id == id }
+    guard selectedConversationID == id else { return }
+    deletedElsewhereNotice = nil
+    Task { _ = await disconnect(cancelRunningTurn: false) }
   }
 
   /// The server's 409 on send while another client is already answering
   /// this conversation (spec 3.9).
   static let conversationBusyCode = "conversation_busy"
+  /// The previous request on this connection may still be running — not a
+  /// flat rejection, so it must never share that code's wording (Fix round
+  /// 1, Minor 4).
+  static let sessionUncertainCode = "session_uncertain"
 
   /// The wording `failSend` records for a rejected send: the spec's own
-  /// copy for the one code it names, a general fallback for every other
-  /// rejection reason.
-  static func rejectionText(code: String) -> String {
-    code == conversationBusyCode ? Vocabulary.chatAnsweringElsewhere : Vocabulary.chatSendRejected
+  /// copy for the named 409, a general fallback for most other rejections,
+  /// and — for `session_uncertain` — no tag at all: `executionMayContinue`'s
+  /// own uncertainty banner already tells the truthful story ("may still be
+  /// running"), and tagging the same event "could not accept that message"
+  /// would flatly contradict it.
+  static func rejectionText(code: String) -> String? {
+    switch code {
+    case conversationBusyCode: return Vocabulary.chatAnsweringElsewhere
+    case sessionUncertainCode: return nil
+    default: return Vocabulary.chatSendRejected
+    }
   }
 
   /// Test seam: pins `selectedConversationID` without a real transition, so
@@ -825,7 +886,7 @@ public final class ChatModel: ObservableObject {
       try await controller.send(.send(opID: opID, input: text))
     } catch {
       // Never auto-retry a send.
-      failSend(opID: opID, key: key, code: "not sent: \(error.localizedDescription)")
+      failSend(opID: opID, key: key, tag: "not sent: \(error.localizedDescription)")
     }
   }
 
@@ -1134,14 +1195,29 @@ public final class ChatModel: ObservableObject {
     if let opID = error.opID, turn.opID == opID {
       // A rejected send has exactly one CLI_ERROR and no lifecycle. Spec
       // 3.9: the server's `conversation_busy` 409 renders its own named
-      // wording, with a refresh, rather than a raw code (Task 8).
-      failSend(opID: opID, key: key, code: Self.rejectionText(code: error.code))
+      // wording rather than a raw code (Task 8).
+      failSend(opID: opID, key: key, tag: Self.rejectionText(code: error.code))
+      // Fix round 1, Important 4: "…with a refresh" — the 409 means
+      // someone else is mid-turn on this conversation right now, so the
+      // listing (which reflects `last_message_at`/state) and the
+      // conversation's own history are both worth re-checking immediately
+      // rather than waiting for the next scheduled sweep.
+      if error.code == Self.conversationBusyCode {
+        Task { [weak self] in
+          guard let self else { return }
+          await self.refreshConversations()
+          guard case .success(let executable) = self.executableLocator() else { return }
+          if let rows = await self.fetchAllConversationsForReconciliation(executable: executable) {
+            self.reconcileSelectedConversation(with: rows)
+          }
+        }
+      }
     }
     if let opID = error.opID, pending.cancel?.opID == opID { pending.cancel = nil }
     if let opID = error.opID, pending.upload == opID { pending.upload = nil }
     if let opID = error.opID, pending.history == opID { pending.history = nil }
 
-    if error.code == "session_uncertain" {
+    if error.code == Self.sessionUncertainCode {
       mutate(key) {
         $0.executionMayContinue = true
         $0.uncertainOpID = error.uncertainOpID ?? $0.uncertainOpID
@@ -1150,14 +1226,19 @@ public final class ChatModel: ObservableObject {
     appendActivity("Command refused: \(label) — \(error.message)", raw: error.body, key: key)
   }
 
-  private func failSend(opID: String, key: String, code: String) {
+  /// `tag`: the text this rejection appends to the originating user item,
+  /// `nil` when the rejection is better left to another, more truthful
+  /// indicator already on screen (`Self.rejectionText`'s `session_uncertain`
+  /// case). The raw wire code always still reaches the activity feed via
+  /// `applyCLIError`'s own `appendActivity` call, regardless of `tag`.
+  private func failSend(opID: String, key: String, tag: String?) {
     let text = sendTexts.removeValue(forKey: opID)
     turn = .idle
     watchdog?.cancel()
     watchdog = nil
     mutate(key) { state in
-      if let index = state.items.firstIndex(where: { $0.id == opID }) {
-        state.items[index].tags.append(code)
+      if let tag, let index = state.items.firstIndex(where: { $0.id == opID }) {
+        state.items[index].tags.append(tag)
       }
       // The composer gets the text back; nothing is lost to a refusal.
       if let text, state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
