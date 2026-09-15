@@ -7,15 +7,37 @@
 // app/chat/suggestions.py (spec §5.4 step 3,
 // tests/test_chat_suggestions_parity.py).
 //
-// chat_dashboard.js no longer carries the task arrays or the
-// `__TEST_ONLY__` export (deleted the same migration, once the page was
-// switched to fetch("/api/chat/suggestions")), so this script can no
-// longer run against the current file — it is kept, and the fixture stays
-// checked in, as the historical record of what was frozen and how. A
-// future change to app/chat/suggestions.py's own task content is verified
-// directly against tests/test_chat_suggestions.py, not through this shim.
+// chat_dashboard.js at HEAD no longer carries the task arrays or the
+// `__TEST_ONLY__` export (deleted in the same migration, once the page was
+// switched to fetch("/api/chat/suggestions")), so this script cannot run
+// against the CURRENT file — but it still runs, unmodified, against the
+// commit that captured the fixture: git commit 475bddc85 (the
+// capture-and-compare commit, whose only delta vs. its parent is adding
+// `__TEST_ONLY__` — the real selection function is what gets exercised).
+// Reproduce the fixture from a clean checkout with:
 //
-// Original usage (chat_dashboard.js still carrying `__TEST_ONLY__`):
+//   git show 475bddc85:app/web/static/js/chat_dashboard.js \
+//     > /tmp/chat_dashboard_475bddc85.js
+//   node -e '
+//     const path = require("path");
+//     const capture = require("./scripts/dev/suggestions_capture.cjs");
+//     // point captureAll at the extracted file instead of the current one
+//     // by copying it to app/web/static/js/chat_dashboard.js in a scratch
+//     // checkout, then run the command below from that checkout root.
+//   '
+//   node -e 'require("./scripts/dev/suggestions_capture.cjs").captureAll()
+//     .then((out) => console.log(JSON.stringify(out, null, 2)))' \
+//     > /tmp/reverify.json
+//   diff /tmp/reverify.json tests/fixtures/suggestions/js_output.json
+//
+// (verified byte-identical when this comment was written — round 1 of the
+// task-6 review). A future change to app/chat/suggestions.py's own task
+// content is verified directly against tests/test_chat_suggestions.py, not
+// through this shim — this script exists to reproduce the ORIGINAL freeze,
+// not to re-check ongoing changes.
+//
+// Usage against a checkout where chat_dashboard.js still carries
+// `__TEST_ONLY__` (i.e. at or before 475bddc85):
 //   node -e 'require("./scripts/dev/suggestions_capture.cjs").captureAll()
 //     .then((out) => console.log(JSON.stringify(out, null, 2)))' \
 //     > tests/fixtures/suggestions/js_output.json
