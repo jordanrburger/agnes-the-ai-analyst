@@ -2586,6 +2586,12 @@ def get_session_analysis_config() -> Optional[dict]:
         lo=1,
         hi=10000,
     )
+    interval_minutes = _clamped_int(
+        get_value("session_analysis", "interval_minutes", default=60),
+        default=60,
+        lo=5,
+        hi=1440,
+    )
     max_concurrent = _clamped_int(
         get_value("session_analysis", "max_concurrent", default=8),
         default=8,
@@ -2596,6 +2602,7 @@ def get_session_analysis_config() -> Optional[dict]:
     return {
         "model": model,
         "corpora": corpora,
+        "interval_minutes": interval_minutes,
         "max_conversations_per_run": max_per_run,
         "max_concurrent": max_concurrent,
     }

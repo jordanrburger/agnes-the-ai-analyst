@@ -52,6 +52,15 @@
 .sa-meter{ height:6px; border-radius:3px; background:var(--ds-primary); min-width:2px; }
 .sa-meter-cell{ width:34%; }
 .sa-empty{ padding:22px 16px; text-align:center; color:var(--ds-text-muted); font-size:13px; }
+
+.sa-manage{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
+  padding:14px 16px; margin-bottom:8px; display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
+.sa-manage-facts{ display:flex; gap:22px; flex-wrap:wrap; flex:1; min-width:0; }
+.sa-fact{ display:flex; flex-direction:column; gap:2px; }
+.sa-fact-label{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
+.sa-fact-value{ font-size:13px; font-variant-numeric:tabular-nums; }
+.sa-manage-actions{ display:flex; gap:8px; align-items:center; }
+.sa-run-note{ font-size:12px; color:var(--ds-text-muted); }
 </style>
 {% endblock %}
 
@@ -91,6 +100,22 @@
       extracting facets. Any rows already stored are still shown below.
     {% endcall %}
   </div>
+
+  <section class="sa-manage" aria-label="Feature management">
+    <div class="sa-manage-facts">
+      <div class="sa-fact"><span class="sa-fact-label">State</span><span class="sa-fact-value" id="m-state">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Runs every</span><span class="sa-fact-value" id="m-interval">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Corpora</span><span class="sa-fact-value" id="m-corpora">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Model</span><span class="sa-fact-value" id="m-model">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Per run</span><span class="sa-fact-value" id="m-cap">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Last analyst run</span><span class="sa-fact-value" id="m-last">—</span></div>
+    </div>
+    <div class="sa-manage-actions">
+      <a class="ds-btn ds-btn--ghost" href="/admin/server-config#session_analysis">Configure</a>
+      {{ ds.button(label="Run now", variant="primary", attrs='id="m-run"') }}
+    </div>
+    <span class="sa-run-note" id="m-note"></span>
+  </section>
 
   <section class="obs-kpis" aria-label="Session analysis metrics">
     <div class="obs-kpi"><span class="obs-kpi-label">Analysed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub">conversations</span></div>
@@ -227,6 +252,54 @@
     renderSuccess($('sa-sources'),  d.by_source,       'source',        'Corpus');
   }
 
+  function fmtAgo(iso) {
+    if (!iso) return 'never';
+    const secs = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (secs < 90) return 'just now';
+    if (secs < 5400) return Math.round(secs / 60) + 'm ago';
+    if (secs < 172800) return Math.round(secs / 3600) + 'h ago';
+    return Math.round(secs / 86400) + 'd ago';
+  }
+
+  async function loadStatus() {
+    const resp = await fetch('/api/admin/session-analysis/status');
+    if (!resp.ok) return;
+    const st = await resp.json();
+    $('m-state').textContent    = st.enabled ? 'On' : 'Off';
+    $('m-interval').textContent = st.interval_minutes ? st.interval_minutes + ' min' : '—';
+    $('m-corpora').textContent  = (st.corpora || []).join(' + ') || '—';
+    $('m-model').textContent    = st.model || '—';
+    $('m-cap').textContent      = st.max_conversations_per_run
+      ? st.max_conversations_per_run + ' max' : '—';
+    $('m-last').textContent     = fmtAgo(st.last_analyst_run);
+    $('m-run').disabled = !st.enabled;
+    // The scheduler reads its job list once at start-up, so a config save
+    // does not create a scheduled run until it restarts. Say so here rather
+    // than leaving an operator to conclude the feature is broken.
+    $('m-note').textContent = st.enabled
+      ? 'Schedule changes apply after a scheduler restart; "Run now" works immediately.'
+      : 'Turn it on in Configure, then use "Run now" — the schedule starts after a restart.';
+  }
+
+  async function runNow() {
+    const btn = $('m-run');
+    btn.disabled = true;
+    $('m-note').textContent = 'Running…';
+    try {
+      const resp = await fetch('/api/admin/session-analysis/run?corpus=both', { method: 'POST' });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        $('m-note').textContent = 'Could not start: ' + esc(body.detail || resp.status);
+        return;
+      }
+      const started = (body.started || []).join(' + ') || 'nothing';
+      $('m-note').textContent = 'Ran: ' + esc(started) + '. Refreshing…';
+      await Promise.all([load(), loadStatus()]);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function bind(nativeId, key) {
     const el = $(nativeId);
     if (!el) return;
@@ -234,7 +307,9 @@
   }
   bind('sa-days-native', 'days');
   bind('sa-source-native', 'source');
+  $('m-run').addEventListener('click', runNow);
   load();
+  loadStatus();
 })();
 </script>
 {% endblock %}

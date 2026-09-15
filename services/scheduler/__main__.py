@@ -481,7 +481,17 @@ def _session_facets_schedule(corpus: str) -> "str | None":
         return None
     if cfg is None or corpus not in cfg["corpora"]:
         return None
-    return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_FACETS_INTERVAL"))
+    # `session_analysis.interval_minutes` is the operator-facing knob — it
+    # sits in the same instance.yaml block as the switch that turns the
+    # feature on, so enabling and pacing are one decision in one place
+    # rather than a config key plus an environment variable. The env var
+    # stays as an override for a deployment that needs to pace one instance
+    # differently without editing its config, matching how every other
+    # cadence in this file behaves.
+    env_override = os.environ.get("SCHEDULER_SESSION_FACETS_INTERVAL", "").strip()
+    if env_override:
+        return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_FACETS_INTERVAL"))
+    return _seconds_to_schedule(int(cfg["interval_minutes"]) * 60)
 
 
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this

@@ -337,12 +337,7 @@ SWITCHES: tuple[Switch, ...] = (
         default=False,
         effect="restart",
         category="product",
-        editable=False,
-        lock_reason=(
-            "The scheduler builds its job rows once at start-up, so turning this on "
-            "here would register the switch without registering the two jobs that do "
-            "the work. Set it in instance.yaml and restart."
-        ),
+        editable=True,
         description=(
             "On-instance conversation facet extraction (/admin/session-analysis). "
             "Costs one LLM call per conversation — off by default."
