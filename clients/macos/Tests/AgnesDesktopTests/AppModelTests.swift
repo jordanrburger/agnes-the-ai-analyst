@@ -599,72 +599,14 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func capturedAgentUsageCallCount() -> Int { lock.withLock { agentUsageCallCount } }
 
   // The one-shot screen never calls either of these.
-  func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow] { [] }
+  func listChatSessions(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> [ConversationRow] { [] }
   func listAgents(executable: URL) async throws -> [AgentRow] { [] }
 
-  // The one-shot screen exercised by this test double never calls any of
-  // the step-1 surfaces below either.
-  func whoami(executable: URL) async throws -> AccountIdentity {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func status(executable: URL) async throws -> CLIStatusReport {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func authStatus(executable: URL) async throws -> AuthStatus {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func authLogin(executable: URL) async throws {}
-  func authLogout(executable: URL) async throws -> AuthLogoutResult {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func libraryList(executable: URL, query: LibraryQuery) async throws -> LibraryModel {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func libraryShow(executable: URL, kind: String, id: String) async throws -> LibraryDetail {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func libraryAdd(executable: URL, kind: String, id: String) async throws -> LibraryRow {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func libraryRemove(executable: URL, kind: String, id: String) async throws -> LibraryRow {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func libraryUpload(executable: URL, file: URL) async throws -> LibraryRow {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func chatSuggestions(executable: URL) async throws -> [ChatSuggestion] { [] }
-  func conversationFiles(executable: URL, conversationID: String) async throws
-    -> [ConversationFile]
-  { [] }
-  func downloadConversationFile(
-    executable: URL, conversationID: String, fileID: String, to destination: URL
-  ) async throws {}
-  func chatTranscriptMarkdown(executable: URL, conversationID: String) async throws -> String {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func chatTranscriptMessages(executable: URL, conversationID: String) async throws
-    -> [ChatTranscriptMessage]
-  { [] }
-  func pinConversation(executable: URL, conversationID: String, pinned: Bool) async throws
-    -> ConversationRow
-  {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func renameConversation(executable: URL, conversationID: String, title: String) async throws
-    -> ConversationRow
-  {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func setConversationArchived(executable: URL, conversationID: String, archived: Bool) async throws
-    -> ConversationRow
-  {
-    throw AgnesCLIError.invalidJSON("not used")
-  }
-  func deleteConversation(executable: URL, conversationID: String, permanent: Bool) async throws {}
-  func agentCards(executable: URL) async throws -> [AgentCard] { [] }
-  func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse {
-    SearchResponse(groups: [])
-  }
+  // Every other `AgnesCLIProviding` surface (whoami through search) is
+  // unused by this one-shot-screen double and comes from the shared default
+  // in `AgnesCLIProvidingTestDefaults.swift` (fix round 1, Minor 8).
 
   func failNextMarketplaceSearch(with error: Error) {
     lock.withLock { nextSearchError = error }

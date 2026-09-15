@@ -23,7 +23,8 @@ extension ChatModel {
     while attempt < 2 {
       let epoch = directoryEpoch
       do {
-        let rows = try await cli.listChatSessions(executable: executable, limit: nil)
+        let rows = try await cli.listChatSessions(
+          executable: executable, scope: .active, limit: nil, cursor: nil)
         if epoch != directoryEpoch, attempt == 0 {
           attempt += 1
           continue

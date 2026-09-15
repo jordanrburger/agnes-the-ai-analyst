@@ -69,7 +69,6 @@ final class StrictConcurrencyTests: XCTestCase {
     "Models/AgentMarkdown.swift",
     "Models/AgentRun.swift",
     "Models/Marketplace.swift",
-    "Services/AgnesCLIProviding.swift",
     "Services/ExecutableLocator.swift",
     "Services/SystemAgnesCLIProcessRunner.swift",
     "ViewModels/AppModel.swift",

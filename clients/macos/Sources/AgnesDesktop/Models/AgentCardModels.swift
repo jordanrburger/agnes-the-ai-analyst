@@ -1,6 +1,11 @@
 import Foundation
 
-public enum AgentStatus: String, Decodable, Equatable, Sendable {
+/// Fix round 1, Important 1: kept as a `String`-backed enum decoded through
+/// `rawValue`, never `Decodable` directly — a server status this build does
+/// not know must never be coerced into a known case (that would render a
+/// newer status, e.g. a future `paused`, as a confident but wrong `draft`).
+/// See `AgentCard.statusRaw`/`.status`/`.statusLabel`.
+public enum AgentStatus: String, Equatable, Sendable {
   case ready
   case draft
 }
@@ -106,18 +111,29 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
   public let id: String
   public let slug: String?
   public let name: String?
-  public let status: AgentStatus
+  /// The wire value verbatim, decoded as plain text so an unrecognised
+  /// status round-trips instead of being lost.
+  public let statusRaw: String
   public let role: String?
   public let counts: AgentCounts
   public let ownership: AgentOwnership
   public let management: AgentManagement
+
+  /// `nil` when `statusRaw` is not one of the cases this build knows —
+  /// render `statusLabel` in that case rather than falling back to a known
+  /// case (fix round 1, Important 1).
+  public var status: AgentStatus? { AgentStatus(rawValue: statusRaw) }
+
+  /// Always safe to display: the raw wire text, whether or not this build
+  /// recognises it as a typed `AgentStatus`.
+  public var statusLabel: String { statusRaw }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = c.value(.id, default: "")
     slug = try? c.decodeIfPresent(String.self, forKey: .slug)
     name = try? c.decodeIfPresent(String.self, forKey: .name)
-    status = (try? c.decodeIfPresent(AgentStatus.self, forKey: .status)).flatMap { $0 } ?? .draft
+    statusRaw = c.value(.status, default: "draft")
     role = try? c.decodeIfPresent(String.self, forKey: .role)
     counts = c.value(.counts, default: .empty)
     ownership = c.value(.ownership, default: .empty)

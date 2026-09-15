@@ -117,4 +117,220 @@ final class CLIArgumentTests: XCTestCase {
       XCTAssertTrue(error.isCommandUnavailable)
     }
   }
+
+  // MARK: - Fix round 1
+
+  /// Important 2: `agnes chat sessions [--archived|--all] [--limit] [--cursor] --json`.
+  func testListChatSessionsBuildsScopeLimitAndCursorFlags() async throws {
+    let cases: [(scope: ChatSessionScope, limit: Int?, cursor: String?, expected: [String])] = [
+      (.active, nil, nil, ["chat", "sessions", "--json"]),
+      (.archived, nil, nil, ["chat", "sessions", "--archived", "--json"]),
+      (.all, nil, nil, ["chat", "sessions", "--all", "--json"]),
+      (
+        .archived, 10, "c2",
+        ["chat", "sessions", "--archived", "--limit", "10", "--cursor", "c2", "--json"]
+      ),
+    ]
+    for testCase in cases {
+      let runner = RecordingProcessRunner()
+      runner.stdout = "[]"
+      let client = AgnesCLIClient(runner: runner)
+      _ = try await client.listChatSessions(
+        executable: executable, scope: testCase.scope, limit: testCase.limit,
+        cursor: testCase.cursor)
+      XCTAssertEqual(runner.invocations.first, testCase.expected, "\(testCase.scope)")
+    }
+  }
+
+  /// Important 2: `agnes chat sessions --json` may answer either the legacy
+  /// bare array or the paged `{"sessions": [...], "next_cursor": ...}`
+  /// object; both must parse into rows.
+  func testParseChatSessionsAcceptsLegacyArrayAndPagedShape() throws {
+    let legacy = #"[{"id":"s1"}]"#
+    XCTAssertEqual(try AgnesCLIOutputParser.parseChatSessions(legacy).map(\.id), ["s1"])
+
+    let paged = #"{"sessions":[{"id":"s2"},{"id":"s3"}],"next_cursor":"c9"}"#
+    XCTAssertEqual(try AgnesCLIOutputParser.parseChatSessions(paged).map(\.id), ["s2", "s3"])
+  }
+
+  /// Important 3 (ruling): the typed-error wire shape is exactly
+  /// `{"error": "<code>", "message": "..."}` at top level. Pinned per code
+  /// by a `handauthored_typed_error_<code>.json` fixture.
+  func testTypedErrorWireShapeIsPinnedPerCode() async throws {
+    let cases: [(fixture: String, code: String, isAuth: Bool)] = [
+      ("handauthored_typed_error_not_signed_in", "not_signed_in", true),
+      ("handauthored_typed_error_credential_expired", "credential_expired", true),
+      ("handauthored_typed_error_unsupported_action", "unsupported_action", false),
+      ("handauthored_typed_error_not_found", "not_found", false),
+      ("handauthored_typed_error_busy", "busy", false),
+    ]
+    for testCase in cases {
+      let runner = RecordingProcessRunner()
+      runner.exitCode = 1
+      runner.stdout = ""
+      runner.stderr = try CLIFixture.text(testCase.fixture)
+      let client = AgnesCLIClient(runner: runner)
+
+      do {
+        _ = try await client.whoami(executable: executable)
+        XCTFail("expected a typed error for \(testCase.code)")
+      } catch let error as AgnesCLIError {
+        guard case .typed(let code, let message) = error else {
+          XCTFail("\(testCase.code): expected .typed, got \(error)")
+          continue
+        }
+        XCTAssertEqual(code, testCase.code)
+        XCTAssertFalse(message.isEmpty)
+        XCTAssertEqual(error.isAuthenticationFailure, testCase.isAuth, testCase.code)
+      }
+    }
+  }
+
+  /// Important 3 (ruling): no fallback shapes. A nested `{"error": {"code":
+  /// ...}}` object — not a top-level string `error` — must NOT be recognised
+  /// as a typed error; it falls back to the untyped `.commandFailed`.
+  func testNestedErrorShapeIsNotRecognisedAsTyped() async throws {
+    let runner = RecordingProcessRunner()
+    runner.exitCode = 1
+    runner.stdout = ""
+    runner.stderr = #"{"error": {"code": "not_signed_in"}, "message": "nested, not supported"}"#
+    let client = AgnesCLIClient(runner: runner)
+
+    do {
+      _ = try await client.whoami(executable: executable)
+      XCTFail("expected an error")
+    } catch let error as AgnesCLIError {
+      guard case .commandFailed = error else {
+        XCTFail("expected the untyped fallback, got \(error)")
+        return
+      }
+      XCTAssertFalse(error.isAuthenticationFailure)
+    }
+  }
+
+  /// Important 4: every argument array this adapter builds, asserted from
+  /// one table. `RecordingProcessRunner` records the array before the
+  /// client attempts to parse `stdout`, so a row's return type does not
+  /// matter — a parse failure against the default `"{}"` stdout is
+  /// swallowed with `try?`.
+  func testEveryArgumentArrayIsBuiltExactly() async throws {
+    struct Case {
+      let name: String
+      let expected: [String]
+      let invoke: (AgnesCLIClient) async throws -> Void
+    }
+
+    let uploadURL = URL(fileURLWithPath: "/tmp/upload.csv")
+    let destinationURL = URL(fileURLWithPath: "/tmp/out.bin")
+    let executable = self.executable
+
+    let cases: [Case] = [
+      Case(name: "whoami", expected: ["whoami", "--json"]) {
+        _ = try await $0.whoami(executable: executable)
+      },
+      Case(name: "status", expected: ["status", "--json"]) {
+        _ = try await $0.status(executable: executable)
+      },
+      Case(name: "authStatus", expected: ["auth", "status", "--json"]) {
+        _ = try await $0.authStatus(executable: executable)
+      },
+      Case(name: "authLogin", expected: ["auth", "login"]) {
+        try await $0.authLogin(executable: executable)
+      },
+      Case(name: "authLogout", expected: ["auth", "logout", "--json"]) {
+        _ = try await $0.authLogout(executable: executable)
+      },
+      Case(name: "libraryList (minimal)", expected: ["library", "list", "--json"]) {
+        _ = try await $0.libraryList(executable: executable, query: LibraryQuery())
+      },
+      Case(name: "libraryShow", expected: ["library", "show", "data_package", "crm", "--json"]) {
+        _ = try await $0.libraryShow(executable: executable, kind: "data_package", id: "crm")
+      },
+      Case(name: "libraryAdd", expected: ["library", "add", "data_package", "crm", "--json"]) {
+        _ = try await $0.libraryAdd(executable: executable, kind: "data_package", id: "crm")
+      },
+      Case(
+        name: "libraryRemove", expected: ["library", "remove", "data_package", "crm", "--json"]
+      ) {
+        _ = try await $0.libraryRemove(executable: executable, kind: "data_package", id: "crm")
+      },
+      Case(name: "libraryUpload", expected: ["library", "upload", uploadURL.path, "--json"]) {
+        _ = try await $0.libraryUpload(executable: executable, file: uploadURL)
+      },
+      Case(name: "chatSuggestions", expected: ["chat", "suggestions", "--json"]) {
+        _ = try await $0.chatSuggestions(executable: executable)
+      },
+      Case(name: "conversationFiles", expected: ["chat", "sessions", "files", "s1", "--json"]) {
+        _ = try await $0.conversationFiles(executable: executable, conversationID: "s1")
+      },
+      Case(
+        name: "downloadConversationFile",
+        expected: [
+          "chat", "sessions", "files", "download", "s1", "f1", "--to", destinationURL.path,
+        ]
+      ) {
+        try await $0.downloadConversationFile(
+          executable: executable, conversationID: "s1", fileID: "f1", to: destinationURL)
+      },
+      Case(name: "chatTranscriptMarkdown", expected: ["chat", "transcript", "s1"]) {
+        _ = try await $0.chatTranscriptMarkdown(executable: executable, conversationID: "s1")
+      },
+      Case(name: "chatTranscriptMessages", expected: ["chat", "transcript", "s1", "--json"]) {
+        _ = try await $0.chatTranscriptMessages(executable: executable, conversationID: "s1")
+      },
+      Case(
+        name: "pinConversation(pinned: true)",
+        expected: ["chat", "sessions", "pin", "s1", "--json"]
+      ) {
+        _ = try await $0.pinConversation(executable: executable, conversationID: "s1", pinned: true)
+      },
+      Case(
+        name: "pinConversation(pinned: false)",
+        expected: ["chat", "sessions", "unpin", "s1", "--json"]
+      ) {
+        _ = try await $0.pinConversation(
+          executable: executable, conversationID: "s1", pinned: false)
+      },
+      Case(
+        name: "renameConversation",
+        expected: ["chat", "sessions", "rename", "s1", "New title", "--json"]
+      ) {
+        _ = try await $0.renameConversation(
+          executable: executable, conversationID: "s1", title: "New title")
+      },
+      Case(
+        name: "setConversationArchived(archived: true)",
+        expected: ["chat", "sessions", "archive", "s1", "--json"]
+      ) {
+        _ = try await $0.setConversationArchived(
+          executable: executable, conversationID: "s1", archived: true)
+      },
+      Case(
+        name: "setConversationArchived(archived: false)",
+        expected: ["chat", "sessions", "unarchive", "s1", "--json"]
+      ) {
+        _ = try await $0.setConversationArchived(
+          executable: executable, conversationID: "s1", archived: false)
+      },
+      Case(
+        name: "deleteConversation",
+        expected: ["chat", "sessions", "delete", "s1", "--permanent", "--json"]
+      ) {
+        try await $0.deleteConversation(executable: executable, conversationID: "s1", permanent: true)
+      },
+      Case(name: "agentCards", expected: ["agent", "list", "--json"]) {
+        _ = try await $0.agentCards(executable: executable)
+      },
+      Case(name: "search", expected: ["search", "term", "--limit", "10", "--json"]) {
+        _ = try await $0.search(executable: executable, term: "term", limit: 10)
+      },
+    ]
+
+    for testCase in cases {
+      let runner = RecordingProcessRunner()
+      let client = AgnesCLIClient(runner: runner)
+      _ = try? await testCase.invoke(client)
+      XCTAssertEqual(runner.invocations.first, testCase.expected, testCase.name)
+    }
+  }
 }

@@ -27,7 +27,12 @@ public protocol AgnesCLIProviding: Sendable {
   ) async throws -> AgentRunResult
   func cancel(requestID: UUID)
   func cancelAll()
-  func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow]
+  /// `agnes chat sessions [--archived|--all] [--limit N] [--cursor C] --json`
+  /// (spec 5.3). `scope` picks at most one of `--archived`/`--all`; `.active`
+  /// sends neither.
+  func listChatSessions(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> [ConversationRow]
   func listAgents(executable: URL) async throws -> [AgentRow]
 
   // Account and session (spec 5.5, 5.8)
@@ -64,6 +69,19 @@ public protocol AgnesCLIProviding: Sendable {
   // Agents and search (spec 5.7, 5.9)
   func agentCards(executable: URL) async throws -> [AgentCard]
   func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse
+}
+
+extension AgnesCLIProviding {
+  /// Fix round 1, Minor 5: the one place `version(executable:)`'s raw text
+  /// crosses into `AgnesCLIVersion`/`CLIRequirements`, so a change to the
+  /// CLI's `--version` banner is exercised by a test that runs the real
+  /// string through both parses, not just literals fed to
+  /// `AgnesCLIVersion.init?(_:)` directly. `nil` (an unparsable banner) is
+  /// the same "not satisfied" signal `CLIRequirements.isSatisfied` already
+  /// treats as too old.
+  public func cliVersion(executable: URL) async throws -> AgnesCLIVersion? {
+    AgnesCLIVersion(try await version(executable: executable))
+  }
 }
 
 public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
@@ -245,15 +263,24 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     runner.cancelAll()
   }
 
-  public func listChatSessions(executable: URL, limit: Int? = nil) async throws -> [ConversationRow]
-  {
+  public func listChatSessions(
+    executable: URL, scope: ChatSessionScope = .active, limit: Int? = nil, cursor: String? = nil
+  ) async throws -> [ConversationRow] {
     var arguments = ["chat", "sessions"]
+    switch scope {
+    case .active: break
+    case .archived: arguments.append("--archived")
+    case .all: arguments.append("--all")
+    }
     if let limit {
       // Task 6, Finding 12: a non-positive limit is a caller bug, not a
       // value to silently rewrite into something else the caller never
       // asked for.
       precondition(limit > 0, "listChatSessions(limit:) must be positive, got \(limit)")
       arguments.append(contentsOf: ["--limit", String(limit)])
+    }
+    if let cursor {
+      arguments.append(contentsOf: ["--cursor", cursor])
     }
     arguments.append("--json")
     let output = try await run(executable: executable, arguments: arguments)
@@ -370,6 +397,15 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   /// markdown layout the web's Copy transcript produces", so the clipboard
   /// takes that rendering verbatim and the layout keeps one owner. The
   /// `--json` messages are available separately for structured use.
+  ///
+  /// Fix round 1, Minor 3: spec 5.3 also says the transcript is "never
+  /// capped", but this call still goes through the shared
+  /// `run(executable:arguments:)` and its
+  /// `SystemAgnesCLIProcessRunner.defaultStandardOutputLimit` (8 MiB) stdout
+  /// guard like every other command. That is an intentional desktop-side
+  /// ceiling, not an oversight: a transcript exceeding it fails cleanly with
+  /// `AgnesCLIError.outputLimitExceeded` rather than truncating silently, and
+  /// 8 MiB of rendered markdown is not a realistic single conversation.
   public func chatTranscriptMarkdown(executable: URL, conversationID: String) async throws -> String {
     let output = try await run(
       executable: executable, arguments: ["chat", "transcript", conversationID])
@@ -770,7 +806,13 @@ enum AgnesCLIOutputParser {
     return collapsed.count > 220 ? String(collapsed.prefix(217)) + "…" : collapsed
   }
 
-  /// `agnes chat sessions --json` prints the server rows verbatim as an array.
+  /// `agnes chat sessions --json` prints either the legacy bare array of
+  /// server rows, or (spec 5.3) the paged `{"sessions": [...], "next_cursor":
+  /// ...}` shape once `--limit`/`--cursor` is in play. Fix round 1,
+  /// Important 2: `next_cursor` is not yet surfaced to the caller — this
+  /// method's return type stays `[ConversationRow]` until a later task wires
+  /// paging through to a caller that needs it — but either wire shape parses
+  /// without throwing.
   static func parseChatSessions(_ text: String) throws -> [ConversationRow] {
     let value: JSONValue
     do {
@@ -778,8 +820,14 @@ enum AgnesCLIOutputParser {
     } catch {
       throw AgnesCLIError.invalidJSON(error.localizedDescription)
     }
-    guard let rows = value.arrayValue else {
-      throw AgnesCLIError.invalidJSON("expected an array of conversation rows")
+    let rows: [JSONValue]
+    if let array = value.arrayValue {
+      rows = array
+    } else if let paged = value["sessions"]?.arrayValue {
+      rows = paged
+    } else {
+      throw AgnesCLIError.invalidJSON(
+        "expected an array of conversation rows or a paged {sessions, next_cursor} object")
     }
     return rows.compactMap { row in
       guard let id = row["id"]?.stringValue else { return nil }

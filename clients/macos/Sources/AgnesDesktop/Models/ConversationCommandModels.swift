@@ -1,6 +1,9 @@
 import Foundation
 
-public enum ConversationFileGroup: String, Decodable, Equatable, Sendable {
+/// Fix round 1, Important 1: `String`-backed, decoded through `rawValue` —
+/// not `Decodable` directly — so an unrecognised group never gets coerced
+/// into a known one. See `ConversationFile.groupRaw`/`.group`/`.groupLabel`.
+public enum ConversationFileGroup: String, Equatable, Sendable {
   case uploaded
   case generated
 }
@@ -8,16 +11,24 @@ public enum ConversationFileGroup: String, Decodable, Equatable, Sendable {
 public struct ConversationFile: Decodable, Equatable, Sendable, Identifiable {
   public let id: String
   public let name: String
-  public let group: ConversationFileGroup
+  /// The wire value verbatim.
+  public let groupRaw: String
   public let sizeBytes: Int?
   public let createdAt: String?
+
+  /// `nil` when `groupRaw` is not one of the cases this build knows — render
+  /// `groupLabel` in that case rather than defaulting to `.uploaded`.
+  public var group: ConversationFileGroup? { ConversationFileGroup(rawValue: groupRaw) }
+
+  /// Always safe to display, whether or not this build recognises the
+  /// group as a typed `ConversationFileGroup`.
+  public var groupLabel: String { groupRaw }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = c.value(.id, default: "")
     name = c.value(.name, default: "")
-    group = (try? c.decodeIfPresent(ConversationFileGroup.self, forKey: .group)).flatMap { $0 }
-      ?? .uploaded
+    groupRaw = c.value(.group, default: "uploaded")
     sizeBytes = try? c.decodeIfPresent(Int.self, forKey: .sizeBytes)
     createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
   }

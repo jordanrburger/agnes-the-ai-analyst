@@ -1,5 +1,13 @@
 import Foundation
 
+/// `agnes chat sessions`'s listing scope (spec 5.3). Fix round 1, Important 2.
+public enum ChatSessionScope: String, Equatable, Sendable {
+  /// No `--archived`/`--all` flag: the server's default (non-archived) rows.
+  case active
+  case archived
+  case all
+}
+
 /// One row of `agnes chat sessions --json`.
 public struct ConversationRow: Identifiable, Equatable, Sendable {
   public let id: String

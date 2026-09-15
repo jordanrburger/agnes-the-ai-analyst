@@ -66,4 +66,30 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(files.map(\.group), [.uploaded, .generated])
     XCTAssertEqual(files.first?.sizeBytes, 20480)
   }
+
+  /// Fix round 1, Important 1: a status this build does not recognise must
+  /// be kept as its label, never silently coerced into `.draft`.
+  func testUnknownAgentStatusIsKeptAsLabelNotCoercedToDraft() throws {
+    let json = """
+      {"data": [
+        {"id": "a_9", "slug": "x", "name": "X", "status": "paused",
+         "counts": {"knowledge": 0, "tools": 0, "surfaces": 0},
+         "ownership": {"kind": "mine"},
+         "management": {"edit": {"available": false}, "delete": {"available": false}}}
+      ]}
+      """
+    let cards = try AgnesCLIOutputParser.parseAgentCards(json)
+    let card = try XCTUnwrap(cards.first)
+    XCTAssertNil(card.status, "an unrecognised status must not resolve to a known case")
+    XCTAssertEqual(card.statusLabel, "paused")
+  }
+
+  /// Fix round 1, Important 1: same rule for the conversation-file group.
+  func testUnknownConversationFileGroupIsKeptAsLabelNotCoercedToUploaded() throws {
+    let json = #"{"items": [{"id": "f_9", "name": "x.bin", "group": "quarantined"}]}"#
+    let files = try AgnesCLIOutputParser.parseConversationFiles(json)
+    let file = try XCTUnwrap(files.first)
+    XCTAssertNil(file.group, "an unrecognised group must not resolve to a known case")
+    XCTAssertEqual(file.groupLabel, "quarantined")
+  }
 }

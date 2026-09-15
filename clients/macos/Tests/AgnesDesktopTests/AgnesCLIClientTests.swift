@@ -425,7 +425,8 @@ final class AgnesCLIClientTests: XCTestCase {
     ])
     let client = AgnesCLIClient(runner: runner)
 
-    let rows = try await client.listChatSessions(executable: executable, limit: nil)
+    let rows = try await client.listChatSessions(
+      executable: executable, scope: .active, limit: nil, cursor: nil)
 
     XCTAssertEqual(rows.map(\.id), ["s1", "s2"])
     XCTAssertEqual(rows[0].messageCount, 4)
