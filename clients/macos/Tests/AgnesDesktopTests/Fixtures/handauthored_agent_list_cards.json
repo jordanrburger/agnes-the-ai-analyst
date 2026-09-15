@@ -2,7 +2,7 @@
   {"id": "a_1", "slug": "revenue", "name": "Revenue analyst", "status": "ready",
    "role": "Answers revenue questions from the CRM package.",
    "counts": {"knowledge": 3, "tools": 7, "surfaces": 2},
-   "ownership": {"kind": "shared", "owner_name": "Monika"},
+   "ownership": {"kind": "mine"},
    "management": {
      "edit": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_1"},
      "delete": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_1"}}},

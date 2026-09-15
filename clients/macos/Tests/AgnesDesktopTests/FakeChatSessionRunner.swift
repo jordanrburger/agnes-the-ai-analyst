@@ -201,6 +201,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _blockNextLibraryList = false
   private var _libraryListContinuation: CheckedContinuation<Void, Never>?
   private var _libraryAddRemoveCalls: [(kind: String, id: String)] = []
+  /// Task 5 (Agents): what `agentCards(executable:)` answers. `nil` falls
+  /// back to the shared "not used" default (empty array).
+  private var _agentCardsResult: Result<[AgentCard], Error>?
 
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
@@ -261,6 +264,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// order — proves a mutation reaches the clicked row, not an arbitrary one.
   var libraryAddRemoveCalls: [(kind: String, id: String)] {
     lock.withLock { _libraryAddRemoveCalls }
+  }
+  var agentCardsResult: Result<[AgentCard], Error>? {
+    get { lock.withLock { _agentCardsResult } }
+    set { lock.withLock { _agentCardsResult = newValue } }
   }
 
   /// Arms the *next* `libraryList` call to suspend, after it has already
@@ -396,6 +403,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     guard let result = libraryMutateResult else {
       throw AgnesCLIError.invalidJSON("not used")
     }
+    return try result.get()
+  }
+  func agentCards(executable: URL) async throws -> [AgentCard] {
+    guard let result = agentCardsResult else { return [] }
     return try result.get()
   }
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {

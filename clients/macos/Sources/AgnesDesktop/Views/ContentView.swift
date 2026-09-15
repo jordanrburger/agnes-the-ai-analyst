@@ -8,6 +8,7 @@ struct ContentView: View {
   @ObservedObject var chat: ChatModel
   @ObservedObject var account: AccountModel
   @StateObject private var library = LibraryBrowseModel()
+  @StateObject private var agents = AgentsBrowseModel()
 
   var body: some View {
     HStack(spacing: 0) {
@@ -30,7 +31,10 @@ struct ContentView: View {
       // Spec 3.9: a workspace (account or instance) change drops every
       // cached list before the next refresh, so a CLI configuration switch
       // can never mix workspaces.
-      account.onWorkspaceChanged = { _ in library.invalidate() }
+      account.onWorkspaceChanged = { _ in
+        library.invalidate()
+        agents.invalidate()
+      }
       await model.bootstrap()
       await account.bootstrap(executable: model.executableURL)
     }
@@ -43,9 +47,10 @@ struct ContentView: View {
       ChatView(model: chat)
     case .library:
       LibraryView(model: library, app: model, account: account)
-    case .chats, .agents:
-      // Task 6 (Chats) and a later task (Agents) replace this placeholder
-      // with the real screen.
+    case .agents:
+      AgentsView(model: agents, app: model, chat: chat, account: account)
+    case .chats:
+      // Task 6 (Chats) replaces this placeholder with the real screen.
       Text(Vocabulary.commonLoading)
         .foregroundStyle(AgnesTheme.textMuted)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
