@@ -8943,6 +8943,49 @@ const ChatAttachments = (() => {
     return true;
   }
 
+  /** Is the BROWSER's own drop default the harmless one on this target?
+   *
+   *  For a transfer with no file that is the whole question, and the answer
+   *  depends entirely on where the drop landed. Over a text field the default
+   *  inserts the URL at the caret — useful, and better than anything this
+   *  handler could do by hand. Over everything else (the transcript, the page
+   *  background) the default NAVIGATES the tab to that URL, replacing the
+   *  conversation: the exact destruction this wiring exists to prevent. */
+  function _dropDefaultIsSafe(target) {
+    const el = target && target.nodeType === 3 ? target.parentElement : target;
+    if (!el || !el.tagName) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName.toLowerCase();
+    return tag === "input" || tag === "textarea";
+  }
+
+  /** The URL a file-less transfer carries, if any.
+   *
+   *  ``text/uri-list`` is a LIST, and RFC 2483 lets its lines be "#" comments —
+   *  taking the raw string would put a comment in the composer. ``text/plain``
+   *  is the fallback the same drag usually carries. */
+  function urlFromTransfer(dt) {
+    if (!dt || !dt.getData) return "";
+    const list = String(dt.getData("text/uri-list") || "");
+    for (const line of list.split(/\r?\n/)) {
+      const t = line.trim();
+      if (t && t.charAt(0) !== "#") return t;
+    }
+    return String(dt.getData("text/plain") || "").trim();
+  }
+
+  /** Put text at the end of the composer, as the textarea's own drop default
+   *  would have done had the drop landed on it. */
+  function _appendToComposer(text) {
+    const ta = $("chat-input");
+    if (!ta || !text) return;
+    const before = String(ta.value || "");
+    ta.value = before && !/\s$/.test(before) ? before + " " + text : before + text;
+    autosizeComposer();
+    ta.focus();
+    if (ta.setSelectionRange) ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+
   /** dragenter/dragleave fire once per element crossed, so a drag moving over
    *  the composer's own children would flicker the highlight off and on. Count
    *  the crossings and only drop the highlight when the count returns to 0. */
@@ -8958,12 +9001,20 @@ const ChatAttachments = (() => {
     _dragDepth = 0;
     _setDragging(false);
     const files = filesFromTransfer(dt);
-    // Nothing is cancelled until there is a file in hand. A transfer can
-    // ANNOUNCE "Files" during dragover and produce none at drop — an image
-    // dragged out of another page, where the file is a promise the browser
-    // may decline to keep. Cancelling that drop would swallow the gesture
-    // whole: no attachment AND no URL in the composer either. Hand it back.
-    if (!files.length) return;
+    // A transfer can ANNOUNCE "Files" during dragover and produce none at
+    // drop — an image dragged out of another page, where the file is a
+    // promise the browser may decline to keep. There is nothing to attach,
+    // so what is left is the URL it carries, and who should place it:
+    //   • over a text field, the browser (its default inserts at the caret);
+    //   • anywhere else, this handler — because there the browser's default
+    //     is to NAVIGATE to the URL and take the conversation with it.
+    if (!files.length) {
+      if (_dropDefaultIsSafe(e.target)) return;
+      e.preventDefault();
+      if (!_dropTargetsComposer(e.target)) return;
+      _appendToComposer(urlFromTransfer(dt));
+      return;
+    }
     // From here the drop IS files, so its default is the destructive one.
     // Cancelled even when the composer will not take it — a drop meant for
     // the upload dialog's own zone must not navigate away from the page.
@@ -9037,7 +9088,10 @@ const ChatAttachments = (() => {
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
     // under node against the shipped source).
-    _pure: { safeUploadName, kindFor, composeText, filesFromTransfer, stampFor, dragHasFiles: _dragHasFiles },
+    _pure: {
+    safeUploadName, kindFor, composeText, filesFromTransfer, stampFor,
+    dragHasFiles: _dragHasFiles, urlFromTransfer,
+  },
   };
 })();
 

@@ -96,6 +96,10 @@ const strip = _mkEl("div");
 strip.hidden = true;
 const input = _mkEl("textarea");
 input.id = "chat-input";
+input.tagName = "TEXTAREA";
+input.value = "";
+input.setSelectionRange = () => {};
+function autosizeComposer() {}
 const form = _mkEl("form");
 form.id = "chat-form";
 let focused = 0;
@@ -148,17 +152,18 @@ function paste(files, text = "", target = document.body) {
 }
 /** A drag payload. ``types`` is what the handlers may read before the drop —
  *  the browser hides the items' data until then. */
-function _transfer(files, types) {
+function _transfer(files, types, data) {
   return {
     types: types || (files.length ? ["Files"] : []),
     items: files.map((f) => ({ kind: "file", getAsFile: () => f })),
     files: [],
     dropEffect: "",
+    getData: (type) => (data || {})[type] || "",
   };
 }
-function drag(name, files, { types, target = document.body } = {}) {
+function drag(name, files, { types, data, target = document.body } = {}) {
   let prevented = false;
-  const dataTransfer = _transfer(files || [], types);
+  const dataTransfer = _transfer(files || [], types, data);
   handlers[name]({ target, dataTransfer, preventDefault() { prevented = true; } });
   return { prevented, dropEffect: dataTransfer.dropEffect };
 }
@@ -564,23 +569,56 @@ def test_a_drop_the_composer_will_not_take_still_never_navigates():
     assert out["calls"] == 0, "the dialog's own drop zone owns that drop"
 
 
-def test_a_transfer_that_promises_files_and_delivers_none_is_handed_back():
+def test_a_promised_file_that_never_arrives_lands_as_a_url_not_a_navigation():
     """An image dragged out of another PAGE announces ``Files`` next to
     ``text/uri-list``, and the file behind it is a promise the browser may
-    decline to keep. Cancelling that drop would swallow the gesture whole — no
-    attachment, and no URL in the composer either — so nothing is cancelled
-    until an actual file is in hand."""
+    decline to keep. What happens then depends on WHERE it was dropped, because
+    the browser's own default does two different things: a text field inserts
+    the URL, everything else NAVIGATES to it and the conversation is gone.
+
+    So the default is left to run only over a text field. Over the transcript
+    or the page background the drop is cancelled and the URL is placed in the
+    composer by hand — which is what dropping it on the conversation meant."""
     out = _run("""
-      const { prevented } = drag("drop", [], { types: ["Files", "text/uri-list", "text/html"] });
+      const uri = {
+        "text/uri-list": ["# a comment line", "https://example.com/pic.png"].join("\\n"),
+        "text/plain": "https://example.com/pic.png",
+      };
+      const types = ["Files", "text/uri-list", "text/html"];
+      const onTextarea = drag("drop", [], { types, data: uri, target: input });
+      const handedBack = { prevented: onTextarea.prevented, value: input.value };
+      const onPage = drag("drop", [], { types, data: uri, target: document.body });
       console.log(JSON.stringify({
-        prevented,
+        handedBack,
+        onPage: onPage.prevented,
+        value: input.value,
         calls: calls.length,
         marked: form.classList.contains("is-dragover"),
       }));
     """)
-    assert out["prevented"] is False, "the URL the transfer does carry must still reach the composer"
+    assert out["handedBack"]["prevented"] is False, "over a text field the browser's own insert is the useful default"
+    assert out["handedBack"]["value"] == "", "and it must not be done twice"
+    assert out["onPage"] is True, "elsewhere the default navigates away from the conversation"
+    # The comment line in a text/uri-list is not the URL (RFC 2483).
+    assert out["value"] == "https://example.com/pic.png"
     assert out["calls"] == 0
-    assert out["marked"] is False, "the highlight goes with the drop either way"
+    assert out["marked"] is False
+
+
+def test_a_url_drop_while_an_upload_dialog_is_open_is_only_cancelled():
+    """The dialog owns that drop. Cancelling still matters — the default is a
+    navigation — but nothing is typed into the composer behind it."""
+    out = _run("""
+      _overlayOpen = true;
+      const { prevented } = drag("drop", [], {
+        types: ["Files", "text/uri-list"],
+        data: { "text/uri-list": "https://example.com/pic.png" },
+      });
+      console.log(JSON.stringify({ prevented, value: input.value, calls: calls.length }));
+    """)
+    assert out["prevented"] is True
+    assert out["value"] == ""
+    assert out["calls"] == 0
 
 
 def test_a_web_image_that_does_deliver_bytes_is_attached():
