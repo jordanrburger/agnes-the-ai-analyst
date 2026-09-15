@@ -884,6 +884,36 @@ def test_question_route_requires_exactly_one_of_answers_or_dismissed(env, monkey
     assert r.json()["detail"]["code"] == "invalid_answer"
 
 
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {},
+        {"Which environment?": "   "},
+        {"Which environment?": 5},
+        {"Which environment?": ["staging"]},
+    ],
+)
+def test_question_route_rejects_answers_that_harden_to_nothing(env, monkeypatch, answers):
+    """An `answers` dict that survives pydantic (it IS a dict) but has
+    nothing usable inside it (empty, whitespace-only value, non-string value,
+    non-string key) must be a `400 invalid_answer` at the edge — never
+    silently delivered as a dismissal. A caller who sent answers asked for
+    those answers to be recorded; turning that into a decline with no signal
+    back would contradict the 202 body it gets."""
+    session_id = _create_session(env, monkeypatch)
+    manager = _AnsweringManager()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/questions/ques-1",
+        json={"answers": answers},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 400, answers
+    assert r.json()["detail"]["code"] == "invalid_answer"
+    assert manager.questions == [], "a rejected payload must never reach the manager"
+
+
 def test_answer_routes_are_404_for_an_unknown_session(env, monkeypatch):
     _patch_manager(monkeypatch, _AnsweringManager())
     for path, payload in (
@@ -902,6 +932,41 @@ def test_answer_routes_are_404_cross_owner(env, monkeypatch):
         f"/api/v1/sessions/{session_id}/approvals/a1",
         json={"decision": "allow"},
         headers=_auth(env["other_token"]),
+    )
+    assert r.status_code == 404
+
+
+def test_approval_route_matching_agent_pat_succeeds(env, monkeypatch):
+    """An agent PAT bound to this session's own agent may answer its
+    approval card — the same authority `/messages` already grants it
+    (`test_post_message_matching_agent_pat_succeeds` above)."""
+    session_id = _create_session(env, monkeypatch, slug="support-bot")
+    _patch_manager(monkeypatch, _AnsweringManager())
+
+    token_id = "tok-right-agent-approval"
+    token = _mint_agent_pat("owner@test.com", "owner1", env["agent_id"], token_id)
+    _register_agent_pat_row("owner1", env["agent_id"], token, token_id)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/appr-1",
+        json={"decision": "allow"},
+        headers=_auth(token),
+    )
+    assert r.status_code == 202
+
+
+def test_approval_route_wrong_agent_pat_returns_404(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch, slug="support-bot")
+    _patch_manager(monkeypatch, _AnsweringManager())
+
+    token_id = "tok-wrong-agent-approval"
+    token = _mint_agent_pat("owner@test.com", "owner1", env["other_agent_id"], token_id)
+    _register_agent_pat_row("owner1", env["other_agent_id"], token, token_id)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/appr-1",
+        json={"decision": "allow"},
+        headers=_auth(token),
     )
     assert r.status_code == 404
 

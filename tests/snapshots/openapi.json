@@ -62345,7 +62345,7 @@
     },
     "/api/v1/sessions/{session_id}/approvals/{request_id}": {
       "post": {
-        "description": "Answer one pending approval card raised during an interactive turn.\n\n`request_id` is the card's OWN opaque id (the native runner's `appr-\u2026` or\nthe engine's toolCallId), never the SSE envelope's `id:` line. Auth is the\nsame `require_session_principal` every `/api/v1/sessions/{id}/*` route\nuses, and it re-checks the CHAT grant on every call. No `409`: a second\nanswer for a native id is a no-op at the gate (the future is gone) and\nstill reports `delivered: true`; an engine id the handle no longer holds\nreports `outcome: \"failed\", reason: \"unknown_request\"`.",
+        "description": "Answer one pending approval card raised during an interactive turn.\n\n`request_id` is the card's OWN opaque id (the native runner's `appr-\u2026` or\nthe engine's toolCallId), never the SSE envelope's `id:` line. Auth is the\nsame `require_session_principal` every `/api/v1/sessions/{id}/*` route\nuses, and it re-checks the CHAT grant on every call. No `409`: a second\nanswer for a native id is a no-op at the gate (the future is gone) and\nstill reports `delivered: true`; an engine id the handle no longer holds\nreports `outcome: \"failed\", reason: \"unknown_request\"` \u2014 see\n`_answer_response`'s docstring for what `failed` does and does not mean.",
         "operationId": "answer_session_approval_api_v1_sessions__session_id__approvals__request_id__post",
         "parameters": [
           {
@@ -62796,7 +62796,7 @@
     },
     "/api/v1/sessions/{session_id}/questions/{request_id}": {
       "post": {
-        "description": "Answer (or dismiss) one pending AskUserQuestion card.\n\nAnswers are keyed by the QUESTION TEXT, exactly as the web composer sends\nthem (`app/web/static/js/chat.js::renderQuestionRequest`), and a\nmulti-select answer is the chosen labels joined with `\", \"`. The manager\nhardens the dict before it reaches the sandbox; anything unusable becomes\na dismissal there rather than an error here.",
+        "description": "Answer (or dismiss) one pending AskUserQuestion card.\n\nAnswers are keyed by the QUESTION TEXT, exactly as the web composer sends\nthem (`app/web/static/js/chat.js::renderQuestionRequest`), and a\nmulti-select answer is the chosen labels joined with `\", \"`.\n\nAn `answers` payload that hardens to NOTHING usable (`{}`, whitespace-only\nvalues, non-string keys/values) is rejected here with `400\ninvalid_answer` rather than silently delivered as a dismissal \u2014 a caller\nwho sent answers asked for those answers to be recorded, and turning that\ninto a decline with no signal back is exactly the silent-coercion failure\nmode the no-silent-defaults convention exists to prevent. `dismissed:\ntrue` remains the only way to actually decline the question.",
         "operationId": "answer_session_question_api_v1_sessions__session_id__questions__request_id__post",
         "parameters": [
           {

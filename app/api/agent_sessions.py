@@ -66,7 +66,14 @@ from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.chat.manager import ConcurrencyCapHit, SessionNotFound, get_current_chat_manager
+from app.chat.manager import (
+    APPROVAL_DECISIONS,
+    ChatManager,
+    ConcurrencyCapHit,
+    Delivery,
+    SessionNotFound,
+    get_current_chat_manager,
+)
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
 from app.chat.types import Surface
@@ -399,13 +406,22 @@ async def post_session_message(
     )
 
 
-def _answer_response(result: Any) -> dict:
+def _answer_response(result: Delivery) -> dict:
     """The `202` body both answer routes return.
 
     `delivered` is ACCEPTANCE — "the runner's stdin or the control stream took
     it" — never "the decision was applied": the manager cannot prove a runner
     is still parked on that request (spec Decision 4). `reason` appears only
     when the outcome carries one (`unknown_request`).
+
+    `outcome: "failed"` means NOT CONFIRMED, not "nothing happened": it covers
+    both a destination that rejected the id outright (`reason:
+    "unknown_request"`) and a write/publish this server could not confirm
+    within its internal bound — a timed-out write may already have been
+    applied inside the sandbox (see `_STDIN_DELIVERY_TIMEOUT_S`'s docstring in
+    `app.chat.manager`). Treat the card as unresolved until the matching
+    `APPROVAL_RESOLVED`/`QUESTION_RESOLVED` event arrives on the SSE stream;
+    do not re-POST the same decision on a `failed` outcome.
     """
     body = {"delivered": result.delivered, "outcome": result.outcome.value}
     if result.reason is not None:
@@ -428,19 +444,26 @@ async def answer_session_approval(
     uses, and it re-checks the CHAT grant on every call. No `409`: a second
     answer for a native id is a no-op at the gate (the future is gone) and
     still reports `delivered: true`; an engine id the handle no longer holds
-    reports `outcome: "failed", reason: "unknown_request"`.
+    reports `outcome: "failed", reason: "unknown_request"` — see
+    `_answer_response`'s docstring for what `failed` does and does not mean.
     """
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
     decision = body.decision
-    if decision not in ("allow", "allow_session", "deny"):
+    if decision not in APPROVAL_DECISIONS:
         raise HTTPException(status_code=400, detail={"code": "invalid_decision"})
     try:
         result = await manager.deliver_approval_decision(
             session_id, request_id, decision, sender_email=principal.user["email"]
         )
     except SessionNotFound:
+        # Defensive only — neither `deliver_approval_decision` nor
+        # `deliver_question_answer` raises this today (a missing runner
+        # resolves to `NO_DESTINATION`, not an exception); the real 404 for
+        # an unknown session comes from `require_session_principal` above.
+        # Kept for the same defensive posture `app/api/chat.py` takes on
+        # this call.
         raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from None
     log_safe(
         user_id=principal.user["id"],
@@ -462,9 +485,15 @@ async def answer_session_question(
 
     Answers are keyed by the QUESTION TEXT, exactly as the web composer sends
     them (`app/web/static/js/chat.js::renderQuestionRequest`), and a
-    multi-select answer is the chosen labels joined with `", "`. The manager
-    hardens the dict before it reaches the sandbox; anything unusable becomes
-    a dismissal there rather than an error here.
+    multi-select answer is the chosen labels joined with `", "`.
+
+    An `answers` payload that hardens to NOTHING usable (`{}`, whitespace-only
+    values, non-string keys/values) is rejected here with `400
+    invalid_answer` rather than silently delivered as a dismissal — a caller
+    who sent answers asked for those answers to be recorded, and turning that
+    into a decline with no signal back is exactly the silent-coercion failure
+    mode the no-silent-defaults convention exists to prevent. `dismissed:
+    true` remains the only way to actually decline the question.
     """
     manager = get_current_chat_manager()
     if manager is None:
@@ -473,15 +502,25 @@ async def answer_session_question(
     has_answers = body.answers is not None
     if wants_dismiss == has_answers:
         raise HTTPException(status_code=400, detail={"code": "invalid_answer"})
+    clean_answers = None
+    if has_answers:
+        clean_answers = ChatManager._harden_question_answers(body.answers)
+        if clean_answers is None:
+            # The payload survived pydantic (it IS a dict) but nothing in it
+            # is a usable str->str pair — `_harden_question_answers` would
+            # otherwise coerce this to a dismissal inside the manager, which
+            # the caller never asked for. Reject at the edge instead.
+            raise HTTPException(status_code=400, detail={"code": "invalid_answer"})
     try:
         result = await manager.deliver_question_answer(
             session_id,
             request_id,
-            answers=body.answers if has_answers else None,
+            answers=clean_answers,
             dismissed=wants_dismiss,
             sender_email=principal.user["email"],
         )
     except SessionNotFound:
+        # Defensive only — see the matching comment in answer_session_approval.
         raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from None
     log_safe(
         user_id=principal.user["id"],

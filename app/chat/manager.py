@@ -533,6 +533,13 @@ _RECORDED_APPROVAL_DECISIONS = frozenset({"allow", "allow_session", "deny", "tim
 #: the same decision blindly on a `FAILED` outcome.
 _STDIN_DELIVERY_TIMEOUT_S = 5.0
 
+#: The three decisions a human can make on an approval card. Shared by
+#: `deliver_approval_decision` (below), the WS `approval_decision` frame
+#: handler (`app/api/chat.py`), and the `POST .../approvals/{id}` route
+#: body validator (`app/api/agent_sessions.py`) — one vocabulary, imported
+#: everywhere it is checked, so the three copies cannot drift.
+APPROVAL_DECISIONS = ("allow", "allow_session", "deny")
+
 
 class DeliveryOutcome(StrEnum):
     """What the manager OBSERVED while routing one human answer.
@@ -3259,7 +3266,7 @@ class ChatManager:
         caller must treat the card as unresolved-until-a-resolution-event
         rather than retry the same decision.
         """
-        if decision not in ("allow", "allow_session", "deny"):
+        if decision not in APPROVAL_DECISIONS:
             decision = "deny"
         write_audit(
             user_email=sender_email or "",
