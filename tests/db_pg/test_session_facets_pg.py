@@ -17,7 +17,7 @@ import pytest
 
 def _make_repo(pg_engine, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
     from src.models.session_facets import SessionFacet
 
     db_pg.dispose()
@@ -176,3 +176,36 @@ def test_json_columns_round_trip_as_structures(pg_engine, monkeypatch):
     row = repo.list_facets(source=None, category=None, succeeded=None, limit=1, offset=0)[0]
     assert row["tools_used"] == ["a", "b"]
     assert row["tool_count_by_name"] == {"a": 2, "b": 1}
+
+
+def test_daily_trend_buckets_by_day(pg_engine, monkeypatch):
+    """The trend the page's sparklines draw, bucketed in SQL."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    d1 = datetime(2026, 9, 10, 9, 0, tzinfo=UTC)
+    d2 = datetime(2026, 9, 11, 9, 0, tzinfo=UTC)
+    repo.upsert(_row("a", conversation_start=d1, task_succeeded=True))
+    repo.upsert(_row("b", conversation_start=d1, task_succeeded=False))
+    repo.upsert(_row("c", conversation_start=d2, task_succeeded=True))
+
+    trend = repo.daily_trend(since=datetime(2026, 9, 1, tzinfo=UTC), source=None)
+    assert trend == [
+        {"day": "2026-09-10", "total": 2, "succeeded": 1},
+        {"day": "2026-09-11", "total": 1, "succeeded": 1},
+    ]
+
+
+def test_daily_trend_respects_the_corpus_filter(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    d = datetime(2026, 9, 10, 9, 0, tzinfo=UTC)
+    repo.upsert(_row("a", source="chat", conversation_start=d))
+    repo.upsert(_row("b", source="analyst", conversation_start=d))
+
+    chat = repo.daily_trend(since=datetime(2026, 9, 1, tzinfo=UTC), source="chat")
+    assert chat == [{"day": "2026-09-10", "total": 1, "succeeded": 1}]
+
+
+def test_daily_trend_omits_rows_with_no_start(pg_engine, monkeypatch):
+    """A conversation with no parseable timestamp cannot sit on a day."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("nostart", conversation_start=None))
+    assert repo.daily_trend(since=datetime(2026, 9, 1, tzinfo=UTC), source=None) == []

@@ -178,6 +178,12 @@ class _FakeRepo:
             "by_source": [{"source": "chat", "total": 2, "succeeded": 1}],
         }
 
+    def daily_trend(self, since, source):
+        return [
+            {"day": "2026-09-14", "total": 1, "succeeded": 1},
+            {"day": "2026-09-15", "total": 1, "succeeded": 0},
+        ]
+
     def list_facets(self, *, source, category, succeeded, limit, offset):
         self.last_list = {
             "source": source,
@@ -190,3 +196,21 @@ class _FakeRepo:
 
     def count_rows(self, source):
         return 2
+
+
+def test_summary_carries_the_daily_trend(seeded_app, monkeypatch):
+    """The page's sparklines are fed from `by_day`.
+
+    Without it the trend cards render an empty state while the aggregate
+    panels below show data — a page that looks broken rather than idle.
+    """
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    body = seeded_app["client"].get(
+        "/api/admin/session-analysis/summary?days=30",
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()
+    assert [d["day"] for d in body["by_day"]] == ["2026-09-14", "2026-09-15"]
+    assert body["by_day"][0]["succeeded"] == 1

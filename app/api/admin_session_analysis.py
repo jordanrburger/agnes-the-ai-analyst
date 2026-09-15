@@ -116,8 +116,14 @@ def summary(
     """
     cfg = get_session_analysis_config()
     since = datetime.now(UTC) - timedelta(days=days)
-    data = _repo().summary(since=since, source=source)
-    return {"enabled": cfg is not None, "days": days, **data}
+    repo = _repo()
+    data = repo.summary(since=since, source=source)
+    # The trend rides along with the aggregate rather than living behind its
+    # own endpoint: the page draws both at once, and two round trips for one
+    # render is a slower page and a second chance for the two halves to
+    # disagree about the window.
+    trend = repo.daily_trend(since=since, source=source)
+    return {"enabled": cfg is not None, "days": days, "by_day": trend, **data}
 
 
 @router.get("/facets")

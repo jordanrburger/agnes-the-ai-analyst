@@ -4,209 +4,234 @@
 {% set page_hero_eyebrow = "Activity Center" %}
 {% set page_hero_title = "Session analysis" %}
 {% set page_hero_plain = True %}
-{% set page_hero_subtitle = "What conversations are about, whether they succeeded, and why they didn't — aggregated across chat and analyst sessions." %}
+{% set page_hero_subtitle = "What conversations are about, whether they succeeded, and why they didn't — aggregated across chat and analyst sessions. The cards reflect the selected window; trends below cover the same window, per day." %}
 
 {% block head_extra %}
 {# The design-system dropdown is a stylesheet AND a script: without the
    script the custom control renders, opens, and quietly does nothing,
-   because it is the script that pushes a pick onto the paired <select>.
-   Same construction as admin_adoption.html's own time-range control. #}
+   because it is the script that pushes a pick onto the paired <select>. #}
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <style>
-/* `ds.kpi_card` emits `.obs-kpi*` classes with no rule of their own in the
-   canonical sheets — every page that uses the macro (and the hand-rolled
-   pages it was extracted from) carries this same page-local block. */
-.obs-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--ds-space-4, 12px); margin-bottom: var(--ds-space-6, 20px); }
-.obs-kpi { padding: 14px 16px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface);
-  display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: default; }
-.obs-kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--ds-text-secondary); }
-.obs-kpi-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.obs-kpi-sub { font-size: 12px; color: var(--ds-text-secondary); font-variant-numeric: tabular-nums; }
+/* Page-local component styles, deliberately the same .obs-*/.sa-* family
+   admin_adoption.html and admin_usage.html use, re-pointed at --ds-* tokens.
+   This page sits beside those two in the Activity section and should not
+   invent a second visual language for the same shape of content. */
+.sa{ font: 14px/1.5 var(--ds-font); color: var(--ds-text-primary); }
 
-.sa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: var(--ds-space-6, 20px); }
-/* Wide content scrolls inside its own container, never the page body. */
-.sa-scroll { overflow-x: auto; }
-.sa-bar-cell { width: 40%; }
-/* A literal radius, not a token: the design system defines only
-   --ds-radius-btn (9px, labelled buttons) and --ds-radius-pill, neither of
-   which fits a 0.5rem bar, and --radius-sm is not a --ds-* token. */
-.sa-bar { height: 0.5rem; border-radius: 4px; background: var(--ds-primary); min-width: 2px; }
-.sa-empty { text-align: center; color: var(--ds-text-muted); padding: var(--ds-space-6, 20px); }
+.obs-kpis{ display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin-bottom:8px; }
+@media(max-width:1100px){ .obs-kpis{ grid-template-columns:repeat(3,1fr); } }
+@media(max-width:620px){ .obs-kpis{ grid-template-columns:repeat(2,1fr); } }
+.obs-kpi{ padding:14px 16px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
+  display:flex; flex-direction:column; gap:4px; }
+.obs-kpi-label{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
+.obs-kpi-value{ font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+.obs-kpi-sub{ font-size:12px; color:var(--ds-text-secondary); font-variant-numeric:tabular-nums; }
+
+.sa-section-head{ display:flex; align-items:baseline; justify-content:space-between; gap:16px; margin:28px 0 12px; }
+.sa-section-head h2{ font-size:15px; font-weight:600; margin:0; }
+.sa-section-head .hint{ font-size:12px; color:var(--ds-text-muted); }
+
+.sa-charts{ display:grid; grid-template-columns:repeat(2,1fr); gap:14px; }
+@media(max-width:800px){ .sa-charts{ grid-template-columns:1fr; } }
+.sa-chart-card{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); padding:14px 16px; }
+.sa-chart-card .ct{ font-size:12px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
+.sa-chart-card .cv{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px; }
+.sa-chart-card .cv small{ font-size:12px; font-weight:500; color:var(--ds-text-muted); }
+.sa-chart-card svg{ display:block; width:100%; height:70px; margin-top:8px; overflow:visible; }
+
+.sa-grid{ display:grid; grid-template-columns:repeat(2,1fr); gap:14px; }
+@media(max-width:900px){ .sa-grid{ grid-template-columns:1fr; } }
+.sa-panel{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); overflow:hidden; }
+.sa-panel > h3{ font-size:13px; font-weight:600; margin:0; padding:12px 16px; border-bottom:1px solid var(--ds-border); }
+.sa-table{ width:100%; border-collapse:collapse; }
+.sa-table th, .sa-table td{ text-align:left; padding:9px 16px; font-size:13px; border-bottom:1px solid var(--ds-border); }
+.sa-table tbody tr:last-child td{ border-bottom:none; }
+.sa-table th{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); font-weight:500; }
+.sa-table td.num, .sa-table th.num{ text-align:right; font-variant-numeric:tabular-nums; }
+.sa-meter{ height:6px; border-radius:3px; background:var(--ds-primary); min-width:2px; }
+.sa-meter-cell{ width:34%; }
+.sa-empty{ padding:22px 16px; text-align:center; color:var(--ds-text-muted); font-size:13px; }
 </style>
 {% endblock %}
 
 {% block toolbar %}
-<div class="apg-timerange">
-  <span class="apg-timerange__label">Window</span>
-  <select id="sa-days" class="ds-dropdown-native" aria-label="Window">
-    <option value="7">Last 7 days</option>
-    <option value="30" selected>Last 30 days</option>
-    <option value="90">Last 90 days</option>
+<div class="ds-toolbar-field">
+  <span class="ds-toolbar-label">Window</span>
+  {{ ds.dropdown('sa-days', options=[
+       {'value': '7',  'label': 'Last 7d'},
+       {'value': '30', 'label': 'Last 30d'},
+       {'value': '90', 'label': 'Last 90d'}], selected='30', aria_label='Time window') }}
+  <select id="sa-days-native" class="ds-dropdown-native" aria-label="Time window">
+    <option value="7">Last 7d</option>
+    <option value="30" selected>Last 30d</option>
+    <option value="90">Last 90d</option>
   </select>
-  {{ ds.dropdown(
-    id='sa-days-dd', target='sa-days',
-    aria_label='Window', selected='30',
-    options=[
-      {'value': '7', 'label': 'Last 7 days'},
-      {'value': '30', 'label': 'Last 30 days'},
-      {'value': '90', 'label': 'Last 90 days'},
-    ],
-  ) }}
 </div>
-<div class="apg-timerange">
-  <span class="apg-timerange__label">Corpus</span>
-  <select id="sa-source" class="ds-dropdown-native" aria-label="Corpus">
+<div class="ds-toolbar-field">
+  <span class="ds-toolbar-label">Corpus</span>
+  {{ ds.dropdown('sa-source', options=[
+       {'value': '',        'label': 'All'},
+       {'value': 'chat',    'label': 'Chat'},
+       {'value': 'analyst', 'label': 'Analyst'}], selected='', aria_label='Corpus') }}
+  <select id="sa-source-native" class="ds-dropdown-native" aria-label="Corpus">
     <option value="" selected>All</option>
     <option value="chat">Chat</option>
     <option value="analyst">Analyst</option>
   </select>
-  {{ ds.dropdown(
-    id='sa-source-dd', target='sa-source',
-    aria_label='Corpus', selected='',
-    options=[
-      {'value': '', 'label': 'All'},
-      {'value': 'chat', 'label': 'Chat'},
-      {'value': 'analyst', 'label': 'Analyst'},
-    ],
-  ) }}
 </div>
 {% endblock %}
 
 {% block page %}
-{# The whole panel — title included — hides together; only the inner text
-   would leave the "Session analysis is off" heading stuck on screen even
-   once the feature turns out to be enabled. #}
-<div id="sa-disabled" hidden>
-  {% call ds.info_panel_accent(title="Session analysis is off", accent='info') %}
-    <p>
-      Set <code>session_analysis.enabled</code> in <code>instance.yaml</code> to start extracting
-      conversation facets. Existing rows, if any, are still shown below.
-    </p>
-  {% endcall %}
-</div>
+<div class="sa">
 
-<section class="obs-kpis" aria-label="Session analysis metrics">
-  {{ ds.kpi_card(label='Conversations analysed', value='—', attrs='id="sa-kpi-total"') }}
-  {{ ds.kpi_card(label='Success rate', value='—', attrs='id="sa-kpi-success"') }}
-  {{ ds.kpi_card(label='Failures', value='—', attrs='id="sa-kpi-failed"') }}
-  {{ ds.kpi_card(label='Classified failures', value='—', attrs='id="sa-kpi-classified"') }}
-</section>
+  <div id="sa-disabled" hidden>
+    {% call ds.info_panel_accent(title="Session analysis is off", accent="info") %}
+      Set <code>session_analysis.enabled</code> in <code>instance.yaml</code> and restart to start
+      extracting facets. Any rows already stored are still shown below.
+    {% endcall %}
+  </div>
 
-<div class="sa-grid">
-  {% call ds.panel(title="Task categories") %}
-    <div class="sa-scroll"><table class="ds-table" id="sa-categories"></table></div>
-  {% endcall %}
+  <section class="obs-kpis" aria-label="Session analysis metrics">
+    <div class="obs-kpi"><span class="obs-kpi-label">Analysed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub">conversations</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Success rate</span><span class="obs-kpi-value" id="k-rate">—</span><span class="obs-kpi-sub" id="k-rate-sub">—</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Failures</span><span class="obs-kpi-value" id="k-failed">—</span><span class="obs-kpi-sub" id="k-failed-sub">—</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Technical</span><span class="obs-kpi-value" id="k-tech">—</span><span class="obs-kpi-sub">our plumbing broke</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Behavioral</span><span class="obs-kpi-value" id="k-behav">—</span><span class="obs-kpi-sub">we answered badly</span></div>
+  </section>
 
-  {% call ds.panel(title="Why conversations failed") %}
-    <div class="sa-scroll"><table class="ds-table" id="sa-failures"></table></div>
-  {% endcall %}
+  <div class="sa-section-head"><h2>Daily trends</h2><span class="hint" id="sa-trend-hint">per day</span></div>
+  <div class="sa-charts" id="sa-charts"></div>
 
-  {% call ds.panel(title="Sentiment") %}
-    <div class="sa-scroll"><table class="ds-table" id="sa-sentiment"></table></div>
-  {% endcall %}
-
-  {% call ds.panel(title="By corpus") %}
-    <div class="sa-scroll"><table class="ds-table" id="sa-sources"></table></div>
-  {% endcall %}
+  <div class="sa-section-head"><h2>Breakdowns</h2><span class="hint">selected window</span></div>
+  <div class="sa-grid">
+    <div class="sa-panel"><h3>Task categories</h3><table class="sa-table" id="sa-categories"></table></div>
+    <div class="sa-panel"><h3>Why conversations failed</h3><table class="sa-table" id="sa-failures"></table></div>
+    <div class="sa-panel"><h3>Sentiment</h3><table class="sa-table" id="sa-sentiment"></table></div>
+    <div class="sa-panel"><h3>By corpus</h3><table class="sa-table" id="sa-sources"></table></div>
+  </div>
 </div>
 
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
+  const state = { days: '30', source: '' };
 
-  function pct(n, d) { return d ? Math.round((n / d) * 100) : 0; }
+  const fmtN = (n) => (n === null || n === undefined) ? '—' : Number(n).toLocaleString();
+  const pct  = (n, d) => d ? Math.round((n / d) * 100) : 0;
 
-  // Untrusted-text guard: every value below (task_category, failure_type,
-  // user_sentiment, source) is either LLM-classified or LLM-derived, so it
-  // is built into markup only through this escaper — never concatenated
-  // raw into an innerHTML template string (security.md, section 3).
+  // Untrusted-text guard: task_category, failure_type, user_sentiment and
+  // source are all LLM-classified or LLM-derived, so every one of them is
+  // built into markup only through this escaper — never concatenated raw
+  // into an innerHTML template string (security.md, section 3).
   function esc(value) {
-    return String(value === null || value === undefined ? "" : value)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    return String(value === null || value === undefined ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  function setKpi(id, value, sub) {
-    const el = $(id);
-    if (!el) return;
-    const valueEl = el.querySelector(".obs-kpi-value");
-    if (valueEl) valueEl.textContent = value;
-    const subEl = el.querySelector(".obs-kpi-sub");
-    if (sub !== undefined) {
-      if (subEl) {
-        subEl.textContent = sub;
-      } else {
-        const span = document.createElement("span");
-        span.className = "obs-kpi-sub";
-        span.textContent = sub;
-        el.appendChild(span);
-      }
-    }
+  // Inline SVG line chart, no library — the same shape admin_adoption.html
+  // draws, so the two Activity pages read as one system.
+  function drawLineChart(values, color) {
+    const W = 300, H = 70, P = 4;
+    if (!values.length) return '';
+    const max = Math.max(...values, 1), min = Math.min(...values, 0), span = (max - min) || 1;
+    const n = values.length;
+    const x = (i) => n === 1 ? W / 2 : P + i * (W - 2 * P) / (n - 1);
+    const pts = values.map((v, i) => [x(i), H - P - ((v - min) / span) * (H - 2 * P)]);
+    const line = pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    const area = `${P},${H - P} ` + line + ` ${W - P},${H - P}`;
+    const last = pts[pts.length - 1];
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <polygon points="${area}" fill="${color}" opacity="0.10"/>
+      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.6" fill="${color}"/></svg>`;
   }
 
-  function renderKpis(data) {
-    const failed = data.total - data.succeeded;
-    const classified = (data.by_failure_type || []).reduce((a, f) => a + f.total, 0);
-    setKpi("sa-kpi-total", data.total);
-    setKpi("sa-kpi-success", pct(data.succeeded, data.total) + "%", data.succeeded + " of " + data.total);
-    setKpi("sa-kpi-failed", failed);
-    setKpi("sa-kpi-classified", classified, "with a diagnosed failure type");
+  function chartCard(title, value, sub, values, color) {
+    return `<div class="sa-chart-card">
+      <div class="ct">${esc(title)}</div>
+      <div class="cv">${esc(value)} <small>${esc(sub)}</small></div>
+      ${drawLineChart(values, color)}
+    </div>`;
   }
 
-  function renderCountTable(el, rows, keyName, label) {
-    if (!rows || !rows.length) {
-      el.innerHTML = "<tbody><tr><td class=\"sa-empty\">No data yet</td></tr></tbody>";
+  function renderCharts(byDay) {
+    const el = $('sa-charts');
+    if (!byDay || !byDay.length) {
+      el.innerHTML = `<div class="sa-chart-card"><div class="sa-empty">No conversations in this window</div></div>`;
       return;
     }
-    const max = Math.max(...rows.map((r) => r.total), 1);
+    const totals = byDay.map((d) => d.total);
+    const rates  = byDay.map((d) => d.total ? Math.round((d.succeeded / d.total) * 100) : 0);
+    const last   = byDay[byDay.length - 1];
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--ds-primary').trim() || '#4f46e5';
     el.innerHTML =
-      "<thead><tr><th>" + esc(label) + "</th><th class=\"num\">Count</th><th></th></tr></thead>" +
-      "<tbody>" + rows.map((r) => (
-        "<tr>" +
-          "<td>" + esc(r[keyName] || "unclassified") + "</td>" +
-          "<td class=\"num\">" + esc(r.total) + "</td>" +
-          "<td class=\"sa-bar-cell\"><div class=\"sa-bar\" style=\"width:" + esc((r.total / max) * 100) + "%\"></div></td>" +
-        "</tr>"
-      )).join("") + "</tbody>";
+      chartCard('Conversations analysed / day', fmtN(last.total), 'latest day', totals, accent) +
+      chartCard('Success rate / day', pct(last.succeeded, last.total) + '%', 'latest day', rates, accent);
   }
 
-  function renderSuccessTable(el, rows, keyName, label) {
-    if (!rows || !rows.length) {
-      el.innerHTML = "<tbody><tr><td class=\"sa-empty\">No data yet</td></tr></tbody>";
-      return;
-    }
+  function renderCounts(el, rows, keyName, label) {
+    if (!rows || !rows.length) { el.innerHTML = `<tr><td class="sa-empty">No data yet</td></tr>`; return; }
+    const max = Math.max(...rows.map((r) => r.total));
     el.innerHTML =
-      "<thead><tr><th>" + esc(label) + "</th><th class=\"num\">Total</th><th class=\"num\">Success</th></tr></thead>" +
-      "<tbody>" + rows.map((r) => (
-        "<tr>" +
-          "<td>" + esc(r[keyName] || "unclassified") + "</td>" +
-          "<td class=\"num\">" + esc(r.total) + "</td>" +
-          "<td class=\"num\">" + esc(pct(r.succeeded, r.total)) + "%</td>" +
-        "</tr>"
-      )).join("") + "</tbody>";
+      `<thead><tr><th>${esc(label)}</th><th class="num">Count</th><th class="sa-meter-cell"></th></tr></thead><tbody>` +
+      rows.map((r) => `<tr>
+          <td>${esc(r[keyName] || 'unclassified')}</td>
+          <td class="num">${esc(r.total)}</td>
+          <td class="sa-meter-cell"><div class="sa-meter" style="width:${esc((r.total / max) * 100)}%"></div></td>
+        </tr>`).join('') + '</tbody>';
+  }
+
+  function renderSuccess(el, rows, keyName, label) {
+    if (!rows || !rows.length) { el.innerHTML = `<tr><td class="sa-empty">No data yet</td></tr>`; return; }
+    el.innerHTML =
+      `<thead><tr><th>${esc(label)}</th><th class="num">Total</th><th class="num">Success</th></tr></thead><tbody>` +
+      rows.map((r) => `<tr>
+          <td>${esc(r[keyName] || 'unclassified')}</td>
+          <td class="num">${esc(r.total)}</td>
+          <td class="num">${esc(pct(r.succeeded, r.total))}%</td>
+        </tr>`).join('') + '</tbody>';
   }
 
   async function load() {
-    const days = $("sa-days").value;
-    const source = $("sa-source").value;
-    const params = new URLSearchParams({ days: days });
-    if (source) params.set("source", source);
-    const resp = await fetch("/api/admin/session-analysis/summary?" + params, { credentials: "same-origin" });
+    const params = new URLSearchParams({ days: state.days });
+    if (state.source) params.set('source', state.source);
+    const resp = await fetch('/api/admin/session-analysis/summary?' + params);
     if (!resp.ok) return;
-    const data = await resp.json();
-    $("sa-disabled").hidden = !!data.enabled;
-    renderKpis(data);
-    renderSuccessTable($("sa-categories"), data.by_category, "task_category", "Category");
-    renderCountTable($("sa-failures"), data.by_failure_type, "failure_type", "Failure type");
-    renderCountTable($("sa-sentiment"), data.by_sentiment, "user_sentiment", "Sentiment");
-    renderSuccessTable($("sa-sources"), data.by_source, "source", "Corpus");
+    const d = await resp.json();
+
+    $('sa-disabled').hidden = !!d.enabled;
+
+    const failed = d.total - d.succeeded;
+    const tech = (d.by_failure_type || [])
+      .filter((f) => ['tool_error', 'context_overflow', 'rate_limit_error', 'technical_error', 'abrupt_termination'].includes(f.failure_type))
+      .reduce((a, f) => a + f.total, 0);
+
+    $('k-total').textContent    = fmtN(d.total);
+    $('k-rate').textContent     = d.total ? pct(d.succeeded, d.total) + '%' : '—';
+    $('k-rate-sub').textContent = `${fmtN(d.succeeded)} of ${fmtN(d.total)}`;
+    $('k-failed').textContent   = fmtN(failed);
+    $('k-failed-sub').textContent = d.total ? pct(failed, d.total) + '% of analysed' : '—';
+    $('k-tech').textContent     = fmtN(tech);
+    $('k-behav').textContent    = fmtN(Math.max(failed - tech, 0));
+
+    $('sa-trend-hint').textContent = `last ${esc(d.days)} days · per day`;
+    renderCharts(d.by_day);
+    renderSuccess($('sa-categories'), d.by_category, 'task_category', 'Category');
+    renderCounts($('sa-failures'),  d.by_failure_type, 'failure_type',  'Failure type');
+    renderCounts($('sa-sentiment'), d.by_sentiment,    'user_sentiment', 'Sentiment');
+    renderSuccess($('sa-sources'),  d.by_source,       'source',        'Corpus');
   }
 
-  $("sa-days").addEventListener("change", () => load().catch(() => {}));
-  $("sa-source").addEventListener("change", () => load().catch(() => {}));
-
-  load().catch(() => {});
+  function bind(nativeId, key) {
+    const el = $(nativeId);
+    if (!el) return;
+    el.addEventListener('change', () => { state[key] = el.value; load(); });
+  }
+  bind('sa-days-native', 'days');
+  bind('sa-source-native', 'source');
+  load();
 })();
 </script>
 {% endblock %}

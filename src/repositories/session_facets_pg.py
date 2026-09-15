@@ -155,6 +155,42 @@ class SessionFacetsPgRepository:
                 ],
             }
 
+    def daily_trend(self, since: datetime, source: str | None) -> list[dict[str, Any]]:
+        """One row per DAY: conversations analysed and how many succeeded.
+
+        The aggregate panels answer "what is the mix"; this answers "is it
+        getting better or worse", which is the question an operator actually
+        returns to the page for. Bucketed in SQL — pulling rows out to count
+        them in Python would scale with the corpus rather than the window.
+
+        Days with no conversations are omitted rather than zero-filled; the
+        caller owns presentation and the chart reads better without a
+        server-invented zero on a day the instance was simply idle.
+        """
+        table = SessionFacet.__table__
+        day = sa.func.date_trunc("day", table.c.conversation_start).label("day")
+        stmt = (
+            sa.select(
+                day,
+                sa.func.count().label("total"),
+                sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0)).label("succeeded"),
+            )
+            .where(table.c.conversation_start.isnot(None))
+            .where(table.c.conversation_start >= since)
+        )
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        stmt = stmt.group_by(day).order_by(day)
+        with self._engine.connect() as conn:
+            return [
+                {
+                    "day": r.day.date().isoformat() if r.day else None,
+                    "total": int(r.total),
+                    "succeeded": int(r.succeeded or 0),
+                }
+                for r in conn.execute(stmt)
+            ]
+
     def list_facets(
         self,
         *,
