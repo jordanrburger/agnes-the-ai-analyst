@@ -30,6 +30,10 @@ def _config(monkeypatch, cfg: dict | None):
         values[("session_analysis", "enabled")] = True
         values.update({("session_analysis", k): v for k, v in cfg.items()})
     monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: values.get(keys, default))
+    # The feature is Postgres-only and the scheduler refuses to register a row
+    # on any other backend, so every "the rows appear" assertion below needs a
+    # PG backend to be true. Tests that want the DuckDB behaviour override this.
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
 
 
 def test_no_rows_at_all_when_the_feature_is_off(monkeypatch):
@@ -111,3 +115,30 @@ def test_a_config_read_failure_omits_both_rows(monkeypatch):
     names = {j[0] for j in build_jobs()}  # must not raise
     assert _ANALYST_ROW not in names
     assert _CHAT_ROW not in names
+
+
+def test_no_rows_are_registered_on_a_duckdb_backend(monkeypatch):
+    """The feature is Postgres-only, so neither row belongs on DuckDB.
+
+    The chat job would skip cleanly, but the analyst row posts to the generic
+    run-session-processor endpoint — and the registry has already swallowed
+    the RequiresPostgresBackend raised while building the processor, so that
+    endpoint answers 400 "unknown processor" every hour. A backend mismatch
+    must be a typed 501 or not attempted; an hourly 400 is neither.
+    """
+    import services.scheduler.__main__ as sched
+
+    monkeypatch.setattr(
+        "app.instance_config.get_session_analysis_config",
+        lambda: {
+            "model": "",
+            "corpora": ("chat", "analyst"),
+            "interval_minutes": 60,
+            "max_conversations_per_run": 500,
+            "max_concurrent": 8,
+        },
+    )
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+
+    assert sched._session_facets_schedule("analyst") is None
+    assert sched._session_facets_schedule("chat") is None

@@ -28,21 +28,23 @@ _CODE_PATTERNS = (
     re.compile(r"`{3}"),
 )
 
-#: A final assistant message ending in one of these reads as truncated rather
-#: than finished. Checked against the stripped tail of the last message.
-_INCOMPLETE_TAILS = (
-    ",",
-    ":",
-    ";",
-    "-",
-    "and",
-    "or",
-    "but",
-    "the",
-    "to",
-    "by",
-    "with",
-    "for",
+#: A final assistant message ending like this reads as truncated rather than
+#: finished. Split in two because they need different matching: a dangling
+#: PUNCTUATION mark is a character at the end of the string, while a dangling
+#: WORD has to match on a word boundary — a plain suffix test flags "error"
+#: for ending in "or" and "breathe" for ending in "the".
+_INCOMPLETE_PUNCTUATION = frozenset({",", ":", ";", "-"})
+_INCOMPLETE_WORDS = frozenset(
+    {
+        "and",
+        "or",
+        "but",
+        "the",
+        "to",
+        "by",
+        "with",
+        "for",
+    }
 )
 
 #: Turn-count thresholds for the abandonment heuristics.
@@ -111,8 +113,16 @@ def _final_message_complete(content: str) -> bool:
         return False
     if stripped[-1] in ".!?)]}\"'`":
         return True
+    # Compare the last WORD, not a suffix. `.endswith("or")` also matches
+    # "error", and `.endswith("the")` matches "breathe" — so a finished reply
+    # like "That returned an error" was being reported as truncated. The
+    # punctuation-only tails ("," ":" ";" "-") are still suffix matches,
+    # because they are characters rather than words.
     lowered = stripped.lower()
-    return not any(lowered.endswith(tail) for tail in _INCOMPLETE_TAILS)
+    if lowered[-1] in _INCOMPLETE_PUNCTUATION:
+        return False
+    last_word = re.split(r"[^\w']+", lowered)[-1] if lowered else ""
+    return last_word not in _INCOMPLETE_WORDS
 
 
 def compute_deterministic(record: ConversationRecord) -> DeterministicFacets:

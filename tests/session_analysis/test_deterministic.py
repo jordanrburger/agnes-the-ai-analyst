@@ -1,7 +1,8 @@
 from datetime import UTC, datetime
 
-from src.session_analysis.deterministic import compute_deterministic
+import pytest
 
+from src.session_analysis.deterministic import compute_deterministic
 from src.session_analysis.record import ConversationRecord, Message
 
 
@@ -94,3 +95,29 @@ def test_language_falls_back_to_und_without_detector(monkeypatch):
 
     monkeypatch.setattr(det, "_detect_language", lambda text: None)
     assert compute_deterministic(_record()).conversation_language == "und"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        # A suffix test flagged these: "error" ends in "or", "breathe" in
+        # "the". Both are finished sentences.
+        ("That returned an error", True),
+        ("Take a breathe", True),
+        ("I will now", True),
+        ("The value is four", True),
+        # Genuinely dangling words.
+        ("Let me start by", False),
+        ("the config is for", False),
+        ("I checked the logs and", False),
+        # Punctuation still matches as a character, not a word.
+        ("Checking,", False),
+        ("Here is the plan:", False),
+    ],
+)
+def test_completion_check_matches_whole_words_not_suffixes(text, expected):
+    """`final_assistant_message_complete` must not call a finished reply
+    truncated because its last word happens to END with a dangling one."""
+    from src.session_analysis.deterministic import _final_message_complete
+
+    assert _final_message_complete(text) is expected

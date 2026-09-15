@@ -481,6 +481,27 @@ def _session_facets_schedule(corpus: str) -> "str | None":
         return None
     if cfg is None or corpus not in cfg["corpora"]:
         return None
+    # `session_facets` is Postgres-only, so on a DuckDB app-state instance the
+    # feature cannot run at all and neither row should be registered. The chat
+    # job would at least skip cleanly, but the analyst row posts to the generic
+    # run-session-processor endpoint — and `_build_registry` has already
+    # swallowed the `RequiresPostgresBackend` raised while building the
+    # processor, so that endpoint sees no processor and answers 400 "unknown
+    # processor" every hour. A backend mismatch must fail as a typed 501 or not
+    # be attempted; an hourly 400 in the audit log is neither.
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            logger.info(
+                "scheduler: session_analysis is enabled but the app-state backend is "
+                "not Postgres — the feature is Postgres-only, so no %s row is registered",
+                corpus,
+            )
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to resolve the app-state backend")
+        return None
     # `session_analysis.interval_minutes` is the operator-facing knob — it
     # sits in the same instance.yaml block as the switch that turns the
     # feature on, so enabling and pacing are one decision in one place
