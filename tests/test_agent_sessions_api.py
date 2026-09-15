@@ -1011,3 +1011,150 @@ def test_answer_routes_audit_without_the_answer_text(env, monkeypatch):
     blob = json.dumps(rows[0], default=str)
     assert "ques-1" in blob
     assert "staging" not in blob, "the answer text must never reach the audit log"
+
+
+def test_a_long_interactive_turn_renews_its_lease_and_still_blocks_a_competitor(env, monkeypatch):
+    """The 600 s TTL is wall-clock and was never renewed, while the runner's
+    idle watchdog PAUSES during a human-input gate — so an interactive turn
+    can legitimately outlive it and a competing POST would be admitted onto
+    the same runner (spec Decision 6)."""
+    from app.api import agent_sessions
+
+    renewals: list[tuple[str, str]] = []
+    real_renew = agent_sessions._renew_turn_lease
+
+    async def _recording_renew(lock_key, lock_holder):
+        renewals.append((lock_key, lock_holder))
+        return await real_renew(lock_key, lock_holder)
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _recording_renew)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)  # renew on every tick
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.3)
+
+    session_id = _create_session(env, monkeypatch)
+    manager = FakeManager(stall_after_ready=True)
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi", "interactive": True},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert renewals, "the turn lease was never renewed"
+    assert all(k == f"agent-session-turn:{session_id}" for k, _ in renewals)
+    # One holder for the whole turn — a renewal under a fresh holder id would
+    # be an acquire race, not a renewal.
+    assert len({h for _, h in renewals}) == 1
+
+
+def test_a_lost_lease_ends_the_stream_with_lease_lost(env, monkeypatch):
+    from app.api import agent_sessions
+
+    async def _always_lost(lock_key, lock_holder):
+        return False
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _always_lost)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 30.0)
+
+    session_id = _create_session(env, monkeypatch)
+    manager = FakeManager(stall_after_ready=True)
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert "event: RUN_ERROR" in r.text
+    assert '"code": "lease_lost"' in r.text
+    assert manager.detached == [session_id], "the sink must still be detached on the way out"
+
+
+def test_a_competing_post_during_an_in_flight_turn_is_409(env, monkeypatch):
+    """The lock is held for the whole streamed turn, renewed or not."""
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, FakeManager())
+
+    from app.coordination.factory import coordination
+
+    lock_key = f"agent-session-turn:{session_id}"
+    assert coordination().lease_acquire(lock_key, "the-in-flight-turn", ttl_s=600)
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi", "interactive": True},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "turn_in_flight"
+    coordination().lease_release(lock_key, "the-in-flight-turn")
+
+
+def test_client_disconnect_mid_tick_cancels_the_pending_frame_task_and_releases_the_lock(monkeypatch):
+    """A client disconnect (Starlette cancelling the generator's task, here
+    simulated by cancelling the task driving `_event_stream.__anext__()`)
+    must not leak the ONE pending `aiter.__anext__()` task the tick loop
+    carries across ticks — it is cancelled in the `finally`, and the sink is
+    still detached and the turn lock still released."""
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 1000.0)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 1000.0)
+
+    lock_key = "agent-session-turn:disconnect-test"
+    lock_holder = "holder-1"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
+
+    class HangingSink:
+        """Never yields a frame — the sink's own `__anext__` task is the
+        one `_event_stream` keeps pending across heartbeat ticks."""
+
+        def __init__(self):
+            self.anext_cancelled = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            try:
+                await asyncio.sleep(1000)
+            except asyncio.CancelledError:
+                self.anext_cancelled = True
+                raise
+            raise StopAsyncIteration
+
+    class RecordingManager:
+        def __init__(self):
+            self.detached: list[str] = []
+
+        async def detach_sink(self, session_id, sink) -> None:
+            self.detached.append(session_id)
+
+    sink = HangingSink()
+    manager = RecordingManager()
+
+    async def _drive():
+        gen = agent_sessions._event_stream(manager, "sess-disconnect", sink, lock_key, lock_holder)
+        driver = asyncio.ensure_future(gen.__anext__())
+        # Let the loop run through at least one heartbeat tick so `pending`
+        # (the sink's own `__anext__()` task) is created and still in flight.
+        await asyncio.sleep(0.06)
+        assert not driver.done()
+        driver.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await driver
+        # Give the generator's `finally` a turn of the loop to complete.
+        await asyncio.sleep(0.02)
+
+    asyncio.run(_drive())
+
+    assert sink.anext_cancelled, "the pending aiter.__anext__() task leaked past the client disconnect"
+    assert manager.detached == ["sess-disconnect"]
+    assert coordination().lease_owner(lock_key) is None

@@ -45,6 +45,12 @@ same primitive `app.api.chat`'s WS ticket store and `app.chat.routing`'s
 routing leases use) rejects a second concurrent `POST .../messages` for the
 same session with `409 {"code": "turn_in_flight"}` rather than racing two
 turns onto the same runner.
+
+The lease is RENEWED every `_TURN_LOCK_RENEW_S` while the response is open,
+because the TTL is wall-clock and the runner's idle watchdog pauses during a
+human-input gate — an interactive turn can legitimately outlive `_TURN_LOCK_
+TTL_S`. A failed renewal ends the stream with `RUN_ERROR{code: "lease_lost"}`
+rather than streaming on without the exclusivity the lock represents.
 """
 
 from __future__ import annotations
@@ -105,6 +111,39 @@ _TURN_LOCK_TTL_S = 600
 #: `error`/`cancelled` broadcast) would otherwise hang the HTTP response
 #: forever — this forces a terminal RUN_ERROR instead.
 _IDLE_TIMEOUT_S = 300.0
+
+#: How often the in-flight turn's lease is renewed while the SSE response is
+#: open. `_TURN_LOCK_TTL_S` is wall-clock and was never renewed, while the
+#: runner's idle watchdog PAUSES during a human-input gate — so an interactive
+#: turn can legitimately outlive the TTL and a competing POST would then be
+#: admitted onto the same runner. Well under the TTL so a couple of missed
+#: ticks (a slow event loop, a coordination blip) do not lose the lease
+#: (spec Decision 6).
+_TURN_LOCK_RENEW_S = 60
+
+#: How often `_event_stream` wakes while waiting for a frame — the upper bound
+#: on how long a renewal or an idle check can be late, and (from Task 7) the
+#: cadence of the `: keepalive` comment. The wait is never longer than the
+#: remaining idle allowance either, so a short `_IDLE_TIMEOUT_S` (tests) still
+#: times out promptly.
+_SSE_HEARTBEAT_S = 15.0
+
+
+async def _renew_turn_lease(lock_key: str, lock_holder: str) -> bool:
+    """Extend this turn's lease, iff we still hold it.
+
+    `lease_renew` is declared on `CoordinationBackend` and implemented by both
+    backends, so no re-acquire fallback is needed. Off the event loop
+    (`asyncio.to_thread`) because the Redis backend does network I/O
+    synchronously — the same treatment `app/coordination/leases.py` gives it.
+    A `CoordinationUnavailable` (or anything else) counts as a failed renewal:
+    a lease we cannot prove we hold is one we must stop acting on.
+    """
+    try:
+        return await asyncio.to_thread(coordination().lease_renew, lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S)
+    except Exception:
+        logger.warning("agent-session turn lease renewal failed for %s", lock_key, exc_info=True)
+        return False
 
 
 class CreateAgentSessionBody(BaseModel):
@@ -313,20 +352,48 @@ async def _event_stream(
     client disconnect (Starlette cancels this generator's task when the
     connection drops, which surfaces here as `GeneratorExit`/cancellation
     at whichever `await` is in flight; the `finally` still runs).
+
+    ONE pending `aiter.__anext__()` task is kept across ticks and awaited with
+    `asyncio.wait` (which leaves an unfinished task alone) rather than
+    `asyncio.wait_for` (which CANCELS it on timeout). An unshielded
+    `__anext__` cancelled mid-wait closes the async generator underneath it,
+    which would end the stream every time a tick fired with no frame in hand.
     """
     aiter = sink.__aiter__()
+    loop = asyncio.get_running_loop()
+    pending: asyncio.Task | None = None
+    last_frame_at = loop.time()
+    last_renew_at = loop.time()
     try:
         while True:
+            if pending is None:
+                pending = asyncio.ensure_future(aiter.__anext__())
+            now = loop.time()
+            wait_s = min(_SSE_HEARTBEAT_S, max(0.0, last_frame_at + _IDLE_TIMEOUT_S - now))
+            done, _ = await asyncio.wait({pending}, timeout=wait_s)
+            now = loop.time()
+            if not done:
+                if now - last_renew_at >= _TURN_LOCK_RENEW_S:
+                    last_renew_at = now
+                    if not await _renew_turn_lease(lock_key, lock_holder):
+                        yield sse_bytes(
+                            {"type": "RUN_ERROR", "message": "turn lease lost", "code": "lease_lost"},
+                            None,
+                        )
+                        break
+                if now - last_frame_at >= _IDLE_TIMEOUT_S:
+                    yield sse_bytes(
+                        {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
+                        None,
+                    )
+                    break
+                continue
+            task, pending = pending, None
             try:
-                frame = await asyncio.wait_for(aiter.__anext__(), timeout=_IDLE_TIMEOUT_S)
+                frame = task.result()
             except StopAsyncIteration:
                 break
-            except TimeoutError:
-                yield sse_bytes(
-                    {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
-                    None,
-                )
-                break
+            last_frame_at = now
             event = frame_to_agui(frame)
             if event is None:
                 continue
@@ -334,6 +401,8 @@ async def _event_stream(
             if event["type"] in SSE_TERMINAL_TYPES:
                 break
     finally:
+        if pending is not None:
+            pending.cancel()
         try:
             await manager.detach_sink(session_id, sink)
         finally:
