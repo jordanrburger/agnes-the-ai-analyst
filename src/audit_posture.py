@@ -1019,7 +1019,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download": "session_download",
     # -- app.api.agent_runtime --
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
-    "GET /api/v1/jobs/{job_id}": "exempt:noise",
+    # Not noise like the admin worker-queue read below: a completed read
+    # here hands back `result` -- the agent's actual answer, the owner's own
+    # content, not an ops status blip -- so it is a real, cataloged read
+    # action. The fallback middleware writes it on every call under this
+    # route (queued/in-progress polls included, same one action) since a
+    # per-status split isn't expressible in this static declaration.
+    "GET /api/v1/jobs/{job_id}": "agent.job_read",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_sessions --
@@ -1881,10 +1887,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
-    # Non-admin owner-scoped job-status/result read — mirrors
-    # "GET /api/v1/jobs/{job_id}" above, same "exempt:noise" classification
-    # (a status poll, not a disclosure-worthy action).
-    "agent_job_get": "exempt:noise",
+    # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
+    # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
+    # exact action per the "names a more specific action" shape.
+    "agent_job_get": "agent.job_read",
     "agent_usage": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",

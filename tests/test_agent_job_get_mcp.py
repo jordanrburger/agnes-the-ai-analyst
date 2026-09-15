@@ -152,3 +152,21 @@ def test_agent_job_get_does_not_require_admin(env):
     # owner1 is not a member of the Admin group anywhere in this fixture.
     body = env["call_tool"]("agent_job_get", as_token=env["owner_token"], job_id=job_id)
     assert body["status"] == "queued"
+
+
+def test_reading_a_job_writes_a_disclosure_audit_row(env):
+    """Devin review finding on this PR: a completed job's `result` is the
+    agent's actual answer — the owner's own content, not ops noise — so the
+    underlying `GET /api/v1/jobs/{job_id}` route (which `agent_job_get`
+    proxies) must be a real, cataloged read action rather than
+    `exempt:noise`, and the fallback middleware must actually emit it."""
+    job_id = _enqueue_background_job(env)
+
+    env["call_tool"]("agent_job_get", as_token=env["owner_token"], job_id=job_id)
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="agent.job_read", limit=10)
+    matches = [r for r in rows if r["resource"] == f"/api/v1/jobs/{{job_id}} job_id={job_id}"]
+    assert matches, "GET /api/v1/jobs/{job_id} must audit under agent.job_read, not exempt:noise"
+    assert matches[0]["user_id"] == "owner1"

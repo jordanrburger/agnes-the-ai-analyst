@@ -10,3 +10,8 @@
   counterpart: a single, non-blocking status/result read scoped to jobs the
   caller owns (404, not 403, for anyone else's job — existence is never
   leaked), mirroring the REST route it proxies.
+- **Reading a background agent-response job's result is now a real audit
+  event.** `GET /api/v1/jobs/{job_id}` (and `agent_job_get` above, which
+  proxies it) hands back the agent's actual answer once a job completes —
+  the owner's own content, not an ops status blip — so it is now audited
+  under `agent.job_read` instead of `exempt:noise`.

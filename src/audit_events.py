@@ -1127,6 +1127,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.session.artifact_download": AuditEvent(
         "agent.session.artifact_download", "read", "An agent-API session's harvested artifact was downloaded."
     ),
+    "agent.job_read": AuditEvent(
+        "agent.job_read",
+        "read",
+        "A background agent-response job's status/result was read by its owner (GET /api/v1/jobs/{job_id}).",
+    ),
     "chat.session.admin_list": AuditEvent(
         "chat.session.admin_list", "read", "An admin listed every currently-live chat session across all users."
     ),
