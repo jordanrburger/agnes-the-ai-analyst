@@ -219,6 +219,33 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertNil(model.agentScopedIntroAgent, "the account's default agent never gets the intro")
   }
 
+  /// Task 8 carried fix (Task 7 review, N5): the intro must also render for
+  /// a RESUMED conversation that has no messages yet — gated on the
+  /// session's own agent, never on whether this desktop just opened the
+  /// conversation fresh.
+  func testAgentScopedIntroAlsoRendersForAResumedEmptyAgentScopedConversation() async throws {
+    model.conversations = [ConversationRow(id: "s1", agentID: "a1")]
+    async let selected: Void = model.select(conversationID: "s1")
+    await runner.waitUntilStarted()
+    runner.emitLine(hello(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"]))
+    runner.emitLine(
+      """
+      {"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":"bot",\
+      "state":"active","resumed":true,"messages":[],"history_truncated":false}
+      """)
+    await selected
+
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(
+          id: "a1", slug: "bot", name: "Bot Agent", ownershipKind: "mine",
+          role: "Helps with bot things.")))
+    await model.refreshAgentCards()
+
+    let card = try XCTUnwrap(model.agentScopedIntroAgent)
+    XCTAssertEqual(card.name, "Bot Agent")
+  }
+
   /// Fix round 1, Minor 8: a draft the user had already started typing must
   /// survive an "Ask again" click, not be silently replaced by the resent
   /// text.

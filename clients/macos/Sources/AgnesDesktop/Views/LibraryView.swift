@@ -263,10 +263,37 @@ struct LibraryView: View {
       ContentUnavailableView(model.emptyStateText, systemImage: "tray")
         .frame(maxWidth: .infinity, minHeight: 220)
     } else {
-      ForEach(model.currentTab?.sections ?? []) { section in
-        sectionView(section)
+      VStack(alignment: .leading, spacing: AgnesTheme.sectionSpacing) {
+        // Task 8 carried fix (Task 4 review, N5): a refresh failure while a
+        // page is already loaded (the common case: the visible-timer or
+        // foreground refresh) must never wipe it — it shows as a banner
+        // over the stale content instead, mirroring `AgentsView`.
+        if let error = model.errorMessage {
+          staleDataBanner(error)
+        }
+        ForEach(model.currentTab?.sections ?? []) { section in
+          sectionView(section)
+        }
       }
     }
+  }
+
+  private func staleDataBanner(_ message: String) -> some View {
+    HStack(alignment: .top, spacing: 10) {
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(Vocabulary.libraryLoadFailed)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(AgnesTheme.text)
+        Text(message)
+          .font(.caption)
+          .foregroundStyle(AgnesTheme.textSecondary)
+      }
+      Spacer(minLength: 8)
+    }
+    .padding(12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
   }
 
   private var updateCLINotice: some View {

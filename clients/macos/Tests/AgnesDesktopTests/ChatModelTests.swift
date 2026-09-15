@@ -498,8 +498,10 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(model.turn, .idle)
     XCTAssertEqual(model.currentState.draft, "ping", "a rejected send returns its text to the composer")
     let userItem = try XCTUnwrap(model.currentState.items.last(where: { $0.kind == .user }))
-    XCTAssertTrue(userItem.tags.contains { $0.contains("not sent") }, "\(userItem.tags)")
-    XCTAssertTrue(userItem.tags.contains { $0.contains("session_uncertain") }, "\(userItem.tags)")
+    // Task 8 (spec 3.9): a rejection's inline tag renders the spec's own
+    // wording, not the raw wire code — `session_uncertain` is not the
+    // named `conversation_busy` 409, so it gets the general fallback.
+    XCTAssertTrue(userItem.tags.contains(Vocabulary.chatSendRejected), "\(userItem.tags)")
     XCTAssertTrue(model.currentState.executionMayContinue)
   }
 
@@ -527,7 +529,11 @@ final class ChatModelTests: XCTestCase {
     await waitForRecords(model.appliedRecordCount + 1)
 
     XCTAssertEqual(model.turn, .idle)
-    XCTAssertTrue(model.currentState.items.contains { $0.tags.contains { $0.contains("bad_request") } })
+    // Task 8 (spec 3.9): same fallback wording as any other non-`
+    // conversation_busy` rejection — the raw `bad_request` code still
+    // reaches the activity feed via `appendActivity`, just not this tag.
+    XCTAssertTrue(
+      model.currentState.items.contains { $0.tags.contains(Vocabulary.chatSendRejected) })
     XCTAssertEqual(model.currentState.draft.count, 64)
   }
 
@@ -707,6 +713,35 @@ final class ChatModelTests: XCTestCase {
       generation: staleGeneration,
       record: .cliExit(reason: "exit", exitCode: 0, sessionID: "A"))
     XCTAssertTrue(model.isConnected, "a stale CLI_EXIT must not tear down the live connection")
+  }
+
+  /// Task 8 carried fix (Task 7 review, N2): `transition(_:)` now sets
+  /// `isTransitioning` itself, synchronously, before it ever creates the
+  /// coordinator `Task` — rather than from inside that `Task`'s own body,
+  /// an independently scheduled unit of work. This is a characterization
+  /// test of the observable contract (the flag rises once a transition is
+  /// requested and falls once it settles); the exact "before the scheduler
+  /// gives the coordinator Task its first turn" guarantee the fix provides
+  /// is a property of where the assignment sits in `transition(_:)`'s own
+  /// source, verified by reading that method, not by a scheduler-order
+  /// assertion here (no fixed number of yields reliably distinguishes the
+  /// two orderings under this runtime).
+  func testIsTransitioningRisesForTheWholeTransitionAndFallsOnceItSettles() async {
+    model.conversations = [ConversationRow(id: "A", agentID: "a1")]
+    XCTAssertFalse(model.isTransitioning)
+
+    async let opened: Void = model.select(conversationID: "A")
+    // A single `Task.yield()` was not reliably enough turns for the
+    // coordinator's own `Task` to have been scheduled at all yet on every
+    // run of this suite — poll instead, bounded, exactly like every other
+    // "wait for a state change" helper in this file.
+    await waitUntil({ self.model.isTransitioning }, "isTransitioning never latched")
+
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "A", agent: nil, resumed: true))
+    await opened
+    XCTAssertFalse(model.isTransitioning)
   }
 
   func testDetachingFromAConversationWithARunningTurnMarksItUncertain() async throws {

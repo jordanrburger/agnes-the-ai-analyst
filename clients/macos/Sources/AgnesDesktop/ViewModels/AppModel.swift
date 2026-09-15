@@ -255,6 +255,16 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// Agents "Chat" (Task 5 review, 14c): switches to the chat destination
+  /// and opens a new conversation with the tapped agent. Pulled out of the
+  /// button closure it used to live in (`AgentCardView`) so it is directly
+  /// testable — a test can call this and assert both halves (the rail
+  /// destination and `chat.openNew`'s effect) without a view.
+  func openChat(agentSlug: String, chat: ChatModel) async {
+    selectedDestination = .chat
+    await chat.openNew(agentSlug: agentSlug)
+  }
+
   func submitRun() {
     guard !isTerminating, canRun, let executable = executableURL else { return }
 

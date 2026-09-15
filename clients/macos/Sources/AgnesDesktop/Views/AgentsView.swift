@@ -24,17 +24,13 @@ struct AgentsView: View {
       .frame(maxWidth: .infinity)
     }
     .background(AgnesTheme.canvas)
-    // Task 8 replaces this with the shared refresh-on-focus coordinator
-    // (spec 3.4/3.9); this view keeps only its own `.task` until then.
+    // Foreground/timer/browser-jump refreshes are `RefreshCoordinator`'s job
+    // now (spec 3.9, Task 8); this view keeps only the load that covers
+    // Agents being the very first destination shown, before that shared
+    // refresh has necessarily run against a resolved executable.
     .task(id: executable) {
-      model.onAuthenticationFailure = { error in account.handle(error) }
       guard let executable else { return }
       await model.refresh(executable: executable)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) {
-      _ in
-      guard let executable else { return }
-      Task { await model.refresh(executable: executable) }
     }
   }
 
@@ -283,8 +279,7 @@ private struct AgentCardView: View {
         // property the compiler cannot tie back to that check.
         if card.canChat, let slug = card.slug {
           Button(Vocabulary.agentsChat) {
-            app.selectedDestination = .chat
-            Task { await chat.openNew(agentSlug: slug) }
+            Task { await app.openChat(agentSlug: slug, chat: chat) }
           }
           .buttonStyle(AgnesSecondaryButtonStyle())
         }

@@ -140,4 +140,11 @@ public final class AccountModel: ObservableObject {
     lastWorkspaceKey = key
     onWorkspaceChanged?(key)
   }
+
+  /// Test seam: fires `onWorkspaceChanged` exactly as a real `whoami`/`status`
+  /// answer changing `(account_id, instance_id)` would, without needing a
+  /// full CLI round trip.
+  func onWorkspaceChangedForTesting(_ key: WorkspaceKey?) {
+    announceWorkspaceIfChanged(key)
+  }
 }

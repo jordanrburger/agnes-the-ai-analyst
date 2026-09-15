@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The app's top-level layout: the web's rail (spec 3.1) plus a detail pane
@@ -7,10 +8,33 @@ struct ContentView: View {
   @ObservedObject var model: AppModel
   @ObservedObject var chat: ChatModel
   @ObservedObject var account: AccountModel
-  @StateObject private var library = LibraryBrowseModel()
-  @StateObject private var agents = AgentsBrowseModel()
-  @StateObject private var chats = ChatsBrowseModel()
-  @StateObject private var chatDashboard = ChatDashboardModel()
+  @StateObject private var library: LibraryBrowseModel
+  @StateObject private var agents: AgentsBrowseModel
+  @StateObject private var chats: ChatsBrowseModel
+  @StateObject private var chatDashboard: ChatDashboardModel
+  @StateObject private var coordinator: RefreshCoordinator
+
+  init(model: AppModel, chat: ChatModel, account: AccountModel) {
+    self.model = model
+    self.chat = chat
+    self.account = account
+    let library = LibraryBrowseModel()
+    let agents = AgentsBrowseModel()
+    let chats = ChatsBrowseModel()
+    let chatDashboard = ChatDashboardModel()
+    _library = StateObject(wrappedValue: library)
+    _agents = StateObject(wrappedValue: agents)
+    _chats = StateObject(wrappedValue: chats)
+    _chatDashboard = StateObject(wrappedValue: chatDashboard)
+    // Spec 3.9: one coordinator owns every refresh trigger (foreground, the
+    // visible timer, a mutation, a browser jump returning focus, a
+    // workspace change) so no screen has to invent its own — see
+    // `RefreshCoordinator`.
+    _coordinator = StateObject(
+      wrappedValue: RefreshCoordinator(
+        account: account, library: library, agents: agents, chats: chats,
+        dashboard: chatDashboard, chat: chat))
+  }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -30,29 +54,24 @@ struct ContentView: View {
     }
     .tint(AgnesTheme.action)
     .task {
-      // Spec 3.9: a workspace (account or instance) change drops every
-      // cached list before the next refresh, so a CLI configuration switch
-      // can never mix workspaces.
-      account.onWorkspaceChanged = { _ in
-        library.invalidate()
-        agents.invalidate()
-        chats.invalidate()
-        chatDashboard.invalidate()
-        chat.invalidateTrust()
-      }
-      // Spec 5.4: a Library membership change can change what Chat suggests
-      // next, so a mutation there refreshes the dashboard's suggestions too.
-      library.onMembershipChanged = {
-        guard let executable = model.executableURL else { return }
-        Task { await chatDashboard.refresh(executable: executable) }
-      }
-      // `chats.onConversationDeleted`/`onConversationRenamed` are wired to
-      // the currently open conversation by Task 8 (spec 3.9 reconciliation);
-      // left unset here, a delete/rename from this screen still updates its
-      // own `rows` and the rail (via `chat.refreshConversations()`), just
-      // not the live chat pane if that same conversation happens to be open.
+      library.onAuthenticationFailure = { error in account.handle(error) }
+      agents.onAuthenticationFailure = { error in account.handle(error) }
+      chats.onAuthenticationFailure = { error in account.handle(error) }
+      coordinator.attach()
       await model.bootstrap()
       await account.bootstrap(executable: model.executableURL)
+      // Spec 3.9: "the desktop refreshes … when the app becomes active
+      // again (foreground)" — this first pass covers the app's own launch,
+      // which is not itself a `didBecomeActiveNotification`.
+      await coordinator.refreshAll(reason: .foreground, executable: model.executableURL)
+      coordinator.startTimer(executable: model.executableURL)
+    }
+    .onDisappear { coordinator.stopTimer() }
+    // Spec 3.9: "after a browser jump returns focus" is the same signal as
+    // the app becoming active again — macOS does not distinguish the two.
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) {
+      _ in
+      Task { await coordinator.refreshAll(reason: .foreground, executable: model.executableURL) }
     }
   }
 

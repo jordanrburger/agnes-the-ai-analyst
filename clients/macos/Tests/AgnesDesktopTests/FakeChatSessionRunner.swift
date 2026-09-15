@@ -240,6 +240,12 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// order — proves Copy transcript fetches the open conversation's own
   /// thread, not an arbitrary one.
   private var _transcriptRequests: [String] = []
+  /// Task 8: fired synchronously at the start of every `libraryList` call,
+  /// before the queued/default result is read — lets `RefreshCoordinatorTests`
+  /// observe the model's state (e.g. `library.model == nil`) at the exact
+  /// moment the CLI is asked, proving an invalidation happened BEFORE the
+  /// refresh that follows it rather than merely before the test's assertion.
+  private var _onLibraryList: (@MainActor () -> Void)?
 
   var suggestionsResult: Result<[ChatSuggestion], Error>? {
     get { lock.withLock { _suggestionsResult } }
@@ -328,6 +334,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var libraryListResultsQueue: [Result<LibraryModel, Error>] {
     get { lock.withLock { _libraryListResultsQueue } }
     set { lock.withLock { _libraryListResultsQueue = newValue } }
+  }
+  var onLibraryList: (@MainActor () -> Void)? {
+    get { lock.withLock { _onLibraryList } }
+    set { lock.withLock { _onLibraryList = newValue } }
   }
   /// Every `(kind, id)` a `libraryAdd`/`libraryRemove` call targeted, in
   /// order — proves a mutation reaches the clicked row, not an arbitrary one.
@@ -495,13 +505,15 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
       "{\"server_token_revoked\": false}")
   }
   func libraryList(executable: URL, query: LibraryQuery) async throws -> LibraryModel {
-    let (shouldBlock, queued) = lock.withLock { () -> (Bool, Result<LibraryModel, Error>?) in
+    let (shouldBlock, queued, hook) = lock.withLock {
+      () -> (Bool, Result<LibraryModel, Error>?, (@MainActor () -> Void)?) in
       _libraryQueries.append(query)
       let block = _blockNextLibraryList
       _blockNextLibraryList = false
       let next = _libraryListResultsQueue.isEmpty ? nil : _libraryListResultsQueue.removeFirst()
-      return (block, next)
+      return (block, next, _onLibraryList)
     }
+    await hook?()
     if shouldBlock {
       await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
         lock.withLock { _libraryListContinuation = continuation }

@@ -74,11 +74,11 @@ public final class ChatModel: ObservableObject {
   /// entitles the screen to claim "Always in sync". Written by
   /// `ChatModelDirectory.swift`'s `refreshConversations()`.
   @Published public internal(set) var lastRefreshSucceeded = false
-  /// Whether the currently open conversation was just started fresh (`.new`)
-  /// rather than resumed — the agent-scoped intro (spec 3.2) only replaces
-  /// the greeting for a conversation that was just opened with a specific
-  /// agent, never a resumed one (Task 7 fix round 1, Important 2).
-  @Published public private(set) var openedFreshWithAgent = false
+  /// Set when the currently open conversation disappeared from a refreshed
+  /// listing (spec 3.9: renamed/archived/deleted on the web). Cleared
+  /// whenever a conversation is (re)selected — `launch(_:)` resets it for
+  /// every transition, including the empty `.none` state.
+  @Published public private(set) var deletedElsewhereNotice: String?
 
   public private(set) var connectionGeneration = 0
   /// Round 1, Finding 2 (ruling): `conversations`/`agents` are retained,
@@ -299,11 +299,19 @@ public final class ChatModel: ObservableObject {
   /// would otherwise silently discard it in favour of the resubmitted text.
   public func askAgain() async {
     guard canAskAgain, let text = lastUserMessageText else { return }
+    // Fix round 1 pinned the draft's TEXT against a switch mid-`send()`, but
+    // not its DESTINATION: `setDraft(previousDraft)` below writes through
+    // `conversationKey`, which reads whatever conversation is CURRENTLY
+    // selected — if the user switched conversations while `send()` awaited,
+    // the restored draft would land in the wrong one. `key` pins the
+    // conversation this call started against, mirroring `send()`'s own `key`
+    // (Task 8 carried fix).
+    let key = conversationKey
     let previousDraft = currentState.draft
     setDraft(text)
     await send()
     if !previousDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      setDraft(previousDraft)
+      mutate(key) { $0.draft = previousDraft }
     }
   }
 
@@ -313,6 +321,47 @@ public final class ChatModel: ObservableObject {
   /// `AccountModel.onWorkspaceChanged` (Task 7 fix round 1, Minor 12).
   public func invalidateTrust() {
     lastRefreshSucceeded = false
+  }
+
+  /// Spec 3.9: a rename on the web updates the open conversation's title in
+  /// place; an archive is left to the Chats page's own filter (the row
+  /// simply stops matching "active" there); a delete shows the note and
+  /// disconnects — a running turn is not force-cancelled (only termination
+  /// does that), but the connection itself is torn down since the server no
+  /// longer has this conversation to talk to.
+  ///
+  /// `rows` is always the FULL freshly refreshed listing, never a partial
+  /// one — a caller with only a single changed row (a Chats-page rename or
+  /// delete) is expected to splice it into `conversations` itself first.
+  public func reconcileSelectedConversation(with rows: [ConversationRow]) {
+    guard let id = selectedConversationID, !id.hasPrefix("new:") else { return }
+    guard let fresh = rows.first(where: { $0.id == id }) else {
+      deletedElsewhereNotice = Vocabulary.chatDeletedOnTheWeb
+      Task { _ = await disconnect(cancelRunningTurn: false) }
+      return
+    }
+    deletedElsewhereNotice = nil
+    if let index = conversations.firstIndex(where: { $0.id == id }) {
+      conversations[index] = fresh
+    }
+  }
+
+  /// The server's 409 on send while another client is already answering
+  /// this conversation (spec 3.9).
+  static let conversationBusyCode = "conversation_busy"
+
+  /// The wording `failSend` records for a rejected send: the spec's own
+  /// copy for the one code it names, a general fallback for every other
+  /// rejection reason.
+  static func rejectionText(code: String) -> String {
+    code == conversationBusyCode ? Vocabulary.chatAnsweringElsewhere : Vocabulary.chatSendRejected
+  }
+
+  /// Test seam: pins `selectedConversationID` without a real transition, so
+  /// `reconcileSelectedConversation(with:)` can be exercised without
+  /// spawning a CLI child.
+  func selectConversationForTesting(_ id: String) {
+    selectedConversationID = id
   }
 
   // MARK: - Agent selector and suggestion chips (Task 7 fix round 1)
@@ -345,12 +394,16 @@ public final class ChatModel: ObservableObject {
     return Vocabulary.brandDefaultName
   }
 
-  /// Spec 3.2's agent-scoped intro: shown only for a conversation just
-  /// opened fresh (never resumed) with a named, non-default agent — from
-  /// Agents → Chat or the composer's own selector (Task 7 fix round 1,
-  /// Important 2).
+  /// Spec 3.2's agent-scoped intro: shown for an EMPTY conversation (never
+  /// one with any items yet) whose session names a named, non-default
+  /// agent — from Agents → Chat, the composer's own selector, or a resumed
+  /// conversation that never got a first message (Task 7 fix round 1,
+  /// Important 2; Task 8 carried fix, Important: gated on the session's
+  /// agent rather than on whether the conversation was just opened fresh —
+  /// a resumed, still-empty agent-scoped conversation gets the same intro
+  /// a freshly opened one does).
   public var agentScopedIntroAgent: AgentCard? {
-    guard openedFreshWithAgent, let agentID = sessionInfo?.agentID else { return nil }
+    guard currentState.items.isEmpty, let agentID = sessionInfo?.agentID else { return nil }
     guard let card = agentCards.first(where: { $0.id == agentID }) else { return nil }
     guard card.ownership.kind != "default" else { return nil }
     return card
@@ -445,8 +498,17 @@ public final class ChatModel: ObservableObject {
       await running.value
       return
     }
+    // Task 8 carried fix (Task 7 review, N2): latched synchronously here,
+    // before the coordinator `Task` is even created — mirroring
+    // `isTerminating`/`beginTerminating()`. Setting it inside the `Task`'s
+    // own body instead left a window between this call returning control
+    // (at the `await task.value` below) and the task's body actually
+    // running: a reader on the MainActor in that window (the empty state's
+    // `suggestionChipBlockedReason`, say) could observe `isTransitioning ==
+    // false` even though a transition had already been requested and
+    // `transitionTask` was already non-nil.
+    isTransitioning = true
     let task = Task { @MainActor in
-      isTransitioning = true
       defer {
         isTransitioning = false
         transitionTask = nil
@@ -574,6 +636,10 @@ public final class ChatModel: ObservableObject {
     let generation = connectionGeneration
     connectionError = nil
     sessionInfo = nil
+    // Spec 3.9: any earlier "deleted on the web" notice belongs to whatever
+    // was open before this transition — every destination (a fresh
+    // conversation, a resumed one, or the empty state) starts without it.
+    deletedElsewhereNotice = nil
 
     let key: String
     let arguments: [String]
@@ -583,22 +649,17 @@ public final class ChatModel: ObservableObject {
       // before this call) tore down any previous connection, and the empty
       // chat state needs no key/state of its own.
       selectedConversationID = nil
-      openedFreshWithAgent = false
       return
     case .new(let slug):
       key = "new:\(UUID().uuidString)"
       // `--agent` never a positional slug: a slug equal to a subcommand name
       // (`sessions`, `skills`, `upload`) would be dispatched as the subcommand.
       arguments = ["chat", "--agent", slug, "--jsonl"]
-      // Fix round 1, Important 2: only a conversation just started fresh
-      // (never a resumed one) is eligible for the agent-scoped intro.
-      openedFreshWithAgent = true
     case .resume(let conversationID):
       key = conversationID
       // `--session` must be the LEADING option for the dispatcher's early
       // resolution to fire.
       arguments = ["chat", "--session", conversationID, "--jsonl"]
-      openedFreshWithAgent = false
     }
     selectedConversationID = key
     if states[key] == nil { states[key] = ConversationState() }
@@ -1071,8 +1132,10 @@ public final class ChatModel: ObservableObject {
     let label = "\(error.code)\(error.reason.map { " (\($0))" } ?? "")"
 
     if let opID = error.opID, turn.opID == opID {
-      // A rejected send has exactly one CLI_ERROR and no lifecycle.
-      failSend(opID: opID, key: key, code: "not sent: \(label)")
+      // A rejected send has exactly one CLI_ERROR and no lifecycle. Spec
+      // 3.9: the server's `conversation_busy` 409 renders its own named
+      // wording, with a refresh, rather than a raw code (Task 8).
+      failSend(opID: opID, key: key, code: Self.rejectionText(code: error.code))
     }
     if let opID = error.opID, pending.cancel?.opID == opID { pending.cancel = nil }
     if let opID = error.opID, pending.upload == opID { pending.upload = nil }
