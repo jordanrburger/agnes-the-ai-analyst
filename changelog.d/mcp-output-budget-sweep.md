@@ -59,19 +59,3 @@
   describing the rest. A caller that assumed `document` was always
   complete must check `truncated` and follow `next_offset` to read past
   the first page.
-- **A builder turn that hits the spend cap stops telling the author to try
-  again.** `builder_core.turn_failure` maps every LLM failure to a named kind,
-  but the new quota type was not among them, so an exhausted budget arrived as
-  the generic `builder_turn_failed` / "Try again." — the one instruction
-  guaranteed not to work. It now has `builder_llm_quota_exhausted` and a
-  non-retryable hint, with the provider's own words (which carry the reset
-  instant) still riding along.
-- **A schema field called `billing` is no longer read as an exhausted budget.**
-  The matcher tested for the bare word, and providers name schema paths in
-  their 400s, so a malformed request mentioning
-  `…schema.properties.billing` was typed as a quota failure and sent the
-  operator to the invoice rather than to the request. Matched on complete
-  refusal phrases instead, with tests on both sides of the line.
-- The exception is now named in the `extract_json` contract and in the shared
-  `StructuredExtractor` protocol, so a caller can discover it without reading
-  the Anthropic implementation.
