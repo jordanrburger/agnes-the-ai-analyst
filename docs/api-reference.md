@@ -4620,6 +4620,21 @@ and `GET /api/v1/agents/{agent_id}` are grant-aware (owner ∪ shared into one
 of the caller's groups via `/api/sharing/agent/{id}`); a grant conveys *use*
 only — mutations and token issuance stay owner-or-admin.
 
+Every row returned by `GET`/`POST`/`PUT /api/v1/agents*` (list, detail,
+create, update) carries an additive `card` key — `app.agents_model.
+build_agent_card`'s projection of "what does this agent's status card show"
+(spec §5.7): `{status: "ready"|"draft", role, counts: {knowledge, tools,
+surfaces}, slug, ownership: {kind: "mine"|"shared"|"default", owner_name},
+management: {edit, delete}}`. `management.edit`/`.delete` are each `{available,
+location: "native"|"browser", reason, path}` — `location: "browser"` with
+`reason: "interactive_session_required"` for a PAT caller (every mutating
+route here requires an interactive session token), `reason: "not_owner"` for
+a grant that conveys use only, and `reason: "default_agent_undeletable"` for
+the seeded default agent, which no caller may delete. This is the SAME
+projection the `/agents` web page's cards render from and `agnes agent list
+--json` passes through unchanged — one server-computed answer to "is this
+agent ready" for the web page, the REST API, and the CLI alike.
+
 `DELETE /api/v1/agents/{agent_id}` cascades: every PAT minted for the agent is revoked, every outbound webhook registration (`/api/v1/agents/{slug}/webhooks`) is removed, and every harvested sandbox artifact row + its object-store blob (`/api/v1/sessions/{id}/artifacts`) is deleted. The object-store blob deletes are best-effort — a single failed delete is logged and skipped rather than blocking the agent delete (an orphaned blob under a deleted agent's `agent-artifacts/` prefix is a cheap, non-sensitive leak).
 
 `PUT /api/v1/agents/{agent_id}/scope` — replace an agent's resource-grant set. Each of `plugins_mode`/`connections_mode`/`tables_mode`/`memory_mode` is `'all'` (no narrowing on that axis — the agent's authority passes through as the owner's set) or `'selected'` (narrowed to the accompanying `agent_scope` rows for that axis, e.g. specific table/plugin/connection/memory-domain ids). **This is live-enforced, not advisory**: a `'selected'`-scoped agent's brokered requests are authorized against `(owner grants ∩ agent scope)` via a restricted `AgentPrincipal`, never the owner's full grants — see `docs/superpowers/specs/2026-07-25-agent-scope-live-enforcement-design.md`. An agent PAT is issuable only once every mode is `'selected'` (`403 agent_not_selected_mode` otherwise), so an issuable PAT is always a real restriction of its owner, never a copy of the owner's full authority. One item type is routing rather than authority: `('slack_channel', <channel_id>)` binds the channel's @mentions to this agent (the Slack surface creates the thread session with this agent's id, prefixes the first turn with a `[slack context: …]` header, and acks the mention with an 👀 reaction) — at most one non-deleted agent may hold a given channel (`409 slack_channel_taken`), and the binding grants no plugin/table/connection reach. **Trust model:** a binding is a deliberately shared surface — any channel member who passes the Slack gates (admin channel allowlist, identity binding, CHAT grant) invokes the agent, and the routed session is created AS THE AGENT'S OWNER end to end: session row, sandbox workspace/rails/personal override, and brokered authority (owner grants ∩ agent scope) all resolve from the owner, exactly like the agent's API runs — never from the mentioning user, whose identity only gates participation and rides along as sender attribution. Any gated member may continue a routed thread. A binding requires a non-passthrough agent (at least one scope mode 'selected'; `400 binding_requires_selected_scope` otherwise, and widening a bound agent to all-'all' is refused with `409 agent_has_slack_binding`) so routed turns always carry the enforced AgentPrincipal — never the owner's plain identity. Bind only channels where that is intended, and narrow the agent's scope accordingly.

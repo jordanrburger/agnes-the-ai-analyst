@@ -43,6 +43,12 @@
   `not_signed_in` / `credential_expired` error instead). `agnes status
   --json` also gains `api_url`, `account_id` and `instance_id` so a client
   can key its cache before a `whoami` call succeeds.
+- **`GET`/`POST`/`PUT /api/v1/agents*` rows gain an additive `card` field**
+  (`app.agents_model.build_agent_card`) — the same status/role/counts/
+  ownership/management projection the `/agents` web page's cards now render
+  from, so the page, `GET /api/v1/agents`, and `agnes agent list --json`
+  can never disagree about whether an agent is ready, whose it is, or why a
+  PAT caller cannot edit or delete it from here.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

@@ -291,6 +291,11 @@
       // the local copy must pick it up, or the card's Chat link (built from
       // `a.slug`) keeps pointing at the pre-rename address until a reload.
       if (updated && updated.slug) a.slug = updated.slug;
+      // The status toggle (`data-ag-status`) mutates `a.status` locally and
+      // saves immediately — refresh `a.card` from the server's own response
+      // too, or statusPill/the Ready-Drafts split (which read `a.card.status`)
+      // would keep showing the PRE-toggle state until the next full reload.
+      if (updated && updated.card) a.card = updated.card;
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
       isNewAgent = false;
@@ -358,11 +363,20 @@
   var listView = document.getElementById('ag-list-view');
   var builderView = document.getElementById('ag-builder-view');
 
+  /* `a.card` is the server's own projection (`app.agents_model.build_agent_card`,
+     spec §5.7) — the SAME counts/status/ownership `GET /api/v1/agents` and
+     `agnes agent list --json` compute, so this page can never disagree with
+     the CLI about whether an agent is ready. Every row this page holds
+     carries one (`_serialize` attaches it whenever the caller is
+     identified, which every session request here is) — see `saveAgent`
+     below for why a PUT response's fresh card is copied back onto `a`
+     rather than left to go stale after a status toggle. */
   function agentCounts(a) {
     // Only web chat runs; a planned surface is counted as planned, not as one
     // the agent is reachable on (see surfacesBody).
+    var c = a.card.counts;
     var planned = plannedSurfaces(a);
-    return a.knowledge.length + ' knowledge · ' + a.plugins.length + ' tool' + (a.plugins.length === 1 ? '' : 's') +
+    return c.knowledge + ' knowledge · ' + c.tools + ' tool' + (c.tools === 1 ? '' : 's') +
       ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
   }
 
@@ -371,7 +385,7 @@
      the builder's notice glyph cannot drift from the head's. */
   var WARN_SVG = {{ ico.icon('warning', 15) | tojson }};
   function statusPill(a) {
-    return a.status === 'ready'
+    return a.card.status === 'ready'
       ? '<span class="ag-status ag-status--ready">● Ready</span>'
       : '<span class="ag-status ag-status--draft">○ Draft</span>';
   }
@@ -382,8 +396,9 @@
      on a shared row fails for everyone, admins included. `owner_name` comes
      from the same list/read responses (absent on the caller's own rows). */
   function ownedByHtml(a) {
+    var ownerName = a.card.ownership.owner_name;
     return '<span class="ag-card-locked" title="Shared with you — only the owner can edit or delete it">' +
-      (a.owner_name ? 'Owned by ' + esc(a.owner_name) : 'Shared with you') + '</span>';
+      (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
   }
 
   var pageHead = document.getElementById('ag-page-head');
@@ -424,8 +439,8 @@
        is for, and an owner who wanted to change a prompt had to find the small
        footer button. Chatting keeps a footer action on every card, so nothing
        became unreachable — /chat's own agent picker is the other route to it. */
-    var ready = agents.filter(function (a) { return a.status === 'ready'; });
-    var drafts = agents.filter(function (a) { return a.status !== 'ready'; });
+    var ready = agents.filter(function (a) { return a.card.status === 'ready'; });
+    var drafts = agents.filter(function (a) { return a.card.status !== 'ready'; });
 
     /* "New agent" is the FIRST CARD, not a button above the grid. Making a new
        agent is the same kind of act as opening an existing one — you land in the
