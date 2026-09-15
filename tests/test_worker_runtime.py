@@ -65,17 +65,35 @@ def clean_job_kinds_registry():
     JOB_KINDS.clear()
 
 
-async def _run_and_cancel(coro, duration_s: float) -> None:
+async def _run_and_cancel(coro, duration_s: float, until=None, until_timeout_s: float = 10.0) -> None:
     """Start ``coro`` as a task, let it run for ``duration_s``, then
     cancel it and wait for a clean shutdown (mirrors the
     ``_canary_task.cancel()`` / ``await _canary_task`` pattern in
-    ``app/main.py``'s lifespan)."""
+    ``app/main.py``'s lifespan).
+
+    With ``until``, the cancel additionally waits (up to ``until_timeout_s``)
+    for ``until()`` to hold — for assertions on what the worker did with a
+    job, which a slow runner may not have finished within ``duration_s``."""
     task = asyncio.create_task(coro)
     await asyncio.sleep(duration_s)
+    if until is not None:
+        deadline = time.monotonic() + until_timeout_s
+        while not until() and not task.done() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
     assert task.done()
+
+
+def _job_reached(repo, job_id, **fields):
+    """An ``until`` predicate for ``_run_and_cancel``: the job row has these values."""
+
+    def reached():
+        row = repo.get(job_id)
+        return all(row[name] == value for name, value in fields.items())
+
+    return reached
 
 
 async def _lane_task_names(coro, duration_s: float) -> set[str]:
@@ -501,7 +519,8 @@ def test_handler_exception_fails_job_with_retry(worker_db):
     repo = jobs_repo()
     job = repo.enqueue("boom_test", {}, max_attempts=5)
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    requeued = _job_reached(repo, job["id"], status="queued", attempts=1)
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=requeued))
 
     row = repo.get(job["id"])
     assert row["status"] == "queued", "a failed job with attempts remaining and retry_in_seconds must be requeued"
@@ -524,7 +543,8 @@ def test_handler_exception_at_max_attempts_finalizes_failed(worker_db):
     repo = jobs_repo()
     job = repo.enqueue("boom_once", {}, max_attempts=1)
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    finalized = _job_reached(repo, job["id"], status="failed")
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=finalized))
 
     row = repo.get(job["id"])
     assert row["status"] == "failed"
@@ -560,7 +580,8 @@ def test_transient_db_error_is_reclassified_and_requeued_when_kind_opts_in(worke
     repo = jobs_repo()
     job = repo.enqueue("transient_test", {}, max_attempts=5)
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    requeued = _job_reached(repo, job["id"], status="queued", attempts=1)
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=requeued))
 
     row = repo.get(job["id"])
     assert row["status"] == "queued", "a transient failure on an opted-in kind must requeue, not finalize"
@@ -594,7 +615,8 @@ def test_non_transient_error_still_finalizes_even_when_kind_opts_in(worker_db):
     repo = jobs_repo()
     job = repo.enqueue("transient_test", {}, max_attempts=5)
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    finalized = _job_reached(repo, job["id"], status="failed")
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=finalized))
 
     row = repo.get(job["id"])
     assert row["status"] == "failed"
@@ -651,7 +673,8 @@ def test_lane_slot_survives_transient_claim_next_failure(worker_db, monkeypatch)
     register_kind(JobKind(name="flaky_test", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
     job = real_repo.enqueue("flaky_test", {})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.5))
+    completed = _job_reached(real_repo, job["id"], status="done")
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.5, until=completed))
 
     assert calls["n"] >= 2, "expected at least one failed claim_next() attempt followed by a retry"
     assert ran["done"] is True, "lane slot never recovered from the transient failure"
@@ -693,7 +716,8 @@ def test_unregistered_kind_is_terminally_failed_without_retry(worker_db, monkeyp
 
     monkeypatch.setattr(runtime_mod, "_jobs_repo", lambda: DriftingRepo())
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3))
+    finalized = _job_reached(real_repo, job["id"], status="failed")
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3, until=finalized))
 
     row = real_repo.get(job["id"])
     assert row["status"] == "failed"
@@ -966,7 +990,8 @@ def test_worker_loop_reaps_stuck_jobs(worker_db):
     assert claimed is not None
     assert repo.get(job["id"])["status"] == "running"
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3))
+    reaped = _job_reached(repo, job["id"], status="failed")
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3, until=reaped))
 
     row = repo.get(job["id"])
     assert row["status"] == "failed"
@@ -1097,6 +1122,11 @@ def _metric_value(name, **labels):
     return None
 
 
+def _metric_rose(name, before, **labels):
+    """An ``until`` predicate for ``_run_and_cancel``: the sample went past ``before``."""
+    return lambda: (_metric_value(name, **labels) or 0.0) > before
+
+
 def test_worker_loop_records_claims_total(worker_db):
     from app.worker.registry import LIGHT_LANE, JobKind, register_kind
     from app.worker.runtime import worker_loop
@@ -1108,7 +1138,8 @@ def test_worker_loop_records_claims_total(worker_db):
 
     before = _metric_value("agnes_job_claims_total", kind="metrics_claim_e2e") or 0.0
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    claim_recorded = _metric_rose("agnes_job_claims_total", before, kind="metrics_claim_e2e")
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=claim_recorded))
 
     after = _metric_value("agnes_job_claims_total", kind="metrics_claim_e2e")
     assert after == before + 1.0
@@ -1125,7 +1156,15 @@ def test_worker_loop_records_duration_and_done_outcome(worker_db):
 
     before_count = _metric_value("agnes_job_duration_seconds_count", kind="metrics_duration_ok", outcome="done") or 0.0
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0.4,
+            until=_metric_rose(
+                "agnes_job_duration_seconds_count", before_count, kind="metrics_duration_ok", outcome="done"
+            ),
+        )
+    )
 
     assert repo.get(job["id"])["status"] == "done"
     after_count = _metric_value("agnes_job_duration_seconds_count", kind="metrics_duration_ok", outcome="done")
@@ -1151,7 +1190,15 @@ def test_worker_loop_records_duration_and_failed_outcome(worker_db):
         _metric_value("agnes_job_failures_total", kind="metrics_duration_fail", reason="RuntimeError") or 0.0
     )
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0.4,
+            until=_metric_rose(
+                "agnes_job_failures_total", before_failures, kind="metrics_duration_fail", reason="RuntimeError"
+            ),
+        )
+    )
 
     after_duration = _metric_value("agnes_job_duration_seconds_count", kind="metrics_duration_fail", outcome="failed")
     after_failures = _metric_value("agnes_job_failures_total", kind="metrics_duration_fail", reason="RuntimeError")
@@ -1191,7 +1238,7 @@ def test_agent_response_completion_notifies_webhooks(worker_db, monkeypatch):
     register_kind(JobKind(name="agent_response", handler=lambda payload: {"answer": "hi"}, lane=LIGHT_LANE))
     job = jobs_repo().enqueue("agent_response", {"agent_id": "agent-1"})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=lambda: calls))
 
     assert calls == [("agent-1", job["id"], "completed")]
 
@@ -1211,7 +1258,7 @@ def test_agent_response_terminal_failure_notifies_webhooks(worker_db, monkeypatc
     register_kind(JobKind(name="agent_response", handler=boom, lane=LIGHT_LANE, retry_in_seconds=None))
     job = jobs_repo().enqueue("agent_response", {"agent_id": "agent-1"}, max_attempts=5)
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=lambda: calls))
 
     assert jobs_repo().get(job["id"])["status"] == "failed"
     assert calls == [("agent-1", job["id"], "failed")]
@@ -1320,7 +1367,7 @@ def test_reap_exhausted_notifies_failed_webhook(worker_db, monkeypatch):
     claimed = repo.claim_next(kinds=["agent_response"], worker_id="dead-worker", lease_seconds=-5)
     assert claimed is not None
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3))
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3, until=lambda: calls))
 
     row = repo.get(job["id"])
     assert row["status"] == "failed"
@@ -1397,7 +1444,7 @@ def test_exhausted_corpus_extraction_job_closes_its_extraction_run(worker_db, mo
     repo = jobs_repo()
     job = repo.enqueue("corpus-extraction", {"connection_id": "conn-1"}, max_attempts=25)
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=lambda: calls))
 
     assert repo.get(job["id"])["status"] == "failed"
     assert calls == [(job["id"], "crawl exploded")]
@@ -1417,7 +1464,7 @@ def test_reap_exhausted_corpus_extraction_closes_its_extraction_run(worker_db, m
     claimed = repo.claim_next(kinds=["corpus-extraction"], worker_id="dead-worker", lease_seconds=-5)
     assert claimed is not None
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3))
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3, until=lambda: calls))
 
     row = repo.get(job["id"])
     assert row["status"] == "failed"
@@ -1660,7 +1707,7 @@ def test_facts_extraction_completion_runs_the_continuation_check_after_complete(
     )
     job = jobs_repo().enqueue("sharepoint-facts-extraction", {"connection_id": "conn-1"})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=lambda: calls))
 
     assert calls == [{"connection_id": "conn-1", "original_job_id": job["id"], "original_status_when_called": "done"}]
 
@@ -1692,7 +1739,7 @@ def test_agent_response_fail_notifies_despite_retry_config_when_attempts_exhaust
     register_kind(JobKind(name="agent_response", handler=boom, lane=LIGHT_LANE, retry_in_seconds=300))
     job = jobs_repo().enqueue("agent_response", {"agent_id": "agent-1"}, max_attempts=1)
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=lambda: calls))
 
     assert jobs_repo().get(job["id"])["status"] == "failed"
     assert calls == [("agent-1", job["id"], "failed")]
@@ -1784,7 +1831,10 @@ def test_worker_loop_no_handler_records_failure_metric(worker_db, monkeypatch):
 
     before = _metric_value("agnes_job_failures_total", kind="other", reason="no-registered-handler") or 0.0
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3))
+    failure_recorded = _metric_rose("agnes_job_failures_total", before, kind="other", reason="no-registered-handler")
+    asyncio.run(
+        _run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3, until=failure_recorded)
+    )
 
     after = _metric_value("agnes_job_failures_total", kind="other", reason="no-registered-handler")
     assert after == before + 1.0
