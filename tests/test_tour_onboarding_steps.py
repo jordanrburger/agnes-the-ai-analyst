@@ -476,9 +476,11 @@ def test_explore_your_library_is_completed_by_visiting_the_library():
     step = meta.split("explored_stack: {", 1)[1].split("\n  },", 1)[0]
     assert 'href: "/library"' in step
     assert "tour:" not in step
-    # ...and the page render is what records it.
-    router = Path("app/web/router.py").read_text(encoding="utf-8")
-    handler = router.split("async def library_page(", 1)[1].split("\nasync def ", 1)[0]
+    # ...and the page render is what records it. `library_page` now delegates
+    # its row-gathering (and this bookkeeping call) to
+    # `app/library_model.py::build_library_model` — see that module's docstring.
+    library_model = Path("app/library_model.py").read_text(encoding="utf-8")
+    handler = library_model.split("def build_library_model(", 1)[1]
     assert "mark_journey(uid, explored_stack=True)" in handler
 
 

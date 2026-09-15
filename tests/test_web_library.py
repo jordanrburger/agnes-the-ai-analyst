@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-import pytest
-
 import io
+from pathlib import Path
+
+import pytest
 
 # Glyph path fragments (mirror macros/_catalog_card.html kind_glyph).
 _DOC_GLYPH = "M7 4h7l4 4v12H7z"  # single document — a one-file artifact
@@ -1347,12 +1347,15 @@ def test_the_agent_template_band_link_survives_the_definitions_move():
     """
     from pathlib import Path
 
-    router = Path("app/web/router.py").read_text(encoding="utf-8")
+    # The row-gathering body that populates `band_link` moved out of the
+    # route into `app/library_model.py::build_library_model` — see that
+    # module's docstring — so this now reads the model, not the route.
+    model_src = Path("app/library_model.py").read_text(encoding="utf-8")
     src = Path("app/web/templates/library.html").read_text(encoding="utf-8")
 
-    # 1. the router still populates it for the agent section
-    assert '"band_link": (' in router
-    assert '{"href": "/agents?from_template=1", "label": "Start from a template"}' in router
+    # 1. the model still populates it for the agent section
+    assert '"band_link": (' in model_src
+    assert '{"href": "/agents?from_template=1", "label": "Start from a template"}' in model_src
 
     # 2. the macro exists, and renders the link as a real anchor
     macro = src.split("{% macro band_link(link) %}", 1)[1].split("{% endmacro %}", 1)[0]
@@ -1394,7 +1397,7 @@ def test_one_unreadable_count_does_not_erase_the_definitions_row(seeded_app, mon
     number."""
     _seed_definitions(metrics=2, terms=3)
 
-    import app.web.router as router
+    from app.web import router
 
     def _boom(*a, **k):
         raise RuntimeError("metric table unavailable")
