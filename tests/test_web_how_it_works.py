@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import pytest
 
+from app.web.agent_registry import connect_agents
+
 # One per TOC entry, in page order. Renaming any of these breaks an inbound
 # link, so they are asserted individually rather than as a loose count.
 SECTION_IDS = [
@@ -96,16 +98,15 @@ def test_connector_url_box_migrated(page):
     assert "Connector URL" in page
 
 
-@pytest.mark.parametrize(
-    "tool",
-    ["claude-code", "claude-desktop", "claude-web", "cursor", "vscode", "chatgpt"],
-)
+@pytest.mark.parametrize("tool", [a.id for a in connect_agents()])
 def test_all_six_tool_tabs_migrated(page, tool):
-    """All six per-tool panels survive the move.
+    """Every registered connector guide survives as a tab + panel (six today).
 
     Six was a deliberate call over "top two + More tools": measured against
     the real `.aic-tab` metrics the strip needs ~640px inside an 860px column,
-    so every tool stays one click away with no overflow.
+    so every tool stays one click away with no overflow. The ids are the
+    registry's — `claude-ai` and `vscode-copilot`, not the retired
+    `claude-web` / `vscode`.
     """
     assert f'data-panel="{tool}"' in page
     assert f'data-tab="{tool}"' in page

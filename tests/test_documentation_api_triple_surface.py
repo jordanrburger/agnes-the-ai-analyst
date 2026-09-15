@@ -1069,6 +1069,18 @@ _EXEMPT: dict[str, str] = {
     # It used to be in both places — an inline prose entry here and the
     # constant there — and a dict keeps the LAST value, so this one was dead
     # text that read like the live justification.
+    "/api/me/setup-code": (
+        "browser-session mint behind the /home universal setup prompt — a signed-in "
+        "person's page asks for a single-use code that the CLI then consumes via "
+        "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
+        "already, so minting a code from there is meaningless"
+    ),
+    "/api/me/onboarding-status": (
+        "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
+        "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
+        "agent runs inside an installed workspace, so it is past onboarding by "
+        "construction — a tool for it would answer a question it cannot ask"
+    ),
     "/api/admin/users/{user_id}/library-preview": (
         "feeds the Simulate lens's Library-shaped preview on /admin/access — "
         "a projection of another person's /library page, meaningful only "

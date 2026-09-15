@@ -764,4 +764,77 @@ grep -qF "# apps-subdomain fragment pre-existing" "$tmp/opt/agnes/Caddyfile" \
 echo "OK: L — no extract container with a subdomain base: WARN-and-keep-existing, tick completes, no network fetch"
 rm -rf "$tmp"
 
+# =====================================================================
+# Scenario M: AGNES_UPGRADE_MAX_DEFER_SECONDS=0 — the defer guard is off,
+# so a locked sync no longer holds the upgrade back at all. This is the
+# dev-instance setting: an interrupted refresh is re-run by the scheduler,
+# while a deploy that waits on it is what actually costs time.
+# =====================================================================
+run_scenario M
+echo "AGNES_UPGRADE_MAX_DEFER_SECONDS=0" >> "$tmp/opt/agnes/.env"
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=single \
+    FAKE_SYNC_LOCKED=1 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "M: the tick must exit 0 (got $rc)"
+
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "M: the recreate must proceed despite sync/status being locked when the cap is 0"
+grep -q "defer disabled (AGNES_UPGRADE_MAX_DEFER_SECONDS=0)" "$transcript" \
+    || fail "M: the override must be logged, so an operator can see why a sync was interrupted"
+[ -f "$tmp/opt/agnes/.agnes-upgrade-deferred-since" ] \
+    && fail "M: nothing was deferred, so no defer marker may be written"
+echo "OK: M — AGNES_UPGRADE_MAX_DEFER_SECONDS=0 recreates despite a locked sync"
+rm -rf "$tmp"
+
+# =====================================================================
+# Scenario N: a positive cap defers the FIRST tick (recording when the
+# wait started) and recreates once the pending drift has waited longer
+# than the cap — the starvation bound. Default (unset) behavior is
+# scenario D above, which must stay an unbounded defer.
+# =====================================================================
+run_scenario N
+echo "AGNES_UPGRADE_MAX_DEFER_SECONDS=600" >> "$tmp/opt/agnes/.env"
+marker=$tmp/opt/agnes/.agnes-upgrade-deferred-since
+
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=single \
+    FAKE_SYNC_LOCKED=1 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "N: the first (deferred) tick must exit 0 (got $rc)"
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "N: the first tick is still inside the cap and must defer"
+[ -f "$marker" ] \
+    || fail "N: the first deferred tick must record when the wait started"
+
+# Back-date the marker past the cap: the same pending drift has now been
+# held back longer than the operator allows.
+printf '%s\n' "$(( $(date +%s) - 601 ))" > "$marker"
+: > "$transcript"
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=single \
+    FAKE_SYNC_LOCKED=1 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "N: the capped tick must exit 0 (got $rc)"
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "N: once the cap is exceeded the recreate must proceed despite the locked sync"
+grep -q "defer cap reached after" "$transcript" \
+    || fail "N: the cap breach must be logged with how long the upgrade waited"
+[ -f "$marker" ] \
+    && fail "N: a successful recreate must clear the marker so the next defer starts its own clock"
+echo "OK: N — a positive cap defers first, then recreates once the pending drift outlives it"
+rm -rf "$tmp"
+
 echo "OK"

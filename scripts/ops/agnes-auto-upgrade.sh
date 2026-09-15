@@ -93,6 +93,21 @@ AGNES_IMAGE_REPO="$(_env_get AGNES_IMAGE_REPO)"
 # startup-script.sh.tpl from the module's `extraction_worker_replicas`.
 # Default 1 when unset (an older release's .env, or the lane disabled).
 EXTRACTION_WORKER_REPLICAS="$(_env_get AGNES_EXTRACTION_WORKER_REPLICAS)"
+
+# Upper bound on how long the sync-defer guard below may hold a pending
+# upgrade back. Unset (the default) keeps the original behavior: defer for
+# as long as a sync or data-refresh keeps running. A busy instance whose
+# refresh schedule overlaps most ticks can starve a deploy indefinitely
+# that way — measured 19 minutes of consecutive deferrals on a dev box —
+# so an operator can cap it here. `0` never defers at all (the right value
+# for a dev instance, where losing an in-flight refresh costs nothing and
+# the scheduler re-runs it anyway); a positive value recreates once the
+# pending drift has waited that many seconds. Non-numeric input is treated
+# as unset, so a typo degrades to the safe, unbounded behavior.
+UPGRADE_MAX_DEFER_SECONDS="$(_env_get AGNES_UPGRADE_MAX_DEFER_SECONDS)"
+case "$UPGRADE_MAX_DEFER_SECONDS" in
+    ""|*[!0-9]*) UPGRADE_MAX_DEFER_SECONDS="" ;;
+esac
 export AGNES_TAG STATE_DIR COMPOSE_FILE SCHEDULER_API_TOKEN COMPOSE_PROFILES AGNES_IMAGE_REPO
 
 STATE_DIR="${STATE_DIR:-/data/state}"
@@ -888,6 +903,9 @@ fi
 # != marker. Lazily initialized so the first tick after this script lands
 # on a VM records the status quo instead of forcing a spurious recreate.
 CONFIG_MARKER=/opt/agnes/.agnes-config-applied
+# First-deferred-tick timestamp for the drift now pending (see the defer
+# guard below). Absent = nothing has been deferred since the last recreate.
+DEFER_MARKER=/opt/agnes/.agnes-upgrade-deferred-since
 if [ ! -f "$CONFIG_MARKER" ]; then
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
 fi
@@ -913,10 +931,32 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # sync_or_refresh_busy above): an unreachable app, an older release
     # without one of the endpoints, or a missing SCHEDULER_API_TOKEN
     # proceed with the upgrade rather than wedge on the previous version.
+    #
+    # AGNES_UPGRADE_MAX_DEFER_SECONDS bounds that wait (see the read near
+    # the top). The clock starts at the FIRST deferred tick for the current
+    # pending drift — recorded in DEFER_MARKER, cleared on every successful
+    # recreate — so the cap measures how long this specific upgrade has been
+    # held back, not how long the box has been up.
     if sync_or_refresh_busy; then
-        echo "$(date): sync/refresh in flight (${DEFER_REASON[*]}; pending: ${REASON[*]}) — deferring recreate to next tick"
-        logger -t agnes-auto-upgrade "deferred recreate: sync/refresh in flight (${DEFER_REASON[*]})"
-        exit 0
+        if [ "$UPGRADE_MAX_DEFER_SECONDS" = "0" ]; then
+            echo "$(date): sync/refresh in flight (${DEFER_REASON[*]}) but AGNES_UPGRADE_MAX_DEFER_SECONDS=0 — recreating anyway"
+            logger -t agnes-auto-upgrade "defer disabled (AGNES_UPGRADE_MAX_DEFER_SECONDS=0): recreating despite ${DEFER_REASON[*]}"
+        else
+            NOW_EPOCH=$(date +%s)
+            DEFER_SINCE=$(cat "$DEFER_MARKER" 2>/dev/null || true)
+            case "$DEFER_SINCE" in
+                ""|*[!0-9]*) DEFER_SINCE="$NOW_EPOCH"; printf '%s\n' "$NOW_EPOCH" > "$DEFER_MARKER" ;;
+            esac
+            DEFER_WAITED=$((NOW_EPOCH - DEFER_SINCE))
+            if [ -n "$UPGRADE_MAX_DEFER_SECONDS" ] && [ "$DEFER_WAITED" -ge "$UPGRADE_MAX_DEFER_SECONDS" ]; then
+                echo "$(date): sync/refresh in flight (${DEFER_REASON[*]}) but pending ${REASON[*]} has waited ${DEFER_WAITED}s (cap ${UPGRADE_MAX_DEFER_SECONDS}s) — recreating anyway"
+                logger -t agnes-auto-upgrade "defer cap reached after ${DEFER_WAITED}s: recreating despite ${DEFER_REASON[*]}"
+            else
+                echo "$(date): sync/refresh in flight (${DEFER_REASON[*]}; pending: ${REASON[*]}) — deferring recreate to next tick"
+                logger -t agnes-auto-upgrade "deferred recreate: sync/refresh in flight (${DEFER_REASON[*]})"
+                exit 0
+            fi
+        fi
     fi
 
     echo "$(date): change detected (${REASON[*]}) — recreating containers"
@@ -1011,6 +1051,8 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # Record the config hash that is now in effect — config drift is
     # declared against this marker on subsequent ticks.
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
+    # This drift is applied — the next deferral starts its own clock.
+    rm -f "$DEFER_MARKER"
     # (The image this recreate just superseded is collected by the GC at the
     # top of the next tick — 5 minutes, versus never on a box that stops
     # drifting. See the prune block above the pull.)
