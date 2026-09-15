@@ -134,9 +134,19 @@ user names, no customer URLs, no internal hostnames** — the repo is
 source-available. Attribution lives in the Linear issue and the internal
 channel, not in the diff.
 
-**The branch must carry the Linear issue ID.** Copy it from the issue; Linear
-generates one. A PR on a branch without it never links back, and the issue sits
-in In Progress forever while the work is actually merged.
+**The PR must carry the Linear issue ID, or it never links back** — the issue
+sits in In Progress forever while the work is merged. Two ways, either is
+enough:
+
+- the branch name carries it (Linear generates one on every issue), or
+- the **PR title or body** carries it — `TEAG-123`, or `Fixes TEAG-123`.
+
+Prefer the PR body. The repo's branches follow their own conventions
+(`claude/…`, `zs/…`, `feat/…`), and the identifier drops into the same slot
+that used to hold `Closes #123`. Checked on 15 Sep: of the 50 most recent pull
+requests on this repo, **zero** were linked to an issue, and not one branch
+name carried an identifier. The integration was connected the whole time; it
+simply had nothing to match on.
 
 ---
 
@@ -163,7 +173,7 @@ A batch is well triaged when:
 - every item names the build it was observed on;
 - duplicates are collapsed and carry a count of who hit them;
 - items that no longer reproduce are **closed with evidence**, not filed;
-- every `Fix` issue's branch name carries its Linear ID;
+- every `Fix` issue's PR carries its Linear ID, in the branch name or the body;
 - every open item has a lane, and the lane names someone who can actually
   close it;
 - nothing that merged is described as delivered.
@@ -174,7 +184,7 @@ A batch is well triaged when:
 |---|---|
 | file 10 issues from one channel sweep | you have not checked `main` yet |
 | write "seems to still be broken" | run it, then write what you saw |
-| give a branch a name without the Linear issue ID | the PR will never link back to the issue |
+| open a PR with no Linear ID in the branch or body | it will never link back — 0 of the last 50 PRs did |
 | open a second issue for a known problem | add a client label to the first |
 | report a count you did not recount | the count drifts upward every time |
 | call something delivered because it merged | those are different things — that is the whole point |
