@@ -203,19 +203,16 @@ final class VocabularyTests: XCTestCase {
     "Views/AgentMarkdownView.swift":
       "permanent — renders agent content, holds no chrome strings",
     "Views/ChatInspectorView.swift":
-      "permanent — developer-only protocol debug labels (Turn/Session/Raw fields), "
-        + "gated behind Developer mode by Task 9 but not itself rewritten to Vocabulary keys",
-    "Views/DesktopSettingsView.swift":
-      "carries forward SettingsView.swift's pre-existing CLI-path/authentication copy "
-        + "unmigrated; Task 9 adds the Developer switch and account block through "
-        + "Vocabulary but does not otherwise rewrite this screen",
+      "deferred to the final fix wave — developer-only protocol debug labels "
+        + "(Turn/Session/Raw fields); gated behind Developer mode by Task 9 but its own "
+        + "~15 field labels are not yet in the vocabulary catalog (fix round 1, Important 4)",
   ]
 
   /// Only decreases. A task migrating one of the entries above to
   /// `Vocabulary` must delete its `exempt` row AND lower this number in the
   /// same diff — the guard cannot go quietly vacuous again (fix round 1,
   /// Important 5).
-  private static let exemptCount = 5
+  private static let exemptCount = 4
 
   /// Spec 4: "views use keys, never literals." Recursively walks the whole
   /// `Sources/AgnesDesktop` tree (not just `Views/`, and not just its top

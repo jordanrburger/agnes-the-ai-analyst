@@ -1014,6 +1014,76 @@
       "vars": [],
       "rationale": "The desktop's own CLI path and developer switch; the web has no such screen."
     },
+    "desktop.settings_heading": {
+      "text": "Desktop settings",
+      "vars": [],
+      "rationale": "Fix round 1, Minor 1: the screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '…' belongs to the menu item that opens it, not to a page title."
+    },
+    "desktop.settings_lede": {
+      "text": "Connect the desktop app to the Agnes CLI already configured on this Mac.",
+      "vars": [],
+      "rationale": "The Desktop settings screen's own subheading, no web counterpart."
+    },
+    "desktop.cli_label": {
+      "text": "Agnes CLI",
+      "vars": [],
+      "rationale": "The CLI-path card's label on Desktop settings; no web counterpart."
+    },
+    "desktop.cli_path_hint": {
+      "text": "Leave the path empty to search the standard shell locations automatically.",
+      "vars": [],
+      "rationale": "Explains the executable-path field's auto-detect behavior; no web counterpart."
+    },
+    "desktop.cli_path_placeholder": {
+      "text": "Auto-detect Agnes CLI",
+      "vars": [],
+      "rationale": "The executable-path field's placeholder text; no web counterpart."
+    },
+    "desktop.cli_choose": {
+      "text": "Choose…",
+      "vars": [],
+      "rationale": "Opens the file picker for the CLI executable; no web counterpart."
+    },
+    "desktop.cli_check_again": {
+      "text": "Check again",
+      "vars": [],
+      "rationale": "Re-runs the CLI verify pass; no web counterpart."
+    },
+    "desktop.authentication_heading": {
+      "text": "Authentication stays with Agnes CLI",
+      "vars": [],
+      "rationale": "The authentication card's heading on Desktop settings; no web counterpart."
+    },
+    "desktop.account_heading": {
+      "text": "Account",
+      "vars": [],
+      "rationale": "The account card's heading on Desktop settings; no web counterpart."
+    },
+    "desktop.command_surface_lede": {
+      "text": "These are the only Agnes operations this build invokes.",
+      "vars": [],
+      "rationale": "The command-surface card's subheading inside the Developer section; no web counterpart."
+    },
+    "desktop.authentication_body": {
+      "text": "The desktop app never reads or stores your Agnes token. It launches the CLI, which uses the session created by agnes auth login and its configuration under ~/.config/agnes.",
+      "vars": [],
+      "rationale": "Fix round 1, Important 4: the authentication card's explanatory paragraph, named explicitly in the review even though the multi-line Text() call escaped the literal-scan pattern."
+    },
+    "desktop.command_surface_note": {
+      "text": "The two --jsonl invocations drive the Chat screen: one long-lived process per conversation, JSON commands on stdin, JSON records on stdout. The protocol reference is docs/cli-chat-jsonl.md in the Agnes repository.",
+      "vars": [],
+      "rationale": "The command-surface card's closing note about the two long-lived --jsonl invocations; no web counterpart."
+    },
+    "desktop.choose_cli_panel_title": {
+      "text": "Choose Agnes CLI",
+      "vars": [],
+      "rationale": "NSOpenPanel.title for the CLI executable picker; named in the fix round 1 review alongside the other CLI-path copy."
+    },
+    "desktop.choose_cli_panel_prompt": {
+      "text": "Choose",
+      "vars": [],
+      "rationale": "NSOpenPanel.prompt for the CLI executable picker."
+    },
     "desktop.developer": {
       "text": "Developer",
       "vars": [],

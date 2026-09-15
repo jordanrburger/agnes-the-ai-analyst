@@ -53,7 +53,6 @@ struct AgnesDesktopApp: App {
   @StateObject private var account = AccountModel()
   @Environment(\.openSettings) private var openSettings
   @Environment(\.openWindow) private var openWindow
-  @Environment(\.dismissWindow) private var dismissWindow
 
   var body: some Scene {
     // One `Window`, not a `WindowGroup`: a second window would mean a second
@@ -80,42 +79,33 @@ struct AgnesDesktopApp: App {
           openSettings()
           model.isDesktopSettingsPresented = false
         }
-        // Task 9, spec 3.6: the one-shot run window opens and closes with
-        // `keepsOneShotWindowOpen`, not with the raw `isOneShotWindowOpen`
-        // flag — an active run keeps the window (and its Stop control)
-        // open even after Developer mode goes off; only the menu vanishes.
-        .onChange(of: model.keepsOneShotWindowOpen) { _, isOpen in
-          if isOpen {
-            openWindow(id: AgnesWindowMetrics.oneShotWindowID)
-          } else {
-            dismissWindow(id: AgnesWindowMetrics.oneShotWindowID)
-          }
-        }
     }
     .defaultSize(
       width: AgnesWindowMetrics.defaultWidth, height: AgnesWindowMetrics.defaultHeight)
     .commands {
-      // Spec 3.6: "a Developer menu appears in the menu bar with One-shot
-      // run…, Show chat inspector … and Command surface" — the whole menu
-      // disappears with the switch. `CommandMenu` itself has no `.disabled`
-      // modifier, so every item inside is disabled individually instead —
-      // with `isDeveloperMenuVisible` off the menu title still shows, but
-      // it opens no functioning surface.
-      CommandMenu(Vocabulary.desktopDeveloper) {
-        Button(Vocabulary.desktopOneShotRun) { model.isOneShotWindowOpen = true }
-          .disabled(!model.isDeveloperMenuVisible)
-        Toggle(
-          Vocabulary.desktopDeveloperShowChatInspector,
-          isOn: Binding(
-            get: { model.isChatInspectorVisible },
-            set: { model.isChatInspectorVisible = $0 }
+      // Fix round 1, Critical 1 (ruling): the Developer menu is
+      // conditionally PRESENT, never merely greyed — with the switch off
+      // there must be no "Developer" title in the menu bar at all, since a
+      // visible-but-inert menu still advertises the hidden tools' names to
+      // every non-developer user. `@CommandsBuilder` supports a plain `if`,
+      // so wrapping the whole `CommandMenu` removes it wholesale.
+      if model.isDeveloperMenuVisible {
+        CommandMenu(Vocabulary.desktopDeveloper) {
+          Button(Vocabulary.desktopOneShotRun) {
+            model.isOneShotWindowOpen = true
+            openWindow(id: AgnesWindowMetrics.oneShotWindowID)
+          }
+          Toggle(
+            Vocabulary.desktopDeveloperShowChatInspector,
+            isOn: Binding(
+              get: { model.isChatInspectorVisible },
+              set: { model.isChatInspectorVisible = $0 }
+            )
           )
-        )
-        .disabled(!model.isDeveloperMenuVisible)
-        Button(Vocabulary.desktopDeveloperCommandSurface) {
-          model.isDesktopSettingsPresented = true
+          Button(Vocabulary.desktopDeveloperCommandSurface) {
+            model.isDesktopSettingsPresented = true
+          }
         }
-        .disabled(!model.isDeveloperMenuVisible)
       }
     }
 
@@ -129,18 +119,63 @@ struct AgnesDesktopApp: App {
     // Task 9, spec 3.6: the Developer menu's "One-shot run…" — the existing
     // isolated-run screen, now reachable only behind Developer mode, opened
     // as its own window rather than the mainWindowID destination it used to
-    // be. Presentation is driven entirely by `keepsOneShotWindowOpen` above,
-    // so this window body never checks `model.isDeveloperModeEnabled` on its
-    // own — that would race with the "keep it open during an active run"
-    // rule.
+    // be.
+    //
+    // Fix round 1, Critical 3 + Important 3 (ruling): `isOneShotWindowOpen`
+    // must follow the REAL window (cleared on close, via `onDisappear`
+    // below — the app has no separate NSWindow-delegate plumbing to hook
+    // instead), and the window body itself gates on
+    // `model.keepsOneShotWindowOpen` at appear time so macOS window
+    // restoration or its automatic "Window" menu entry cannot revive this
+    // screen with the switch off and no run active: an appearance that
+    // fails the gate renders nothing and immediately dismisses itself.
+    // Turning the switch off while the window is already open does NOT
+    // dismiss it (Important 1 ruling) — that path never touches
+    // `isOneShotWindowOpen`, so this gate only ever fires on a fresh
+    // appearance, not on an existing, already-visible session.
     Window(Vocabulary.desktopOneShotRun, id: AgnesWindowMetrics.oneShotWindowID) {
-      ChatWorkspaceView(model: model)
-        .navigationSubtitle(Vocabulary.desktopOneShotRunLede)
-        .frame(
-          minWidth: AgnesWindowMetrics.oneShotMinWidth,
-          minHeight: AgnesWindowMetrics.oneShotMinHeight)
+      OneShotRunWindowContent(model: model)
     }
     .defaultSize(
       width: AgnesWindowMetrics.oneShotMinWidth, height: AgnesWindowMetrics.oneShotMinHeight)
+  }
+}
+
+/// The one-shot window's content, split out so it can gate its own
+/// appearance independently of the menu action that (usually) opens it —
+/// fix round 1, Critical 3 + Important 3.
+private struct OneShotRunWindowContent: View {
+  @ObservedObject var model: AppModel
+  @Environment(\.dismissWindow) private var dismissWindow
+
+  var body: some View {
+    Group {
+      if model.keepsOneShotWindowOpen {
+        ChatWorkspaceView(model: model)
+          .navigationSubtitle(Vocabulary.desktopOneShotRunLede)
+      } else {
+        // A revived window (restoration, the automatic Window menu) with
+        // the switch off and no run active: an empty, closing state rather
+        // than the developer screen.
+        Color.clear
+      }
+    }
+    .frame(
+      minWidth: AgnesWindowMetrics.oneShotMinWidth,
+      minHeight: AgnesWindowMetrics.oneShotMinHeight)
+    .onAppear {
+      guard model.keepsOneShotWindowOpen else {
+        model.isOneShotWindowOpen = false
+        dismissWindow(id: AgnesWindowMetrics.oneShotWindowID)
+        return
+      }
+      model.isOneShotWindowOpen = true
+    }
+    .onDisappear {
+      // The only place `isOneShotWindowOpen` is cleared on a real,
+      // user-initiated close (Cmd+W, the red-dot button, or Close from the
+      // Window menu) — fix round 1, Critical 3.
+      model.isOneShotWindowOpen = false
+    }
   }
 }

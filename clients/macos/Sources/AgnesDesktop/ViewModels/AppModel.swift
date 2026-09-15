@@ -66,13 +66,13 @@ final class AppModel: ObservableObject {
   @Published var selectedDestination: Destination = .chat
   @Published var preferredExecutablePath: String {
     didSet {
-      UserDefaults.standard.set(preferredExecutablePath, forKey: Self.executablePathKey)
+      defaults.set(preferredExecutablePath, forKey: Self.executablePathKey)
       invalidateCLISelection()
     }
   }
   @Published var agentSlug: String {
     didSet {
-      UserDefaults.standard.set(agentSlug, forKey: Self.agentSlugKey)
+      defaults.set(agentSlug, forKey: Self.agentSlugKey)
       if oldValue != agentSlug {
         agentUsage = nil
         agentUsageError = nil
@@ -98,7 +98,7 @@ final class AppModel: ObservableObject {
   // MARK: - Navigation, rail and search (Task 3, spec 3.1/5.9)
 
   @Published var isRailCollapsed: Bool {
-    didSet { UserDefaults.standard.set(isRailCollapsed, forKey: Self.railCollapsedKey) }
+    didSet { defaults.set(isRailCollapsed, forKey: Self.railCollapsedKey) }
   }
   @Published var railSearchTerm = ""
   @Published private(set) var searchResults: SearchResponse?
@@ -115,6 +115,12 @@ final class AppModel: ObservableObject {
   /// persisted per machine" — never per account, so signing out never
   /// resets it.
   @Published private(set) var isDeveloperModeEnabled: Bool
+  /// Tracks the REAL window: `true` only while the one-shot window is
+  /// actually on screen. The window's own `onAppear`/`onDisappear` (in
+  /// `AgnesDesktopApp`) are the only writers besides the Developer menu's
+  /// "One-shot run…" action — fix round 1, Critical 3: previously nothing
+  /// ever cleared this on a user-initiated close, so the menu action became
+  /// a permanent no-op after the first close.
   @Published var isOneShotWindowOpen = false
   /// Backing store for the inspector toggle; the public property refuses to
   /// report `true` while the switch is off, so no path can leave a protocol
@@ -124,33 +130,46 @@ final class AppModel: ObservableObject {
   var isChatInspectorVisible: Bool {
     get { isDeveloperModeEnabled && wantsChatInspector }
     set {
-      wantsChatInspector = newValue
+      // Fix round 1, Minor 3: `ObservableObject`'s contract is
+      // will-change-BEFORE-change; sending after mutating happened to work
+      // only because SwiftUI reads the value on its next render pass.
       objectWillChange.send()
+      wantsChatInspector = newValue
     }
   }
 
   var isDeveloperMenuVisible: Bool { isDeveloperModeEnabled }
 
-  /// Spec 3.6: an active one-shot run keeps its window (and its Stop) even
-  /// after the switch goes off; only the menu disappears.
-  var keepsOneShotWindowOpen: Bool {
-    isOneShotWindowOpen && (isDeveloperModeEnabled || isRunningAgent)
-  }
+  /// Whether the one-shot window is currently ALLOWED to exist — used only
+  /// by the window scene's own appear-time gate (`AgnesDesktopApp`), never
+  /// to force-close an already-open window. Fix round 1, Important 1
+  /// (ruling): turning the switch off leaves an already-open window alone
+  /// until the user closes it — including after an active run finishes —
+  /// so this is deliberately independent of `isOneShotWindowOpen`.
+  var keepsOneShotWindowOpen: Bool { isDeveloperModeEnabled || isRunningAgent }
 
   func setDeveloperMode(_ enabled: Bool) {
     isDeveloperModeEnabled = enabled
-    UserDefaults.standard.set(enabled, forKey: Self.developerModeKey)
+    defaults.set(enabled, forKey: Self.developerModeKey)
     if !enabled {
       wantsChatInspector = false
-      if !isRunningAgent { isOneShotWindowOpen = false }
+      // Fix round 1, Important 1 (ruling): do NOT touch
+      // `isOneShotWindowOpen` here — an already-open window (and any run in
+      // it) is left alone until the user closes it themselves; only the
+      // Developer menu disappears.
     }
   }
 
-  /// Test seam: flips `isRunningAgent` without going through a real CLI
-  /// call, so `DeveloperModeTests` can exercise the "keeps the window open
-  /// while a run is active" rule in isolation.
-  func beginRunForTesting() { isRunningAgent = true }
-  func finishRunForTesting() { isRunningAgent = false }
+  #if DEBUG
+    /// Test seam: flips `isRunningAgent` without going through a real CLI
+    /// call, so `DeveloperModeTests` can exercise the "keeps the window
+    /// open while a run is active" rule in isolation. Fix round 1, Minor 4:
+    /// `isRunningAgent` is otherwise `private(set)` precisely so only the
+    /// run pipeline can move it — gating these two mutators to debug builds
+    /// keeps that guarantee in a shipped Release binary.
+    func beginRunForTesting() { isRunningAgent = true }
+    func finishRunForTesting() { isRunningAgent = false }
+  #endif
 
   private static let railCollapsedKey = "agnesRailCollapsed"
   /// Spec 5.9's default page size for the rail's search popover.
@@ -162,6 +181,10 @@ final class AppModel: ObservableObject {
   /// per machine, never namespaced by account.
   static let developerModeKey = "agnesDeveloperMode"
   private let cli: any AgnesCLIProviding
+  /// Fix round 1, Important 2: injectable so tests never touch
+  /// `UserDefaults.standard` (matching the pattern `AccountModel`/
+  /// `RefreshCoordinator` already use for their own dependencies).
+  private let defaults: UserDefaults
   /// `private(set)`: the getter stays internal (default), so the rail, the
   /// user menu and every screen from Task 4 on can read the resolved
   /// executable — re-resolving it per view would let two screens disagree
@@ -181,14 +204,16 @@ final class AppModel: ObservableObject {
     cli: any AgnesCLIProviding = AgnesCLIClient(),
     linkOpener: @escaping (String?, String) -> Void = { webUrl, path in
       WebLinkOpener.open(webUrl: webUrl, path: path)
-    }
+    },
+    defaults: UserDefaults = .standard
   ) {
     self.cli = cli
     self.linkOpener = linkOpener
-    preferredExecutablePath = UserDefaults.standard.string(forKey: Self.executablePathKey) ?? ""
-    agentSlug = UserDefaults.standard.string(forKey: Self.agentSlugKey) ?? ""
-    isRailCollapsed = UserDefaults.standard.bool(forKey: Self.railCollapsedKey)
-    isDeveloperModeEnabled = UserDefaults.standard.bool(forKey: Self.developerModeKey)
+    self.defaults = defaults
+    preferredExecutablePath = defaults.string(forKey: Self.executablePathKey) ?? ""
+    agentSlug = defaults.string(forKey: Self.agentSlugKey) ?? ""
+    isRailCollapsed = defaults.bool(forKey: Self.railCollapsedKey)
+    isDeveloperModeEnabled = defaults.bool(forKey: Self.developerModeKey)
   }
 
   var resolvedExecutablePath: String? { executableURL?.path }

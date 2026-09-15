@@ -17,10 +17,10 @@ struct DesktopSettingsView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         VStack(alignment: .leading, spacing: 6) {
-          Text(Vocabulary.desktopSettings)
+          Text(Vocabulary.desktopSettingsHeading)
             .font(.system(size: 27, weight: .bold))
             .foregroundStyle(AgnesTheme.text)
-          Text("Connect the desktop app to the Agnes CLI already configured on this Mac.")
+          Text(Vocabulary.desktopSettingsLede)
             .font(.system(size: 14))
             .foregroundStyle(AgnesTheme.textSecondary)
         }
@@ -48,10 +48,10 @@ struct DesktopSettingsView: View {
     VStack(alignment: .leading, spacing: 16) {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
-          Label("Agnes CLI", systemImage: "terminal")
+          Label(Vocabulary.desktopCliLabel, systemImage: "terminal")
             .font(.headline)
             .foregroundStyle(AgnesTheme.text)
-          Text("Leave the path empty to search the standard shell locations automatically.")
+          Text(Vocabulary.desktopCliPathHint)
             .font(.caption)
             .foregroundStyle(AgnesTheme.textMuted)
         }
@@ -60,7 +60,7 @@ struct DesktopSettingsView: View {
       }
 
       HStack(spacing: 9) {
-        TextField("Auto-detect Agnes CLI", text: $app.preferredExecutablePath)
+        TextField(Vocabulary.desktopCliPathPlaceholder, text: $app.preferredExecutablePath)
           .textFieldStyle(.plain)
           .font(.system(size: 13, design: .monospaced))
           .padding(.horizontal, 12)
@@ -72,13 +72,13 @@ struct DesktopSettingsView: View {
           }
           .disabled(app.hasActiveCLICommand)
 
-        Button("Choose…") {
+        Button(Vocabulary.desktopCliChoose) {
           chooseExecutable()
         }
         .buttonStyle(AgnesSecondaryButtonStyle())
         .disabled(app.hasActiveCLICommand)
 
-        Button("Check again") {
+        Button(Vocabulary.desktopCliCheckAgain) {
           Task { await app.verifyCLI() }
         }
         .buttonStyle(AgnesPrimaryButtonStyle())
@@ -108,13 +108,11 @@ struct DesktopSettingsView: View {
 
   private var authenticationCard: some View {
     VStack(alignment: .leading, spacing: 13) {
-      Label("Authentication stays with Agnes CLI", systemImage: "lock.shield")
+      Label(Vocabulary.desktopAuthenticationHeading, systemImage: "lock.shield")
         .font(.headline)
         .foregroundStyle(AgnesTheme.text)
 
-      Text(
-        "The desktop app never reads or stores your Agnes token. It launches the CLI, which uses the session created by agnes auth login and its configuration under ~/.config/agnes."
-      )
+      Text(Vocabulary.desktopAuthenticationBody)
       .font(.system(size: 14))
       .foregroundStyle(AgnesTheme.textSecondary)
       .fixedSize(horizontal: false, vertical: true)
@@ -123,15 +121,18 @@ struct DesktopSettingsView: View {
   }
 
   /// Spec 3.6/3.8: name, email, instance web URL and Sign out — reachable
-  /// from Desktop settings as well as the user menu.
+  /// from Desktop settings as well as the user menu. Fix round 1, Minor 2:
+  /// this screen is explicitly reachable "before the CLI is configured or
+  /// signed in" (spec 3.6), so the signed-out case gets its own affordance
+  /// rather than silently rendering nothing.
   @ViewBuilder
   private var accountCard: some View {
-    if let identity = account.identity {
-      VStack(alignment: .leading, spacing: 13) {
-        Label("Account", systemImage: "person.crop.circle")
-          .font(.headline)
-          .foregroundStyle(AgnesTheme.text)
+    VStack(alignment: .leading, spacing: 13) {
+      Label(Vocabulary.desktopAccountHeading, systemImage: "person.crop.circle")
+        .font(.headline)
+        .foregroundStyle(AgnesTheme.text)
 
+      if let identity = account.identity {
         VStack(alignment: .leading, spacing: 4) {
           Text(identity.name)
             .font(.system(size: 14, weight: .semibold))
@@ -151,20 +152,31 @@ struct DesktopSettingsView: View {
         }
         .buttonStyle(AgnesSecondaryButtonStyle())
         .disabled(account.isBusy)
-      }
-      .agnesCard(padding: 20)
-      .confirmationDialog(
-        Vocabulary.accountSignOut,
-        isPresented: $isSignOutConfirmationPresented
-      ) {
-        Button(Vocabulary.accountSignOut, role: .destructive) {
+      } else {
+        Text(Vocabulary.accountSignedOutLede)
+          .font(.system(size: 13))
+          .foregroundStyle(AgnesTheme.textSecondary)
+
+        Button(Vocabulary.accountSignIn) {
           guard let executable = app.executableURL else { return }
-          Task { await account.signOut(executable: executable) }
+          Task { await account.signIn(executable: executable) }
         }
-        Button(Vocabulary.commonCancel, role: .cancel) {}
-      } message: {
-        Text(Vocabulary.accountSignOutConfirmation)
+        .buttonStyle(AgnesPrimaryButtonStyle())
+        .disabled(app.executableURL == nil || account.isBusy)
       }
+    }
+    .agnesCard(padding: 20)
+    .confirmationDialog(
+      Vocabulary.accountSignOut,
+      isPresented: $isSignOutConfirmationPresented
+    ) {
+      Button(Vocabulary.accountSignOut, role: .destructive) {
+        guard let executable = app.executableURL else { return }
+        Task { await account.signOut(executable: executable) }
+      }
+      Button(Vocabulary.commonCancel, role: .cancel) {}
+    } message: {
+      Text(Vocabulary.accountSignOutConfirmation)
     }
   }
 
@@ -199,7 +211,7 @@ struct DesktopSettingsView: View {
       Label(Vocabulary.desktopDeveloperCommandSurface, systemImage: "chevron.left.forwardslash.chevron.right")
         .font(.headline)
         .foregroundStyle(AgnesTheme.text)
-      Text("These are the only Agnes operations this build invokes.")
+      Text(Vocabulary.desktopCommandSurfaceLede)
         .font(.caption)
         .foregroundStyle(AgnesTheme.textMuted)
 
@@ -217,11 +229,7 @@ struct DesktopSettingsView: View {
         command("agnes chat --session <session-id> --jsonl")
       }
 
-      Text(
-        "The two --jsonl invocations drive the Chat screen: one long-lived process per "
-          + "conversation, JSON commands on stdin, JSON records on stdout. The protocol "
-          + "reference is docs/cli-chat-jsonl.md in the Agnes repository."
-      )
+      Text(Vocabulary.desktopCommandSurfaceNote)
       .font(.caption)
       .foregroundStyle(AgnesTheme.textMuted)
       .fixedSize(horizontal: false, vertical: true)
@@ -242,8 +250,8 @@ struct DesktopSettingsView: View {
 
   private func chooseExecutable() {
     let panel = NSOpenPanel()
-    panel.title = "Choose Agnes CLI"
-    panel.prompt = "Choose"
+    panel.title = Vocabulary.desktopChooseCliPanelTitle
+    panel.prompt = Vocabulary.desktopChooseCliPanelPrompt
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = false

@@ -185,6 +185,20 @@ public enum Vocabulary {
   public static let chatUploadConfirm = "Upload"
 
   public static let desktopSettings = "Desktop settings…"
+  public static let desktopSettingsHeading = "Desktop settings"
+  public static let desktopSettingsLede = "Connect the desktop app to the Agnes CLI already configured on this Mac."
+  public static let desktopCliLabel = "Agnes CLI"
+  public static let desktopCliPathHint = "Leave the path empty to search the standard shell locations automatically."
+  public static let desktopCliPathPlaceholder = "Auto-detect Agnes CLI"
+  public static let desktopCliChoose = "Choose…"
+  public static let desktopCliCheckAgain = "Check again"
+  public static let desktopAuthenticationHeading = "Authentication stays with Agnes CLI"
+  public static let desktopAccountHeading = "Account"
+  public static let desktopCommandSurfaceLede = "These are the only Agnes operations this build invokes."
+  public static let desktopAuthenticationBody = "The desktop app never reads or stores your Agnes token. It launches the CLI, which uses the session created by agnes auth login and its configuration under ~/.config/agnes."
+  public static let desktopCommandSurfaceNote = "The two --jsonl invocations drive the Chat screen: one long-lived process per conversation, JSON commands on stdin, JSON records on stdout. The protocol reference is docs/cli-chat-jsonl.md in the Agnes repository."
+  public static let desktopChooseCliPanelTitle = "Choose Agnes CLI"
+  public static let desktopChooseCliPanelPrompt = "Choose"
   public static let desktopDeveloper = "Developer"
   public static let desktopDeveloperShowTools = "Show developer tools"
   public static let desktopDeveloperShowChatInspector = "Show chat inspector"
@@ -252,6 +266,20 @@ public enum Vocabulary {
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
     VocabularyException(key: "desktop.settings", text: "Desktop settings…", rationale: "The desktop's own CLI path and developer switch; the web has no such screen."),
+    VocabularyException(key: "desktop.settings_heading", text: "Desktop settings", rationale: "Fix round 1, Minor 1: the screen's own heading needs an ellipsis-free key distinct from desktop.settings, whose trailing '…' belongs to the menu item that opens it, not to a page title."),
+    VocabularyException(key: "desktop.settings_lede", text: "Connect the desktop app to the Agnes CLI already configured on this Mac.", rationale: "The Desktop settings screen's own subheading, no web counterpart."),
+    VocabularyException(key: "desktop.cli_label", text: "Agnes CLI", rationale: "The CLI-path card's label on Desktop settings; no web counterpart."),
+    VocabularyException(key: "desktop.cli_path_hint", text: "Leave the path empty to search the standard shell locations automatically.", rationale: "Explains the executable-path field's auto-detect behavior; no web counterpart."),
+    VocabularyException(key: "desktop.cli_path_placeholder", text: "Auto-detect Agnes CLI", rationale: "The executable-path field's placeholder text; no web counterpart."),
+    VocabularyException(key: "desktop.cli_choose", text: "Choose…", rationale: "Opens the file picker for the CLI executable; no web counterpart."),
+    VocabularyException(key: "desktop.cli_check_again", text: "Check again", rationale: "Re-runs the CLI verify pass; no web counterpart."),
+    VocabularyException(key: "desktop.authentication_heading", text: "Authentication stays with Agnes CLI", rationale: "The authentication card's heading on Desktop settings; no web counterpart."),
+    VocabularyException(key: "desktop.account_heading", text: "Account", rationale: "The account card's heading on Desktop settings; no web counterpart."),
+    VocabularyException(key: "desktop.command_surface_lede", text: "These are the only Agnes operations this build invokes.", rationale: "The command-surface card's subheading inside the Developer section; no web counterpart."),
+    VocabularyException(key: "desktop.authentication_body", text: "The desktop app never reads or stores your Agnes token. It launches the CLI, which uses the session created by agnes auth login and its configuration under ~/.config/agnes.", rationale: "Fix round 1, Important 4: the authentication card's explanatory paragraph, named explicitly in the review even though the multi-line Text() call escaped the literal-scan pattern."),
+    VocabularyException(key: "desktop.command_surface_note", text: "The two --jsonl invocations drive the Chat screen: one long-lived process per conversation, JSON commands on stdin, JSON records on stdout. The protocol reference is docs/cli-chat-jsonl.md in the Agnes repository.", rationale: "The command-surface card's closing note about the two long-lived --jsonl invocations; no web counterpart."),
+    VocabularyException(key: "desktop.choose_cli_panel_title", text: "Choose Agnes CLI", rationale: "NSOpenPanel.title for the CLI executable picker; named in the fix round 1 review alongside the other CLI-path copy."),
+    VocabularyException(key: "desktop.choose_cli_panel_prompt", text: "Choose", rationale: "NSOpenPanel.prompt for the CLI executable picker."),
     VocabularyException(key: "desktop.developer", text: "Developer", rationale: "Menu-bar menu for the hidden developer surfaces (spec 3.6). Permanent — no task retires this; the developer surface is intentionally outside the vocabulary migration."),
     VocabularyException(key: "desktop.developer.show_tools", text: "Show developer tools", rationale: "The single switch that reveals the developer surfaces. Permanent, per above."),
     VocabularyException(key: "desktop.developer.show_chat_inspector", text: "Show chat inspector", rationale: "Toggles the Turn / Session / Raw column, a protocol surface the web never shows. Permanent, per above."),

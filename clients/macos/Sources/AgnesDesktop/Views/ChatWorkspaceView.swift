@@ -58,19 +58,17 @@ struct ChatWorkspaceView: View {
 
   private var workspaceHeader: some View {
     HStack(spacing: 14) {
+      // Fix round 1, Critical 2: the in-view header — what the user actually
+      // reads — must carry the spec's exact header and subtitle, including
+      // the "not a conversation" disclaimer; the window title bar alone
+      // (AgnesDesktopApp's Window title + .navigationSubtitle) is not
+      // enough, since the title bar can be hidden, in full-screen, or
+      // simply not where a user's eyes land first.
       VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 8) {
-          Text("Agent Runs")
-            .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(AgnesTheme.text)
-          Text("MVP v2")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(AgnesTheme.action)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(AgnesTheme.actionTint, in: Capsule())
-        }
-        Text("Inspectable, isolated runs through your local Agnes CLI.")
+        Text(Vocabulary.desktopOneShotRun)
+          .font(.system(size: 20, weight: .bold))
+          .foregroundStyle(AgnesTheme.text)
+        Text(Vocabulary.desktopOneShotRunLede)
           .font(.caption)
           .foregroundStyle(AgnesTheme.textMuted)
       }
