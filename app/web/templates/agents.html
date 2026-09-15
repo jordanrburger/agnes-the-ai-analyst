@@ -479,7 +479,12 @@
        still a draft. */
     var readyHtml = group('Ready', 'Click one to open its builder — Chat starts a conversation.', ready, newCard());
     listView.innerHTML = readyHtml +
-      group('Drafts', 'Still being built — click one to keep going.', drafts,
+      // Names BOTH actions, as the Ready band's line does. A band that
+      // explains only the card click, beside a band that explains its
+      // footer action too, reads as though the draft card's second
+      // control were an afterthought — and Preview is where a draft is
+      // meant to be tried.
+      group('Drafts', 'Still being built — click one to keep going, or Preview to try it.', drafts,
             readyHtml ? '' : newCard());
   }
 
