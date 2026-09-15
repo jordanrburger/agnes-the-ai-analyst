@@ -3,26 +3,24 @@
 import logging
 import os
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
+import duckdb
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
-import duckdb
+from starlette.concurrency import run_in_threadpool
 
-from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
-from app.auth.token_hash import hash_token
 from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, is_local_dev_mode
-from app.auth.public_url import public_base_url
+from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.providers.sso import sso_forced_for_email
+from app.auth.public_url import public_base_url
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.token_hash import hash_token
 from app.instance_config import get_allowed_domains
-
-
 from src.repositories import (
     users_repo,
 )
@@ -169,7 +167,7 @@ def _generate_and_deliver_magic_link(
     repo.update(
         id=user["id"],
         reset_token=hash_token(token),
-        reset_token_created=datetime.now(timezone.utc),
+        reset_token_created=datetime.now(UTC),
     )
 
     # The link and the delivery address are the RESOLVED account's, not the
@@ -349,7 +347,7 @@ def _consume_token(email: str, token: str) -> dict:
     # TTL cutoff computed in Python (parameterized INTERVAL arithmetic isn't
     # portable across backends).
     email = (email or "").strip()
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=MAGIC_LINK_EXPIRY)
+    cutoff = datetime.now(UTC) - timedelta(seconds=MAGIC_LINK_EXPIRY)
     # Unique marker for this consumption attempt — the CAS stamps it so the
     # repo can report who won the race without relying on affected-row counts.
     consume_id = f"CONSUMED:{secrets.token_hex(16)}"
@@ -451,7 +449,7 @@ async def verify_magic_link_get(
     # safe_next_path falls back to the home route for empty/hostile values.
     from app.auth._common import safe_next_path
 
-    target = safe_next_path(next)
+    target = safe_next_path(next, user_id=user["id"])
     response = RedirectResponse(url=target, status_code=302)
     from app.instance_config import session_cookie_domain
 

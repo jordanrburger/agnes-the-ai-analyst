@@ -530,6 +530,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/me/display-name": "user_display_name_updated",
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
+    "POST /api/me/setup-code": "setup_code_minted",
     # -- app.api.memory --------------------------------------------------------
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
@@ -1250,9 +1251,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/mcp/http": "exempt:noise",
     # -- app.api.mcp_user_secrets --
     "GET /api/mcp/sources/{source_id}/my-secret": "mcp_user_secret.read",
+    # -- app.api.llms_txt --
+    # Public, secret-free setup guide an agent fetches from the two-line
+    # prompt on /home — a served discovery document, like /.well-known/*.
+    "GET /llms.txt": "exempt:static",
     # -- app.api.me --
     "GET /api/me/external-identity": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
+    "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",

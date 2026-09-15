@@ -359,7 +359,7 @@ async def microsoft_callback(request: Request):
         # tampering. default=None → safe_next_path resolves to the
         # operator-configured home route (AGNES_HOME_ROUTE /
         # instance.home_route / /dashboard).
-        target = safe_next_path(request.session.pop("login_next", None))
+        target = safe_next_path(request.session.pop("login_next", None), user_id=user["id"])
 
         # Redirect to target with token in cookie. Secure whenever served over
         # HTTPS (proxy-aware via request scheme + resolved public origin), not
