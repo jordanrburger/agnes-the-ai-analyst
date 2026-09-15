@@ -20,6 +20,7 @@ only drive the session THEY created, never a different grantee's, which
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 
 import pytest
@@ -725,3 +726,223 @@ def test_delete_session_cross_owner_returns_404(env, monkeypatch):
 
     r = env["client"].delete(f"/api/v1/sessions/{session_id}", headers=_auth(env["other_token"]))
     assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/sessions/{id}/approvals/{request_id}
+# POST /api/v1/sessions/{id}/questions/{request_id}
+# ---------------------------------------------------------------------------
+
+
+class _AnsweringManager(FakeManager):
+    """Records answer routing and replays a scripted `Delivery`."""
+
+    def __init__(self, delivery=None):
+        super().__init__()
+        from app.chat.manager import Delivery, DeliveryOutcome
+
+        self.delivery = delivery if delivery is not None else Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+        self.approvals: list[tuple] = []
+        self.questions: list[tuple] = []
+
+    async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None):
+        self.approvals.append((chat_id, request_id, decision, sender_email))
+        return self.delivery
+
+    async def deliver_question_answer(self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None):
+        self.questions.append((chat_id, request_id, answers, dismissed, sender_email))
+        return self.delivery
+
+
+def test_approval_route_returns_202_with_outcome_and_threads_the_sender(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch)
+    manager = _AnsweringManager()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/appr-1",
+        json={"decision": "allow_session"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202
+    assert r.json() == {"delivered": True, "outcome": "accepted_local"}
+    assert manager.approvals == [(session_id, "appr-1", "allow_session", "owner@test.com")]
+
+
+@pytest.mark.parametrize(
+    "outcome_name,delivered",
+    [("ACCEPTED_LOCAL", True), ("PUBLISHED", True), ("NO_DESTINATION", False), ("FAILED", False)],
+)
+def test_approval_route_reports_every_outcome(env, monkeypatch, outcome_name, delivered):
+    from app.chat.manager import Delivery, DeliveryOutcome
+
+    session_id = _create_session(env, monkeypatch)
+    outcome = getattr(DeliveryOutcome, outcome_name)
+    _patch_manager(monkeypatch, _AnsweringManager(Delivery(outcome)))
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/appr-1",
+        json={"decision": "deny"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202
+    assert r.json() == {"delivered": delivered, "outcome": outcome.value}
+
+
+def test_approval_route_surfaces_unknown_request_reason(env, monkeypatch):
+    """A duplicate (or a question id sent here) is dropped by the engine
+    handle; the route reports the drop rather than a hollow `delivered`."""
+    from app.chat.manager import Delivery, DeliveryOutcome
+
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, _AnsweringManager(Delivery(DeliveryOutcome.FAILED, "unknown_request")))
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/ques-1",
+        json={"decision": "allow"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202
+    assert r.json() == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+
+def test_approval_route_rejects_an_unknown_decision(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, _AnsweringManager())
+    for payload in ({"decision": "maybe"}, {"decision": ""}, {}):
+        r = env["client"].post(
+            f"/api/v1/sessions/{session_id}/approvals/appr-1",
+            json=payload,
+            headers=_auth(env["owner_token"]),
+        )
+        assert r.status_code == 400, payload
+        assert r.json()["detail"]["code"] == "invalid_decision"
+
+
+def test_approval_route_never_returns_409_for_a_second_answer(env, monkeypatch):
+    """No 409: the manager cannot prove a runner is still parked, so the route
+    reports what it observed and answers 202 both times (spec Decision 4)."""
+    session_id = _create_session(env, monkeypatch)
+    manager = _AnsweringManager()
+    _patch_manager(monkeypatch, manager)
+    for _ in range(2):
+        r = env["client"].post(
+            f"/api/v1/sessions/{session_id}/approvals/appr-1",
+            json={"decision": "allow"},
+            headers=_auth(env["owner_token"]),
+        )
+        assert r.status_code == 202
+    assert len(manager.approvals) == 2
+
+
+def test_question_route_accepts_answers(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch)
+    manager = _AnsweringManager()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/questions/ques-1",
+        json={"answers": {"Which environment?": "staging"}},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202
+    assert r.json()["delivered"] is True
+    assert manager.questions == [(session_id, "ques-1", {"Which environment?": "staging"}, False, "owner@test.com")]
+
+
+def test_question_route_accepts_a_dismissal(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch)
+    manager = _AnsweringManager()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/questions/ques-1",
+        json={"dismissed": True},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202
+    assert manager.questions == [(session_id, "ques-1", None, True, "owner@test.com")]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"answers": {"q": "a"}, "dismissed": True},
+        {"dismissed": False},
+    ],
+)
+def test_question_route_requires_exactly_one_of_answers_or_dismissed(env, monkeypatch, payload):
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, _AnsweringManager())
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/questions/ques-1",
+        json=payload,
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 400, payload
+    assert r.json()["detail"]["code"] == "invalid_answer"
+
+
+def test_answer_routes_are_404_for_an_unknown_session(env, monkeypatch):
+    _patch_manager(monkeypatch, _AnsweringManager())
+    for path, payload in (
+        ("/api/v1/sessions/nope/approvals/a1", {"decision": "allow"}),
+        ("/api/v1/sessions/nope/questions/q1", {"dismissed": True}),
+    ):
+        r = env["client"].post(path, json=payload, headers=_auth(env["owner_token"]))
+        assert r.status_code == 404
+        assert r.json()["detail"]["code"] == "session_not_found"
+
+
+def test_answer_routes_are_404_cross_owner(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, _AnsweringManager())
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/a1",
+        json={"decision": "allow"},
+        headers=_auth(env["other_token"]),
+    )
+    assert r.status_code == 404
+
+
+def test_answer_routes_are_403_when_the_chat_grant_was_revoked(env, monkeypatch):
+    """`require_session_principal` re-checks the CHAT grant on every call —
+    a session outlives the grant that let its owner create it. Same revoke
+    mechanics as `test_post_message_revoked_chat_grant_returns_403` above."""
+    from src.repositories import resource_grants_repo
+
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, _AnsweringManager())
+    resource_grants_repo().delete_by_resource("chat", "chat")
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/a1",
+        json={"decision": "allow"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "chat_access_denied"
+
+
+def test_answer_routes_audit_without_the_answer_text(env, monkeypatch):
+    from src.audit_events import is_cataloged
+
+    assert is_cataloged("agent.session.approval")
+    assert is_cataloged("agent.session.question")
+
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, _AnsweringManager())
+    env["client"].post(
+        f"/api/v1/sessions/{session_id}/questions/ques-1",
+        json={"answers": {"Which environment?": "staging"}},
+        headers=_auth(env["owner_token"]),
+    )
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="agent.session.question", limit=50)
+    assert rows, "the answer route wrote no audit row"
+    blob = json.dumps(rows[0], default=str)
+    assert "ques-1" in blob
+    assert "staging" not in blob, "the answer text must never reach the audit log"

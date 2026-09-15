@@ -4419,16 +4419,45 @@ Multi-turn counterpart to the one-shot runtime above: create a session bound to 
 
 `POST /api/v1/sessions/{id}/messages` — `{input: str (required), response_format?: dict}` → `200 text/event-stream`. Attaches a fresh sink for this one turn, sends `input`, and streams AG-UI events (`RUN_STARTED`, `TEXT_MESSAGE_CONTENT` deltas, `TOOL_CALL_START`/`TOOL_CALL_END`, then a terminal `RUN_FINISHED` or `RUN_ERROR`) until the turn ends. Each SSE record carries an `id: {session_id}:{seq}` line (monotonic per session). `response_format` is accepted on the wire but not yet enforced (full structured-output support lands in V1b Task 7). A second concurrent `POST .../messages` for the same session is rejected with `409 {"code": "turn_in_flight"}` — only one turn may be in flight per session. Disconnecting the SSE client does NOT cancel the turn — the run keeps going server-side (and burns budget) until it finishes or `POST .../cancel` is called explicitly; a turn that never emits a terminal frame is force-terminated with `RUN_ERROR{code: "idle_timeout"}` after a bounded idle window.
 
+The `messages` body also takes `interactive?: bool` (default `false`). With `interactive: true` this request's sink advertises that it can answer a card, so an approval or an AskUserQuestion raised mid-turn reaches the stream as an `APPROVAL_REQUEST`/`QUESTION_REQUEST` event instead of being auto-resolved as `unattended`. Attendance is re-derived from the attached sinks on every read and is never latched: if the client disconnects while a card is pending, the card resolves immediately as `unattended` (a deny) — there is no grace period, and the client should resend the prompt.
+
+Event vocabulary on this stream:
+
+| event | payload | terminal |
+|---|---|---|
+| `RUN_STARTED` | — | no |
+| `TEXT_MESSAGE_CONTENT` | `delta` | no |
+| `TEXT_MESSAGE_END` | `content` | no |
+| `TOOL_CALL_START` | `name`, `args` | no |
+| `TOOL_CALL_END` | `result` | no |
+| `APPROVAL_REQUEST` | `request_id`, `tool`, `command`, `reason`, `timeout_seconds` | no |
+| `APPROVAL_RESOLVED` | `request_id`, `decision` (`allow`\|`allow_session`\|`deny`\|`timeout`\|`cancelled`\|`unattended`), `reason?`, `remembered?` | no |
+| `QUESTION_REQUEST` | `request_id`, `questions[]`, `timeout_seconds` | no |
+| `QUESTION_RESOLVED` | `request_id`, `decision` (`answered`\|`dismissed`\|`timeout`\|`cancelled`\|`unattended`), `answers?`, `reason?` | no |
+| `CONFIRMATION_REQUIRED` | `reason` (`tool_call_budget`), `budget` (int) | no — the run's own `RUN_FINISHED` follows |
+| `RUN_FINISHED` | — | yes |
+| `RUN_ERROR` | `message`, `code?` | yes |
+
+`request_id` is opaque (`appr-…`/`ques-…` from the native runner, or the engine's toolCallId) — use it, never the SSE envelope's `id:` line, which is the per-session frame sequence. Every terminal event retires all outstanding cards on the client. `RUN_ERROR.code` is **informational and unstable**: it is the frame's `code` when that is a non-empty string, else its `kind`, else absent; internal categories (`idle_timeout`, `lease_lost`, `stream_overflow`, `engine_approval_failed`, …) are forwarded unmapped, clients must tolerate unknown values and must never infer execution state from one.
+
+While the response is open the server emits an SSE comment line `: keepalive` every 15 s of silence — transport liveness only (proxies, the CLI's 320 s read timeout); it never counts as runner progress. A turn with a card pending gets its idle allowance stretched to that card's `timeout_seconds` plus a 30 s grace, never shortened below the default idle window.
+
 `GET /api/v1/sessions/{id}` — `{session_id, agent_id, state, messages: [...]}` — session state (`active`/`archived`) plus full message history.
 
 `POST /api/v1/sessions/{id}/cancel` — `202 {}` — cancels the in-flight turn (if any); the session itself is preserved (contrast `DELETE`, which archives it).
 
 `DELETE /api/v1/sessions/{id}` — `204` — kills the live runner (if any) and archives the session. Before killing, best-effort harvests any artifacts the session's sandbox produced (see below) — the handle is only reachable while the sandbox is still live, so this must happen first.
 
+`POST /api/v1/sessions/{id}/approvals/{request_id}` — `{decision: "allow"|"allow_session"|"deny"}` → `202 {delivered: bool, outcome: "accepted_local"|"published"|"no_destination"|"failed", reason?: "unknown_request"}`. `400 invalid_decision` for anything else, `404 session_not_found`, `403 chat_access_denied`. **`delivered` is acceptance, not application** — it means the decision reached the runner's stdin or the cross-gateway control stream, never that a runner was still parked on that request or acted on it. There is deliberately no `409`: a second answer for a native card is a harmless no-op at the gate and still reports `delivered: true`; a second answer for an engine card (or a question id sent to this route) is dropped and reports `failed`/`unknown_request`.
+
+`POST /api/v1/sessions/{id}/questions/{request_id}` — body is exactly one of `{answers: {"<question text>": "<label or free text>"}}` or `{dismissed: true}`; both or neither is `400 invalid_answer`. Same `202` shape, same auth, same idempotency posture. Answers are keyed by the question text and a multi-select answer is the chosen option labels joined with `", "` — the same serialization the web composer sends. The server hardens the dict (at most 8 pairs, key ≤ 2000 chars, value ≤ 4000) before it reaches the sandbox; a payload with nothing usable left becomes a dismissal.
+
 - /api/v1/agents/{slug}/sessions
 - /api/v1/sessions/{session_id}
 - /api/v1/sessions/{session_id}/messages
 - /api/v1/sessions/{session_id}/cancel
+- /api/v1/sessions/{session_id}/approvals/{request_id}
+- /api/v1/sessions/{session_id}/questions/{request_id}
 
 ### `/api/v1/sessions/{id}/artifacts` — sandbox artifact harvest + download (V1b Task 5)
 

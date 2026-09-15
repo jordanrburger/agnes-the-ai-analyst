@@ -550,6 +550,24 @@
         "title": "AppliedRequest",
         "type": "object"
       },
+      "ApprovalDecisionBody": {
+        "description": "`POST /api/v1/sessions/{id}/approvals/{request_id}`.\n\n`decision` is deliberately an unvalidated `str | None` here rather than\nan enum: an unknown value and a missing one are the SAME caller mistake,\nand the route answers both with one `400 invalid_decision` instead of\nsplitting them across `400` and pydantic's `422`.",
+        "properties": {
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          }
+        },
+        "title": "ApprovalDecisionBody",
+        "type": "object"
+      },
       "ArchiveSessionBody": {
         "properties": {
           "archived": {
@@ -9648,6 +9666,36 @@
           "row_count"
         ],
         "title": "QueryResponse",
+        "type": "object"
+      },
+      "QuestionAnswerBody": {
+        "description": "`POST /api/v1/sessions/{id}/questions/{request_id}` \u2014 exactly one of\n`answers` or `dismissed: true`; both or neither is `400 invalid_answer`.\n\n`answers` is not bounded here: `ChatManager._harden_question_answers`\nalready coerces it to at most 8 str->str pairs (key <= 2000, value <=\n4000) before anything reaches the sandbox's stdin, and the runner's\nQuestionGate revalidates with the same rules. Re-implementing the caps\nat the edge would be a second copy free to drift from the one that\nactually gates the write.",
+        "properties": {
+          "answers": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answers"
+          },
+          "dismissed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed"
+          }
+        },
+        "title": "QuestionAnswerBody",
         "type": "object"
       },
       "RateRequest": {
@@ -62295,6 +62343,92 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/approvals/{request_id}": {
+      "post": {
+        "description": "Answer one pending approval card raised during an interactive turn.\n\n`request_id` is the card's OWN opaque id (the native runner's `appr-\u2026` or\nthe engine's toolCallId), never the SSE envelope's `id:` line. Auth is the\nsame `require_session_principal` every `/api/v1/sessions/{id}/*` route\nuses, and it re-checks the CHAT grant on every call. No `409`: a second\nanswer for a native id is a no-op at the gate (the future is gone) and\nstill reports `delivered: true`; an engine id the handle no longer holds\nreports `outcome: \"failed\", reason: \"unknown_request\"`.",
+        "operationId": "answer_session_approval_api_v1_sessions__session_id__approvals__request_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Answer Session Approval Api V1 Sessions  Session Id  Approvals  Request Id  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Session Approval",
+        "tags": [
+          "agent-sessions"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/artifacts": {
       "get": {
         "description": "Cursor-envelope listing of every artifact harvested for this session.\n\nNot actually paginated today \u2014 a session's artifact count is bounded by\n`agent_api_artifact_max_files` (20 by default, C3) per harvest call, so\na single page always covers it \u2014 but the response shape matches the\nproject's standard cursor envelope (`command-ux.md`) so a future caller\ndoesn't have to special-case this endpoint if/when true pagination is\nadded.",
@@ -62655,6 +62789,92 @@
           }
         },
         "summary": "Post Session Message",
+        "tags": [
+          "agent-sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/questions/{request_id}": {
+      "post": {
+        "description": "Answer (or dismiss) one pending AskUserQuestion card.\n\nAnswers are keyed by the QUESTION TEXT, exactly as the web composer sends\nthem (`app/web/static/js/chat.js::renderQuestionRequest`), and a\nmulti-select answer is the chosen labels joined with `\", \"`. The manager\nhardens the dict before it reaches the sandbox; anything unusable becomes\na dismissal there rather than an error here.",
+        "operationId": "answer_session_question_api_v1_sessions__session_id__questions__request_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Answer Session Question Api V1 Sessions  Session Id  Questions  Request Id  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Session Question",
         "tags": [
           "agent-sessions"
         ]

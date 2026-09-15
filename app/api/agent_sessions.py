@@ -150,6 +150,34 @@ class SendSessionMessageBody(BaseModel):
         return v
 
 
+class ApprovalDecisionBody(BaseModel):
+    """`POST /api/v1/sessions/{id}/approvals/{request_id}`.
+
+    `decision` is deliberately an unvalidated `str | None` here rather than
+    an enum: an unknown value and a missing one are the SAME caller mistake,
+    and the route answers both with one `400 invalid_decision` instead of
+    splitting them across `400` and pydantic's `422`.
+    """
+
+    decision: str | None = None
+
+
+class QuestionAnswerBody(BaseModel):
+    """`POST /api/v1/sessions/{id}/questions/{request_id}` — exactly one of
+    `answers` or `dismissed: true`; both or neither is `400 invalid_answer`.
+
+    `answers` is not bounded here: `ChatManager._harden_question_answers`
+    already coerces it to at most 8 str->str pairs (key <= 2000, value <=
+    4000) before anything reaches the sandbox's stdin, and the runner's
+    QuestionGate revalidates with the same rules. Re-implementing the caps
+    at the edge would be a second copy free to drift from the one that
+    actually gates the write.
+    """
+
+    answers: dict[str, Any] | None = None
+    dismissed: bool | None = None
+
+
 class SessionRuntimePrincipal:
     """Resolved (user, agent, session) triple for one `/api/v1/sessions/{id}/...` call."""
 
@@ -369,6 +397,101 @@ async def post_session_message(
         media_type="text/event-stream",
         headers={"x-request-id": request_id},
     )
+
+
+def _answer_response(result: Any) -> dict:
+    """The `202` body both answer routes return.
+
+    `delivered` is ACCEPTANCE — "the runner's stdin or the control stream took
+    it" — never "the decision was applied": the manager cannot prove a runner
+    is still parked on that request (spec Decision 4). `reason` appears only
+    when the outcome carries one (`unknown_request`).
+    """
+    body = {"delivered": result.delivered, "outcome": result.outcome.value}
+    if result.reason is not None:
+        body["reason"] = result.reason
+    return body
+
+
+@router.post("/sessions/{session_id}/approvals/{request_id}", status_code=202)
+async def answer_session_approval(
+    session_id: str,
+    request_id: str,
+    body: ApprovalDecisionBody,
+    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+) -> dict:
+    """Answer one pending approval card raised during an interactive turn.
+
+    `request_id` is the card's OWN opaque id (the native runner's `appr-…` or
+    the engine's toolCallId), never the SSE envelope's `id:` line. Auth is the
+    same `require_session_principal` every `/api/v1/sessions/{id}/*` route
+    uses, and it re-checks the CHAT grant on every call. No `409`: a second
+    answer for a native id is a no-op at the gate (the future is gone) and
+    still reports `delivered: true`; an engine id the handle no longer holds
+    reports `outcome: "failed", reason: "unknown_request"`.
+    """
+    manager = get_current_chat_manager()
+    if manager is None:
+        raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
+    decision = body.decision
+    if decision not in ("allow", "allow_session", "deny"):
+        raise HTTPException(status_code=400, detail={"code": "invalid_decision"})
+    try:
+        result = await manager.deliver_approval_decision(
+            session_id, request_id, decision, sender_email=principal.user["email"]
+        )
+    except SessionNotFound:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from None
+    log_safe(
+        user_id=principal.user["id"],
+        action="agent.session.approval",
+        resource=f"session:{session_id}",
+        params={"request_id": request_id, "decision": decision, "outcome": result.outcome.value},
+    )
+    return _answer_response(result)
+
+
+@router.post("/sessions/{session_id}/questions/{request_id}", status_code=202)
+async def answer_session_question(
+    session_id: str,
+    request_id: str,
+    body: QuestionAnswerBody,
+    principal: SessionRuntimePrincipal = Depends(require_session_principal),
+) -> dict:
+    """Answer (or dismiss) one pending AskUserQuestion card.
+
+    Answers are keyed by the QUESTION TEXT, exactly as the web composer sends
+    them (`app/web/static/js/chat.js::renderQuestionRequest`), and a
+    multi-select answer is the chosen labels joined with `", "`. The manager
+    hardens the dict before it reaches the sandbox; anything unusable becomes
+    a dismissal there rather than an error here.
+    """
+    manager = get_current_chat_manager()
+    if manager is None:
+        raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
+    wants_dismiss = body.dismissed is True
+    has_answers = body.answers is not None
+    if wants_dismiss == has_answers:
+        raise HTTPException(status_code=400, detail={"code": "invalid_answer"})
+    try:
+        result = await manager.deliver_question_answer(
+            session_id,
+            request_id,
+            answers=body.answers if has_answers else None,
+            dismissed=wants_dismiss,
+            sender_email=principal.user["email"],
+        )
+    except SessionNotFound:
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from None
+    log_safe(
+        user_id=principal.user["id"],
+        action="agent.session.question",
+        resource=f"session:{session_id}",
+        # The answer TEXT is never audited — an "Other" answer is free text the
+        # user typed. `request_id` ties the row to the question if needed.
+        params={"request_id": request_id, "dismissed": wants_dismiss, "outcome": result.outcome.value},
+    )
+    return _answer_response(result)
 
 
 @router.get("/sessions/{session_id}")
