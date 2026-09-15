@@ -772,6 +772,32 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agnes_data_app_refresh",
     "agnes_data_app_close",
     "agnes_data_app_credentials",
+    # Publications (spec 2026-09-15, plan Task 10) — self-contained HTML/
+    # Markdown documents at a stable reader-host link, with versions,
+    # proposals, inline comments and design systems. Triple-surface with
+    # /api/publications* + /api/design-systems* + `agnes publish …` /
+    # `agnes design-system …` (Task 9). See
+    # tests/test_documentation_api_triple_surface.py::_COHORT for the exact
+    # binding set; `publication_update`/`publication_propose` are two names
+    # over the identical POST .../versions call (owner vs. contributor
+    # framing — see their docstrings), and `admin_publications_gc` is the
+    # agent-reachable twin of `agnes admin publications gc` (Task 9) and the
+    # scheduler's own daily trigger (Task 8) — all three enqueue the same
+    # three job kinds.
+    "publication_create",
+    "publication_update",
+    "publication_propose",
+    "publication_promote",
+    "publication_get",
+    "publication_list",
+    "publication_versions",
+    "publication_diff",
+    "publication_comments",
+    "publication_comment",
+    "publication_share",
+    "design_system_list",
+    "design_system_get",
+    "admin_publications_gc",
 )
 
 
@@ -998,6 +1024,26 @@ def _share_state_dict(state: dict, available: list[dict]) -> dict:
         "pending_group_ids": state.get("pending_group_ids") or [],
         "available_groups": available,
     }
+
+
+def _publication_content_payload(html: str | None, markdown: str | None, markdown_source: str | None) -> dict:
+    """The exactly-one-of-``html``-or-``markdown`` body shared by
+    ``publication_create``/``publication_update``/``publication_propose``.
+
+    Mirrors ``app.api.publications._content_of`` on the REST side: sending
+    neither (or both) is left to the route's own ``400 invalid_content`` —
+    this only omits an unset field rather than sending an explicit ``null``,
+    so a caller who passes just one of the two never trips the "both sent"
+    check with an accidental ``None``.
+    """
+    payload: dict[str, Any] = {}
+    if html is not None:
+        payload["html"] = html
+        if markdown_source is not None:
+            payload["markdown_source"] = markdown_source
+    if markdown is not None:
+        payload["markdown"] = markdown
+    return payload
 
 
 def register_foundation_tools(
@@ -5705,6 +5751,501 @@ def register_foundation_tools(
             "url": detail.get("url"),
             "password": None,
         }
+
+    # -----------------------------------------------------------------
+    # Publications (spec 2026-09-15, plan Task 10) — see the operating
+    # rules repeated below on every write tool: read meta/versions/comments
+    # BEFORE contributing (`publication_get`/`publication_versions`/
+    # `publication_comments`), always send `markdown_source` alongside
+    # `html`, always send `base_version` on a version submission, and stop
+    # proposing once `status == "final"` (the publication answers 409
+    # either way, but an agent should recognise "settled" before trying).
+    # -----------------------------------------------------------------
+    @tool(read_only=False)
+    async def publication_create(
+        html: str | None = None,
+        markdown: str | None = None,
+        markdown_source: str | None = None,
+        title: str | None = None,
+        visibility: Literal["instance", "public"] | None = None,
+        design_system: str | None = None,
+    ) -> dict:
+        """Publish a new self-contained HTML/Markdown document to a stable reader-host link.
+
+        Send exactly one of ``html`` or ``markdown`` — sending both or
+        neither is a 400. Prefer ``markdown``: the reader host renders it
+        with GFM tables, task lists, fenced ```mermaid``` diagrams and
+        syntax-highlighted code, with no CSS to write. Reach for raw
+        ``html`` only when the layout genuinely needs it, and when you do,
+        ALWAYS send ``markdown_source`` alongside it — the same document as
+        Markdown — so every other reader of this publication
+        (``publication_get``, the export routes, another agent) gets your
+        words instead of a lossy HTML-to-Markdown conversion. The served
+        page is unaffected either way: it is always exactly the ``html``
+        you sent.
+
+        Args:
+            html:            The full HTML document. Mutually exclusive with ``markdown``.
+            markdown:        The document body as Markdown. Mutually exclusive with ``html``.
+            markdown_source: The same document as Markdown, alongside ``html`` only.
+            title:           Document title (max 500 characters).
+            visibility:      ``"instance"`` (default, this Agnes instance's
+                              signed-in users) or ``"public"`` (anyone with
+                              the link, no sign-in). Defaults to the
+                              instance's configured default when omitted.
+            design_system:   A design system ref (``slug`` or ``ds_...`` id,
+                              optionally ``@<version>``) to author against —
+                              see ``design_system_get``.
+
+        Returns the created publication — ``{"id", "share_id", "status",
+        "head_version", "url", "raw_url", "meta_url", "versions_url",
+        "review_url", ...}``. ``url`` is the stable link to hand out.
+        Mirrors ``POST /api/publications`` and ``agnes publish create``.
+        Postgres-backed instances only (A3 PG-first ratchet) — a
+        DuckDB-backed instance answers ``501 requires_postgres_backend``.
+        """
+        payload = _publication_content_payload(html, markdown, markdown_source)
+        if title is not None:
+            payload["title"] = title
+        if visibility is not None:
+            payload["visibility"] = visibility
+        if design_system is not None:
+            payload["design_system"] = design_system
+        async with httpx.AsyncClient() as c:
+            r = await c.post(f"{base_url}/api/publications", json=payload, headers=headers_fn(), timeout=60)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def publication_update(
+        publication_id: str,
+        base_version: int,
+        html: str | None = None,
+        markdown: str | None = None,
+        markdown_source: str | None = None,
+        title: str | None = None,
+        note: str | None = None,
+    ) -> dict:
+        """Submit a new version of a publication you own or manage.
+
+        Lands as a **live** version immediately for the publication's owner
+        or a ``manage``-level group member; a lower-level caller lands the
+        identical call as a **proposal** instead — see
+        ``publication_propose``, which calls this same endpoint. Before
+        calling, read ``publication_get`` (or ``publication_versions``) to
+        confirm the document is not already ``status == "final"`` (frozen —
+        409) and to get the current ``head_version``.
+
+        ALWAYS send ``base_version`` — the version you built this change
+        against (``head_version`` from ``publication_get``). It is what lets
+        ``publication_versions`` flag a proposal ``"outdated": true`` when
+        someone else's change landed first. Send exactly one of ``html`` or
+        ``markdown``; when sending ``html``, also send ``markdown_source``
+        (see ``publication_create``).
+
+        Args:
+            publication_id:  The publication's id.
+            base_version:    The version number you built this change against.
+            html:            The full HTML document. Mutually exclusive with ``markdown``.
+            markdown:        The document body as Markdown. Mutually exclusive with ``html``.
+            markdown_source: The same document as Markdown, alongside ``html`` only.
+            title:           New title for this version, if changing it.
+            note:            One-line description of what changed (max 500 characters).
+
+        Returns ``{"number", "state", "url", "raw_url", "meta_url",
+        "versions_url", "review_url", ...}`` — ``state`` is ``"live"`` or
+        ``"proposed"``. Mirrors ``POST /api/publications/{id}/versions`` and
+        ``agnes publish update``.
+        """
+        payload = _publication_content_payload(html, markdown, markdown_source)
+        payload["base_version"] = base_version
+        if title is not None:
+            payload["title"] = title
+        if note is not None:
+            payload["note"] = note
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/publications/{publication_id}/versions",
+                json=payload,
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    # "propose" is not in _TITLE_VERBS (test_every_tool_title_says_what_calling_it_does),
+    # so this pins a title explicitly rather than adding a TITLE_OVERRIDES entry —
+    # same reasoning as `data_app_share` above.
+    @tool(read_only=False, title="Create Publication Proposal")
+    async def publication_propose(
+        publication_id: str,
+        base_version: int,
+        html: str | None = None,
+        markdown: str | None = None,
+        markdown_source: str | None = None,
+        title: str | None = None,
+        note: str | None = None,
+    ) -> dict:
+        """Propose a new version of a publication you can read but do not manage.
+
+        The IDENTICAL call as ``publication_update`` — same endpoint, same
+        body — kept as a separate tool name because what it lands as
+        depends on YOUR level, not on which of the two you call: a
+        ``manage``-level caller's submission is still live, and a
+        lower-level caller's submission through ``publication_update`` is
+        still a proposal. Use this name when you know you are contributing
+        rather than authoring — the owner reviews your proposal as a diff
+        and promotes it with ``publication_promote`` or lets it be
+        rejected. Refused (409) on a document not accepting versions from
+        you, or one already ``status == "final"``; read ``publication_get``
+        first to check ``accept_versions_mode`` and ``status``.
+
+        ALWAYS send ``base_version`` (see ``publication_update``).
+
+        Args:
+            publication_id:  The publication's id.
+            base_version:    The version number you built this change against.
+            html:            The full HTML document. Mutually exclusive with ``markdown``.
+            markdown:        The document body as Markdown. Mutually exclusive with ``html``.
+            markdown_source: The same document as Markdown, alongside ``html`` only.
+            title:           New title for this version, if changing it.
+            note:            One-line description of what changed (max 500 characters) —
+                              the reviewer's first clue about what your proposal does.
+
+        Returns ``{"number", "state", "url", ...}`` — ``state`` is almost
+        always ``"proposed"`` for this caller. Mirrors
+        ``POST /api/publications/{id}/versions`` and ``agnes publish propose``.
+        """
+        payload = _publication_content_payload(html, markdown, markdown_source)
+        payload["base_version"] = base_version
+        if title is not None:
+            payload["title"] = title
+        if note is not None:
+            payload["note"] = note
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/publications/{publication_id}/versions",
+                json=payload,
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    # "promote" is not in _TITLE_VERBS either — "publish" is, and reads
+    # naturally for "make this proposal the served version".
+    @tool(read_only=False, title="Publish Proposed Version")
+    async def publication_promote(publication_id: str, number: int, expected_head: int | None = None) -> dict:
+        """Promote a proposed version to live — publication owner or manager only.
+
+        The promoted version becomes what the reader-host link serves
+        (unless the head is pinned — see the ``PUT .../head`` route, no MCP
+        tool). Promoting an already-live version is a 409.
+
+        Args:
+            publication_id: The publication's id.
+            number:         The version number to promote (from
+                             ``publication_versions``).
+            expected_head:  Optional optimistic-concurrency guard — the
+                             ``head_version`` you last observed. If the head
+                             moved since, the call answers ``409
+                             stale_head`` instead of promoting over an
+                             unseen change. Omit when you have not checked.
+
+        Returns the promoted version plus the publication's reader URLs.
+        Mirrors ``POST /api/publications/{id}/versions/{number}/promote``
+        and ``agnes publish promote``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/publications/{publication_id}/versions/{number}/promote",
+                json={"expected_head": expected_head},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def publication_get(publication_id: str) -> dict:
+        """Read one publication's current metadata — the first call before contributing to it.
+
+        Args:
+            publication_id: The publication's id (from ``publication_list``
+                             or a reader-host URL's share id via the owner).
+
+        Returns ``{"id", "share_id", "title", "status", "visibility",
+        "head_version", "accept_versions_mode", "comments_mode",
+        "reader_menu", "url", "raw_url", "meta_url", "versions_url",
+        "review_url", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
+        ``"final"`` / ``"trashed"`` — read it before calling
+        ``publication_update``/``publication_propose``/``publication_comment``,
+        all of which 409 once it is ``"final"``. Mirrors
+        ``GET /api/publications/{id}`` and ``agnes publish show``. 404
+        ``publication_not_found`` when you cannot see it at all — the same
+        existence non-leak as every other Agnes sharing surface.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/publications/{publication_id}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def publication_list(status: Literal["draft", "final", "trashed"] | None = None, limit: int = 50) -> dict:
+        """List publications you own, plus those a group of yours can read.
+
+        Args:
+            status: Filter by document status (``"draft"`` | ``"final"`` |
+                    ``"trashed"``). Omit for all statuses.
+            limit:  Max rows to return (default 50, max 200).
+
+        Returns ``{"data": [{"id", "title", "status", "visibility",
+        "head_version", "url", ...}, ...]}``. Mirrors
+        ``GET /api/publications`` and ``agnes publish list``.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if status is not None:
+            params["status"] = status
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/publications", params=params, headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    # "versions" is not in _TITLE_VERBS — "list" is.
+    @tool(read_only=True, title="List Publication Versions")
+    async def publication_versions(publication_id: str) -> dict:
+        """List a publication's versions — read before proposing or promoting.
+
+        Each row carries ``number``, ``state`` (``"live"`` | ``"proposed"``),
+        ``title``, ``note``, ``base_version``, ``created_at``, the author,
+        and — for a proposed row whose ``base_version`` is behind the
+        current head — ``"outdated": true``. Check that before promoting a
+        proposal: an outdated one may conflict with what shipped since.
+
+        Args:
+            publication_id: The publication's id.
+
+        Returns ``{"data": [...], "head_version"}``. Mirrors
+        ``GET /api/publications/{id}/versions`` and ``agnes publish versions``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/publications/{publication_id}/versions", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    # "diff" is not in _TITLE_VERBS — "get" is.
+    @tool(read_only=True, title="Get Publication Diff")
+    async def publication_diff(
+        publication_id: str, a: int, b: int, format: Literal["unified", "json", "html"] = "unified"
+    ) -> dict:
+        """Diff two versions of a publication — the fastest way to summarize a change.
+
+        The spec is always ``{older}..{newer}``: ``a`` is the OLDER version,
+        ``b`` the newer. Markdown is compared when both versions carry it,
+        otherwise the built HTML.
+
+        Args:
+            publication_id: The publication's id.
+            a:              The older version number.
+            b:              The newer version number.
+            format:         ``"unified"`` (default, plain-text diff — the
+                             best format for an agent to read), ``"json"``
+                             (the unified diff plus added/removed line
+                             counts), or ``"html"`` (a side-by-side page,
+                             for a human).
+
+        Returns ``{"publication_id", "a", "b", "format", "diff"}`` — ``diff``
+        is a dict for ``format="json"``, otherwise the raw diff text.
+        Mirrors ``GET /api/publications/{id}/diff/{a}..{b}`` and
+        ``agnes publish diff``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/publications/{publication_id}/diff/{a}..{b}",
+                params={"fmt": format},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            content_type = r.headers.get("content-type", "")
+            diff_body: Any = r.json() if content_type.startswith("application/json") else r.text
+        return {"publication_id": publication_id, "a": a, "b": b, "format": format, "diff": diff_body}
+
+    # "comments" is not in _TITLE_VERBS — "list" is.
+    @tool(read_only=True, title="List Publication Comments")
+    async def publication_comments(publication_id: str, version: int | None = None) -> dict:
+        """List a publication's inline comment threads — read before opening a new one.
+
+        Args:
+            publication_id: The publication's id.
+            version:        Restrict to threads anchored on one version
+                             number. Omit for every thread across every
+                             version.
+
+        Returns ``{"data": [{"id", "version", "selector", "body", "author",
+        "resolved", "replies": [...], ...}, ...]}``. Mirrors
+        ``GET /api/publications/{id}/comments`` and ``agnes publish comments``.
+        """
+        params: dict[str, Any] = {}
+        if version is not None:
+            params["version"] = version
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/publications/{publication_id}/comments",
+                params=params,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    # "comment" is not in _TITLE_VERBS — "add" is.
+    @tool(read_only=False, title="Add Publication Comment")
+    async def publication_comment(
+        publication_id: str, version: int, quote: str, body: str, prefix: str = "", suffix: str = ""
+    ) -> dict:
+        """Open a new inline comment thread anchored to a quote in one version.
+
+        Anchored W3C-``TextQuoteSelector`` style: ``quote`` is the exact
+        text (captured from that version's RENDERED text, not retyped from
+        memory), ``prefix``/``suffix`` a few dozen characters of
+        surrounding context so the highlight can be re-found even when the
+        quote occurs more than once. A thread stays bound to the version it
+        was opened on. Refused (409) once the publication is
+        ``status == "final"`` or trashed — check ``publication_get`` first.
+
+        Args:
+            publication_id: The publication's id.
+            version:        The version number the quote came from.
+            quote:          The exact quoted text (max 2000 characters).
+            body:           The comment text (max 10000 characters).
+            prefix:         A few dozen characters immediately before the quote.
+            suffix:         A few dozen characters immediately after the quote.
+
+        Returns the created thread — ``{"id", "version", "selector",
+        "body", "author", "resolved", "replies": []}``. Mirrors
+        ``POST /api/publications/{id}/comments`` and ``agnes publish comment``.
+        """
+        payload = {"version": version, "selector": {"exact": quote, "prefix": prefix, "suffix": suffix}, "body": body}
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/publications/{publication_id}/comments",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    # `publication_share` is a bare noun on its own — same reasoning as
+    # `data_app_share` above (test_every_tool_title_says_what_calling_it_does).
+    @tool(read_only=False, idempotent=True, title="Update Publication Sharing")
+    async def publication_share(
+        publication_id: str, group_id: str, level: Literal["read", "contribute", "manage"] = "read"
+    ) -> dict:
+        """Grant a group access to a publication — owner or Admin only.
+
+        ADDS one group to the publication's audience; existing grants on
+        other groups are preserved. Call again with a different ``level``
+        for the SAME group to change its level. ``"read"`` shares the
+        document itself (no finer axis); ``"contribute"`` additionally lets
+        the group submit versions and comments even when
+        ``accept_versions_mode``/``comments_mode`` would otherwise refuse
+        them; ``"manage"`` additionally lets it promote/reject versions and
+        edit settings.
+
+        Args:
+            publication_id: The publication's id.
+            group_id:       A group id or name (case-insensitive) — see the
+                             groups a caller may share into via the web
+                             Share dialog, or an id you already have.
+            level:          ``"read"`` (default) | ``"contribute"`` | ``"manage"``.
+
+        Returns ``{"resource_type", "resource_id", "visibility",
+        "group_ids", "pending_group_ids", "levels"}``. Mirrors
+        ``PUT /api/sharing/publication/{id}`` and ``agnes publish share``.
+        """
+        available = await _fetch_share_groups()
+        resolved = _resolve_share_group_ids([group_id], available)[0]
+        async with httpx.AsyncClient() as c:
+            sr = await c.get(f"{base_url}/api/sharing/publication/{publication_id}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(sr)
+            state = sr.json()
+            group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved]))
+            levels = dict(state.get("levels") or {})
+            if level == "read":
+                levels.pop(resolved, None)
+            else:
+                levels[resolved] = level
+            r = await c.put(
+                f"{base_url}/api/sharing/publication/{publication_id}",
+                json={"group_ids": group_ids, "levels": levels},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def design_system_list() -> dict:
+        """List the design-system catalogue — brand tokens, guidance and components any publication may author against.
+
+        Reading needs no credential on the reader host, but this catalogue
+        route also reports ``mine`` for the caller's own systems.
+
+        Returns ``{"data": [{"id", "slug", "name", "description",
+        "owner_user_id", "head_version", "forked_from", ...}, ...]}``.
+        Mirrors ``GET /api/design-systems`` and ``agnes design-system list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/design-systems", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def design_system_get(ref: str) -> dict:
+        """Read one design system's metadata and version history.
+
+        Call this before authoring a publication that names a design
+        system, to resolve the version to author against (the user's
+        requested one, or ``head_version``) — then pass ``"<id>@<n>"`` or
+        the bare slug/id as ``publication_create``'s ``design_system``.
+
+        Args:
+            ref: A design system's ``slug`` or ``ds_...`` id.
+
+        Returns ``{"id", "slug", "name", "description", "owner_user_id",
+        "head_version", "forked_from", "versions": [{"number",
+        "bundle_bytes", "author_user_id", "created_at"}, ...]}``. Mirrors
+        ``GET /api/design-systems/{ref}`` and ``agnes design-system show``.
+        404 ``design_system_not_found`` for an unknown ref.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/design-systems/{ref}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Run Publications Garbage Collection")
+    async def admin_publications_gc() -> dict:
+        """Trigger the publications garbage-collection sweep now (admin only).
+
+        Enqueues the same three worker job kinds the daily scheduler runs —
+        draining the blob-deletion outbox, expiring reserved-but-never-
+        uploaded object keys, and reconciling the bucket against Postgres.
+        Idempotency-keyed per kind per UTC day, so calling this more than
+        once on the same day coalesces into the same jobs rather than
+        piling up duplicate sweeps.
+
+        Returns ``{"status": "queued", "jobs": {<kind>: <job_id>, ...}}``,
+        or ``{"status": "skipped", "reason": "publications_disabled"}`` when
+        the ``publications`` feature switch is off. Mirrors
+        ``POST /api/admin/publications/gc`` and
+        ``agnes admin publications gc``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(f"{base_url}/api/admin/publications/gc", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def tool_docs(tool_name: str) -> dict:
