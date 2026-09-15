@@ -272,6 +272,34 @@ protocol AgnesCLIProcessRunning: Sendable {
 }
 
 enum AgnesCLIOutputParser {
+  /// One decoder configuration for every step-1 command: snake_case keys map
+  /// to lowerCamelCase properties, unknown keys are ignored by `Decodable`.
+  static let jsonDecoder: JSONDecoder = {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    return decoder
+  }()
+
+  static func decode<T: Decodable>(_ type: T.Type, from text: String) throws -> T {
+    do {
+      return try jsonDecoder.decode(type, from: Data(text.utf8))
+    } catch {
+      throw AgnesCLIError.invalidJSON(error.localizedDescription)
+    }
+  }
+
+  static func parseLibraryList(_ text: String) throws -> LibraryModel {
+    try decode(LibraryModel.self, from: text)
+  }
+
+  static func parseLibraryDetail(_ text: String) throws -> LibraryDetail {
+    try decode(LibraryDetail.self, from: text)
+  }
+
+  static func parseLibraryRow(_ text: String) throws -> LibraryRow {
+    try decode(LibraryRow.self, from: text)
+  }
+
   static func parseMarketplaceSearch(_ text: String) throws -> MarketplaceSearchResult {
     do {
       return try JSONDecoder().decode(MarketplaceSearchResult.self, from: Data(text.utf8))

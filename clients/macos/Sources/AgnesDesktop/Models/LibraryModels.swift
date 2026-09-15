@@ -1,0 +1,377 @@
+import Foundation
+
+/// Decoding helper: every optional wire key falls back rather than throwing,
+/// so a server that has not yet grown a field does not break the client
+/// (spec 5, "unknown fields must be ignored by clients").
+extension KeyedDecodingContainer {
+  func value<T: Decodable>(_ key: Key, default fallback: T) -> T {
+    (try? decodeIfPresent(T.self, forKey: key)).flatMap { $0 } ?? fallback
+  }
+}
+
+public struct LibraryGeneratedFor: Decodable, Equatable, Sendable {
+  public let accountId: String
+  public let instanceId: String
+  public let credential: String
+}
+
+public struct LibraryDefinitions: Decodable, Equatable, Sendable {
+  public let semanticModels: Int
+  public let metrics: Int
+  public let glossaryTerms: Int
+  public let browsePath: String?
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    semanticModels = c.value(.semanticModels, default: 0)
+    metrics = c.value(.metrics, default: 0)
+    glossaryTerms = c.value(.glossaryTerms, default: 0)
+    browsePath = try? c.decodeIfPresent(String.self, forKey: .browsePath)
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case semanticModels, metrics, glossaryTerms, browsePath
+  }
+}
+
+public struct LibraryCounts: Decodable, Equatable, Sendable {
+  public let knowledge: Int
+  public let capabilities: Int
+  public let inStack: Int
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    knowledge = c.value(.knowledge, default: 0)
+    capabilities = c.value(.capabilities, default: 0)
+    inStack = c.value(.inStack, default: 0)
+  }
+
+  enum CodingKeys: String, CodingKey { case knowledge, capabilities, inStack }
+}
+
+public struct LibraryOwner: Decodable, Equatable, Sendable {
+  public let kind: String
+  public let label: String
+  public let name: String?
+  public let isMe: Bool
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    kind = c.value(.kind, default: "")
+    label = c.value(.label, default: "")
+    name = try? c.decodeIfPresent(String.self, forKey: .name)
+    isMe = c.value(.isMe, default: false)
+  }
+
+  enum CodingKeys: String, CodingKey { case kind, label, name, isMe }
+}
+
+public struct LibrarySharing: Decodable, Equatable, Sendable {
+  public let kind: String
+  public let label: String
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    kind = c.value(.kind, default: "")
+    label = c.value(.label, default: "")
+  }
+
+  enum CodingKeys: String, CodingKey { case kind, label }
+}
+
+/// One `actions.*` entry. `reason` is a closed vocabulary on the wire
+/// (`already_member`, `not_member`, `required_by_admin`, `admin_only`,
+/// `unsupported_kind`, `interactive_session_required`) but is kept as a
+/// `String`: an unknown value must render as its server `label`, never crash.
+public struct LibraryAction: Decodable, Equatable, Sendable {
+  public let available: Bool
+  public let reason: String?
+  public let label: String?
+
+  public init(available: Bool, reason: String?, label: String?) {
+    self.available = available
+    self.reason = reason
+    self.label = label
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    available = c.value(.available, default: false)
+    reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+    label = try? c.decodeIfPresent(String.self, forKey: .label)
+  }
+
+  enum CodingKeys: String, CodingKey { case available, reason, label }
+}
+
+public struct LibraryAccessActions: Decodable, Equatable, Sendable {
+  public let add: LibraryAction
+  public let remove: LibraryAction
+
+  public init(add: LibraryAction, remove: LibraryAction) {
+    self.add = add
+    self.remove = remove
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let none = LibraryAction(available: false, reason: nil, label: nil)
+    add = c.value(.add, default: none)
+    remove = c.value(.remove, default: none)
+  }
+
+  enum CodingKeys: String, CodingKey { case add, remove }
+}
+
+public struct LibraryAccess: Decodable, Equatable, Sendable {
+  public let member: Bool
+  public let requirement: String
+  public let label: String?
+  public let actions: LibraryAccessActions
+
+  public init(member: Bool, requirement: String, label: String?, actions: LibraryAccessActions) {
+    self.member = member
+    self.requirement = requirement
+    self.label = label
+    self.actions = actions
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    member = c.value(.member, default: false)
+    requirement = c.value(.requirement, default: "none")
+    label = try? c.decodeIfPresent(String.self, forKey: .label)
+    actions = c.value(
+      .actions,
+      default: LibraryAccessActions(
+        add: LibraryAction(available: false, reason: nil, label: nil),
+        remove: LibraryAction(available: false, reason: nil, label: nil)))
+  }
+
+  enum CodingKeys: String, CodingKey { case member, requirement, label, actions }
+
+  /// The "none" default used whenever a row or detail is missing `access`
+  /// entirely.
+  public static let none = LibraryAccess(
+    member: false, requirement: "none", label: nil,
+    actions: LibraryAccessActions(
+      add: LibraryAction(available: false, reason: nil, label: nil),
+      remove: LibraryAction(available: false, reason: nil, label: nil)))
+}
+
+public struct LibraryBacking: Decodable, Equatable, Sendable {
+  public let service: String
+  public let type: String
+}
+
+public struct LibraryRow: Decodable, Equatable, Sendable, Identifiable {
+  /// The row's plain id within its `kind` (the server's `id` field).
+  public let id: String
+  public let kind: String
+  /// Stable cross-kind identity (`"<kind>:<id>"`), also what `search`'s
+  /// native `open` target names.
+  public let key: String
+  public let backing: LibraryBacking?
+  public let name: String
+  public let description: String?
+  public let owner: LibraryOwner
+  public let sharing: LibrarySharing
+  public let access: LibraryAccess
+  public let detailPath: String?
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    kind = c.value(.kind, default: "")
+    id = c.value(.id, default: "")
+    key = c.value(.key, default: "\(kind):\(id)")
+    backing = try? c.decodeIfPresent(LibraryBacking.self, forKey: .backing)
+    name = c.value(.name, default: "")
+    description = try? c.decodeIfPresent(String.self, forKey: .description)
+    owner = c.value(.owner, default: LibraryOwner.empty)
+    sharing = c.value(.sharing, default: LibrarySharing.empty)
+    access = c.value(.access, default: LibraryAccess.none)
+    detailPath = try? c.decodeIfPresent(String.self, forKey: .detailPath)
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case key, kind, id, backing, name, description, owner, sharing, access, detailPath
+  }
+}
+
+extension LibraryOwner {
+  static let empty = LibraryOwner(kind: "", label: "", name: nil, isMe: false)
+
+  init(kind: String, label: String, name: String?, isMe: Bool) {
+    self.kind = kind
+    self.label = label
+    self.name = name
+    self.isMe = isMe
+  }
+}
+
+extension LibrarySharing {
+  static let empty = LibrarySharing(kind: "", label: "")
+
+  init(kind: String, label: String) {
+    self.kind = kind
+    self.label = label
+  }
+}
+
+public struct LibrarySection: Decodable, Equatable, Sendable, Identifiable {
+  public let key: String
+  public let label: String
+  public let lede: String?
+  public let total: Int
+  public let rows: [LibraryRow]
+
+  public var id: String { key }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    key = c.value(.key, default: "")
+    label = c.value(.label, default: "")
+    lede = try? c.decodeIfPresent(String.self, forKey: .lede)
+    total = c.value(.total, default: 0)
+    rows = c.value(.rows, default: [])
+  }
+
+  enum CodingKeys: String, CodingKey { case key, label, lede, total, rows }
+}
+
+public struct LibraryTab: Decodable, Equatable, Sendable, Identifiable {
+  public let key: String
+  public let label: String
+  public let sections: [LibrarySection]
+
+  public var id: String { key }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    key = c.value(.key, default: "")
+    label = c.value(.label, default: "")
+    sections = c.value(.sections, default: [])
+  }
+
+  enum CodingKeys: String, CodingKey { case key, label, sections }
+}
+
+public struct LibraryModel: Decodable, Equatable, Sendable {
+  public let generatedFor: LibraryGeneratedFor
+  public let definitions: LibraryDefinitions
+  public let counts: LibraryCounts
+  public let tabs: [LibraryTab]
+  public let nextCursor: String?
+}
+
+/// `library show <kind> <id>`: the kind's detail hero plus the same `access`
+/// block. Every kind-specific field is optional; a kind that does not carry
+/// one simply leaves it empty.
+public struct LibraryDetail: Decodable, Equatable, Sendable {
+  public let kind: String
+  public let detailId: String
+  public let name: String
+  public let description: String?
+  public let version: String?
+  public let tagline: String?
+  public let useCases: [String]
+  public let skills: [String]
+  public let agents: [String]
+  public let commands: [String]
+  public let mcpServers: [String]
+  public let tables: [String]
+  public let state: String?
+  public let url: String?
+  public let syncState: String?
+  public let access: LibraryAccess
+  public let detailPath: String?
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    kind = c.value(.kind, default: "")
+    detailId = c.value(.id, default: "")
+    name = c.value(.name, default: "")
+    description = try? c.decodeIfPresent(String.self, forKey: .description)
+    version = try? c.decodeIfPresent(String.self, forKey: .version)
+    tagline = try? c.decodeIfPresent(String.self, forKey: .tagline)
+    useCases = c.value(.useCases, default: [])
+    skills = c.value(.skills, default: [])
+    agents = c.value(.agents, default: [])
+    commands = c.value(.commands, default: [])
+    mcpServers = c.value(.mcpServers, default: [])
+    tables = c.value(.tables, default: [])
+    state = try? c.decodeIfPresent(String.self, forKey: .state)
+    url = try? c.decodeIfPresent(String.self, forKey: .url)
+    syncState = try? c.decodeIfPresent(String.self, forKey: .syncState)
+    access = c.value(.access, default: LibraryAccess.none)
+    detailPath = try? c.decodeIfPresent(String.self, forKey: .detailPath)
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case kind, id, name, description, version, tagline, useCases, skills, agents, commands
+    case mcpServers, tables, state, url, syncState, access, detailPath
+  }
+}
+
+/// The v1 filter subset (spec 3.3: kind, "Not added yet", "Yours or shared";
+/// every other web facet is deferred).
+public enum LibraryFilter: Equatable, Hashable, Sendable {
+  case kind(String)
+  case notAdded
+  case yoursOrShared
+
+  public var cliValue: String {
+    switch self {
+    case .kind(let value): "kind=\(value)"
+    case .notAdded: "not_added"
+    case .yoursOrShared: "yours|shared"
+    }
+  }
+}
+
+/// The web `#lib-sort` options, in the web's order. The spec's prose says
+/// "the web's six options" while the recorded web evidence enumerates eight
+/// (`Recently added / Oldest first / Name A-Z / Name Z-A / Owner A-Z /
+/// Owner Z-A / Sharing A-Z / Sharing Z-A`); the enumerated list wins, and an
+/// unknown `--sort` value is rejected by the server rather than guessed here.
+public enum LibrarySort: String, CaseIterable, Equatable, Sendable {
+  case recentlyAdded = "recently_added"
+  case oldestFirst = "oldest_first"
+  case nameAsc = "name_asc"
+  case nameDesc = "name_desc"
+  case ownerAsc = "owner_asc"
+  case ownerDesc = "owner_desc"
+  case sharingAsc = "sharing_asc"
+  case sharingDesc = "sharing_desc"
+}
+
+public struct LibraryQuery: Equatable, Sendable {
+  public var tab: String?
+  public var section: String?
+  public var query: String?
+  public var filters: [LibraryFilter]
+  public var sort: LibrarySort?
+  public var inStack: Bool
+  public var limit: Int?
+  public var cursor: String?
+
+  public init(
+    tab: String? = nil,
+    section: String? = nil,
+    query: String? = nil,
+    filters: [LibraryFilter] = [],
+    sort: LibrarySort? = nil,
+    inStack: Bool = false,
+    limit: Int? = nil,
+    cursor: String? = nil
+  ) {
+    self.tab = tab
+    self.section = section
+    self.query = query
+    self.filters = filters
+    self.sort = sort
+    self.inStack = inStack
+    self.limit = limit
+    self.cursor = cursor
+  }
+}
