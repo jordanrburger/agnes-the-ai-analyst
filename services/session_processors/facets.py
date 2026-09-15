@@ -32,7 +32,19 @@ from src.session_analysis.record import ConversationRecord, Message
 
 logger = logging.getLogger(__name__)
 
-#: Roles that count as a tool result when reconstructing conversation flow.
+#: Non-conversational JSONL event types that must never become a `Message`.
+#: Canonical copy lives in `services/session_processors/usage_lib.py`
+#: (`_SKIP_TYPES`) — defined again here rather than imported so this module
+#: doesn't take on usage_lib's unrelated `src.repositories` import for one
+#: frozenset. Keep the two lists in sync; both describe the same JSONL wire
+#: format.
+_SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
+
+#: Roles that mark a turn as a tool result rather than a genuine user turn.
+#: Claude Code itself never sets `message.role` to either of these — a tool
+#: result rides inside a user-role message instead (detected below via its
+#: content blocks) — so this only guards a hypothetical source that tags the
+#: role directly.
 _TOOL_ROLES = {"tool", "tool_result"}
 
 
@@ -68,6 +80,15 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
     model: str | None = None
 
     for turn in turns:
+        # Claude Code session files interleave non-conversational events
+        # (progress ticks, system banners, ...) with real messages. These
+        # never become a `Message` — including one never reached this far
+        # before, `message_count` and `last_message_role` were arbitrary on
+        # any real session, and reconcile.py's Rule 3 read whatever role a
+        # `progress`/`system` event happened to fall back to.
+        if str(turn.get("type") or "") in _SKIP_TYPES:
+            continue
+
         raw_ts = turn.get("timestamp")
         if isinstance(raw_ts, str):
             try:
@@ -76,17 +97,38 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
                 pass
 
         msg = turn.get("message") or {}
-        role = str(msg.get("role") or turn.get("type") or "")
-        if role == "user":
-            user_turns += 1
+        content = msg.get("content")
+        content_blocks = content if isinstance(content, list) else []
+        text = _content_text(content)
+        raw_role = str(msg.get("role") or turn.get("type") or "")
+
+        has_tool_result = any(
+            isinstance(block, dict) and block.get("type") == "tool_result" for block in content_blocks
+        )
+        # Per this repo's documented JSONL shape, a tool_result block rides
+        # INSIDE a user-role message — it is Claude Code reporting a tool's
+        # output back, not the human typing. Tag that turn "tool" (matching
+        # what deterministic.py's assistant_responded_after_last_tool checks
+        # for) and keep it out of turn_count, so Rule 3 (abrupt termination)
+        # and Rule 4 (long-engaged) see genuine back-and-forth rather than
+        # tool volume. A message that ALSO carries real user text (the
+        # shape allows it even if Claude Code itself doesn't produce it) is
+        # still a genuine turn: the human typed something, so it counts as
+        # "user" and that text stays in the transcript.
+        if raw_role in _TOOL_ROLES or (raw_role == "user" and has_tool_result and not text.strip()):
+            role = "tool"
+        else:
+            role = raw_role
+            if role == "user":
+                user_turns += 1
+
         if not model and isinstance(msg, dict) and msg.get("model"):
             model = str(msg["model"])
 
-        content = _content_text(msg.get("content"))
         if role:
-            messages.append(Message(role=role, content=content))
+            messages.append(Message(role=role, content=text))
 
-        for block in msg.get("content") if isinstance(msg.get("content"), list) else []:
+        for block in content_blocks:
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 tool_names.append(str(block.get("name") or "unknown"))
             if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):

@@ -2,7 +2,10 @@ import json
 from pathlib import Path
 
 import pytest
+
 from services.session_processors.facets import FacetsProcessor, record_from_turns
+from src.session_analysis.deterministic import compute_deterministic
+from src.session_analysis.extract import FacetExtractionError
 
 _LLM_PAYLOAD = {
     "task_summary": "Wanted a revenue breakdown.",
@@ -83,6 +86,107 @@ def test_record_from_turns_builds_the_contract():
     assert rec.explicit_feedback_rating is None
 
 
+def test_record_from_turns_filters_non_conversational_events():
+    """Finding 1: progress/system/summary events must never become a
+    Message — they routinely number in the dozens per session and previously
+    inflated message_count and corrupted last_message_role."""
+    turns = [
+        {"type": "system"},
+        {"type": "user", "message": {"role": "user", "content": "hi"}},
+        {"type": "progress"},
+        {"type": "progress"},
+        {"type": "assistant", "message": {"role": "assistant", "content": "hello."}},
+        {"type": "summary"},
+        {"type": "file-history-snapshot"},
+        {"type": "queue-operation"},
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert rec.message_count == 2
+    assert rec.messages[-1].role == "assistant"
+    assert rec.messages[-1].content == "hello."
+
+
+def test_record_from_turns_tags_trailing_tool_result_as_tool_role():
+    """Finding 2: a tool_result block rides inside a user-role message. The
+    final Message here must be role="tool" so deterministic.py's
+    assistant_responded_after_last_tool — the Rule 3 abrupt-termination
+    trigger — actually fires instead of staying permanently dead."""
+    turns = [
+        {"type": "user", "message": {"role": "user", "content": "run the query"}},
+        {
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "tool_use", "id": "tu_1", "name": "Bash", "input": {}}],
+            },
+        },
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "tu_1", "is_error": False, "content": "ok"}],
+            },
+        },
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert rec.messages[-1].role == "tool"
+    det = compute_deterministic(rec)
+    assert det.assistant_responded_after_last_tool is False
+
+
+def test_record_from_turns_does_not_count_tool_results_as_user_turns():
+    """Finding 2: a tool-using session must not inflate turn_count with the
+    tool_result turns Claude Code inserts automatically — only genuine
+    user-typed turns count, or Rule 4's long_engaged threshold fires on tool
+    volume instead of real back-and-forth."""
+    turns = [
+        {"type": "user", "message": {"role": "user", "content": "run the query"}},
+        {
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "tool_use", "id": "tu_1", "name": "Bash", "input": {}}],
+            },
+        },
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "tu_1", "is_error": False, "content": "ok"}],
+            },
+        },
+        {
+            "type": "assistant",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]},
+        },
+        {"type": "user", "message": {"role": "user", "content": "thanks"}},
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert rec.turn_count == 2
+
+
+def test_record_from_turns_counts_mixed_tool_result_and_text_as_user_turn():
+    """A message carrying BOTH a tool_result block and real user text is a
+    genuine turn — the human typed something — so it counts as "user" and
+    keeps the typed text, even though it also carries a tool_result block."""
+    turns = [
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "tu_1", "is_error": False, "content": "ok"},
+                    {"type": "text", "text": "also, what about last month?"},
+                ],
+            },
+        },
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert rec.turn_count == 1
+    assert rec.messages[-1].role == "user"
+    assert rec.messages[-1].content == "also, what about last month?"
+
+
 def test_processes_a_session_and_upserts(tmp_path):
     repo = FakeRepo()
     extractor = FakeExtractor()
@@ -139,7 +243,7 @@ def test_llm_failure_raises_so_the_runner_retries(tmp_path):
             raise LLMError("nope")
 
     proc = FacetsProcessor(extractor=Boom(), model="m1", repo_factory=FakeRepo)
-    with pytest.raises(Exception):
+    with pytest.raises(FacetExtractionError):
         proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
 
 
