@@ -83,6 +83,21 @@ html[data-ui-layout="rail"] .rdb {
     color: var(--ds-primary-dark);
 }
 
+/* The suggestions-failed retry control (#rdb-actions-retry) — a plain link in
+   button form, matching .rdb-panel-note a above rather than a default browser
+   <button>. */
+.rdb-panel-link-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    font: inherit;
+    font-size: 13px;
+    color: var(--ds-primary-dark);
+    text-decoration: underline;
+    cursor: pointer;
+}
+
 /* A centred, wrapping ROW. No `width: fit-content` any more — that existed to
    keep a column of icons on one vertical line, and there is no column now; the
    row centres its own chips and wraps to a second line on a narrow viewport. */

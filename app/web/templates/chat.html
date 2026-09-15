@@ -640,6 +640,17 @@
               capabilities to <a href="/library?stack=in_stack">your Stack</a>.
             </p>
           </div>
+          {# GET /api/chat/suggestions failed (network error, non-2xx, bad JSON) —
+             distinct from the empty state above: "couldn't ask the server" is not
+             the same fact as "the server said there is nothing to suggest", and
+             must never be silently downgraded into it (chat_dashboard.js's
+             updateDashboardSuggestions()). #}
+          <div id="rdb-actions-failed" class="rdb-actions-empty" hidden>
+            <p class="rdb-actions-empty-title">Couldn't load suggestions</p>
+            <p class="rdb-panel-note">
+              <button type="button" id="rdb-actions-retry" class="rdb-panel-link-btn">Retry</button>
+            </p>
+          </div>
         </section>
       </div>
     </div>

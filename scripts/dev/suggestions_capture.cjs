@@ -1,13 +1,21 @@
 // scripts/dev/suggestions_capture.cjs
 //
-// CommonJS shim that captures app/web/static/js/chat_dashboard.js's
-// suggested-action task lists via its `__TEST_ONLY__` export, for the
-// capture-and-compare migration test (spec §5.4 step 3,
-// tests/test_chat_suggestions_parity.py). Re-run this after any change to
-// chat_dashboard.js's task arrays and re-commit the regenerated
-// tests/fixtures/suggestions/js_output.json — see this repo's task-6 brief.
+// CommonJS shim used ONCE to capture chat_dashboard.js's suggested-action
+// task lists (via a temporary `__TEST_ONLY__` export on that module) into
+// tests/fixtures/suggestions/js_output.json — the capture-and-compare
+// safety net for the migration that moved the selection to
+// app/chat/suggestions.py (spec §5.4 step 3,
+// tests/test_chat_suggestions_parity.py).
 //
-// Usage:
+// chat_dashboard.js no longer carries the task arrays or the
+// `__TEST_ONLY__` export (deleted the same migration, once the page was
+// switched to fetch("/api/chat/suggestions")), so this script can no
+// longer run against the current file — it is kept, and the fixture stays
+// checked in, as the historical record of what was frozen and how. A
+// future change to app/chat/suggestions.py's own task content is verified
+// directly against tests/test_chat_suggestions.py, not through this shim.
+//
+// Original usage (chat_dashboard.js still carrying `__TEST_ONLY__`):
 //   node -e 'require("./scripts/dev/suggestions_capture.cjs").captureAll()
 //     .then((out) => console.log(JSON.stringify(out, null, 2)))' \
 //     > tests/fixtures/suggestions/js_output.json
