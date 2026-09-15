@@ -109,12 +109,58 @@ final class AppModel: ObservableObject {
   /// consumes and clears it (Task 4).
   @Published var pendingLibraryRowKey: String?
 
+  // MARK: - Developer mode (Task 9, spec 3.6)
+
+  /// Spec 3.6: "one switch, "Show developer tools", off by default,
+  /// persisted per machine" — never per account, so signing out never
+  /// resets it.
+  @Published private(set) var isDeveloperModeEnabled: Bool
+  @Published var isOneShotWindowOpen = false
+  /// Backing store for the inspector toggle; the public property refuses to
+  /// report `true` while the switch is off, so no path can leave a protocol
+  /// surface visible to a non-developer.
+  private var wantsChatInspector = false
+
+  var isChatInspectorVisible: Bool {
+    get { isDeveloperModeEnabled && wantsChatInspector }
+    set {
+      wantsChatInspector = newValue
+      objectWillChange.send()
+    }
+  }
+
+  var isDeveloperMenuVisible: Bool { isDeveloperModeEnabled }
+
+  /// Spec 3.6: an active one-shot run keeps its window (and its Stop) even
+  /// after the switch goes off; only the menu disappears.
+  var keepsOneShotWindowOpen: Bool {
+    isOneShotWindowOpen && (isDeveloperModeEnabled || isRunningAgent)
+  }
+
+  func setDeveloperMode(_ enabled: Bool) {
+    isDeveloperModeEnabled = enabled
+    UserDefaults.standard.set(enabled, forKey: Self.developerModeKey)
+    if !enabled {
+      wantsChatInspector = false
+      if !isRunningAgent { isOneShotWindowOpen = false }
+    }
+  }
+
+  /// Test seam: flips `isRunningAgent` without going through a real CLI
+  /// call, so `DeveloperModeTests` can exercise the "keeps the window open
+  /// while a run is active" rule in isolation.
+  func beginRunForTesting() { isRunningAgent = true }
+  func finishRunForTesting() { isRunningAgent = false }
+
   private static let railCollapsedKey = "agnesRailCollapsed"
   /// Spec 5.9's default page size for the rail's search popover.
   static let searchResultLimit = 20
 
   private static let executablePathKey = "agnesExecutablePath"
   private static let agentSlugKey = "agnesAgentSlug"
+  /// Spec 3.6: the one UserDefaults key developer mode reads and writes —
+  /// per machine, never namespaced by account.
+  static let developerModeKey = "agnesDeveloperMode"
   private let cli: any AgnesCLIProviding
   /// `private(set)`: the getter stays internal (default), so the rail, the
   /// user menu and every screen from Task 4 on can read the resolved
@@ -142,6 +188,7 @@ final class AppModel: ObservableObject {
     preferredExecutablePath = UserDefaults.standard.string(forKey: Self.executablePathKey) ?? ""
     agentSlug = UserDefaults.standard.string(forKey: Self.agentSlugKey) ?? ""
     isRailCollapsed = UserDefaults.standard.bool(forKey: Self.railCollapsedKey)
+    isDeveloperModeEnabled = UserDefaults.standard.bool(forKey: Self.developerModeKey)
   }
 
   var resolvedExecutablePath: String? { executableURL?.path }
