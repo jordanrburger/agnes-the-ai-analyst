@@ -48,9 +48,11 @@ class TestTheListIsGroupedByState:
         # Reads the server's own `card.status` projection (spec §5.7,
         # `app.agents_model.build_agent_card`), not a client-derived guess —
         # the same field `GET /api/v1/agents` and `agnes agent list --json`
-        # answer, so this split can never disagree with them.
-        assert "a.card.status === 'ready'" in render_list
-        assert "a.card.status !== 'ready'" in render_list
+        # answer, so this split can never disagree with them. `cardOf`
+        # (review fix round 1, Minor 8) is a defensive `a.card` fallback,
+        # not a second source of truth for the status itself.
+        assert "cardOf(a).status === 'ready'" in render_list
+        assert "cardOf(a).status !== 'ready'" in render_list
 
     def test_ready_comes_first(self, render_list):
         """Ready agents are the ones you came to use; drafts are housekeeping."""
