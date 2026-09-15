@@ -29,8 +29,6 @@ public enum Vocabulary {
   public static let brandDefaultName = "Agnes"
   public static let commonCancel = "Cancel"
   public static let railNewChat = "New chat"
-  public static let railPinned = "Pinned"
-  public static let railRecent = "Recent"
   public static let railViewAllChats = "View all chats"
   public static let railNoConversations = "No conversations yet."
   public static let railConversationsError = "Couldn't load your conversations"
@@ -44,7 +42,8 @@ public enum Vocabulary {
     "Set up \(brand)"
   }
   public static let railContinueSetup = "Continue setup"
-  public static let railCollapseToggle = "Collapse the sidebar"
+  public static let railCollapseToggle = "Collapse navigation"
+  public static let railAdminTag = "Admin"
   public static let menuProfile = "Profile"
   public static let menuChangePassword = "Change password"
   public static let menuMyConnections = "My connections"
@@ -84,24 +83,19 @@ public enum Vocabulary {
   public static func chatComposerPlaceholder(brand: CustomStringConvertible) -> String {
     "Ask \(brand) anything... (try: summarize revenue trends)"
   }
-  public static let chatAttachFile = "Attach a file"
+  public static let chatAttachFile = "Upload a file"
   public static let chatManageAgents = "Manage agents"
   public static let chatFiles = "Files"
-  public static let chatFilesUploaded = "Uploaded"
-  public static let chatFilesGenerated = "Generated"
   public static let chatCopyTranscript = "Copy transcript"
   public static let chatCopyMessage = "Copy"
   public static let chatAskAgain = "Ask again"
-  public static let chatAgentIntroEyebrow = "You're chatting with"
+  public static let chatAgentIntroEyebrow = "You’re chatting with"
   public static func chatAgentIntroHeading(name: CustomStringConvertible) -> String {
     "\(name) agent"
   }
   public static let libraryTitle = "Library"
   public static let libraryLede = "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it."
   public static let libraryDefinitions = "Definitions"
-  public static func libraryDefinitionsCounts(semanticModels: CustomStringConvertible, metrics: CustomStringConvertible, glossaryTerms: CustomStringConvertible) -> String {
-    "\(semanticModels) semantic models, \(metrics) metrics, \(glossaryTerms) glossary terms"
-  }
   public static let libraryBrowseDefinitions = "Browse definitions →"
   public static let librarySearchPlaceholder = "Search library…"
   public static let libraryFilter = "Filter"
@@ -120,7 +114,6 @@ public enum Vocabulary {
   public static let libraryAccessInStack = "Your agents use this"
   public static let libraryAccessAdd = "Add to my agents"
   public static let libraryAccessRemove = "Remove"
-  public static let libraryAccessLocked = "Not available to you"
   public static let libraryEmpty = "Your library is empty"
   public static let libraryEmptyFiltered = "Nothing matches these filters"
   public static let agentsTitle = "Agents"
@@ -146,21 +139,18 @@ public enum Vocabulary {
   public static let agentsEmptyTitle = "No agents yet"
   public static let agentsBuildOne = "+ Build an agent"
   public static let agentsNew = "New agent"
-  public static let chatsColumnTitle = "Title"
-  public static let chatsColumnAgent = "Agent"
-  public static let chatsColumnLastMessage = "Last message"
-  public static let chatsColumnMessages = "Messages"
   public static let chatsShowArchived = "Archived"
   public static let chatsPin = "Pin"
   public static let chatsUnpin = "Unpin"
   public static let chatsRename = "Rename"
   public static let chatsArchive = "Archive"
-  public static let chatsUnarchive = "Unarchive"
+  public static let chatsUnarchive = "Restore"
   public static let chatsDelete = "Delete"
-  public static let chatsDeletePermanently = "Delete permanently"
-  public static let chatsDeletePermanentlyConfirmation = "This permanently deletes the conversation and its messages. This cannot be undone."
-  public static let searchNoResults = "No results"
-  public static let searchFailed = "Couldn't search right now"
+  public static func chatsDeletePermanentlyConfirmation(name: CustomStringConvertible) -> String {
+    "\"\(name)\" and every message in it will be permanently deleted. Archive it instead to keep it and take it out of your list."
+  }
+  public static let searchNoResults = "No results."
+  public static let searchFailed = "Search failed. Try again."
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopDeveloper = "Developer"
@@ -177,7 +167,6 @@ public enum Vocabulary {
   public static let desktopSignedInTitle = "Sign in to Agnes"
   public static let desktopSignedOutLede = "The Agnes CLI on this Mac is not signed in. Signing in opens your browser."
   public static let desktopSignedOutShort = "Signed out"
-  public static let desktopAdminTag = "Admin"
   public static let desktopUpdateCli = "Update the Agnes CLI"
   public static let desktopGeneratedFilesUnavailable = "Update the Agnes CLI to see generated files"
   public static let desktopCopying = "Copying…"
@@ -190,25 +179,35 @@ public enum Vocabulary {
   public static let desktopLibraryOpenOnTheWeb = "Open on the web"
   public static let desktopCliNotFound = "Agnes CLI was not found. Choose its executable in Desktop settings."
   public static let desktopLoading = "Loading…"
+  public static let railPinned = "Pinned"
+  public static let railRecent = "Recent"
+  public static let chatFilesUploaded = "Uploaded"
+  public static let chatFilesGenerated = "Generated"
+  public static func libraryDefinitionsCounts(semanticModels: CustomStringConvertible, metrics: CustomStringConvertible, glossaryTerms: CustomStringConvertible) -> String {
+    "\(semanticModels) semantic models, \(metrics) metrics, \(glossaryTerms) glossary terms"
+  }
+  public static let chatsColumnTitle = "Title"
+  public static let chatsColumnAgent = "Agent"
+  public static let chatsColumnLastMessage = "Last message"
+  public static let chatsColumnMessages = "Messages"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
     VocabularyException(key: "desktop.settings", text: "Desktop settings…", rationale: "The desktop's own CLI path and developer switch; the web has no such screen."),
-    VocabularyException(key: "desktop.developer", text: "Developer", rationale: "Menu-bar menu for the hidden developer surfaces (spec 3.6)."),
-    VocabularyException(key: "desktop.developer.show_tools", text: "Show developer tools", rationale: "The single switch that reveals the developer surfaces."),
-    VocabularyException(key: "desktop.developer.show_chat_inspector", text: "Show chat inspector", rationale: "Toggles the Turn / Session / Raw column, a protocol surface the web never shows."),
-    VocabularyException(key: "desktop.developer.command_surface", text: "Command surface", rationale: "Lists the exact CLI invocations this build makes; a debugging aid."),
-    VocabularyException(key: "desktop.one_shot_run", text: "One-shot run", rationale: "The isolated `agnes chat --once` runner; no web counterpart."),
-    VocabularyException(key: "desktop.one_shot_run_lede", text: "Runs one prompt in an isolated session through `agnes chat --once`; not a conversation.", rationale: "Explains the runner's honest limits (spec 3.6)."),
-    VocabularyException(key: "desktop.opens_in_your_browser", text: "Opens in your browser", rationale: "The spec's required explanation on every browser-located control (spec 2.6)."),
-    VocabularyException(key: "desktop.manage_agent", text: "Manage agent", rationale: "The task label for the web builder jump; the web's own control is the card body."),
+    VocabularyException(key: "desktop.developer", text: "Developer", rationale: "Menu-bar menu for the hidden developer surfaces (spec 3.6). Permanent — no task retires this; the developer surface is intentionally outside the vocabulary migration."),
+    VocabularyException(key: "desktop.developer.show_tools", text: "Show developer tools", rationale: "The single switch that reveals the developer surfaces. Permanent, per above."),
+    VocabularyException(key: "desktop.developer.show_chat_inspector", text: "Show chat inspector", rationale: "Toggles the Turn / Session / Raw column, a protocol surface the web never shows. Permanent, per above."),
+    VocabularyException(key: "desktop.developer.command_surface", text: "Command surface", rationale: "Lists the exact CLI invocations this build makes; a debugging aid. Permanent, per above."),
+    VocabularyException(key: "desktop.one_shot_run", text: "One-shot run", rationale: "The isolated `agnes chat --once` runner; no web counterpart. Permanent, per above."),
+    VocabularyException(key: "desktop.one_shot_run_lede", text: "Runs one prompt in an isolated session through `agnes chat --once`; not a conversation.", rationale: "Explains the runner's honest limits (spec 3.6). Permanent, per above."),
+    VocabularyException(key: "desktop.opens_in_your_browser", text: "Opens in your browser", rationale: "The spec's required explanation on every browser-located control (spec 2.6). Permanent — a native chrome affordance with no web analogue by construction."),
+    VocabularyException(key: "desktop.manage_agent", text: "Manage agent", rationale: "The task label for the web builder jump; the web's own control is the card body. Permanent — native single-agent jump label."),
     VocabularyException(key: "desktop.sign_out", text: "Sign out", rationale: "The desktop signs the CLI out; the web says Logout for its own session."),
     VocabularyException(key: "desktop.sign_out_confirmation", text: "This signs the Agnes CLI out on this Mac, including your terminal. Your token is removed from this machine, not revoked on the server.", rationale: "The spec's explicit scope copy (spec 3.8)."),
     VocabularyException(key: "desktop.sign_in", text: "Sign in…", rationale: "Runs `agnes auth login`; the web signs in through its own pages."),
     VocabularyException(key: "desktop.signed_in_title", text: "Sign in to Agnes", rationale: "The one signed-out state every screen shows (spec 3.8)."),
     VocabularyException(key: "desktop.signed_out_lede", text: "The Agnes CLI on this Mac is not signed in. Signing in opens your browser.", rationale: "Explains where the credential lives."),
     VocabularyException(key: "desktop.signed_out_short", text: "Signed out", rationale: "The user card's label with no identity to show."),
-    VocabularyException(key: "desktop.admin_tag", text: "Admin", rationale: "Mirrors the web's elevated tag on the user card."),
     VocabularyException(key: "desktop.update_cli", text: "Update the Agnes CLI", rationale: "The per-surface state when a command or capability is missing (spec 8)."),
     VocabularyException(key: "desktop.generated_files_unavailable", text: "Update the Agnes CLI to see generated files", rationale: "The spec's wording for the Files drawer without the `artifacts` op."),
     VocabularyException(key: "desktop.copying", text: "Copying…", rationale: "Shown while Copy transcript fetches the whole thread (spec 3.2)."),
@@ -221,5 +220,14 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.library_open_on_the_web", text: "Open on the web", rationale: "The browser jump from a detail sheet to the web detail page (spec 3.7)."),
     VocabularyException(key: "desktop.cli_not_found", text: "Agnes CLI was not found. Choose its executable in Desktop settings.", rationale: "The desktop's own executable-location failure."),
     VocabularyException(key: "desktop.loading", text: "Loading…", rationale: "Generic in-flight state for a native list."),
+    VocabularyException(key: "rail.pinned", text: "Pinned", rationale: "The web deliberately removed the literal \"Pinned\" section header as dead chrome (see app/web/templates/_app_rail.html comments: \"there instead of emitting a 'Pinned' group header\"); the desktop keeps a native list-section header for accessibility and clarity."),
+    VocabularyException(key: "rail.recent", text: "Recent", rationale: "Same as rail.pinned: the web removed the literal \"Recent\" header (\"No label here either\"); the desktop keeps a native section header."),
+    VocabularyException(key: "chat.files_uploaded", text: "Uploaded", rationale: "Native Files-drawer group heading; no verified single-string web analogue (the web's files list has no such static heading text)."),
+    VocabularyException(key: "chat.files_generated", text: "Generated", rationale: "Native Files-drawer group heading; no verified single-string web analogue (spec references a \"Generated\" grouping concept, not literal chrome text)."),
+    VocabularyException(key: "library.definitions_counts", text: "{semantic_models} semantic models, {metrics} metrics, {glossary_terms} glossary terms", rationale: "The web's real string (library.html .lib-defs__counts) pluralizes each clause independently and omits the semantic-model clause entirely at zero count; this fixed-plural template cannot be verbatim for every count. Kept for the common (plural) case; not claimed as the web's exact string."),
+    VocabularyException(key: "chats.column_title", text: "Title", rationale: "chats.html renders conversations as a card/list layout, not a table with column headers; no verified web text for this label."),
+    VocabularyException(key: "chats.column_agent", text: "Agent", rationale: "Same as chats.column_title: no table column header exists on the web for this list."),
+    VocabularyException(key: "chats.column_last_message", text: "Last message", rationale: "Same as chats.column_title."),
+    VocabularyException(key: "chats.column_messages", text: "Messages", rationale: "Same as chats.column_title."),
   ]
 }

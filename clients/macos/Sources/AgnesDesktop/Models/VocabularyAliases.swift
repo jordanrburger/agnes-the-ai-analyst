@@ -9,7 +9,7 @@ extension Vocabulary {
   public static let accountSignedInTitle = desktopSignedInTitle
   public static let accountSignedOutLede = desktopSignedOutLede
   public static let accountSignedOutShort = desktopSignedOutShort
-  public static let accountAdminTag = desktopAdminTag
+  public static let accountAdminTag = railAdminTag
   public static let chatSuggestionsFailed = desktopSuggestionsFailed
   public static let chatGeneratedFilesUnavailable = desktopGeneratedFilesUnavailable
   public static let chatCopying = desktopCopying

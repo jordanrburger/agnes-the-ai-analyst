@@ -13,6 +13,40 @@ final class VocabularyTests: XCTestCase {
       .appendingPathComponent("clients/macos/Sources/AgnesDesktop/Generated/Vocabulary.swift")
   }
 
+  private static var generatorURL: URL {
+    ChatFixture.repositoryRoot.appendingPathComponent("clients/macos/scripts/gen-vocabulary.sh")
+  }
+
+  private static var sourcesRoot: URL {
+    ChatFixture.repositoryRoot.appendingPathComponent("clients/macos/Sources/AgnesDesktop")
+  }
+
+  /// Runs the generator against `catalog` (a fixture file written under
+  /// `NSTemporaryDirectory()`) and returns (exit status, combined stdout+stderr).
+  private func runGenerator(catalog: URL, out: URL) throws -> (Int32, String) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/bash")
+    process.arguments = [
+      Self.generatorURL.path,
+      "--catalog", catalog.path,
+      "--out", out.path,
+    ]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = pipe
+    try process.run()
+    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    return (process.terminationStatus, output)
+  }
+
+  private func writeFixture(_ json: String) throws -> URL {
+    let url = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("vocabulary-fixture-\(UUID().uuidString).json")
+    try json.write(to: url, atomically: true, encoding: .utf8)
+    return url
+  }
+
   /// Spec 4: "`Vocabulary.swift` is generated from the catalog (a script
   /// under `clients/macos/scripts/`, checked in output)". A checked-in
   /// generated file that no longer matches its source is the failure this
@@ -22,20 +56,8 @@ final class VocabularyTests: XCTestCase {
       .appendingPathComponent("vocabulary-\(UUID().uuidString).swift")
     defer { try? FileManager.default.removeItem(at: scratch) }
 
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/bash")
-    process.arguments = [
-      ChatFixture.repositoryRoot
-        .appendingPathComponent("clients/macos/scripts/gen-vocabulary.sh").path,
-      "--out", scratch.path,
-    ]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = pipe
-    try process.run()
-    let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    process.waitUntilExit()
-    XCTAssertEqual(process.terminationStatus, 0, "the generator must succeed:\n\(output)")
+    let (status, output) = try runGenerator(catalog: Self.catalogURL, out: scratch)
+    XCTAssertEqual(status, 0, "the generator must succeed:\n\(output)")
 
     let regenerated = try String(contentsOf: scratch, encoding: .utf8)
     let checkedIn = try String(contentsOf: Self.generatedURL, encoding: .utf8)
@@ -68,12 +90,65 @@ final class VocabularyTests: XCTestCase {
   /// Spec 1/2: brand-templated strings interpolate the brand name.
   func testBrandAndCountInterpolation() {
     XCTAssertEqual(Vocabulary.chatAskAnything(brand: "Agnes"), "Ask Agnes anything")
+    // library.definitions_counts moved into desktop_only in fix round 1
+    // (Critical 2: the web pluralizes each clause independently and omits
+    // the semantic-model clause at zero, so this fixed template is not
+    // claimed as the web's verbatim string) — the generated function name
+    // and interpolation are unaffected by which catalog section owns it.
     XCTAssertEqual(
       Vocabulary.libraryDefinitionsCounts(semanticModels: 3, metrics: 78, glossaryTerms: 18),
       "3 semantic models, 78 metrics, 18 glossary terms")
     XCTAssertEqual(
       Vocabulary.agentsCounts(knowledge: 3, tools: 7, surfaces: 2),
       "3 knowledge · 7 tools · 2 surfaces")
+  }
+
+  /// Fix round 1, Critical 2: a catalog-level sanity net independent of the
+  /// rendered web check — no key text is empty, and no two DIFFERENT keys
+  /// carry identical text by accident (a copy-paste mistake during a fix).
+  /// A handful of texts are genuinely, verifiably shared between two web
+  /// locations (the rail's "Library" nav label and the Library page's own
+  /// `<h1>` render the same word; ditto "Agents"; "Delete" labels both the
+  /// agent-card delete control and the chat-row delete action; "Upload a
+  /// file" is the verified aria-label on both the chat composer's `+` button
+  /// and the Library "+ Add" menu's upload item) — those are allowlisted by
+  /// key pair so a genuinely accidental duplicate still fails loudly.
+  func testNoEmptyOrAccidentallyDuplicatedKeyText() throws {
+    let data = try Data(contentsOf: Self.catalogURL)
+    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    let keysSection = json?["keys"] as? [String: [String: Any]] ?? [:]
+    let desktopOnlySection = json?["desktop_only"] as? [String: [String: Any]] ?? [:]
+
+    var textToKeys: [String: [String]] = [:]
+    for (key, entry) in keysSection {
+      let text = entry["text"] as? String ?? ""
+      XCTAssertFalse(text.isEmpty, "keys.\(key) has empty text")
+      textToKeys[text, default: []].append(key)
+    }
+    for (key, entry) in desktopOnlySection {
+      let text = entry["text"] as? String ?? ""
+      XCTAssertFalse(text.isEmpty, "desktop_only.\(key) has empty text")
+      textToKeys[text, default: []].append("desktop_only:" + key)
+    }
+
+    /// Known-intentional shared strings, as a sorted pair of the two keys
+    /// that legitimately carry the same text (verified against the web:
+    /// each pair really does render the identical word or aria-label in
+    /// two different chrome positions).
+    let allowedDuplicatePairs: Set<[String]> = [
+      ["library.title", "rail.library"],
+      ["agents.title", "rail.agents"],
+      ["agents.delete", "chats.delete"],
+      ["chat.attach_file", "library.upload_file"],
+    ]
+
+    for (text, keys) in textToKeys where keys.count > 1 {
+      let sortedKeys = keys.sorted()
+      XCTAssertTrue(
+        allowedDuplicatePairs.contains(sortedKeys),
+        "keys \(sortedKeys) unexpectedly share identical text \(text.debugDescription); "
+          + "if this is intentional, add \(sortedKeys) to allowedDuplicatePairs with a reason")
+    }
   }
 
   /// Spec 4: the exception registry is printed so a review sees every
@@ -89,69 +164,189 @@ final class VocabularyTests: XCTestCase {
       "desktop.one_shot_run", "desktop.opens_in_your_browser", "desktop.manage_agent",
       "desktop.sign_out", "desktop.sign_out_confirmation", "desktop.sign_in",
       "desktop.update_cli", "desktop.copying", "desktop.suggestions_failed",
+      // Fix round 1, Minor 10: the spec's "reconnect and uncertainty copy
+      // from #2488" — the failed-refresh notice, the server's 409 wording,
+      // and the non-409 send rejection.
+      "desktop.offline_notice", "desktop.answering_elsewhere", "desktop.send_rejected",
     ] {
       XCTAssertTrue(keys.contains(required), "the spec's initial registry entry \(required) is missing")
     }
   }
 
-  /// Spec 4: "views use keys, never literals."
-  func testNoUserFacingStringLiteralsInViews() throws {
-    /// Files exempt from the literal scan, each with its reason.
-    ///
-    /// NOTE (Task 10, executed right after Task 1): the views below predate
-    /// this vocabulary migration and belong to the pre-IA-parity MVP screens
-    /// that later tasks in this plan replace or rewrite (spec section 6:
-    /// `MarketplaceView`/`MarketplaceDetailView` -> `LibraryView`; `ChatView`,
-    /// `ChatSidebarView`, `ChatComposerView`, `ChatTranscriptView`,
-    /// `ChatInspectorView`, `ContentView`, `SettingsView` are reworked into
-    /// the new IA). They are exempted here, not fixed in place, because
-    /// rewriting them ahead of their own task would duplicate work the
-    /// dedicated task already plans to do. Remove an entry as soon as its
-    /// task migrates that view to `Vocabulary`.
-    let exempt: [String: String] = [
-      "ChatWorkspaceView.swift": "developer-only one-shot runner, retired from the primary IA",
-      "InspectorComponents.swift": "developer-only protocol inspector",
-      "AgentMarkdownView.swift": "renders agent content, holds no chrome strings",
-      "ChatComposerView.swift": "pre-existing MVP view, migrated by a later IA-parity task",
-      "ChatInspectorView.swift": "pre-existing MVP view, migrated by a later IA-parity task",
-      "ChatSidebarView.swift": "pre-existing MVP view, migrated by a later IA-parity task",
-      "ChatTranscriptView.swift": "pre-existing MVP view, migrated by a later IA-parity task",
-      "ChatView.swift": "pre-existing MVP view, reworked by a later IA-parity task (spec 6)",
-      "ContentView.swift": "pre-existing MVP view, migrated by a later IA-parity task",
-      "MarketplaceDetailView.swift": "replaced by LibraryView in a later IA-parity task (spec 6)",
-      "MarketplaceView.swift": "replaced by LibraryView in a later IA-parity task (spec 6)",
-      "SettingsView.swift": "replaced by DesktopSettingsView in a later IA-parity task (spec 6)",
-    ]
+  /// The literal-scan exempt list, keyed by path RELATIVE TO
+  /// `Sources/AgnesDesktop` (not basename) so a moved file loses its
+  /// exemption rather than silently keeping it. Two kinds of entry:
+  ///
+  /// - "permanent" entries: developer-only surfaces the spec deliberately
+  ///   keeps outside the vocabulary migration forever (no task retires
+  ///   these — say so explicitly rather than implying one will).
+  /// - "remove when Task N ..." entries: pre-existing MVP screens this task
+  ///   (Task 10, run second per the plan's Task Order) declines to rewrite
+  ///   because the dedicated task already plans to. Each names the task
+  ///   from `docs/superpowers/plans/2026-09-15-desktop-web-ia-parity-desktop.md`
+  ///   that owns migrating or deleting that file, per its own Files list.
+  ///
+  /// `exemptCount` is pinned below: shrinking this map (a task actually
+  /// migrating one of its files) requires touching the constant too, so the
+  /// guard cannot quietly stay vacuous forever.
+  private static let exempt: [String: String] = [
+    "Views/ChatWorkspaceView.swift":
+      "permanent — developer-only one-shot runner, retired from the primary IA",
+    "Views/InspectorComponents.swift":
+      "permanent — developer-only protocol inspector",
+    "Views/AgentMarkdownView.swift":
+      "permanent — renders agent content, holds no chrome strings",
+    "Views/ChatComposerView.swift":
+      "remove when Task 7 migrates it (spec 3.2/3.7: placeholder, agent selector)",
+    "Views/ChatInspectorView.swift":
+      "remove when Task 9 addresses developer-mode literals (spec 3.6); not otherwise touched by a task",
+    "Views/ChatSidebarView.swift":
+      "not deleted or modified by name in any task's Files list; superseded in practice by "
+        + "RailView (Task 3) / ChatsView (Task 6) — reassess once Task 6 lands",
+    "Views/ChatTranscriptView.swift":
+      "remove when Task 7 migrates it (spec 3.2: per-message Copy and Ask again)",
+    "Views/ChatView.swift":
+      "remove when Task 7 reworks it (spec 3.2 header/empty state); Task 9 also touches its "
+        + "inspector gate",
+    "Views/ContentView.swift":
+      "remove when Task 3 migrates the rail integration (spec 3.1)",
+    "Views/MarketplaceDetailView.swift":
+      "deleted by Task 4 when LibraryView replaces it (spec 3.3/6)",
+    "Views/MarketplaceView.swift":
+      "deleted by Task 4 when LibraryView replaces it (spec 3.3/6)",
+    "Views/SettingsView.swift":
+      "deleted by Task 9 when DesktopSettingsView replaces it (spec 3.6/6)",
+  ]
+
+  /// Only decreases. A task migrating one of the entries above to
+  /// `Vocabulary` must delete its `exempt` row AND lower this number in the
+  /// same diff — the guard cannot go quietly vacuous again (fix round 1,
+  /// Important 5).
+  private static let exemptCount = 12
+
+  /// Spec 4: "views use keys, never literals." Recursively walks the whole
+  /// `Sources/AgnesDesktop` tree (not just `Views/`, and not just its top
+  /// level) — fix round 1, Important 4: a view in a subdirectory, or a
+  /// literal in `AgnesDesktopApp.swift` / `ViewModels/`, must not be able to
+  /// hide from this guard the way `FileManager.contentsOfDirectory` let it.
+  func testNoUserFacingStringLiteralsInSources() throws {
+    XCTAssertEqual(
+      Self.exempt.count, Self.exemptCount,
+      "the exempt map and exemptCount drifted — update both together")
+
     /// SwiftUI initialisers whose first argument is user-facing text.
+    /// Extended past the original SwiftUI-basics list (fix round 1, Minor
+    /// 12) with the controls later tasks are expected to use: navigation,
+    /// pickers, alerts, search, and explicit verbatim text.
     let patterns = [
-      "Text(\"", "Button(\"", "Label(\"", "Toggle(\"", "TextField(\"", "Menu(\"",
+      "Text(\"", "Text(verbatim: \"", "Button(\"", "Label(\"", "Toggle(\"", "TextField(\"",
+      "SecureField(\"", "Menu(\"", "Link(\"", "Picker(\"", "Section(\"", "NavigationLink(\"",
       ".help(\"", ".accessibilityLabel(\"", ".navigationTitle(\"", ".confirmationDialog(\"",
+      ".alert(\"", ".searchable(",
     ]
-    let viewsDirectory = ChatFixture.repositoryRoot
-      .appendingPathComponent("clients/macos/Sources/AgnesDesktop/Views")
-    let files = try FileManager.default.contentsOfDirectory(
-      at: viewsDirectory, includingPropertiesForKeys: nil
-    ).filter { $0.pathExtension == "swift" }
-    XCTAssertFalse(files.isEmpty, "the Views directory must not be empty")
+
+    guard
+      let enumerator = FileManager.default.enumerator(
+        at: Self.sourcesRoot, includingPropertiesForKeys: nil)
+    else {
+      XCTFail("could not enumerate \(Self.sourcesRoot.path)")
+      return
+    }
+
+    var swiftFiles: [(relativePath: String, url: URL)] = []
+    for case let url as URL in enumerator where url.pathExtension == "swift" {
+      let relativePath = url.path.replacingOccurrences(
+        of: Self.sourcesRoot.path + "/", with: "")
+      swiftFiles.append((relativePath, url))
+    }
+    XCTAssertFalse(swiftFiles.isEmpty, "Sources/AgnesDesktop must not be empty")
 
     var offenders: [String] = []
-    for file in files {
-      let name = file.lastPathComponent
-      if exempt[name] != nil { continue }
-      let source = try String(contentsOf: file, encoding: .utf8)
+    var exemptedFilesSeen: Set<String> = []
+    for (relativePath, url) in swiftFiles {
+      if let reason = Self.exempt[relativePath] {
+        exemptedFilesSeen.insert(relativePath)
+        print("vocabulary literal-scan: skipping \(relativePath) — \(reason)")
+        continue
+      }
+      let source = try String(contentsOf: url, encoding: .utf8)
       for (index, line) in source.split(separator: "\n", omittingEmptySubsequences: false)
         .enumerated()
       {
         let text = String(line)
         guard !text.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
         guard patterns.contains(where: { text.contains($0) }) else { continue }
-        offenders.append("\(name):\(index + 1): \(text.trimmingCharacters(in: .whitespaces))")
+        offenders.append("\(relativePath):\(index + 1): \(text.trimmingCharacters(in: .whitespaces))")
       }
+    }
+
+    // Every exempt entry must actually name a file that still exists — a
+    // stale row (its file already deleted by the task that owns it) should
+    // have been removed along with the deletion, not left as dead exemption.
+    for key in Self.exempt.keys where !exemptedFilesSeen.contains(key) {
+      XCTFail("exempt entry \(key) does not match any file under Sources/AgnesDesktop — remove it")
     }
 
     XCTAssertTrue(
       offenders.isEmpty,
       "user-facing string literals must come from clients/shared/vocabulary.json through "
         + "Vocabulary (spec section 4); offenders:\n" + offenders.joined(separator: "\n"))
+  }
+
+  // MARK: - Generator validation (fix round 1, Important 7)
+
+  func testGeneratorRejectsAMissingKey() throws {
+    let out = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("vocab-missing-\(UUID().uuidString).swift")
+    defer { try? FileManager.default.removeItem(at: out) }
+    let catalog = try writeFixture(
+      """
+      {"version": 1, "keys": {"broken.key": {"vars": []}}, "desktop_only": {}}
+      """)
+    defer { try? FileManager.default.removeItem(at: catalog) }
+
+    let (status, output) = try runGenerator(catalog: catalog, out: out)
+    XCTAssertNotEqual(status, 0, "a key with no text must fail the generator")
+    XCTAssertTrue(
+      output.contains("broken.key"), "the failure must name the offending key:\n\(output)")
+  }
+
+  func testGeneratorRejectsADuplicateKey() throws {
+    let out = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("vocab-dupe-\(UUID().uuidString).swift")
+    defer { try? FileManager.default.removeItem(at: out) }
+    // A literal repeated JSON key: object_pairs_hook sees both occurrences.
+    let catalog = try writeFixture(
+      """
+      {"version": 1, "keys": {
+        "dup.key": {"text": "First", "vars": []},
+        "dup.key": {"text": "Second", "vars": []}
+      }, "desktop_only": {}}
+      """)
+    defer { try? FileManager.default.removeItem(at: catalog) }
+
+    let (status, output) = try runGenerator(catalog: catalog, out: out)
+    XCTAssertNotEqual(status, 0, "a duplicate key must fail the generator")
+    XCTAssertTrue(
+      output.contains("dup.key"), "the failure must name the offending key:\n\(output)")
+  }
+
+  func testGeneratorRejectsAnUnknownVariable() throws {
+    let out = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("vocab-unknownvar-\(UUID().uuidString).swift")
+    defer { try? FileManager.default.removeItem(at: out) }
+    let catalog = try writeFixture(
+      """
+      {"version": 1, "keys": {
+        "bad.interp": {"text": "Hello {brand}", "vars": []}
+      }, "desktop_only": {}}
+      """)
+    defer { try? FileManager.default.removeItem(at: catalog) }
+
+    let (status, output) = try runGenerator(catalog: catalog, out: out)
+    XCTAssertNotEqual(
+      status, 0, "an undeclared {placeholder} not listed in 'vars' must fail the generator")
+    XCTAssertTrue(
+      output.contains("bad.interp"), "the failure must name the offending key:\n\(output)")
   }
 }
