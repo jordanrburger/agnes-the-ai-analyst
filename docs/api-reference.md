@@ -3126,6 +3126,111 @@ registered on the sandboxed stdio server), `issue_queue_list`,
 `issue_reply`, `issue_resolve` (admin, HTTP transport only). UI: rail-foot
 button + user-menu item, every page.
 
+### `/api/publications` — Publications (spec 2026-09-15)
+
+Self-contained HTML/Markdown documents published at a stable link on a
+dedicated reader host, with versions, proposals, inline comments, guests and
+passwords. `app/api/publications.py` (collection + version + invitation
+routes), `app/api/publication_comments.py` (comment threads),
+`app/api/publications_admin.py` (usage + ownership transfer). The reader
+host itself (`/p/{share_id}`, `/ds`, guest unlock, review page) is a
+separate surface — see `docs/publications.md`.
+
+- /api/publications
+- /api/publications/{publication_id}
+- /api/publications/{publication_id}/visibility
+- /api/publications/{publication_id}/password
+- /api/publications/{publication_id}/rotate-link
+- /api/publications/{publication_id}/restore
+- /api/publications/{publication_id}/purge
+- /api/publications/{publication_id}/versions
+- /api/publications/{publication_id}/versions/{number}
+- /api/publications/{publication_id}/versions/{number}/promote
+- /api/publications/{publication_id}/head
+- /api/publications/{publication_id}/diff/{spec}
+- /api/publications/{publication_id}/comments
+- /api/publications/{publication_id}/comments/{thread_id}
+- /api/publications/{publication_id}/comments/{thread_id}/replies
+- /api/publications/{publication_id}/comments/{thread_id}/resolve
+- /api/publications/{publication_id}/invitations
+- /api/publications/{publication_id}/invitations/{invitation_id}
+- /api/admin/publications/usage
+- /api/admin/publications/{publication_id}/transfer-ownership
+
+**Gates** (spec §7 — `app.publications.access`). `GET`/`POST
+/api/publications` need only a signed-in caller (an `AgentPrincipal` may
+publish; it resolves to its owner). Every `/{publication_id}...` route
+depends on `require_publication_level(level)`: owner/Admin short-circuit,
+then the strongest of a `publication_grants` row (`contribute`/`manage`) or
+a plain `resource_grants` read grant/`instance_audience=everyone`. A
+publication the caller cannot see at all answers `404
+publication_not_found`, **never** `403` — the same existence non-leak
+`app/api/sharing.py` uses. `visibility`/`password`/`rotate-link`/`purge`
+need `owner`; settings/trash/restore/promote/head/invitations need
+`manage`; versions/comments need `read` plus the service's own
+`may_submit_version`/`may_comment` check (mode `anyone`/`shared`/`off`,
+spec §7 table). `/api/admin/publications/*` is `require_admin`.
+
+**Body models.** `POST /api/publications` and `POST …/versions` take
+`{title?, html?, markdown?, markdown_source?, ...}` — exactly one of
+`html`/`markdown` (400 `invalid_content` otherwise); `markdown_source` is
+retained alongside an HTML publish so `/export/markdown` on the reader host
+can return the author's own source instead of a converted one.
+`base_version` is **required** on `POST …/versions` (what makes a
+proposal's `outdated` flag meaningful). Every response that returns a
+publication carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
+built from `publications.host` — callers never compose reader URLs by hand;
+they are omitted (`{}`) when the host is unset.
+
+**Errors.** `PublicationError` (`src/publications/errors.py`) is the one
+translation every surface (REST, reader host, CLI, MCP) shares:
+`not_found` 404, `finalized` 409, `retention_full` 409, `stale_head` 409,
+`quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
+`invalid_state` 409, `external_access_denied` 403, `password_required` 401,
+`password_wrong` 403, `design_system_invalid` 422, `invalid_content` 400,
+`build_failed` 422, `storage_failed` 503, `insufficient_level` 403. An
+unconfigured object store on an otherwise-Postgres instance answers a clean
+`503 storage_unavailable` rather than crashing — the startup guard already
+refuses `publications.enabled: true` without a bucket, so this only fires
+in a test harness that skips startup validation.
+
+**Postgres-only** (A3 ratchet): every route resolves `publications_repo()`
+(or `design_systems_repo()`) before doing anything else, so a DuckDB-backed
+instance answers `501 requires_postgres_backend` before the request body is
+even parsed. CLI (`agnes publish ...`) and MCP (`publication_*` foundation
+tools) land in a later task of the same plan; today the REST surface above
+is complete and reachable directly.
+
+### `/api/design-systems` — Design systems (spec §12)
+
+Versioned design-token bundles (DTCG tokens, role aliases, a small
+component library, chart/diagram library choice, Google Fonts allowlist)
+publications can render against. Catalogue readable by every signed-in
+user; mutations need the owner or an Admin (403 `insufficient_level`
+otherwise — existence itself is not secret here, unlike a publication).
+
+- /api/design-systems
+- /api/design-systems/{ref}
+- /api/design-systems/{ref}/versions
+- /api/design-systems/{ref}/fork
+- /api/design-systems/{ref}/versions/{number}
+
+`{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
+/api/design-systems` registers the metadata row only (`{slug, name,
+description?}`); `POST .../versions` validates and stores a bundle
+(`src.publications.designs.validate_bundle`) — a component's `html`/`css`
+containing `<script>`, an `on*=` handler, `javascript:`, `<iframe>`,
+`<object>` or a CSS `expression()` is refused with `422
+component_executable`, everything else that fails validation is `422
+invalid_bundle` with a `findings` array of JSON Pointers. `POST
+.../{ref}/fork` copies the source's head bundle into a new, independent
+design system (`forked_from: {slug, version}` recorded, immutable).
+Limits (`publications.limits.design_systems.*`, admin-editable) cap bytes,
+versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
+`max_versions` answers `429 quota_exceeded` / `409 retention_full`.
+
+**Postgres-only** (A3 ratchet), same posture as `/api/publications` above.
+
 ### `/api/admin/semantic-models` and `/api/semantic-models` — Open semantic-layer contract
 
 Admin CRUD over canonical Apache Ossie semantic-model documents, plus a
@@ -3386,6 +3491,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions/{chat_id}/files
 - /api/chat/sessions/{chat_id}/files/download
 - /api/chat/sessions/{chat_id}/files/preview
+- /api/chat/sessions/{chat_id}/files/publish
 - /api/chat/sessions/{chat_id}/files/raw
 - /api/chat/sessions/{chat_id}/files/save-artefact
 - /api/chat/sessions/{chat_id}/messages
@@ -3633,6 +3739,14 @@ plain-text upload is read from disk up to 512 KiB: `total_chars` counts that
 window, and when the file continues past it the last page still says
 `truncated: true` with no `next_offset`.
 
+`POST …/files/{file_id}/publish` (spec 2026-09-15) is the Library file
+detail page's "Publish" action: reads the SAME blob `preview`/`raw` do,
+refuses anything that is not `.html`/`.htm`/`.md`/`.markdown` (`415`), and
+calls the Publications service to create a new publication whose version 1
+is that file's content — see `/api/publications` above for the response
+shape and error codes. `403` when the caller has no personal account (a
+restricted principal cannot own a publication).
+
 - /api/collections
 - /api/collections/search
 - /api/collections/{collection_id}
@@ -3640,6 +3754,7 @@ window, and when the file continues past it the last page still says
 - /api/collections/{collection_id}/files/{file_id}
 - /api/collections/{collection_id}/files/{file_id}/move
 - /api/collections/{collection_id}/files/{file_id}/preview
+- /api/collections/{collection_id}/files/{file_id}/publish
 - /api/collections/{collection_id}/files/{file_id}/raw
 - /api/collections/{collection_id}/files/{file_id}/reingest
 

@@ -721,6 +721,10 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.issues import router as issues_router
+from app.api.publications import router as publications_router
+from app.api.publication_comments import router as publication_comments_router
+from app.api.design_systems import router as design_systems_router
+from app.api.publications_admin import router as publications_admin_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
@@ -3333,6 +3337,13 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    # Publications (spec 2026-09-15, plan Task 6) -- PG-only, same
+    # registration shape as issues_router just above: unconditional, the
+    # PG-only repos answer the typed 501 on a DuckDB-backed instance.
+    app.include_router(publications_router)
+    app.include_router(publication_comments_router)
+    app.include_router(design_systems_router)
+    app.include_router(publications_admin_router)
     # Block 3 of #1707: the ONE scheduled refresh over registered
     # `semantic_sources` (git/upload/connection kinds). The Keboola and
     # Databricks refresh endpoints it replaced are gone; their sources are
