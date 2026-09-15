@@ -137,8 +137,8 @@ destination. The `/` slash menu is deferred (3.7).
 Thread: title, optional agent badge, header buttons **Files** (drawer from
 `agnes chat sessions files <id> --json`, with per-file download through
 `agnes chat sessions files download`, 5.3) and **Copy transcript** (copies
-the full transcript fetched through `agnes chat transcript <id> --json`, never
-the capped in-memory history; while the fetch runs the button shows
+the markdown output of `agnes chat transcript <id>`, so the layout has one
+owner, never the capped in-memory history; while the fetch runs the button shows
 "Copying…"). Per message: timestamp, **Copy**, and **Ask again** on the
 latest assistant message only. Ask again re-submits the last user message
 text exactly as the web does: same text, no attachments re-sent, disabled
@@ -172,8 +172,9 @@ in the browser (browser state in 3.7).
 Toolbar: search "Search library…" (server-side through `library list
 --query`), **Filter** (kind, "Not added yet", "Yours or shared"; the other
 web facets are deferred and the menu says "More filters on the web"),
-**Agents use it** toggle with the server-provided count, sort (the web's six
-options), list / grid toggle (list default), **+ Add** menu with the items a
+**Agents use it** toggle with the server-provided count, sort (the web's eight
+options: Recently added, Oldest first, Name A-Z / Z-A, Owner A-Z / Z-A,
+Sharing A-Z / Z-A), list / grid toggle (list default), **+ Add** menu with the items a
 non-admin sees: "Upload a file" (native, 5.10) and the three "Build a …"
 items (browser).
 
