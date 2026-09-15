@@ -180,6 +180,13 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _listChatSessionsCallCount = 0
   private var _blockNextListChatSessions = false
   private var _sessionsContinuation: CheckedContinuation<Void, Never>?
+  private var _whoamiResult: Result<AccountIdentity, Error> = .failure(
+    AgnesCLIError.invalidJSON("not used"))
+  private var _authStatusResult: Result<AuthStatus, Error> = .failure(
+    AgnesCLIError.invalidJSON("not used"))
+  private var _versionResult = "agnes test"
+  private var _authLoginCallCount = 0
+  private var _authLogoutCallCount = 0
 
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
@@ -198,6 +205,20 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     set { lock.withLock { _agentsError = newValue } }
   }
   var listChatSessionsCallCount: Int { lock.withLock { _listChatSessionsCallCount } }
+  var whoamiResult: Result<AccountIdentity, Error> {
+    get { lock.withLock { _whoamiResult } }
+    set { lock.withLock { _whoamiResult = newValue } }
+  }
+  var authStatusResult: Result<AuthStatus, Error> {
+    get { lock.withLock { _authStatusResult } }
+    set { lock.withLock { _authStatusResult = newValue } }
+  }
+  var versionResult: String {
+    get { lock.withLock { _versionResult } }
+    set { lock.withLock { _versionResult = newValue } }
+  }
+  var authLoginCallCount: Int { lock.withLock { _authLoginCallCount } }
+  var authLogoutCallCount: Int { lock.withLock { _authLogoutCallCount } }
 
   /// Arms the *next* `listChatSessions` call to suspend, after it has
   /// already snapshotted `sessions`/`sessionsError`, until
@@ -249,7 +270,21 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return agents
   }
 
-  func version(executable: URL) async throws -> String { "agnes test" }
+  func version(executable: URL) async throws -> String { versionResult }
+  func whoami(executable: URL) async throws -> AccountIdentity {
+    try whoamiResult.get()
+  }
+  func authStatus(executable: URL) async throws -> AuthStatus {
+    try authStatusResult.get()
+  }
+  func authLogin(executable: URL) async throws {
+    lock.withLock { _authLoginCallCount += 1 }
+  }
+  func authLogout(executable: URL) async throws -> AuthLogoutResult {
+    lock.withLock { _authLogoutCallCount += 1 }
+    return try AgnesCLIOutputParser.parseAuthLogout(
+      "{\"server_token_revoked\": false}")
+  }
   func searchMarketplace(
     executable: URL, query: String?, type: MarketplaceItemType?, source: MarketplaceSource?,
     sort: MarketplaceSort, limit: Int
