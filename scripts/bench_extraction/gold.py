@@ -134,8 +134,18 @@ def _merge_candidates(per_model: dict[str, list[dict]], key_of: Callable[[dict],
     merged: dict[_Key, dict] = {}
     attrs_by_model: dict[_Key, dict[str, dict]] = {}
     for model_key in sorted(per_model):
-        for fact in per_model[model_key]:
+        for i, fact in enumerate(per_model[model_key]):
             k = key_of(fact)
+            if _is_unkeyed(k):
+                # An identity-less fact has nothing to match on, so it can
+                # neither corroborate nor be corroborated. Give it a key
+                # unique to (model, position) rather than letting every
+                # id-less fact share the degenerate `("node", None)` and
+                # collapse into one Frankenstein candidate carrying an
+                # unearned multi-model `_agreement`. Same hazard `_fold_keys`
+                # guards on the merge side and `score._entities` on the
+                # scoring side.
+                k = (*k, "__unkeyed__", model_key, i)
             # `evidence` gets its own fresh list (never the incoming fact's
             # own list object) so unioning further evidence below mutates
             # only the merged candidate, never the caller's input fact.
@@ -155,16 +165,36 @@ def _merge_candidates(per_model: dict[str, list[dict]], key_of: Callable[[dict],
         if conflicts:
             entry["_attr_conflicts"] = conflicts
 
-    # Fewest proposers first: that is where review effort pays. A fact
-    # carrying an unresolved attribute conflict must never sort as if it
-    # were unanimous just because every model agreed on its IDENTITY --
-    # treat it as if only one model had proposed it (the same priority band
-    # as a genuine single-proposer disagreement), regardless of the real
-    # `_agreement` length.
-    return sorted(
-        merged.values(),
-        key=lambda f: (1 if f.get("_attr_conflicts") else len(f["_agreement"]), str(f.get("id") or f.get("src"))),
-    )
+    return sorted(merged.values(), key=lambda f: (review_priority(f), str(f.get("id") or f.get("src"))))
+
+
+def review_priority(fact: dict[str, Any]) -> int:
+    """How many proposers a fact counts as, for review ordering.
+
+    Fewest first: that is where review effort pays. A fact carrying an
+    unresolved attribute conflict must never sort as if it were unanimous
+    just because every model agreed on its IDENTITY -- it counts as a single
+    proposer, the same band as a genuine one-model fact, regardless of its
+    real `_agreement` length.
+
+    Shared by `_merge_candidates` (which orders the bootstrap file) and
+    `__main__._verify_interactive` (which orders what the human actually
+    walks). Those two surfaces silently disagreed once; keeping the rule in
+    one place is what stops that recurring.
+    """
+    if fact.get("_attr_conflicts"):
+        return 1
+    return len(fact.get("_agreement") or [])
+
+
+def _is_unkeyed(key: _Key) -> bool:
+    """True when a key carries no identity beyond its bucket tag.
+
+    `key_of` returns e.g. `("node", None)` for a fact with no id, so EVERY
+    such fact hashes alike. Callers that fold on identity must special-case
+    these rather than letting them collapse together.
+    """
+    return not any(key[1:])
 
 
 def _fold_keys(facts: list[dict[str, Any]], key_of: Callable[[dict], _Key]) -> dict[_Key, dict[str, Any]]:
@@ -178,7 +208,15 @@ def _fold_keys(facts: list[dict[str, Any]], key_of: Callable[[dict], _Key]) -> d
     out: dict[_Key, dict[str, Any]] = {}
     for i, fact in enumerate(facts):
         key = key_of(fact)
-        if not any(key[1:]):
+        if _is_unkeyed(key):
+            # POSITIONAL, and deliberately so: with no identity to match on
+            # there is nothing better to key by. The consequence is that an
+            # unreviewed id-less fact can still be replaced by a different
+            # id-less fact that happens to occupy the same index in the
+            # newly bootstrapped list. Reviewed facts are frozen by
+            # `merge_gold` and so are never at risk; the exposure is limited
+            # to unreviewed id-less candidates, which is strictly better
+            # than the shared degenerate key that collapsed all of them.
             key = (*key, "__unkeyed__", i)
         out[key] = fact
     return out

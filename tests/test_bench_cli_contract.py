@@ -185,6 +185,38 @@ def test_verify_interactive_orders_disagreement_first_and_applies_decisions(two_
     assert all(n["_reviewed"] is True for n in result["nodes"])
 
 
+def test_verify_interactive_walks_an_attribute_conflict_before_a_unanimous_fact(two_doc_corpus):
+    """The REVIEWER-VISIBLE order, not the bootstrap file's order.
+
+    `gold._merge_candidates` orders the file it writes; this loop orders what
+    a human actually walks. Those two sorts drifted apart once: the merge
+    learned that an attribute conflict is not unanimity, and this queue kept
+    sorting on `len(_agreement)` alone -- so a 2/2-agreement fact whose models
+    proposed DIFFERENT values for the same attribute still landed in the tail
+    a reviewer is told they can skim, and the disagreement never reached them.
+    A test asserting only `bootstrap()`'s output order passes either way.
+    """
+    from scripts.bench_extraction.__main__ import _verify_interactive
+
+    _, docs_by_name = two_doc_corpus
+    docs = list(docs_by_name.values())
+    doc_a = docs_by_name["a.md"].doc_id
+
+    # Both models agreed this node EXISTS, and disagreed on what it says.
+    conflicted = {
+        **_node(doc_a, node_id="client:acme"),
+        "_agreement": ["modelA", "modelB"],
+        "_attr_conflicts": {"industry": {"modelA": "logistics", "modelB": "manufacturing"}},
+    }
+    # Genuinely unanimous: same agreement count, nothing in dispute.
+    unanimous = {**_node(doc_a, node_id="client:zeta"), "_agreement": ["modelA", "modelB"]}
+    gold = {"nodes": [unanimous, conflicted], "edges": []}
+
+    result, _ = _verify_interactive(gold, docs, input_fn=lambda prompt: "a")
+    ids = [n["id"] for n in result["nodes"]]
+    assert ids.index("client:acme") < ids.index("client:zeta")
+
+
 def test_verify_interactive_rejects_and_drops_the_fact(two_doc_corpus):
     from scripts.bench_extraction.__main__ import _verify_interactive
 
@@ -516,9 +548,6 @@ def test_a_crashed_document_renders_distinctly_in_the_per_document_table(tmp_pat
     record = json.loads((out_dir / "bench.json").read_text(encoding="utf-8"))
     assert record["per_document"]["partial"][doc_a]["skipped"] is True
     assert record["per_document"]["partial"][doc_b]["skipped"] is False
-
-    report_text = (out_dir / "bench.md").read_text(encoding="utf-8")
-    assert "CRASHED" in report_text
 
     report_text = (out_dir / "bench.md").read_text(encoding="utf-8")
     assert "CRASHED" in report_text

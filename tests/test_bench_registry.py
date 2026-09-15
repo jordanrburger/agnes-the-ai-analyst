@@ -103,11 +103,15 @@ def test_span_adapter_carries_its_confidence_floors(registry_file):
 
 
 def test_unknown_adapter_fails_loudly(tmp_path):
+    """`BenchError`, not a bare `ValueError`: `main` catches
+    `(BenchError, OntologyMismatch)`, so an adapter name merely misspelled in
+    models.yaml must land there like every other config mistake instead of
+    escaping as a raw traceback."""
     p = tmp_path / "models.yaml"
     p.write_text(yaml.safe_dump({"models": {"x": {"adapter": "telepathy"}}}), encoding="utf-8")
     reg = load_registry(p)
     schema = render_for_gliner(load_model(_YAML))
-    with pytest.raises(ValueError, match="telepathy"):
+    with pytest.raises(BenchError, match="telepathy"):
         build_arm(reg["x"], schema=schema, ontology_yaml=_YAML)
 
 

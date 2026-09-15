@@ -236,3 +236,24 @@ def test_attribute_conflict_is_flagged_and_not_treated_as_unanimous():
 
     zeta = next(n for n in got["nodes"] if n["id"] == "client:zeta")
     assert "_attr_conflicts" not in zeta
+
+
+def test_several_id_less_facts_from_one_model_stay_distinct():
+    """`key_of` hands every id-less node the same degenerate `("node", None)`,
+    so folding on it collapsed a model's distinct id-less proposals into ONE
+    candidate -- a Frankenstein fact carrying another fact's attrs and a
+    merged evidence list. `merge_gold` was taught this (`_fold_keys`); the
+    bootstrap merge one function away was not.
+    """
+    a = _node(None, quote="Acme Corp is the client.")
+    a["attrs"] = {"name": "Acme Corp"}
+    b = _node(None, quote="Acme Corp is the client.")
+    b["attrs"] = {"name": "Beta Industries"}
+
+    got = bootstrap({"haiku": [a, b]}, docs=_DOCS)
+
+    assert len(got["nodes"]) == 2, "id-less facts must not collapse into one"
+    names = sorted(n["attrs"]["name"] for n in got["nodes"])
+    assert names == ["Acme Corp", "Beta Industries"]
+    # And neither may claim corroboration it never received.
+    assert all(n["_agreement"] == ["haiku"] for n in got["nodes"])

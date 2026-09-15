@@ -32,7 +32,14 @@ from scripts.bench_extraction.arms.base import Arm, ArmResult, merge
 from scripts.bench_extraction.corpus import Document
 from scripts.bench_extraction.documents import load_document_corpus
 from scripts.bench_extraction.errors import BenchError
-from scripts.bench_extraction.gold import GoldEvidenceRejected, accept, bootstrap, finalize, merge_gold
+from scripts.bench_extraction.gold import (
+    GoldEvidenceRejected,
+    accept,
+    bootstrap,
+    finalize,
+    merge_gold,
+    review_priority,
+)
 from scripts.bench_extraction.ontology import (
     GlinerSchema,
     OntologyMismatch,
@@ -449,7 +456,13 @@ def _verify_interactive(
                 queue.append((bucket, fact))
     # Fewest proposers first: unanimous facts are usually right and can be
     # skimmed, so review attention goes where models actually disagreed.
-    queue.sort(key=lambda item: len(item[1].get("_agreement") or []))
+    # This MUST use the same priority as `gold._merge_candidates`' own sort:
+    # a fact whose models agreed on identity but disagreed on an attribute
+    # value is NOT unanimous, and burying it in the skim tail is how the
+    # disagreement never reaches a human. `_merge_candidates` orders the
+    # bootstrap FILE; this orders what the reviewer actually walks, and the
+    # two must not drift apart.
+    queue.sort(key=lambda item: review_priority(item[1]))
 
     quitting = False
     for bucket, fact in queue:

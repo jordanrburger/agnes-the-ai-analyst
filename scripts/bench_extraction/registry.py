@@ -79,4 +79,4 @@ def build_arm(spec: ModelSpec, *, schema: GlinerSchema, ontology_yaml: Path) -> 
             model=_require(spec, "model"),
             name=spec.key,
         )
-    raise ValueError(f"unknown adapter {spec.adapter!r} for model {spec.key!r}; known adapters: span, llm")
+    raise BenchError(f"unknown adapter {spec.adapter!r} for model {spec.key!r}; known adapters: span, llm")
