@@ -1057,16 +1057,23 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     """WebSocket join route for co-drive participants.
 
     A participant who obtained a ticket via POST /api/chat/{id}/join-ticket
-    connects here to join a live co-session.  The route:
+    OR via the web client's own POST /api/chat/sessions/{id}/ticket (see
+    ``reissue_ticket``) connects here to join a co-session.  The route:
 
       1. Consumes the short-lived opaque ticket (same coordination-backed
          ticket mechanism as ws_stream) to recover (session_id, participant_email).
       2. Re-verifies that the email is a live (left_at IS NULL) participant
          of the session (SR-9: membership re-verified at WS connect time,
          not just at ticket issuance).
-      3. Calls mgr.add_sink(session_id, gate, participant_email), which
-         replays persisted history to the joiner and then fans out new
-         frames to them alongside the primary sink.
+      3. Calls ``mgr.add_sink(session_id, gate, participant_email,
+         replay_history=False, ensure_live=True)``, which spawns/resumes/
+         takes over the session if it isn't already live (the participant
+         may open before the owner ever has) and fans new frames out to the
+         joiner alongside the primary sink — WITHOUT replaying persisted
+         history, since the web client already loaded it via
+         ``GET /sessions/{id}/messages`` before opening this socket
+         (Devin Review on #2466: the old unconditional replay duplicated
+         every existing message).
 
     This is the ONLY path that calls add_sink for web co-drive joiners.
     The primary owner always connects via ws_stream (which calls attach).
@@ -1173,10 +1180,24 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
             return
 
     try:
-        # add_sink replays history and appends the gate to live.sinks.
-        # SR-9: raises PermissionError if participant left between accept()
-        # and add_sink(); close with 4403 in that case.
-        await mgr.add_sink(session_id, gate, participant_email)
+        # add_sink appends the gate to live.sinks. SR-9: raises PermissionError
+        # if participant left between accept() and add_sink(); close with 4403
+        # in that case.
+        #
+        # replay_history=False: this route's web client already loaded history
+        # via GET /sessions/{id}/messages before opening this socket (the same
+        # reason attach()'s _seat_sink never replays it either) — add_sink's
+        # legacy persisted-history replay is for callers with no such REST
+        # step (Slack cross-surface); leaving it on here duplicated every
+        # existing message (Devin Review on #2466).
+        #
+        # ensure_live=True: a participant may open a shared session before its
+        # owner ever has, in which case add_sink's ordinary "already live or
+        # 404" contract closed the socket 4404 even though the co-drive
+        # backend fully supports a cold start here — this runs the same
+        # spawn/resume/take-over decision tree attach() uses (Devin Review on
+        # #2466).
+        await mgr.add_sink(session_id, gate, participant_email, replay_history=False, ensure_live=True)
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
         await joiner_reader_loop()
     except PermissionError:

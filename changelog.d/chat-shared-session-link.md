@@ -14,3 +14,16 @@
   `ws_url` at the participant join route (`/sessions/{id}/join`) rather than
   the owner-only stream route, so the existing WS fan-out (`add_sink`) is
   used instead of the single-driver `attach` path. A stranger still 404s.
+- **A participant who opened a shared link before its owner ever had got a
+  bare "session not found" instead of joining.** `add_sink` only ever seated
+  a sink onto an ALREADY-live session; it now optionally runs the same
+  spawn/resume/take-over decision tree `attach()` uses for the owner, so a
+  cold shared session starts for whoever opens it first.
+- **Joining a shared session duplicated every prior message.** The web
+  client always loads history via REST before opening its socket, but the
+  participant join path replayed the full persisted transcript again on
+  top of it (a legacy behavior meant for callers with no such REST step,
+  e.g. the Slack bridge) — every existing answer appeared twice. The web
+  join path no longer replays persisted history; its `ready` frame also now
+  carries the in-flight-turn flag, so a participant reconnecting mid-answer
+  sees the spinner and Stop control again.
