@@ -94,7 +94,7 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: with real claims parsed as `declared=True, claims=[]` — on the wire and in
 #: the UI, indistinguishable from an answer that named nothing at all (#2495).
 _CLAIM_RE = re.compile(
-    r"^\s*(?:[-*•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
 )
 
 #: Claim kinds that name something the agent should have touched, and can

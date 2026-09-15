@@ -56,7 +56,9 @@ def test_a_repeated_claim_is_shown_once():
 
 @pytest.mark.parametrize(
     "prefix",
-    ["- ", "* ", "• ", "1. ", "2) "],
+    # `+` is one of CommonMark's three bullet markers and was the one missing
+    # here, so the regex kept dropping it (Devin Review on #2507).
+    ["- ", "* ", "+ ", "• ", "1. ", "2) "],
 )
 def test_a_markdown_list_marker_does_not_cost_the_reader_the_line(prefix):
     """A model asked for "one claim per line" routinely reaches for a markdown
