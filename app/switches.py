@@ -330,6 +330,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis",
+        config_keys=("session_analysis", "enabled"),
+        env_var="AGNES_SESSION_ANALYSIS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "The scheduler builds its job rows once at start-up, so turning this on "
+            "here would register the switch without registering the two jobs that do "
+            "the work. Set it in instance.yaml and restart."
+        ),
+        description=(
+            "On-instance conversation facet extraction (/admin/session-analysis). "
+            "Costs one LLM call per conversation — off by default."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",

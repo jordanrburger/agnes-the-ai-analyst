@@ -255,7 +255,21 @@ def run_session_facets(payload: dict) -> dict:
 
     ai_config = _resolve_ai_config(cfg["model"])
     extractor = create_extractor_from_env_or_config(ai_config)
-    model = cfg["model"] or (ai_config or {}).get("model", "") or "unknown"
+    # Read the model back OFF THE EXTRACTOR, never off cfg. When there is no
+    # `ai:` block, `create_extractor_from_env_or_config` falls back to an
+    # env-credential extractor pinned to its own DEFAULT_MODEL and silently
+    # ignores `session_analysis.model` — trusting cfg here would stamp every
+    # `session_facets` row (and the llm_calls provenance beside it) with a
+    # model that never ran, which is worse than the pin not applying.
+    model = getattr(extractor, "model", "") or cfg["model"] or "unknown"
+    if cfg["model"] and model != cfg["model"]:
+        logger.warning(
+            "session_analysis.model=%r could not be applied: no `ai:` block in "
+            "instance.yaml, so the LLM was built from environment credentials "
+            "on %r. Add an `ai:` block to pin the model.",
+            cfg["model"],
+            model,
+        )
 
     from src.conversation_export import encode_cursor
 
@@ -296,7 +310,19 @@ def run_session_facets(payload: dict) -> dict:
     exhausted = False
 
     def _one(record):
-        """Extract and store one conversation. Returns True on a stored row."""
+        """Extract and store one conversation. Returns True on a stored row.
+
+        The deadline gates STARTING work, not finishing it: a call already in
+        flight runs to completion, and exiting the executor block waits for
+        it. So the tick's real ceiling is the budget plus one extraction's
+        worst case — the provider client's own timeout times MAX_RETRIES=3
+        with exponential backoff — across at most ``max_concurrent`` calls
+        that started just under the wire. The LLM protocol
+        (``connectors/llm/base.py``) exposes no per-call timeout to tighten
+        this without changing every consumer of it. The overrun is survivable
+        rather than fatal because the LIGHT lane's lease is heartbeat-
+        protected, so a long tick extends the lease instead of losing it.
+        """
         if time.monotonic() >= deadline:
             return None
         try:
@@ -317,11 +343,21 @@ def run_session_facets(payload: dict) -> dict:
             else:
                 failed += 1
 
-    # Advance ONLY when the whole page was attempted. Advancing past a
-    # conversation that was never tried would drop it permanently — a
-    # failed extraction is retried when the conversation next changes, but
-    # an unvisited one has nothing to trigger a revisit.
-    if not exhausted:
+    # Advance ONLY when the whole page was attempted AND every attempt stored
+    # a row. Two distinct ways to lose a conversation permanently, both fixed
+    # by the same guard:
+    #
+    #   * never attempted (budget exhausted) — nothing brings it back, since
+    #     the walk only ever moves forward;
+    #   * attempted and FAILED — a failed extraction writes no cache row, but
+    #     that absence cannot pull an already-passed session back into a later
+    #     keyset page either. Advancing here would turn a transient provider
+    #     error into a permanent gap in the aggregate.
+    #
+    # Holding the watermark re-reads the same page next tick, which is cheap:
+    # the conversations that DID succeed are now cached and skipped without an
+    # LLM call, so only the failures are retried.
+    if not exhausted and failed == 0:
         watermarks.set(WATERMARK_NAME, last_key[0], last_key[1])
 
     return {

@@ -871,6 +871,34 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    # Session-facet analysis (design 2026-09-14). All three routes exist to
+    # render ONE admin page (/admin/session-analysis) and nothing else: two
+    # aggregate reads whose only consumer is that page's own fetch, and a
+    # cost estimate that spends nothing and mutates nothing. There is no
+    # scriptable analyst task here — an analyst cannot see other people's
+    # conversation facets at all — so no CLI verb; and an agent must not be
+    # able to read across every user's conversations, so no MCP tool. The
+    # underlying facts an agent legitimately needs are already reachable per
+    # conversation through the chat surfaces it owns.
+    "/api/admin/session-analysis/summary": (
+        "admin-console read behind /admin/session-analysis: cross-user "
+        "conversation-facet aggregates that back one page's charts. Not a "
+        "scriptable analyst task (an analyst has no access to other users' "
+        "conversations), and an agent must not hold a lever that reads every "
+        "user's conversation facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/facets": (
+        "admin-console read behind /admin/session-analysis: the drill-through "
+        "row list under the same aggregates, same reasoning as "
+        "/api/admin/session-analysis/summary above"
+    ),
+    "/api/admin/session-analysis/backfill/estimate": (
+        "admin-console cost projection behind /admin/session-analysis: "
+        "reports what a facet backfill would cost and spends nothing. A "
+        "one-off budgeting click taken while deciding whether to enable the "
+        "feature, not a scriptable task, and it exposes no conversation "
+        "content for an agent to want"
+    ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "
         "ANOTHER person's agent when offboarding them (the owner's own delete is "

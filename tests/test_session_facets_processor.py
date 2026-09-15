@@ -275,3 +275,44 @@ def test_builder_carries_the_configured_per_run_cap(monkeypatch):
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_k: FakeExtractor())
 
     assert build_facets_processor().max_sessions_per_run == 25
+
+
+def test_process_session_accepts_the_runner_s_real_keyword_arguments(tmp_path):
+    """The runner calls every processor with ``user_id=...``.
+
+    ``services/session_pipeline/runner.py`` passes ``user_id=resolved_uid``
+    positionally-after-conn to EVERY processor, whether or not the processor
+    wants it. A processor without ``**kwargs`` raises TypeError before it
+    parses a single turn; the runner then leaves the state row unwritten, so
+    the same files retry every tick forever and no facet is ever produced.
+
+    The other tests in this file call ``process_session`` directly with the
+    four positional arguments, which is exactly why that whole failure mode
+    was invisible. This test pins the real call shape instead.
+    """
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+
+    result = proc.process_session(
+        _write_session(tmp_path),
+        "alice",
+        "sess.jsonl",
+        None,
+        user_id="u1",
+    )
+
+    assert result.items_count == 1
+    assert extractor.calls == 1
+    assert ("analyst", "s1") in repo.rows
+
+
+def test_process_session_matches_the_runner_s_call_signature():
+    """Structural guard: whatever keyword the runner adds next, we accept it."""
+    import inspect
+
+    params = inspect.signature(FacetsProcessor.process_session).parameters
+    assert any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()), (
+        "process_session must accept **kwargs — the session-pipeline runner "
+        "passes context keywords (user_id today) to every processor"
+    )

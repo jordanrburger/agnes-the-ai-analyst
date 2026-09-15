@@ -1323,6 +1323,16 @@ the owner route does.
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
 
+### `/api/admin/session-analysis` — Conversation facet analysis (admin)
+
+Aggregates over `session_facets` for the `/admin/session-analysis` page.
+Postgres-only: on a DuckDB app-state instance these answer a typed
+`501 requires_postgres_backend`.
+
+- /api/admin/session-analysis/summary
+- /api/admin/session-analysis/facets
+- /api/admin/session-analysis/backfill/estimate
+
 ### `/api/admin/activity` — Activity feed
 
 - /api/admin/activity

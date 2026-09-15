@@ -215,13 +215,30 @@ write time by `src/llm_pricing.py`. It therefore appears in
 `GET /api/admin/telemetry/llm-cost` grouped by workload and model with no
 additional work. The feature's cost is measured, not estimated.
 
-**Backfill is an explicit operator action.** The scheduler processes forward
-only. History is backfilled by an admin action that first reports the
-conversation count and an estimated cost, and runs only on confirmation.
-Steady-state incremental cost is negligible; a first pass over a large corpus
-is not, and it should never arrive as a surprise on a bill. This mirrors the
-estimate-before-expensive-scan habit already established by
-`agnes snapshot create --estimate`.
+**Backfill: what was designed, and what shipped.** This section originally
+specified that the scheduler process forward only, with history backfilled by
+an admin action that reports a count and an estimate and runs on confirmation.
+**That is not what shipped, and this paragraph is the authority, so it is
+corrected here rather than left to contradict the code.**
+
+What shipped: enabling the feature registers two scheduler rows, and those
+walk the corpus from the beginning. Turning `session_analysis.enabled` on IS
+what starts the backfill — there is no separate confirmation gate. The reason
+is that the estimate could not be delivered as designed: computing "how many
+conversations are pending" needs a chat-session count that no repository
+exposes, and adding that plumbing for a number the design itself calls
+approximate was not worth it.
+
+`POST /api/admin/session-analysis/backfill/estimate` therefore survives as a
+**pre-flight budgeting tool, not a gate**: it reports the per-conversation
+cost, the model, how many conversations are already analysed, and — only when
+the caller supplies a `conversations=N` parameter — what N would cost. An
+operator sizes the spend with it *before* flipping the switch.
+
+The cost control that actually holds is the combination of default-off,
+`max_conversations_per_run` per tick, and a pinnable cheap `model`. Steady-
+state incremental cost is negligible; a first pass over a large corpus is not,
+so the feature stays off until someone deliberately turns it on.
 
 `version` on the processor invalidates the cache on a deliberate prompt
 change; it is not bumped casually, since a bump reprocesses the whole backlog.

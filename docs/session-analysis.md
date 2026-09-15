@@ -285,6 +285,28 @@ Both routes require admin (`Depends(require_admin)`).
 
 ## Known limitations
 
+- **Late feedback does not refresh an already-extracted facet.** A thumbs-up
+  or thumbs-down is reconciliation Rule 1 — the highest-priority signal there
+  is — but feedback is stored separately and moves neither
+  `chat_sessions.last_message_at` nor the conversation's `conversation_end`.
+  A conversation extracted at 10:05 and thumbed-down at 11:00 satisfies
+  neither revisit mechanism: the keyset walk has already passed it, and the
+  `(thread_id, conversation_end)` cache key is unchanged, so the stored
+  verdict stays stale and the dashboard keeps reporting the old outcome.
+  `conversation-export` solves the same problem with a separate late-feedback
+  sweep (`records_for_session_ids` in `src/conversation_export.py`); this
+  driver has no equivalent yet. Until it does, treat the success rate as
+  reflecting what the model judged at extraction time, not what users later
+  said. Re-running with a bumped `PROMPT_VERSION` is the only way to pick up
+  accumulated feedback.
+- **A slow provider can overrun the tick budget.** `TICK_BUDGET_SECONDS`
+  stops the worker STARTING new extractions; it cannot interrupt one already
+  in flight, and the executor waits for every running call before the tick
+  returns. The LLM protocol exposes no per-call timeout, so the real ceiling
+  is the budget plus one extraction's worst case (the provider client's own
+  timeout times its three retries) across at most `max_concurrent` calls that
+  started just under the wire. The LIGHT lane's lease is heartbeat-protected,
+  so this extends a tick rather than losing the lease.
 - **The scheduler reads its config once, at start.** `build_jobs()` runs at
   scheduler startup, so turning `session_analysis` on (or adding a corpus to
   `corpora`) takes effect on the next scheduler restart — same as every other

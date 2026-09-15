@@ -201,7 +201,16 @@ class FacetsProcessor:
         username: str,
         session_key: str,
         conn: duckdb.DuckDBPyConnection,
+        **kwargs: object,
     ) -> ProcessorResult:
+        # ``**kwargs`` is load-bearing, not defensive padding: the runner calls
+        # every processor with ``user_id=resolved_uid`` (see
+        # ``services/session_pipeline/runner.py``), and a processor that does
+        # not consume that context still has to ACCEPT it. Without this, every
+        # analyst session raises TypeError before extraction, the runner leaves
+        # the state row unwritten, and each tick retries the same files forever
+        # while producing no facets. ``verification.py`` carries the same
+        # parameter for the same reason.
         turns = parse_jsonl(session_path)
         if not turns:
             return ProcessorResult(items_count=0)
@@ -254,7 +263,21 @@ def build_facets_processor() -> FacetsProcessor:
         ai_config = None
 
     extractor = create_extractor_from_env_or_config(ai_config)
-    model = cfg["model"] or (ai_config or {}).get("model", "") or "unknown"
+    # Read the model back OFF THE EXTRACTOR, never off cfg. When there is no
+    # `ai:` block, `create_extractor_from_env_or_config` falls back to an
+    # env-credential extractor pinned to its own DEFAULT_MODEL and silently
+    # ignores `session_analysis.model` — trusting cfg here would stamp every
+    # `session_facets` row (and the llm_calls provenance beside it) with a
+    # model that never ran, which is worse than the pin not applying.
+    model = getattr(extractor, "model", "") or cfg["model"] or "unknown"
+    if cfg["model"] and model != cfg["model"]:
+        logger.warning(
+            "session_analysis.model=%r could not be applied: no `ai:` block in "
+            "instance.yaml, so the LLM was built from environment credentials "
+            "on %r. Add an `ai:` block to pin the model.",
+            cfg["model"],
+            model,
+        )
     return FacetsProcessor(
         extractor=extractor,
         model=model,
