@@ -894,3 +894,27 @@ def test_the_chat_template_derives_the_picker_instead_of_listing_it():
     assert "{{ upload_hint }}" in html, "the visible hint must come from the same place"
     assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
 
+
+
+def test_a_jpeg_is_never_described_as_unsupported():
+    """`image/jpeg` is accepted, so a file named `.jpeg` is as accepted as one
+    named `.jpg`. The label map keeps one canonical label per type, which made
+    the alias look unsupported on every surface that lists labels — and the
+    agent prompt tells the model to REFUSE what is not listed (Devin Review on
+    #2505). Covers all three surfaces that tell a person what they may attach.
+    """
+    from src.chat_upload_types import accepted_extensions, picker_accept
+
+    assert "jpeg" in accepted_extensions("image"), "the prompt would refuse a .jpeg"
+    assert "markdown" in accepted_extensions("document"), "same for the .markdown alias"
+    assert ".jpeg" in picker_accept("image", "document"), "the picker would hide a .jpeg"
+
+
+def test_the_visible_hint_stays_compact():
+    """The hint is the one surface where completeness is NOT the goal: a reader
+    skimming a drop zone does not need JPG and JPEG side by side."""
+    from src.chat_upload_types import picker_hint
+
+    hint = picker_hint("image", "document")
+    assert "JPG" in hint and "JPEG" not in hint
+    assert "MD" in hint and "MARKDOWN" not in hint

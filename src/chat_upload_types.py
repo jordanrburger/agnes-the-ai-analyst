@@ -97,26 +97,38 @@ _CONTENT_TYPE_LABELS: dict[str, str] = {
 }
 
 
+#: Suffixes a file can carry for a label whose canonical spelling differs.
+#: `image/jpeg` is accepted, and a file named `.jpeg` is exactly as accepted as
+#: one named `.jpg` — but the label map has one canonical label per type, so
+#: without this the alias looked unsupported everywhere the labels are shown
+#: (Devin Review on #2505: the prompt told the agent to refuse anything not
+#: listed, which would have refused a `.jpeg` the endpoint takes).
+_EXTRA_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "jpg": ("jpeg",),
+    "md": ("markdown",),
+}
+
+
 def accepted_extensions(kind: str) -> list[str]:
     """Sorted, human-readable extensions accepted for one upload ``kind``.
 
     Every accepted type carries a label, so the result is extensions and only
-    extensions — the contract its two callers (the picker's `accept` list and
-    the agent prompt) both depend on. An unlabelled type still falls back to
-    its raw Content-Type rather than vanishing: a visible oddity is easier to
-    notice than a silently shorter list.
+    extensions — the contract its callers depend on: the picker's hint, the
+    agent prompt, and the message the upload endpoint returns when it REFUSES
+    a file. That last one is why aliases belong here rather than in a
+    picker-only helper: all three tell a person what they may attach, and a
+    list that omits `.jpeg` is wrong in every one of them.
+
+    An unlabelled type still falls back to its raw Content-Type rather than
+    vanishing: a visible oddity is easier to notice than a silently shorter
+    list.
     """
-    allowed = ALLOWED_CONTENT_TYPES[kind]
-    return sorted({_CONTENT_TYPE_LABELS.get(ct, ct) for ct in allowed})
-
-
-#: Extensions the label map knows, keyed by label — the inverse of
-#: `_CONTENT_TYPE_LABELS`, for the few types whose file suffix differs from it.
-_EXTRA_SUFFIXES: dict[str, tuple[str, ...]] = {
-    "jpg": ("jpeg",),
-    "md": ("markdown",),
-    "txt": (),
-}
+    out: set[str] = set()
+    for ct in ALLOWED_CONTENT_TYPES[kind]:
+        label = _CONTENT_TYPE_LABELS.get(ct, ct)
+        out.add(label)
+        out.update(_EXTRA_SUFFIXES.get(label, ()))
+    return sorted(out)
 
 
 def picker_accept(*kinds: str) -> str:
@@ -136,19 +148,26 @@ def picker_accept(*kinds: str) -> str:
     exts: set[str] = set()
     mimes: set[str] = set()
     for kind in kinds:
-        for ct in ALLOWED_CONTENT_TYPES[kind]:
-            mimes.add(ct)
-            label = _CONTENT_TYPE_LABELS.get(ct)
-            if label:
-                exts.add(label)
-                exts.update(_EXTRA_SUFFIXES.get(label, ()))
+        mimes.update(ALLOWED_CONTENT_TYPES[kind])
+        # Aliases included: `accepted_extensions` is the one place that knows
+        # a label can be spelled more than one way.
+        exts.update(e for e in accepted_extensions(kind) if "/" not in e)
     return ",".join([*(f".{e}" for e in sorted(exts)), *sorted(mimes)])
 
 
 def picker_hint(*kinds: str) -> str:
-    """The visible "PDF · PNG · …" line under the drop zone, same source."""
+    """The visible "PDF · PNG · …" line under the drop zone.
+
+    CANONICAL labels only — no aliases. A person skimming a drop zone does not
+    need "JPG · JPEG" and "MD · MARKDOWN"; the pairs double the line's length
+    and say nothing the reader did not already assume. Completeness belongs to
+    the two surfaces where being wrong costs something: the agent prompt
+    (which is told to refuse what is not listed) and the endpoint's refusal
+    message. Both use `accepted_extensions`, which carries the aliases.
+    """
     labels: set[str] = set()
     for kind in kinds:
-        labels.update(accepted_extensions(kind))
+        for ct in ALLOWED_CONTENT_TYPES[kind]:
+            labels.add(_CONTENT_TYPE_LABELS.get(ct, ct))
     return " · ".join(sorted(x.upper() for x in labels))
 

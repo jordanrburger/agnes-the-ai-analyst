@@ -19,3 +19,8 @@
   not pick it, which read as the file being the problem. Both are now derived
   from the same allowlist the endpoint validates against, and the agent prompt
   names images and data formats alongside documents instead of only the latter.
+  A `.jpeg` (or `.markdown`) is no longer described as unsupported either: the
+  label map keeps one canonical spelling per type, so the alias was missing
+  from the prompt — which is told to refuse what it does not see — and from the
+  endpoint's own refusal message. Both now carry it; the visible hint stays on
+  canonical labels, where a shorter line is the point.
