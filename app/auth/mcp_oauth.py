@@ -532,6 +532,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         old_row = oauth_clients_repo().get_refresh_token(refresh_token.token)
         resource = old_row.get("resource") if old_row else None
 
+        # A grant bound to a resource this server no longer serves (a retired
+        # DOMAIN_ALIAS) would only rotate into an access token the audience
+        # check refuses; refuse the refresh instead so the client re-authorizes.
+        from app.auth.public_url import canonical_mcp_resource
+
+        if canonical_mcp_resource(resource) is None:
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is bound to a resource this server no longer serves",
+            )
+
         # Revoke old refresh token (rotation).
         oauth_clients_repo().revoke_refresh_token(refresh_token.token)
 

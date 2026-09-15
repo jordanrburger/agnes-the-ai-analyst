@@ -1794,3 +1794,61 @@ def test_bearer_token_issued_for_an_unrelated_resource_is_refused(seeded_app, mo
             r = _initialize(client, _row(reg["client_id"], resource))
             assert r.status_code == 200, f"resource={resource!r} must pass: {r.status_code} {r.text[:200]}"
             assert "serverInfo" in r.text
+
+
+def test_refresh_after_alias_retirement_is_refused_with_invalid_grant(seeded_app, monkeypatch):
+    """Retiring `DOMAIN_ALIAS` must end an alias-bound grant cleanly. Rotating
+    it would mint an access token the audience check refuses on first use, so
+    the refresh itself is refused with `invalid_grant` and the client
+    re-authorizes once. While the alias is still configured the same grant
+    rotates normally."""
+    import time as _time
+
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.auth.jwt import verify_token
+    from app.main import create_app
+    from src.repositories import oauth_clients_repo
+
+    subject = verify_token(seeded_app["admin_token"])["sub"]
+    client = TestClient(create_app(), base_url="https://agnes.example.com")
+    reg = _register_client(client)
+
+    def _alias_grant() -> str:
+        raw = "alias-refresh-" + secrets.token_urlsafe(24)
+        oauth_clients_repo().save_refresh_token(
+            token=raw,
+            client_id=reg["client_id"],
+            scopes=["read"],
+            subject=subject,
+            expires_at=int(_time.time()) + 3600,
+            resource="https://old.example.com/api/mcp/http",
+        )
+        return raw
+
+    def _refresh(raw: str):
+        return client.post(
+            f"{MCP_MOUNT}/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": raw,
+                "client_id": reg["client_id"],
+                "client_secret": reg.get("client_secret", ""),
+            },
+        )
+
+    r = _refresh(_alias_grant())
+    assert r.status_code == 200, f"with the alias configured the grant must rotate: {r.text}"
+    assert r.json()["access_token"]
+
+    retired = _alias_grant()
+    monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
+    r = _refresh(retired)
+    assert r.status_code == 400, f"after alias retirement the refresh must be refused: {r.status_code} {r.text}"
+    assert r.json()["error"] == "invalid_grant"
+    row = oauth_clients_repo().get_refresh_token(retired)
+    assert row is not None and row.get("revoked_at") is None, (
+        "a refused refresh must not have rotated or revoked the grant"
+    )

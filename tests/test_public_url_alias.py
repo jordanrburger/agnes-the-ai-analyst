@@ -357,6 +357,7 @@ def test_canonical_mcp_resource_maps_this_servers_indicators_onto_the_canonical_
     [
         "https://evil.example.com/api/mcp/http",
         "https://agnes.example.com:8443/api/mcp/http",
+        "https://agnes.example.com:0/api/mcp/http",
         "http://agnes.example.com/api/mcp/http",
         "https://agnes.example.com/api/mcp",
         "https://agnes.example.com/api/mcp/httpx",

@@ -156,7 +156,9 @@ def _origin_key(url: str) -> tuple[str, str, int | None]:
     """
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
-    return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
+    # `is not None`, not `or`: an explicit `:0` is a distinct origin, not the default port.
+    port = parts.port if parts.port is not None else _DEFAULT_PORTS.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port
 
 
 def canonical_mcp_resource(value: str | None) -> str | None:
@@ -187,7 +189,8 @@ def canonical_mcp_resource(value: str | None) -> str | None:
             alias = _cached_alias_host_and_port(os.environ.get("DOMAIN_ALIAS", ""))
             if alias is not None:
                 pinned_scheme = urlsplit(pinned).scheme.lower()
-                allowed.add((pinned_scheme, alias[0], alias[1] or _DEFAULT_PORTS.get(pinned_scheme)))
+                alias_port = alias[1] if alias[1] is not None else _DEFAULT_PORTS.get(pinned_scheme)
+                allowed.add((pinned_scheme, alias[0], alias_port))
             if _origin_key(value) not in allowed:
                 return None
     except ValueError:
