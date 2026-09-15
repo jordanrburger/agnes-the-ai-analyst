@@ -612,11 +612,25 @@ def release_deferred_review(entity_id: str, background_tasks) -> bool:
         )
         return False
 
-    # Move off the deferred status either way. When the provider is not ready
-    # the row sits at `pending_llm` for an admin to retry — the same place the
-    # create path leaves an enabled-but-unready instance, and never a silent
-    # auto-approval.
-    subs.update_status(sub["id"], status="pending_llm")
+    # Compare-and-set on the deferred status, not a blind write: two
+    # concurrent shares of the same item both read `unpublished` above, and an
+    # unconditional update would let both of them go on to queue the same
+    # provider call (Devin Review on #2434). Exactly one caller wins the
+    # transition; the loser returns having done nothing.
+    #
+    # Moving off the deferred status happens either way. When the provider is
+    # not ready the row sits at `pending_llm` for an admin to retry — the same
+    # place the create path leaves an enabled-but-unready instance, and never
+    # a silent auto-approval.
+    if not subs.update_status(
+        sub["id"], status="pending_llm", expected_status=UNPUBLISHED_SUBMISSION_STATUS
+    ):
+        logger.info(
+            "store: another request already released the deferred review for %s (%s)",
+            entity_id,
+            sub["id"],
+        )
+        return False
     if not get_guardrails_llm_provider_ready():
         logger.info(
             "store: entity %s left owner-only with no LLM provider ready — "

@@ -268,6 +268,7 @@ class StoreSubmissionsRepository:
         llm_findings: Optional[Dict[str, Any]] = None,
         reviewed_by_model: Optional[str] = None,
         allow_terminal_overwrite: bool = False,
+        expected_status: Optional[str] = None,
     ) -> bool:
         """Update a submission's status. Returns ``True`` when the row
         was actually updated, ``False`` when a compare-and-swap skipped
@@ -279,6 +280,14 @@ class StoreSubmissionsRepository:
         the submission while the LLM was still running). With the guard,
         BG callers no-op on terminal rows; admin paths still call
         ``set_override`` etc. which write unconditionally.
+
+        ``expected_status`` narrows that CAS to ONE prior value: the write
+        lands only while the row still reads exactly that, and ``False`` means
+        somebody else moved it first. Needed wherever the caller follows a
+        successful write with a side effect that must happen once — releasing
+        a deferred review queues a provider call, so two concurrent shares
+        both reading ``unpublished`` would otherwise both enqueue it (Devin
+        Review on #2434).
         """
         if status not in VALID_STATUSES:
             raise ValueError(f"invalid submission status: {status!r}")
@@ -292,6 +301,9 @@ class StoreSubmissionsRepository:
             params.append(reviewed_by_model)
         where_clauses = ["id = ?"]
         params.append(id)
+        if expected_status is not None:
+            where_clauses.append("status = ?")
+            params.append(expected_status)
         if not allow_terminal_overwrite:
             placeholders = ",".join("?" for _ in self._TERMINAL_STATUSES)
             where_clauses.append(f"status NOT IN ({placeholders})")

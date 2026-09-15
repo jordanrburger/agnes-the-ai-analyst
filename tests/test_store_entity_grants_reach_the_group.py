@@ -428,9 +428,12 @@ class TestSharingReleasesTheDeferredReview:
             def latest_for_entity(self, _eid):
                 return {"id": "sub-1", "status": self.status}
 
-            def update_status(self, sub_id, *, status):
+            def update_status(self, sub_id, *, status, expected_status=None):
                 assert sub_id == "sub-1"
+                if expected_status is not None and self.status != expected_status:
+                    return False
                 self.status = status
+                return True
 
         subs = _Subs()
         monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
@@ -455,6 +458,7 @@ class TestSharingReleasesTheDeferredReview:
 
             def update_status(self, *a, **k):
                 touched.append(a)
+                return True
 
         monkeypatch.setattr(store_api, "store_submissions_repo", lambda: _Subs())
         monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
@@ -479,8 +483,11 @@ class TestSharingReleasesTheDeferredReview:
             def latest_for_entity(self, _eid):
                 return {"id": "sub-1", "status": self.status}
 
-            def update_status(self, _sid, *, status):
+            def update_status(self, _sid, *, status, expected_status=None):
+                if expected_status is not None and self.status != expected_status:
+                    return False
                 self.status = status
+                return True
 
         subs = _Subs()
         monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
@@ -506,8 +513,11 @@ class TestSharingReleasesTheDeferredReview:
             def latest_for_entity(self, _eid):
                 return {"id": "sub-1", "status": self.status}
 
-            def update_status(self, _sid, *, status):
+            def update_status(self, _sid, *, status, expected_status=None):
+                if expected_status is not None and self.status != expected_status:
+                    return False
                 self.status = status
+                return True
 
         subs = _Subs()
         monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
@@ -544,3 +554,43 @@ class TestSharingReleasesTheDeferredReview:
         r = client.put(f"/api/sharing/store_entity/{eid}", cookies=admin, json={"group_ids": []})
         assert r.status_code in (200, 202), r.text
         assert called == [], "going back to private must not queue a review"
+
+    def test_only_one_of_two_concurrent_releases_queues_the_review(self, monkeypatch, tmp_path):
+        """Two tabs sharing the same item at once both read `unpublished`.
+        Exactly one may win the transition — the provider call, and everything
+        downstream of it, must not happen twice (Devin Review on #2434)."""
+        from app.api import store as store_api
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        scheduled: list = []
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+
+        class _Subs:
+            """A real compare-and-set, the way both repositories implement it."""
+
+            def __init__(self):
+                self.status = UNPUBLISHED_SUBMISSION_STATUS
+
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": self.status}
+
+            def update_status(self, _sid, *, status, expected_status=None):
+                if expected_status is not None and self.status != expected_status:
+                    return False
+                self.status = status
+                return True
+
+        subs = _Subs()
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
+        monkeypatch.setattr(store_api, "_plugin_dir", lambda _eid: bundle)
+        monkeypatch.setattr(store_api, "_schedule_llm_review", lambda bg, sid, d: scheduled.append(sid))
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
+
+        first = store_api.release_deferred_review("e1", object())
+        second = store_api.release_deferred_review("e1", object())
+
+        assert [first, second] == [True, False], "the second caller must find the transition taken"
+        assert scheduled == ["sub-1"], f"the review must be queued exactly once, got {scheduled}"
+

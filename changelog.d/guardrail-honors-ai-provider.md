@@ -36,3 +36,7 @@
   `pending_llm` for an admin rather than approving it, and a missing bundle
   leaves the deferral in place instead of clearing it into a state that looks
   reviewed.
+  Releasing the deferral is a compare-and-set on the deferred status, so two
+  concurrent shares of the same item cannot both win it and queue the review
+  twice; `update_status` grew an `expected_status` guard on both backends for
+  that, with a contract test driving each.
