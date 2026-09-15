@@ -74236,6 +74236,106 @@
         ]
       }
     },
+    "/publications": {
+      "get": {
+        "description": "`/publications` \u2014 mine + shared with me, plus the \"New publication\"\ntoolbar action and a tab across to the design-system gallery (spec \u00a719).",
+        "operationId": "publications_list_page_publications_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publications List Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/publications/design-systems": {
+      "get": {
+        "description": "`/publications/design-systems` \u2014 the versioned token/component\ncatalogue (spec \u00a712), readable by every signed-in user.",
+        "operationId": "publications_design_systems_page_publications_design_systems_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publications Design Systems Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/publications/handoff": {
       "get": {
         "description": "Step 2 of the reader-host handoff: mint a one-time code for ``share``.\n\nThe publications host cannot see the main origin's session \u2014 deliberately,\nbecause it also runs author-controlled HTML (see\n``app/publications/reader_auth.py``). So an ``instance``-visibility\npublication bounces the reader here, where the session DOES exist:\n\n1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;\n2. this route requires an ordinary session, re-checks that this user may\n   actually read that publication, and parks\n   ``{user_id, share_id, nonce_hash, host}`` in the coordination backend\n   under a key DERIVED from a fresh code, for 60 seconds;\n3. it redirects to ``https://<publications host>/_handoff?c=<code>``,\n   which redeems the code (delete-on-read), checks the nonce and the host,\n   and mints the viewer cookie.\n\nWhat each piece buys: the 60-second TTL and delete-on-read make a leaked\ncode worthless almost immediately and unusable twice; the nonce binds\nredemption to the browser that started the flow, so a code lifted from a\nlog or a ``Referer`` cannot be spent elsewhere; the access re-check here\nmeans the host never has to be told what a user may read.\n\nA caller who may NOT read the publication gets ``404``, not ``403`` \u2014 the\nsame existence non-leak as the rest of the publications API. Neither the\ncode nor the nonce is ever logged, on any branch.",
@@ -74299,6 +74399,65 @@
           }
         },
         "summary": "Publications Handoff",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/publications/{publication_id}": {
+      "get": {
+        "description": "`/publications/{id}` \u2014 link block, versions/proposals, sharing,\ninvitations, trash/restore/purge, rendered by `level` (spec \u00a77, \u00a719).",
+        "operationId": "publication_detail_page_publications__publication_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "publication_id",
+            "required": true,
+            "schema": {
+              "title": "Publication Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publication Detail Page",
         "tags": [
           "web"
         ]

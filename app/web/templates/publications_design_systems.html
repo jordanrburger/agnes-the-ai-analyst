@@ -1,0 +1,94 @@
+{% extends "base_page.html" %}
+{# Publications → Design systems (plan Task 11, spec §12, §19).
+
+   The token/component catalogue: readable by every signed-in user
+   (`app.web.router.publications_design_systems_page`), owned/versioned by
+   whoever created each one. Bundle authoring (uploading a version's JSON)
+   is CLI/MCP territory — this page covers the piece the spec actually asks
+   the web UI for: the gallery, and creating a new (empty) design system
+   that a bundle version can then be pushed onto. #}
+{% block title %}Design systems — Publications — {{ config.INSTANCE_NAME }}{% endblock %}
+
+{% set page_hero_eyebrow = "Publications" %}
+{% set page_hero_title = "Design systems" %}
+{% set page_hero_plain = True %}
+{% set page_hero_subtitle = "Versioned token and component bundles a Publication can render against." %}
+
+{% block head_extra %}
+<style>
+  .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
+  .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
+  .pub-new-modal .modal-card { width: min(480px, 92vw); }
+  .pub-new-modal__err { color: var(--ds-accent-danger-ink); margin: 0 0 8px; }
+</style>
+{% endblock %}
+
+{% block toolbar %}
+<div class="pub-toolbar">
+  <div class="pub-toolbar__tabs">
+    {% import "_components.html" as ds %}
+    {{ ds.tabs(items=[
+         {'label': 'Publications', 'href': '/publications', 'active': False},
+         {'label': 'Design systems (' ~ (design_systems | length) ~ ')', 'href': '/publications/design-systems', 'active': True},
+       ], aria_label='Publications sections') }}
+  </div>
+  {{ ds.button('New design system', variant='primary', id='ds-new-btn') }}
+</div>
+{% endblock %}
+
+{% block page %}
+{% import "_components.html" as ds %}
+<div class="publications-design-systems-page">
+  {% if not design_systems %}
+  <div class="empty-state">
+    <p>No design systems yet.</p>
+    <p>Create one here, then push a token/component bundle version via <code>POST /api/design-systems/{ref}/versions</code> (CLI and MCP surfaces reach the same endpoint).</p>
+  </div>
+  {% else %}
+  <div class="data-table-wrap">
+    <table class="data-table" id="design-systems-table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Slug</th>
+          <th>Head</th>
+          <th>Owner</th>
+          <th>Updated</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in design_systems %}
+        <tr>
+          <td>{{ d.name }}{% if d.forked_from %} <span class="badge" title="Forked from {{ d.forked_from.slug }}@{{ d.forked_from.version }}">forked</span>{% endif %}</td>
+          <td><code>{{ d.slug }}</code></td>
+          <td class="num">{{ 'v' ~ d.head_version if d.head_version else '—' }}</td>
+          <td>{{ d.owner_email }}</td>
+          <td>{% if d.updated_at %}<time datetime="{{ d.updated_at.isoformat() }}">{{ d.updated_at.isoformat()[:10] }}</time>{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+<div id="ds-new-modal" class="modal-backdrop modal-overlay pub-new-modal" role="dialog" aria-modal="true" aria-labelledby="ds-new-title">
+  <div class="modal-card" data-preserve-newlines="1">
+    <h3 id="ds-new-title">New design system</h3>
+    <p class="sub">Creates an empty design system. Push a bundle version onto it afterwards.</p>
+    <p class="pub-new-modal__err" id="ds-new-err" hidden></p>
+    {{ ds.drawer_field(id='ds-new-slug', label='Slug', placeholder='acme-brand',
+                        hint='Lowercase letters, digits and hyphens.', attrs='pattern="^[a-z0-9][a-z0-9-]{1,39}$" required') }}
+    {{ ds.drawer_field(id='ds-new-name', label='Name', placeholder='Acme brand') }}
+    {{ ds.drawer_field(id='ds-new-description', label='Description', type='textarea', optional=True, attrs='rows="3"') }}
+    <div class="modal-actions">
+      {{ ds.button('Cancel', variant='secondary', id='ds-new-cancel') }}
+      {{ ds.button('Create', variant='primary', id='ds-new-submit') }}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('js/publications.js') }}" defer></script>
+{% endblock %}

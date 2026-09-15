@@ -1,0 +1,238 @@
+{% extends "base_page.html" %}
+{# One Publication's own page (plan Task 11, spec §7, §19).
+
+   Server-rendered from `PublicationsService`/the PG-only repos directly
+   (`app.web.router.publication_detail_page`) — `level` is resolved ONCE,
+   through the exact same `require_publication_level("read")` dependency
+   the REST API uses (`app.api.publications._require_read`), so this page
+   and the API can never disagree about who sees what. Every action below
+   is a `fetch` against the Task 6 REST API (`credentials: "same-origin"`,
+   no CSRF token needed — see `js/publications.js`); the page itself is a
+   plain server render, so a reload after any action always shows the
+   current, authoritative state.
+
+   `level` gates which sections/buttons render, mirroring spec §7's table
+   (`can_manage` = manage/owner/admin, `can_owner` = owner/admin). #}
+{% block title %}{{ pub.title }} — Publications — {{ config.INSTANCE_NAME }}{% endblock %}
+
+{% set can_manage = level in ('manage', 'owner', 'admin') %}
+{% set can_owner = level in ('owner', 'admin') %}
+
+{% block head_extra %}
+{% import "macros/_detail.html" as detail %}
+{% if can_owner %}{{ detail.share_assets() }}{% endif %}
+<style>
+  /* Matched to `.apg-back` (admin_page.css, not loaded on a base_page.html
+     leaf) — same page-local-copy convention `semantic_layer_detail.html`'s
+     `.slb-back` uses, rather than a class name that would render unstyled. */
+  .pd-back { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
+  .pd-back:hover { color: var(--ds-primary); }
+  .pd-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
+  .pd-toolbar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pd-badges { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 0; }
+  .pub-muted { color: var(--ds-text-muted); }
+  .pd-section { margin-bottom: 28px; }
+  .pd-section h2 { font-size: 16px; margin: 0 0 10px; }
+  .pd-link-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+  .pd-link-row code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--ds-surface-sunken); padding: 4px 8px; border-radius: 6px; }
+  .pd-link-actions { margin-top: 10px; }
+  .pd-form-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
+  .pd-form-row .ds-drawer__field { margin: 0; min-width: 180px; }
+  .pd-empty { color: var(--ds-text-muted); font-size: 13px; }
+  .pd-danger { border: 1px solid var(--ds-accent-danger-ink); border-radius: 10px; padding: 14px 16px; }
+  .pd-danger .btn { margin-right: 8px; margin-bottom: 8px; }
+</style>
+{% endblock %}
+
+{% block page_prehead %}
+<a class="pd-back" href="/publications">&larr; Publications</a>
+{% endblock %}
+
+{% set page_hero_title = pub.title %}
+{% set page_hero_plain = True %}
+
+{% block toolbar %}
+{% import "_components.html" as ds %}
+<div class="pd-toolbar">
+  <div class="pd-badges">
+    <span class="badge">{{ pub.visibility }}</span>
+    {% if pub.status == 'final' %}<span class="badge badge--success">final</span>
+    {% elif pub.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
+    {% else %}<span class="badge">draft</span>{% endif %}
+    <span class="badge">{{ level }}</span>
+    {% if pub.head_version %}<span class="badge">head v{{ pub.head_version }}</span>{% endif %}
+  </div>
+  <div class="pd-toolbar__actions">
+    {% if pub.url %}{{ ds.button('Open ↗', variant='secondary', href=pub.url, attrs='target="_blank" rel="noopener"') }}{% endif %}
+    {% if can_owner %}
+    {# A plain element (not ds.button's `attrs=` string) so `pub.title` goes
+       through ordinary Jinja `{{ }}` interpolation — autoescaped, unlike
+       `attrs`, which the macro renders `| safe`. A title containing `"`
+       would otherwise break out of the attribute. #}
+    <button type="button" class="btn btn-secondary" data-share-open
+            data-share-type="publication" data-share-id="{{ pub.id }}"
+            data-share-title="{{ pub.title }}">Sharing</button>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block page %}
+{% import "_components.html" as ds %}
+<div class="publication-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}">
+
+{% if pub.url %}
+<div class="pd-section">
+  <h2>Link</h2>
+  <div class="pd-link-row"><code>{{ pub.url }}</code>{{ ds.button('Copy', variant='secondary', size='sm', klass='pd-copy', attrs='data-copy="' ~ pub.url ~ '"') }}</div>
+  <div class="pd-link-row"><code>{{ pub.raw_url }}</code><span class="pub-muted">raw</span></div>
+  <div class="pd-link-row"><code>{{ pub.review_url }}</code><span class="pub-muted">review / comment</span></div>
+  {% if can_owner %}
+  <div class="pd-link-actions">
+    {{ ds.button('Rotate link', variant='secondary', size='sm', id='pd-rotate-link') }}
+    {% if pub.has_password %}
+    {{ ds.button('Change password', variant='secondary', size='sm', id='pd-set-password') }}
+    {{ ds.button('Clear password', variant='secondary', size='sm', id='pd-clear-password') }}
+    {% else %}
+    {{ ds.button('Set password', variant='secondary', size='sm', id='pd-set-password') }}
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if can_owner and pub.status != 'trashed' %}
+<div class="pd-section">
+  <h2>Visibility</h2>
+  <div class="pd-form-row">
+    {{ ds.drawer_select(id='pd-visibility', selected=pub.visibility, options=[
+         {'value': 'instance', 'label': 'Instance'}, {'value': 'public', 'label': 'Public'}]) }}
+    {{ ds.button('Save', variant='secondary', size='sm', id='pd-save-visibility') }}
+  </div>
+</div>
+{% endif %}
+
+{% if can_manage and pub.status != 'trashed' %}
+<div class="pd-section">
+  <h2>Settings</h2>
+  <div class="pd-form-row">
+    {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
+         {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
+    {{ ds.drawer_select(id='pd-accept-versions', label='Accept versions', selected=pub.accept_versions_mode, options=[
+         {'value': 'off', 'label': 'Off'}, {'value': 'anyone', 'label': 'Anyone (as proposals)'},
+         {'value': 'shared', 'label': 'Contributors (as proposals)'}]) }}
+    {{ ds.drawer_select(id='pd-comments-mode', label='Comments', selected=pub.comments_mode, options=[
+         {'value': 'off', 'label': 'Off'}, {'value': 'anyone', 'label': 'Anyone signed in'},
+         {'value': 'shared', 'label': 'Contributors+'}]) }}
+    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu) }}
+    {{ ds.button('Save', variant='secondary', size='sm', id='pd-save-settings') }}
+  </div>
+</div>
+{% endif %}
+
+<div class="pd-section">
+  <h2>Versions{% if threads_open %} &middot; {{ threads_open }} open comment{{ 's' if threads_open != 1 }}{% endif %}</h2>
+  {% if not versions %}
+  <p class="pd-empty">No versions yet.</p>
+  {% else %}
+  <div class="data-table-wrap">
+    <table class="data-table" id="pd-versions-table">
+      <thead>
+        <tr>
+          <th>#</th><th>State</th><th>Note</th><th>Base</th><th>Created</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in versions %}
+        <tr data-version="{{ v.number }}">
+          <td class="num">v{{ v.number }}{% if pub.head_version == v.number %} <span class="badge badge--success">head</span>{% endif %}</td>
+          <td>
+            {% if v.state == 'live' %}<span class="badge badge--success">live</span>
+            {% else %}<span class="badge badge--info">proposed</span>{% endif %}
+            {% if v.outdated %}<span class="badge badge--warn">outdated</span>{% endif %}
+          </td>
+          <td>{{ v.note or '—' }}</td>
+          <td class="num">{{ 'v' ~ v.base_version if v.base_version else '—' }}</td>
+          <td>{% if v.reserved_at %}{{ v.reserved_at.isoformat()[:10] }}{% else %}—{% endif %}</td>
+          <td>
+            {% if pub.head_version and v.number != pub.head_version %}
+            <a href="/api/publications/{{ pub.id }}/diff/{{ [v.number, pub.head_version] | min }}..{{ [v.number, pub.head_version] | max }}" target="_blank" rel="noopener">Diff vs head</a>
+            {% endif %}
+            {% if can_manage and v.state == 'proposed' %}
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="promote" data-version="{{ v.number }}">Promote</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="reject" data-version="{{ v.number }}">Reject</button>
+            {% endif %}
+            {% if can_manage and v.state == 'live' and v.number != pub.head_version %}
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="pin" data-version="{{ v.number }}">Pin as head</button>
+            {% endif %}
+            {% if can_manage %}
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="delete-version" data-version="{{ v.number }}">Delete</button>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+{% if can_manage %}
+<div class="pd-section">
+  <h2>Invitations</h2>
+  <p class="pd-empty">A guest link is shown once, at creation — copy it before closing that dialog.</p>
+  <div class="pd-form-row">
+    {{ ds.drawer_field(id='pd-invite-name', label='Guest name', placeholder='Acme reviewer') }}
+    {{ ds.button('Create invitation', variant='secondary', size='sm', id='pd-invite-create') }}
+  </div>
+  {% if not invitations %}
+  <p class="pd-empty">No invitations yet.</p>
+  {% else %}
+  <div class="data-table-wrap">
+    <table class="data-table" id="pd-invitations-table">
+      <thead><tr><th>Name</th><th>Created</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for i in invitations %}
+        <tr data-invitation="{{ i.id }}">
+          <td>{{ i.name }}</td>
+          <td>{% if i.created_at %}{{ i.created_at.isoformat()[:10] }}{% else %}—{% endif %}</td>
+          <td>{% if i.expires_at %}{{ i.expires_at.isoformat()[:10] }}{% else %}—{% endif %}</td>
+          <td>{% if i.revoked_at %}<span class="badge badge--danger">revoked</span>{% else %}<span class="badge badge--success">active</span>{% endif %}</td>
+          <td>{% if not i.revoked_at %}<button type="button" class="btn btn-secondary btn-sm" data-pub-action="revoke-invitation" data-invitation="{{ i.id }}">Revoke</button>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if can_manage %}
+<div class="pd-section pd-danger">
+  <h2>Danger zone</h2>
+  {% if pub.status == 'trashed' %}
+  <button type="button" class="btn btn-secondary" id="pd-restore">Restore</button>
+  {% if can_owner %}<button type="button" class="btn btn-danger" id="pd-purge">Purge permanently</button>{% endif %}
+  {% else %}
+  <button type="button" class="btn btn-secondary" id="pd-trash">Move to trash</button>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if is_page_admin %}
+<div class="pd-section pd-danger">
+  <h2>Transfer ownership (Admin)</h2>
+  <div class="pd-form-row">
+    {{ ds.drawer_field(id='pd-new-owner', label='New owner user ID', placeholder='usr_…') }}
+    {{ ds.button('Transfer', variant='danger', size='sm', id='pd-transfer-owner') }}
+  </div>
+</div>
+{% endif %}
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('js/publications.js') }}" defer></script>
+{% endblock %}

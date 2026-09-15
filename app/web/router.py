@@ -324,6 +324,23 @@ def _data_apps_nav_enabled() -> bool:
         return False
 
 
+def _publications_nav_enabled() -> bool:
+    """Whether the "Publications" rail entry should render (plan Task 11).
+
+    Same read-live-not-cached rule as `_data_apps_nav_enabled` above: an
+    admin flipping `publications.enabled` via /admin/server-config or the
+    env var takes effect without a process restart, and the three
+    `/publications*` page routes redirect to `/` on the same condition —
+    this only decides whether the ENTRY POINT is drawn.
+    """
+    try:
+        from app.instance_config import publications_config
+
+        return bool(publications_config().get("enabled"))
+    except Exception:
+        return False
+
+
 def _issue_reporting_available() -> bool:
     """Whether the "Report a problem" rail/user-menu entry and dialog should
     render. Issue reports (``issue_reports``/``issue_comments``) are a
@@ -6029,6 +6046,12 @@ async def library_file_detail(
         # separate change with its own callers — the producer path included.)
         can_manage=is_admin or col.get("created_by") == user["id"],
         source_managed_by=managing_name,
+        # Publish button (plan Task 11, spec §13/§19) — only for the file
+        # types a Publication accepts, and only when the feature is on;
+        # the endpoint itself (`POST /api/collections/{id}/files/{fid}/
+        # publish`) re-checks read access, this only decides whether the
+        # button is worth drawing.
+        publications_enabled=_publications_nav_enabled(),
     )
     return templates.TemplateResponse(request, "library_file_detail.html", ctx)
 
@@ -7325,6 +7348,11 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
+        # "Publications" rail entry visibility (plan Task 11) — same
+        # read-live-not-cached rule as can_data_apps above; the hard gate is
+        # each `/publications*` page route's own redirect-to-`/` when the
+        # switch is off.
+        "can_publications": _publications_nav_enabled(),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
@@ -13757,6 +13785,150 @@ def publications_handoff(
         ttl_s=HANDOFF_CODE_TTL_SECONDS,
     )
     return RedirectResponse(url=f"https://{host}/_handoff?c={quote(code, safe='')}", status_code=302)
+
+
+# ---------------------------------------------------------------------------
+# Publications: the web section (plan Task 11, spec §19)
+# ---------------------------------------------------------------------------
+#
+# Registered here — AFTER every literal route above and BEFORE the
+# `/{full_path:path}` catch-all just below — so Starlette's registration-
+# order matching resolves them before the catch-all swallows the path (the
+# same reasoning `publications_handoff` above already documents for itself).
+# `/publications/design-systems` is registered BEFORE
+# `/publications/{publication_id}` for the same reason: a literal segment
+# must win the match race against a variable one declared later, or
+# "design-systems" would be captured as a `publication_id`.
+#
+# Every route below builds its context directly from the service/repos
+# (never an internal HTTP call to `/api/publications*`) and spreads
+# `_chrome_ctx(request, user)` — the standard recipe every `base_page.html`
+# leaf uses. `_service()` and `_require_read` are imported from
+# `app.api.publications` and called as PLAIN FUNCTIONS (not through
+# `Depends(...)`) so the "redirect to `/` when the switch is off" check can
+# run FIRST, before either one touches a repository — Depends() parameters
+# always resolve before a route's own body runs, which would otherwise let
+# `_require_read`'s repository lookup fire (and, on a DuckDB-backed
+# instance, raise the typed 501) ahead of the disabled-feature redirect.
+# Calling them directly does cost the `_require_read` override the
+# `app.dependency_overrides` mechanism the REST API's own tests use for it —
+# tests here instead `monkeypatch.setattr("app.api.publications._require_read", …)`,
+# which the fresh `from app.api.publications import _require_read` inside
+# each route below picks up at call time.
+
+
+@router.get("/publications", response_class=HTMLResponse)
+async def publications_list_page(request: Request, user: dict = Depends(get_current_user)):
+    """`/publications` — mine + shared with me, plus the "New publication"
+    toolbar action and a tab across to the design-system gallery (spec §19).
+    """
+    from app.instance_config import publications_config
+    from app.publications.access import _group_ids, human_id
+
+    cfg = publications_config()
+    if not cfg.get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.publications import _service
+
+    svc = _service()
+    uid = human_id(user)
+    rows = svc.repo.list_for_user(uid, group_ids=_group_ids(uid), limit=100)
+    publications = []
+    for row in rows:
+        decorated = svc._decorated(row)
+        threads = svc.comments.list_threads(row["id"])
+        decorated["open_comments"] = sum(1 for t in threads if not t.get("resolved"))
+        decorated["open_proposals"] = len(svc.repo.list_versions(row["id"], states=("proposed",)))
+        publications.append(decorated)
+
+    design_systems = svc.design_systems.list()
+    return templates.TemplateResponse(
+        request,
+        "publications.html",
+        {
+            **_chrome_ctx(request, user),
+            "publications": publications,
+            "design_systems": design_systems,
+            "design_systems_count": len(design_systems),
+            "default_visibility": cfg.get("default_visibility"),
+            "external_access": cfg.get("external_access"),
+            "host": cfg.get("host"),
+        },
+    )
+
+
+@router.get("/publications/design-systems", response_class=HTMLResponse)
+async def publications_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
+    """`/publications/design-systems` — the versioned token/component
+    catalogue (spec §12), readable by every signed-in user."""
+    from app.instance_config import publications_config
+
+    cfg = publications_config()
+    if not cfg.get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.publications import _service
+    from src.repositories import users_repo
+
+    svc = _service()
+    rows = svc.design_systems.list()
+    u_repo = users_repo()
+    for row in rows:
+        owner = u_repo.get_by_id(row["owner_user_id"])
+        row["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
+    return templates.TemplateResponse(
+        request, "publications_design_systems.html", {**_chrome_ctx(request, user), "design_systems": rows}
+    )
+
+
+@router.get("/publications/{publication_id}", response_class=HTMLResponse)
+async def publication_detail_page(publication_id: str, request: Request, user: dict = Depends(get_current_user)):
+    """`/publications/{id}` — link block, versions/proposals, sharing,
+    invitations, trash/restore/purge, rendered by `level` (spec §7, §19)."""
+    from app.auth.access import is_user_admin
+    from app.instance_config import publications_config
+    from app.publications.access import at_least, human_id
+
+    cfg = publications_config()
+    if not cfg.get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.publications import _require_read, _service
+
+    # A PLAIN call, not `Depends(...)` — see the module note above. 404s
+    # (never 403s) when the caller cannot see the publication at all, the
+    # same existence non-leak `require_publication_level` always enforces.
+    user, pub, level = _require_read(request, user)
+    svc = _service()
+
+    versions = svc.repo.list_versions(pub["id"], states=("live", "proposed"))
+    for v in versions:
+        v["outdated"] = bool(
+            v["state"] == "proposed"
+            and v.get("base_version") is not None
+            and v["base_version"] < (pub.get("head_version") or 0)
+        )
+    versions.sort(key=lambda v: v["number"], reverse=True)
+
+    threads = svc.comments.list_threads(pub["id"])
+    invitations = (
+        [svc._public_invitation(i) for i in svc.repo.invitations_for(pub["id"])] if at_least(level, "manage") else []
+    )
+
+    return templates.TemplateResponse(
+        request,
+        "publication_detail.html",
+        {
+            **_chrome_ctx(request, user),
+            "pub": svc._decorated(pub),
+            "level": level,
+            "versions": versions,
+            "threads_open": sum(1 for t in threads if not t.get("resolved")),
+            "invitations": invitations,
+            "is_page_admin": is_user_admin(human_id(user)),
+        },
+    )
 
 
 @router.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
