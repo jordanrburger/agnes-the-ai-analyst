@@ -384,12 +384,14 @@ def log_effective_policy() -> None:
     ext = get_allowed_extensions()
     envs = get_allowed_token_envs()
     config_envs = get_allowed_config_secret_envs()
+    overlay_refs = get_allowed_config_overlay_env_refs()
     has_ext_override = bool(_parse_csv_env("AGNES_REMOTE_ATTACH_EXTENSIONS"))
     has_env_override = bool(_parse_csv_env("AGNES_REMOTE_ATTACH_TOKEN_ENVS"))
     has_config_override = bool(_parse_csv_env("AGNES_CONFIG_SECRET_ENVS"))
+    has_overlay_override = bool(_parse_csv_env("AGNES_CONFIG_OVERLAY_ENV_REFS"))
     logger.info(
         "remote_attach policy: extensions=%s (override=%s), token_envs=%s (override=%s), "
-        "config_secret_envs=%s (override=%s). "
+        "config_secret_envs=%s (override=%s), config_overlay_env_refs=%s (override=%s). "
         "Note: env-var overrides REPLACE the default — set both yours and the "
         "defaults if you want to add to them.",
         sorted(ext["community"] | ext["builtin"]),
@@ -398,6 +400,8 @@ def log_effective_policy() -> None:
         has_env_override,
         sorted(config_envs),
         has_config_override,
+        sorted(overlay_refs),
+        has_overlay_override,
     )
 
 
@@ -605,6 +609,70 @@ def semantic_git_scheme_refusal(url: str) -> str:
             "own filesystem."
         )
     return ""
+
+
+# ── Admin-writable instance.yaml overlay references ──────────────────────
+#
+# A FIFTH consumer class: a `${VAR}` written into the writable overlay
+# (`STATE_DIR/instance.yaml`, edited through `/api/admin/server-config`) is
+# substituted with that variable's value by
+# `app.config_env_refs.resolve_overlay_env_refs`, and only in a credential
+# field. The static `CONFIG_DIR/instance.yaml` is operator-authored and keeps
+# resolving every reference.
+#
+#: Env vars an overlay reference may resolve. Default-CLOSED to the names
+#: Agnes itself writes into the overlay or recommends there: the LLM key
+#: `/api/admin/configure` seeds into `ai.api_key` (plus the documented
+#: OpenRouter variant) and the `auth.keboola.client_secret` hint.
+#:
+#: Operators REPLACE this set via AGNES_CONFIG_OVERLAY_ENV_REFS (same
+#: semantics as every other override here — it does not add).
+_DEFAULT_CONFIG_OVERLAY_ENV_REFS: frozenset[str] = frozenset(
+    {
+        "ANTHROPIC_API_KEY",
+        "LLM_API_KEY",
+        "OPENROUTER_API_KEY",
+        "KEBOOLA_OAUTH_CLIENT_SECRET",
+    }
+)
+
+
+def get_allowed_config_overlay_env_refs() -> set[str]:
+    """Return the env vars a `${VAR}` in the instance.yaml overlay may resolve.
+
+    Override AGNES_CONFIG_OVERLAY_ENV_REFS *replaces*
+    :data:`_DEFAULT_CONFIG_OVERLAY_ENV_REFS`. Every other boundary's names are
+    always subtracted back out, override included: a connector ATTACH token,
+    a config-resolution-only secret, the anonymization producer key or LLM
+    token, and a semantic git credential each belong to a consumer that must
+    never receive them through an admin-edited config field.
+    """
+    override = _parse_csv_env("AGNES_CONFIG_OVERLAY_ENV_REFS")
+    base = override if override else set(_DEFAULT_CONFIG_OVERLAY_ENV_REFS)
+    other_boundaries = (
+        set(_DEFAULT_TOKEN_ENVS) | _CONFIG_SECRET_ONLY_ENVS | _PRODUCER_KEY_ENVS | set(_DEFAULT_SEMANTIC_GIT_TOKEN_ENVS)
+    )
+    blocked = {name for name in base if name in other_boundaries or name.startswith(_ANONYMIZATION_LLM_KEY_ENV_PREFIX)}
+    if blocked:
+        logger.warning(
+            "instance.yaml overlay: ignoring name(s) %s from the effective env-reference allowlist — "
+            "these belong to another consumer class (connector ATTACH token, config-resolution secret, "
+            "anonymization key, or git credential) and are never resolved from an admin-edited field",
+            sorted(blocked),
+        )
+    return base - blocked
+
+
+def is_config_overlay_env_ref_allowed(name: str) -> bool:
+    """Return True if a `${name}` reference in the instance.yaml overlay may be
+    resolved.
+
+    Same two checks as :func:`is_token_env_allowed` — structural regex, then
+    membership — against :func:`get_allowed_config_overlay_env_refs`.
+    """
+    if not isinstance(name, str) or not _ENV_NAME_RE.match(name):
+        return False
+    return name in get_allowed_config_overlay_env_refs()
 
 
 def escape_sql_string_literal(value: str) -> str:

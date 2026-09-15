@@ -133,10 +133,22 @@ leak one VM's posture onto another. Compute exposure **per instance** and attach
 narrow per-instance network tags (`infra/modules/customer-instance/main.tf`
 raw-http tag).
 
+## 12. `${VAR}` in admin-writable config is a request to read a secret
+
+`config.loader._resolve_env_refs` substitutes any `${VAR}` from the process
+environment, so it is for operator-authored files only. The writable
+`STATE_DIR/instance.yaml` overlay is admin-written: resolve it through
+`app.config_env_refs.resolve_overlay_env_refs` (a credential field outside
+`connectors`, an env var allowed by `is_config_overlay_env_ref_allowed`) and
+refuse the rest at save time (`refused_env_refs`). The read surfaces mask by
+key name only, so a reference resolved into a plain field is served in clear —
+to the editor, the audit log, and any page or endpoint that renders the field.
+
 ---
 
 **Reviewer quick-scan** (grep the diff): new `f'"{`-quoted identifier;
 `marked.parse`→`innerHTML`; plain `Environment(` on authored text;
 `xff.split(","...)[0]`; `x:{token}@` or `?token=` in a URL; a `typer.Option`
 named `password`; a caller-supplied path opened without containment; a new
-`ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route.
+`ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route;
+`_resolve_env_refs` applied to admin-written config.
