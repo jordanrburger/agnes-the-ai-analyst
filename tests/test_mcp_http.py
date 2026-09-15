@@ -666,6 +666,24 @@ class TestToolRegistration:
             "agnes_data_app_refresh",
             "agnes_data_app_close",
             "agnes_data_app_credentials",
+            # Publications (spec 2026-09-15, plan Task 10) — self-contained
+            # HTML/Markdown documents at a stable reader-host link. Triple-
+            # surface with /api/publications* + /api/design-systems* +
+            # `agnes publish …` / `agnes design-system …` (Task 9).
+            "publication_create",
+            "publication_update",
+            "publication_propose",
+            "publication_promote",
+            "publication_get",
+            "publication_list",
+            "publication_versions",
+            "publication_diff",
+            "publication_comments",
+            "publication_comment",
+            "publication_share",
+            "design_system_list",
+            "design_system_get",
+            "admin_publications_gc",
         }
 
     def test_no_client_only_tools(self):

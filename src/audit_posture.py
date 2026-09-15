@@ -1939,6 +1939,17 @@ JOB_POSTURE: dict[str, str] = {
     # or a caught mid-walk failure), same shape as the pull endpoint's own
     # `conversations.export` row. Per the "Names a more specific action"
     # bullet above, the generic `job.run` row still fires too.
+    # Publications GC (spec 2026-09-15, plan Task 8, spec §6/§18) -- three
+    # independent, idempotent sweeps the admin `POST /api/admin/publications/
+    # gc` route enqueues (app/api/publications_gc.py) and the daily
+    # scheduler tuple hits the same way. `publications-reconcile` ALSO
+    # writes its own more-specific `publication.blob_missing` row per
+    # orphaned key found (src/publications/gc.py); per the "Names a more
+    # specific action" bullet above, the generic `job.run` row still fires
+    # too for all three.
+    "publications-blob-delete": "job.run",
+    "publications-reserved-expire": "job.run",
+    "publications-reconcile": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -2125,6 +2136,32 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_queue_list": "issue.queue_read",
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
+    # Publications (spec 2026-09-15, plan Task 10) -- same posture as the
+    # underlying REST routes each tool self-calls (HTTP_POSTURE / READ_POSTURE
+    # above, "-- app.api.publications / ... -- (spec 2026-09-15, plan Task 6)"
+    # sections). `publication_update`/`publication_propose` are two tool
+    # names over the identical `POST .../versions` call, so both reuse
+    # `publication.version.submit`.
+    "publication_create": "publication.create",
+    "publication_update": "publication.version.submit",
+    "publication_propose": "publication.version.submit",
+    "publication_promote": "publication.version.promote",
+    "publication_get": "publication.read",
+    "publication_list": "publication.read",
+    "publication_versions": "publication.read",
+    "publication_diff": "publication.read",
+    "publication_comments": "publication.read",
+    "publication_comment": "publication.comment.create",
+    # `PUT /api/sharing/publication/{id}` self-writes `publication.share.
+    # update` instead of the generic `sharing.state_update` every OTHER
+    # resource type's PUT falls back to (see app/api/sharing.py's module
+    # docstring) -- this tool always calls it with resource_type="publication",
+    # so it reuses that specific action rather than the generic one
+    # `data_app_share` above reuses.
+    "publication_share": "publication.share.update",
+    "design_system_list": "exempt:ui_support",
+    "design_system_get": "exempt:ui_support",
+    "admin_publications_gc": "publication.gc",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,
