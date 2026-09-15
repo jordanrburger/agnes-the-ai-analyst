@@ -67,6 +67,38 @@ def _require_access(user: dict, rt: ResourceType, resource_id: str, conn) -> Non
 # ---------------------------------------------------------------------------
 
 
+def package_detail_payload(pkg_id: str) -> Optional[dict]:
+    """The data-package detail hero: name/description/icon/color, its
+    tables, and related MCP tools. Extracted from `view_data_package` so a
+    second reader (the Library `data_package` kind, `app/api/library.py`)
+    shares this exact projection instead of re-deriving it (task-3-review
+    I-3 — the earlier `app.api.data_packages.package_detail_payload`
+    dropped `related_tools` and is deleted in favour of this one).
+
+    Returns ``None`` for an unknown id. RBAC and the `data_package.view`
+    telemetry stay in the route below — a second caller (the Library) has
+    already decided visibility through its own caller-scoped row match
+    before it ever reaches here, so re-emitting the view event or
+    re-checking the grant would be duplicated, not defence in depth.
+    """
+    repo = data_packages_repo()
+    pkg = repo.get(pkg_id)
+    if not pkg:
+        return None
+    tables = repo.list_tables(pkg_id)
+    related_tools = repo.list_tools(pkg_id)
+    return {
+        "id": pkg["id"],
+        "slug": pkg["slug"],
+        "name": pkg["name"],
+        "description": pkg.get("description"),
+        "icon": pkg.get("icon"),
+        "color": pkg.get("color"),
+        "tables": tables,
+        "related_tools": related_tools,
+    }
+
+
 @router.get("/api/data-packages/{slug}")
 async def view_data_package(
     slug: str,
@@ -81,18 +113,10 @@ async def view_data_package(
         raise HTTPException(status_code=404, detail="data_package_not_found")
     _require_access(user, ResourceType.DATA_PACKAGE, pkg["id"], conn)
     _emit_view(event_type="data_package.view", user=user, slug=slug, source=source)
-    tables = repo.list_tables(pkg["id"])
-    related_tools = repo.list_tools(pkg["id"])
-    return {
-        "id": pkg["id"],
-        "slug": pkg["slug"],
-        "name": pkg["name"],
-        "description": pkg.get("description"),
-        "icon": pkg.get("icon"),
-        "color": pkg.get("color"),
-        "tables": tables,
-        "related_tools": related_tools,
-    }
+    payload = package_detail_payload(pkg["id"])
+    if payload is None:
+        raise HTTPException(status_code=404, detail="data_package_not_found")
+    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -100,26 +124,25 @@ async def view_data_package(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/memory/domains/{slug}")
-async def view_memory_domain(
-    slug: str,
-    source: Optional[str] = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Public-ish detail view of a memory domain with its items.
+def domain_detail_payload(domain_id: str) -> Optional[dict]:
+    """A memory domain's detail: metadata + its tagged items, hydrated
+    through the knowledge repo. Extracted from `view_memory_domain` so a
+    second reader (the Library `memory_domain` kind, `app/api/library.py`)
+    shares this exact projection instead of re-deriving a narrower one
+    (task-3-review I-3/M-1 — the earlier `app.api.memory_domains.
+    domain_detail_payload` returned the raw junction projection and is
+    deleted in favour of this one).
 
-    Visibility rules for the items list mirror the existing
-    ``/api/memory`` browse endpoint — non-privileged callers see only items
-    they're allowed to see. The metadata is gated by the domain grant.
+    Returns ``None`` for an unknown id. RBAC and the `memory_domain.view`
+    telemetry stay in the route below — see `package_detail_payload`'s
+    docstring above for why a second, already-authorized caller must not
+    inherit either.
     """
     repo = memory_domains_repo()
-    dom = repo.get_by_slug(slug)
+    dom = repo.get(domain_id)
     if not dom:
-        raise HTTPException(status_code=404, detail="memory_domain_not_found")
-    _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn)
-    _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
-    item_summaries = repo.list_items_of_domain(dom["id"], limit=1000)
+        return None
+    item_summaries = repo.list_items_of_domain(domain_id, limit=1000)
     # Hydrate item titles + is_required from the knowledge repo for the
     # drill-down — the junction's projection is intentionally minimal.
     knowledge = knowledge_repo()
@@ -147,3 +170,28 @@ async def view_memory_domain(
         "color": dom.get("color"),
         "items": items,
     }
+
+
+@router.get("/api/memory/domains/{slug}")
+async def view_memory_domain(
+    slug: str,
+    source: Optional[str] = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Public-ish detail view of a memory domain with its items.
+
+    Visibility rules for the items list mirror the existing
+    ``/api/memory`` browse endpoint — non-privileged callers see only items
+    they're allowed to see. The metadata is gated by the domain grant.
+    """
+    repo = memory_domains_repo()
+    dom = repo.get_by_slug(slug)
+    if not dom:
+        raise HTTPException(status_code=404, detail="memory_domain_not_found")
+    _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn)
+    _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
+    payload = domain_detail_payload(dom["id"])
+    if payload is None:
+        raise HTTPException(status_code=404, detail="memory_domain_not_found")
+    return payload

@@ -382,38 +382,6 @@ def _serialize(pkg: Dict[str, Any], conn: Optional[duckdb.DuckDBPyConnection] = 
     return out
 
 
-def package_detail_payload(
-    pkg_id: str, user: Dict[str, Any], conn: Optional[duckdb.DuckDBPyConnection]
-) -> Optional[Dict[str, Any]]:
-    """The Library detail hero for a data package: its tables and each
-    table's sync state (spec §3.3 — "data packages: tables and sync state").
-
-    Deliberately NOT `get_data_package` reused directly: that route is
-    admin-only (`Depends(require_admin)`), but a Library row for this kind
-    is shown to any member whose stack/grants reach the package —
-    `build_library_model` already decided that before `app.api.library`
-    ever calls here, so re-imposing an admin gate would refuse a caller who
-    is allowed to see the row in the first place. `user` is accepted (and
-    unused beyond documenting the caller) for signature symmetry with the
-    other `_DETAIL_BUILDERS` entries — the RBAC decision is entirely the
-    caller's to make, not this function's.
-    """
-    repo = data_packages_repo()
-    pkg = repo.get(pkg_id)
-    if not pkg:
-        return None
-    from src.repositories import sync_state_repo
-
-    sync_repo = sync_state_repo()
-    tables = repo.list_tables(pkg_id)
-    for table in tables:
-        state = sync_repo.get_table_state(table["id"])
-        table["sync_state"] = (state or {}).get("status")
-        last_synced = (state or {}).get("last_synced_at")
-        table["last_synced_at"] = last_synced.isoformat() if last_synced else None
-    return {"tables": tables}
-
-
 # ---------------------------------------------------------------------------
 # CRUD endpoints
 # ---------------------------------------------------------------------------

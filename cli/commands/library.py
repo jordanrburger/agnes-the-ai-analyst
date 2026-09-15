@@ -25,19 +25,46 @@ library_app = typer.Typer(
 )
 
 
+def _unwrap_typed_error(exc: V2ClientError) -> tuple[str, str]:
+    """(code, message) from a server error, unwrapping FastAPI's own
+    envelope.
+
+    Every typed error this route family raises is `HTTPException(status,
+    detail={"error": <code>, "message": <str>})` (`app/api/library.py`) —
+    FastAPI always serializes that as `{"detail": {"error", "message"}}` on
+    the wire, so `exc.body` (the raw parsed JSON — see `cli/v2_client.py`'s
+    `_parse_error_body`) never has `error`/`message` at its OWN top level.
+    task-3-review I-1: a caller that read `exc.body` directly (skipping this
+    unwrap) got `code="request_failed"` and a message that was a Python
+    dict repr of the whole body, for every 4xx this CLI ever raised.
+
+    One shared helper (`agnes library list` and `show`, and any future
+    `agnes library` subcommand) so the unwrap is written, and can drift,
+    in exactly one place — progress.md's cross-plan contract: typed CLI
+    errors are `{"error": "<code>", "message": "..."}` at top level.
+    Falls back to `("request_failed", str(exc))` for any other shape
+    (a body with no `detail` dict, or one whose `detail` isn't a typed
+    error dict) so an unrecognized error still degrades to something
+    readable rather than raising.
+    """
+    raw = exc.body if isinstance(exc.body, dict) else {}
+    body = raw["detail"] if isinstance(raw.get("detail"), dict) else raw
+    code = body.get("error") or "request_failed"
+    message = body.get("message") or str(exc)
+    return code, message
+
+
 def _render_typed_error(exc: V2ClientError, *, as_json: bool) -> NoReturn:
     """Print one typed CLI error and stop. Under `--json`, the top-level
     `{"error": "<code>", "message": "..."}` shape every typed CLI error uses
-    (progress.md cross-plan contract); otherwise the human-readable
-    renderer `V2ClientError.__str__` already provides. Always raises
-    `typer.Exit` — there is no return path, only a stop."""
+    (progress.md cross-plan contract); otherwise the plain message text —
+    see `_unwrap_typed_error`. Always raises `typer.Exit` — there is no
+    return path, only a stop."""
+    code, message = _unwrap_typed_error(exc)
     if as_json:
-        body = exc.body if isinstance(exc.body, dict) else {}
-        code = body.get("error") or "request_failed"
-        message = body.get("message") or str(exc)
         typer.echo(json_lib.dumps({"error": code, "message": message}))
     else:
-        typer.echo(str(exc), err=True)
+        typer.echo(message, err=True)
     raise typer.Exit(1)
 
 

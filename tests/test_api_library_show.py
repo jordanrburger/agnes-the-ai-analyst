@@ -16,6 +16,7 @@ from app.auth.jwt import create_access_token
 @pytest.fixture
 def client(tmp_path, monkeypatch, seeded_app):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     for name in ("Fixture Collection One",):
         r = seeded_app["client"].post(
             "/api/collections",
@@ -78,6 +79,133 @@ def _seed_curated_grant(*, user_id: str, marketplace: str, plugin: str) -> None:
 
 def _rows(listing: dict) -> list[dict]:
     return [r for t in listing["tabs"] for s in t["sections"] for r in s["rows"]]
+
+
+def _seed_full_library(user_id: str) -> dict[str, str]:
+    """One reachable row of every `_DETAIL_BUILDERS` kind for `user_id`,
+    following the exact repository calls `tests/test_library_model.py`'s
+    `_seed_rows` already uses for the same fixtures (data package + group
+    grant, store entities) plus a memory domain, a recipe, and a data app —
+    so a change to the seeding contract breaks that file's tests too.
+    Returns the ids keyed by kind, for the caller to build `show` URLs.
+    """
+    from src.db import get_system_db
+    from src.repositories import data_packages_repo, memory_domains_repo, recipes_repo, store_entities_repo
+    from src.repositories.data_apps import DataAppsRepository
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    ids: dict[str, str] = {}
+    conn = get_system_db()
+    try:
+        groups = UserGroupsRepository(conn)
+        grp = groups.get_by_name("show-fixture-group") or groups.create(
+            name="show-fixture-group", description="fixture", created_by="admin1"
+        )
+        UserGroupMembersRepository(conn).add_member(user_id, grp["id"], source="admin", added_by="admin1")
+
+        pkg_id = data_packages_repo().create(
+            name="Show Fixture Package",
+            slug="show-fixture-package",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        ResourceGrantsRepository(conn).create(
+            group_id=grp["id"],
+            resource_type="data_package",
+            resource_id=pkg_id,
+            assigned_by="admin1",
+        )
+        ids["data_package"] = pkg_id
+
+        dom_id = memory_domains_repo().create(
+            name="Show Fixture Domain",
+            slug="show-fixture-domain",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        ResourceGrantsRepository(conn).create(
+            group_id=grp["id"],
+            resource_type="memory_domain",
+            resource_id=dom_id,
+            assigned_by="admin1",
+            # A domain with known-zero content is hidden from the Library
+            # unless required (`app/library_model.py`'s `dom_counts`
+            # handling) — this fixture domain has no items, so it must be
+            # granted at the required tier to stay visible.
+            requirement="required",
+        )
+        ids["memory_domain"] = dom_id
+
+        recipe_id = recipes_repo().create(
+            slug="show-fixture-recipe",
+            title="Show Fixture Recipe",
+            description="fixture",
+            icon=None,
+            color=None,
+            sql_template=None,
+            related_table_ids=None,
+            created_by="admin1",
+        )
+        ResourceGrantsRepository(conn).create(
+            group_id=grp["id"],
+            resource_type="recipe",
+            resource_id=recipe_id,
+            assigned_by="admin1",
+        )
+        ids["recipe"] = recipe_id
+
+        DataAppsRepository(conn).create(
+            slug="show-fixture-app",
+            name="Show Fixture App",
+            owner_user_id=user_id,
+            description="fixture",
+        )
+        ids["data_app"] = "show-fixture-app"
+
+        for etype, name in (("skill", "Show Fixture Skill"), ("agent", "Show Fixture Agent")):
+            entity_id = f"show-fixture-{etype}"
+            store_entities_repo().create(
+                id=entity_id,
+                owner_user_id="admin1",
+                owner_username="admin",
+                type=etype,
+                name=name,
+                description="fixture",
+                category=None,
+                version="v1",
+                visibility_status="approved",
+            )
+            ids[etype] = entity_id
+    finally:
+        conn.close()
+    return ids
+
+
+def _seed_store_plugin(user_id: str) -> str:
+    """A store-published plugin — the class of `plugin` Library row C-1
+    concerns: a bare store-entity id (never a marketplace_id/plugin_name
+    path), the only plugin kind a non-admin can author."""
+    from src.repositories import store_entities_repo
+
+    entity_id = "show-fixture-store-plugin"
+    store_entities_repo().create(
+        id=entity_id,
+        owner_user_id=user_id,
+        owner_username="analyst",
+        type="plugin",
+        name="Show Fixture Store Plugin",
+        description="fixture",
+        category=None,
+        version="v1",
+        visibility_status="approved",
+    )
+    return entity_id
 
 
 def test_unknown_kind_is_a_typed_404_with_a_hint(client):
@@ -151,3 +279,176 @@ def test_agent_pat_is_refused_401_not_a_scoped_read(client):
     r = client["client"].get("/api/library/data_package/x", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 401, r.text
     assert r.json()["detail"] == "Agent token not valid on this surface"
+
+
+def test_store_plugin_bare_id_falls_back_to_entity_detail(client):
+    """C-1 (task-3-review, Critical): a `plugin` row published in the store
+    (bare entity id, no `/`) must NOT dispatch to the curated marketplace
+    builder — that always partitions on `/` and returns `None` for a bare
+    id, which used to 404 the only plugin class a non-admin can author."""
+    entity_id = _seed_store_plugin("analyst1")
+    r = client["client"].get(
+        f"/api/library/plugin/{entity_id}",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    detail = r.json()["detail"]
+    # Store entity detail shape (app/api/store.py::_entity_to_response) —
+    # not the marketplace curated shape's version/tagline/use_cases.
+    assert detail["id"] == entity_id
+    assert detail["type"] == "plugin"
+
+
+def test_curated_plugin_still_dispatches_to_the_curated_builder(client):
+    """The other half of C-1: a curated (marketplace_id/plugin_name) id
+    must still resolve through the curated builder, not fall through to
+    the store lookup (which would 404 on a composite id)."""
+    _seed_curated_grant(user_id="analyst1", marketplace="mkt-c1", plugin="gamma")
+    r = client["client"].get(
+        "/api/library/plugin/mkt-c1/gamma",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    detail = r.json()["detail"]
+    assert "version" in detail and "tagline" in detail
+
+
+def test_skill_and_agent_template_detail_from_the_store(client):
+    ids = _seed_full_library("analyst1")
+    for kind, field_id in (("skill", ids["skill"]), ("agent_template", ids["agent"])):
+        r = client["client"].get(
+            f"/api/library/{kind}/{field_id}",
+            headers={"Authorization": f"Bearer {client['analyst_token']}"},
+        )
+        assert r.status_code == 200, r.text
+        detail = r.json()["detail"]
+        assert detail["id"] == field_id
+        assert detail["type"] in ("skill", "agent")
+
+
+def test_data_package_detail_has_tables_with_synced_state(client):
+    """I-2 (task-3-review): `last_synced_at` must read the real column
+    (`sync_state.last_sync`), not the nonexistent `last_synced_at` — a
+    synced table must report a non-null value, not silently stay null
+    forever."""
+    from src.db import get_system_db
+    from src.repositories import sync_state_repo, table_registry_repo
+
+    ids = _seed_full_library("analyst1")
+    table_id = "show_fixture_table"
+    table_registry_repo().register(
+        id=table_id,
+        name=table_id,
+        source_type="local",
+        bucket="fixture",
+        source_table="fixture",
+    )
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO data_package_tables (package_id, table_id) VALUES (?, ?)",
+            [ids["data_package"], table_id],
+        )
+    finally:
+        conn.close()
+    sync_state_repo().update_sync(table_id, rows=1, file_size_bytes=1, hash="fixturehash", status="ok")
+
+    r = client["client"].get(
+        f"/api/library/data_package/{ids['data_package']}",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    detail = r.json()["detail"]
+    tables = {t["id"]: t for t in detail["tables"]}
+    assert table_id in tables
+    assert tables[table_id]["last_synced_at"] is not None, "last_synced_at must read sync_state.last_sync"
+
+
+def test_memory_domain_detail_has_items_key(client):
+    ids = _seed_full_library("analyst1")
+    r = client["client"].get(
+        f"/api/library/memory_domain/{ids['memory_domain']}",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    assert "items" in r.json()["detail"]
+
+
+def test_data_app_detail_has_state_and_url(client):
+    ids = _seed_full_library("analyst1")
+    r = client["client"].get(
+        f"/api/library/data_app/{ids['data_app']}",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    detail = r.json()["detail"]
+    assert "state" in detail
+    assert "url" in detail
+
+
+def test_data_app_hidden_id_is_not_found_never_403(client):
+    """I-4: the mirror rejection for a kind whose builder has its own
+    visibility logic — an app owned by someone else must 404, not 403."""
+    from src.db import get_system_db
+    from src.repositories.data_apps import DataAppsRepository
+
+    conn = get_system_db()
+    try:
+        DataAppsRepository(conn).create(
+            slug="other-owner-app",
+            name="Other Owner App",
+            owner_user_id="viewer1",
+            description="fixture",
+        )
+    finally:
+        conn.close()
+    r = client["client"].get(
+        "/api/library/data_app/other-owner-app",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 404
+    assert r.json()["detail"]["error"] == "not_found"
+
+
+def test_recipe_detail_shape(client):
+    ids = _seed_full_library("analyst1")
+    r = client["client"].get(
+        f"/api/library/recipe/{ids['recipe']}",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    detail = r.json()["detail"]
+    assert detail.get("title") == "Show Fixture Recipe" or detail.get("id") == ids["recipe"]
+
+
+def test_files_collection_detail_has_files_and_formats(client):
+    listing = (
+        client["client"].get("/api/library", headers={"Authorization": f"Bearer {client['analyst_token']}"}).json()
+    )
+    files_row = next(r for r in _rows(listing) if r["kind"] == "files")
+    r = client["client"].get(
+        f"/api/library/files/{files_row['id']}",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    detail = r.json()["detail"]
+    assert "files" in detail and "files_total" in detail
+
+
+def test_files_hidden_id_is_not_found_never_403(client):
+    """I-4: the mirror rejection for `files`, the other kind whose builder
+    carries its own visibility logic — a collection this caller has no
+    grant on must 404, not leak via a 403."""
+    r = client["client"].post(
+        "/api/collections",
+        json={"name": "Someone Else's Collection"},
+        headers={"Authorization": f"Bearer {client['viewer_token']}"},
+    )
+    assert r.status_code == 201, r.text
+    other_collection_id = r.json()["id"]
+    r = client["client"].get(
+        f"/api/library/files/{other_collection_id}",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 404
+    assert r.json()["detail"]["error"] == "not_found"

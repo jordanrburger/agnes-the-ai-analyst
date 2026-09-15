@@ -40,16 +40,34 @@ router = APIRouter(prefix="/api/library", tags=["library"])
 #: EXISTING kind-owning module's own detail builder, extracted from its
 #: route handler where the route was the only caller — never a second,
 #: independent query over the same row (task-3 brief).
+#:
+#: `data_package` and `memory_domain` point at `app.api.stack_views` — the
+#: grant-gated, member-facing drill-down readers (`view_data_package` /
+#: `view_memory_domain`), NOT the admin-only CRUD routes in
+#: `app.api.data_packages` / `app.api.memory_domains` (task-3-review I-3:
+#: an earlier round wrote NEW payload functions here on the mistaken belief
+#: that no non-admin reader existed, duplicating a projection that already
+#: agreed with what the Library's own RBAC allows a caller to see).
+#: `curated_detail_payload` only ever answers for `plugin` — see the
+#: `kind == "plugin"` branch in `build_library_detail` for why the store's
+#: `entity_detail_payload` is ALSO consulted for that one kind.
 _DETAIL_BUILDERS: dict[str, str] = {
     "plugin": "app.api.marketplace:curated_detail_payload",
     "skill": "app.api.store:entity_detail_payload",
     "agent_template": "app.api.store:entity_detail_payload",
-    "data_package": "app.api.data_packages:package_detail_payload",
-    "memory_domain": "app.api.memory_domains:domain_detail_payload",
+    "data_package": "app.api.stack_views:package_detail_payload",
+    "memory_domain": "app.api.stack_views:domain_detail_payload",
     "data_app": "app.api.data_apps:app_detail_payload",
     "recipe": "app.api.recipes:recipe_detail_payload",
     "files": "app.api.collections:collection_detail_payload",
 }
+
+#: Wire kinds whose `_DETAIL_BUILDERS` target is id-only — no `(user, conn)`
+#: — because it is a grant-gated MEMBER-facing reader (`app.api.
+#: stack_views`) rather than one of this route's own kind-specific
+#: `(item_id, user, conn)` payload functions. RBAC for these two is already
+#: the caller's row match in `get_library_item`, same as every other kind.
+_ID_ONLY_DETAIL_KINDS = frozenset({"data_package", "memory_domain"})
 
 #: The one wire message for every load_errors entry — deliberately generic
 #: (never the raw exception text): the caller needs to know the response is
@@ -216,6 +234,31 @@ def _not_found() -> HTTPException:
     return HTTPException(status_code=404, detail={"error": "not_found", "message": library_not_found_hint()})
 
 
+def _annotate_table_sync_state(detail: dict) -> None:
+    """Fold each table's sync bookkeeping onto a data-package detail's
+    `tables` list — spec §3.3 "data packages: tables and sync state".
+
+    A Library-only enrichment layered on top of `app.api.stack_views.
+    package_detail_payload`'s shared projection: the web's own
+    /catalog/p/<slug> drill-down (the OTHER caller of that function) never
+    asked for a sync-state column, so it stays out of the shared function
+    and gets added here instead (task-3-review I-3's "add the sync_state/
+    last_sync annotation on top").
+
+    Reads `sync_state.last_sync` — the REAL column (`src/db.py`) — not
+    `last_synced_at`, which does not exist on the table and left this field
+    silently `None` for every table on every instance (task-3-review I-2).
+    """
+    from src.repositories import sync_state_repo
+
+    sync_repo = sync_state_repo()
+    for table in detail.get("tables", []):
+        state = sync_repo.get_table_state(table["id"])
+        table["sync_state"] = (state or {}).get("status")
+        last_synced = (state or {}).get("last_sync")
+        table["last_synced_at"] = last_synced.isoformat() if last_synced else None
+
+
 def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDBPyConnection) -> dict:
     """The kind's detail model — the same fields the web detail hero renders
     for that kind (spec §3.3): a plugin's version/tagline/use cases/inner
@@ -224,9 +267,10 @@ def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckd
 
     Resolved through each kind's OWN existing detail builder rather than a
     new query per kind — `GET /api/marketplace/curated/...`, `GET /api/
-    store/entities/{id}`, etc. already answer this for their kind, extracted
-    into a plain function so this and the original route share one
-    implementation instead of two readers of the same row drifting apart.
+    store/entities/{id}`, `GET /api/data-packages/{slug}`, etc. already
+    answer this for their kind, extracted into a plain function so every
+    caller shares one implementation instead of two readers of the same row
+    drifting apart.
 
     Raises the shared `_not_found()` for an unsupported kind or a kind whose
     builder returns ``None`` (the id doesn't exist, or exists but this
@@ -241,21 +285,35 @@ def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckd
 
     builder = getattr(importlib.import_module(module_path), func_name)
     if kind == "plugin":
-        # The plugin row's `id` is the canonical "<marketplace_id>/
-        # <plugin_name>" path (`app/services/library_grants.py::
-        # granted_plugins`) — the same key `LIBRARY_DISPATCH`'s add/remove
-        # path templates and `require_resource_access(MARKETPLACE_PLUGIN,
-        # "{marketplace_id}/{plugin_name}")` use — so it is the one kind
-        # whose detail builder takes two path segments, not one.
-        marketplace_id, _, plugin_name = item_id.partition("/")
-        detail = builder(marketplace_id, plugin_name, auth.user, conn)
+        # A Library `plugin` row has TWO origins (task-3-review C-1):
+        # a curated marketplace grant, whose id is the canonical
+        # "<marketplace_id>/<plugin_name>" path
+        # (`app/services/library_grants.py::granted_plugins`) — the same
+        # key `LIBRARY_DISPATCH`'s add/remove templates and
+        # `require_resource_access(MARKETPLACE_PLUGIN,
+        # "{marketplace_id}/{plugin_name}")` use; or a store-published
+        # plugin (`app/library_model.py`'s store-entity sweep over
+        # `type_key in ("skill", "plugin", "agent")`), whose id is a bare
+        # store entity id with no `/` at all — the only plugin class a
+        # non-admin can author. Dispatch on the presence of `/`, never
+        # unconditionally on the curated builder: a bare id partitions to
+        # `(item_id, "", "")`, which the curated builder can only 404.
+        marketplace_id, sep, plugin_name = item_id.partition("/")
+        detail = builder(marketplace_id, plugin_name, auth.user, conn) if sep else None
+        if detail is None:
+            from app.api.store import entity_detail_payload
+
+            detail = entity_detail_payload(item_id, auth.user, conn)
+    elif kind in _ID_ONLY_DETAIL_KINDS:
+        detail = builder(item_id)
     else:
         detail = builder(item_id, auth.user, conn)
     if detail is None:
         raise _not_found()
-    if hasattr(detail, "model_dump"):
-        return detail.model_dump()
-    return dict(detail)
+    detail = detail.model_dump() if hasattr(detail, "model_dump") else dict(detail)
+    if kind == "data_package":
+        _annotate_table_sync_state(detail)
+    return detail
 
 
 #: `LibraryQuery.section` speaks the Library's internal `type_key`

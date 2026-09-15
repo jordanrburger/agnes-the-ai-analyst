@@ -297,26 +297,6 @@ async def create_memory_domain(
     return {"id": domain_id, "item_id": item_id, "item_status": "pending" if item_id else None}
 
 
-def domain_detail_payload(domain_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> Dict[str, Any] | None:
-    """The memory-domain Library detail: its tagged items. Same shape
-    `GET /api/admin/memory-domains/{domain_id}` returns, but reachable by
-    any caller a Library `memory_domain` row was shown to — that route is
-    admin-only (`Depends(require_admin)`), while a Library row for this kind
-    is shown to any member whose grants reach the domain (§3.3), the same
-    gap `package_detail_payload` (`app/api/data_packages.py`) closes for
-    data packages. `user`/`conn` are accepted for `_DETAIL_BUILDERS` symmetry
-    and unused — the RBAC decision belongs entirely to the caller.
-    """
-    repo = memory_domains_repo()
-    domain = repo.get(domain_id)
-    if not domain:
-        return None
-    items = repo.list_items_of_domain(domain_id)
-    out = _serialize(domain)
-    out["items"] = items
-    return out
-
-
 @router.get("/{domain_id}")
 async def get_memory_domain(
     domain_id: str,
@@ -324,9 +304,13 @@ async def get_memory_domain(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Detail view including the list of items tagged with this domain."""
-    out = domain_detail_payload(domain_id, user, conn)
-    if out is None:
+    repo = memory_domains_repo()
+    domain = repo.get(domain_id)
+    if not domain:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
+    items = repo.list_items_of_domain(domain_id)
+    out = _serialize(domain)
+    out["items"] = items
     return out
 
 

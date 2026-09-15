@@ -185,10 +185,18 @@ def test_cursor_is_passed_through_when_given(monkeypatch):
 
 
 def test_typed_error_under_json_is_error_message_shape(monkeypatch):
+    """The real wire shape: FastAPI's HTTPException(detail={...}) always
+    lands as {"detail": {...}} on the response body — `V2ClientError.body`
+    is that raw parsed JSON (see `cli/v2_client.py::_parse_error_body`).
+    task-3-review I-1: a test that fabricates a top-level {"error",
+    "message"} body (never sent by the server) proves nothing about the
+    CLI's actual unwrap behavior."""
     from cli.v2_client import V2ClientError
 
     def _boom(path, **params):
-        raise V2ClientError(status_code=400, body={"error": "invalid_query", "message": "unsupported_tab:bogus"})
+        raise V2ClientError(
+            status_code=400, body={"detail": {"error": "invalid_query", "message": "unsupported_tab:bogus"}}
+        )
 
     monkeypatch.setattr("cli.commands.library.api_get_json", _boom)
     result = runner.invoke(app, ["library", "list", "--tab", "bogus", "--json"])
@@ -200,16 +208,23 @@ def test_typed_error_under_json_is_error_message_shape(monkeypatch):
 def test_typed_error_without_json_prints_human_message_to_stderr(monkeypatch):
     """task-2-review Finding 14: the human (non-`--json`) error branch had
     no coverage at all — it must print plain text (not the `--json`
-    `{"error", "message"}` shape) and still exit non-zero."""
+    `{"error", "message"}` shape) and still exit non-zero. Real wire shape
+    per task-3-review I-1 (see the `--json` sibling test above)."""
     from cli.v2_client import V2ClientError
 
     def _boom(path, **params):
-        raise V2ClientError(status_code=400, body={"error": "invalid_query", "message": "unsupported_tab:bogus"})
+        raise V2ClientError(
+            status_code=400, body={"detail": {"error": "invalid_query", "message": "unsupported_tab:bogus"}}
+        )
 
     monkeypatch.setattr("cli.commands.library.api_get_json", _boom)
     result = runner.invoke(app, ["library", "list", "--tab", "bogus"])
     assert result.exit_code == 1
     assert "bogus" in result.output
+    # The human branch must print the clean message, not a Python dict repr
+    # of the raw body (task-3-review I-1's "prints a Python dict repr, not
+    # the one-line hint").
+    assert "{'detail'" not in result.output and '{"detail"' not in result.output
     try:
         json.loads(result.stdout)
     except json.JSONDecodeError:
@@ -301,12 +316,21 @@ def test_show_human_output_names_row_and_detail(monkeypatch):
 
 
 def test_show_not_found_prints_the_hint(monkeypatch):
+    """Real wire shape (task-3-review I-1): the server's 404 is
+    `HTTPException(404, detail={"error": "not_found", "message": ...})`,
+    which lands on the wire as `{"detail": {"error": ..., "message": ...}}`
+    — not a bare top-level `{"error", "message"}`."""
     from cli.v2_client import V2ClientError
 
     def _raise(path, **p):
         raise V2ClientError(
             status_code=404,
-            body={"error": "not_found", "message": "Not found. List what you can reach: agnes library list"},
+            body={
+                "detail": {
+                    "error": "not_found",
+                    "message": "Not found. List what you can reach: agnes library list",
+                }
+            },
         )
 
     monkeypatch.setattr("cli.commands.library.api_get_json", _raise)
@@ -321,7 +345,12 @@ def test_show_not_found_under_json_is_error_message_shape(monkeypatch):
     def _raise(path, **p):
         raise V2ClientError(
             status_code=404,
-            body={"error": "not_found", "message": "Not found. List what you can reach: agnes library list"},
+            body={
+                "detail": {
+                    "error": "not_found",
+                    "message": "Not found. List what you can reach: agnes library list",
+                }
+            },
         )
 
     monkeypatch.setattr("cli.commands.library.api_get_json", _raise)
