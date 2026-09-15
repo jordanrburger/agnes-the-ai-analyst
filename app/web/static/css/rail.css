@@ -2634,6 +2634,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
    left the content column as little as ~660px) also get the top-bar layout;
    above this, laptops/desktops keep the side rail with a comfortable ≥784px
    content column. */
+
 /* ── Agents: "something needs you" ──────────────────────────────────────
    A count, not a dot: "three things broke" and "one thing broke" are
    different mornings, and a dot makes them look the same. Server-rendered
@@ -2644,11 +2645,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
    being asked to go and look at something already broken. Tokens only, so it
    follows the instance's theme like everything else.
 
-   Placed ABOVE the ≤1024px reflow query deliberately: the collapsed-rail
-   variant below keys off `.rail-icon-mode`, and that mechanism must never
-   appear inside the narrow-width query (tests/test_web_admin_nav.py::
-   TestRailCollapseCss) — at those widths the rail is a wrapping top bar and
-   the reflow wins outright. */
+   TOP LEVEL, above the ≤1024px reflow query. An earlier edit inserted this
+   region by finding "the last closing brace", which put the base rule inside
+   the neighbouring `(hover: none)` query — so the badge had no styling at all
+   on an ordinary desktop — and nested the collapsed-strip rules INSIDE this
+   rule, where CSS ignores them outright. Both only showed up by looking at a
+   collapsed rail. */
 html[data-ui-layout="rail"] .rail-i-attn {
     margin-left: auto;
     flex: 0 0 auto;
@@ -2663,16 +2665,22 @@ html[data-ui-layout="rail"] .rail-i-attn {
     line-height: 18px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+}
 
-    /* Collapsed to the 56px glyph strip the label is hidden and this is NOT —
-       it is the only thing left that can carry the signal, so it moves onto
-       the icon's corner rather than sitting in a row with no room for it.
-       `margin-left: auto` would push it off the strip, hence the reset. */
+/* Collapsed to the 56px glyph strip the label is hidden and this is NOT — it
+   is the only thing left that can carry the signal, so it moves onto the
+   icon's corner rather than sitting in a row with no room for it.
+   `margin-left: auto` would push it off the strip, hence the reset.
+
+   Desktop-only, like every other `.rail-icon-mode` rule: below 1025px the rail
+   is a wrapping top bar and the collapse mechanism must not reach into it
+   (tests/test_web_admin_nav.py::TestRailCollapseCss). */
+@media (min-width: 1025px) {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i { position: relative; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-attn {
         position: absolute;
-        top: 4px;
-        left: 26px;
+        top: 3px;
+        left: 24px;
         margin-left: 0;
         min-width: 16px;
         height: 16px;
