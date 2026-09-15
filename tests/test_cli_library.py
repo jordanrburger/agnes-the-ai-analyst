@@ -463,4 +463,37 @@ def test_remove_unsupported_action_under_json(monkeypatch):
     result = runner.invoke(app, ["library", "remove", "memory_domain", "onboarding", "--json"])
     assert result.exit_code == 1
     body = json.loads(result.stdout)
-    assert body == {"error": "unsupported_action", "message": "This row does not offer that action."}
+    # task-4-review I-1: the refusal `reason` is the payload a client acts
+    # on (ask an admin vs. stop asking) — it must survive the CLI's JSON
+    # envelope, additive over the two required keys.
+    assert body == {
+        "error": "unsupported_action",
+        "message": "This row does not offer that action.",
+        "reason": "required_by_admin",
+    }
+
+
+def test_remove_unsupported_action_prints_the_reason_not_the_code(monkeypatch):
+    """task-4-review I-1: the human-readable line names WHY the row refused
+    the action (`required_by_admin`) rather than the generic top-level code
+    (`unsupported_action`), which is the same for every refusal reason."""
+    from cli.v2_client import V2ClientError
+
+    def _raise(path):
+        raise V2ClientError(
+            status_code=409,
+            body={
+                "detail": {
+                    "error": "unsupported_action",
+                    "reason": "required_by_admin",
+                    "message": "This row does not offer that action.",
+                }
+            },
+        )
+
+    monkeypatch.setattr("cli.commands.library.api_delete", _raise)
+    result = runner.invoke(app, ["library", "remove", "memory_domain", "onboarding"])
+    assert result.exit_code == 1
+    combined = result.stdout + result.stderr
+    assert "required_by_admin" in combined
+    assert "unsupported_action" not in combined

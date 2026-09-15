@@ -337,7 +337,13 @@ def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDB
     `_not_found()` — the SAME lookup `get_library_item` (show) and the
     membership routes both need: an unknown kind, an unknown id, and an
     id this caller cannot see all answer identically (spec §5.1's
-    RBAC-hidden-row rule)."""
+    RBAC-hidden-row rule).
+
+    NOT cheap: `build_library_model` rebuilds the whole matching section
+    on every call (task-3-review M-2, carried forward — task-4-review M-5),
+    and a successful add/remove calls this twice (before and after
+    dispatch). Acceptable for a click-rate surface; flagged here so the
+    next reader does not assume otherwise."""
     section = _SECTION_FOR_WIRE_KIND.get(kind, kind)
     try:
         # `limit=0` ("no cap" — see `LibraryQuery.limit`'s docstring) so a
@@ -399,16 +405,32 @@ def _refuse(reason: str) -> HTTPException:
     )
 
 
-class _StaticPathParams:
-    """A minimal stand-in for `starlette.requests.Request` carrying only the
-    `path_params` attribute `require_resource_access`'s returned dependency
-    reads (`path_template.format(**request.path_params)`) — used to invoke
-    that SAME guard in-process for a curated plugin (spec §5.2's dispatch
-    binding: "re-authorize through the SAME guards", never a new RBAC
-    decision) outside of FastAPI's own request/Depends cycle."""
+def _synthetic_request(path_params: dict) -> Request:
+    """A real `starlette.requests.Request` over a minimal ASGI scope,
+    carrying only `path_params` — used to invoke `require_resource_access`'s
+    returned dependency in-process for a curated plugin (spec §5.2's
+    dispatch binding: "re-authorize through the SAME guards", never a new
+    RBAC decision) outside of FastAPI's own request/Depends cycle.
 
-    def __init__(self, path_params: dict) -> None:
-        self.path_params = path_params
+    A REAL `Request` rather than a duck-typed stand-in (task-4-review M-1):
+    `require_resource_access`'s `dep` reads only `request.path_params`
+    today, but a bare object carrying just that attribute turns any future
+    read of `.state`/`.headers`/`.client` into an `AttributeError` — an
+    unhandled 500 — with no warning at the call site that an off-ASGI
+    caller exists. A real `Request` over an empty-but-valid scope answers
+    those the same way an ASGI server would for a header-less, clientless
+    request (`Headers({})`, `request.client is None`), degrading
+    gracefully instead of crashing.
+    """
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path_params": path_params,
+            "headers": [],
+            "query_string": b"",
+        }
+    )
 
 
 def _dispatch_membership(
@@ -476,7 +498,7 @@ def _dispatch_membership(
             # FastAPI's own request cycle (see `_StaticPathParams`).
             guard = require_resource_access(ResourceType.MARKETPLACE_PLUGIN, "{marketplace_id}/{plugin_name}")
             guard(
-                request=_StaticPathParams({"marketplace_id": marketplace_id, "plugin_name": plugin_name}),
+                request=_synthetic_request({"marketplace_id": marketplace_id, "plugin_name": plugin_name}),
                 user=user,
                 conn=conn,
             )
@@ -493,6 +515,21 @@ def _dispatch_membership(
                 install_store_entity(item_id, user, conn)
             else:
                 uninstall_store_entity(item_id, user, conn)
+    elif kind == "recipe":
+        # `LIBRARY_DISPATCH["recipe"]` names `/api/stack/subscribe` /
+        # `/api/stack/subscription/{type}/{id}`, but every recipe row is
+        # rendered via `_add_shared_row(..., droppable=False)`
+        # unconditionally (`app/library_model.py`) — recipes are never
+        # droppable under either membership mode, matching `app/api/
+        # recipes.py`'s own module docstring ("Recipes aren't
+        # stack-subscribable"). `add`/`remove` are therefore never
+        # `available` on a recipe row, so this branch is unreachable
+        # through the row-gated path above; kept explicit (task-4-review
+        # M-2) rather than falling into the generic `else` so a reader
+        # sees WHY, and so `ResourceType("recipe")` is never fed to
+        # `app.api.stack`, whose own `_validate_type` would 400 it anyway
+        # (only `DATA_PACKAGE`/`MEMORY_DOMAIN` are accepted there).
+        raise _refuse(REASON_UNSUPPORTED_KIND)
     else:
         raise _refuse(REASON_UNSUPPORTED_KIND)
 
@@ -527,7 +564,7 @@ async def add_library_membership(
         user_id=auth.account_id,
         action="library.membership_added",
         resource=f"{kind}:{item_id}",
-        params={"kind": kind, "item_id": item_id, "outcome": "success"},
+        params={"kind": kind, "item_id": item_id},
         result="success",
     )
     updated = _resolve_row(kind, item_id, auth, conn)
@@ -561,7 +598,7 @@ async def remove_library_membership(
         user_id=auth.account_id,
         action="library.membership_removed",
         resource=f"{kind}:{item_id}",
-        params={"kind": kind, "item_id": item_id, "outcome": "success"},
+        params={"kind": kind, "item_id": item_id},
         result="success",
     )
     updated = _resolve_row(kind, item_id, auth, conn)

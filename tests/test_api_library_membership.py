@@ -172,6 +172,93 @@ def _seed_required_memory_domain(user_id: str) -> str:
         conn.close()
 
 
+def _seed_available_data_package(user_id: str, group_name: str = "membership-classic-group") -> str:
+    """A data package granted at the "available" (not required) tier —
+    under CLASSIC membership (`features.stack_auto_membership=false`) this
+    is addable when not subscribed and removable once subscribed
+    (`app/library_model.py`'s `_add_shared_row`, the `droppable` branch);
+    under auto-membership (the default) it is always already-member,
+    which is why task-4-review I-2 needed a classic-mode test at all."""
+    from src.db import get_system_db
+    from src.repositories import data_packages_repo
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    conn = get_system_db()
+    try:
+        groups = UserGroupsRepository(conn)
+        grp = groups.get_by_name(group_name) or groups.create(
+            name=group_name, description="fixture", created_by="admin1"
+        )
+        UserGroupMembersRepository(conn).add_member(user_id, grp["id"], source="admin", added_by="admin1")
+        pkg_id = data_packages_repo().create(
+            name="Membership Classic Package",
+            slug="membership-classic-package",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        ResourceGrantsRepository(conn).create(
+            group_id=grp["id"],
+            resource_type="data_package",
+            resource_id=pkg_id,
+            assigned_by="admin1",
+            requirement="available",
+        )
+        return pkg_id
+    finally:
+        conn.close()
+
+
+def _seed_available_memory_domain_with_an_item(user_id: str, group_name: str = "membership-classic-group") -> str:
+    """A memory domain granted at the "available" tier, with one knowledge
+    item attached — a zero-item domain is hidden from the Library unless
+    required (`app/library_model.py`'s `dom_counts` handling), which would
+    make an "available" (non-required) domain invisible and untestable
+    through the row-gated membership route."""
+    from src.db import get_system_db
+    from src.repositories import knowledge_repo, memory_domains_repo
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    conn = get_system_db()
+    try:
+        groups = UserGroupsRepository(conn)
+        grp = groups.get_by_name(group_name) or groups.create(
+            name=group_name, description="fixture", created_by="admin1"
+        )
+        UserGroupMembersRepository(conn).add_member(user_id, grp["id"], source="admin", added_by="admin1")
+        dom_id = memory_domains_repo().create(
+            name="Membership Classic Domain",
+            slug="membership-classic-domain",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        ResourceGrantsRepository(conn).create(
+            group_id=grp["id"],
+            resource_type="memory_domain",
+            resource_id=dom_id,
+            assigned_by="admin1",
+            requirement="available",
+        )
+        knowledge_repo().create(
+            id="membership-classic-item",
+            title="Membership Classic Item",
+            content="fixture",
+            category="fixture",
+            domain="membership-classic-domain",
+            status="active",
+        )
+        return dom_id
+    finally:
+        conn.close()
+
+
 def _rows(listing: dict) -> list[dict]:
     return [r for t in listing["tabs"] for s in t["sections"] for r in s["rows"]]
 
@@ -294,6 +381,50 @@ def test_removing_a_required_membership_is_refused_with_its_reason(client):
     detail = r.json()["detail"]
     assert detail["error"] == "unsupported_action"
     assert detail["reason"] == "required_by_admin"
+
+
+# ---------------------------------------------------------------------------
+# `data_package` / `memory_domain` under CLASSIC membership
+# (`features.stack_auto_membership=false`) — the ONLY mode in which these
+# two kinds' dispatch branch (`app.api.stack.subscribe_resource`/
+# `unsubscribe_resource`) is actually reachable (task-4-review I-2).
+# ---------------------------------------------------------------------------
+
+
+def test_add_then_remove_a_data_package_under_classic_membership(client, monkeypatch):
+    monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "0")
+    pkg_id = _seed_available_data_package("analyst1")
+
+    before = _row(client, "data_package", pkg_id)
+    assert before["access"]["actions"]["add"]["available"] is True
+
+    r = client["client"].post(f"/api/library/data_package/{pkg_id}/membership", headers=_hdr(client))
+    assert r.status_code == 201, r.text
+    row = r.json()["row"]
+    assert row["access"]["member"] is True
+    assert row["access"]["actions"]["remove"]["available"] is True
+
+    r = client["client"].delete(f"/api/library/data_package/{pkg_id}/membership", headers=_hdr(client))
+    assert r.status_code == 200, r.text
+    assert r.json()["row"]["access"]["member"] is False
+
+
+def test_add_then_remove_a_memory_domain_under_classic_membership(client, monkeypatch):
+    monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "0")
+    dom_id = _seed_available_memory_domain_with_an_item("analyst1")
+
+    before = _row(client, "memory_domain", dom_id)
+    assert before["access"]["actions"]["add"]["available"] is True
+
+    r = client["client"].post(f"/api/library/memory_domain/{dom_id}/membership", headers=_hdr(client))
+    assert r.status_code == 201, r.text
+    row = r.json()["row"]
+    assert row["access"]["member"] is True
+    assert row["access"]["actions"]["remove"]["available"] is True
+
+    r = client["client"].delete(f"/api/library/memory_domain/{dom_id}/membership", headers=_hdr(client))
+    assert r.status_code == 200, r.text
+    assert r.json()["row"]["access"]["member"] is False
 
 
 # ---------------------------------------------------------------------------

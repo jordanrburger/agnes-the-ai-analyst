@@ -6,6 +6,17 @@
   `agnes my-stack` and `agnes catalog` are unchanged and remain the
   specialist commands; the new surface is a read-only façade over the same
   server model.
+- **`GET /api/library/{kind}/{item_id}` and `agnes library show`** — one
+  Library row's detail fields (a plugin's version and inner skills/agents,
+  a data package's tables and sync state, a hosted app's state and URL,
+  and so on per kind) plus its Access block, over the same façade.
+- **`POST`/`DELETE /api/library/{kind}/{item_id}/membership` and `agnes
+  library add|remove`** — add or remove a Library row from what your
+  agents can use, dispatched to the same underlying service each
+  specialist page already uses (data packages/memory domains via `agnes
+  stack`, skills/agent templates/plugins via the marketplace and store).
+  Returns the row's authoritative post-change state; an action a row does
+  not offer answers a typed refusal naming why.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

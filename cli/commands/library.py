@@ -25,8 +25,8 @@ library_app = typer.Typer(
 )
 
 
-def _unwrap_typed_error(exc: V2ClientError) -> tuple[str, str]:
-    """(code, message) from a server error, unwrapping FastAPI's own
+def _unwrap_typed_error(exc: V2ClientError) -> tuple[str, str, str | None]:
+    """(code, message, reason) from a server error, unwrapping FastAPI's own
     envelope.
 
     Every typed error this route family raises is `HTTPException(status,
@@ -38,37 +38,52 @@ def _unwrap_typed_error(exc: V2ClientError) -> tuple[str, str]:
     unwrap) got `code="request_failed"` and a message that was a Python
     dict repr of the whole body, for every 4xx this CLI ever raised.
 
-    One shared helper (`agnes library list` and `show`, and any future
-    `agnes library` subcommand) so the unwrap is written, and can drift,
-    in exactly one place — progress.md's cross-plan contract: typed CLI
-    errors are `{"error": "<code>", "message": "..."}` at top level.
-    Falls back to `("request_failed", str(exc))` for any other shape
-    (a body with no `detail` dict, or one whose `detail` isn't a typed
-    error dict) so an unrecognized error still degrades to something
-    readable rather than raising.
+    `reason` is `None` for every error this CLI raised before Task 4 —
+    only `unsupported_action` (the membership refusal, `app/api/
+    library.py::_refuse`) carries one (`admin_only`, `required_by_admin`,
+    `unsupported_kind`, `interactive_session_required`) — so callers that
+    only care about `(code, message)` can keep unpacking two values by
+    ignoring the third.
+
+    One shared helper (`agnes library list`, `show`, `add`, `remove`) so the
+    unwrap is written, and can drift, in exactly one place — progress.md's
+    cross-plan contract: typed CLI errors are `{"error": "<code>",
+    "message": "..."}` at top level, `reason` additive when present
+    (task-4-review I-1). Falls back to `("request_failed", str(exc), None)`
+    for any other shape (a body with no `detail` dict, or one whose
+    `detail` isn't a typed error dict) so an unrecognized error still
+    degrades to something readable rather than raising.
     """
     raw = exc.body if isinstance(exc.body, dict) else {}
     body = raw["detail"] if isinstance(raw.get("detail"), dict) else raw
     code = body.get("error") or "request_failed"
     message = body.get("message") or str(exc)
-    return code, message
+    reason = body.get("reason")
+    return code, message, reason
 
 
 def _render_typed_error(exc: V2ClientError, *, as_json: bool) -> NoReturn:
     """Print one typed CLI error and stop. Under `--json`, the top-level
     `{"error": "<code>", "message": "..."}` shape every typed CLI error uses
-    (progress.md cross-plan contract); otherwise the plain message text —
-    see `_unwrap_typed_error`. Always raises `typer.Exit` — there is no
-    return path, only a stop."""
-    code, message = _unwrap_typed_error(exc)
+    (progress.md cross-plan contract), plus `"reason": <reason>` when the
+    server sent one (additive — a client that only reads `error`/`message`
+    is unaffected); otherwise the plain message text, with the reason (or,
+    lacking one, the code) in parentheses — see `_unwrap_typed_error`.
+    Always raises `typer.Exit` — there is no return path, only a stop."""
+    code, message, reason = _unwrap_typed_error(exc)
     if as_json:
-        typer.echo(json_lib.dumps({"error": code, "message": message}))
+        body: dict = {"error": code, "message": message}
+        if reason:
+            body["reason"] = reason
+        typer.echo(json_lib.dumps(body))
     else:
-        # The code, in parentheses, alongside the human-readable message —
-        # `agnes library add|remove` refusals (`unsupported_action`'s own
-        # `reason` sub-codes: `admin_only`, `required_by_admin`, ...) are
-        # otherwise indistinguishable from each other in plain text.
-        typer.echo(f"{message} ({code})", err=True)
+        # `reason` names WHY a membership refusal happened (`admin_only`,
+        # `required_by_admin`, `unsupported_kind`,
+        # `interactive_session_required`) — the thing a reader acts on
+        # (ask an admin vs. stop asking). Every other typed error (e.g.
+        # `list`/`show`'s `not_found`) has no `reason`, so this falls back
+        # to the top-level `code` exactly as before Task 4's CLI leg fix.
+        typer.echo(f"{message} ({reason or code})", err=True)
     raise typer.Exit(1)
 
 
