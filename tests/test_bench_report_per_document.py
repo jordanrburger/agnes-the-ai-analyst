@@ -132,3 +132,50 @@ def test_fact_with_evidence_in_two_documents_appears_in_both():
     boards = score_per_document({"haiku": [perfect, perfect]}, truth, _DOCS)
     assert boards["haiku"]["document:aa"].node_f1_exact == 1.0
     assert boards["haiku"]["document:bb"].node_f1_exact == 1.0
+
+
+def test_trap_cell_renders_no_trap_instead_of_a_misleading_pass(tmp_path):
+    """Finding 2: `fabrication_trap_passed` is vacuously `True` both when the
+    arm avoided the fabricated quote AND when the truth carried no
+    fabrication trap at all. The report must render "no trap" for the
+    latter, exactly as `_evidence_cell` already does for `evidence_validity`
+    -- never a bare "pass" that reads as "checked and passed"."""
+    boards = {
+        "no_trap_model": Scoreboard(docs=1, fabrication_trap_count=0, fabrication_trap_passed=True),
+        "passed_model": Scoreboard(docs=1, fabrication_trap_count=1, fabrication_trap_passed=True),
+        "failed_model": Scoreboard(docs=1, fabrication_trap_count=1, fabrication_trap_passed=False),
+    }
+    path = write_report(boards, {"tier": "real"}, tmp_path)
+    text = path.read_text()
+
+    no_trap_row = next(line for line in text.splitlines() if "no_trap_model" in line)
+    assert "no trap" in no_trap_row
+    assert "| pass |" not in no_trap_row
+
+    passed_row = next(line for line in text.splitlines() if "passed_model" in line)
+    assert "| pass |" in passed_row
+
+    failed_row = next(line for line in text.splitlines() if "failed_model" in line)
+    assert "| FAIL |" in failed_row
+
+
+def test_a_skipped_document_renders_as_crashed_not_a_legitimate_zero(tmp_path):
+    """Finding 4: a crashed document must never render identically to a
+    legitimate 0.000 in the per-document breakdown -- that ambiguity is
+    exactly what this table was added to remove."""
+    boards = {"haiku": Scoreboard(docs=2)}
+    per_doc = {
+        "haiku": {
+            "document:aa": Scoreboard(docs=1, skipped=True),
+            "document:bb": Scoreboard(docs=1, node_f1_exact=0.0, skipped=False),
+        }
+    }
+    path = write_report(boards, {"tier": "real"}, tmp_path, per_document=per_doc)
+    text = path.read_text()
+
+    crashed_row = next(line for line in text.splitlines() if "document:aa" in line)
+    assert "CRASHED" in crashed_row
+
+    ok_row = next(line for line in text.splitlines() if "document:bb" in line)
+    assert "CRASHED" not in ok_row
+    assert "0.000" in ok_row

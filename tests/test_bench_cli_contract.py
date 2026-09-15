@@ -412,7 +412,133 @@ def test_run_without_gold_renders_na_instead_of_a_perfect_score(tmp_path, two_do
     assert record["arms"]["empty"]["node_f1_relaxed"] == "n/a"
     assert record["arms"]["empty"]["edge_f1"] == "n/a"
     assert record["arms"]["empty"]["attr_accuracy"] == "n/a"
+    # Deferred minor 10 / finding 2's masking half: the no-gold placeholder
+    # carries no prepared_false_claims, so there is no real trap check --
+    # must render "n/a", never the vacuous `True` that would otherwise read
+    # as "checked and passed".
+    assert record["arms"]["empty"]["fabrication_trap_passed"] == "n/a"
+    # er_collapse is deliberately NOT masked: it is computed from predicted
+    # entities alone and stays honest with no gold at all.
+    assert record["arms"]["empty"]["er_collapse"] == 1.0
 
     report_text = (out_dir / "bench.md").read_text(encoding="utf-8")
     assert "no gold" in report_text.lower()
     assert "n/a" in report_text
+
+
+def test_gold_bootstrap_preserves_a_hand_added_fabrication_trap(tmp_path, two_doc_corpus, monkeypatch):
+    """Finding 1: `prepared_false_claims` is a REQUIRED top-level key in the
+    ground-truth schema, planted by hand to catch a model fabricating a
+    citation. `gold bootstrap`'s write path used to rebuild the gold file as
+    a bare `{"nodes": [...], "edges": [...]}` dict, silently destroying the
+    trap on the very next bootstrap run."""
+    corpus, docs_by_name = two_doc_corpus
+    doc_a = docs_by_name["a.md"].doc_id
+    gold_path = tmp_path / "gold.json"
+    trap = [{"claim_key": "trap-1", "doc_id": doc_a, "quote": "a fabricated quote never in the document"}]
+    gold_path.write_text(json.dumps({"nodes": [], "edges": [], "prepared_false_claims": trap}), encoding="utf-8")
+
+    import scripts.bench_extraction.__main__ as cli
+
+    fake = _FakeArm("modelA", node_by_doc_id={doc_a: _node(doc_a)})
+    monkeypatch.setattr(cli, "_resolve_arms", lambda *a, **kw: {"modelA": fake})
+
+    rc = cli.main(["gold", "bootstrap", "--corpus", str(corpus), "--models", "modelA", "--out", str(gold_path)])
+    assert rc == 0
+
+    written = json.loads(gold_path.read_text(encoding="utf-8"))
+    assert written["prepared_false_claims"] == trap
+
+
+def test_gold_verify_preserves_a_hand_added_fabrication_trap(tmp_path, two_doc_corpus, monkeypatch):
+    """Finding 1's second write path: `gold verify` rebuilds the file from
+    `_verify_interactive`'s return value, which carries ONLY the reviewed
+    `nodes`/`edges` buckets -- every other top-level key, including the
+    fabrication trap, must survive the write untouched."""
+    corpus, docs_by_name = two_doc_corpus
+    doc_a = docs_by_name["a.md"].doc_id
+    gold_path = tmp_path / "gold.json"
+    trap = [{"claim_key": "trap-1", "doc_id": doc_a, "quote": "a fabricated quote never in the document"}]
+    gold_path.write_text(
+        json.dumps({"nodes": [{**_node(doc_a), "_agreement": ["modelA"]}], "edges": [], "prepared_false_claims": trap}),
+        encoding="utf-8",
+    )
+
+    import scripts.bench_extraction.__main__ as cli
+
+    reviewed_fact = {**_node(doc_a), "_agreement": ["modelA"], "_reviewed": True}
+    monkeypatch.setattr(
+        cli,
+        "_verify_interactive",
+        lambda gold, docs, **kw: (
+            {"nodes": [reviewed_fact], "edges": []},
+            {"accepted": 1, "edited": 0, "rejected": 0, "gate_refused": 0, "skipped": 0},
+        ),
+    )
+    rc = cli.main(["gold", "verify", "--corpus", str(corpus), "--gold", str(gold_path)])
+    assert rc == 0
+
+    written = json.loads(gold_path.read_text(encoding="utf-8"))
+    assert written["prepared_false_claims"] == trap
+    assert written["nodes"][0]["_reviewed"] is True
+
+
+def test_a_crashed_document_renders_distinctly_in_the_per_document_table(tmp_path, two_doc_corpus, monkeypatch):
+    """Finding 4: a document that raised inside `_run_over_corpus` is
+    recorded as `ArmResult(skipped=True)`. Before this fix, `Scoreboard` had
+    no `skipped` field, so that crashed document rendered as an ordinary
+    (and indistinguishable) 0.000 in the per-document breakdown -- exactly
+    what that table was added to stop hiding. Exercises the WITH-gold
+    `write_report` path (the no-gold sibling never renders a per-document
+    markdown section at all)."""
+    corpus, docs_by_name = two_doc_corpus
+    doc_a = docs_by_name["a.md"].doc_id
+    doc_b = docs_by_name["b.md"].doc_id
+
+    fails_on_one = _FakeArm(
+        "partial", node_by_doc_id={doc_b: _node(doc_b, quote="Mo Diaz led delivery.")}, fail_on={doc_a}
+    )
+
+    import scripts.bench_extraction.__main__ as cli
+
+    monkeypatch.setattr(cli, "_resolve_arms", lambda *a, **kw: {"partial": fails_on_one})
+
+    reviewed_fact = {**_node(doc_b, quote="Mo Diaz led delivery."), "_reviewed": True}
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps({"nodes": [reviewed_fact], "edges": []}), encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    rc = cli.main(
+        ["run", "--corpus", str(corpus), "--gold", str(gold_path), "--models", "partial", "--out", str(out_dir)]
+    )
+    assert rc == 0
+
+    record = json.loads((out_dir / "bench.json").read_text(encoding="utf-8"))
+    assert record["per_document"]["partial"][doc_a]["skipped"] is True
+    assert record["per_document"]["partial"][doc_b]["skipped"] is False
+
+    report_text = (out_dir / "bench.md").read_text(encoding="utf-8")
+    assert "CRASHED" in report_text
+
+    report_text = (out_dir / "bench.md").read_text(encoding="utf-8")
+    assert "CRASHED" in report_text
+
+
+def test_print_fact_surfaces_attribute_conflicts(capsys):
+    """Finding 3: the reviewer must see a per-attribute disagreement between
+    models, not just whichever value happened to survive the merge."""
+    from scripts.bench_extraction.__main__ import _print_fact
+
+    fact = {
+        "id": "client:acme",
+        "type": "client",
+        "attrs": {"name": "Acme Corp", "industry": "logistics"},
+        "_agreement": ["haiku", "span"],
+        "_attr_conflicts": {"industry": {"haiku": "logistics", "span": "manufacturing"}},
+        "evidence": [],
+    }
+    _print_fact(fact)
+    out = capsys.readouterr().out
+    assert "industry" in out
+    assert "logistics" in out and "manufacturing" in out
+    assert "haiku" in out and "span" in out

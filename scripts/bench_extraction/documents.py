@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_extraction.corpus import Document
+from scripts.bench_extraction.corpus import _SKIP, Document
 from src.ingest.chunking import _sanitize_control_chars, chunk_text
 from src.ingest.text_extract import UnsupportedDocument, extract_text
 
@@ -26,7 +26,12 @@ _MARKDOWN = {".md", ".markdown", ".txt"}
 def load_document_corpus(docs_dir: Path, gold: Path | None = None) -> tuple[list[Document], dict[str, Any] | None]:
     by_id: dict[str, Document] = {}
     for path in sorted(docs_dir.rglob("*")):
-        if not path.is_file():
+        # Same skip list as the planted-corpus loader (corpus.py): pointing
+        # this loader at that same corpus -- which its own docstring invites,
+        # and which is the only corpus anyone can smoke-test with locally --
+        # must not silently ingest its ground_truth.json/sharing.yaml
+        # bookkeeping as empty-text "documents" (finding 6).
+        if not path.is_file() or path.name in _SKIP:
             continue
         content = path.read_bytes()
         doc_id = f"document:{hashlib.sha256(content).hexdigest()[:16]}"

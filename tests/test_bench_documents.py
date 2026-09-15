@@ -47,3 +47,20 @@ def test_gold_is_loaded_when_given(corpus, tmp_path):
     gold_path.write_text(json.dumps({"nodes": [], "edges": []}), encoding="utf-8")
     _, gold = load_document_corpus(corpus, gold_path)
     assert gold == {"nodes": [], "edges": []}
+
+
+def test_ground_truth_and_sharing_files_are_skipped_like_the_planted_loader(corpus):
+    """Finding 6: pointing this loader at the repo's own planted corpus --
+    which its docstring invites, and which is the only corpus anyone can
+    smoke-test with locally -- must not silently ingest `ground_truth.json`/
+    `sharing.yaml` as empty-text "documents", inflating `meta.docs` and
+    adding junk rows. `corpus.py`'s planted-corpus loader already skips
+    these two filenames; this loader must apply the same skip list."""
+    (corpus / "ground_truth.json").write_text(json.dumps({"nodes": [], "edges": []}), encoding="utf-8")
+    (corpus / "sharing.yaml").write_text("groups: []\n", encoding="utf-8")
+
+    docs, _ = load_document_corpus(corpus)
+
+    names = {d.name for d in docs}
+    assert "ground_truth.json" not in names
+    assert "sharing.yaml" not in names

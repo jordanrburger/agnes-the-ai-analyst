@@ -3,10 +3,12 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.bench_extraction.errors import BenchError
 from scripts.bench_extraction.ontology import load_model, render_for_gliner
-from scripts.bench_extraction.registry import build_arm, load_registry
+from scripts.bench_extraction.registry import ModelSpec, build_arm, load_registry
 
 _YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/ontology.yaml"
+_MODELS_YAML = Path(__file__).resolve().parents[1] / "scripts/bench_extraction/models.yaml"
 
 
 @pytest.fixture
@@ -107,3 +109,62 @@ def test_unknown_adapter_fails_loudly(tmp_path):
     schema = render_for_gliner(load_model(_YAML))
     with pytest.raises(ValueError, match="telepathy"):
         build_arm(reg["x"], schema=schema, ontology_yaml=_YAML)
+
+
+def test_span_adapter_falls_back_to_the_arm_s_own_tuned_confidence_defaults(monkeypatch):
+    """Finding 8 (deferred minor): the registry used to hardcode a literal
+    `0.5` in two places instead of importing `GlinerArm`'s own tuned
+    defaults -- if those floors are ever revised, the registry would
+    silently drift out of step and measure a model at a stale floor."""
+    from scripts.bench_extraction.adapters.span import SpanAdapter
+    from scripts.bench_extraction.arms.gliner import DEFAULT_ATTR_CONFIDENCE, DEFAULT_ENTITY_CONFIDENCE
+
+    monkeypatch.setattr(
+        "scripts.bench_extraction.adapters.span.load_span_model",
+        lambda checkpoint, *, device="cpu": object(),
+    )
+    spec = ModelSpec(key="spanmodel", adapter="span", config={"checkpoint": "some/checkpoint"})
+    schema = render_for_gliner(load_model(_YAML))
+    arm = build_arm(spec, schema=schema, ontology_yaml=_YAML)
+    assert isinstance(arm, SpanAdapter)
+    assert arm.entity_confidence == DEFAULT_ENTITY_CONFIDENCE
+    assert arm.attr_confidence == DEFAULT_ATTR_CONFIDENCE
+
+
+def test_missing_required_config_key_raises_a_clean_bench_error():
+    """Finding 5: `spec.config["checkpoint"]`/`spec.config["model"]` used to
+    raise a bare `KeyError` that escaped past `main`'s `except (BenchError,
+    OntologyMismatch)` -- the one un-clean CLI failure on this branch. A
+    malformed declared model must instead name itself and the missing
+    field in a clean, user-facing error."""
+    schema = render_for_gliner(load_model(_YAML))
+
+    broken_span = ModelSpec(key="brokenspan", adapter="span", config={})
+    with pytest.raises(BenchError, match="brokenspan"):
+        build_arm(broken_span, schema=schema, ontology_yaml=_YAML)
+
+    broken_llm = ModelSpec(key="brokenllm", adapter="llm", config={"provider": "anthropic"})
+    with pytest.raises(BenchError, match="brokenllm"):
+        build_arm(broken_llm, schema=schema, ontology_yaml=_YAML)
+
+
+def test_every_declared_model_in_the_shipped_registry_instantiates(monkeypatch):
+    """Spec requirement: a test asserting every declared model instantiates.
+    Guards against a malformed `models.yaml` entry (missing `checkpoint` or
+    `model`) ever reaching the CLI as an untested config -- no checkpoint is
+    actually downloaded and no network call is made; both constructors are
+    stubbed the same way the other registry tests already stub them."""
+    monkeypatch.setattr(
+        "scripts.bench_extraction.adapters.span.load_span_model",
+        lambda checkpoint, *, device="cpu": object(),
+    )
+    monkeypatch.setattr(
+        "scripts.bench_extraction.adapters.llm.build_client",
+        lambda provider: object(),
+    )
+    schema = render_for_gliner(load_model(_YAML))
+    reg = load_registry(_MODELS_YAML)
+    assert reg, "models.yaml declared no models"
+    for key, spec in reg.items():
+        arm = build_arm(spec, schema=schema, ontology_yaml=_YAML)
+        assert arm.name == key

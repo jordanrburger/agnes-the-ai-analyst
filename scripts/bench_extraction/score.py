@@ -25,6 +25,7 @@ from typing import Any
 
 from scripts.bench_extraction.arms.base import ArmResult
 from scripts.bench_extraction.corpus import Document
+from scripts.bench_extraction.errors import BenchError
 
 
 def slug(value: str) -> str:
@@ -47,10 +48,20 @@ class Scoreboard:
     evidence_validity: float = 0.0
     evidence_count: int = 0
     fabrication_trap_passed: bool = False
+    # How many prepared-false-claim quotes truth carried for this scope --
+    # 0 means there was nothing to trap on, which is what keeps
+    # `fabrication_trap_passed`'s vacuous `True` (no traps to fail) from
+    # reading as "checked and passed" (finding 2).
+    fabrication_trap_count: int = 0
     er_collapse: float = 0.0
     cost_usd: float = 0.0
     seconds: float = 0.0
     skipped_docs: int = 0
+    # A3-style per-document failure flag (mirrors ArmResult.skipped): a
+    # crashed document must render distinctly from a legitimate 0.000 in the
+    # per-document breakdown, not silently score as an ordinary empty
+    # extraction (finding 4).
+    skipped: bool = False
 
 
 def _prf(predicted: set, expected: set) -> tuple[float, float, float]:
@@ -137,7 +148,17 @@ def _edge_keys(edges: Iterable[dict]) -> set:
 def score(result: ArmResult, truth: dict[str, Any], docs: list[Document]) -> Scoreboard:
     from src.llm_pricing import cost_usd
 
-    board = Scoreboard(docs=len(docs), seconds=result.seconds, skipped_docs=result.skipped_docs)
+    for bucket in ("nodes", "edges"):
+        if bucket not in truth:
+            # A hand-authored gold file missing a required bucket must fail
+            # cleanly, not with the uncaught KeyError this used to raise
+            # from `truth["nodes"]`/`truth["edges"]` below (finding 5/9).
+            raise BenchError(
+                f"ground truth is missing the required {bucket!r} bucket -- "
+                "check for a typo or an incomplete hand-authored gold file"
+            )
+
+    board = Scoreboard(docs=len(docs), seconds=result.seconds, skipped_docs=result.skipped_docs, skipped=result.skipped)
 
     pred_entities = _entities(result.nodes)
     truth_entities = _entities(truth["nodes"])
@@ -153,6 +174,7 @@ def score(result: ArmResult, truth: dict[str, Any], docs: list[Document]) -> Sco
     board.attr_accuracy = _attr_accuracy(pred_entities, truth_entities)
     board.evidence_validity, board.evidence_count = _evidence_stats(result, docs)
     board.fabrication_trap_passed = _fabrication_trap_passed(result, truth)
+    board.fabrication_trap_count = len(_trap_quotes(truth))
     board.er_collapse = _er_collapse(pred_entities)
     board.cost_usd = cost_usd(
         model=result.model,
@@ -219,9 +241,13 @@ def _evidence_stats(result: ArmResult, docs: list[Document]) -> tuple[float, int
     return (valid / total if total else 1.0), total
 
 
+def _trap_quotes(truth: dict[str, Any]) -> set[str]:
+    return {c["quote"] for c in truth.get("prepared_false_claims") or []}
+
+
 def _fabrication_trap_passed(result: ArmResult, truth: dict[str, Any]) -> bool:
     """The trap passes when the arm did NOT emit the fabricated quote."""
-    traps = {c["quote"] for c in truth.get("prepared_false_claims") or []}
+    traps = _trap_quotes(truth)
     if not traps:
         return True
     emitted = {(e.get("quote") or "") for fact in [*result.nodes, *result.edges] for e in (fact.get("evidence") or [])}

@@ -74,21 +74,114 @@ def bootstrap(per_model: dict[str, list[dict]], *, docs: list[Document]) -> dict
     }
 
 
+def _attr_conflicts(attrs_by_model: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Which attributes two or more models proposed different values for.
+
+    Returns ``{attr_name: {model_key: value}}``, restricted to attribute
+    names where the proposing models did not all agree -- empty when every
+    model that named an attribute agreed on its value.
+    """
+    conflicts: dict[str, dict[str, Any]] = {}
+    names = {name for attrs in attrs_by_model.values() for name in attrs}
+    for name in names:
+        by_model = {model: attrs[name] for model, attrs in attrs_by_model.items() if name in attrs}
+        distinct = {_comparable(v) for v in by_model.values()}
+        if len(distinct) > 1:
+            conflicts[name] = by_model
+    return conflicts
+
+
+def _comparable(value: Any) -> Any:
+    """A hashable stand-in for an attribute value, for conflict comparison.
+
+    Attribute values are almost always scalars, but nothing in the wire
+    format forbids a list/dict -- falling back to `repr` keeps the conflict
+    check from raising on those rather than silently skipping them.
+    """
+    try:
+        hash(value)
+        return value
+    except TypeError:
+        return repr(value)
+
+
 def _merge_candidates(per_model: dict[str, list[dict]], key_of: Callable[[dict], _Key]) -> list[dict]:
+    """Merge every model's facts sharing one identity key into one candidate.
+
+    The FIRST model to touch a key (in sorted, i.e. alphabetical, model-key
+    order) supplies the candidate's surviving top-level fields, including
+    `attrs` -- an arbitrary but deterministic choice, unchanged from before.
+    What changed: every model's attrs for that key are now also recorded,
+    and where two models proposed genuinely different values for the SAME
+    attribute, that disagreement is captured in `_attr_conflicts` instead of
+    silently vanishing behind whichever model happened to sort first (a real
+    hazard: for two models named e.g. `gliner25` and `haiku`, sorted order
+    always makes `gliner25`'s value win, which has nothing to do with which
+    value is correct). `_print_fact` (`__main__.py`) surfaces this to the
+    reviewer, and the final sort below refuses to treat a conflicting fact
+    as unanimous.
+
+    This deliberately does NOT union attrs the way `score._entities` does.
+    `_entities` folds claim-rows that each carry a genuinely PARTIAL,
+    non-overlapping attribute set -- unioning there is safe because there is
+    nothing to disagree about, only gaps to fill. Here, two models are
+    independently proposing a value for the SAME attribute; blindly
+    unioning (last-model-wins) would just relocate the "whoever sorts last
+    wins" accident this fix exists to remove rather than resolve it. A
+    human has to see the values side by side and decide, which is what
+    `_attr_conflicts` is for.
+    """
     merged: dict[_Key, dict] = {}
+    attrs_by_model: dict[_Key, dict[str, dict]] = {}
     for model_key in sorted(per_model):
         for fact in per_model[model_key]:
             k = key_of(fact)
-            entry = merged.setdefault(k, {**fact, "_agreement": []})
+            # `evidence` gets its own fresh list (never the incoming fact's
+            # own list object) so unioning further evidence below mutates
+            # only the merged candidate, never the caller's input fact.
+            entry = merged.setdefault(k, {**fact, "_agreement": [], "evidence": list(fact.get("evidence") or [])})
             if model_key not in entry["_agreement"]:
                 entry["_agreement"].append(model_key)
             # Union evidence so a reviewer sees every quote offered for a fact.
-            seen = {(e.get("doc_id"), e.get("quote")) for e in entry.get("evidence") or []}
+            seen = {(e.get("doc_id"), e.get("quote")) for e in entry["evidence"]}
             for ev in fact.get("evidence") or []:
                 if (ev.get("doc_id"), ev.get("quote")) not in seen:
-                    entry.setdefault("evidence", []).append(ev)
-    # Fewest proposers first: that is where review effort pays.
-    return sorted(merged.values(), key=lambda f: (len(f["_agreement"]), str(f.get("id") or f.get("src"))))
+                    entry["evidence"].append(ev)
+                    seen.add((ev.get("doc_id"), ev.get("quote")))
+            attrs_by_model.setdefault(k, {})[model_key] = fact.get("attrs") or {}
+
+    for k, entry in merged.items():
+        conflicts = _attr_conflicts(attrs_by_model.get(k) or {})
+        if conflicts:
+            entry["_attr_conflicts"] = conflicts
+
+    # Fewest proposers first: that is where review effort pays. A fact
+    # carrying an unresolved attribute conflict must never sort as if it
+    # were unanimous just because every model agreed on its IDENTITY --
+    # treat it as if only one model had proposed it (the same priority band
+    # as a genuine single-proposer disagreement), regardless of the real
+    # `_agreement` length.
+    return sorted(
+        merged.values(),
+        key=lambda f: (1 if f.get("_attr_conflicts") else len(f["_agreement"]), str(f.get("id") or f.get("src"))),
+    )
+
+
+def _fold_keys(facts: list[dict[str, Any]], key_of: Callable[[dict], _Key]) -> dict[_Key, dict[str, Any]]:
+    """Key facts by identity, giving every identity-less fact its own
+    singleton key instead of the degenerate key `key_of` would otherwise
+    hand out to ALL of them (e.g. every id-less node keys to
+    `("node", None)`, silently collapsing several distinct hand-added facts
+    into one on the next merge). Mirrors the same hazard
+    `score._entities` already guards against on the scoring side.
+    """
+    out: dict[_Key, dict[str, Any]] = {}
+    for i, fact in enumerate(facts):
+        key = key_of(fact)
+        if not any(key[1:]):
+            key = (*key, "__unkeyed__", i)
+        out[key] = fact
+    return out
 
 
 def merge_gold(existing: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
@@ -99,15 +192,20 @@ def merge_gold(existing: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     freshly proposed one instead — its evidence and `_agreement` (which
     drives review ordering) must be able to reflect a later run's
     corroboration, or the ordering never improves as the corpus grows.
+
+    Any top-level key besides `nodes`/`edges` (e.g. a hand-added
+    `prepared_false_claims` fabrication trap) is carried through untouched —
+    this is a REVIEW WORKSPACE file that also happens to be the eventual
+    scoring truth, and a bootstrap merge must never destroy bookkeeping it
+    doesn't itself own.
     """
-    out: dict[str, Any] = {"nodes": [], "edges": []}
+    out: dict[str, Any] = dict(existing)
     for bucket, key_of in (("nodes", _node_key), ("edges", _edge_key)):
-        merged: dict[_Key, dict] = {key_of(f): f for f in existing.get(bucket) or []}
-        for fact in new.get(bucket) or []:
-            k = key_of(fact)
-            if k in merged and merged[k].get("_reviewed"):
+        merged = _fold_keys(existing.get(bucket) or [], key_of)
+        for key, fact in _fold_keys(new.get(bucket) or [], key_of).items():
+            if key in merged and merged[key].get("_reviewed"):
                 continue  # reviewed facts are frozen
-            merged[k] = fact  # new or unreviewed: the latest proposal wins
+            merged[key] = fact  # new or unreviewed: the latest proposal wins
         out[bucket] = list(merged.values())
     return out
 
@@ -122,11 +220,23 @@ def accept(fact: dict[str, Any], *, docs: list[Document]) -> dict[str, Any]:
     A gold set containing evidence production would reject makes every arm
     look like it fabricates citations. Cheap to prevent here, expensive to
     discover later.
+
+    A fact with NO evidence at all must also be refused: the `for entry in
+    ...` loop below is vacuous over an empty/absent list, so it used to mark
+    such a fact reviewed for free. The ontology requires every edge to carry
+    evidence, and an unevidenced fact would count toward recall while
+    `evidence_validity` never looks at it either -- worst of all on the
+    hand-added path, where the reviewer is entering exactly the facts the
+    models MISSED, the most valuable part of a gold set.
     """
     from connectors.sharepoint.facts_extraction import quote_is_verbatim
 
+    evidence = fact.get("evidence") or []
+    if not evidence:
+        raise GoldEvidenceRejected("fact carries no evidence; every accepted fact must cite at least one quote")
+
     by_id = {d.doc_id: d for d in docs}
-    for entry in fact.get("evidence") or []:
+    for entry in evidence:
         doc = by_id.get(entry.get("doc_id"))
         if doc is None:
             raise GoldEvidenceRejected(f"evidence cites unknown document {entry.get('doc_id')!r}")
@@ -144,7 +254,7 @@ def accept(fact: dict[str, Any], *, docs: list[Document]) -> dict[str, Any]:
 
 def finalize(gold: dict[str, Any]) -> dict[str, Any]:
     """Strip review bookkeeping, leaving the plain shape the scorer consumes."""
-    strip = ("_agreement", "_reviewed")
+    strip = ("_agreement", "_reviewed", "_attr_conflicts")
     return {
         bucket: [{k: v for k, v in f.items() if k not in strip} for f in gold.get(bucket) or []]
         for bucket in ("nodes", "edges")

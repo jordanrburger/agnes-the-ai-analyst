@@ -59,3 +59,53 @@ def test_finalize_strips_bookkeeping_so_the_scorer_sees_a_plain_gold_file():
     assert "_agreement" not in out["nodes"][0]
     assert "_reviewed" not in out["nodes"][0]
     assert out["nodes"][0]["evidence"][0]["quote"] == "Acme Corp is the client."
+
+
+def _fact_with_evidence(evidence):
+    return {
+        "id": "client:acme",
+        "type": "client",
+        "attrs": {"name": "Acme Corp"},
+        "evidence": evidence,
+        "_agreement": ["haiku"],
+    }
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        pytest.param([], id="no_evidence_at_all"),
+        pytest.param(
+            [
+                {"doc_id": "document:aa", "quote": "Acme Corp is the client."},
+                {"doc_id": "document:aa", "quote": "Acme Corp is the vendor."},
+            ],
+            id="one_valid_one_invalid_citation",
+        ),
+        pytest.param(
+            [
+                {"doc_id": "document:aa", "quote": "Acme Corp is the client."},
+                {"doc_id": "document:aa", "quote": "Acme Corp is the client."},
+                {"doc_id": "document:aa", "quote": "Acme Corp is the vendor."},
+            ],
+            id="multiple_evidence_entries_one_bad",
+        ),
+    ],
+)
+def test_accept_refuses_missing_or_invalid_evidence(evidence):
+    """Finding 9 (deferred minor): `accept()`'s verbatim-check loop is
+    vacuous over an empty/absent `evidence` list, so a fact with NO evidence
+    used to be marked `_reviewed` for free -- exactly the hand-added path
+    where a reviewer enters the facts the models MISSED, the most valuable
+    part of a gold set. A fact must also still be refused when even ONE of
+    several evidence entries fails the real verbatim gate, no matter how
+    many other entries are valid."""
+    with pytest.raises(GoldEvidenceRejected):
+        accept(_fact_with_evidence(evidence), docs=_DOCS)
+
+
+def test_accept_requires_at_least_one_evidence_entry_explicitly():
+    with pytest.raises(GoldEvidenceRejected, match="no evidence"):
+        accept(_fact_with_evidence([]), docs=_DOCS)
+    with pytest.raises(GoldEvidenceRejected, match="no evidence"):
+        accept(_fact_with_evidence(None), docs=_DOCS)

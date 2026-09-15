@@ -31,6 +31,7 @@ from typing import Any
 from scripts.bench_extraction.arms.base import Arm, ArmResult, merge
 from scripts.bench_extraction.corpus import Document
 from scripts.bench_extraction.documents import load_document_corpus
+from scripts.bench_extraction.errors import BenchError
 from scripts.bench_extraction.gold import GoldEvidenceRejected, accept, bootstrap, finalize, merge_gold
 from scripts.bench_extraction.ontology import (
     GlinerSchema,
@@ -52,10 +53,6 @@ _DEFAULT_REGISTRY = _HERE / "models.yaml"
 # is safe to ship as the CLI's default rather than force every invocation to
 # repeat --ontology.
 _DEFAULT_ONTOLOGY = _HERE.parents[1] / "tests/fixtures/eval/ontology.yaml"
-
-
-class BenchError(RuntimeError):
-    """An expected, user-facing CLI failure. Printed cleanly, no traceback."""
 
 
 class ModelFailedEverywhere(BenchError):
@@ -132,7 +129,14 @@ def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
 # of `_prf` are empty against a `{"nodes": [], "edges": []}` placeholder, so
 # these come back a vacuous 1.0 -- indistinguishable from a genuinely
 # perfect score. Rendered as "n/a" instead whenever --gold was never given
-# (finding 3), never as that misleading float.
+# (finding 3), never as that misleading float. `fabrication_trap_passed` is
+# the same shape of vacuous-True: the placeholder carries no
+# `prepared_false_claims` either, so there is no real trap to have passed
+# (deferred minor 10) -- masked here alongside the rest, even though
+# `report._trap_cell` also renders "no trap" for the same zero-count case
+# in a WITH-gold run. `er_collapse` is deliberately NOT in this list: it is
+# computed from predicted entities alone (score.py:156, :231-250) and stays
+# honest with no gold at all.
 _GOLD_DEPENDENT_FIELDS = (
     "node_precision",
     "node_recall",
@@ -141,6 +145,7 @@ _GOLD_DEPENDENT_FIELDS = (
     "edge_precision",
     "edge_recall",
     "edge_f1",
+    "fabrication_trap_passed",
 )
 
 _NO_GOLD_HEADER_NOTE = (
@@ -356,8 +361,18 @@ def _fact_label(fact: dict[str, Any]) -> str:
 def _print_fact(fact: dict[str, Any]) -> None:
     agreement = fact.get("_agreement") or []
     print(f"\n{_fact_label(fact)} -- proposed by {agreement or 'nobody (manually added)'}")
+    conflicts = fact.get("_attr_conflicts") or {}
     for attr, value in (fact.get("attrs") or {}).items():
-        print(f"  {attr} = {value!r}")
+        flag = "  <-- MODELS DISAGREE, see below" if attr in conflicts else ""
+        print(f"  {attr} = {value!r}{flag}")
+    if conflicts:
+        # Surfaced instead of silently keeping whichever model happened to
+        # sort first (finding 3) -- the reviewer decides, not alphabetical
+        # accident.
+        print("  attribute disagreement:")
+        for attr, by_model in conflicts.items():
+            for model_key, value in sorted(by_model.items()):
+                print(f"    {attr} per {model_key!r}: {value!r}")
     for ev in fact.get("evidence") or []:
         print(f"  evidence [{ev.get('doc_id')}]: {ev.get('quote')!r}")
 
@@ -477,7 +492,15 @@ def cmd_gold_verify(args: argparse.Namespace) -> int:
     # merged[k].get("_reviewed")`) and a later `gold verify` run loses its
     # disagreement-first ordering. `finalize()` now runs only at READ time,
     # in `run`'s scoring path (`_score_ready_gold`).
-    args.gold.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    #
+    # `_verify_interactive` returns ONLY the reviewed "nodes"/"edges"
+    # buckets -- writing `result` alone would silently destroy any other
+    # top-level key the gold file carries (e.g. a hand-added
+    # `prepared_false_claims` fabrication trap) on every single `gold
+    # verify` run. Layer the reviewed buckets over the originally loaded
+    # file instead of replacing it outright.
+    written = {**gold, **result}
+    args.gold.write_text(json.dumps(written, indent=2), encoding="utf-8")
 
     print(
         f"accepted={stats['accepted']} edited={stats['edited']} rejected={stats['rejected']} "

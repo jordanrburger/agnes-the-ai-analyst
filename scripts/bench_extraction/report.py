@@ -73,6 +73,17 @@ def _evidence_cell(board: Scoreboard) -> str:
     return f"{board.evidence_validity:.3f} ({board.evidence_count} cited)"
 
 
+def _trap_cell(board: Scoreboard) -> str:
+    # fabrication_trap_passed is True both when the arm avoided every
+    # fabricated quote AND when truth carried no fabrication trap at all --
+    # the same ambiguity _evidence_cell exists to remove for
+    # evidence_validity. Render "no trap" instead of a misleading "pass"
+    # when there was nothing to trap on in the first place.
+    if not board.fabrication_trap_count:
+        return "no trap"
+    return "pass" if board.fabrication_trap_passed else "FAIL"
+
+
 def write_report(
     boards: dict[str, Scoreboard],
     meta: dict[str, Any],
@@ -101,10 +112,9 @@ def write_report(
     ]
     for name in sorted(boards):
         b = boards[name]
-        trap = "pass" if b.fabrication_trap_passed else "FAIL"
         lines.append(
             f"| {name} | {b.docs} | {b.node_f1_exact:.3f} | {b.node_f1_relaxed:.3f} | "
-            f"{b.edge_f1:.3f} | {_evidence_cell(b)} | {trap} | {b.er_collapse:.3f} | "
+            f"{b.edge_f1:.3f} | {_evidence_cell(b)} | {_trap_cell(b)} | {b.er_collapse:.3f} | "
             f"${b.cost_usd:.4f} | {b.seconds:.1f}s |"
         )
 
@@ -135,7 +145,13 @@ def write_report(
             ]
             for doc_id in sorted(per_document[model]):
                 b = per_document[model][doc_id]
-                lines.append(f"| {doc_id} | {b.node_f1_exact:.3f} | {b.edge_f1:.3f} | {_evidence_cell(b)} |")
+                if b.skipped:
+                    # A crashed document must never render identically to a
+                    # legitimate 0.000 -- that is precisely what this table
+                    # was added to stop hiding (finding 4).
+                    lines.append(f"| {doc_id} | CRASHED | CRASHED | CRASHED |")
+                else:
+                    lines.append(f"| {doc_id} | {b.node_f1_exact:.3f} | {b.edge_f1:.3f} | {_evidence_cell(b)} |")
 
     path = out_dir / "bench.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

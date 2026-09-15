@@ -133,3 +133,106 @@ def test_merge_gold_freezes_reviewed_but_refreshes_unreviewed_facts():
     refreshed = by_id["client:solo"]
     assert "_reviewed" not in refreshed
     assert refreshed["_agreement"] == ["haiku", "span"]  # gained span's corroboration
+
+
+def test_merge_gold_preserves_unknown_top_level_keys():
+    """Finding 1: the gold file also carries a hand-added
+    `prepared_false_claims` fabrication trap -- a REQUIRED key in the ground
+    truth schema. `merge_gold` rebuilding the file as a bare `{"nodes":
+    [...], "edges": [...]}` dict silently destroys it on every bootstrap."""
+    existing = {
+        "nodes": [{**_node("client:acme"), "_reviewed": True}],
+        "edges": [],
+        "prepared_false_claims": [{"claim_key": "trap-1", "doc_id": "document:aa", "quote": "fabricated quote"}],
+        "generator": {"name": "corpus_gen", "version": "1"},
+    }
+    new = bootstrap({"haiku": [_node("client:new")]}, docs=_DOCS)
+
+    merged = merge_gold(existing, new)
+
+    assert merged["prepared_false_claims"] == existing["prepared_false_claims"]
+    assert merged["generator"] == existing["generator"]
+    ids = {n["id"] for n in merged["nodes"]}
+    assert ids == {"client:acme", "client:new"}
+
+
+def test_merge_gold_keeps_several_unkeyed_facts_distinct():
+    """Finding 7b: `merge_gold` used to key every id-less node fact to the
+    SAME degenerate `("node", None)` bucket, so several distinct hand-added
+    facts with no `id` silently collapsed into one on the very next
+    bootstrap. `score._entities` already guards against this exact hazard on
+    the scoring side (see score.py); `merge_gold` must too."""
+    unkeyed_a = {
+        "type": "finding",
+        "attrs": {"text": "Risk A"},
+        "evidence": [{"doc_id": "document:aa", "quote": "Acme Corp is the client."}],
+    }
+    unkeyed_b = {
+        "type": "finding",
+        "attrs": {"text": "Risk B"},
+        "evidence": [{"doc_id": "document:aa", "quote": "Acme Corp is the client."}],
+    }
+    existing = {"nodes": [unkeyed_a, unkeyed_b], "edges": []}
+
+    merged = merge_gold(existing, {"nodes": [], "edges": []})
+
+    assert len(merged["nodes"]) == 2
+    texts = {n["attrs"]["text"] for n in merged["nodes"]}
+    assert texts == {"Risk A", "Risk B"}
+
+
+def test_bootstrap_does_not_mutate_the_caller_s_evidence_list():
+    """Finding 7a: `_merge_candidates` shallow-copies a fact with `{**fact}`,
+    so its merged `entry["evidence"]` used to ALIAS the very first model's
+    own evidence list. Unioning a second model's corroborating quote then
+    silently mutated that caller-owned list in place."""
+    haiku_fact = _node("client:acme", quote="Acme Corp is the client.")
+    original_evidence = list(haiku_fact["evidence"])
+    span_fact = _node("client:acme")
+    span_fact["evidence"] = [{"doc_id": "document:aa", "quote": "Acme Corp is the client. Extra detail."}]
+
+    bootstrap({"haiku": [haiku_fact], "span": [span_fact]}, docs=_DOCS)
+
+    assert haiku_fact["evidence"] == original_evidence
+
+
+def test_attribute_conflict_is_flagged_and_not_treated_as_unanimous():
+    """Finding 3: two (or here, three) models agree on a node's IDENTITY but
+    propose different values for the SAME attribute. That disagreement must
+    be captured (`_attr_conflicts`), and the fact must not sort as if it
+    were unanimous just because every model agreed on the id -- it needs
+    review attention just as much as a genuine single-proposer fact."""
+    conflict_a = _node("client:acme")
+    conflict_a["attrs"] = {"name": "Acme Corp", "industry": "logistics"}
+    conflict_b = _node("client:acme")
+    conflict_b["attrs"] = {"name": "Acme Corp", "industry": "manufacturing"}
+    conflict_c = _node("client:acme")
+    conflict_c["attrs"] = {"name": "Acme Corp", "industry": "logistics"}
+
+    unanimous = _node("client:zeta")  # all three models agree, no conflict
+
+    got = bootstrap(
+        {
+            "haiku": [conflict_a, unanimous],
+            "span": [conflict_b, unanimous],
+            "sonnet": [conflict_c, unanimous],
+        },
+        docs=_DOCS,
+    )
+
+    ids_in_order = [n["id"] for n in got["nodes"]]
+    # Full agreement (3/3 models) on IDENTITY, but the disagreement on
+    # `industry` must keep it from sorting into the unanimous "skim" tail --
+    # it must come before the genuinely unanimous fact.
+    assert ids_in_order.index("client:acme") < ids_in_order.index("client:zeta")
+
+    acme = next(n for n in got["nodes"] if n["id"] == "client:acme")
+    assert acme["_agreement"] == ["haiku", "sonnet", "span"]
+    assert acme["_attr_conflicts"]["industry"] == {
+        "haiku": "logistics",
+        "sonnet": "logistics",
+        "span": "manufacturing",
+    }
+
+    zeta = next(n for n in got["nodes"] if n["id"] == "client:zeta")
+    assert "_attr_conflicts" not in zeta

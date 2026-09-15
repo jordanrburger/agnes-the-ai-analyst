@@ -5,7 +5,8 @@ import pytest
 
 from scripts.bench_extraction.arms.base import ArmResult, merge
 from scripts.bench_extraction.corpus import load_corpus
-from scripts.bench_extraction.score import _entities, _er_collapse, score
+from scripts.bench_extraction.errors import BenchError
+from scripts.bench_extraction.score import Scoreboard, _entities, _er_collapse, score
 
 _ROOT = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/planted_corpus_small"
 
@@ -182,3 +183,59 @@ def test_er_collapse_catches_true_duplicates_under_distinct_ids():
     ]
 
     assert _er_collapse(nodes) < 1.0
+
+
+def test_scoreboard_carries_the_per_document_skipped_flag():
+    """Finding 4: a crashed document is passed to `score()` as
+    `ArmResult(skipped=True)`. Before this fix `Scoreboard` had no `skipped`
+    field at all, so a crashed document rendered identically to a
+    legitimate 0.000 in the per-document table -- exactly what that table
+    exists to stop hiding."""
+    docs, truth = load_corpus(_ROOT)
+    crashed = ArmResult(skipped=True)
+    board = score(crashed, truth, docs[:1])
+    assert board.skipped is True
+
+    board_ok = score(_perfect_result(truth), truth, docs)
+    assert board_ok.skipped is False
+
+
+def test_fabrication_trap_count_distinguishes_no_trap_from_a_passed_trap():
+    """Finding 2: `fabrication_trap_passed` is vacuously `True` both when the
+    arm avoided every fabricated quote AND when truth carried no
+    fabrication trap at all. `fabrication_trap_count` is what lets a
+    downstream report tell those two cases apart, the same way
+    `evidence_count` already does for `evidence_validity`."""
+    docs, truth = load_corpus(_ROOT)
+    no_trap_truth = {**truth, "prepared_false_claims": []}
+    board = score(_perfect_result(truth), no_trap_truth, docs)
+    assert board.fabrication_trap_passed is True
+    assert board.fabrication_trap_count == 0
+
+    trapped_truth = {
+        **truth,
+        "prepared_false_claims": [{"claim_key": "trap-1", "doc_id": docs[0].doc_id, "quote": "a fabricated quote"}],
+    }
+    board = score(_perfect_result(truth), trapped_truth, docs)
+    assert board.fabrication_trap_passed is True
+    assert board.fabrication_trap_count == 1
+
+
+def test_score_raises_a_clean_error_on_a_gold_file_missing_a_required_bucket():
+    """Finding 5/9: `score()` used to index `truth["nodes"]`/`truth["edges"]`
+    directly, so a hand-authored gold file missing either bucket exited with
+    an uncaught `KeyError` instead of a clean, user-facing failure."""
+    docs, truth = load_corpus(_ROOT)
+    result = _perfect_result(truth)
+
+    missing_edges = {"nodes": truth["nodes"]}
+    with pytest.raises(BenchError, match="edges"):
+        score(result, missing_edges, docs)
+
+    missing_nodes = {"edges": truth["edges"]}
+    with pytest.raises(BenchError, match="nodes"):
+        score(result, missing_nodes, docs)
+
+
+def test_scoreboard_skipped_field_defaults_false():
+    assert Scoreboard().skipped is False
