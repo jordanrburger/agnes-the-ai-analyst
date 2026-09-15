@@ -74,7 +74,7 @@ final class StrictConcurrencyTests: XCTestCase {
     "Views/AgnesTheme.swift",
     "Views/ChatWorkspaceView.swift",
     "Views/ContentView.swift",
-    "Views/SettingsView.swift",
+    "Views/DesktopSettingsView.swift",
   ]
 
   /// The compiler flag `.enableExperimentalFeature("StrictConcurrency")` in

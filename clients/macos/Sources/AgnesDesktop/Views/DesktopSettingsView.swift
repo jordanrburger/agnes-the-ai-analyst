@@ -1,15 +1,23 @@
 import AppKit
 import SwiftUI
 
-struct SettingsView: View {
-  @ObservedObject var model: AppModel
+/// Cmd+, and the user menu's "Desktop settings…" item (spec 3.6): the CLI
+/// path card, the signed-in account block with Sign out (spec 3.8), and the
+/// Developer section — the one switch that reveals the Developer menu, the
+/// chat inspector and the One-shot run window. Reachable before the CLI is
+/// configured or signed in, which is why this is a `Settings` scene rather
+/// than a rail destination.
+struct DesktopSettingsView: View {
+  @ObservedObject var app: AppModel
   @ObservedObject var chat: ChatModel
+  @ObservedObject var account: AccountModel
+  @State private var isSignOutConfirmationPresented = false
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         VStack(alignment: .leading, spacing: 6) {
-          Text("Settings")
+          Text(Vocabulary.desktopSettings)
             .font(.system(size: 27, weight: .bold))
             .foregroundStyle(AgnesTheme.text)
           Text("Connect the desktop app to the Agnes CLI already configured on this Mac.")
@@ -19,7 +27,8 @@ struct SettingsView: View {
 
         cliCard
         authenticationCard
-        commandCard
+        accountCard
+        developerSection
       }
       .frame(maxWidth: 900, alignment: .leading)
       .padding(28)
@@ -30,7 +39,7 @@ struct SettingsView: View {
     // must not leave the live child silently running the old executable —
     // disconnect it and let the Chat screen's own reconnect banner explain
     // why.
-    .onChange(of: model.preferredExecutablePath) { _, _ in
+    .onChange(of: app.preferredExecutablePath) { _, _ in
       Task { await chat.handleExecutablePathChanged() }
     }
   }
@@ -47,11 +56,11 @@ struct SettingsView: View {
             .foregroundStyle(AgnesTheme.textMuted)
         }
         Spacer()
-        CLIStatusBadge(status: model.cliStatus)
+        CLIStatusBadge(status: app.cliStatus)
       }
 
       HStack(spacing: 9) {
-        TextField("Auto-detect Agnes CLI", text: $model.preferredExecutablePath)
+        TextField("Auto-detect Agnes CLI", text: $app.preferredExecutablePath)
           .textFieldStyle(.plain)
           .font(.system(size: 13, design: .monospaced))
           .padding(.horizontal, 12)
@@ -61,29 +70,29 @@ struct SettingsView: View {
             RoundedRectangle(cornerRadius: 9)
               .stroke(AgnesTheme.border, lineWidth: 1)
           }
-          .disabled(model.hasActiveCLICommand)
+          .disabled(app.hasActiveCLICommand)
 
         Button("Choose…") {
           chooseExecutable()
         }
         .buttonStyle(AgnesSecondaryButtonStyle())
-        .disabled(model.hasActiveCLICommand)
+        .disabled(app.hasActiveCLICommand)
 
         Button("Check again") {
-          Task { await model.verifyCLI() }
+          Task { await app.verifyCLI() }
         }
         .buttonStyle(AgnesPrimaryButtonStyle())
-        .disabled(model.isVerifyingCLI)
+        .disabled(app.isVerifyingCLI)
       }
 
-      if let path = model.resolvedExecutablePath {
+      if let path = app.resolvedExecutablePath {
         Label(path, systemImage: "checkmark.circle.fill")
           .font(.caption.monospaced())
           .foregroundStyle(.green)
           .textSelection(.enabled)
       }
 
-      if case .unavailable(let message) = model.cliStatus {
+      if case .unavailable(let message) = app.cliStatus {
         HStack(alignment: .top, spacing: 9) {
           Image(systemName: "exclamationmark.triangle.fill")
             .foregroundStyle(.orange)
@@ -109,20 +118,77 @@ struct SettingsView: View {
       .font(.system(size: 14))
       .foregroundStyle(AgnesTheme.textSecondary)
       .fixedSize(horizontal: false, vertical: true)
+    }
+    .agnesCard(padding: 20)
+  }
 
-      Divider()
-        .overlay(AgnesTheme.border)
+  /// Spec 3.6/3.8: name, email, instance web URL and Sign out — reachable
+  /// from Desktop settings as well as the user menu.
+  @ViewBuilder
+  private var accountCard: some View {
+    if let identity = account.identity {
+      VStack(alignment: .leading, spacing: 13) {
+        Label("Account", systemImage: "person.crop.circle")
+          .font(.headline)
+          .foregroundStyle(AgnesTheme.text)
 
-      HStack(alignment: .top, spacing: 11) {
-        Image(systemName: "person.crop.circle.badge.exclamationmark")
-          .foregroundStyle(AgnesTheme.action)
-        Text(
-          "Agent discovery works with the CLI's own PAT since 0.86.0: the Chat screen's picker "
-            + "uses agnes agent list --json. The One-shot runs screen keeps its manual slug field."
+        VStack(alignment: .leading, spacing: 4) {
+          Text(identity.name)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(AgnesTheme.text)
+          Text(identity.email)
+            .font(.system(size: 13))
+            .foregroundStyle(AgnesTheme.textSecondary)
+            .textSelection(.enabled)
+          Text(identity.instance.webUrl)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(AgnesTheme.textMuted)
+            .textSelection(.enabled)
+        }
+
+        Button(Vocabulary.accountSignOut, role: .destructive) {
+          isSignOutConfirmationPresented = true
+        }
+        .buttonStyle(AgnesSecondaryButtonStyle())
+        .disabled(account.isBusy)
+      }
+      .agnesCard(padding: 20)
+      .confirmationDialog(
+        Vocabulary.accountSignOut,
+        isPresented: $isSignOutConfirmationPresented
+      ) {
+        Button(Vocabulary.accountSignOut, role: .destructive) {
+          guard let executable = app.executableURL else { return }
+          Task { await account.signOut(executable: executable) }
+        }
+        Button(Vocabulary.commonCancel, role: .cancel) {}
+      } message: {
+        Text(Vocabulary.accountSignOutConfirmation)
+      }
+    }
+  }
+
+  /// Spec 3.6: the one switch that reveals every developer-only surface.
+  /// The command-surface card lives here, inside Developer, rather than as
+  /// its own top-level card — it is a developer surface, not something the
+  /// default app shows.
+  private var developerSection: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Label(Vocabulary.desktopDeveloper, systemImage: "hammer")
+        .font(.headline)
+        .foregroundStyle(AgnesTheme.text)
+
+      Toggle(
+        Vocabulary.desktopDeveloperShowTools,
+        isOn: Binding(
+          get: { app.isDeveloperModeEnabled },
+          set: { app.setDeveloperMode($0) }
         )
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textSecondary)
-        .fixedSize(horizontal: false, vertical: true)
+      )
+      .toggleStyle(.switch)
+
+      if app.isDeveloperModeEnabled {
+        commandCard
       }
     }
     .agnesCard(padding: 20)
@@ -130,7 +196,7 @@ struct SettingsView: View {
 
   private var commandCard: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Label("MVP command surface", systemImage: "chevron.left.forwardslash.chevron.right")
+      Label(Vocabulary.desktopDeveloperCommandSurface, systemImage: "chevron.left.forwardslash.chevron.right")
         .font(.headline)
         .foregroundStyle(AgnesTheme.text)
       Text("These are the only Agnes operations this build invokes.")
@@ -160,7 +226,7 @@ struct SettingsView: View {
       .foregroundStyle(AgnesTheme.textMuted)
       .fixedSize(horizontal: false, vertical: true)
     }
-    .agnesCard(padding: 20)
+    .padding(.top, 4)
   }
 
   private func command(_ value: String) -> some View {
@@ -183,7 +249,7 @@ struct SettingsView: View {
     panel.allowsMultipleSelection = false
 
     if panel.runModal() == .OK, let url = panel.url {
-      model.preferredExecutablePath = url.path
+      app.preferredExecutablePath = url.path
     }
   }
 }

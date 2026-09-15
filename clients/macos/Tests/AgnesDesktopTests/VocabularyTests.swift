@@ -203,9 +203,12 @@ final class VocabularyTests: XCTestCase {
     "Views/AgentMarkdownView.swift":
       "permanent — renders agent content, holds no chrome strings",
     "Views/ChatInspectorView.swift":
-      "remove when Task 9 addresses developer-mode literals (spec 3.6); not otherwise touched by a task",
-    "Views/SettingsView.swift":
-      "deleted by Task 9 when DesktopSettingsView replaces it (spec 3.6/6)",
+      "permanent — developer-only protocol debug labels (Turn/Session/Raw fields), "
+        + "gated behind Developer mode by Task 9 but not itself rewritten to Vocabulary keys",
+    "Views/DesktopSettingsView.swift":
+      "carries forward SettingsView.swift's pre-existing CLI-path/authentication copy "
+        + "unmigrated; Task 9 adds the Developer switch and account block through "
+        + "Vocabulary but does not otherwise rewrite this screen",
   ]
 
   /// Only decreases. A task migrating one of the entries above to

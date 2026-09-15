@@ -8,10 +8,9 @@ struct ChatView: View {
   @ObservedObject var dashboard: ChatDashboardModel
   @State private var isFilesDrawerPresented = false
 
-  /// Task 9 adds the real developer-mode switch and the chat-inspector
-  /// toggle; until then the Turn / Session / Raw column stays hidden, per
-  /// Task 7's brief.
-  private let isChatInspectorVisible = false
+  /// Spec 3.6: the Turn / Session / Raw column only shows with Developer
+  /// mode on AND the Developer menu's "Show chat inspector" toggled on.
+  private var isChatInspectorVisible: Bool { app.isChatInspectorVisible }
 
   /// Round 1 (final review, finding 1): a plain stored property here was
   /// reinitialized on every `ChatView(model:)` construction — which SwiftUI

@@ -10,6 +10,12 @@ enum AgnesWindowMetrics {
   static let minHeight: CGFloat = 700
   static let defaultWidth: CGFloat = 1_320
   static let defaultHeight: CGFloat = 840
+
+  /// Task 9, spec 3.6: the Developer menu's "One-shot run…" window, hosting
+  /// the existing `ChatWorkspaceView` as a separate `Window` scene.
+  static let oneShotWindowID = "one-shot-run"
+  static let oneShotMinWidth: CGFloat = 900
+  static let oneShotMinHeight: CGFloat = 600
 }
 
 @MainActor
@@ -46,6 +52,8 @@ struct AgnesDesktopApp: App {
   @StateObject private var chat = ChatModel()
   @StateObject private var account = AccountModel()
   @Environment(\.openSettings) private var openSettings
+  @Environment(\.openWindow) private var openWindow
+  @Environment(\.dismissWindow) private var dismissWindow
 
   var body: some Scene {
     // One `Window`, not a `WindowGroup`: a second window would mean a second
@@ -72,15 +80,67 @@ struct AgnesDesktopApp: App {
           openSettings()
           model.isDesktopSettingsPresented = false
         }
+        // Task 9, spec 3.6: the one-shot run window opens and closes with
+        // `keepsOneShotWindowOpen`, not with the raw `isOneShotWindowOpen`
+        // flag — an active run keeps the window (and its Stop control)
+        // open even after Developer mode goes off; only the menu vanishes.
+        .onChange(of: model.keepsOneShotWindowOpen) { _, isOpen in
+          if isOpen {
+            openWindow(id: AgnesWindowMetrics.oneShotWindowID)
+          } else {
+            dismissWindow(id: AgnesWindowMetrics.oneShotWindowID)
+          }
+        }
     }
     .defaultSize(
       width: AgnesWindowMetrics.defaultWidth, height: AgnesWindowMetrics.defaultHeight)
-
-    // Cmd+, (spec 3.6): the existing CLI-path settings screen, reachable
-    // before the CLI is even configured. Task 9 replaces this with
-    // DesktopSettingsView.
-    Settings {
-      SettingsView(model: model, chat: chat)
+    .commands {
+      // Spec 3.6: "a Developer menu appears in the menu bar with One-shot
+      // run…, Show chat inspector … and Command surface" — the whole menu
+      // disappears with the switch. `CommandMenu` itself has no `.disabled`
+      // modifier, so every item inside is disabled individually instead —
+      // with `isDeveloperMenuVisible` off the menu title still shows, but
+      // it opens no functioning surface.
+      CommandMenu(Vocabulary.desktopDeveloper) {
+        Button(Vocabulary.desktopOneShotRun) { model.isOneShotWindowOpen = true }
+          .disabled(!model.isDeveloperMenuVisible)
+        Toggle(
+          Vocabulary.desktopDeveloperShowChatInspector,
+          isOn: Binding(
+            get: { model.isChatInspectorVisible },
+            set: { model.isChatInspectorVisible = $0 }
+          )
+        )
+        .disabled(!model.isDeveloperMenuVisible)
+        Button(Vocabulary.desktopDeveloperCommandSurface) {
+          model.isDesktopSettingsPresented = true
+        }
+        .disabled(!model.isDeveloperMenuVisible)
+      }
     }
+
+    // Cmd+, (spec 3.6): the CLI-path settings screen, the account block and
+    // the Developer switch. Reachable before the CLI is configured or the
+    // user is signed in.
+    Settings {
+      DesktopSettingsView(app: model, chat: chat, account: account)
+    }
+
+    // Task 9, spec 3.6: the Developer menu's "One-shot run…" — the existing
+    // isolated-run screen, now reachable only behind Developer mode, opened
+    // as its own window rather than the mainWindowID destination it used to
+    // be. Presentation is driven entirely by `keepsOneShotWindowOpen` above,
+    // so this window body never checks `model.isDeveloperModeEnabled` on its
+    // own — that would race with the "keep it open during an active run"
+    // rule.
+    Window(Vocabulary.desktopOneShotRun, id: AgnesWindowMetrics.oneShotWindowID) {
+      ChatWorkspaceView(model: model)
+        .navigationSubtitle(Vocabulary.desktopOneShotRunLede)
+        .frame(
+          minWidth: AgnesWindowMetrics.oneShotMinWidth,
+          minHeight: AgnesWindowMetrics.oneShotMinHeight)
+    }
+    .defaultSize(
+      width: AgnesWindowMetrics.oneShotMinWidth, height: AgnesWindowMetrics.oneShotMinHeight)
   }
 }
