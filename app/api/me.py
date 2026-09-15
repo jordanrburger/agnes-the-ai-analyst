@@ -34,16 +34,40 @@ from src.repositories import audit_repo, usage_repo, users_repo
 router = APIRouter(prefix="/api/me", tags=["me"])
 
 
-#: How many onboarding steps the journey has. Named because `/api/me` and the
-#: rail's progress ring must show the same denominator.
-_JOURNEY_STEPS = (
-    "stack_setup_done",
-    "explored_stack",
-    "catalog_discovered",
-    "use_anywhere",
-    "agent_created",
-    "onboarded",
-)
+def _external_identity_for(account_id: str) -> dict | None:
+    """The caller's linked external identity (design 2026-08-28), best-effort.
+
+    Mirrors ``GET /api/me/external-identity``'s shape so `agnes whoami`'s
+    *Linked identity* line and `external_identity` JSON field keep working
+    without a second HTTP round-trip (task-7-review I-3) — same live repo
+    lookup, deliberately NOT a JWT claim, so link state stays revocable.
+
+    ``None`` when the lookup cannot answer at all: no resolvable account id
+    (e.g. an `AgentPrincipal` turn), or the feature is unavailable on this
+    instance's backend (`user_external_identities_repo` is Postgres-only,
+    A3 — on a frozen DuckDB app-state backend it raises
+    `RequiresPostgresBackend`, which must degrade this field, not the whole
+    identity answer). ``{"linked": False}`` when the lookup succeeds and
+    finds nothing.
+    """
+    if not account_id:
+        return None
+    try:
+        from src.repositories import user_external_identities_repo
+
+        row = user_external_identities_repo().get_by_user_id(account_id)
+    except Exception:  # noqa: BLE001 - identity must answer even when linkage lookup fails
+        return None
+    if row is None:
+        return {"linked": False}
+    return {
+        "linked": True,
+        "provider_type": row["provider_type"],
+        "tenant_id": row["tenant_id"],
+        "subject": row["subject"],
+        "linked_at": row["linked_at"],
+        "last_login_at": row["last_login_at"],
+    }
 
 
 @router.get("")
@@ -59,6 +83,7 @@ async def get_me(
     """
     from app.auth_context import build_auth_context
     from app.instance_config import get_instance_brand, get_instance_id, get_public_url
+    from app.services.journey import JOURNEY_STEP_KEYS
     from src.repositories import user_journey_repo
 
     auth = build_auth_context(user, request=request)
@@ -67,7 +92,13 @@ async def get_me(
         journey = user_journey_repo().get(auth.account_id)
     except Exception:  # noqa: BLE001 - identity must answer even when the journey read fails
         journey = {}
-    completed = sum(1 for key in _JOURNEY_STEPS if journey.get(key))
+    # The SAME step list the rail's onboarding card counts against
+    # (`app.services.journey.JOURNEY_STEP_KEYS`) — task-7-review C-2: a
+    # second, locally-invented step list here disagreed with the rail's own
+    # progress ring for the same user (wrong numerator, denominator matched
+    # by coincidence). `first_asked` is one of the six counted steps, so
+    # "started" collapses to "have any of them fired yet".
+    completed = sum(1 for key in JOURNEY_STEP_KEYS if journey.get(key))
     return {
         "account_id": auth.account_id,
         "name": name,
@@ -80,10 +111,11 @@ async def get_me(
         "brand": {"name": get_instance_brand()},
         "instance": {"id": get_instance_id(), "web_url": get_public_url()},
         "journey": {
-            "started": bool(journey.get("first_asked")) or completed > 0,
+            "started": completed > 0,
             "completed_steps": completed,
-            "total_steps": len(_JOURNEY_STEPS),
+            "total_steps": len(JOURNEY_STEP_KEYS),
         },
+        "external_identity": _external_identity_for(auth.account_id),
     }
 
 
