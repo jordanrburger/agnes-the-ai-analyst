@@ -493,12 +493,13 @@ class TestRunTurn:
 
 
 class _Harness:
-    """Coordinator with recording fakes for pool, control, hard_exit."""
+    """Coordinator with recording fakes for pool, control, answer, hard_exit."""
 
     def __init__(self, **kw):
         self.out = io.BytesIO()
         self.pool: list = []
         self.control: list = []
+        self.answer: list = []
         self.exits: list[int] = []
         self.coord = j.Coordinator(
             output=j.Output(self.out),
@@ -506,6 +507,9 @@ class _Harness:
             turn_runner=lambda c, op_id, text: None,
             control_runner=lambda fn: self.control.append(fn),
             pool_runner=lambda fn: (self.pool.append(fn) or True) if len(self.pool) < j.POOL_QUEUE_MAX else False,
+            answer_runner=lambda fn: (
+                (self.answer.append(fn) or True) if len(self.answer) < j.ANSWER_QUEUE_MAX else False
+            ),
             hard_exit=lambda code: self.exits.append(code),
             cli_version="test",
             **kw,
@@ -521,6 +525,10 @@ class _Harness:
     def run_control(self):
         while self.control:
             self.control.pop(0)()
+
+    def run_answer(self):
+        while self.answer:
+            self.answer.pop(0)()
 
 
 class TestHistoryAndUpload:
@@ -608,6 +616,212 @@ class TestHistoryAndUpload:
             "message": "shutting down",
             "side_effects": "possible",
         }
+
+
+_APPROVE_ANSWER_ARTIFACTS_CASES = [
+    ("approve", {"request_id": "r", "decision": "allow"}),
+    ("answer", {"request_id": "r", "answers": {"Q": "A"}, "dismissed": False}),
+    ("artifacts", {}),
+]
+
+
+class TestApproveAnswerArtifacts:
+    """Fix-round-1 (task-9 review, Finding 2): coordinator invariants for the
+    answer lane (`approve`/`answer`/`artifacts`), mirroring the equivalent
+    `history`/`upload` tests above, plus the previously-untested
+    `_run_answer`/`_run_artifacts` branches the review named (transport
+    error, non-dict body, every distinguished status).
+    """
+
+    def test_approve_posts_decision_and_result_carries_reason_when_present(self, monkeypatch):
+        h = _Harness()
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen.update(path=path, json=kw["json"])
+            return _FakeResp(202, {"delivered": False, "outcome": "failed", "reason": "unknown_request"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "appr-1", "decision": "allow"}))
+        h.run_answer()
+        assert seen == {"path": "/api/v1/sessions/s1/approvals/appr-1", "json": {"decision": "allow"}}
+        r = h.records()[-1]
+        assert r["type"] == "OP_RESULT" and r["op"] == "approve"
+        assert r["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    def test_approve_result_omits_reason_when_absent(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(
+            j, "api_post", lambda *a, **kw: _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+        )
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "appr-1", "decision": "allow"}))
+        h.run_answer()
+        assert h.records()[-1]["result"] == {"delivered": True, "outcome": "accepted_local"}
+
+    def test_answer_posts_answers_payload(self, monkeypatch):
+        h = _Harness()
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen.update(path=path, json=kw["json"])
+            return _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-1", "answers": {"Q": "A"}, "dismissed": False}))
+        h.run_answer()
+        assert seen == {"path": "/api/v1/sessions/s1/questions/ques-1", "json": {"answers": {"Q": "A"}}}
+
+    def test_answer_dismissed_posts_dismissed_payload(self, monkeypatch):
+        h = _Harness()
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen.update(json=kw["json"])
+            return _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-1", "answers": None, "dismissed": True}))
+        h.run_answer()
+        assert seen == {"json": {"dismissed": True}}
+
+    @pytest.mark.parametrize("status", [400, 404, 409, 500])
+    def test_approve_http_error_every_distinguished_status(self, monkeypatch, status):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: _FakeResp(status, {"detail": {"code": "x"}}))
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and r["status"] == status
+
+    def test_approve_transport_error(self, monkeypatch):
+        h = _Harness()
+
+        def fake_post(*a, **kw):
+            raise AgnesTransportError("boom")
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and r["reason"] == "deadline" and r["side_effects"] == "possible"
+
+    def test_approve_non_dict_body_is_http_error(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: _FakeResp(202, ["not", "a", "dict"]))
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and "not a JSON object" in r["message"]
+
+    def test_answer_transport_error(self, monkeypatch):
+        h = _Harness()
+
+        def fake_post(*a, **kw):
+            raise AgnesTransportError("boom")
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "r", "answers": {"Q": "A"}, "dismissed": False}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error"
+
+    def test_artifacts_returns_envelope(self, monkeypatch):
+        h = _Harness()
+        body = {"data": [{"id": "ar1"}], "has_more": True, "next_cursor": "c2"}
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(200, body))
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["type"] == "OP_RESULT" and r["op"] == "artifacts"
+        assert r["result"] == body
+
+    def test_artifacts_transport_error(self, monkeypatch):
+        h = _Harness()
+
+        def fake_get(*a, **kw):
+            raise AgnesTransportError("boom")
+
+        monkeypatch.setattr(j, "api_get", fake_get)
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and r["reason"] == "deadline"
+
+    def test_artifacts_non_dict_body_is_http_error(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(200, "oops"))
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and "not a JSON object" in r["message"]
+
+    @pytest.mark.parametrize("status", [404, 500])
+    def test_artifacts_http_error_every_distinguished_status(self, monkeypatch, status):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(status, {"detail": "x"}))
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and r["status"] == status
+
+    # ---- coordinator invariants: outstanding claim, closing guard, nothing after CLI_EXIT
+
+    @pytest.mark.parametrize("op,fields", _APPROVE_ANSWER_ARTIFACTS_CASES)
+    def test_op_is_claimed_in_outstanding_before_dispatch(self, op, fields):
+        h = _Harness()
+        h.coord.handle(j.Command(op, "x1", fields))
+        assert h.coord.outstanding == {"x1": op}
+
+    @pytest.mark.parametrize("op,fields", _APPROVE_ANSWER_ARTIFACTS_CASES)
+    def test_shutdown_claims_a_queued_op_and_writes_its_terminal_record(self, monkeypatch, op, fields):
+        h = _Harness()
+        monkeypatch.setattr(
+            j, "api_post", lambda *a, **kw: _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+        )
+        monkeypatch.setattr(
+            j, "api_get", lambda *a, **kw: _FakeResp(200, {"data": [], "has_more": False, "next_cursor": None})
+        )
+        h.coord.handle(j.Command(op, "x1", fields))
+        h.coord.shutdown("exit", 0)
+        r = next(r for r in h.records() if r["op_id"] == "x1")
+        assert r["type"] == "CLI_ERROR" and r["code"] == "transport_error" and r["reason"] == "closing"
+        n = len(h.records())
+        h.run_answer()  # a late job racing shutdown must emit nothing further
+        assert len(h.records()) == n
+
+    @pytest.mark.parametrize("op,fields", _APPROVE_ANSWER_ARTIFACTS_CASES)
+    def test_op_while_closing_emits_nothing(self, op, fields):
+        h = _Harness()
+        h.coord.phase = "closing"
+        h.coord.handle(j.Command(op, "x1", fields))
+        assert h.records() == [] and h.coord.outstanding == {}
+
+    @pytest.mark.parametrize("op,fields", _APPROVE_ANSWER_ARTIFACTS_CASES)
+    def test_op_after_exit_is_a_noop(self, op, fields):
+        h = _Harness()
+        h.coord.exited = True
+        h.coord.handle(j.Command(op, "x1", fields))
+        assert h.records() == []
+
+    def test_answer_lane_queue_full_is_reported_as_busy(self):
+        h = _Harness()
+        for i in range(j.ANSWER_QUEUE_MAX + 1):
+            h.coord.handle(j.Command("approve", f"a{i}", {"request_id": "r", "decision": "allow"}))
+        assert h.records()[-1]["reason"] == "busy"
+
+    def test_answer_lane_unavailable_is_reported_as_busy(self):
+        """`answer_runner=None` (never wired) refuses outright, same `busy` shape."""
+        out = io.BytesIO()
+        coord = j.Coordinator(
+            output=j.Output(out),
+            session_id="s1",
+            turn_runner=lambda c, op_id, text: None,
+            control_runner=lambda fn: None,
+            answer_runner=None,
+            cli_version="test",
+        )
+        coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        assert _records(out)[-1]["reason"] == "busy"
 
 
 class TestDelete:

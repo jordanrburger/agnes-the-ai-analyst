@@ -49,6 +49,21 @@ CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit", "approv
 POOL_QUEUE_MAX = 8
 POOL_SIZE = 2
 UPLOAD_QUEUE_MAX = POOL_QUEUE_MAX  # upload gets its own dedicated single-thread lane, same backpressure
+# `approve`/`answer`/`artifacts` get their own bounded, single-flight lane
+# (task-9 review round 1, Finding 1) so a burst of them can never delay a
+# `cancel`/`delete` dispatch on the control lane. Bounded rather than
+# unbounded like the control lane: past this depth the op is refused
+# outright with `CLI_ERROR reason="busy"` instead of queued, since a human
+# looking at an approval/question card needs a prompt answer, not a
+# silently growing backlog.
+ANSWER_QUEUE_MAX = 4
+
+# The server-side decision vocabulary an `approve` op may carry, mirrored
+# from `app/chat/manager.py::APPROVAL_DECISIONS` (also
+# `app/chat/runner.py::APPROVAL_DECISIONS`) — the CLI cannot import those
+# modules, so this is a deliberate, named, test-pinned copy rather than an
+# inline literal.
+APPROVAL_DECISIONS = ("allow", "allow_session", "deny")
 
 # reason -> exit code for a signal-triggered shutdown; the single source of
 # truth so `_install_signal_handlers` and `_main_loop` never duplicate 130/143.
@@ -161,8 +176,8 @@ def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
         decision = obj.get("decision")
         if decision is None:
             return Rejected("missing_field", op_id, None, "approve requires decision")
-        if decision not in ("allow", "allow_session", "deny"):
-            return Rejected("invalid_field", op_id, None, "decision must be allow, allow_session or deny")
+        if decision not in APPROVAL_DECISIONS:
+            return Rejected("invalid_field", op_id, None, f"decision must be one of {APPROVAL_DECISIONS}")
         fields.update(request_id=rid, decision=decision)
     elif op == "answer":
         rid = obj.get("request_id")
@@ -174,7 +189,15 @@ def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
         dismissed = obj.get("dismissed")
         if answers is None and dismissed is None:
             return Rejected("missing_field", op_id, None, "answer requires answers or dismissed")
-        has_answers = isinstance(answers, dict) and bool(answers)
+        # Type-checked ahead of the arity check below, so a wrong-typed value
+        # (e.g. `dismissed: "yes"`) is reported as the type error it is,
+        # rather than silently reinterpreted as "not dismissed" (review
+        # round-1 Finding 5) or folded into the generic arity message.
+        if answers is not None and not isinstance(answers, dict):
+            return Rejected("invalid_field", op_id, None, "answers must be an object")
+        if dismissed is not None and not isinstance(dismissed, bool):
+            return Rejected("invalid_field", op_id, None, "dismissed must be a boolean")
+        has_answers = bool(answers)
         wants_dismiss = dismissed is True
         # Exactly one, mirroring the route's own `400 invalid_answer`: both is
         # a contradiction, neither is an empty command.
@@ -512,12 +535,17 @@ class Coordinator:
     locally (never touching the network) if the turn concludes first.
 
     `outstanding` maps op_id -> op name for every queued/running `history`/
-    `upload` pool job, so `shutdown` can claim terminal-record ownership of
-    each one. `pool_runner` (history), `upload_runner` (upload's own lane —
-    defaults to `pool_runner` when not given, which is what every test that
-    only injects `pool_runner` gets), `control_runner` and `hard_exit` are
-    injected so tests can substitute recorders for the real thread pools
-    and `os._exit`; a `None` runner refuses every op that would use it.
+    `upload`/`approve`/`answer`/`artifacts` job — any op run off the main
+    thread through one of the lanes below — so `shutdown` can claim
+    terminal-record ownership of each one. `pool_runner` (history),
+    `upload_runner` (upload's own lane — defaults to `pool_runner` when not
+    given, which is what every test that only injects `pool_runner` gets),
+    `answer_runner` (`approve`/`answer`/`artifacts`'s own bounded,
+    single-flight lane — split from the control lane in task-9 review round
+    1, Finding 1, so a burst of them can never delay a `cancel`/`delete`
+    dispatch), `control_runner` (`cancel`/`delete` only) and `hard_exit` are
+    injected so tests can substitute recorders for the real thread pools and
+    `os._exit`; a `None` runner refuses every op that would use it.
     """
 
     def __init__(
@@ -530,6 +558,7 @@ class Coordinator:
         archived: bool = False,
         pool_runner: Callable[[Callable[[], None]], bool] | None = None,
         upload_runner: Callable[[Callable[[], None]], bool] | None = None,
+        answer_runner: Callable[[Callable[[], None]], bool] | None = None,
         hard_exit: Callable[[int], None] = _hard_exit,
         cli_version: str = "unknown",
         signal_state: _SignalState | None = None,
@@ -541,6 +570,7 @@ class Coordinator:
         self.archived = archived
         self.pool_runner = pool_runner
         self.upload_runner = upload_runner if upload_runner is not None else pool_runner
+        self.answer_runner = answer_runner
         self.hard_exit = hard_exit
         self.cli_version = cli_version
         # Own a private `_SignalState` by default so a `Coordinator` built
@@ -796,24 +826,46 @@ class Coordinator:
         path, kind, as_table = cmd.fields["path"], cmd.fields["kind"], cmd.fields["as_table"]
         self._submit_pool_op(op_id, "upload", lambda: self._run_upload(op_id, path, kind, as_table), self.upload_runner)
 
-    def _submit_control_op(self, op_id: str, op: str, job: Callable[[], None]) -> None:
-        """Enqueue one `approve`/`answer` job on the control lane.
+    def _submit_answer_op(self, op_id: str, op: str, job: Callable[[], None]) -> None:
+        """Enqueue one `approve`/`answer`/`artifacts` job on their own bounded, single-flight lane.
 
-        The control lane is FIFO and unbounded (unlike the pool lanes), so
-        there is no `queue_full`; the `closing` guard and the `outstanding`
-        claim are the same as `_submit_pool_op`'s, and for the same reason —
-        `shutdown` must be able to see and terminate a job it raced.
+        Split out from the shared control lane (task-9 review round 1,
+        Finding 1): `cancel`/`delete` must never wait behind a burst of these
+        human-input-facing ops, so they get a dedicated single thread with a
+        bounded queue (`ANSWER_QUEUE_MAX`) instead of the control lane's
+        unbounded one. Past that bound the op is refused outright with
+        `CLI_ERROR reason="busy"` rather than queued — same shape as
+        `_submit_pool_op`'s `queue_full`, but a distinct, documented reason
+        (`docs/cli-chat-jsonl.md`) since this lane's backpressure is
+        deliberate depth-`ANSWER_QUEUE_MAX` semantics, not the pool's. Still
+        goes through `outstanding` before dispatch, so `shutdown` can claim
+        and terminal-record it exactly like every other queued op — the
+        `closing` guard and the claim-before-dispatch ordering are the same
+        as `_submit_pool_op`'s, and for the same reason.
         """
         with self.lock:
             if self.phase == "closing":
                 return
+            if self.answer_runner is None:
+                return self.emit_locked(
+                    cli_error(
+                        op_id, op, "bad_request", "the approve/answer/artifacts lane is unavailable", reason="busy"
+                    )
+                )
             self.outstanding[op_id] = op
-            runner = self.control_runner
-        runner(job)
+            runner = self.answer_runner
+        if runner(job):
+            return
+        with self.lock:
+            self.outstanding.pop(op_id, None)
+            if op_id not in self.consumed:
+                self.emit_locked(
+                    cli_error(op_id, op, "bad_request", "the approve/answer/artifacts queue is full", reason="busy")
+                )
 
     def _op_approve(self, cmd: Command) -> None:
         op_id, rid, decision = cmd.op_id, cmd.fields["request_id"], cmd.fields["decision"]
-        self._submit_control_op(
+        self._submit_answer_op(
             op_id,
             "approve",
             lambda: self._run_answer(op_id, "approve", f"approvals/{quote(rid, safe='')}", {"decision": decision}),
@@ -822,17 +874,17 @@ class Coordinator:
     def _op_answer(self, cmd: Command) -> None:
         op_id, rid = cmd.op_id, cmd.fields["request_id"]
         payload = {"dismissed": True} if cmd.fields["dismissed"] else {"answers": cmd.fields["answers"]}
-        self._submit_control_op(
+        self._submit_answer_op(
             op_id,
             "answer",
             lambda: self._run_answer(op_id, "answer", f"questions/{quote(rid, safe='')}", payload),
         )
 
     def _op_artifacts(self, cmd: Command) -> None:
-        self._submit_pool_op(cmd.op_id, "artifacts", lambda: self._run_artifacts(cmd.op_id), self.pool_runner)
+        self._submit_answer_op(cmd.op_id, "artifacts", lambda: self._run_artifacts(cmd.op_id))
 
     def _run_answer(self, op_id: str, op: str, suffix: str, payload: dict) -> None:
-        """Control-lane worker body for `approve`/`answer`.
+        """Answer-lane worker body for `approve`/`answer`.
 
         `CANCEL_DEADLINE_S`, not `HISTORY_DEADLINE_S`: like a cancel this is a
         small control POST whose whole value is being timely — a card the user
@@ -875,9 +927,16 @@ class Coordinator:
                     op_id, op, "http_error", f"{op} response was not a JSON object", status=resp.status_code, body=body
                 ),
             )
-        self._finish_pool_op(
-            op_id, op_result(op_id, op, {"delivered": bool(body.get("delivered")), "outcome": body.get("outcome")})
-        )
+        # `reason` is present on the wire only when the route has one to give
+        # (spec Decision 5, e.g. `outcome: "failed", reason: "unknown_request"`
+        # for an id the destination no longer recognizes) — carried through
+        # rather than dropped (task-9 review round 1, Finding 3), since it is
+        # the client's only signal for "this card is gone, do not re-POST" vs.
+        # "unconfirmed, may already be applied".
+        result = {"delivered": bool(body.get("delivered")), "outcome": body.get("outcome")}
+        if "reason" in body:
+            result["reason"] = body["reason"]
+        self._finish_pool_op(op_id, op_result(op_id, op, result))
 
     def _run_artifacts(self, op_id: str) -> None:
         """Pool worker body for `artifacts`: `GET /sessions/{id}/artifacts`.
@@ -978,7 +1037,13 @@ class Coordinator:
                 self.emit_locked(cli_error(op_id, op, "bad_request", "the command pool is full", reason="queue_full"))
 
     def _finish_pool_op(self, op_id: str, record: dict) -> None:
-        """Write a pool job's terminal record exactly once.
+        """Write a lane job's terminal record exactly once.
+
+        Despite the name (kept for `history`/`upload`, its original callers),
+        this is the shared terminal-write path for every off-thread op,
+        including `approve`/`answer`/`artifacts` on the answer lane
+        (`_run_answer`, `_run_artifacts`) — "pool" here means "any lane-run
+        op", not specifically the `history`/`upload` worker pool.
 
         A no-op when `shutdown` already claimed `op_id` (removed it from
         `outstanding`, added it to `consumed`, and written its own
@@ -1236,7 +1301,7 @@ class Coordinator:
                 pc = self.pending_cancel
                 pc["resolved"] = True
                 self._safe_write(op_result(pc["op_id"], "cancel", {"request_sent": pc["dispatched"], "applied": None}))
-            for op_id, op in list(self.outstanding.items()):  # queued or running pool work, insertion order
+            for op_id, op in list(self.outstanding.items()):  # queued or running lane work, insertion order
                 self.consumed.add(op_id)
                 self._safe_write(
                     cli_error(op_id, op, "transport_error", "shutting down", reason="closing", side_effects="possible")
@@ -1439,7 +1504,14 @@ def _signal_during_startup(out: Output, reason: str, created: str | None) -> int
 
 
 class _ControlWorker:
-    """One daemon thread, FIFO: `cancel` and `delete` never wait behind uploads.
+    """One daemon thread, FIFO, unbounded: `cancel` and `delete` never wait behind uploads.
+
+    Carries only `cancel`/`delete` now — `approve`/`answer`/`artifacts` moved
+    to their own `_AnswerWorker` lane below in task-9 review round 1 (Finding
+    1), precisely so a burst of those could never again share this queue and
+    delay a `cancel`/`delete` dispatch by their combined deadline. Unbounded
+    is still the right choice for THIS lane: `cancel`/`delete` are rare,
+    user-driven, single-shot ops, not something a client bursts.
 
     Wraps each job so an unexpected `BaseException` escaping it (notably
     `RedirectHardStop`, raised by the shared client's response hook) becomes
@@ -1455,6 +1527,48 @@ class _ControlWorker:
 
     def submit(self, fn: Callable[[], None]) -> None:
         self._q.put(fn)
+
+    def _run(self) -> None:
+        while True:
+            fn = self._q.get()
+            try:
+                fn()
+            except BaseException as exc:  # noqa: BLE001 - handed to fatal_from_worker, never swallowed
+                if self.coord is not None:
+                    self.coord.fatal_from_worker(exc)
+
+
+class _AnswerWorker:
+    """One daemon thread, single-flight, bounded queue: `approve`/`answer`/`artifacts`.
+
+    Split out from `_ControlWorker` (task-9 review round 1, Finding 1): those
+    three human-input-facing ops used to share the control lane with
+    `cancel`/`delete`, so a burst of slow `approve`/`answer` POSTs could delay
+    a `cancel` dispatch by their combined `CANCEL_DEADLINE_S`. This lane is
+    bounded (`ANSWER_QUEUE_MAX`) rather than growing without limit — past the
+    bound, `Coordinator._submit_answer_op` refuses the op outright
+    (`CLI_ERROR reason="busy"`) instead of queuing it, since a human looking
+    at an approval/question card needs a prompt answer, not a silently
+    growing backlog. `coord` mirrors `_ControlWorker.coord`/`_Pool.coord`:
+    `None` at construction (built before the `Coordinator` it serves exists —
+    see `run_jsonl`), set once the `Coordinator` is constructed. `_run` wraps
+    every job the same way `_ControlWorker._run`/`_Pool._run` do: an uncaught
+    `BaseException` escaping a job becomes `FATAL` via the coordinator rather
+    than silently killing this thread, which would otherwise strand every op
+    still queued behind it with no terminal record ever written.
+    """
+
+    def __init__(self) -> None:
+        self._q: queue.Queue[Callable[[], None]] = queue.Queue(maxsize=ANSWER_QUEUE_MAX)
+        self.coord: Coordinator | None = None
+        threading.Thread(target=self._run, daemon=True, name="agnes-chat-answer").start()
+
+    def submit(self, fn: Callable[[], None]) -> bool:
+        try:
+            self._q.put_nowait(fn)
+            return True
+        except queue.Full:
+            return False
 
     def _run(self) -> None:
         while True:
@@ -1674,6 +1788,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
 
     pool = _Pool()
     control = _ControlWorker()
+    answer_worker = _AnswerWorker()
     coord = Coordinator(
         output=out,
         session_id=session_id,
@@ -1681,6 +1796,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
         control_runner=control.submit,
         pool_runner=pool.submit,
         upload_runner=pool.submit_upload,
+        answer_runner=answer_worker.submit,
         hard_exit=_hard_exit,
         cli_version=cli_version,
         archived=body.get("state") == "archived",
@@ -1688,6 +1804,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     )
     control.coord = coord
     pool.coord = coord
+    answer_worker.coord = coord
 
     lines: queue.Queue[bytes | None] = queue.Queue()
     threading.Thread(

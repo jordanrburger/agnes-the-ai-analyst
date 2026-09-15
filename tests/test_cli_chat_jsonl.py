@@ -253,6 +253,35 @@ class TestParseHumanInputOps:
 
         assert j.parse_command(b'{"op":"artifacts","op_id":"f1"}', set()).fields == {}
 
+    def test_approval_decisions_matches_the_servers_own_vocabulary(self):
+        """Fix-round-1 (task-9 review, minor 4): a named, test-pinned copy of
+        the server-side vocabulary, not a bare inline literal — pinned
+        against both server-side copies so a future addition there is caught
+        here instead of silently drifting."""
+        import cli.commands.chat_jsonl as j
+        from app.chat import manager, runner
+
+        assert j.APPROVAL_DECISIONS == runner.APPROVAL_DECISIONS == manager.APPROVAL_DECISIONS
+
+    def test_answer_dismissed_must_be_a_bool(self):
+        """Fix-round-1 (task-9 review, minor 5): a non-bool `dismissed` used
+        to be silently reinterpreted as "not dismissed" instead of rejected —
+        the same class of input `interactive` already rejects two branches up."""
+        import cli.commands.chat_jsonl as j
+
+        rej = j.parse_command(
+            b'{"op":"answer","op_id":"q1","request_id":"r","answers":{"Q":"A"},"dismissed":"yes"}', set()
+        )
+        assert rej.reason == "invalid_field"
+
+    def test_answer_answers_must_be_an_object(self):
+        """Fix-round-1 (task-9 review, minor 5): a wrong-typed `answers` is a
+        type error, not the generic arity message."""
+        import cli.commands.chat_jsonl as j
+
+        rej = j.parse_command(b'{"op":"answer","op_id":"q1","request_id":"r","answers":"text"}', set())
+        assert rej.reason == "invalid_field"
+
 
 class TestHumanInput:
     def test_an_interactive_send_asks_the_server_for_interactivity(self, fake, child_factory):
@@ -289,6 +318,18 @@ class TestHumanInput:
         assert posted == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})]
         fake.release.set()  # let the held turn finish so teardown is quiet
         c.read_until("TURN_END", "t1")
+
+    def test_approve_result_carries_the_servers_reason_when_present(self, fake, child_factory):
+        """Fix-round-1 (task-9 review, Finding 3): a `failed` outcome's
+        `reason` (e.g. `unknown_request` for an id the destination no longer
+        recognizes, spec Decision 5) is the client's only signal for "this
+        card is gone, do not re-POST" — it must not be dropped."""
+        fake.script["approve_body"] = {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        recs = c.read_until("OP_RESULT", "a1")
+        assert recs[-1]["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
 
     def test_a_request_id_is_percent_encoded_into_the_path(self, fake, child_factory):
         """`request_id` is server-supplied but reaches us over the wire — it is
@@ -345,7 +386,7 @@ class TestHumanInput:
 
     def test_both_the_op_result_and_the_resolution_event_arrive(self, fake, child_factory):
         """Order between them is NOT a contract — the `OP_RESULT` is an HTTP
-        response on the control lane and the `*_RESOLVED` rides the turn's SSE
+        response on the answer lane and the `*_RESOLVED` rides the turn's SSE
         stream, two connections with no ordering between them (documented in
         `docs/cli-chat-jsonl.md`, deliberately not asserted). What IS pinned:
         the client gets both, and reconciles them by `request_id`."""
@@ -364,6 +405,80 @@ class TestHumanInput:
         assert results and results[0]["result"]["delivered"] is True
         resolved = [r for r in seen if r["type"] == "EVENT" and r["event"]["type"] == "APPROVAL_RESOLVED"]
         assert resolved and resolved[0]["event"]["request_id"] == "appr-1"
+
+
+def _read_op_results_for(c: Child, op_ids: set, timeout: float = 10) -> None:
+    """Consume records until an `OP_RESULT` has been seen for every `op_ids`.
+
+    Order-independent, unlike chaining `Child.read_until` per id: once the
+    answer lane's hold is released, several queued jobs can finish and race
+    a `cancel`'s own ack with no ordering between them, and `read_until`
+    silently drops any non-matching record it passes on the way to its own
+    target — a record for a LATER id in the loop would be discarded before
+    that later call ever runs.
+    """
+    remaining = set(op_ids)
+    deadline = time.monotonic() + timeout
+    while remaining:
+        left = deadline - time.monotonic()
+        assert left > 0, f"never saw OP_RESULT for {remaining!r}"
+        rec = c.read(timeout=left)
+        if rec.get("type") == "OP_RESULT":
+            remaining.discard(rec["op_id"])
+
+
+class TestAnswerLane:
+    """Fix-round-1 (task-9 review): `approve`/`answer`/`artifacts` moved off
+    the control lane onto their own bounded, single-flight lane (Finding 1),
+    so a backlog of them can never delay a `cancel`/`delete` dispatch.
+    """
+
+    def test_cancel_is_not_delayed_by_a_backlog_of_slow_answers(self, fake, child_factory):
+        fake.script["answer_hold"] = threading.Event()
+        fake.script["turns"] = [_held_turn()]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "x"})
+        c.read_until("EVENT", "t1")
+        c.read()  # two events out, server now holds the turn
+        # Three slow answers: the first occupies the lane's single worker
+        # (blocked on `answer_hold`), the other two sit in its bounded queue.
+        for i in range(3):
+            c.send({"op": "answer", "op_id": f"q{i}", "request_id": "ques-1", "dismissed": True})
+        c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
+        assert fake.cancel_received.wait(5), "cancel was delayed behind the answer-lane backlog"
+        fake.script["answer_hold"].set()
+        _read_op_results_for(c, {"q0", "q1", "q2", "c1"})
+        fake.release.set()
+        c.read_until("TURN_END", "t1")
+
+    def test_overflow_past_the_bound_is_rejected_with_busy(self, fake, child_factory):
+        import cli.commands.chat_jsonl as j
+
+        fake.script["answer_hold"] = threading.Event()
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "approve", "op_id": "a0", "request_id": "r", "decision": "allow"})
+        # Wait for `a0` to actually be dequeued and its POST dispatched
+        # (visible on `fake.requests` the instant the request arrives, before
+        # `answer_hold` blocks the response) — otherwise a fast-enough test
+        # process could submit every op before the lane's one worker thread
+        # gets scheduled to dequeue the first, overflowing the bounded queue
+        # one op earlier than the boundary this test means to pin.
+        deadline = time.monotonic() + 5
+        while not any(p.endswith("/approvals/r") for _, p, _ in fake.requests):
+            assert time.monotonic() < deadline, "the first approve never reached the server"
+            time.sleep(0.01)
+        # `a0` is now running (blocked on `answer_hold`); the queue can hold
+        # `ANSWER_QUEUE_MAX` more before it is full.
+        ids = [f"a{i}" for i in range(1, j.ANSWER_QUEUE_MAX + 1)]
+        for op_id in ids:
+            c.send({"op": "approve", "op_id": op_id, "request_id": "r", "decision": "allow"})
+        c.send({"op": "approve", "op_id": "overflow", "request_id": "r", "decision": "allow"})
+        rec = c.read_until("CLI_ERROR", "overflow")[-1]
+        assert rec["reason"] == "busy"
+        fake.script["answer_hold"].set()
+        _read_op_results_for(c, {"a0", *ids})
 
 
 class TestStartup:
@@ -720,9 +835,10 @@ class TestGoldenTranscripts:
     macOS desktop's Swift parser tests.
 
     Every scenario here mirrors an existing one above (`TestTurns`,
-    `TestCancel`, `TestNonTurnAndShutdown`) with the same `fake.script`
-    setups; this class exists only to pin the exact resulting wire records
-    into fixture files via `_record_transcript`. Regenerate all eight with:
+    `TestCancel`, `TestNonTurnAndShutdown`, `TestHumanInput`) with the same
+    `fake.script` setups; this class exists only to pin the exact resulting
+    wire records into fixture files via `_record_transcript`. Regenerate all
+    ten with:
 
         AGNES_REGEN_GOLDENS=1 .venv/bin/pytest tests/test_cli_chat_jsonl.py -k Golden -q
 

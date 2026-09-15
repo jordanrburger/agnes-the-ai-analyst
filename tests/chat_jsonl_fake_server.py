@@ -164,8 +164,12 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/messages"):
             return self._stream_turn(s)
         if "/approvals/" in self.path:
+            if s.script.get("answer_hold") is not None:
+                s.script["answer_hold"].wait(30)
             return self._json(s.script["approve_status"], s.script["approve_body"])
         if "/questions/" in self.path:
+            if s.script.get("answer_hold") is not None:
+                s.script["answer_hold"].wait(30)
             return self._json(s.script["answer_status"], s.script["answer_body"])
         if self.path.endswith("/cancel"):
             # Set BEFORE the hold: the CLI's local pending-cancel reservation
@@ -279,8 +283,11 @@ class FakeAgnes:
     `.release` (cleared at the start of every turn) is the one shared
     "continue streaming" gate a turn's `hold_after` blocks on;
     `create_hold` / `messages_hold` / `upload_hold` / `cancel_hold` /
-    `delete_hold` are per-scenario `threading.Event`s the test installs
-    into `.script` to hold a specific request open at a specific point.
+    `delete_hold` / `answer_hold` are per-scenario `threading.Event`s the
+    test installs into `.script` to hold a specific request open at a
+    specific point (`answer_hold` blocks both `/approvals/` and
+    `/questions/` responses, for exercising the CLI's answer-lane
+    backpressure).
     `.cancel_received` is set the instant a `/cancel` request arrives
     (before any `cancel_hold` wait) — a test can block on it for a
     deterministic proof that the CLI's local pending-cancel state is
@@ -323,6 +330,7 @@ class FakeAgnes:
             "approve_body": {"delivered": True, "outcome": "accepted_local"},
             "answer_status": 202,
             "answer_body": {"delivered": True, "outcome": "accepted_local"},
+            "answer_hold": None,
             "artifacts_status": 200,
             "artifacts_body": {"data": [], "has_more": False, "next_cursor": None},
         }
