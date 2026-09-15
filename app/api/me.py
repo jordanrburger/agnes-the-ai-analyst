@@ -22,7 +22,7 @@ origin: docs/brainstorms/home-page-requirements.md §2 + §6.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -32,6 +32,59 @@ from app.auth.dependencies import get_current_user
 from src.repositories import audit_repo, usage_repo, users_repo
 
 router = APIRouter(prefix="/api/me", tags=["me"])
+
+
+#: How many onboarding steps the journey has. Named because `/api/me` and the
+#: rail's progress ring must show the same denominator.
+_JOURNEY_STEPS = (
+    "stack_setup_done",
+    "explored_stack",
+    "catalog_discovered",
+    "use_anywhere",
+    "agent_created",
+    "onboarded",
+)
+
+
+@router.get("")
+async def get_me(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Who the caller is and what this instance offers them (spec §5.5).
+
+    Composes the session principal, the feature flags the rail template
+    already evaluates, and the journey — so a client never has to scrape the
+    rail to learn whether Agents or News exist for this account.
+    """
+    from app.auth_context import build_auth_context
+    from app.instance_config import get_instance_brand, get_instance_id, get_public_url
+    from src.repositories import user_journey_repo
+
+    auth = build_auth_context(user, request=request)
+    name = str(user.get("name") or "") if isinstance(user, dict) else ""
+    try:
+        journey = user_journey_repo().get(auth.account_id)
+    except Exception:  # noqa: BLE001 - identity must answer even when the journey read fails
+        journey = {}
+    completed = sum(1 for key in _JOURNEY_STEPS if journey.get(key))
+    return {
+        "account_id": auth.account_id,
+        "name": name,
+        "first_name": name.split()[0] if name.split() else "",
+        "email": auth.email,
+        "is_admin": auth.is_admin,
+        "admin_elevated": auth.admin_elevated,
+        "credential": auth.credential,
+        "features": auth.features,
+        "brand": {"name": get_instance_brand()},
+        "instance": {"id": get_instance_id(), "web_url": get_public_url()},
+        "journey": {
+            "started": bool(journey.get("first_asked")) or completed > 0,
+            "completed_steps": completed,
+            "total_steps": len(_JOURNEY_STEPS),
+        },
+    }
 
 
 class OnboardedRequest(BaseModel):
@@ -194,7 +247,7 @@ def compute_home_stats(user: dict, window: str = "24h") -> dict:
 
     username = _username_for_stats(user)
     uid = user.get("id") or ""
-    since = datetime.now(timezone.utc) - delta
+    since = datetime.now(UTC) - delta
 
     stats = usage_repo().home_stats(uid, username, since)
     user_row = users_repo().get_by_id(uid) if uid else None

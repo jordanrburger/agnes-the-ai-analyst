@@ -3,20 +3,19 @@
 import socket
 
 import httpx
-
-from cli.server_moved import is_redirect, moved_server_message
 import typer
 
 from cli.client import api_post
 from cli.config import (
-    save_token,
     clear_token,
-    get_token,
     get_server_url,
+    get_token,
+    load_config,
     resolve_server_url,
     save_config,
-    load_config,
+    save_token,
 )
+from cli.server_moved import is_redirect, moved_server_message
 
 auth_app = typer.Typer(help="Authentication commands")
 
@@ -253,6 +252,19 @@ def _fetch_external_identity():
     except Exception:
         pass
     return None
+
+
+def _fetch_me() -> dict:
+    """The caller's identity + this instance's offering, from ``GET /api/me``
+    (spec §5.5). Raises ``V2ClientError`` (the CLI's typed-error shape) on
+    any non-2xx response — unlike ``_fetch_external_identity``, whoami's
+    primary body is not optional, so a failed fetch must surface as a
+    failure rather than silently degrading."""
+    from cli.v2_client import api_get_json
+
+    return api_get_json("/api/me")
+
+
 def _whoami_sandbox() -> None:
     """`agnes auth whoami` inside a chat sandbox (AGNES_SESSION_ID set, no token).
 
@@ -299,7 +311,15 @@ def _whoami_sandbox() -> None:
 
 @auth_app.command()
 def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """Show current user info."""
+    """Show current user info (spec §5.5).
+
+    Primary source is `GET /api/me` — the caller's identity plus what this
+    instance offers them (features, brand, journey). Falls back to decoding
+    the stored JWT locally when that call fails (offline, an older server
+    with no `/api/me`, or a token the server outright rejects), so
+    `agnes whoami` stays useful without a live connection — the same
+    best-effort posture `_fetch_external_identity` already uses.
+    """
     import os
 
     token = get_token()
@@ -309,6 +329,26 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             return
         typer.echo("Not logged in. Run: agnes login")
         raise typer.Exit(1)
+
+    try:
+        body = _fetch_me()
+    except Exception:
+        body = None
+
+    if body is not None:
+        from cli.token_status import format_status_line
+
+        if as_json:
+            import json as _json
+
+            typer.echo(_json.dumps(body, indent=2, default=str))
+            return
+        typer.echo(f"Name: {body.get('name') or 'unknown'}")
+        typer.echo(f"Email: {body.get('email', 'unknown')}")
+        web_url = (body.get("instance") or {}).get("web_url") or get_server_url()
+        typer.echo(f"Instance: {web_url}")
+        typer.echo(f"Token: {format_status_line(token)}")
+        return
 
     import jwt
 
@@ -378,6 +418,7 @@ def import_token(
         agnes auth import-token --token "$AGNES_PAT" --server https://agnes.example.com
     """
     import os
+
     import jwt as pyjwt
 
     # 1) Seed server URL so the verify call below uses the right base URL.

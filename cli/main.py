@@ -24,53 +24,53 @@ if sys.platform == "win32":
     except (AttributeError, OSError):
         pass
 
+from cli.commands.admin import admin_app
+from cli.commands.agent import agent_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
+from cli.commands.catalog import catalog_app
 from cli.commands.chat import chat_app
+from cli.commands.collections import collections_app
+from cli.commands.config import config_app
+from cli.commands.connectors import connectors_app
+from cli.commands.data_apps import data_apps_app
+from cli.commands.describe import describe
+from cli.commands.diagnose import diagnose_app
+from cli.commands.disk_info import disk_info_app
+from cli.commands.docs import docs_app
+from cli.commands.doctor import doctor_app
+from cli.commands.explore import explore_app
+from cli.commands.facts import facts_app
+from cli.commands.global_scope import global_app
+from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
+from cli.commands.issue import issue_app
+from cli.commands.library import library_app
 from cli.commands.mark_private import mark_private_app
+from cli.commands.marketplace import marketplace_app
+from cli.commands.mcp import mcp_app
+from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
 from cli.commands.onboarded import onboarded_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
-from cli.commands.refresh_marketplace import refresh_marketplace_app
-from cli.commands.statusline import statusline_app
-from cli.commands.update_workspace import update_workspace_app
-from cli.commands.update import update_app
 from cli.commands.query import query_command
-from cli.commands.status import status_app
-from cli.commands.admin import admin_app
-from cli.commands.diagnose import diagnose_app
-from cli.commands.doctor import doctor_app
-from cli.commands.skills import skills_app
-from cli.commands.self_upgrade import self_upgrade_app
-from cli.commands.setup import setup_app
-from cli.commands.server import server_app
-from cli.commands.explore import explore_app
-from cli.commands.catalog import catalog_app
-from cli.commands.global_scope import global_app
-from cli.commands.glossary import glossary_app
-from cli.commands.semantic_model import semantic_model_app
-from cli.commands.schema import schema_app
-from cli.commands.describe import describe
+from cli.commands.refresh_marketplace import refresh_marketplace_app
 from cli.commands.sample import sample
-from cli.commands.snapshot import snapshot_app
-from cli.commands.disk_info import disk_info_app
-from cli.commands.store import store_app
-from cli.commands.my_stack import my_stack_app
-from cli.commands.marketplace import marketplace_app
-from cli.commands.stack import stack_app
-from cli.commands.mcp import mcp_app
-from cli.commands.docs import docs_app
-from cli.commands.collections import collections_app
-from cli.commands.facts import facts_app
-from cli.commands.issue import issue_app
-from cli.commands.library import library_app
-from cli.commands.config import config_app
-from cli.commands.connectors import connectors_app
-from cli.commands.data_apps import data_apps_app
+from cli.commands.schema import schema_app
 from cli.commands.search import search_app
-from cli.commands.agent import agent_app
+from cli.commands.self_upgrade import self_upgrade_app
+from cli.commands.semantic_model import semantic_model_app
+from cli.commands.server import server_app
+from cli.commands.setup import setup_app
+from cli.commands.skills import skills_app
+from cli.commands.snapshot import snapshot_app
+from cli.commands.stack import stack_app
+from cli.commands.status import status_app
+from cli.commands.statusline import statusline_app
+from cli.commands.store import store_app
+from cli.commands.update import update_app
+from cli.commands.update_workspace import update_workspace_app
 
 
 def _cli_version() -> str:
@@ -305,6 +305,13 @@ def _maybe_warn_token_expiry() -> None:
 # Register subcommands
 app.add_typer(attachment_app, name="attachment")
 app.add_typer(auth_app, name="auth")
+# `agnes whoami` is the SAME callback as `agnes auth whoami` — one
+# implementation, two names, exactly like self-upgrade / self-update above
+# (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
+# under `auth`).
+from cli.commands.auth import whoami as _whoami
+
+app.command("whoami")(_whoami)
 app.add_typer(chat_app, name="chat")
 app.add_typer(init_app, name="init")
 app.add_typer(onboard_app, name="onboard")

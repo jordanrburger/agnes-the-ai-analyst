@@ -1255,6 +1255,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.mcp_user_secrets --
     "GET /api/mcp/sources/{source_id}/my-secret": "mcp_user_secret.read",
     # -- app.api.me --
+    "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     # -- app.api.me_stats --
