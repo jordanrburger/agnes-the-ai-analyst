@@ -167,8 +167,8 @@ def test_stream_iterator_is_closed_after_the_response(reader_client, reader_stat
 # -- explicit asset origin (sandbox makes 'self' inert) ------------------------
 
 
-def test_content_csp_names_the_reader_host_as_script_and_style_source(reader_client, share_id):
-    csp = reader_client.get(f"/p/{share_id}").headers["content-security-policy"]
+def test_content_csp_names_the_reader_host_as_script_and_style_source(reader_client):
+    csp = reader_client.get(f"/p/{SHARE}").headers["content-security-policy"]
     assert "script-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
     assert "style-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
 
