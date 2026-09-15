@@ -1,8 +1,7 @@
 """build_suggestions — the Python port of chat_dashboard.js's selection."""
 
-from app.chat.suggestions import ICON_KEYS, build_suggestions
-
 from app.auth_context import CREDENTIAL_SESSION, AuthContext
+from app.chat.suggestions import ICON_KEYS, build_suggestions
 
 
 def _auth(is_admin=False):
