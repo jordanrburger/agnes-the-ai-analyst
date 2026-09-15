@@ -3623,6 +3623,24 @@ class ChatManager:
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                # A pending tool-call-budget stall is what this message most
+                # likely resumes (the "continue" the Slack/web nudge asked
+                # for) — cleared unconditionally rather than only when the
+                # text says "continue": ANY next message reaches the same
+                # waiting runner and un-parks the turn, so an unrelated new
+                # message clears it too, same as the runner's own state.
+                #
+                # Cleared HERE, still inside `_stdin_lock`, rather than after
+                # the lock is released (Devin Review on #2460, round 3): the
+                # forwarded-delivery-failure path in `_inbound_consumer_loop`
+                # takes the same lock around its own check-then-notify of
+                # this exact field specifically so the two can never
+                # interleave — a successful delivery on one message and a
+                # failure-triggered Slack nudge for another can otherwise
+                # race across the `send_json` await, posting a stale
+                # "continue" moments after a different message already
+                # resumed the turn.
+                live.pending_confirmation = None
         except Exception:
             # The message never reached the runner. `turn_in_flight` and
             # `turn_buffer` were never touched (they are only set below,
@@ -3635,13 +3653,6 @@ class ChatManager:
             self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
-        # A pending tool-call-budget stall is what this message most likely
-        # resumes (the "continue" the Slack/web nudge asked for) — cleared
-        # unconditionally rather than only when the text says "continue":
-        # ANY next message reaches the same waiting runner and un-parks the
-        # turn, so an unrelated new message clears it too, same as the
-        # runner's own state.
-        live.pending_confirmation = None
         live.turn_in_flight = True
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
@@ -4460,11 +4471,25 @@ class ChatManager:
                         # only moments ago — never heard about it at all.
                         # Replay it now rather than leave the thread silent
                         # (Devin Review on #2460, round 2).
-                        if rebuilt_slack_sink is not None and live.pending_confirmation is not None:
-                            with contextlib.suppress(Exception):
-                                await rebuilt_slack_sink.send_json(
-                                    {**live.pending_confirmation, "attended": _approval_attended(live)}
-                                )
+                        #
+                        # Held under `live._stdin_lock` — the same lock
+                        # `_deliver_local_user_message` now clears
+                        # `pending_confirmation` under, still inside its own
+                        # critical section (Devin Review on #2460, round 3):
+                        # without it, a DIFFERENT message for this same
+                        # session could resolve the stall concurrently with
+                        # the `send_json` network call below, and this
+                        # branch would still post a now-stale "continue"
+                        # moments after the turn actually resumed. Taking
+                        # the lock here makes the check-then-notify atomic
+                        # with respect to every path that can clear the
+                        # field.
+                        async with live._stdin_lock:
+                            if rebuilt_slack_sink is not None and live.pending_confirmation is not None:
+                                with contextlib.suppress(Exception):
+                                    await rebuilt_slack_sink.send_json(
+                                        {**live.pending_confirmation, "attended": _approval_attended(live)}
+                                    )
                     live.inbound_last_seq = seq
                 wake.clear()
                 try:

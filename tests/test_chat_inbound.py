@@ -789,6 +789,101 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
+    def test_a_concurrent_successful_delivery_cannot_race_the_failed_delivery_nudge(self, two_gateways, monkeypatch):
+        """Devin Review on #2460 (round 3): the failed-delivery handler's
+        check-then-notify (`pending_confirmation is not None` → `send_json`)
+        spans an `await` on a Slack network call. Without serialization, a
+        DIFFERENT message for the same session could resolve the stall via
+        `_deliver_local_user_message` while that network call is still in
+        flight — posting a stale "continue" moments after the turn actually
+        resumed. Both sides now take `live._stdin_lock` around their
+        critical section (the clear, and the check+send), so this proves the
+        invariant that makes the race impossible: a second delivery attempt
+        MUST block while the first is still mid-notification, not race it."""
+        mgr_a, mgr_b = two_gateways
+
+        class FlakyStdinHandle(FakeHandle):
+            """Fails its FIRST drain (the forwarded message), succeeds every
+            one after (a direct message landing once the pipe recovers)."""
+
+            def __init__(self) -> None:
+                super().__init__()
+                self._drain_calls = 0
+
+            @property
+            def stdin(self):
+                outer = self
+
+                class S:
+                    def write(self, b: bytes) -> None:
+                        outer._stdin_buf.append(b)
+
+                    async def drain(self) -> None:
+                        outer._drain_calls += 1
+                        if outer._drain_calls == 1:
+                            raise ConnectionError("pipe broke")
+
+                return S()
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, _handle_a = await _spawn_owned_session(mgr_a)
+            live_a = mgr_a._live[chat_id]
+            live_a.sinks[0].sink.supports_approvals = False
+            live_a.pending_confirmation = {
+                "type": "confirmation_required",
+                "reason": "tool_call_budget",
+                "budget": 50,
+                "attended": False,
+            }
+            live_a.handle = FlakyStdinHandle()
+
+            entered_send = asyncio.Event()
+            release_send = asyncio.Event()
+            posted: list[dict] = []
+
+            class GatedBridge:
+                _channel = "D9"
+
+                def __init__(self, **kw):
+                    pass
+
+                async def send_json(self, data):
+                    entered_send.set()
+                    await release_send.wait()
+                    posted.append(data)
+
+            import services.slack_bot.sink as sink_mod
+
+            original = sink_mod.SlackSinkBridge
+            sink_mod.SlackSinkBridge = GatedBridge
+            try:
+                _as_gateway(monkeypatch, "gw-b")
+                await mgr_b.send_user_message(chat_id, "continue", slack_origin={"channel": "D9", "thread_ts": "1.2"})
+
+                _as_gateway(monkeypatch, "gw-a")
+                await _wait_until(lambda: entered_send.is_set())
+                # The forwarded message's failure handler is now blocked
+                # INSIDE send_json, holding live._stdin_lock.
+
+                b_task = asyncio.create_task(mgr_a._deliver_local_user_message(live_a, "hi"))
+                await asyncio.sleep(0.05)
+                assert not b_task.done(), "a second delivery must block while the first holds the lock"
+                assert live_a.pending_confirmation is not None, "B has not run yet — nothing resolved it"
+
+                release_send.set()
+                await b_task
+                await _wait_until(lambda: bool(posted))
+            finally:
+                sink_mod.SlackSinkBridge = original
+
+            assert posted, "A's queued notification completes once released"
+            assert live_a.pending_confirmation is None, "B's message ran after A released the lock and resolved it"
+
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
     def test_concurrency_cap_counts_sessions_across_gateways(self, two_gateways, monkeypatch):
         """FINDING 5: the per-user concurrency cap is lease-derived — a
         replica with NO local live sessions still sees the user's sessions
