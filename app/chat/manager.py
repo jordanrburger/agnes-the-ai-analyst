@@ -1717,7 +1717,7 @@ class ChatManager:
 
     # --- detach / linger / pause --------------------------------------------
 
-    async def _replay_pending_approvals_to(self, live: LiveSession, sink) -> None:
+    async def _replay_pending_approvals_to(self, live: LiveSession, sink, *, include_confirmation: bool = True) -> None:
         """Send every still-unanswered approval card to a newly seated sink.
 
         One rule for all three attach paths — ``_seat_sink``, ``add_sink`` and
@@ -1736,17 +1736,22 @@ class ChatManager:
         attaching mid-question must get the card back or the AskUserQuestion
         call stalls until the gate's timeout with nothing on screen.
 
-        A pending ``confirmation_required`` rides too (#2460): a sink
-        attaching while the turn is parked at its tool-call budget must
-        learn that on attach — a web browser re-renders ``chat.js``'s
-        system note, a Slack bridge posts its nudge (its own
-        ``send_json`` already routes the frame type to
-        ``_post_confirmation_required``) — rather than staying silent
-        until the next unrelated frame happens to reveal it.
+        A pending ``confirmation_required`` rides too (#2460) — UNLESS
+        ``include_confirmation`` is False. That escape hatch exists for
+        exactly one caller, ``_ensure_slack_sink``: it rebuilds a sink
+        specifically because a forwarded user message is about to be
+        delivered to this same ``live`` right after it returns
+        (``_inbound_consumer_loop``, its only call site), and that message
+        is itself what resolves the stall. Replaying the nudge there would
+        tell the user to "continue" a turn their own message is in the
+        middle of resuming (Devin Review on #2460) — a confusion approval
+        and question cards don't share, since neither of THEIR replies
+        resolves the gate that raised them, so they keep riding every
+        attach path unconditionally.
         """
         attended = _approval_attended(live)
         pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
-        if live.pending_confirmation is not None:
+        if include_confirmation and live.pending_confirmation is not None:
             pending.append(live.pending_confirmation)
         for frame in pending:
             with contextlib.suppress(Exception):
@@ -4208,7 +4213,16 @@ class ChatManager:
         # not fired off: a bare create_task has no strong reference and a GC
         # cycle can collect it mid-flight — the same latent bug already fixed
         # once in this runner's stdin reader.
-        await self._replay_pending_approvals_to(live, sink)
+        #
+        # include_confirmation=False (Devin Review on #2460): this method's
+        # only caller (`_inbound_consumer_loop`) delivers the forwarded
+        # message to THIS SAME `live` immediately after it returns — the
+        # very message that resolves a pending tool-call-budget stall. A
+        # confirmation_required replay here would nudge "continue" right as
+        # that continuation lands. Approval/question cards carry no such
+        # guarantee (their own reply doesn't resolve the gate that raised
+        # them), so they still replay unconditionally.
+        await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
 
     async def _forward_inbound_message(
         self,

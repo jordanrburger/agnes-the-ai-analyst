@@ -4610,6 +4610,55 @@ def test_a_rebuilt_slack_bridge_learns_about_a_pending_card(manager: ChatManager
     asyncio.run(_run())
 
 
+def test_a_rebuilt_slack_bridge_does_not_replay_a_pending_confirmation(manager: ChatManager):
+    """`_ensure_slack_sink`'s only caller (`_inbound_consumer_loop`) rebuilds
+    the bridge because a forwarded user message is about to be delivered to
+    this same session right after — the very message that resolves a
+    pending tool-call-budget stall. Replaying the "reply `continue`" nudge
+    here would tell the user to continue a turn their own message is about
+    to resume (Devin Review on #2460). Approval/question cards are
+    unaffected — their own reply doesn't resolve the gate that raised them,
+    so they still replay (see the sibling test above)."""
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None, "a stall should be waiting"
+
+        seen = []
+
+        class Bridge:
+            def __init__(self, **kw):
+                pass
+
+            async def send_json(self, frame):
+                seen.append(frame)
+
+        import services.slack_bot.sink as sink_mod
+
+        original = sink_mod.SlackSinkBridge
+        sink_mod.SlackSinkBridge = Bridge
+        try:
+            await manager._ensure_slack_sink(live, {"channel": "C1", "thread_ts": None})
+        finally:
+            sink_mod.SlackSinkBridge = original
+
+        replayed = [f for f in seen if f.get("type") == "confirmation_required"]
+        assert not replayed, "the resolving message is about to land — the rebuilt bridge must not renudge"
+        # The state itself is untouched — only the REPLAY to this one
+        # rebuilt sink is skipped; the caller's very next line still clears
+        # it via _deliver_local_user_message, exactly as the plain
+        # already-attached-sink path does.
+        assert live.pending_confirmation is not None
+
+    asyncio.run(_run())
+
+
 def test_the_rebuilt_slack_bridge_uses_the_documented_public_url(manager: ChatManager, monkeypatch):
     """`_ensure_slack_sink` read SERVER_URL directly while the ordinary Slack
     DM/mention path takes web_base from `get_public_url()` (PUBLIC_URL env >
