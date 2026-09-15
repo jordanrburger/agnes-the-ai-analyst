@@ -140,7 +140,6 @@ publication_versions
   source_type         text               'html' | 'markdown'
   html_key            text               object key of the built document
   source_key          text null          object key of the retained source (markdown or original html)
-  review_key          text null          object key of the script-stripped review copy (§8.4)
   html_bytes, source_bytes bigint
   html_sha256         text
   design_system_ref   text null
@@ -313,7 +312,7 @@ Content-Security-Policy: sandbox allow-scripts allow-popups allow-downloads;
   default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline';
   img-src data: blob:; font-src data:; media-src data: blob:;
   connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none';
-  base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  base-uri 'none'; form-action 'none'; frame-ancestors 'none'   (the /review/frame route alone: frame-ancestors 'self')
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cache-Control: private, no-store
@@ -329,8 +328,8 @@ storage even though they share a host; `worker-src 'none'` plus a `404` for
 any `/p/**/sw.js`-shaped request blocks service workers; `connect-src 'none'`
 stops exfiltration by fetch. `script-src 'self'` exists only for the two
 vendored libraries on `/_static/`; self-contained HTML publications get
-nothing injected (#2502 decision 9). `frame-ancestors 'none'` stays until a
-trusted embedding use case exists. Non-content responses (JSON, review page,
+nothing injected (#2502 decision 9). `frame-ancestors 'none'` everywhere except the
+`/review/frame` document, which only the same-host review page may embed. Non-content responses (JSON, review page,
 unlock form) use the main security-header set plus `noindex`. The reader
 router never authorises a request whose `Origin` is `null`; CSRF on the
 reader host is the double-submit token on the review page's own forms.
@@ -370,24 +369,34 @@ a guest may read that publication and its comments and write/resolve/delete
 own threads; invitations expire (`publications.invitation_ttl_days`, default
 90), are revocable, and are invalidated by link rotation.
 
-**8.4 Review page (trusted).** `/review` renders Agnes-owned chrome (thread
-list, composer, guest banner) around a **script-stripped copy** of the
-requested version: the builder produces, per version, a second artefact
-`index.review.html` at upload time with `<script>`, `on*=` attributes,
-`javascript:` URLs, `<iframe>`, `<object>`, `<embed>` removed and the CSP of
-§8.1 minus `allow-scripts` for that document. Selection anchoring runs in
-the trusted page, so guest secrets and comment authority never meet author
-JavaScript. A version whose review copy is missing (upload failure) shows
-"review unavailable" and logs `publication.review_copy_missing`.
+**8.4 Review page.** `/review` is an Agnes-owned page (thread list,
+composer, guest banner, version picker) that embeds the requested version
+**with its scripts running** in a sandboxed `<iframe src="/p/{share_id}/review/frame?v=n">`
+(`sandbox="allow-scripts"`, no `allow-same-origin`, so the frame is an opaque
+origin). Charts and interactive content therefore look exactly as in normal
+reading. The frame route serves the built document with §8.1 plus
+`frame-ancestors 'self'` and one appended `<script src="/_static/review-helper.js">`
+that captures text selections and posts `{exact, prefix, suffix}` to the
+parent via `postMessage`. Trust boundary: the parent treats every message as
+untrusted data (schema-validated, no HTML), keeps the guest secret and all
+comment authority on its side, and the **server verifies on every thread
+create that `selector.exact` occurs in the text of the referenced version**
+(`422 anchor_not_found` otherwise). A malicious author script can at worst
+propose a wrong quote from its own document; it cannot read the guest secret,
+cannot post comments, and cannot reach the parent's DOM. Thread bodies are
+rendered in the parent only, through `renderMarkdownSafe`.
 
 **8.5 Reader menu.** The corner menu (Comment, Versions, Propose, Read as
-Markdown, Share with an AI assistant, About) is injected by the reader
-router as a small Agnes-owned script from `/_static/` into the head document
-**only when the publication was built from Markdown**; HTML publications get
-the menu through the `Link` headers and the `/review` and `/versions`
-pages instead, because injecting into author markup is exactly the kind of
-mutation the sandbox model avoids. Per-publication `reader_menu=false`
-disables even that.
+Markdown, Share with an AI assistant, About) is available on **every**
+publication, HTML and Markdown alike: the reader router appends one
+`<script src="/_static/reader-menu.js" data-share="…">` tag to the streamed
+head document (after the last byte, which browsers execute regardless of
+where `</body>` sits). The stored object is never modified; `/raw`,
+`/v/{n}?raw=1` and downloads are served byte-exact. Per-publication
+`reader_menu=false` (manager+) and the instance default
+`publications.reader_menu_default` turn it off. An author script may hide
+the menu inside its own document; that is the author's choice and the `Link`
+headers plus `/review` and `/versions` remain.
 
 ## 9. Content pipeline
 
@@ -408,7 +417,6 @@ Ported from the Hub's `builder.py` with the git branch removed:
   is stored as the source object; `/export/markdown` returns it verbatim
   (`X-Publication-Markdown-Source: original`) or falls back to the ported
   `markdownify` conversion (`converted`).
-- **Review copy:** §8.4, produced at build time from the built document.
 - **Design system provenance:** optional `design_system: "<ds_id>@<n>"`
   validated to exist and readable at submit time; stored, never re-checked.
 
@@ -520,12 +528,18 @@ under concurrency and survive restarts:
 |---|---|---|
 | versions per publication per actor per day | 200 | `publications.max_versions_per_day` |
 | comments+replies per publication per actor per hour | 100 | `publications.max_comments_per_hour` |
-| stored bytes per owner | 20 GiB | `publications.max_bytes_per_owner` |
-| stored bytes per instance | 200 GiB | `publications.max_bytes_per_instance` |
 | built HTML per version | 30 MiB | `publications.max_html_bytes` |
 | concurrent streams per process | 32 | `publications.max_concurrent_streams` |
 | exports per publication per client per hour | 20 | `publications.max_exports_per_hour` |
 | invitations per publication, webhooks (wave 2) | 20, 5 | |
+
+There are **no byte quotas** (product decision, 2026-09-15): storage growth is
+made visible instead. `GET /api/admin/publications/usage` (and `agnes admin
+publications usage`) reports stored bytes and version counts per owner and
+for the instance from the version rows, and the `/admin` overview shows the
+instance total with the bucket name; the reconcile job (§18) adds the bucket
+side of the same number. Admins act on it with the ordinary tools (trash,
+purge, transfer).
 
 slowapi (`app/auth/rate_limit.py`) guards the host's `POST /unlock`,
 guest verification and anonymous comment reads; all limits editable in
@@ -549,14 +563,13 @@ publications:
     region: ""
     access_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY
     secret_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY
+  reader_menu_default: true
   upload_grace_seconds: 900
   invitation_ttl_days: 90
   limits:                              # §16; every key editable in /admin/server-config
     max_html_bytes: 31457280
     max_versions_per_day: 200
     max_comments_per_hour: 100
-    max_bytes_per_owner: 21474836480
-    max_bytes_per_instance: 214748364800
     max_live_versions: 50
     max_proposed_versions: 50
     max_concurrent_streams: 32
@@ -591,7 +604,7 @@ Audit (`src/audit_events.py` CATALOG + `src/audit_posture.py`): mutations
 `.comment.resolve`, `.comment.delete`, `.invitation.create`,
 `.invitation.revoke`, `.share.update`, `.ownership.transfer`,
 `design_system.create`, `.version`, `.fork`, `.delete`; reads on the main
-API `publication.read`; reader-host page views are declared `exempt:noise`
+API `publication.read` and `publication.usage` (admin); reader-host page views are declared `exempt:noise`
 (counted by wave-2 statistics instead of one audit row per anonymous view —
 this is the one posture choice the reviewer should confirm) and
 `/_handoff` redemptions are `publication.viewer_session`.
@@ -631,10 +644,10 @@ counts in the job row and emits `publication.gc` telemetry.
 
 ## 20. Testing
 
-- Unit: builder (HTML/Markdown, title derivation, review-copy stripping
-  corpus including obfuscated `on*` and `javascript:` cases), diff, selector
-  matcher, quota arithmetic, retention rules, design-system validation
-  (executable-content corpus).
+- Unit: builder (HTML/Markdown, title derivation), diff, selector matcher,
+  server-side anchor verification, quota arithmetic, retention rules,
+  design-system validation (executable-content corpus), reader-menu and
+  review-helper append (byte-exact `/raw`).
 - Repository contract tests (`tests/db_pg/test_publications_contract.py`),
   Alembic ratchet entries, `_PG_ONLY_ROUTE_EXEMPTIONS` with typed 501 proof.
 - Route auth guard tests for every §13 route and the §7 matrix; 404-not-403
@@ -648,7 +661,10 @@ counts in the job row and emits `publication.gc` telemetry.
   coverage, audit posture tests, switches registry, design-system guard.
 - Browser (Playwright, e2e profile): publication A's script cannot read B's
   DOM/cookies/localStorage; service worker registration fails; review page
-  select-to-comment works with guest fragment; instance handoff round trip.
+  select-to-comment works with guest fragment and with an author script
+  that forges a selection (server rejects a quote not in the version);
+  interactive charts render inside the review frame; instance handoff round
+  trip.
 - C4: `tests/test_c4_model.py` after adding the components and re-rendering.
 
 ## 21. Security review checklist (to sign off before merge)
@@ -659,13 +675,15 @@ counts in the job row and emits `publication.gc` telemetry.
    host-only; access re-checked per request.
 4. Unlock and guest secrets hashed at rest; epoch invalidation on password
    change and rotation.
-5. Review copy stripping corpus reviewed; review page has no `allow-scripts`
-   for the document frame.
+5. Review frame is an opaque origin; parent validates every message; the
+   server verifies anchors against version text; guest secret never enters
+   the frame.
 6. Design-system components carry no executable content (corpus test).
 7. `Origin: null` never authorised; CSRF on host forms.
 8. Object keys never derived from user input; share ids from
    `token_urlsafe`; no path traversal in `/_static/`.
-9. Quotas enforced in-transaction; retention never silent.
+9. Rate counters enforced in-transaction; retention never silent; usage
+   visible to admins.
 10. Admin actions audited with the Admin flag.
 
 ## 22. Delivery
@@ -689,4 +707,4 @@ migration last and runs `/agnes-review`.
 - Invitations are not invalidated by `final`; they simply cannot write.
 - "Shared with Everyone" publications appear in `/publications` under a
   separate filter, off by default.
-- Byte quotas count built HTML plus source plus review copy.
+- Usage figures count built HTML plus retained source.
