@@ -50,18 +50,19 @@ class _InvalidDomainAlias(ValueError):
 def _parse_domain_alias_value(raw: str) -> tuple[str, int | None]:
     """Parse one non-empty ``DOMAIN_ALIAS`` value into ``(host, port)``.
 
-    Accepts a bare host (``old.example.com``, lower-cased), a ``host:port``
-    pair, or a scheme-only URL (``https://old.example.com`` — the scheme is
-    discarded; ``alias_public_base_url`` always uses the PINNED origin's
-    scheme, never the alias value's own). Raises ``_InvalidDomainAlias`` for
-    anything else — a comma-joined list, whitespace, or a value carrying a
-    path, query or fragment — since Caddy's site address can only ever name
-    one host, so a value that doesn't reduce to exactly one is a
-    misconfiguration, not a list to pick from.
+    Accepts a bare host (``old.example.com``, lower-cased) or a ``host:port``
+    pair — the same value Caddy uses verbatim as the alias site address, so
+    the two layers can never disagree about it. Raises ``_InvalidDomainAlias``
+    for anything else: a URL with a scheme (Caddy would bind ``http://…`` as a
+    plain-HTTP site while the app advertised the pinned scheme), a
+    comma-joined list, whitespace, or a value carrying a path, query or
+    fragment — Caddy's site address can only ever name one host, so a value
+    that doesn't reduce to exactly one is a misconfiguration, not a list to
+    pick from.
     """
-    if "," in raw or any(ch.isspace() for ch in raw):
+    if "," in raw or "://" in raw or "/" in raw or any(ch.isspace() for ch in raw):
         raise _InvalidDomainAlias(raw)
-    candidate = raw if "://" in raw else f"//{raw}"
+    candidate = f"//{raw}"
     try:
         parsed = urlsplit(candidate)
         if not parsed.hostname or parsed.path not in ("", "/") or parsed.query or parsed.fragment:

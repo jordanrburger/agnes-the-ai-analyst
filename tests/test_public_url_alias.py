@@ -104,11 +104,17 @@ def test_alias_hosts_keeps_only_the_host_for_a_host_port_value(monkeypatch):
     assert alias_hosts() == frozenset({"old.example.com"})
 
 
-def test_alias_hosts_accepts_a_url_and_keeps_only_the_host(monkeypatch):
-    monkeypatch.setenv("DOMAIN_ALIAS", "https://old.example.com")
+@pytest.mark.parametrize("raw", ["https://old.example.com", "http://old.example.com", "old.example.com/"])
+def test_alias_hosts_rejects_a_url_shaped_value(monkeypatch, raw):
+    """`DOMAIN_ALIAS` is handed to Caddy verbatim as the alias site address, so
+    the app must not quietly accept a shape Caddy reads differently: a scheme
+    would make Caddy bind `http://…` as a plain-HTTP site while the app kept
+    advertising the pinned scheme. The contract is a bare hostname (with an
+    optional port), on both sides."""
+    monkeypatch.setenv("DOMAIN_ALIAS", raw)
     from app.auth.public_url import alias_hosts
 
-    assert alias_hosts() == frozenset({"old.example.com"})
+    assert alias_hosts() == frozenset()
 
 
 def test_alias_hosts_rereads_the_env_on_every_call(monkeypatch):
