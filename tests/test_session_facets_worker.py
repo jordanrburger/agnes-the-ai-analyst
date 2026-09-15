@@ -489,3 +489,94 @@ def test_pool_threads_inherit_the_worker_s_llm_context(monkeypatch):
 
     assert seen, "no extractions ran"
     assert set(seen) == {"j-123"}, f"job_id lost in pool threads: {seen}"
+
+
+def _failing_extractor(exc):
+    class Boom:
+        _model = "test-model"
+
+        def extract_json(self, **kwargs):
+            raise exc
+
+    return Boom()
+
+
+def test_a_permanent_failure_does_not_pin_the_page_forever(monkeypatch):
+    """A conversation that can never succeed must not stall the whole corpus.
+
+    Holding the watermark for a transient failure is right. Holding it for a
+    refusal or an unparseable response is not: that record fails identically
+    on every tick, so the page it sits on is re-read forever and nothing
+    behind it is ever fetched. One lost conversation beats all of them.
+    """
+    import app.worker.kinds_session_facets as mod
+    from connectors.llm.exceptions import LLMRefusalError
+    from src.session_analysis.extract import FacetExtractionError
+
+    _facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
+
+    def _permanent(record, extractor, *, model):
+        raise FacetExtractionError("nope") from LLMRefusalError("refused")
+
+    monkeypatch.setattr(mod, "extract_facets", _permanent)
+    out = run_session_facets({})
+
+    assert out["failed"] == 2
+    assert marks.value is not None, "a permanent failure pinned the watermark"
+
+
+def test_a_transient_failure_still_holds_the_page(monkeypatch):
+    """The other half: a rate limit deserves another tick."""
+    import app.worker.kinds_session_facets as mod
+    from connectors.llm.exceptions import LLMRateLimitError
+    from src.session_analysis.extract import FacetExtractionError
+
+    _facets, marks = _enable(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
+
+    def _transient(record, extractor, *, model):
+        raise FacetExtractionError("slow down") from LLMRateLimitError("429")
+
+    monkeypatch.setattr(mod, "extract_facets", _transient)
+    out = run_session_facets({})
+
+    assert out["budget_exhausted"] is True
+    assert marks.value is None, "a transient failure advanced past the conversation"
+
+
+def test_a_recovered_conversation_does_not_inherit_historical_error_types():
+    """`error_types` is session-wide; `last_run_status` is the newest call.
+
+    A conversation that errored mid-way and then recovered arrives with
+    status "ok" AND a populated error_types. Passing those through makes
+    `has_error` true and hands a recovered conversation to Rule 2 as a
+    technical failure, understating the success rate.
+    """
+    conv = dict(_CONV, last_run_status="ok", error_types=["rate_limited", "tool_error"])
+    rec = record_from_conversation(conv)
+    assert rec.error_types == ()
+    assert rec.has_error is False
+
+
+def test_an_unrecovered_conversation_keeps_its_error_types():
+    conv = dict(_CONV, last_run_status="error", error_types=["tool_error"])
+    rec = record_from_conversation(conv)
+    assert rec.error_types == ("tool_error",)
+    assert rec.has_error is True
+
+
+def test_the_watermark_is_not_rewound_by_an_older_page(monkeypatch):
+    """Two overlapping handlers must not let the slower one undo the faster."""
+    from datetime import datetime
+
+    import app.worker.kinds_session_facets as mod
+
+    _facets, marks = _enable(monkeypatch, mod)
+    # Someone else already advanced well past this page.
+    newer = datetime.fromisoformat("2026-09-01T23:00:00+00:00")
+    marks.value = (newer, "c999")
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
+
+    run_session_facets({})
+    assert marks.value == (newer, "c999"), "an older page rewound the watermark"

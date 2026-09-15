@@ -209,3 +209,13 @@ def test_daily_trend_omits_rows_with_no_start(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("nostart", conversation_start=None))
     assert repo.daily_trend(since=datetime(2026, 9, 1, tzinfo=UTC), source=None) == []
+
+
+def test_get_cache_key_reads_one_conversation(pg_engine, monkeypatch):
+    """The per-session lookup the analyst driver uses."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    assert repo.get_cache_key("chat", "t1") == (datetime(2026, 9, 1, 10, 5, tzinfo=UTC), 1)
+    assert repo.get_cache_key("chat", "missing") is None
+    # Scoped by corpus: the same id in another corpus is a different row.
+    assert repo.get_cache_key("analyst", "t1") is None

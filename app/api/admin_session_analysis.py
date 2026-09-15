@@ -66,6 +66,20 @@ def _resolved_model(cfg: dict | None) -> str:
     configured pin, then to "unknown", if the LLM is not configured at all —
     in which case a backfill could not run anyway.
     """
+    # Read the pin from the raw config, not only from `cfg`. This route is
+    # meant to be called BEFORE the feature is turned on, and
+    # `get_session_analysis_config()` returns None while it is off — so
+    # taking the pin only from `cfg` would price the global `ai:` model and
+    # quote a figure the drivers stop charging the moment someone enables it.
+    pinned = (cfg or {}).get("model") or ""
+    if not pinned:
+        try:
+            from app.instance_config import get_value
+
+            pinned = str(get_value("session_analysis", "model", default="") or "").strip()
+        except Exception:
+            logger.debug("session-analysis: could not read the configured model", exc_info=True)
+
     try:
         from app.instance_config import load_instance_config
         from connectors.llm import create_extractor_from_env_or_config
@@ -75,18 +89,19 @@ def _resolved_model(cfg: dict | None) -> str:
         except (ValueError, FileNotFoundError):
             instance_config = {}
         ai_config = instance_config.get("ai") if instance_config else None
-        pinned = (cfg or {}).get("model")
         if pinned and ai_config:
             ai_config = {**ai_config, "model": pinned}
         resolved = extractor_model(create_extractor_from_env_or_config(ai_config))
         if resolved:
             return resolved
     except Exception:
-        # No LLM configured, or a provider that will not say. Fall through to
-        # the pin so the estimate is at least labelled with the intent.
+        # No LLM configured, or a provider that will not name its model.
         logger.debug("session-analysis: could not resolve the live model", exc_info=True)
-    return (cfg or {}).get("model") or "unknown"
 
+    # The pin is the next best answer: it is what the drivers apply once an
+    # `ai:` block exists, so it beats quoting "unknown" — which the price
+    # table deliberately charges at the most expensive tier.
+    return pinned or "unknown"
 
 def _repo() -> Any:
     """Indirection so tests can substitute a fake without a database."""

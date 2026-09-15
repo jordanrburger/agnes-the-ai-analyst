@@ -43,6 +43,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.instance_config import get_session_analysis_config
+from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -56,6 +57,26 @@ logger = logging.getLogger(__name__)
 #: Sink name in ``export_watermarks``. Distinct from the push sink's own
 #: names so the two walk independently.
 WATERMARK_NAME = "session_facets"
+
+#: Failure classes worth holding the watermark for. A rate limit or a
+#: timeout is the provider saying "not now", so the conversation deserves
+#: another tick. Everything else — a refusal, an unparseable response, an
+#: unsupported request, a bad key — fails identically on every retry, and
+#: holding for those turns one poisoned conversation into a total stall:
+#: the page it sits on is re-read forever and nothing past it is ever
+#: fetched. Advancing past a permanent failure loses that ONE conversation
+#: until it next changes; holding loses every conversation after it.
+_TRANSIENT_LLM_ERRORS = (LLMRateLimitError, LLMTimeoutError)
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """Is this worth retrying on the next tick?
+
+    ``extract_facets`` wraps the provider error as ``FacetExtractionError``
+    with ``raise ... from exc``, so the typed cause is on ``__cause__``.
+    """
+    return isinstance(getattr(exc, "__cause__", None), _TRANSIENT_LLM_ERRORS)
+
 
 #: Wall-clock budget for one tick. The LIGHT lane lease is 300s and the
 #: worker heartbeats, so overrunning is survivable rather than fatal — but
@@ -141,6 +162,16 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
 
     last_run_status = conv.get("last_run_status")
     error_types = tuple(str(e) for e in (conv.get("error_types") or []) if e)
+    # `statuses_for_sessions` returns the NEWEST status but the DISTINCT
+    # error types across every call in the session, so a conversation that
+    # errored mid-way and then recovered arrives with last_run_status="ok"
+    # and a populated error_types. Passing those through would make
+    # `ConversationRecord.has_error` true and hand the conversation to
+    # reconciliation Rule 2 as a technical failure — marking a recovered
+    # conversation failed and understating the success rate. The last call's
+    # status is the conversation's outcome; the earlier types are history.
+    if last_run_status == "ok" and error_types:
+        error_types = ()
     if conv.get("has_error") and not error_types and last_run_status == "incomplete":
         # ``has_error`` (``build_conversation_record``'s own field, folded
         # from ``llm_calls.status <> 'ok'`` — see
@@ -316,6 +347,7 @@ def run_session_facets(payload: dict) -> dict:
     deadline = time.monotonic() + TICK_BUDGET_SECONDS
     processed = 0
     failed = 0
+    transient_failures = 0
     exhausted = False
 
     def _one(record):
@@ -336,10 +368,16 @@ def run_session_facets(payload: dict) -> dict:
             return None
         try:
             result = extract_facets(record, extractor, model=model)
-        except FacetExtractionError:
-            # One bad conversation must not abort the tick.
-            logger.warning("session-facets: extraction failed for chat/%s", record.thread_id)
-            return False
+        except FacetExtractionError as exc:
+            # One bad conversation must not abort the tick. Whether it should
+            # also hold the watermark depends on whether it can ever succeed.
+            transient = _is_transient(exc)
+            logger.warning(
+                "session-facets: extraction failed for chat/%s (%s)",
+                record.thread_id,
+                "transient, will retry" if transient else "permanent, moving on",
+            )
+            return None if transient else False
         facets_repo.upsert(result.to_row())
         return True
 
@@ -366,28 +404,47 @@ def run_session_facets(payload: dict) -> dict:
     with ThreadPoolExecutor(max_workers=cfg["max_concurrent"]) as pool:
         for outcome in pool.map(_one_in_context, candidates):
             if outcome is None:
-                exhausted = True
+                # Either the budget ran out before this record started, or it
+                # failed transiently. Both mean "come back to this page".
+                transient_failures += 1
             elif outcome:
                 processed += 1
             else:
                 failed += 1
+    exhausted = transient_failures > 0
 
-    # Advance ONLY when the whole page was attempted AND every attempt stored
-    # a row. Two distinct ways to lose a conversation permanently, both fixed
-    # by the same guard:
+    # Advance unless something on this page can still succeed later.
     #
-    #   * never attempted (budget exhausted) — nothing brings it back, since
-    #     the walk only ever moves forward;
-    #   * attempted and FAILED — a failed extraction writes no cache row, but
-    #     that absence cannot pull an already-passed session back into a later
-    #     keyset page either. Advancing here would turn a transient provider
-    #     error into a permanent gap in the aggregate.
+    #   * budget exhausted, or a TRANSIENT provider failure (rate limit,
+    #     timeout) — hold: the walk only moves forward, so advancing would
+    #     drop a conversation that would have worked on the next tick.
+    #   * a PERMANENT failure (refusal, unparseable response, unsupported
+    #     request) — advance anyway. It will fail identically forever, and
+    #     holding for it pins this page for good: every later page is never
+    #     fetched, so one poisoned conversation silently stops the whole
+    #     corpus. Losing that one row is strictly better than losing all of
+    #     the ones behind it.
     #
-    # Holding the watermark re-reads the same page next tick, which is cheap:
-    # the conversations that DID succeed are now cached and skipped without an
-    # LLM call, so only the failures are retried.
-    if not exhausted and failed == 0:
-        watermarks.set(WATERMARK_NAME, last_key[0], last_key[1])
+    # Re-reading a held page is cheap: the conversations that succeeded are
+    # cached and skipped without an LLM call.
+    if not exhausted:
+        # Monotonic guard. The scheduler's idempotency key only dedupes while
+        # a keyed job is queued or running, and the manual enqueue path has no
+        # key at all, so two handlers can overlap. Each reads the watermark
+        # once at the top, so a slow job finishing last would otherwise write
+        # its older cursor over a newer one and make later ticks re-walk pages
+        # that were already done. Narrow, not airtight — a conditional UPDATE
+        # in the repository would close the remaining window, but that repo is
+        # shared with the push sink and is not this change's to redefine.
+        current = watermarks.get(WATERMARK_NAME)
+        if current is None or last_key[0] >= current[0]:
+            watermarks.set(WATERMARK_NAME, last_key[0], last_key[1])
+        else:
+            logger.info(
+                "session-facets: watermark already at %s, not rewinding to %s",
+                current[0],
+                last_key[0],
+            )
 
     return {
         "status": "ok",

@@ -44,6 +44,9 @@ class FakeRepo:
     def get_cache_keys(self, source):
         return dict(self.cache)
 
+    def get_cache_key(self, source, thread_id):
+        return self.cache.get(thread_id)
+
     def upsert(self, row):
         self.rows[(row["source"], row["thread_id"])] = row
 
@@ -405,3 +408,47 @@ def test_an_uploaded_session_whose_name_merely_contains_chat_is_still_analysed(t
 
     assert result.items_count == 1
     assert extractor.calls == 1
+
+
+def test_legacy_top_level_tool_results_are_tagged_and_counted():
+    """Older JSONL stores a tool result as a top-level `tool_use_result`.
+
+    Without handling it, such an event became an empty message whose role
+    was the literal "tool_use_result" — so `last_message_role` never equalled
+    "tool", Rule 3 (abrupt termination) stayed dead on those sessions, and
+    the `is_error` flag was never counted.
+    """
+    turns = [
+        {"type": "user", "sessionId": "s1", "message": {"role": "user", "content": "run it"}},
+        {"type": "tool_use_result", "sessionId": "s1", "tool_use_id": "tu_1", "is_error": True},
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert rec.messages[-1].role == "tool"
+    assert rec.tool_error_count == 1
+
+    from src.session_analysis.deterministic import compute_deterministic
+
+    assert compute_deterministic(rec).assistant_responded_after_last_tool is False
+
+
+def test_the_cache_is_read_one_row_at_a_time(tmp_path):
+    """The runner calls process_session per session, so a corpus-wide read
+    here would re-scan every stored key per candidate."""
+    calls = {"per_row": 0, "whole_corpus": 0}
+
+    class CountingRepo(FakeRepo):
+        def get_cache_key(self, source, thread_id):
+            calls["per_row"] += 1
+            return None
+
+        def get_cache_keys(self, source):
+            calls["whole_corpus"] += 1
+            return {}
+
+    proc = FacetsProcessor(
+        extractor=FakeExtractor(), model="m1", repo_factory=lambda: CountingRepo()
+    )
+    proc.process_session(_write_session(tmp_path), "alice", "s.jsonl", None, user_id="u1")
+
+    assert calls["per_row"] == 1
+    assert calls["whole_corpus"] == 0, "the analyst driver re-read the whole corpus"

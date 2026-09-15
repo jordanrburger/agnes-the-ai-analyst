@@ -70,6 +70,26 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return {r.thread_id: (r.conversation_end, r.prompt_version) for r in conn.execute(stmt)}
 
+    def get_cache_key(self, source: str, thread_id: str) -> tuple[datetime | None, int | None] | None:
+        """The cache key for ONE conversation, or ``None`` if it has none.
+
+        The analyst driver is handed one session at a time by the runner, so
+        it must not call :meth:`get_cache_keys` — that selects every stored
+        key for the corpus, and doing it per candidate makes a tick read the
+        whole corpus once per session (20k rows x a 500-session cap is 10M
+        rows transferred to answer 500 one-row questions). The chat driver
+        walks a page itself and correctly loads the map once; this is the
+        per-session equivalent, served by the (source, conversation_end)
+        index.
+        """
+        table = SessionFacet.__table__
+        stmt = sa.select(table.c.conversation_end, table.c.prompt_version).where(
+            sa.and_(table.c.source == source, table.c.thread_id == thread_id)
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).first()
+        return (row.conversation_end, row.prompt_version) if row else None
+
     def count_rows(self, source: str | None) -> int:
         table = SessionFacet.__table__
         stmt = sa.select(sa.func.count()).select_from(table)

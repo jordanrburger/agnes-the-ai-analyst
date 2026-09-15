@@ -214,3 +214,29 @@ def test_summary_carries_the_daily_trend(seeded_app, monkeypatch):
     ).json()
     assert [d["day"] for d in body["by_day"]] == ["2026-09-14", "2026-09-15"]
     assert body["by_day"][0]["succeeded"] == 1
+
+
+def test_the_estimate_reads_the_pinned_model_while_the_feature_is_off(seeded_app, monkeypatch):
+    """This route is for sizing a spend BEFORE enabling the feature.
+
+    `get_session_analysis_config()` returns None while it is off, so taking
+    the pin from there would price the global `ai:` model and quote a figure
+    the drivers will not charge the moment someone turns it on.
+    """
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(
+        mod, "extractor_model", lambda _e: ""
+    )  # provider will not say, so the pin must win
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: "pinned-cheap-model" if keys[-1] == "model" else default,
+    )
+    body = seeded_app["client"].post(
+        "/api/admin/session-analysis/backfill/estimate",
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()
+    assert body["enabled"] is False
+    assert body["model"] == "pinned-cheap-model"

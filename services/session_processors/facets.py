@@ -43,6 +43,10 @@ logger = logging.getLogger(__name__)
 #: as `services/session_processors/usage.py::_CHAT_SESSION_PREFIX`.
 _CHAT_SESSION_PREFIX = "chat-"
 
+#: Legacy top-level tool-result event type (see `usage_lib.py`). Newer
+#: sessions carry the same information as an inline `tool_result` block.
+_LEGACY_TOOL_RESULT_TYPE = "tool_use_result"
+
 _SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
 
 
@@ -93,6 +97,19 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
                 timestamps.append(datetime.fromisoformat(raw_ts.replace("Z", "+00:00")))
             except ValueError:
                 pass
+
+        # Older Claude Code JSONL stores a tool result as a TOP-LEVEL
+        # `tool_use_result` event rather than an inline block in a user
+        # message — `usage_lib.py` documents and handles both shapes. Without
+        # this branch such an event became an empty message whose role was
+        # the literal string "tool_use_result", so `last_message_role` never
+        # equalled "tool" (Rule 3, abrupt termination, stayed dead on those
+        # sessions) and its `is_error` flag was never counted.
+        if str(turn.get("type") or "") == _LEGACY_TOOL_RESULT_TYPE:
+            messages.append(Message(role="tool", content=""))
+            if turn.get("is_error"):
+                tool_errors += 1
+            continue
 
         msg = turn.get("message") or {}
         content = msg.get("content")
@@ -253,8 +270,11 @@ class FacetsProcessor:
         # (conversation_end, prompt_version) — the version half is what makes a
         # deliberate prompt change actually reprocess. Without it a `version`
         # bump re-offers every file and then skips every one of them.
-        cached = repo.get_cache_keys("analyst").get(thread_id, _MISSING)
-        if cached is not _MISSING and cached == (record.conversation_end, PROMPT_VERSION):
+        # One row, not the whole corpus: the runner calls this once per
+        # session, so `get_cache_keys` here would re-read every stored
+        # analyst key per candidate.
+        cached = repo.get_cache_key("analyst", thread_id)
+        if cached is not None and cached == (record.conversation_end, PROMPT_VERSION):
             logger.debug("facets: %s unchanged, skipping", thread_id)
             return ProcessorResult(items_count=0)
 
@@ -263,10 +283,6 @@ class FacetsProcessor:
         facets = extract_facets(record, self._extractor, model=self._model)
         repo.upsert(facets.to_row())
         return ProcessorResult(items_count=1)
-
-
-#: Sentinel distinguishing "no cached row" from "cached row with a NULL end".
-_MISSING = object()
 
 
 def build_facets_processor() -> FacetsProcessor:
