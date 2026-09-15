@@ -246,12 +246,12 @@ class TestTheHealthTabLinksToTheModel:
     def test_the_orphaned_finding_links_to_the_model(self, seeded_app):
         body = self._body(seeded_app)
         section = body.split('hlSection(container, "Models whose source is gone"')[1].split("});")[0]
-        assert "hlModelLink(m.slug)" in section
+        assert "hlModelLink(m.slug, m.model_id)" in section
 
     def test_the_invalid_finding_links_to_the_model(self, seeded_app):
         body = self._body(seeded_app)
         section = body.split('hlSection(container, "Documents that failed validation"')[1].split("});")[0]
-        assert "hlModelLink(m.slug)" in section
+        assert "hlModelLink(m.slug, m.model_id)" in section
 
     def test_the_shared_link_builder_points_at_the_detail_page(self, seeded_app):
         """One builder for both findings — `/semantic-layer/{slug}` lives

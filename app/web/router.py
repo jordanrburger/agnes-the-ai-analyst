@@ -4956,6 +4956,38 @@ def _semantic_layer_tab_label(tab: str) -> str:
     }[tab]
 
 
+def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
+    """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
+
+    ``_readable_model_by_slug`` below is the BROWSE resolver: a slug is unique
+    only per ``(source, source_ref)``, so it picks the newest row the caller
+    can read and two same-slug rows collapse onto one URL. That is right for a
+    card in a list of rows the caller was just shown — but wrong for a link
+    that names ONE row. The Health tab's orphaned/invalid findings carry
+    ``model_id`` precisely because the slug does not identify them, so a link
+    built from the slug alone can open the other row.
+
+    When a caller passes that id, resolve THAT row: still behind
+    ``_can_read_model``, and only when its slug matches the path, so the id
+    can never reach a row the URL does not name. A mismatched, deleted or
+    unreadable id is a 404 rather than a fall back to the slug — silently
+    serving a different model is the defect this exists to close.
+
+    The deeper object drill-down (``/semantic-layer/{slug}/{type}:{name}``)
+    is still slug-resolved; pinning it too is the unique-per-row URL this
+    resolver's own fallback still waits on.
+    """
+    from app.api.semantic_models import _can_read_model
+
+    wanted = (model_id or "").strip()
+    if not wanted:
+        return _readable_model_by_slug(slug, user, conn)
+    row = semantic_model_repo().get(wanted)
+    if row is None or str(row.get("slug") or "") != slug:
+        return None
+    return row if _can_read_model(user, row, conn) else None
+
+
 def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
     """Resolve a slug to the newest ``semantic_models`` row the CALLER CAN READ.
 
@@ -5507,6 +5539,7 @@ async def semantic_layer_detail(
     request: Request,
     tab: str = Query("datasets"),
     q: str = Query(""),
+    model_id: str = Query(""),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5530,7 +5563,7 @@ async def semantic_layer_detail(
     )
     from src.repositories import use_pg
 
-    row = _readable_model_by_slug(slug, user, conn)
+    row = _readable_model_for_link(slug, model_id, user, conn)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
 
@@ -5619,7 +5652,9 @@ async def semantic_layer_detail(
         {
             "key": t,
             "label": _semantic_layer_tab_label(t),
-            "href": f"/semantic-layer/{slug}?tab={t}",
+            # Carry the row pin: without it the first tab click falls back to
+            # slug-only resolution and can land on the other same-slug row.
+            "href": f"/semantic-layer/{slug}?tab={t}" + (f"&model_id={quote(model_id)}" if model_id else ""),
             "active": t == active_tab,
         }
         for t in _SEMANTIC_LAYER_TABS

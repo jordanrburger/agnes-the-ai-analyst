@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -328,6 +329,81 @@ class TestModelList:
         d = c.get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
         assert d.status_code == 200  # and it is reachable
         assert "beta_ds" in d.text  # opens the newer row, matching the single card
+
+
+class TestAModelIdPinsWhichSameSlugRowOpens:
+    """Devin on #2467: a link that names ONE row cannot be built from its slug
+    alone. `_readable_model_by_slug` resolves to the newest same-slug row the
+    caller can read, which is right for a card in a list they were just shown
+    and wrong for the Health tab's orphaned/invalid findings — those name a
+    specific model and carry its `model_id` on the wire for that reason.
+
+    `?model_id=` pins the row. Unlike the class above, these assert on where
+    the request actually LANDS, not on the shell's JavaScript.
+    """
+
+    def _two_same_slug_rows(self):
+        doc_a = {"semantic_model": [{"name": "older", "datasets": [{"name": "alpha_ds", "fields": []}]}]}
+        doc_b = {"semantic_model": [{"name": "newer", "datasets": [{"name": "beta_ds", "fields": []}]}]}
+        older = _seed_document("dup", doc_a, source="manual")
+        newer = _seed_document("dup", doc_b, source="ossie_git")
+        return older, newer
+
+    def test_the_older_row_is_reachable_by_its_id(self, seeded_app):
+        """Without the pin this URL serves `beta_ds` — the other model."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert "alpha_ds" in r.text
+        assert "beta_ds" not in r.text
+
+    def test_no_model_id_keeps_the_newest_row(self, seeded_app):
+        """The browse behaviour every other link on the page relies on is
+        unchanged — the pin is additive, not a new default."""
+        self._two_same_slug_rows()
+        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "beta_ds" in r.text
+
+    def test_the_tab_strip_carries_the_pin(self, seeded_app):
+        """A pinned page whose own tabs drop the pin loses the row on the
+        first click."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert f"model_id={quote(older['id'])}" in r.text
+
+    def test_an_id_whose_slug_does_not_match_the_path_is_not_served(self, seeded_app):
+        """The id may only ever pin a row the URL already names — never reach
+        sideways into a different model."""
+        self._two_same_slug_rows()
+        other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]}, source="manual")
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={other['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 404
+
+    def test_an_unknown_id_is_a_404_not_a_fall_back_to_the_slug(self, seeded_app):
+        """A finding's row deleted since the report was rendered must say so.
+        Falling back would serve a DIFFERENT model under the name of the one
+        that was asked for — the defect this pin exists to close."""
+        self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            "/semantic-layer/dup?model_id=manual/_/no-such-row", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 404
+
+    def test_the_pin_does_not_bypass_read_access(self, seeded_app):
+        """`_can_read_model` still decides. A caller with no grant gets the
+        same 404 the slug path gives them, id or no id."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert r.status_code == 404
 
 
 class TestModelDetail:
