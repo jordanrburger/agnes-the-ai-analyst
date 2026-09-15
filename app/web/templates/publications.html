@@ -1,0 +1,143 @@
+{% extends "base_page.html" %}
+{# Publications — the section index (plan Task 11, spec §19).
+
+   Server-rendered from `PublicationsService` directly (never an internal
+   HTTP hop to `/api/publications`) — every publication the caller owns or a
+   group of theirs can read, per `app.web.router.publications_list_page`.
+   Row actions (creating a new one) are `fetch` calls against the REST API
+   in `js/publications.js`; the table itself is a plain server render, so a
+   page reload after "New publication" always shows the truth.
+
+   Tab strip: real navigation between this page and
+   `/publications/design-systems` (`ds.tabs`, `kind='link'`), not a
+   client-side toggle — each is its own route with its own context. #}
+{% block title %}Publications — {{ config.INSTANCE_NAME }}{% endblock %}
+
+{% set page_hero_eyebrow = "Publications" %}
+{% set page_hero_title = "Publications" %}
+{% set page_hero_plain = True %}
+{% set page_hero_subtitle = "Self-contained HTML or Markdown documents published at a stable link" ~ (" on " ~ host if host else "") ~ ". Versions, proposals, comments, guests and design systems live on each Publication's own page." %}
+
+{% block head_extra %}
+{# drawer.css (ds.drawer_field/select) is loaded globally by base_ds.html. #}
+<style>
+  .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
+  .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
+  .pub-title-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .pub-title-cell a { font-weight: 500; }
+  .pub-title-cell small { color: var(--ds-text-muted); font-size: 12px; }
+  .pub-new-modal .modal-card { width: min(520px, 92vw); }
+  .pub-new-modal__err { color: var(--ds-accent-danger-ink); margin: 0 0 8px; }
+  .pub-new-modal .ds-drawer__field:not(:last-of-type) { margin-bottom: 12px; }
+  .pub-content-toggle { display: flex; gap: 6px; margin-bottom: 12px; }
+  .pub-content-toggle button { flex: 1 1 0; }
+  .pub-content-toggle button[aria-pressed="true"] { background: var(--ds-primary-light); border-color: var(--ds-primary); color: var(--ds-primary); }
+</style>
+{% endblock %}
+
+{% block toolbar %}
+<div class="pub-toolbar">
+  <div class="pub-toolbar__tabs">
+    {% import "_components.html" as ds %}
+    {{ ds.tabs(items=[
+         {'label': 'Publications', 'href': '/publications', 'active': True},
+         {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/publications/design-systems', 'active': False},
+       ], aria_label='Publications sections') }}
+  </div>
+  {{ ds.button('New publication', variant='primary', id='pub-new-btn') }}
+</div>
+{% endblock %}
+
+{% block page %}
+{% import "_components.html" as ds %}
+<div class="publications-page">
+  {% if not publications %}
+  <div class="empty-state">
+    <p>No Publications yet.</p>
+    <p>Publish an HTML or Markdown document from here, from a chat's Files panel, from a Library file, or with an agent (MCP <code>publication_*</code> tools).</p>
+  </div>
+  {% else %}
+  <div class="data-table-wrap">
+    <table class="data-table" id="publications-table">
+      <thead>
+        <tr>
+          <th>Title</th>
+          <th>Visibility</th>
+          <th>Status</th>
+          <th>Head</th>
+          <th>Open comments</th>
+          <th>Open proposals</th>
+          <th>Updated</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in publications %}
+        <tr>
+          <td>
+            <div class="pub-title-cell">
+              <a href="/publications/{{ p.id }}">{{ p.title }}</a>
+              {% if p.url %}<small>{{ p.url }}</small>{% endif %}
+            </div>
+          </td>
+          <td><span class="badge">{{ p.visibility }}</span></td>
+          <td>
+            {% if p.status == 'final' %}<span class="badge badge--success">final</span>
+            {% elif p.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
+            {% else %}<span class="badge">draft</span>{% endif %}
+          </td>
+          <td class="num">{{ 'v' ~ p.head_version if p.head_version else '—' }}</td>
+          <td class="num">{{ p.open_comments }}</td>
+          <td class="num">{{ p.open_proposals }}</td>
+          <td>{% if p.updated_at %}<time datetime="{{ p.updated_at.isoformat() }}">{{ p.updated_at.isoformat()[:10] }}</time>{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+{# ── New publication ─────────────────────────────────────────────────────
+   Same `.modal-backdrop`/`.modal-card` building blocks modal.js's own
+   confirm/alert/prompt dialogs render (see `_issue_dialog.html`), so this
+   looks and sizes like every other modal in the app. #}
+<div id="pub-new-modal" class="modal-backdrop modal-overlay pub-new-modal" role="dialog" aria-modal="true" aria-labelledby="pub-new-title">
+  <div class="modal-card" data-preserve-newlines="1">
+    <h3 id="pub-new-title">New publication</h3>
+    <p class="sub">Upload an HTML or Markdown file, or paste Markdown directly.</p>
+    <p class="pub-new-modal__err" id="pub-new-err" hidden></p>
+
+    <div class="pub-content-toggle" role="tablist" aria-label="Content source">
+      <button type="button" id="pub-new-mode-upload" aria-pressed="true">Upload file</button>
+      <button type="button" id="pub-new-mode-paste" aria-pressed="false">Paste Markdown</button>
+    </div>
+
+    <div id="pub-new-upload-field">
+      {{ ds.drawer_field(id='pub-new-file', label='File', type='file', attrs='accept=".html,.htm,.md,.markdown"') }}
+    </div>
+    <div id="pub-new-paste-field" hidden>
+      {{ ds.drawer_field(id='pub-new-markdown', label='Markdown', type='textarea',
+                          placeholder='# Title\n\nContent…', attrs='rows="8"') }}
+    </div>
+
+    {{ ds.drawer_field(id='pub-new-title-input', label='Title', optional=True,
+                        placeholder='Derived from the content when left blank') }}
+    {{ ds.drawer_select(id='pub-new-visibility', label='Visibility', selected=default_visibility, options=[
+         {'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'},
+         {'value': 'public', 'label': 'Public — anyone with the link'},
+       ]) }}
+    {% set _ds_options = [{'value': '', 'label': 'None'}] %}
+    {% for d in design_systems %}{% set _ = _ds_options.append({'value': d.slug, 'label': d.name}) %}{% endfor %}
+    {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options) }}
+
+    <div class="modal-actions">
+      {{ ds.button('Cancel', variant='secondary', id='pub-new-cancel') }}
+      {{ ds.button('Publish', variant='primary', id='pub-new-submit') }}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('js/publications.js') }}" defer></script>
+{% endblock %}

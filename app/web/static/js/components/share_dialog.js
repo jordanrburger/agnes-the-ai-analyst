@@ -139,6 +139,11 @@
       // but flagged, so the dialog never silently implies access exists.
       var pending = {};
       (out[1].pending_group_ids || []).forEach(function (g) { pending[g] = true; });
+      // Publications only (spec §7): group_id -> "contribute"|"manage" ON
+      // TOP OF the plain read grant above. `out[1].levels` is `null` for
+      // every other resource type.
+      var isPublication = opts.resourceType === 'publication';
+      var levels = out[1].levels || {};
       els.loading.hidden = true;
       if (!groups.length) {
         els.note.textContent = "You're not in any groups yet, so there's nobody to share with. "
@@ -175,6 +180,23 @@
           pendingHint.textContent = 'pending admin approval';
           label.appendChild(pendingHint);
         }
+        // Publications: a level select next to the checkbox, above the
+        // plain read grant it rides on (app/publications/access.py::
+        // LEVEL_ORDER). Not `is_everyone` — a level is a per-group
+        // refinement, and "everyone" already carries only plain read.
+        if (isPublication && !g.is_everyone) {
+          var levelSelect = document.createElement('select');
+          levelSelect.className = 'share-dialog__level';
+          levelSelect.dataset.groupId = g.id;
+          [['read', 'Read'], ['contribute', 'Contribute'], ['manage', 'Manage']].forEach(function (pair) {
+            var opt = document.createElement('option');
+            opt.value = pair[0];
+            opt.textContent = pair[1];
+            levelSelect.appendChild(opt);
+          });
+          levelSelect.value = levels[g.id] || 'read';
+          label.appendChild(levelSelect);
+        }
         els.groups.appendChild(label);
       });
       // The item's own sentence when the caller passed one (a file's sharing
@@ -195,20 +217,33 @@
 
   function save() {
     if (!current) return;
-    var ids = Array.prototype.slice
-      .call(els.groups.querySelectorAll('input[type=checkbox]'))
-      .filter(function (cb) { return cb.checked; })
-      .map(function (cb) { return cb.value; });
+    var checkboxes = Array.prototype.slice.call(els.groups.querySelectorAll('input[type=checkbox]'));
+    var ids = checkboxes.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
     els.save.disabled = true;
     els.save.textContent = 'Saving…';
     els.err.hidden = true;
     var opts = current;
+    var body = { group_ids: ids };
+    // Publications only: `levels` for every CHECKED group whose select
+    // reads above plain "read" — an unchecked group carries no level even
+    // if its select was left elevated, so un-sharing also clears any
+    // contribute/manage grant it held (server "reconcile to this end
+    // state" contract, app/api/sharing.py::_apply_publication_levels).
+    if (opts.resourceType === 'publication') {
+      var levels = {};
+      checkboxes.forEach(function (cb) {
+        if (!cb.checked) return;
+        var sel = els.groups.querySelector('select.share-dialog__level[data-group-id="' + cb.value + '"]');
+        if (sel && sel.value && sel.value !== 'read') levels[cb.value] = sel.value;
+      });
+      body.levels = levels;
+    }
     fetch('/api/sharing/' + encodeURIComponent(opts.resourceType) + '/'
           + encodeURIComponent(opts.resourceId), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ group_ids: ids }),
+      body: JSON.stringify(body),
     }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       // Track C6: 202 means at least one group was queued for admin

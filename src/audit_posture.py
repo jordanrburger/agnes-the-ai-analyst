@@ -1728,6 +1728,14 @@ READ_POSTURE: dict[str, str] = {
     # above -- because a code that is minted and never redeemed is not a
     # session, and auditing both ends would put two rows on every sign-in.
     "GET /publications/handoff": "exempt:noise",
+    # -- app.web.router publications pages (plan Task 11) -------------------
+    # List/gallery/detail pages assembled from the same PG-only repos the
+    # REST API reads -- no content beyond what a caller's own `GET /api/
+    # publications*` call would already return, so `ui_support` (same
+    # reasoning as every other page-backing list/lookup read above).
+    "GET /publications": "exempt:ui_support",
+    "GET /publications/design-systems": "exempt:ui_support",
+    "GET /publications/{publication_id}": "exempt:ui_support",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
