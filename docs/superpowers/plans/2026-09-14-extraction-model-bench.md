@@ -1003,7 +1003,9 @@ git commit -m "bench: score and report per document, not only in aggregate"
 ### Task 7: CLI, the corpus-path guard, and the first real run
 
 **Files:**
-- Modify: `scripts/bench_extraction/__main__.py`
+- **Create**: `scripts/bench_extraction/__main__.py` — it does NOT exist. An earlier plan's
+  Task 9 would have created it, but that plan was stopped after Task 8 and never ran it. Build it
+  fresh around the three subcommands below rather than looking for something to edit.
 - Create: `scripts/bench_extraction/models.yaml`
 - Test: `tests/test_bench_cli_contract.py`
 
@@ -1086,7 +1088,7 @@ models:
     attr_confidence: 0.5
 ```
 
-Rework `__main__.py` around three subcommands. `run` loads the corpus via `load_document_corpus` when `--corpus` names a directory of documents, builds each requested model through `build_arm`, runs them, scores with `score` plus `score_per_document`, and writes the report. `gold bootstrap` runs the named models and writes candidates through `merge_gold`. `gold verify` walks unreviewed facts disagreement-first, calling `accept` on each, and writes the file through `finalize` when done. **`gold verify` requires `--corpus` as well as `--gold`**: `accept(fact, *, docs)` checks every quote against the production verbatim gate, which needs the documents themselves — a verify command that could not load them could not perform the one check it exists for.
+Write `__main__.py` around three subcommands. `run` loads the corpus via `load_document_corpus` when `--corpus` names a directory of documents, builds each requested model through `build_arm`, runs them, scores with `score` plus `score_per_document`, and writes the report. `gold bootstrap` runs the named models and writes candidates through `merge_gold`. `gold verify` walks unreviewed facts disagreement-first, calling `accept` on each, and writes the file through `finalize` when done. **`gold verify` requires `--corpus` as well as `--gold`**: `accept(fact, *, docs)` checks every quote against the production verbatim gate, which needs the documents themselves — a verify command that could not load them could not perform the one check it exists for.
 
 `--corpus` is **required** on all three subcommands — `run`, `gold bootstrap` and `gold verify` — with no default. `--models` defaults to nothing and must be given. Keep the existing ontology hard gate (`assert_renderings_agree`) before any run starts.
 
