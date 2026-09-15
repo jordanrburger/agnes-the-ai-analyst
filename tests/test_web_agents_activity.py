@@ -900,3 +900,88 @@ class TestTheOpenedRowAgreesWithTheRowAboveIt:
         js = self._js()
         assert "hadRun" in js, "the opened body ignores what the row already said"
         assert "though it has run" in js
+
+
+class TestPauseAndResumeFollowTheSwitch:
+    """Not the dimming. A row held back because its agent is a draft is dormant
+    with its switch still ON — offering "Resume" there names a control that
+    would set `enabled: true` on something already enabled and change nothing
+    the reader can see, while implying it fixes the row."""
+
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
+        ).read_text(encoding="utf-8")
+
+    def test_the_row_states_its_own_switch(self, web_client, admin_cookie):
+        _agent("draft", "Pipeline Watch", "pipeline-watch", status="draft")
+        _schedule("s1", "draft", "held-by-draft")
+        _schedule("s2", "draft", "actually-paused", enabled=False)
+
+        html = _get(web_client, admin_cookie)
+
+        assert 'data-enabled="1"' in html, "an enabled schedule does not say so"
+        assert 'data-enabled="0"' in html, "a paused schedule does not say so"
+
+    def test_a_draft_held_row_is_dimmed_but_still_enabled(self, web_client, admin_cookie):
+        """Both facts on the same row, which is the whole point: it is not
+        running AND nobody paused it."""
+        _agent("draft", "Pipeline Watch", "pipeline-watch", status="draft")
+        _schedule("s1", "draft", "held-by-draft")
+
+        html = _get(web_client, admin_cookie)
+
+        assert "act-row--paused" in html
+        assert 'data-enabled="1"' in html
+
+    def test_the_menu_reads_the_switch_not_the_dimming(self):
+        js = self._js()
+        assert 'row.dataset.enabled === "0"' in js
+        assert 'paused = row.classList.contains("act-row--paused")' not in js, (
+            "the menu is back to reading the dimming, so a draft-held row offers Resume"
+        )
+
+
+class TestEditScheduleLandsOnSchedules:
+    """The row menu has always SENT `&section=schedules`; nothing read it, so
+    the item named a section and then dropped the reader on Identity, five
+    collapsed sections above the one they asked for — the exact hunt the
+    parameter exists to remove."""
+
+    @staticmethod
+    def _page() -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html"
+        ).read_text(encoding="utf-8")
+
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
+        ).read_text(encoding="utf-8")
+
+    def test_the_menu_still_asks_for_the_section(self):
+        assert "&section=schedules" in self._js()
+
+    def test_the_builder_reads_it(self):
+        page = self._page()
+        assert "params.get('section')" in page
+        assert "params.delete('section')" in page, "the param survives into the address bar"
+        assert "openBuilder(openId, wantSection" in page
+
+    def test_an_unknown_section_is_ignored_not_thrown(self):
+        """A stale link opens the builder plainly rather than erroring."""
+        assert "hasOwnProperty.call(collapsed, opts.section)" in self._page()
+
+    def test_the_named_section_is_brought_into_view(self):
+        page = self._page()
+        assert "pendingSection" in page
+        assert "scrollIntoView" in page
+        assert "prefers-reduced-motion" in page, "the scroll ignores a reduced-motion preference"

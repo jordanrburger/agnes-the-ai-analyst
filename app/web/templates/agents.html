@@ -655,6 +655,16 @@
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
+    /* `opts.section` opens one section instead of the default Identity — the
+       row menu's "Edit schedule", which named a section it then did not open.
+       Identity collapses so the named one is the first thing on screen rather
+       than the second. Set AFTER the defaults above, and ignored when the key
+       is not a real section. */
+    if (opts && opts.section && Object.prototype.hasOwnProperty.call(collapsed, opts.section)) {
+      collapsed.identity = true;
+      collapsed[opts.section] = false;
+      pendingSection = opts.section;
+    }
     schedForm = blankSchedForm();
     loadPlugins().then(renderBuilder);
     loadSchedules(current()).then(renderBuilder);
@@ -663,6 +673,21 @@
     loadSkills().then(refreshSkillSelect);
     renderBuilder();
     window.scrollTo(0, 0);
+    /* …then bring the named section into view, if one was asked for. After the
+       scroll-to-top rather than instead of it, so the builder still opens at a
+       predictable place when the section is not found. One-shot. */
+    if (pendingSection) {
+      var want = pendingSection;
+      pendingSection = null;
+      requestAnimationFrame(function () {
+        var el = document.querySelector('[data-sec="' + want + '"]');
+        if (!el) return;
+        el.scrollIntoView({
+          block: 'start',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        });
+      });
+    }
   }
   function closeBuilder(opts) {
     resetBuilderPanes();
@@ -1485,6 +1510,10 @@
   var convErr = null;
   var convDraft = '';       // survives re-renders triggered from the config panel
   var builderTab = 'create';
+  /* Set by `openBuilder({section})`, consumed once by the scroll below: the
+     section is expanded during render, and bringing it into view can only
+     happen after the DOM exists. */
+  var pendingSection = null;
   var DEFAULT_CHIPS = [
     'An agent for pipeline questions',
     'Something that answers HR policy questions',
@@ -1527,7 +1556,7 @@
 
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = '';
-    builderTab = 'create'; touched = {};
+    builderTab = 'create'; touched = {}; pendingSection = null;
     preview.reset();
     pv = preview.state;
   }
@@ -2430,17 +2459,25 @@
        template", not which one. `?template=<id>` remains the form that names
        one, for any caller that already has it. */
     var wantPicker = params.get('from_template');
+    /* `?section=<key>` — open the builder with that section already expanded.
+       /agents/activity's row menu has always SENT `&section=schedules`; nothing
+       read it, so "Edit schedule" landed on Identity and left the reader to
+       scroll to a collapsed accordion five sections down — the exact hunt the
+       parameter was added to remove. Unknown keys are ignored rather than
+       erroring, so a stale link opens the builder plainly. */
+    var wantSection = params.get('section');
     if (!openId && !wantNew && !wantTemplate && !wantPicker) return false;
     params.delete('open');
     params.delete('new');
     params.delete('template');
     params.delete('from_template');
+    params.delete('section');
     var qs = params.toString();
     try {
       history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
     } catch (e) { /* history unavailable — non-fatal */ }
     if (openId && agents.some(function (a) { return a.id === openId; })) {
-      openBuilder(openId);
+      openBuilder(openId, wantSection ? { section: wantSection } : undefined);
       return true;
     }
     if (wantTemplate) { createAgent(null, wantTemplate); return true; }

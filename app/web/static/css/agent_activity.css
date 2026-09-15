@@ -215,11 +215,17 @@
    — so dropping it brings Next run and Last run into view. Same call /chats
    makes at its own breakpoint, where the agent column goes and the date stays.
    The exact cadence is still one tap away in the row's own agent. */
+/* The long/short pair in the Next run cell — see the template's note. Only
+   one is ever in the layout, so neither reserves width for the other. */
+.act-narrow { display: none; }
+
 @media (max-width: 860px) {
     .act-table th:nth-child(2),
     .act-table td:nth-child(2) {
         display: none;
     }
+    .act-wide { display: none; }
+    .act-narrow { display: inline; }
     /* The agent's NAME goes too, and only the name: its mark stays, and the
        mark is what identifies it — that is the whole reason the mark exists.
        The name is also the one unbreakable run in the row ("weekly-exec-summary

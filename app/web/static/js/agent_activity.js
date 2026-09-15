@@ -300,7 +300,13 @@
     return window.chatRowMenu.trigger({
       label: name,
       actions: function () {
-        var paused = row.classList.contains("act-row--paused");
+        // The schedule's own switch, NOT `act-row--paused`. That class means
+        // "this row is dormant", which a schedule held back by a DRAFT agent
+        // also is — with its switch still on. Reading the class offered
+        // "Resume" on a schedule nobody had paused, and the PATCH behind it
+        // would have set `enabled: true` on something already enabled: a
+        // control that claims to fix the row and changes nothing.
+        var paused = row.dataset.enabled === "0";
         var needs = row.dataset.needsAttention === "1";
         return [
         // Reachable from the ROW, not only from inside its opened history: the

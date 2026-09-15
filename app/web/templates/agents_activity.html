@@ -158,6 +158,12 @@
             data-schedule-id="{{ s.id }}"
             {% if _needs %}data-needs-attention="1" data-run-id="{{ s.last_run.id }}"{% endif %}
             data-agent-slug="{{ s.agent_slug }}"
+            {#- The schedule's OWN switch, which is NOT the same question as
+                whether the row is dimmed: a row held back because its agent is
+                a draft is dormant too, and its switch is still on. The menu
+                offers Pause/Resume off this, so reading the visual class
+                instead offered "Resume" on a schedule that was never paused. -#}
+            data-enabled="{{ 1 if s.enabled else 0 }}"
             {#- What the Last run column already rendered. The opened body
                 fetches its own history, and the two must never contradict
                 each other: an empty list under a row that just said
@@ -208,7 +214,14 @@
                   showed a confident "in 2h" for a run the sweep refuses to
                   dispatch, which is the one thing this page exists not to
                   do. -#}
-              <span class="act-muted" title="{{ s.agent_name }} is still a draft, so Agnes won’t run it unattended. Mark it Ready in the agent builder and this schedule resumes on its own.">Agent is a draft</span>
+              {#- Two lengths of the same fact. "Agent is a draft" is ~3x the
+                  width of "in 3h", and this table already overflows a phone —
+                  so at the narrow breakpoint the long form was pushing the
+                  LAST RUN column, the one that answers "did anything break",
+                  further off the right edge. The short form is the register
+                  the column already speaks in ("Paused"), and the full
+                  explanation stays on the title either way. -#}
+              <span class="act-muted" title="{{ s.agent_name }} is still a draft, so Agnes won’t run it unattended. Mark it Ready in the agent builder and this schedule resumes on its own."><span class="act-wide">Agent is a draft</span><span class="act-narrow">Draft</span></span>
             {%- else -%}
               <span class="act-muted">—</span>
             {%- endif -%}
