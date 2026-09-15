@@ -107,3 +107,36 @@ def library_list(
                 )
     if body.get("next_cursor"):
         typer.echo(f"\nMore rows: agnes library list --cursor {body['next_cursor']}", err=True)
+
+
+@library_app.command("show")
+def library_show(
+    kind: str = typer.Argument(
+        ..., help="data_package | memory_domain | files | data_app | recipe | skill | plugin | agent_template"
+    ),
+    item_id: str = typer.Argument(..., help="The row id from `agnes library list`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
+):
+    """Show one Library row — its detail fields and what your agents can do with it."""
+    try:
+        body = api_get_json(f"/api/library/{kind}/{item_id}")
+    except V2ClientError as exc:
+        _render_typed_error(exc, as_json=as_json)
+
+    if as_json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    row, detail, access = body["row"], body.get("detail", {}), body.get("access", {})
+    typer.echo(f"{row['name']}  [{row['kind']}/{row['id']}]")
+    if row.get("description"):
+        typer.echo(row["description"])
+    typer.echo(f"Owner   : {(row.get('owner') or {}).get('label') or '-'}")
+    typer.echo(f"Sharing : {(row.get('sharing') or {}).get('label') or '-'}")
+    add_label = ((access.get("actions") or {}).get("add") or {}).get("label")
+    typer.echo(f"Access  : {access.get('label') or add_label or '-'}")
+    for key, value in detail.items():
+        if isinstance(value, (str, int, float)) and str(value).strip():
+            typer.echo(f"{key:14s}: {value}")
+        elif isinstance(value, list) and value:
+            typer.echo(f"{key:14s}: {len(value)}")

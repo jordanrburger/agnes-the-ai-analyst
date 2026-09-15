@@ -1656,16 +1656,21 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
     raise HTTPException(status_code=404, detail="entity_not_found")
 
 
-@router.get("/entities/{entity_id}", response_model=StoreEntityResponse)
-async def get_entity(
-    entity_id: str,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
+def entity_detail_payload(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> StoreEntityResponse | None:
+    """The store entity detail — same shape `GET /api/store/entities/
+    {entity_id}` returns, shared with `build_library_detail` for the
+    `skill`/`agent` Library kinds. Returns ``None`` for a missing OR
+    hidden entity (`_enforce_visibility` raises 404 for both) rather than
+    letting the HTTPException escape, so both callers turn "not found" into
+    their own vocabulary instead of one leaking the other's exception.
+    """
     entity = store_entities_repo().get(entity_id)
     if not entity:
-        raise HTTPException(status_code=404, detail="entity_not_found")
-    _enforce_visibility(entity, user, conn)
+        return None
+    try:
+        _enforce_visibility(entity, user, conn)
+    except HTTPException:
+        return None
     agg = store_entity_votes_repo().get_aggregate(entity_id, user_id=user["id"])
     return _entity_to_response(
         conn,
@@ -1674,6 +1679,18 @@ async def get_entity(
         viewer_user_id=user["id"],
         viewer_is_admin=is_user_admin(user["id"], conn),
     )
+
+
+@router.get("/entities/{entity_id}", response_model=StoreEntityResponse)
+async def get_entity(
+    entity_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    payload = entity_detail_payload(entity_id, user, conn)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    return payload
 
 
 class EntityMarkdownResponse(BaseModel):

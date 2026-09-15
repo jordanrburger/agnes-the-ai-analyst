@@ -233,3 +233,99 @@ def test_next_cursor_hint_printed_on_stderr(monkeypatch):
     monkeypatch.setattr("cli.commands.library.api_get_json", lambda path, **params: body)
     result = runner.invoke(app, ["library", "list"])
     assert "agnes library list --cursor o:2" in result.output
+
+
+_SAMPLE_SHOW_BODY = {
+    "row": {
+        "key": "plugin:mkt-x/alpha",
+        "kind": "plugin",
+        "id": "mkt-x/alpha",
+        "name": "Alpha",
+        "description": "",
+        "backing": {"service": "marketplace", "type": "plugin"},
+        "owner": {"kind": "organization", "label": "Your organization", "name": None, "is_me": False},
+        "sharing": {"kind": "everyone", "label": "Everyone"},
+        "access": {
+            "member": False,
+            "requirement": "available",
+            "label": None,
+            "actions": {
+                "add": {"available": True, "reason": None, "label": "Add to my agents"},
+                "remove": {"available": False, "reason": "not_member", "label": None},
+            },
+        },
+        "detail_path": "/marketplace/curated/mkt-x/alpha",
+    },
+    "detail": {
+        "version": "1.2.0",
+        "tagline": "t",
+        "use_cases": [],
+        "skills": [],
+        "agents": [],
+        "commands": [],
+        "mcps": [],
+    },
+    "access": {
+        "member": False,
+        "requirement": "available",
+        "label": None,
+        "actions": {
+            "add": {"available": True, "reason": None, "label": "Add to my agents"},
+            "remove": {"available": False, "reason": "not_member", "label": None},
+        },
+    },
+}
+
+
+def test_show_json_is_the_server_body(monkeypatch):
+    monkeypatch.setattr("cli.commands.library.api_get_json", lambda path, **p: _SAMPLE_SHOW_BODY)
+    result = runner.invoke(app, ["library", "show", "plugin", "mkt-x/alpha", "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == _SAMPLE_SHOW_BODY
+
+
+def test_show_human_output_names_row_and_detail(monkeypatch):
+    seen = {}
+
+    def _fake(path, **p):
+        seen["path"] = path
+        return _SAMPLE_SHOW_BODY
+
+    monkeypatch.setattr("cli.commands.library.api_get_json", _fake)
+    result = runner.invoke(app, ["library", "show", "plugin", "mkt-x/alpha"])
+    assert result.exit_code == 0
+    assert seen["path"] == "/api/library/plugin/mkt-x/alpha"
+    assert "Alpha" in result.stdout
+    assert "Add to my agents" in result.stdout
+    assert "version" in result.stdout and "1.2.0" in result.stdout
+
+
+def test_show_not_found_prints_the_hint(monkeypatch):
+    from cli.v2_client import V2ClientError
+
+    def _raise(path, **p):
+        raise V2ClientError(
+            status_code=404,
+            body={"error": "not_found", "message": "Not found. List what you can reach: agnes library list"},
+        )
+
+    monkeypatch.setattr("cli.commands.library.api_get_json", _raise)
+    result = runner.invoke(app, ["library", "show", "plugin", "nope"])
+    assert result.exit_code == 1
+    assert "agnes library list" in result.stdout + result.stderr
+
+
+def test_show_not_found_under_json_is_error_message_shape(monkeypatch):
+    from cli.v2_client import V2ClientError
+
+    def _raise(path, **p):
+        raise V2ClientError(
+            status_code=404,
+            body={"error": "not_found", "message": "Not found. List what you can reach: agnes library list"},
+        )
+
+    monkeypatch.setattr("cli.commands.library.api_get_json", _raise)
+    result = runner.invoke(app, ["library", "show", "plugin", "nope", "--json"])
+    assert result.exit_code == 1
+    body = json.loads(result.stdout)
+    assert body == {"error": "not_found", "message": "Not found. List what you can reach: agnes library list"}

@@ -32,6 +32,25 @@ from app.library_model import (
 
 router = APIRouter(prefix="/api/library", tags=["library"])
 
+#: The detail builder per wire kind (`app.library_model.LIBRARY_DISPATCH`'s
+#: own key vocabulary — `"agent_template"`, never the row's internal
+#: `type_key` spelling `"agent"`). Each target is `module:function`, resolved
+#: lazily (`build_library_detail`) so importing this module never pulls in
+#: every other API module's dependency graph up front. Every target is an
+#: EXISTING kind-owning module's own detail builder, extracted from its
+#: route handler where the route was the only caller — never a second,
+#: independent query over the same row (task-3 brief).
+_DETAIL_BUILDERS: dict[str, str] = {
+    "plugin": "app.api.marketplace:curated_detail_payload",
+    "skill": "app.api.store:entity_detail_payload",
+    "agent_template": "app.api.store:entity_detail_payload",
+    "data_package": "app.api.data_packages:package_detail_payload",
+    "memory_domain": "app.api.memory_domains:domain_detail_payload",
+    "data_app": "app.api.data_apps:app_detail_payload",
+    "recipe": "app.api.recipes:recipe_detail_payload",
+    "files": "app.api.collections:collection_detail_payload",
+}
+
 #: The one wire message for every load_errors entry — deliberately generic
 #: (never the raw exception text): the caller needs to know the response is
 #: partial and which named section is short, not an internal error string
@@ -185,3 +204,101 @@ async def get_library(
         raise HTTPException(status_code=400, detail={"error": "invalid_query", "message": str(exc)}) from exc
 
     return serialize_library_model(model, auth, instance_id=get_instance_id())
+
+
+def _not_found() -> HTTPException:
+    """The one `404 not_found` body for `GET /api/library/{kind}/{item_id}`
+    — an unknown kind and an unknown/RBAC-hidden id answer identically
+    (spec §5.2: existence must not leak), sharing the exact wording
+    `agnes library show` renders (`cli.query_hints.library_not_found_hint`)."""
+    from cli.query_hints import library_not_found_hint
+
+    return HTTPException(status_code=404, detail={"error": "not_found", "message": library_not_found_hint()})
+
+
+def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDBPyConnection) -> dict:
+    """The kind's detail model — the same fields the web detail hero renders
+    for that kind (spec §3.3): a plugin's version/tagline/use cases/inner
+    skills-agents-commands-MCP servers, a data package's tables and sync
+    state, a hosted app's state and URL, and so on per `_DETAIL_BUILDERS`.
+
+    Resolved through each kind's OWN existing detail builder rather than a
+    new query per kind — `GET /api/marketplace/curated/...`, `GET /api/
+    store/entities/{id}`, etc. already answer this for their kind, extracted
+    into a plain function so this and the original route share one
+    implementation instead of two readers of the same row drifting apart.
+
+    Raises the shared `_not_found()` for an unsupported kind or a kind whose
+    builder returns ``None`` (the id doesn't exist, or exists but this
+    builder's own — redundant, since the caller already matched a visible
+    Library row — visibility check declines it).
+    """
+    target = _DETAIL_BUILDERS.get(kind)
+    if target is None:
+        raise _not_found()
+    module_path, _, func_name = target.partition(":")
+    import importlib
+
+    builder = getattr(importlib.import_module(module_path), func_name)
+    if kind == "plugin":
+        # The plugin row's `id` is the canonical "<marketplace_id>/
+        # <plugin_name>" path (`app/services/library_grants.py::
+        # granted_plugins`) — the same key `LIBRARY_DISPATCH`'s add/remove
+        # path templates and `require_resource_access(MARKETPLACE_PLUGIN,
+        # "{marketplace_id}/{plugin_name}")` use — so it is the one kind
+        # whose detail builder takes two path segments, not one.
+        marketplace_id, _, plugin_name = item_id.partition("/")
+        detail = builder(marketplace_id, plugin_name, auth.user, conn)
+    else:
+        detail = builder(item_id, auth.user, conn)
+    if detail is None:
+        raise _not_found()
+    if hasattr(detail, "model_dump"):
+        return detail.model_dump()
+    return dict(detail)
+
+
+#: `LibraryQuery.section` speaks the Library's internal `type_key`
+#: vocabulary (`app.library_model._SECTION_ORDER`), not the spec's wire
+#: `kind` — the two disagree for exactly one entry: an agent template's
+#: `type_key` is the ambiguous `"agent"`, overridden to the wire kind
+#: `"agent_template"` (`app.library_model._WIRE_KIND_OVERRIDES`). Reversed
+#: here so `GET /api/library/agent_template/{id}` can filter
+#: `build_library_model` down to the one section that can possibly hold it,
+#: same as every other kind does by passing its own name straight through.
+_SECTION_FOR_WIRE_KIND = {"agent_template": "agent"}
+
+
+@router.get("/{kind}/{item_id:path}")
+async def get_library_item(
+    kind: str,
+    item_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """One Library row plus its kind's detail model and access block (spec
+    §5.1 `show`).
+
+    `item_id` uses the `:path` converter because a plugin's id is
+    "<marketplace_id>/<plugin_name>" (a literal `/`) — every other kind's id
+    has none, so the converter is a no-op for them.
+    """
+    auth = build_auth_context(user, request=request, conn=conn)
+    section = _SECTION_FOR_WIRE_KIND.get(kind, kind)
+    try:
+        # `limit=0` ("no cap" — see `LibraryQuery.limit`'s docstring) so a
+        # section with more rows than one API page cannot hide the very row
+        # this lookup is for; `section=` already narrows the scan to rows
+        # that could possibly match `kind`.
+        model = build_library_model(auth, LibraryQuery(section=section, limit=0), conn)
+    except UnsupportedLibraryQueryError:
+        raise _not_found() from None
+    match = next((r for r in model["rows"] if r.wire["kind"] == kind and str(r.wire["id"]) == item_id), None)
+    if match is None:
+        raise _not_found()
+    return {
+        "row": serialize_library_row(match),
+        "detail": build_library_detail(kind, item_id, auth, conn),
+        "access": match.wire["access"],
+    }

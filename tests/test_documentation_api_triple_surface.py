@@ -1123,6 +1123,14 @@ _EXEMPT: dict[str, str] = {
         "of the same plan, alongside its library_add/library_remove "
         "siblings — this entry moves to _COHORT once that tool is registered"
     ),
+    "/api/library/{kind}/{item_id}": (
+        "the Library row-detail surface (spec §5.1 `show`, Task 3 of the "
+        "server/CLI plan) — same debt as its `/api/library` sibling above. "
+        "`agnes library show <kind> <id>` already covers the CLI leg; the "
+        "matching MCP tool (a `library_show` alongside library_list/"
+        "library_add/library_remove) lands in Task 13 of the same plan — "
+        "this entry moves to _COHORT once that tool is registered"
+    ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "
         "remainder) — admin-only, /admin/access's own security action on "

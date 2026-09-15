@@ -23,6 +23,7 @@ from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 __all__ = [
     "column_not_found_hint",
     "facts_not_found_hint",
+    "library_not_found_hint",
     "missing_table",
     "remote_table_hint",
     "row_scope_note",
@@ -76,6 +77,14 @@ def issue_not_found_hint() -> str:
     `_owned_or_admin`) — so a hint can never be used to probe for an id's
     existence."""
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
+
+
+def library_not_found_hint() -> str:
+    """Hint for a `404 not_found` from `agnes library show|add|remove` (spec
+    §5.2). One wording for both causes — the kind is wrong, or the id names
+    something this caller cannot reach — so the hint can never be used to
+    probe for an id's existence."""
+    return "Not found. List what you can reach: agnes library list"
 
 
 def sharepoint_connection_not_found_hint(connection_id: str) -> str:

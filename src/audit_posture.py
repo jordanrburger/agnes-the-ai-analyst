@@ -1217,6 +1217,10 @@ READ_POSTURE: dict[str, str] = {
     # parity §2.3) — no content beyond what the page already renders to
     # this caller.
     "GET /api/library": "exempt:ui_support",
+    # Same posture — one Library row plus its kind's detail model, for the
+    # same authorization context; no content beyond what `/library`'s own
+    # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
+    "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:static",

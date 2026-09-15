@@ -1725,29 +1725,30 @@ def _curated_plugin_root(
     )
 
 
-@router.get(
-    "/curated/{marketplace_id}/{plugin_name}",
-    response_model=PluginDetailResponse,
-)
-async def curated_detail(
+def curated_detail_payload(
     marketplace_id: str,
     plugin_name: str,
-    _user: dict = Depends(
-        require_resource_access(
-            ResourceType.MARKETPLACE_PLUGIN,
-            "{marketplace_id}/{plugin_name}",
-        )
-    ),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Return the curated plugin detail + inner skill/agent/command/hook/mcp list.
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> PluginDetailResponse | None:
+    """The curated plugin detail — same shape `GET /api/marketplace/curated/
+    {marketplace_id}/{plugin_name}` returns, extracted so `build_library_
+    detail` (`app/library_model.py`'s `LIBRARY_DISPATCH` via `app.api.
+    library`) can call the identical builder instead of re-deriving the
+    plugin detail hero fields a second time. Returns ``None`` when the
+    plugin does not exist or is admin-disabled — the two callers turn that
+    into their own 404 vocabulary rather than sharing one.
 
-    The 403 guard fires before this body runs (via ``require_resource_access``).
-    A second ``get_current_user`` dependency is included so we still have the
-    caller's user dict for the ``installed`` flag.
+    RBAC is NOT re-checked here: the route below still gates itself with
+    `require_resource_access` before calling this, and `GET /api/library/
+    {kind}/{item_id}` only reaches this for a row `build_library_model`
+    already decided the caller may see (Task 2's own RBAC-hidden-row-is-404
+    rule) — a second, redundant grant check here would just be a second
+    place for the two answers to drift.
     """
-    plugin_row = _require_visible_plugin(marketplace_id, plugin_name)
+    plugin_row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
+    if plugin_row is None or plugin_row.get("admin_disabled"):
+        return None
 
     _reject_unsafe_segment(marketplace_id, plugin_name)
     plugin_root = _curated_plugin_root(marketplace_id, plugin_name, plugin_row)
@@ -1882,6 +1883,34 @@ async def curated_detail(
             0,
         ),
     )
+
+
+@router.get(
+    "/curated/{marketplace_id}/{plugin_name}",
+    response_model=PluginDetailResponse,
+)
+async def curated_detail(
+    marketplace_id: str,
+    plugin_name: str,
+    _user: dict = Depends(
+        require_resource_access(
+            ResourceType.MARKETPLACE_PLUGIN,
+            "{marketplace_id}/{plugin_name}",
+        )
+    ),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Return the curated plugin detail + inner skill/agent/command/hook/mcp list.
+
+    The 403 guard fires before this body runs (via ``require_resource_access``).
+    A second ``get_current_user`` dependency is included so we still have the
+    caller's user dict for the ``installed`` flag.
+    """
+    payload = curated_detail_payload(marketplace_id, plugin_name, user, conn)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="plugin_not_found")
+    return payload
 
 
 @router.get(
