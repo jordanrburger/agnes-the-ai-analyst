@@ -126,12 +126,24 @@ Responses to different commands may arrive in any order; only records of one
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `send` | `input` (non-empty str) | one turn: `POST /sessions/{id}/messages`, streamed |
+| `send` | `input` (non-empty str), `interactive` (bool, default `false`) | one turn: `POST /sessions/{id}/messages`, streamed |
 | `cancel` | `target_op_id` (str, the `send` to cancel) | see [Cancel](#cancel) |
 | `upload` | `path` (str), `kind` (`data`\|`image`\|`document`, default `data`), `as_table` (str, optional) | `POST /api/chat/uploads` |
 | `history` | none | `GET /sessions/{id}` |
+| `approve` | `request_id` (str), `decision` (`allow`\|`allow_session`\|`deny`) | answer a pending approval card: `POST /sessions/{id}/approvals/{request_id}` |
+| `answer` | `request_id` (str), exactly one of `answers` (non-empty object) or `dismissed: true` | answer or dismiss a pending question card: `POST /sessions/{id}/questions/{request_id}` |
+| `artifacts` | none | `GET /sessions/{id}/artifacts` |
 | `delete` | none | exclusive: refuse further `send`s, `DELETE /sessions/{id}`, then shutdown |
 | `exit` | none | shutdown, **session kept** |
+
+`interactive: true` on a `send` tells the server this client can answer a
+card. Without it (the default) an approval or an AskUserQuestion raised
+mid-turn is resolved server-side as `unattended` — a deny — exactly as
+today, so a client that has not implemented cards is never parked waiting
+for a human that does not exist. `HELLO.capabilities` listing
+`approve`/`answer`/`artifacts` says the OPS are available in this CLI, not
+that the client on the other end draws cards; that claim is `interactive`
+on each `send`.
 
 `history` and `upload` each run on a background worker lane rather than the
 main loop: two shared daemon threads for `history`, plus `upload`'s own
@@ -145,13 +157,53 @@ still registering as a table must wait for that upload's `OP_RESULT` first:
 `send` has no visibility into a still-running upload, so sequencing that
 dependency is the client's job.
 
+`approve`, `answer` and `artifacts` do **not** run on the control lane
+(`cancel`/`delete`'s unbounded FIFO) and are not pool ops either: they get
+their own bounded, single-flight lane (one daemon thread, queue depth
+`ANSWER_QUEUE_MAX = 4`) so a burst of them can never delay a `cancel`/
+`delete` dispatch, and so a `cancel`/`delete`'s own latency is unaffected by
+how many approval/question cards are in flight. Past that depth the op is
+refused outright — never queued — with `bad_request reason=busy`, since a
+human looking at a card needs a prompt answer, not a silently growing
+backlog. `approve`/`answer` use the same deadline as `cancel`
+(`CANCEL_DEADLINE_S`, default 10 s): a card the user already answered on
+screen must not sit for a minute waiting on a stalled server. `artifacts`
+uses the `history`/`upload` pools' deadline (`HISTORY_DEADLINE_S`, default
+60 s) and returns the server's envelope verbatim.
+
+An answer's `OP_RESULT` and the matching `APPROVAL_RESOLVED`/
+`QUESTION_RESOLVED` `EVENT` arrive **in either order** and a client must
+tolerate both: the `OP_RESULT` is an HTTP response on the answer lane, the
+event rides the SSE stream of the turn, and there is no ordering between two
+connections. Reconcile by `request_id`; the event is the authoritative
+outcome, the `OP_RESULT` only says what the server accepted.
+
+`result.delivered` is **acceptance, not application**: the server took the
+decision onto the runner's stdin or the cross-gateway control stream. It is
+never proof a runner was still parked on that request. `outcome` is one of
+`accepted_local`, `published`, `no_destination`, `failed`; a `failed` means
+delivery was not confirmed within the bound — it may already have been
+applied; do not re-POST; wait for the matching `APPROVAL_RESOLVED`/
+`QUESTION_RESOLVED` event. A `failed` outcome may carry
+`reason: "unknown_request"` (the card was already resolved, or the id
+belongs to the other card kind), passed through from the server verbatim
+when present.
+
+Artifacts are harvested by a detached server-side task AFTER the turn's
+`done`, so there is no live "artifacts updated" event. Poll `artifacts`
+after `TURN_END` with bounded backoff — 1, 2, 4, 8 s, then stop — and offer
+a manual refresh. Two empty polls do not prove the turn produced nothing;
+discovery is eventual by design.
+
 Validation precedence for a stdin line: line length, UTF-8, JSON object,
 `op_id` present (string, non-empty), `op_id` unique, `op` known, fields
 present with the right type and non-empty, unknown fields ignored. The first
 failure wins; its `bad_request` record carries `reason` from the closed
 list: `line_too_long`, `invalid_utf8`, `not_json_object`, `missing_op_id`,
 `duplicate_op_id`, `unknown_op`, `missing_field`, `invalid_field`,
-`queue_full`, `closing`. Lines failing before `op_id`
+`queue_full`, `busy`, `closing` (`busy` is the answer lane's own overflow
+reason — see above — never `queue_full`, which is the `history`/`upload`
+pools' reason). Lines failing before `op_id`
 is known produce an uncorrelated error (`op_id: null`, plus
 `rejected_op_id` for a duplicate). Rejected commands have exactly one
 `CLI_ERROR` and no lifecycle.
@@ -169,7 +221,7 @@ command, not a failed HTTP call.
 | `SESSION` | `session_id`, `agent_id`, `agent_slug`, `state`, `resumed`, `messages`, `history_truncated` | second line on success |
 | `EVENT` | `sse_id` (str or null), `event` (the server's AG-UI object, verbatim) | one per SSE record of an admitted `send` |
 | `TURN_END` | `outcome`, `request_state`, `remote_state`, `stream_complete`, `dropped_records`, `error` (object or null) | exactly once per admitted `send`, always its last record |
-| `OP_RESULT` | `op`, `ok: true`, `result` (object) | `cancel`, `upload`, `history` success; `delete` success |
+| `OP_RESULT` | `op`, `ok: true`, `result` (object) | `cancel`, `upload`, `history`, `approve`, `answer`, `artifacts`, `delete` success |
 | `CLI_ERROR` | `op` (nullable — `null` for a rejection caught before `op` is known, e.g. `not_json_object`, `missing_op_id`, or a `duplicate_op_id` whose `op_id` is also `null` with `rejected_op_id` set instead), `code`, `message`, `reason`?, `status`?, `body`?, `rejected_op_id`? | one per failed command (never for an admitted `send` — those end in `TURN_END`) |
 | `FATAL` | `code`, `message`, `status`?, `body`?, `session_id`? | a process-fatal condition; always followed by `CLI_EXIT` |
 | `CLI_EXIT` | `reason`, `exit_code`, `session_id` | the last record whenever stdout is writable |
@@ -188,6 +240,10 @@ previous record's value.
 - `cancel`: `{request_sent: bool, applied: bool|null}` (`applied` is `null`
   when the CLI cannot tell — see Cancel).
 - `delete`: `{confirmed: bool}`.
+- `approve`/`answer`: `{delivered: bool, outcome: str, reason?: str}` — the
+  answer route's `202` body, `reason` present only when the server sent one.
+- `artifacts`: `{data: [...], has_more: bool, next_cursor: str|null}` — the
+  server's artifact-listing envelope verbatim.
 
 `CLI_ERROR.code` (closed): `bad_request`, `turn_in_flight`,
 `session_uncertain`, `session_archived`, `session_deleting`, `stale_target`,
@@ -351,7 +407,7 @@ current route.
 
 | variable | default | controls |
 |---|---|---|
-| `AGNES_CHAT_JSONL_CANCEL_DEADLINE_S` | `10.0` | control-worker deadline for `POST /cancel` |
+| `AGNES_CHAT_JSONL_CANCEL_DEADLINE_S` | `10.0` | control-worker deadline for `POST /cancel`; also the answer lane's deadline for `approve`/`answer` |
 | `AGNES_CHAT_JSONL_DELETE_DEADLINE_S` | `60.0` | control-worker deadline for `DELETE /sessions/{id}` |
 | `AGNES_CHAT_JSONL_HISTORY_DEADLINE_S` | `60.0` | pool-worker deadline for `GET /sessions/{id}` |
 | `AGNES_CHAT_JSONL_UPLOAD_DEADLINE_S` | `600.0` | upload-lane deadline for `POST /api/chat/uploads` |
@@ -389,6 +445,18 @@ A client driving `--jsonl` must:
   malformed-SSE warning (`cli/client.py::api_post_sse`) and crash
   tracebacks (`fatal_from_worker`'s `internal` path); an undrained 64 KiB
   pipe can wedge the child the same way an undrained stdout can.
+- **Tolerate the five card events** (`APPROVAL_REQUEST`, `APPROVAL_RESOLVED`,
+  `QUESTION_REQUEST`, `QUESTION_RESOLVED`, `CONFIRMATION_REQUIRED`) inside
+  `EVENT.event` — none is terminal, and `CONFIRMATION_REQUIRED` is followed
+  by the turn's own `RUN_FINISHED`. Retire every outstanding card on any
+  terminal event.
+- **Never send `send.interactive: true` unless you will actually render the
+  cards and answer them.** A card nobody answers parks the turn until the
+  server-side timeout.
+- **Treat `RUN_ERROR.code` as informational and unstable.** Tolerate unknown
+  values; never infer execution state from one.
+- **Expect `: keepalive` SSE comment lines on the server stream.** The CLI
+  already drops them; they never appear as a stdout record.
 
 ## Golden transcripts
 
@@ -407,7 +475,21 @@ should accept:
 | `fatal_version_floor.jsonl` | the server's version-floor headers on a second `send` produce `FATAL code=version_floor`, `exit_code=2` |
 | `death_without_exit.jsonl` | the process is killed (`kill -9`) mid-turn: the transcript ends after an `EVENT`, no `CLI_EXIT` is ever written — the case client obligation #2 above exists for |
 | `validation_errors.jsonl` | three rejected stdin lines back to back — `not_json_object`, `missing_op_id`, `duplicate_op_id` (`op` and `op_id` both `null`, `rejected_op_id` set) — proving none of them disturb the loop, then `exit` |
+| `approval_allow.jsonl` | an interactive turn, an `APPROVAL_REQUEST`, an `approve` op, its `OP_RESULT`, the `APPROVAL_RESOLVED` event, `TURN_END` |
+| `question_dismissed.jsonl` | same shape for a `QUESTION_REQUEST` dismissed via an `answer` op with `{"dismissed": true}` |
 
 Both cancel files share the same scenario and differ only in which of the
 fake server's held responses (the `/cancel` reply vs. the turn's own
 stream) is released first — proving both legal orderings the spec allows.
+
+The macOS desktop client copies these fixtures (all ten, including the two
+new ones) into its own test suite rather than hand-authoring equivalents —
+that copy is what keeps its parser honest against protocol drift here.
+
+There is deliberately **no** `approval_timeout_after_disconnect` fixture.
+The outcome of a client disconnecting with a card pending is server-side and
+time-dependent (the sink is pruned, attendance is re-derived, and an
+API-origin session denies immediately as `unattended`), so a recorded
+transcript would pin a race rather than a contract. The behavior is
+documented above (see `interactive`) and asserted in
+`tests/test_chat_manager.py` instead.

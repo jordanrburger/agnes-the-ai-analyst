@@ -1,0 +1,39 @@
+### Added
+- **A turn driven over the agent-session API can now ask a human.** Approval
+  cards, AskUserQuestion cards and the tool-call-budget confirmation reach
+  `POST /api/v1/sessions/{id}/messages`' SSE stream as five new AG-UI events
+  (`APPROVAL_REQUEST`, `APPROVAL_RESOLVED`, `QUESTION_REQUEST`,
+  `QUESTION_RESOLVED`, `CONFIRMATION_REQUIRED`) once the caller opts in with
+  `"interactive": true`; without it, nothing changes. Answer them with
+  `POST /api/v1/sessions/{id}/approvals/{request_id}` or
+  `.../questions/{request_id}`. See `docs/api-reference.md`.
+- `agnes chat <slug>` prompts for an approval or a question inline while the
+  turn keeps streaming — `[a]llow / [s]ession / [d]eny`, numbered question
+  options, an empty line dismisses. Only on a real terminal, never with
+  `--once`.
+- `agnes chat --jsonl` gains `send {"interactive": true}` plus the `approve`,
+  `answer` and `artifacts` ops, and lists them in `HELLO.capabilities`. The
+  three ops run on their own bounded, single-flight lane, separate from the
+  `cancel`/`delete` control lane, so a burst of card answers can never delay
+  those; an op past that lane's depth is refused with
+  `CLI_ERROR reason="busy"` rather than queued. The protocol major stays
+  `1`. See `docs/cli-chat-jsonl.md`.
+
+### Fixed
+- A long agent-session turn no longer loses its exclusivity: the per-session
+  turn lease is renewed every 60 s while the response is open (its TTL is
+  wall-clock, and the runner's idle watchdog pauses while a human decides), and
+  a failed renewal ends the stream with `RUN_ERROR{code: "lease_lost"}` instead
+  of letting a second turn onto the same runner.
+- An agent-session stream emits a `: keepalive` comment every 15 s and stretches
+  its idle window while a card is pending, so a turn waiting on a person is no
+  longer cut off as a wedged turn — nor left unbounded.
+- A duplicate approval decision on the embedded engine no longer terminates the
+  stream: the request id is claimed once, and a second decision for it is
+  dropped instead of being posted upstream a second time.
+- An answer that cannot be delivered to the engine now resolves its card BEFORE
+  the terminal error, so the card is retired on screen instead of sitting there
+  with live buttons over a tool call that will never be answered.
+- `RUN_ERROR` carries the frame's `code` (falling back to its `kind`) instead of
+  dropping both. Informational and unstable — clients must tolerate unknown
+  values.

@@ -1504,8 +1504,10 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
                 # blocking read of the file descriptor; recovering readline
                 # behavior would need wiring the `readline` module's history
                 # /editing directly into this loop, not calling `input()`
-                # itself. Not fixed here — see `docs/architecture.md`'s
-                # description of the REPL for the same note.
+                # itself. Not fixed here — see `docs/cli-chat-jsonl.md`'s
+                # "Known limitation of the human REPL" note for the same
+                # caveat (the real description lives there, not in
+                # docs/architecture.md).
                 line = None
                 while True:
                     try:
