@@ -524,7 +524,7 @@ async def create_knowledge(
     _validate_domain_slug(request.domain_slug, conn)
     repo = knowledge_repo()
 
-    # De-duplicate on write (Slack #tmp_cuesta_star, 2026-09-08): this
+    # De-duplicate on write (reported from a live instance): this
     # endpoint used to insert a brand-new row on every call, with no check
     # against what's already in the catalog — unlike the other two
     # corporate-memory ingestion paths, which both reject an

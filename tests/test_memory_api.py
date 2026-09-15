@@ -106,8 +106,8 @@ class TestMemoryCreateDedup:
     corporate-memory ingestion paths (the CLAUDE.local.md collector and the
     session-transcript verification detector), which both reject an
     exact-or-near-duplicate before creating a new item. Regression coverage
-    for the "corporate memory full of duplicates" bug
-    (Slack #tmp_cuesta_star, 2026-09-08)."""
+    for the "corporate memory full of duplicates" bug reported from a live
+    instance."""
 
     def test_exact_duplicate_returns_existing_item(self, seeded_app):
         c = seeded_app["client"]
