@@ -678,7 +678,7 @@ def trigger_sync_all(
     checks, login redirects, and every other concurrent request keep
     serving while the bulk sync churns through the registry.
 
-    One audit row per call summarises the outcome — per-marketplace details
+    One audit row per call summarizes the outcome — per-marketplace details
     live in ``marketplace_registry`` and the per-call result payload below.
     """
     result = sync_marketplaces()

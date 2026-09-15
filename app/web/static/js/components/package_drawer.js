@@ -1046,7 +1046,7 @@
           '<a class="pdw-pickfoot__opt" href="/admin/tables">' +
             '<span class="pdw-pickfoot__label">Register a table</span>' +
             '<span class="pdw-pickfoot__hint">It is in a source you have already connected, ' +
-            'but nothing has catalogued it yet.</span>' +
+            'but nothing has cataloged it yet.</span>' +
           '</a>' +
           '<button type="button" class="pdw-pickfoot__opt" data-pdw-connect>' +
             '<span class="pdw-pickfoot__label">Connect a source</span>' +
