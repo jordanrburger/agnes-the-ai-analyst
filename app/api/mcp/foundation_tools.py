@@ -899,13 +899,16 @@ FACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-#: The agent-profile tools. Every ``/api/v1/agents*`` router mounts
+#: The agent-profile tools. Every ``/api/v1/agents*`` (and ``/api/v1/jobs*``)
+#: route lives on the same ``app.api.agent_runtime`` router, which mounts
 #: ``require_agent_profiles_enabled`` at router level, so with
-#: ``agent_profiles.enabled`` off all six 403 with ``agent_profiles_disabled``
+#: ``agent_profiles.enabled`` off all seven 403 with ``agent_profiles_disabled``
 #: — the same shape as the fact tools above, found by the issue-#2475 audit of
 #: which groups still describe a surface their instance does not have.
+#: ``agent_job_get`` self-calls ``GET /api/v1/jobs/{job_id}`` on that same
+#: router, so it is gated exactly like its six siblings.
 AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention"}
+    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention", "agent_job_get"}
 )
 
 
@@ -5050,9 +5053,7 @@ def register_foundation_tools(
         if cursor:
             params["cursor"] = cursor
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5072,9 +5073,7 @@ def register_foundation_tools(
         ``agnes agent run show``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
