@@ -200,3 +200,32 @@ def test_success_has_no_failure_category():
 def test_feedback_records_its_own_signal_source(rating):
     out = _reconcile(_record(explicit_feedback_rating=rating), _llm())
     assert out.success_signal_source == "explicit_feedback"
+
+
+@pytest.mark.parametrize(
+    "failure_type,expected_category",
+    [
+        ("tool_error", "technical"),
+        ("context_overflow", "technical"),
+        ("rate_limit_error", "technical"),
+        ("technical_error", "technical"),
+        ("capability_gap", "behavioral"),
+        ("misunderstanding", "behavioral"),
+        ("quality_issue", "behavioral"),
+        ("user_abandoned", "behavioral"),
+        ("", "behavioral"),
+    ],
+)
+def test_rule_5_classifies_from_the_failure_type(failure_type, expected_category):
+    """The model's own verdict decides technical vs behavioral.
+
+    Rule 5 used to hardcode "behavioral", which made `tool_error /
+    behavioral` a reachable stored row and broke the admin page's
+    technical-vs-behavioral split for every failure rules 2 and 3 did not
+    catch. On the analyst corpus — where nothing sets `last_run_status` —
+    that was almost all of them. Found by running the pipeline for real.
+    """
+    out = _reconcile(_record(), _llm(task_succeeded=False, failure_type=failure_type))
+    assert out.success_signal_source == "llm_verdict"
+    assert out.failure_category == expected_category
+    assert out.is_technical_failure is (expected_category == "technical")

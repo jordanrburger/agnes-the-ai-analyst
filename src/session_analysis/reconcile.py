@@ -30,6 +30,25 @@ from src.session_analysis.record import TERMINAL_ERROR_TYPES, ConversationRecord
 _LONG_ENGAGED_TURNS = 15
 _LONG_ENGAGED_MIN_CONFIDENCE = 0.5
 
+#: Failure types that describe the MACHINERY breaking rather than the
+#: assistant handling the request badly. Rules 2 and 3 already know their
+#: own verdicts are technical; this set is what lets rule 5 classify the
+#: model's verdict instead of assuming. Without it a conversation the model
+#: itself labelled `tool_error` was filed as "behavioral", and the admin
+#: page's technical-vs-behavioral split — which exists to separate "our
+#: plumbing broke" from "we answered badly" — was wrong for every failure
+#: neither rule 2 nor rule 3 caught. On the analyst corpus, where nothing
+#: sets `last_run_status`, that was almost all of them.
+_TECHNICAL_FAILURE_TYPES = frozenset(
+    {
+        "tool_error",
+        "context_overflow",
+        "rate_limit_error",
+        "technical_error",
+        "abrupt_termination",
+    }
+)
+
 #: Recorded error category -> the failure_type it implies.
 _ERROR_TYPE_TO_FAILURE = {
     "rate_limited": "rate_limit_error",
@@ -156,11 +175,16 @@ def reconcile(
     # Rule 5 — the model's verdict. A missing verdict is NOT a success.
     if llm.task_succeeded:
         return _succeeded("llm_verdict")
+    failure_type = llm.failure_type or "other"
+    # Classify from the failure type the model actually returned. Hardcoding
+    # "behavioral" here made `tool_error / behavioral` a reachable — and
+    # self-contradictory — stored row.
+    technical = failure_type in _TECHNICAL_FAILURE_TYPES
     return Reconciled(
         task_succeeded=False,
-        failure_category="behavioral",
-        is_technical_failure=False,
-        failure_type=llm.failure_type or "other",
+        failure_category="technical" if technical else "behavioral",
+        is_technical_failure=technical,
+        failure_type=failure_type,
         failure_detail=llm.failure_detail,
         success_signal_source="llm_verdict",
     )

@@ -104,9 +104,23 @@ FACET_SCHEMA: dict = {
         "user_acknowledgment": {"type": "boolean"},
         "follow_up_question": {"type": "boolean"},
         "task_completed": {"type": "boolean"},
-        "estimated_satisfaction": {"type": "integer", "minimum": 1, "maximum": 5},
+        # No `minimum`/`maximum` here, and none on task_success_confidence
+        # below: Anthropic's structured-output API REJECTS those keywords on
+        # numeric types outright ("For 'integer' type, properties maximum,
+        # minimum are not supported"), so a schema carrying them 400s every
+        # single extraction. The range is stated in the description so the
+        # model still knows it, and enforced for real by `_clamp_int` /
+        # `_clamp_float` in extract.py — which have to clamp anyway, because
+        # a schema constraint is a request to the provider, never a guarantee.
+        "estimated_satisfaction": {
+            "type": "integer",
+            "description": "How satisfied the user seemed, 1 (not at all) to 5 (very).",
+        },
         "user_sentiment": {"type": "string", "enum": list(SENTIMENTS)},
-        "task_success_confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "task_success_confidence": {
+            "type": "number",
+            "description": "Confidence in the success verdict, 0.0 (none) to 1.0 (certain).",
+        },
         "explicit_feedback": {"type": "string"},
     },
 }

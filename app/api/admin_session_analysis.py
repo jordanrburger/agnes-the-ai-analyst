@@ -35,6 +35,7 @@ from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_config
 from src.llm_pricing import cost_usd
 from src.repositories import session_facets_repo
+from src.session_analysis.llm_model import extractor_model
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,47 @@ router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-an
 #: a bounded transcript plus the context block in, a 16-field JSON object out.
 _EST_INPUT_TOKENS = 2000
 _EST_OUTPUT_TOKENS = 400
+
+
+def _resolved_model(cfg: dict | None) -> str:
+    """The model a backfill would ACTUALLY run on.
+
+    Not ``cfg["model"]``. That key is blank whenever the operator has not
+    pinned one, and the drivers then fall through to whatever
+    ``create_extractor_from_env_or_config`` resolves — typically the
+    provider default. Quoting "unknown" here is not merely unhelpful: the
+    price table deliberately charges an unknown model at the most expensive
+    general-purpose tier, so the estimate came back several times the real
+    figure (measured locally: $0.02/conversation quoted against $0.0024
+    actually billed — a $500 projection for a $60 backfill). An operator
+    sizing a spend would have talked themselves out of a cheap feature.
+
+    Builds the extractor to ask it. That is a client object, not a network
+    call, and it is the same resolution both drivers perform, so the number
+    quoted here is the number that will be charged. Falls back to the
+    configured pin, then to "unknown", if the LLM is not configured at all —
+    in which case a backfill could not run anyway.
+    """
+    try:
+        from app.instance_config import load_instance_config
+        from connectors.llm import create_extractor_from_env_or_config
+
+        try:
+            instance_config = load_instance_config()
+        except (ValueError, FileNotFoundError):
+            instance_config = {}
+        ai_config = instance_config.get("ai") if instance_config else None
+        pinned = (cfg or {}).get("model")
+        if pinned and ai_config:
+            ai_config = {**ai_config, "model": pinned}
+        resolved = extractor_model(create_extractor_from_env_or_config(ai_config))
+        if resolved:
+            return resolved
+    except Exception:
+        # No LLM configured, or a provider that will not say. Fall through to
+        # the pin so the estimate is at least labelled with the intent.
+        logger.debug("session-analysis: could not resolve the live model", exc_info=True)
+    return (cfg or {}).get("model") or "unknown"
 
 
 def _repo() -> Any:
@@ -116,7 +158,7 @@ def backfill_estimate(
     guesses one on the operator's behalf.
     """
     cfg = get_session_analysis_config()
-    model = (cfg or {}).get("model") or "unknown"
+    model = _resolved_model(cfg)
     repo = _repo()
     analyzed_count = repo.count_rows(None)
     per_conversation = cost_usd(
