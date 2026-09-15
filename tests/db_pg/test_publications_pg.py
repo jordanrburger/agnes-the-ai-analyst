@@ -295,6 +295,52 @@ def test_delete_returns_keys_and_cascades(repo):
     assert sorted(keys) == ["k/index.html", "k/source.md"] and repo.get(row["id"]) is None
 
 
+def test_delete_in_and_the_outbox_commit_together(repo):
+    """The purge shape: row delete and blob-deletion rows in ONE transaction.
+
+    That is the whole invariant of spec §6 — a crash in between can only
+    orphan a blob (which reconcile finds), never leave a live row pointing at
+    content that is already gone. ``delete`` cannot express it, because it
+    owns its own transaction.
+    """
+    row = _mk(repo)
+    number = _reserve(repo, row["id"], source_key=f"publications/{row['id']}/v1/source.md", state="live")
+    version = repo.get_version(row["id"], number)
+    with repo.engine.begin() as conn:
+        keys = repo.delete_in(conn, row["id"])
+        repo.enqueue_blob_deletions(conn, row["id"], keys)
+    assert repo.get(row["id"]) is None
+    assert sorted(keys) == sorted([version["html_key"], version["source_key"]])
+    assert {p["object_key"] for p in repo.pending_blob_deletions()} == set(keys)
+
+
+def test_delete_in_rolls_back_with_its_caller(repo):
+    row = _mk(repo)
+    _reserve(repo, row["id"], state="live")
+    with pytest.raises(RuntimeError), repo.engine.begin() as conn:
+        repo.delete_in(conn, row["id"])
+        raise RuntimeError("the caller changed its mind")
+    assert repo.get(row["id"]) is not None
+
+
+def test_update_settings_in_writes_inside_the_callers_transaction(repo):
+    row = _mk(repo)
+    with repo.engine.begin() as conn:
+        assert repo.update_settings_in(conn, row["id"], title="Renamed", head_mode="pinned") is None
+        repo.update_settings_in(conn, row["id"])  # an empty patch is a no-op, not an error
+    reread = repo.get(row["id"])
+    assert reread["title"] == "Renamed" and reread["head_mode"] == "pinned"
+
+
+def test_update_settings_in_shares_the_whitelist_and_the_epoch_coupling(repo):
+    row = _mk(repo)
+    with repo.engine.begin() as conn:
+        repo.update_settings_in(conn, row["id"], password_hash="$argon2id$x")
+    assert repo.get(row["id"])["password_epoch"] == 1
+    with pytest.raises(ValueError), repo.engine.begin() as conn:
+        repo.update_settings_in(conn, row["id"], next_version=99)
+
+
 def test_blob_deletion_outbox_round_trip(repo):
     row = _mk(repo)
     with repo.engine.begin() as conn:

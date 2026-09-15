@@ -60,6 +60,30 @@ _SETTINGS_WHITELIST = frozenset(
 _LEVEL_RANK = {"contribute": 1, "manage": 2}
 
 
+def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """Compile a settings patch into ``(statement, params)``.
+
+    Shared by ``update_settings`` and ``update_settings_in`` so the whitelist
+    and the password-epoch coupling below live in exactly one place.
+
+    An unknown key is a ``ValueError``, not a silent drop: the caller is a
+    route handler translating user input, and a settings write that quietly
+    does nothing is worse than a 400.
+    """
+    unknown = set(fields) - _SETTINGS_WHITELIST
+    if unknown:
+        raise ValueError(f"not a settings field: {sorted(unknown)}")
+    assignments = [f"{name} = :{name}" for name in fields]
+    # Setting AND clearing a password must invalidate every unlock cookie
+    # already issued, so the epoch moves on both.
+    if "password_hash" in fields:
+        assignments.append("password_epoch = password_epoch + 1")
+    statement = sa.text(
+        f"UPDATE publications SET {', '.join(assignments)}, updated_at = current_timestamp WHERE id = :__id"
+    )
+    return statement, dict(fields)
+
+
 def _json(value: Any) -> str | None:
     return json.dumps(value) if value is not None else None
 
@@ -174,25 +198,26 @@ class PublicationsPgRepository:
         a route handler translating user input, and a settings write that
         quietly does nothing is worse than a 400.
         """
-        unknown = set(fields) - _SETTINGS_WHITELIST
-        if unknown:
-            raise ValueError(f"not a settings field: {sorted(unknown)}")
         if not fields:
             return self.get(publication_id)  # type: ignore[return-value]
-
-        assignments = [f"{name} = :{name}" for name in fields]
-        # Setting AND clearing a password must invalidate every unlock cookie
-        # already issued, so the epoch moves on both.
-        if "password_hash" in fields:
-            assignments.append("password_epoch = password_epoch + 1")
+        statement, params = _settings_update(fields)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    f"UPDATE publications SET {', '.join(assignments)}, updated_at = current_timestamp WHERE id = :__id"
-                ),
-                {**fields, "__id": publication_id},
-            )
+            conn.execute(statement, {**params, "__id": publication_id})
         return self.get(publication_id)  # type: ignore[return-value]
+
+    def update_settings_in(self, conn: Connection, publication_id: str, **fields: Any) -> None:
+        """:meth:`update_settings`, in the caller's transaction.
+
+        Returns nothing, unlike its sibling: the fresh row could only be read
+        back on another connection, which cannot see this transaction's
+        uncommitted write — a "current" row that is one step stale is worse
+        than no row at all. The two share ``_settings_update`` so the
+        whitelist and the password-epoch coupling cannot drift apart.
+        """
+        if not fields:
+            return
+        statement, params = _settings_update(fields)
+        conn.execute(statement, {**params, "__id": publication_id})
 
     def rotate_share_id(self, publication_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
@@ -213,8 +238,20 @@ class PublicationsPgRepository:
         blob is not.
         """
         with self._engine.begin() as conn:
-            keys = self._version_keys(conn, publication_id)
-            conn.execute(sa.text("DELETE FROM publications WHERE id = :id"), {"id": publication_id})
+            return self.delete_in(conn, publication_id)
+
+    def delete_in(self, conn: Connection, publication_id: str) -> list[str]:
+        """:meth:`delete`, in the caller's transaction.
+
+        This is the form a purge actually needs: the row delete and the
+        matching ``publication_blob_deletions`` rows have to commit together
+        (spec §6), so the service opens ONE transaction and calls this plus
+        ``enqueue_blob_deletions`` inside it. A crash in between can then
+        only orphan a blob — which the reconcile pass finds — never leave a
+        live row pointing at content that is already gone.
+        """
+        keys = self._version_keys(conn, publication_id)
+        conn.execute(sa.text("DELETE FROM publications WHERE id = :id"), {"id": publication_id})
         return keys
 
     # -- versions ------------------------------------------------------
