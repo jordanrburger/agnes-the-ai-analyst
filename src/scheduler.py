@@ -246,6 +246,44 @@ def _cron_date_matches(d: date, fields: list[set[int]]) -> bool:
     return d.day in dom_set and d.month in month_set and cron_dow in dow_set
 
 
+def _next_cron_occurrence(now: datetime, fields: list[set[int]]) -> Optional[datetime]:
+    """The first cron occurrence strictly after ``now``.
+
+    The forward twin of :func:`_is_cron_due`'s backward walk, and deliberately
+    built from the same two pieces (:func:`_parse_cron_fields`,
+    :func:`_cron_date_matches`) so the two cannot disagree about which days a
+    schedule matches — a "next run" that named a day the dispatcher would not
+    actually fire on is worse than no estimate at all.
+
+    Walks DAYS forward and, on the first matching day, takes the EARLIEST
+    in-day (hour, minute) strictly after ``now``. Later days only hold later
+    occurrences, so one comparison per day decides — no minute-by-minute scan.
+
+    Bounded to the same 8 years of days, for the same reason: the longest gap
+    between two fires of a valid 5-field cron is a Feb-29 schedule at 4 years,
+    and 8 absorbs the skipped-century corner. Exhausting the bound returns
+    ``None`` rather than a guess.
+
+    DISPLAY ONLY, like everything else :func:`next_due_at` returns —
+    :func:`is_table_due` remains the only thing that decides a real dispatch.
+    """
+    minute_set, hour_set = fields[0], fields[1]
+    # Minute resolution: cron never fires on sub-minute boundaries, and the
+    # occurrence must be strictly after `now` (a schedule due exactly now has
+    # already been claimed by this tick's dispatch).
+    floor = now.replace(second=0, microsecond=0)
+    day = floor.date()
+    for _ in range(8 * 366):
+        if _cron_date_matches(day, fields):
+            for hour in sorted(hour_set):
+                for minute in sorted(minute_set):
+                    cand = datetime.combine(day, time(hour, minute), tzinfo=now.tzinfo)
+                    if cand > floor:
+                        return cand
+        day += timedelta(days=1)
+    return None
+
+
 def _is_cron_due(
     last_sync: datetime,
     now: datetime,
@@ -419,8 +457,13 @@ def next_due_at(
             candidates.append(candidate)
         return min(candidates) if candidates else None
 
-    # Valid cron (is_valid_schedule already confirmed it parses) — no
-    # next-occurrence estimate.
+    cron_match = CRON_PATTERN.match(schedule)
+    if cron_match:
+        fields = _parse_cron_fields(cron_match.group(1))
+        if fields is None:
+            return None
+        return _next_cron_occurrence(now, fields)
+
     return None
 
 
