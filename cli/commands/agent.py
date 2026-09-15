@@ -928,11 +928,26 @@ def memory_delete(
 def _print_schedule(row: dict) -> None:
     typer.echo(f"id:          {row.get('id')}")
     typer.echo(f"name:        {row.get('name')}")
+    # Only the owner-wide listing joins the agent in; the per-agent one is
+    # already scoped to it, so printing "agent: None" there would be noise.
+    if row.get("agent_name"):
+        typer.echo(f"agent:       {row.get('agent_name')} ({row.get('agent_slug')})")
     typer.echo(f"schedule:    {row.get('schedule')}")
     typer.echo(f"prompt:      {row.get('prompt')}")
     typer.echo(f"enabled:     {row.get('enabled')}")
+    if "next_run_at" in row:
+        typer.echo(f"next_run:    {row.get('next_run_at') or '(paused)'}")
     typer.echo(f"last_run_at: {row.get('last_run_at') or '(never)'}")
-    typer.echo(f"last_status: {row.get('last_status') or '-'}")
+    # Two different facts, never collapsed: dispatch says whether Agnes queued
+    # a job, the run says whether the agent succeeded.
+    dispatch = row.get("last_dispatch_status") or row.get("last_status")
+    typer.echo(f"last_queued: {dispatch or '-'}")
+    last_run = row.get("last_run")
+    if last_run:
+        summary = last_run.get("summary") or last_run.get("error_message") or ""
+        typer.echo(f"last_run:    {last_run.get('status')}{(' — ' + summary) if summary else ''}")
+    elif "last_run" in row:
+        typer.echo("last_run:    (no run recorded)")
     typer.echo(f"last_job_id: {row.get('last_job_id') or '-'}")
 
 
@@ -953,24 +968,43 @@ def _resolve_schedule(slug: str, name: str) -> dict:
 
 @schedule_app.command("list")
 def schedule_list(
-    slug: str = typer.Argument(..., help="Agent slug"),
+    slug: str = typer.Argument("", help="Agent slug. Omit for every agent you own."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List an agent's scheduled runs."""
-    resp = api_get(f"/api/v1/agents/{slug}/schedules")
+    """List scheduled runs — every agent you own, or just one.
+
+    Default scope is EVERYWHERE, per the command-UX standard: "what have I got
+    scheduled" is the question people arrive with, and answering it used to
+    mean running this command once per agent. Naming a slug narrows it.
+
+    The owner-wide form also carries what the per-agent one cannot: when each
+    schedule next runs, and how its last run actually went (as opposed to
+    whether Agnes managed to queue it).
+    """
+    if slug:
+        resp = api_get(f"/api/v1/agents/{slug}/schedules")
+    else:
+        resp = api_get("/api/v1/agent-schedules")
     if resp.status_code != 200:
         _fail(resp)
-    rows = resp.json().get("data", [])
+    body = resp.json()
+    rows = body.get("data", [])
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
-    typer.echo(f"Schedules: {len(rows)}")
+    scope = f"for {slug}" if slug else "across every agent you own"
+    typer.echo(f"Schedules {scope}: {len(rows)}")
     if not rows:
+        target = slug or "<agent-slug>"
         typer.echo(
-            f"No schedules yet. Add one with: agnes agent schedule add {slug} "
+            f"No schedules yet. Add one with: agnes agent schedule add {target} "
             f'--name <name> --schedule "cron 0 7 * * 1-5" --prompt <prompt>'
         )
         return
+    # Outcomes need Postgres (`agent_runs` is PG-only). Say so once, rather
+    # than printing "-" on every row and letting it read as "nothing ran".
+    if not slug and body.get("runs_available") is False:
+        typer.echo("Run outcomes are unavailable on this instance (they need the Postgres backend).")
     for i, row in enumerate(rows):
         if i:
             typer.echo("")

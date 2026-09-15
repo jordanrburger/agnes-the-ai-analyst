@@ -343,6 +343,35 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def latest_for_trigger(self, trigger_kind: str, trigger_ref: str) -> dict[str, Any] | None:
+        """The newest run a given trigger caused — for a schedule, "how did it
+        go last time".
+
+        Keyed on ``(trigger_kind, trigger_ref)`` rather than ``trigger_ref``
+        alone: the ref is a foreign id whose namespace is the KIND (a schedule
+        id for ``schedule``, a session id for ``delegation``), so matching on
+        it alone would be trusting two id spaces never to collide.
+
+        Ordered by the same ``(started_at, id)`` pair as every other read here,
+        so "newest" means the same thing on every surface — and the tiebreak
+        matters, because a sweep that dispatches two ticks inside one second
+        would otherwise return an arbitrary one of them.
+        """
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref = :trigger_ref "
+                        "ORDER BY started_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"trigger_kind": trigger_kind, "trigger_ref": trigger_ref},
+                )
+                .mappings()
+                .first()
+            )
+        return _decode(row) if row else None
+
     def list_attention_for_owner(self, owner_user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """Unacknowledged questions and failures across one owner's agents.
 

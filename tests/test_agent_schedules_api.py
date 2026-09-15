@@ -531,3 +531,92 @@ def test_run_due_does_not_stack_jobs_while_previous_run_is_queued(env, admin_cli
     row = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
     assert row["last_status"] == "backlogged"
     assert row["last_job_id"] == first_job_id
+
+
+class TestTheOwnerWideListing:
+    """`GET /api/v1/agent-schedules` — every schedule you own, across agents.
+
+    The read behind the activity view. The per-agent route above answers "what
+    has THIS agent got scheduled"; this answers "what have I got scheduled",
+    which is the question someone actually arrives with and which no
+    per-agent route can answer without being called once per agent.
+
+    Not under `/api/v1/agents/…`: that prefix declares `GET /{agent_id}` and is
+    registered first, so `/agents/schedules` resolves as `agent_id="schedules"`
+    and 404s. Same reason `/agent-runs/attention` lives where it does.
+    """
+
+    def test_it_spans_agents_and_stops_at_the_owner(self, owner_client, other_client, env):
+        a = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+        assert a.status_code == 201, a.text
+        b = other_client.post(
+            "/api/v1/agents/others-bot/schedules",
+            json={**_VALID_PAYLOAD, "name": "theirs"},
+        )
+        assert b.status_code == 201, b.text
+
+        mine = owner_client.get("/api/v1/agent-schedules")
+        assert mine.status_code == 200, mine.text
+        names = {r["name"] for r in mine.json()["data"]}
+        assert names == {"morning-briefing"}, "another owner's schedule leaked into the listing"
+
+    def test_each_row_names_the_agent_it_belongs_to(self, owner_client, env):
+        owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+
+        row = owner_client.get("/api/v1/agent-schedules").json()["data"][0]
+
+        assert row["agent_name"] == "Briefing Bot"
+        assert row["agent_slug"] == "briefing-bot"
+        assert row["agent_id"] == env["agent_id"]
+
+    def test_it_says_when_the_schedule_next_runs(self, owner_client, env):
+        """The column the whole view exists for. `cron` resolves since the
+        scheduler gained a forward walk — and `cron` is what the builder's own
+        placeholder suggests, so it is the common case, not an edge one."""
+        owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+
+        row = owner_client.get("/api/v1/agent-schedules").json()["data"][0]
+
+        assert row["next_run_at"] is not None
+        assert datetime.fromisoformat(row["next_run_at"]) > datetime.now(timezone.utc)
+
+    def test_a_paused_schedule_has_no_next_run(self, owner_client, env):
+        """None by construction, not because the estimator declined: a paused
+        schedule HAS no next run, and printing one would be a promise nothing
+        intends to keep."""
+        created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+        sid = created.json()["id"]
+        owner_client.patch(f"/api/v1/agents/briefing-bot/schedules/{sid}", json={"enabled": False})
+
+        row = owner_client.get("/api/v1/agent-schedules").json()["data"][0]
+
+        assert row["enabled"] is False
+        assert row["next_run_at"] is None
+
+    def test_dispatch_status_is_named_as_dispatch_not_as_outcome(self, owner_client, env):
+        """`agent_schedules.last_status` is `enqueued`/`backlogged`/
+        `failed_enqueue` — whether Agnes managed to QUEUE a job, never whether
+        the agent succeeded. The builder calls it "Last fired", which reads as
+        an outcome; on the wire it says what it is."""
+        owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+
+        row = owner_client.get("/api/v1/agent-schedules").json()["data"][0]
+
+        assert "last_dispatch_status" in row
+        assert "last_status" not in row, "the ambiguous name must not reach a client"
+
+    def test_it_reports_whether_outcomes_are_available_at_all(self, owner_client):
+        """`agent_runs` is Postgres-only. On the frozen DuckDB backend the
+        schedules are still real and still firing, so the listing is served
+        without outcomes rather than failing — and says which case it is, so a
+        client can tell "nothing has run" from "we cannot see what ran"."""
+        body = owner_client.get("/api/v1/agent-schedules").json()
+
+        assert "runs_available" in body
+        assert all(r["last_run"] is None for r in body["data"])
+
+    def test_it_refuses_an_agent_pat(self, env):
+        """A schedule listing spans its owner's whole stack, so an agent's own
+        credential must not reach it — same posture as `/agent-runs/attention`."""
+        resp = env["client"].get("/api/v1/agent-schedules")
+        assert resp.status_code in (401, 403)

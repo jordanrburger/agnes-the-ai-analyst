@@ -4731,11 +4731,30 @@ Design doc: `docs/superpowers/specs/2026-08-17-agent-schedules-design.md`. A sch
 
 `POST /api/v1/agents/run-due` — the admin/scheduler-driven sweep, gated like every other scheduler-driven sweep (`require_admin`; the scheduler's shared-secret token resolves to a synthetic Admin-group user). Walks every `enabled=TRUE` row across every owner, skips rows whose agent no longer exists or was soft-deleted, evaluates due-ness with the same `is_table_due` catch-up semantics as every other schedule in the product, atomically claims each due row (optimistic — a concurrent sweep tick that already won the claim is silently skipped, not an error), and enqueues the existing `agent_response` background job kind directly with the agent OWNER's identity (`mode: "fresh"`, `owner_user_id`, `owner_email`, `agent_id`, `prompt`) — never impersonated through the public `/responses` endpoint, since the scheduler owns no agents of its own. Enqueue is deduplicated per-minute via `idempotency_key = "agent-schedule:<schedule_id>:<floor(unix_now/60)>"`. Records `last_run_at`/`last_status` (`enqueued` or `failed_enqueue`)/`last_job_id` on the schedule row — terminal job outcomes live on the job (`GET /api/v1/jobs/{id}`) + the agent's existing `job.completed`/`job.failed` webhooks, not here. Per-row failures are logged and skipped; they never abort the sweep. Scheduler row: `agents:run-due` in `services/scheduler/__main__.py`, `every 1m`, gated on `SCHEDULER_AGENT_SCHEDULES` (default on).
 
-CLI: `agnes agent schedule list|add|remove|enable|disable <slug> ...` (`add` takes `--name`/`--schedule`/`--prompt`/`--disabled`; `remove`/`enable`/`disable` take the schedule `name`, resolved to an id via one `list` round trip). No MCP tool by design, same reasoning as `_AGENT_WEBHOOKS_REASON` — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_SCHEDULES_REASON`. `run-due` has no CLI/MCP analogue — it is a scheduler-internal sweep trigger, mirroring `/api/scripts/run-due`.
+CLI: `agnes agent schedule list|add|remove|enable|disable <slug> ...` (`add` takes `--name`/`--schedule`/`--prompt`/`--disabled`; `remove`/`enable`/`disable` take the schedule `name`, resolved to an id via one `list` round trip). `list` takes the slug OPTIONALLY — omitted, it answers across every agent you own via `/api/v1/agent-schedules` below, per the command-UX standard's "default scope = everywhere". The per-agent CRUD routes have no MCP tool by design, same reasoning as `_AGENT_WEBHOOKS_REASON` — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_SCHEDULES_REASON`. `run-due` has no CLI/MCP analogue — it is a scheduler-internal sweep trigger, mirroring `/api/scripts/run-due`.
 
 - /api/v1/agents/{slug}/schedules
 - /api/v1/agents/{slug}/schedules/{schedule_id}
 - /api/v1/agents/run-due
+
+### `/api/v1/agent-schedules` — every schedule one owner has
+
+`GET /api/v1/agent-schedules` — `200 {data: [...], runs_available}`: every schedule belonging to the caller's own live agents, newest first. The read behind the agent activity view, which asks "what have I got scheduled" of a whole stack; the per-agent `/api/v1/agents/{slug}/schedules` above answers it one agent at a time and would have to be called once per agent. Not at `/api/v1/agents/schedules`, for the same prefix-collision reason `/api/v1/agent-runs/attention` documents below.
+
+Each row is the stored schedule (`id`, `name`, `schedule`, `prompt`, `enabled`, `last_run_at`, `last_job_id`) plus four things it does not itself hold:
+
+- `agent_name` / `agent_slug` — joined in the repository, since every caller needs to say WHOSE schedule this is and resolving it per row would be one query each.
+- `next_run_at` — computed, never stored. A DISPLAY estimate from `src.scheduler.next_due_at` (the same helper `/admin/extraction` shows a crawl's next run with); `is_table_due` at dispatch time remains the only thing that decides a real run. `null` for a disabled schedule — a paused schedule HAS no next run, and printing one would be a promise nothing intends to keep.
+- `last_dispatch_status` — the stored `agent_schedules.last_status`, renamed on the wire so it cannot be mistaken for an outcome. It is `enqueued`/`backlogged`/`failed_enqueue`: whether Agnes managed to QUEUE a job, never whether the agent succeeded.
+- `last_run` — the newest `agent_runs` row this schedule caused (the full run shape, as `/runs` returns it), which is what "did it work" actually means. `null` when nothing has run yet.
+
+`runs_available` is `false` on an instance whose app-state backend is the frozen DuckDB one: `agent_runs` is Postgres-only (A3), so outcomes cannot be read there. The listing is still served — the schedules are real and still firing, and only their outcomes need Postgres — with every `last_run` `null`. A client uses the flag to tell "nothing has run" from "we cannot see what ran"; without it those two render identically and the honest one is the alarming one.
+
+Session-scoped like `/agent-runs/attention`: an agent PAT is refused with `403 {"code": "session_required"}`, since a listing that spans its owner's whole stack is not an agent's to read.
+
+CLI: `agnes agent schedule list` (no slug). MCP: `agent_schedules`.
+
+- /api/v1/agent-schedules
 
 ### `/api/v1/agents/{slug}/runs` and `/api/v1/agent-runs/attention` — agent run history
 

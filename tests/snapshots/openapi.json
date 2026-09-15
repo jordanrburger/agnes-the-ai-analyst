@@ -62850,6 +62850,64 @@
         ]
       }
     },
+    "/api/v1/agent-schedules": {
+      "get": {
+        "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nEach row carries three things the stored schedule does not:\n\n* `agent_name` / `agent_slug` \u2014 joined in the repository, because every\n  caller has to say WHOSE schedule this is and resolving it per row would\n  be one query each;\n* `next_run_at` \u2014 computed, never stored. A DISPLAY estimate from\n  `src.scheduler.next_due_at`, the same helper `/admin/extraction` shows a\n  crawl's next run with. `is_table_due` at dispatch time remains the only\n  thing that decides a real run. `None` for a disabled schedule, because a\n  paused schedule has no next run \u2014 saying one would be a promise nothing\n  intends to keep;\n* `last_run` \u2014 the newest `agent_runs` row for this schedule, which is what\n  \"did it work\" actually means. The stored `last_status` beside it is a\n  DISPATCH outcome (`enqueued`/`backlogged`/`failed_enqueue`) and is kept\n  on the row under its own name so the difference stays visible: it says\n  whether Agnes managed to queue a job, never whether the agent succeeded.\n\n`last_run` is `None` on an instance whose app-state backend is the frozen\nDuckDB one \u2014 `agent_runs` is Postgres-only (A3) \u2014 rather than failing the\nwhole listing. Schedules exist on both backends and are worth showing on\nboth; it is only their outcomes that need Postgres, and the caller is told\nwhich case it is by `runs_available`.",
+        "operationId": "list_owner_schedules_api_v1_agent_schedules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Owner Schedules Api V1 Agent Schedules Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Owner Schedules",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/agents": {
       "get": {
         "description": "The caller's own agents plus any shared into a group they belong to\n(Task C1.1 \u2014 same reach as the /agents builder's `list_agents`, via the\nsame `ResourceType.AGENT` grant).\n\n``runnable=true`` (C2.3) additionally filters to rows\n`agents_repo().get_runnable_by_slug` would actually resolve for this\ncaller \u2014 the same owned-or-granted check the runtime routes\n(`/api/v1/agents/{slug}/...`) enforce, so this list can never claim an\nagent is runnable that the runtime would then 404. Today that check\nhappens to accept every row this endpoint already returns, but it goes\nthrough the real resolver rather than re-deriving \"owned or granted\" a\nsecond time, so the two cannot drift apart later (e.g. a per-agent\nruntime precondition added down the line).",

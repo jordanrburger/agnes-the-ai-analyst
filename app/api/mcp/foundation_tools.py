@@ -711,6 +711,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_runs",
     "agent_run_get",
     "agent_attention",
+    # Owner-wide schedule listing — triple-surface with
+    # GET /api/v1/agent-schedules + `agnes agent schedule list`.
+    "agent_schedules",
     # Hosted data apps (data-apps platform plan, Task 11) — triple-surface
     # with /api/data-apps* + `agnes app list/show/deploy/logs`.
     "data_apps_list",
@@ -895,11 +898,19 @@ FACT_TOOL_NAMES: frozenset[str] = frozenset(
 
 #: The agent-profile tools. Every ``/api/v1/agents*`` router mounts
 #: ``require_agent_profiles_enabled`` at router level, so with
-#: ``agent_profiles.enabled`` off all six 403 with ``agent_profiles_disabled``
+#: ``agent_profiles.enabled`` off all seven 403 with ``agent_profiles_disabled``
 #: — the same shape as the fact tools above, found by the issue-#2475 audit of
 #: which groups still describe a surface their instance does not have.
 AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention"}
+    {
+        "agent_list",
+        "agent_ask",
+        "agent_usage",
+        "agent_runs",
+        "agent_run_get",
+        "agent_attention",
+        "agent_schedules",
+    }
 )
 
 
@@ -5033,6 +5044,34 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_schedules() -> dict:
+        """What you have scheduled, across every agent you own.
+
+        Each row says when it next runs and how it went LAST time — and keeps
+        those two facts about "last time" apart, because they are different
+        questions: ``last_dispatch_status`` is whether Agnes managed to queue a
+        job, ``last_run`` is whether the agent actually succeeded. A schedule
+        that queues fine every night and fails every night looks healthy on the
+        first and is not.
+
+        ``next_run_at`` is null for a paused schedule — it has no next run.
+        ``runs_available`` is false on an instance whose app-state backend
+        cannot record run outcomes, in which case every ``last_run`` is null
+        because nothing was recorded, NOT because nothing ran.
+
+        Mirrors ``GET /api/v1/agent-schedules`` and
+        ``agnes agent schedule list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agent-schedules",
+                headers=headers_fn(),
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()
