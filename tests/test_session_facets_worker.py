@@ -129,6 +129,9 @@ def _enable(monkeypatch, mod, **cfg_overrides):
 
         def upsert(self, row):
             self.rows[row["thread_id"]] = row
+            # Mirror the real repo's contract: True == written. Returning None
+            # would read as "a newer row was kept" at every call site.
+            return True
 
     class FakeWatermarks:
         def __init__(self):

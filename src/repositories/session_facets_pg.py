@@ -32,19 +32,58 @@ class SessionFacetsPgRepository:
 
     # -- writes ---------------------------------------------------------
 
-    def upsert(self, row: dict[str, Any]) -> None:
+    def upsert(self, row: dict[str, Any]) -> bool:
         """Insert or replace one conversation's facets, keyed (source, thread_id).
 
         Re-extraction is a REPLACE, never an append: a conversation has one
         current set of facets, and a prompt-version bump must not leave two
         generations of the same conversation double-counted in the aggregate.
+
+        The replace is guarded on ``conversation_end`` so a SLOWER extraction
+        of an OLDER state cannot win. Two jobs can be in flight over the same
+        corpus — the queue dedupes a pending key, not a running one — and each
+        reads and extracts independently, so completion order is not read
+        order. Job A reads a thread ending 10:00, a turn lands, job B reads and
+        stores the 10:05 version, then A finishes last. An unguarded upsert
+        would leave A's stale facets stored permanently, because B has already
+        advanced the watermark past that conversation and nothing revisits it.
+
+        The comparison is ``>=``, never ``>``: a prompt-version bump re-extracts
+        at the SAME ``conversation_end``, and that rewrite is the entire point
+        of the bump. Two writers at equal ``conversation_end`` read the same
+        state, so whichever lands second is not stale.
+
+        Null policy — ``conversation_end`` is genuinely absent for a chat
+        session whose last records carry no timestamp. A stored NULL is
+        overwritten by anything (any observation beats none); an incoming NULL
+        never overwrites a stored timestamp (it cannot be shown to be newer).
+
+        Returns True when the row was written, False when an existing NEWER row
+        was kept. A False is worth logging by the caller: the conversation is
+        already current, so it is not an error, but a persistent one would mean
+        ``conversation_end`` moving backwards, which no supported path does.
         """
         table = SessionFacet.__table__
-        stmt = pg_insert(table).values(**row)
-        update_cols = {c.name: stmt.excluded[c.name] for c in table.columns if c.name not in ("source", "thread_id")}
-        stmt = stmt.on_conflict_do_update(index_elements=["source", "thread_id"], set_=update_cols)
+        insert = pg_insert(table).values(**row)
+        update_cols = {c.name: insert.excluded[c.name] for c in table.columns if c.name not in ("source", "thread_id")}
+        stmt = insert.on_conflict_do_update(
+            index_elements=["source", "thread_id"],
+            set_=update_cols,
+            where=sa.or_(
+                table.c.conversation_end.is_(None),
+                sa.and_(
+                    insert.excluded.conversation_end.isnot(None),
+                    insert.excluded.conversation_end >= table.c.conversation_end,
+                ),
+            ),
+        )
+        # RETURNING, not `rowcount`: the driver reports 0 for this statement
+        # even when it inserts, so a rowcount test would call every successful
+        # write a refusal. With `ON CONFLICT ... DO UPDATE ... WHERE`, a row
+        # comes back exactly when the insert or the guarded update happened.
+        stmt = stmt.returning(table.c.thread_id)
         with self._engine.begin() as conn:
-            conn.execute(stmt)
+            return conn.execute(stmt).first() is not None
 
     # -- reads ----------------------------------------------------------
 

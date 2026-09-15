@@ -281,7 +281,14 @@ class FacetsProcessor:
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
         facets = extract_facets(record, self._extractor, model=self._model)
-        repo.upsert(facets.to_row())
+        if not repo.upsert(facets.to_row()):
+            # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
+            # stored a newer extraction of this conversation. The stored row
+            # wins; this session still counts as processed.
+            logger.info(
+                "session-facets: kept a newer stored row for analyst/%s, discarding this one",
+                record.thread_id,
+            )
         return ProcessorResult(items_count=1)
 
 

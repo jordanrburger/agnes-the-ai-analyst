@@ -49,6 +49,8 @@ class FakeRepo:
 
     def upsert(self, row):
         self.rows[(row["source"], row["thread_id"])] = row
+        # Mirror the real repo's contract: True == written.
+        return True
 
 
 def _write_session(tmp_path: Path, name: str = "sess.jsonl") -> Path:

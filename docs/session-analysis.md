@@ -267,11 +267,21 @@ deployment, leave this feature off — there is no pseudonymized mode for it.
 
 ## Triggering a run manually
 
-Beyond the scheduled rows above, each corpus has a manual trigger — useful
-for a backfill or after a deliberate prompt change. There is deliberately no
-unified "run the pipeline" endpoint; a third one would just be a third thing
-to keep in sync:
+Beyond the scheduled rows above, a run can be started by hand — useful for a
+backfill, after a deliberate prompt change, or immediately after enabling the
+feature, when waiting out a cadence to find out whether it works is the wrong
+first experience.
 
+- **Both corpora, from the admin page or the API**:
+  `POST /api/admin/session-analysis/run?corpus=both|chat|analyst` — what the
+  "Run now" button on `/admin/session-analysis` calls. This is a dispatcher,
+  not a third pipeline: it runs the analyst corpus through the same
+  session-pipeline runner and enqueues the chat corpus as the same worker job
+  as the two per-corpus routes below, taking the same per-processor lock and
+  the same batch caps as the scheduled pass, so it cannot double-spend
+  against a tick already in flight. It reports per corpus what it started and
+  what it skipped (and why), rather than failing the whole call because one
+  half was not applicable.
 - **Analyst corpus**:
   `POST /api/admin/run-session-processor?processor=facets` — the same
   parametrized entry every session-pipeline processor uses. Returns `400`
@@ -312,11 +322,13 @@ Both routes require admin (`Depends(require_admin)`).
 - **The scheduler reads its config once, at start.** `build_jobs()` runs at
   scheduler startup, so turning `session_analysis` on (or adding a corpus to
   `corpora`) takes effect on the next scheduler restart — same as every other
-  conditionally-registered row. Until then, use the manual triggers above.
-- **No backfill control in the UI.** `/admin/session-analysis` shows the
-  aggregate only — it has no backfill button and never calls the estimate
-  route. Both are API-only: `POST /api/admin/session-analysis/backfill/
-  estimate` for the cost, the two manual triggers above to start a run.
+  conditionally-registered row. Until it restarts, "Run now" (above) is the
+  way to process a batch — it needs no restart, which is the point of it.
+- **No bounded backfill control.** `/admin/session-analysis` can start a
+  run ("Run now") and report the state of the feature, but neither it nor the
+  API can scope a backfill to a date range or a subset of conversations: a
+  run always walks the pending backlog under the configured batch caps. Size
+  the spend first with `POST /api/admin/session-analysis/backfill/estimate`.
 - **No `analyzed_count` breakdown by corpus in the backfill estimate**, and
   no "pending" count at all — see [Cost and the backfill
   estimate](#cost-and-the-backfill-estimate) above.

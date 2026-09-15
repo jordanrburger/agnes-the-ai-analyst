@@ -392,7 +392,14 @@ def run_session_facets(payload: dict) -> dict:
                 "transient, will retry" if transient else "permanent, moving on",
             )
             return None if transient else False
-        facets_repo.upsert(result.to_row())
+        if not facets_repo.upsert(result.to_row()):
+            # A concurrent job already stored a NEWER extraction of this same
+            # conversation. Not an error and not a retry: the stored row is
+            # the current one, so this conversation is handled either way.
+            logger.info(
+                "session-facets: kept a newer stored row for chat/%s, discarding this one",
+                record.thread_id,
+            )
         return True
 
     # Carry the worker's LLM-call labels into the pool threads. The runtime

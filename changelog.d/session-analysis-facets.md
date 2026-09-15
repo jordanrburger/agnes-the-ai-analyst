@@ -41,6 +41,14 @@
 
 ### Fixed
 
+- **A slower extraction of an older conversation state can no longer
+  overwrite a newer one.** Two facet jobs can be in flight over one corpus —
+  the queue dedupes a pending key, not a running one — and each reads and
+  extracts independently, so completion order is not read order. The upsert
+  is now guarded on `conversation_end`, so the stale writer is refused
+  instead of leaving permanently wrong facets behind a watermark that has
+  already moved past the conversation.
+
 - **Session-facet extraction over the chat corpus advances a real keyset
   watermark.** It was persisting the record's own `conversation_end`, which
   can sit past the session's `last_message_at` (a forked session) — silently

@@ -236,3 +236,68 @@ def test_summary_counts_the_technical_split_from_the_stored_column(pg_engine, mo
     assert out["behavioral_failures"] == 1
     # A success is neither, however it was classified.
     assert out["technical_failures"] + out["behavioral_failures"] == out["total"] - out["succeeded"]
+
+
+def test_a_slower_older_extraction_cannot_overwrite_a_newer_one(pg_engine, monkeypatch):
+    """Two jobs can be in flight over one corpus — the queue dedupes a PENDING
+    key, not a running one — and each reads and extracts independently, so
+    completion order is not read order.
+
+    Job A reads a thread ending 10:00; a turn lands; job B reads and stores the
+    10:05 version; A finishes last. Without the guard A's stale facets are
+    stored PERMANENTLY, because B already advanced the watermark past that
+    conversation and nothing revisits it.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    newer = datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
+    older = datetime(2026, 9, 1, 10, 0, tzinfo=UTC)
+
+    assert repo.upsert(_row("t1", conversation_end=newer, task_label="the 10:05 read")) is True
+    assert repo.upsert(_row("t1", conversation_end=older, task_label="the 10:00 read")) is False
+
+    rows = repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    assert rows[0]["task_label"] == "the 10:05 read"
+
+
+def test_a_prompt_version_bump_still_rewrites_at_the_same_conversation_end(pg_engine, monkeypatch):
+    """The guard is `>=`, never `>`.
+
+    A prompt-version bump re-extracts at the SAME conversation_end, and that
+    rewrite is the entire point of the bump. A `>` guard would silently turn
+    every backfill into a no-op while the cache key kept reporting the
+    conversation as stale — an unbounded paid loop that writes nothing.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    end = datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
+    repo.upsert(_row("t1", conversation_end=end, prompt_version=1, task_label="v1"))
+
+    assert repo.upsert(_row("t1", conversation_end=end, prompt_version=2, task_label="v2")) is True
+    assert repo.get_cache_keys("chat")["t1"][1] == 2
+    rows = repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    assert rows[0]["task_label"] == "v2"
+
+
+def test_null_conversation_end_policy(pg_engine, monkeypatch):
+    """`conversation_end` is genuinely absent for a chat session whose last
+    records carry no timestamp, so the comparison has to define both nulls.
+
+    A stored NULL is overwritten by anything — any observation beats none. An
+    incoming NULL never overwrites a stored timestamp: it cannot be shown to
+    be newer, and treating it as newer would let the least informative
+    extraction win.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    end = datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
+
+    repo.upsert(_row("stored_null", conversation_end=None, task_label="nothing known"))
+    assert repo.upsert(_row("stored_null", conversation_end=end, task_label="a real timestamp")) is True
+
+    repo.upsert(_row("stored_real", conversation_end=end, task_label="a real timestamp"))
+    assert repo.upsert(_row("stored_real", conversation_end=None, task_label="nothing known")) is False
+
+    rows = {
+        r["thread_id"]: r
+        for r in repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    }
+    assert rows["stored_null"]["task_label"] == "a real timestamp"
+    assert rows["stored_real"]["task_label"] == "a real timestamp"
