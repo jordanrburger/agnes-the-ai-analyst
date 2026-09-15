@@ -1,0 +1,192 @@
+"""API tests for /api/admin/session-analysis.
+
+``seeded_app`` is a DICT (see tests/conftest.py): ``client`` is a ready
+TestClient over the session-shared app, and ``admin_token`` / ``analyst_token``
+are minted JWTs. Never wrap it in ``TestClient(...)`` and never build the app
+in a fixture — ``tests/test_shared_app_contract.py`` enforces that.
+
+NOTE on the backfill/estimate shape: the task-10 brief's original design
+(``pending``/``_pending_conversation_count``) assumed a ``chat_sessions_repo()``
+factory and count method that do not exist. Per the corrected design, the
+estimate route reports only what is knowable without new repository
+plumbing: ``model``, ``per_conversation_usd`` (from ``src.llm_pricing.cost_usd``),
+``analyzed_count`` (``session_facets_repo().count_rows(None)``), an optional
+``estimated_usd`` computed from a caller-supplied ``conversations`` query
+parameter (``None`` when omitted — never a fabricated total), and ``enabled``.
+"""
+
+import pytest
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_summary_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/summary")
+    assert resp.status_code in (401, 403)
+
+
+def test_summary_rejects_a_non_admin(seeded_app):
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/summary",
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+    assert resp.status_code == 403
+
+
+def test_summary_reports_disabled_without_failing(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    resp = seeded_app["client"].get("/api/admin/session-analysis/summary", headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 200
+    assert resp.json()["enabled"] is False
+
+
+def test_summary_returns_aggregates(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    body = (
+        seeded_app["client"]
+        .get(
+            "/api/admin/session-analysis/summary?days=30",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
+    assert body["enabled"] is True
+    assert body["total"] == 2
+    assert body["succeeded"] == 1
+    assert body["by_category"][0]["task_category"] == "data-analysis"
+
+
+def test_days_parameter_is_bounded(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    assert (
+        seeded_app["client"]
+        .get("/api/admin/session-analysis/summary?days=0", headers=_auth(seeded_app["admin_token"]))
+        .status_code
+        == 422
+    )
+
+
+def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    repo = _FakeRepo()
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: repo)
+    seeded_app["client"].get(
+        "/api/admin/session-analysis/facets?source=chat&category=data-analysis&succeeded=false",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert repo.last_list == {
+        "source": "chat",
+        "category": "data-analysis",
+        "succeeded": False,
+        "limit": 50,
+        "offset": 0,
+    }
+
+
+def test_facets_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/facets")
+    assert resp.status_code in (401, 403)
+
+
+def test_backfill_estimate_requires_admin(seeded_app):
+    resp = seeded_app["client"].post("/api/admin/session-analysis/backfill/estimate")
+    assert resp.status_code in (401, 403)
+
+
+def test_backfill_estimate_reports_cost_without_a_conversations_param(seeded_app, monkeypatch):
+    """No ``conversations`` query param -> no fabricated total.
+
+    ``estimated_usd`` must be omitted or ``null`` — the corrected design's
+    whole point is that a fabricated total would be worse than none.
+    """
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    body = (
+        seeded_app["client"]
+        .post("/api/admin/session-analysis/backfill/estimate", headers=_auth(seeded_app["admin_token"]))
+        .json()
+    )
+    assert body["model"] == "test-model"
+    assert body["per_conversation_usd"] > 0
+    assert body["analyzed_count"] == 2  # _FakeRepo.count_rows(None) == 2
+    assert body.get("estimated_usd") is None
+    assert body["enabled"] is True
+
+
+def test_backfill_estimate_uses_the_conversations_param_when_given(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    body = (
+        seeded_app["client"]
+        .post(
+            "/api/admin/session-analysis/backfill/estimate?conversations=1000",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        .json()
+    )
+    assert body["estimated_usd"] == pytest.approx(body["per_conversation_usd"] * 1000)
+
+
+def test_backfill_estimate_reports_disabled_without_failing(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    resp = seeded_app["client"].post(
+        "/api/admin/session-analysis/backfill/estimate", headers=_auth(seeded_app["admin_token"])
+    )
+    assert resp.status_code == 200
+    assert resp.json()["enabled"] is False
+
+
+_CFG = {
+    "model": "test-model",
+    "corpora": ("chat", "analyst"),
+    "max_conversations_per_run": 500,
+    "max_concurrent": 8,
+}
+
+
+class _FakeRepo:
+    def __init__(self):
+        self.last_list = None
+
+    def summary(self, since, source):
+        return {
+            "total": 2,
+            "succeeded": 1,
+            "by_category": [{"task_category": "data-analysis", "total": 2, "succeeded": 1}],
+            "by_failure_type": [{"failure_type": "tool_error", "total": 1}],
+            "by_sentiment": [{"user_sentiment": "neutral", "total": 2}],
+            "by_source": [{"source": "chat", "total": 2, "succeeded": 1}],
+        }
+
+    def list_facets(self, *, source, category, succeeded, limit, offset):
+        self.last_list = {
+            "source": source,
+            "category": category,
+            "succeeded": succeeded,
+            "limit": limit,
+            "offset": offset,
+        }
+        return []
+
+    def count_rows(self, source):
+        return 2

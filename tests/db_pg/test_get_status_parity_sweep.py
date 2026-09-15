@@ -57,6 +57,14 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `facts_repo()` (see src/repositories/facts_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/session-analysis/summary": (
+        "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
+    "GET /api/admin/session-analysis/facets": (
+        "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
     "GET /api/admin/sharepoint/extraction/runs": (
         "the extraction fleet feed reads `extraction_runs`, a PG-only table (fleet view, 2026-09-02)"
     ),
