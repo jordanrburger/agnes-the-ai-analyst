@@ -26,7 +26,7 @@ class TestParseCommand:
 
     def test_send_ok(self):
         c = self._ok('{"op":"send","op_id":"a","input":"hi","extra":1}')
-        assert c == j.Command("send", "a", {"input": "hi"})
+        assert c == j.Command("send", "a", {"input": "hi", "interactive": False})
 
     def test_upload_defaults_kind(self):
         c = self._ok('{"op":"upload","op_id":"u","path":"/tmp/x.csv"}')
@@ -405,7 +405,7 @@ class TestRunTurn:
         c, out = self._start()
         closed = []
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             on_headers()
             assert c.phase == "turn:running"
             try:
@@ -438,7 +438,7 @@ class TestRunTurn:
         # but parseable events.
         c, out = self._start()
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             on_headers()
             yield {"id": "1", "event": None, "malformed": True}
             yield {"id": "2", "event": {"type": "RUN_FINISHED"}}
@@ -454,7 +454,7 @@ class TestRunTurn:
     def test_http_error_before_headers(self, monkeypatch):
         c, out = self._start()
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             raise j.ApiSseError(503, {"detail": "unavailable"})
 
         monkeypatch.setattr(chat_mod, "_iter_turn_events", fake_iter)
@@ -466,7 +466,7 @@ class TestRunTurn:
     def test_transport_error_after_headers(self, monkeypatch):
         c, out = self._start()
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             on_headers()
             raise AgnesTransportError("boom")
             yield  # pragma: no cover - unreachable, keeps this a generator function
@@ -481,7 +481,7 @@ class TestRunTurn:
         calls = []
         c.fatal_from_worker = lambda exc: calls.append(exc)
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             on_headers()
             raise RuntimeError("boom")
             yield  # pragma: no cover - unreachable, keeps this a generator function

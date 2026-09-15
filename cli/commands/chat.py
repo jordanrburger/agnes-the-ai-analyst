@@ -564,17 +564,32 @@ def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[in
     return None, (resp.status_code, body, msg)
 
 
-def _iter_turn_events(session_id: str, text: str, *, with_ids: bool = False, on_headers=None):
+def _iter_turn_events(
+    session_id: str,
+    text: str,
+    *,
+    with_ids: bool = False,
+    interactive: bool = False,
+    on_headers=None,
+):
     """Thin wrapper over `api_post_sse` for one turn's SSE stream.
 
-    Exists so both renderers (the live REPL and a future `--jsonl` mode)
-    import one name, and tests keep patching one name
-    (`cli.commands.chat.api_post_sse`) — this wrapper resolves that module
-    global at call time rather than binding it at import time.
+    Exists so both renderers (the live REPL and `--jsonl` mode) import one
+    name, and tests keep patching one name (`cli.commands.chat.api_post_sse`)
+    — this wrapper resolves that module global at call time rather than
+    binding it at import time.
+
+    `interactive` is OMITTED from the body when false rather than sent as
+    `false`: the route defaults it, and keeping the request byte-for-byte
+    identical to today's is what makes "opt-in changes nothing for existing
+    callers" testable rather than merely asserted.
     """
+    body: dict = {"input": text}
+    if interactive:
+        body["interactive"] = True
     return api_post_sse(
         f"/api/v1/sessions/{session_id}/messages",
-        json={"input": text},
+        json=body,
         with_ids=with_ids,
         on_headers=on_headers,
     )

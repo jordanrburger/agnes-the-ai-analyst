@@ -34,6 +34,7 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO, NamedTuple
+from urllib.parse import quote
 
 from cli.client import AgnesTransportError, ApiSseError, RedirectHardStop, api_delete, api_get, api_post
 
@@ -44,7 +45,7 @@ LIMITS = {
     "message_content_bytes": 256 * 1024,
     "event_payload_bytes": 4 * 1024 * 1024,
 }
-CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit"]
+CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit", "approve", "answer", "artifacts"]
 POOL_QUEUE_MAX = 8
 POOL_SIZE = 2
 UPLOAD_QUEUE_MAX = POOL_QUEUE_MAX  # upload gets its own dedicated single-thread lane, same backpressure
@@ -127,6 +128,10 @@ def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
         if not isinstance(v, str) or not v:
             return Rejected("invalid_field", op_id, None, "input must be a non-empty string")
         fields["input"] = v
+        interactive = obj.get("interactive", False)
+        if not isinstance(interactive, bool):
+            return Rejected("invalid_field", op_id, None, "interactive must be a boolean")
+        fields["interactive"] = interactive
     elif op == "cancel":
         v = obj.get("target_op_id")
         if v is None:
@@ -147,6 +152,36 @@ def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
         if as_table is not None and (not isinstance(as_table, str) or not as_table):
             return Rejected("invalid_field", op_id, None, "as_table must be a non-empty string")
         fields.update(path=p, kind=kind, as_table=as_table)
+    elif op == "approve":
+        rid = obj.get("request_id")
+        if rid is None:
+            return Rejected("missing_field", op_id, None, "approve requires request_id")
+        if not isinstance(rid, str) or not rid:
+            return Rejected("invalid_field", op_id, None, "request_id must be a non-empty string")
+        decision = obj.get("decision")
+        if decision is None:
+            return Rejected("missing_field", op_id, None, "approve requires decision")
+        if decision not in ("allow", "allow_session", "deny"):
+            return Rejected("invalid_field", op_id, None, "decision must be allow, allow_session or deny")
+        fields.update(request_id=rid, decision=decision)
+    elif op == "answer":
+        rid = obj.get("request_id")
+        if rid is None:
+            return Rejected("missing_field", op_id, None, "answer requires request_id")
+        if not isinstance(rid, str) or not rid:
+            return Rejected("invalid_field", op_id, None, "request_id must be a non-empty string")
+        answers = obj.get("answers")
+        dismissed = obj.get("dismissed")
+        if answers is None and dismissed is None:
+            return Rejected("missing_field", op_id, None, "answer requires answers or dismissed")
+        has_answers = isinstance(answers, dict) and bool(answers)
+        wants_dismiss = dismissed is True
+        # Exactly one, mirroring the route's own `400 invalid_answer`: both is
+        # a contradiction, neither is an empty command.
+        if has_answers == wants_dismiss:
+            return Rejected("invalid_field", op_id, None, "answer takes exactly one of answers or dismissed")
+        fields.update(request_id=rid, answers=answers if has_answers else None, dismissed=wants_dismiss)
+    # `artifacts` takes no fields — nothing to validate past the op name.
     return Command(op, op_id, fields)
 
 
@@ -518,6 +553,7 @@ class Coordinator:
         self.phase = "idle"
         self.generation = 0
         self.current_op_id: str | None = None
+        self.current_interactive = False
         self.turn_admitted = False  # headers seen for the current turn
         self.uncertain_op_id: str | None = None
         self.finished_ops: dict[str, str] = {}  # op_id -> remote_state of past sends
@@ -621,6 +657,14 @@ class Coordinator:
             self.phase = "turn:starting"
             self.generation += 1
             self.current_op_id = cmd.op_id
+            # Read by `run_turn` off the coordinator rather than passed as a
+            # fourth `turn_runner` argument: the injected fakes every existing
+            # test uses take exactly `(coord, op_id, text)`, and widening that
+            # signature would break them for no gain. `.get(..., False)`
+            # rather than a bare index: unit tests construct `Command`
+            # objects directly (bypassing `parse_command`, which always sets
+            # this key), and this mirrors `parse_command`'s own default.
+            self.current_interactive = cmd.fields.get("interactive", False)
             self.turn_admitted = False
         threading.Thread(
             target=self.turn_runner,
@@ -751,6 +795,153 @@ class Coordinator:
         op_id = cmd.op_id
         path, kind, as_table = cmd.fields["path"], cmd.fields["kind"], cmd.fields["as_table"]
         self._submit_pool_op(op_id, "upload", lambda: self._run_upload(op_id, path, kind, as_table), self.upload_runner)
+
+    def _submit_control_op(self, op_id: str, op: str, job: Callable[[], None]) -> None:
+        """Enqueue one `approve`/`answer` job on the control lane.
+
+        The control lane is FIFO and unbounded (unlike the pool lanes), so
+        there is no `queue_full`; the `closing` guard and the `outstanding`
+        claim are the same as `_submit_pool_op`'s, and for the same reason —
+        `shutdown` must be able to see and terminate a job it raced.
+        """
+        with self.lock:
+            if self.phase == "closing":
+                return
+            self.outstanding[op_id] = op
+            runner = self.control_runner
+        runner(job)
+
+    def _op_approve(self, cmd: Command) -> None:
+        op_id, rid, decision = cmd.op_id, cmd.fields["request_id"], cmd.fields["decision"]
+        self._submit_control_op(
+            op_id,
+            "approve",
+            lambda: self._run_answer(op_id, "approve", f"approvals/{quote(rid, safe='')}", {"decision": decision}),
+        )
+
+    def _op_answer(self, cmd: Command) -> None:
+        op_id, rid = cmd.op_id, cmd.fields["request_id"]
+        payload = {"dismissed": True} if cmd.fields["dismissed"] else {"answers": cmd.fields["answers"]}
+        self._submit_control_op(
+            op_id,
+            "answer",
+            lambda: self._run_answer(op_id, "answer", f"questions/{quote(rid, safe='')}", payload),
+        )
+
+    def _op_artifacts(self, cmd: Command) -> None:
+        self._submit_pool_op(cmd.op_id, "artifacts", lambda: self._run_artifacts(cmd.op_id), self.pool_runner)
+
+    def _run_answer(self, op_id: str, op: str, suffix: str, payload: dict) -> None:
+        """Control-lane worker body for `approve`/`answer`.
+
+        `CANCEL_DEADLINE_S`, not `HISTORY_DEADLINE_S`: like a cancel this is a
+        small control POST whose whole value is being timely — a card the user
+        already answered on screen must not sit for a minute waiting on a
+        stalled server. `suffix` is already percent-encoded by the caller;
+        `request_id` arrives over the wire and is never interpolated raw into
+        a URL.
+        """
+        try:
+            resp = api_post(f"/api/v1/sessions/{self.session_id}/{suffix}", json=payload, timeout=CANCEL_DEADLINE_S)
+        except AgnesTransportError as exc:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    op,
+                    "transport_error",
+                    getattr(exc, "user_message", str(exc)),
+                    reason="deadline",
+                    side_effects="possible",
+                ),
+            )
+        if resp.status_code != 202:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    op,
+                    "http_error",
+                    f"{op} request failed with status {resp.status_code}",
+                    status=resp.status_code,
+                    body=_response_body(resp),
+                ),
+            )
+        body = _response_body(resp)
+        if not isinstance(body, dict):
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id, op, "http_error", f"{op} response was not a JSON object", status=resp.status_code, body=body
+                ),
+            )
+        self._finish_pool_op(
+            op_id, op_result(op_id, op, {"delivered": bool(body.get("delivered")), "outcome": body.get("outcome")})
+        )
+
+    def _run_artifacts(self, op_id: str) -> None:
+        """Pool worker body for `artifacts`: `GET /sessions/{id}/artifacts`.
+
+        The server envelope is returned VERBATIM (`data`, `has_more`,
+        `next_cursor`) — this op is a pass-through, and re-shaping it here
+        would be a second projection free to drift from the route's own.
+        Artifacts are harvested by a detached task after `done`, so a client
+        polls this after `TURN_END` with bounded backoff (1, 2, 4, 8 s, then
+        stop; manual refresh always available) — discovery is eventual by
+        construction, not something the CLI can make synchronous
+        (spec Decision 10).
+        """
+        try:
+            resp = api_get(f"/api/v1/sessions/{self.session_id}/artifacts", timeout=HISTORY_DEADLINE_S)
+        except AgnesTransportError as exc:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "artifacts",
+                    "transport_error",
+                    getattr(exc, "user_message", str(exc)),
+                    reason="deadline",
+                    side_effects="possible",
+                ),
+            )
+        if resp.status_code != 200:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "artifacts",
+                    "http_error",
+                    f"artifacts request failed with status {resp.status_code}",
+                    status=resp.status_code,
+                    body=_response_body(resp),
+                ),
+            )
+        body = _response_body(resp)
+        if not isinstance(body, dict):
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "artifacts",
+                    "http_error",
+                    "artifacts response was not a JSON object",
+                    status=resp.status_code,
+                    body=body,
+                ),
+            )
+        self._finish_pool_op(
+            op_id,
+            op_result(
+                op_id,
+                "artifacts",
+                {
+                    "data": body.get("data", []),
+                    "has_more": bool(body.get("has_more")),
+                    "next_cursor": body.get("next_cursor"),
+                },
+            ),
+        )
 
     def _submit_pool_op(
         self, op_id: str, op: str, job: Callable[[], None], runner: Callable[[Callable[[], None]], bool] | None
@@ -1167,7 +1358,13 @@ def run_turn(coord: Coordinator, op_id: str, text: str) -> None:
         try:
             from cli.commands.chat import _iter_turn_events
 
-            gen = _iter_turn_events(coord.session_id, text, with_ids=True, on_headers=lambda: coord.turn_headers(op_id))
+            gen = _iter_turn_events(
+                coord.session_id,
+                text,
+                with_ids=True,
+                interactive=coord.current_interactive,
+                on_headers=lambda: coord.turn_headers(op_id),
+            )
             for item in gen:
                 if item.get("malformed"):
                     # A `data:` payload that failed to parse as JSON at

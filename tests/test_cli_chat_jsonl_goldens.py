@@ -33,6 +33,12 @@ top of that, since the `hint` field only ever appears on `transport_error`
 and carries no protocol-observable information; the error's `message`
 field (what actually differs between failure kinds) is stable and left
 untouched.
+
+A tenth scenario, `approval_timeout_after_disconnect` (an approval request
+whose deadline expires after the client has already disconnected), is
+deliberately NOT recorded as a golden here (spec Decision 3): its outcome
+depends on server-side timing that no fixture can pin honestly, so it is
+documented instead of pinned.
 """
 
 from __future__ import annotations
@@ -71,6 +77,8 @@ def _normalize(rec: dict) -> dict:
         "fatal_version_floor",
         "death_without_exit",
         "validation_errors",
+        "approval_allow",
+        "question_dismissed",
     ],
 )
 def test_golden_parses_and_matches_vocabularies(name):

@@ -126,6 +126,8 @@ class _Handler(BaseHTTPRequestHandler):
         s.requests.append(("GET", self.path, {}))
         if self.path == "/api/chat/sessions":
             return self._json(200, s.script["sessions_rows"])
+        if self.path.startswith("/api/v1/sessions/") and self.path.endswith("/artifacts"):
+            return self._json(s.script["artifacts_status"], s.script["artifacts_body"])
         if self.path.startswith("/api/v1/sessions/"):
             return self._json(
                 s.script["get_status"],
@@ -161,6 +163,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(s.script["create_status"], {"detail": {"code": "agent_not_found"}})
         if self.path.endswith("/messages"):
             return self._stream_turn(s)
+        if "/approvals/" in self.path:
+            return self._json(s.script["approve_status"], s.script["approve_body"])
+        if "/questions/" in self.path:
+            return self._json(s.script["answer_status"], s.script["answer_body"])
         if self.path.endswith("/cancel"):
             # Set BEFORE the hold: the CLI's local pending-cancel reservation
             # (a synchronous, in-process state-lock update) always happens
@@ -313,6 +319,12 @@ class FakeAgnes:
             "create_hold": None,
             "messages_hold": None,
             "upload_hold": None,
+            "approve_status": 202,
+            "approve_body": {"delivered": True, "outcome": "accepted_local"},
+            "answer_status": 202,
+            "answer_body": {"delivered": True, "outcome": "accepted_local"},
+            "artifacts_status": 200,
+            "artifacts_body": {"data": [], "has_more": False, "next_cursor": None},
         }
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None

@@ -97,6 +97,63 @@ def _turn_ok():
     }
 
 
+def _approval_turn(resolve: bool = False):
+    events = [
+        {"id": "s1:1", "data": {"type": "RUN_STARTED"}},
+        {
+            "id": "s1:2",
+            "data": {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "ls /work",
+                "reason": "shell command",
+                "timeout_seconds": 300,
+            },
+        },
+    ]
+    if resolve:
+        events.append(
+            {
+                "id": "s1:3",
+                "data": {"type": "APPROVAL_RESOLVED", "request_id": "appr-1", "decision": "allow"},
+            }
+        )
+    events.append({"id": "s1:4", "data": {"type": "TEXT_MESSAGE_END", "content": "done"}})
+    events.append({"id": "s1:5", "data": {"type": "RUN_FINISHED"}})
+    turn = {"events": events}
+    turn["hold_after"] = 2
+    return turn
+
+
+def _question_turn():
+    return {
+        "events": [
+            {"id": "s1:1", "data": {"type": "RUN_STARTED"}},
+            {
+                "id": "s1:2",
+                "data": {
+                    "type": "QUESTION_REQUEST",
+                    "request_id": "ques-1",
+                    "questions": [
+                        {
+                            "question": "Which environment?",
+                            "header": "Target",
+                            "options": [{"label": "staging"}, {"label": "prod"}],
+                            "multiSelect": False,
+                        }
+                    ],
+                    "timeout_seconds": 300,
+                },
+            },
+            {"id": "s1:3", "data": {"type": "QUESTION_RESOLVED", "request_id": "ques-1", "decision": "dismissed"}},
+            {"id": "s1:4", "data": {"type": "TEXT_MESSAGE_END", "content": "ok"}},
+            {"id": "s1:5", "data": {"type": "RUN_FINISHED"}},
+        ],
+        "hold_after": 2,
+    }
+
+
 _TRACEBACK_HINT_RE = re.compile(r"Full traceback: \S+")
 
 
@@ -148,6 +205,165 @@ def _record_transcript(records: list[dict], path) -> None:
         f"{path.name} is stale; regenerate with AGNES_REGEN_GOLDENS=1 "
         f".venv/bin/pytest tests/test_cli_chat_jsonl.py -k Golden -q"
     )
+
+
+class TestParseHumanInputOps:
+    def test_capabilities_list_the_three_new_ops(self):
+        import cli.commands.chat_jsonl as j
+
+        assert set(j.CAPABILITIES) >= {"approve", "answer", "artifacts"}
+        assert j.PROTOCOL == 1, "additive ops never cut a new protocol major"
+
+    def test_send_interactive_defaults_to_false(self):
+        import cli.commands.chat_jsonl as j
+
+        cmd = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi"}', set())
+        assert cmd.fields["interactive"] is False
+
+    def test_send_interactive_must_be_a_bool(self):
+        import cli.commands.chat_jsonl as j
+
+        rej = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi","interactive":"yes"}', set())
+        assert rej.reason == "invalid_field"
+
+    def test_approve_requires_a_known_decision(self):
+        import cli.commands.chat_jsonl as j
+
+        ok = j.parse_command(b'{"op":"approve","op_id":"a1","request_id":"appr-1","decision":"allow"}', set())
+        assert ok.fields == {"request_id": "appr-1", "decision": "allow"}
+        assert j.parse_command(b'{"op":"approve","op_id":"a2","request_id":"r","decision":"yes"}', set()).reason == (
+            "invalid_field"
+        )
+        assert j.parse_command(b'{"op":"approve","op_id":"a3","decision":"allow"}', set()).reason == "missing_field"
+        assert j.parse_command(b'{"op":"approve","op_id":"a4","request_id":"r"}', set()).reason == "missing_field"
+
+    def test_answer_takes_exactly_one_of_answers_or_dismissed(self):
+        import cli.commands.chat_jsonl as j
+
+        ok = j.parse_command(b'{"op":"answer","op_id":"q1","request_id":"ques-1","answers":{"Q":"A"}}', set())
+        assert ok.fields == {"request_id": "ques-1", "answers": {"Q": "A"}, "dismissed": False}
+        drop = j.parse_command(b'{"op":"answer","op_id":"q2","request_id":"ques-1","dismissed":true}', set())
+        assert drop.fields == {"request_id": "ques-1", "answers": None, "dismissed": True}
+        assert j.parse_command(b'{"op":"answer","op_id":"q3","request_id":"r"}', set()).reason == "missing_field"
+        both = b'{"op":"answer","op_id":"q4","request_id":"r","answers":{"Q":"A"},"dismissed":true}'
+        assert j.parse_command(both, set()).reason == "invalid_field"
+
+    def test_artifacts_takes_no_fields(self):
+        import cli.commands.chat_jsonl as j
+
+        assert j.parse_command(b'{"op":"artifacts","op_id":"f1"}', set()).fields == {}
+
+
+class TestHumanInput:
+    def test_an_interactive_send_asks_the_server_for_interactivity(self, fake, child_factory):
+        fake.script["turns"] = [_turn_ok()]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "ping", "interactive": True})
+        c.read_until("TURN_END", "t1")
+        body = next(b for m, p, b in fake.requests if m == "POST" and p.endswith("/messages"))
+        assert body["interactive"] is True
+
+    def test_a_plain_send_sends_no_interactive_field(self, fake, child_factory):
+        """`interactive` omitted must keep today's request byte-for-byte."""
+        fake.script["turns"] = [_turn_ok()]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "ping"})
+        c.read_until("TURN_END", "t1")
+        body = next(b for m, p, b in fake.requests if m == "POST" and p.endswith("/messages"))
+        assert body == {"input": "ping"}
+
+    def test_approve_posts_the_decision_and_reports_the_outcome(self, fake, child_factory):
+        fake.script["turns"] = [_approval_turn()]
+        fake.script["approve_body"] = {"delivered": True, "outcome": "accepted_local"}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "run it", "interactive": True})
+        c.read_until("EVENT", "t1")  # RUN_STARTED
+        c.read()  # APPROVAL_REQUEST
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        recs = c.read_until("OP_RESULT", "a1")
+        assert recs[-1]["result"] == {"delivered": True, "outcome": "accepted_local"}
+        posted = [(path, body) for m, path, body in fake.requests if m == "POST" and "/approvals/" in path]
+        assert posted == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})]
+        fake.release.set()  # let the held turn finish so teardown is quiet
+        c.read_until("TURN_END", "t1")
+
+    def test_a_request_id_is_percent_encoded_into_the_path(self, fake, child_factory):
+        """`request_id` is server-supplied but reaches us over the wire — it is
+        never interpolated raw into a URL."""
+        fake.script["turns"] = [_turn_ok()]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "approve", "op_id": "a1", "request_id": "a/../b?x=1", "decision": "deny"})
+        c.read_until("OP_RESULT", "a1")
+        paths = [p for m, p, _ in fake.requests if m == "POST" and "/approvals/" in p]
+        assert paths == ["/api/v1/sessions/s1/approvals/a%2F..%2Fb%3Fx%3D1"]
+
+    def test_answer_posts_answers_and_a_dismissal(self, fake, child_factory):
+        fake.script["turns"] = [_turn_ok()]
+        fake.script["answer_body"] = {"delivered": True, "outcome": "accepted_local"}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "answer", "op_id": "q1", "request_id": "ques-1", "answers": {"Which?": "staging"}})
+        c.read_until("OP_RESULT", "q1")
+        c.send({"op": "answer", "op_id": "q2", "request_id": "ques-1", "dismissed": True})
+        c.read_until("OP_RESULT", "q2")
+        bodies = [b for m, p, b in fake.requests if m == "POST" and "/questions/" in p]
+        assert bodies == [{"answers": {"Which?": "staging"}}, {"dismissed": True}]
+
+    def test_an_http_error_on_approve_is_a_cli_error_not_an_op_result(self, fake, child_factory):
+        fake.script["turns"] = [_turn_ok()]
+        fake.script["approve_status"] = 400
+        fake.script["approve_body"] = {"detail": {"code": "invalid_decision"}}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        rec = c.read_until("CLI_ERROR", "a1")[-1]
+        assert rec["code"] == "http_error" and rec["status"] == 400
+
+    def test_artifacts_returns_the_server_envelope_verbatim(self, fake, child_factory):
+        fake.script["artifacts_body"] = {
+            "data": [
+                {
+                    "id": "ar1",
+                    "filename": "report.csv",
+                    "size_bytes": 12,
+                    "content_type": "text/csv",
+                    "created_at": "2026-09-15T10:00:00+00:00",
+                }
+            ],
+            "has_more": False,
+            "next_cursor": None,
+        }
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "artifacts", "op_id": "f1"})
+        rec = c.read_until("OP_RESULT", "f1")[-1]
+        assert rec["result"] == fake.script["artifacts_body"]
+
+    def test_both_the_op_result_and_the_resolution_event_arrive(self, fake, child_factory):
+        """Order between them is NOT a contract — the `OP_RESULT` is an HTTP
+        response on the control lane and the `*_RESOLVED` rides the turn's SSE
+        stream, two connections with no ordering between them (documented in
+        `docs/cli-chat-jsonl.md`, deliberately not asserted). What IS pinned:
+        the client gets both, and reconciles them by `request_id`."""
+        fake.script["turns"] = [_approval_turn(resolve=True)]
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "send", "op_id": "t1", "input": "run it", "interactive": True})
+        seen = list(c.read_until("EVENT", "t1"))  # RUN_STARTED
+        seen.append(c.read())  # APPROVAL_REQUEST; the server now holds
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        seen.extend(c.read_until("OP_RESULT", "a1"))
+        fake.release.set()
+        seen.extend(c.read_until("TURN_END", "t1"))
+
+        results = [r for r in seen if r["type"] == "OP_RESULT" and r["op_id"] == "a1"]
+        assert results and results[0]["result"]["delivered"] is True
+        resolved = [r for r in seen if r["type"] == "EVENT" and r["event"]["type"] == "APPROVAL_RESOLVED"]
+        assert resolved and resolved[0]["event"]["request_id"] == "appr-1"
 
 
 class TestStartup:
@@ -661,3 +877,35 @@ class TestGoldenTranscripts:
         c.send({"op": "exit", "op_id": "e1"})
         records.extend(c.read_until("CLI_EXIT"))
         _record_transcript(records, FIXTURES / "validation_errors.jsonl")
+
+    def test_golden_approval_allow(self, fake, child_factory):
+        fake.script["turns"] = [_approval_turn(resolve=True)]
+        fake.script["approve_body"] = {"delivered": True, "outcome": "accepted_local"}
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "run it", "interactive": True})
+        records.extend(c.read_until("EVENT", "t1"))  # RUN_STARTED
+        records.append(c.read())  # APPROVAL_REQUEST; the server now holds
+        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
+        records.extend(c.read_until("OP_RESULT", "a1"))
+        fake.release.set()
+        records.extend(c.read_until("TURN_END", "t1"))
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "approval_allow.jsonl")
+
+    def test_golden_question_dismissed(self, fake, child_factory):
+        fake.script["turns"] = [_question_turn()]
+        fake.script["answer_body"] = {"delivered": True, "outcome": "accepted_local"}
+        c = child_factory("bot", "--jsonl")
+        records = [c.read(), c.read()]
+        c.send({"op": "send", "op_id": "t1", "input": "deploy", "interactive": True})
+        records.extend(c.read_until("EVENT", "t1"))
+        records.append(c.read())  # QUESTION_REQUEST; the server now holds
+        c.send({"op": "answer", "op_id": "q1", "request_id": "ques-1", "dismissed": True})
+        records.extend(c.read_until("OP_RESULT", "q1"))
+        fake.release.set()
+        records.extend(c.read_until("TURN_END", "t1"))
+        c.send({"op": "exit", "op_id": "e1"})
+        records.extend(c.read_until("CLI_EXIT"))
+        _record_transcript(records, FIXTURES / "question_dismissed.jsonl")
