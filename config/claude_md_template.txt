@@ -133,21 +133,24 @@ when the model declares glossary terms) — **read those files directly**
 rather than calling `agnes semantic-model context` on every turn; they are
 the same document, already scoped to what you can see. Every file starts
 with a header comment: `generated_at`, `content_hash`, `source_slug`,
-`ttl_seconds`. Trust the file as-is until `ttl_seconds` has elapsed since
-`generated_at` ({{ semantic_layer.cache_ttl_hours }}h by default). Once
-that TTL has passed, don't just keep reading the stale file — verify first:
-call `agnes semantic-model context <type>` (or the MCP `get_semantic_context`
-tool) and compare its `model_hashes["<slug>"]` against the file's own
-`content_hash`; if they differ, run `agnes pull` before relying on the
-cache again. `agnes semantic-model validate-query` is always checked live
-against the server regardless of cache age, so always validate a query
-against it before running it, even between pulls.
+`ttl_seconds`. Don't compute staleness yourself from those fields — run
+`agnes semantic-model cache-status` (or `agnes semantic-model cache-status
+<slug>` for one model) and trust its verdict and exit code instead: it
+parses the header, checks `ttl_seconds` against `generated_at`, and — only
+once the TTL has actually elapsed — makes the one live round trip needed to
+compare the file's `content_hash` against the server's current value, so
+you never spend a turn on that arithmetic or an unnecessary network call.
+Re-run `agnes pull` when it reports a slug as changed; otherwise keep
+reading the local file. `agnes semantic-model validate-query` is always
+checked live against the server regardless of cache age, so always
+validate a query against it before running it, even between pulls.
 
 ```
 agnes semantic-model context dataset metric relationship    # the WHOLE layer, compact, in ONE call
 agnes semantic-model context metric --id <a> --id <b>       # full detail for several metrics, one call
 agnes semantic-model schema dataset metric relationship     # the object schema, straight from the source
 agnes semantic-model validate-query "<SQL>"                 # check a query against it before running it
+agnes semantic-model cache-status                           # is my local semantic cache still trustworthy?
 agnes glossary search "<term>"                              # what a business term means here
 agnes semantic-model apply <file.yml>                       # write a definition back (admins apply it live; everyone else submits it for review)
 ```

@@ -476,6 +476,114 @@ def context(
             typer.echo(f"  … {total - len(objects)} more — raise --limit or narrow with --id/--model")
 
 
+@semantic_model_app.command("cache-status")
+def cache_status(
+    slugs: list[str] = typer.Argument(
+        None, help="Model slug(s) to check — omit to scan every `semantic/<slug>/` directory `agnes pull` wrote."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON instead of the human summary"),
+):
+    """Real TTL enforcement over the local semantic-layer cache — replaces
+    "do the arithmetic yourself" with a deterministic verdict.
+
+    `agnes pull` writes `<workspace>/semantic/<slug>/…` with a header
+    (`generated_at`/`content_hash`/`source_slug`/`ttl_seconds`) on every
+    file, but nothing reads it back on its own. This does: for each slug it
+    reads `<slug>/_brief.md` (always present) and reports one of:
+
+    \b
+    - no local cache — the directory or its header doesn't exist/parse;
+      run `agnes pull`.
+    - fresh — `ttl_seconds` has not elapsed since `generated_at`.
+    - stale, content unchanged — TTL elapsed, but one live round trip to
+      `GET /api/semantic-models/context` (read purely for its
+      `model_hashes`) shows the server's `content_hash` still matches.
+    - stale AND changed — the hash differs (or the slug dropped out of
+      `model_hashes` entirely, e.g. a revoked grant); re-run `agnes pull`
+      before trusting the file.
+
+    Exit code is `1` only for at least one "stale AND changed" slug (or a
+    hard failure verifying one) — scriptable for a hook/CI without parsing
+    text. "No local cache" is not a failure: there is nothing to distrust.
+    """
+    from cli.lib.workspace_resolve import resolve_data_workspace
+    from src.semantic.cache_render import cache_is_stale, read_cache_header
+
+    workspace = resolve_data_workspace() or Path.cwd()
+    semantic_dir = workspace / "semantic"
+
+    if slugs:
+        target_slugs = list(slugs)
+    else:
+        target_slugs = sorted(p.name for p in semantic_dir.iterdir() if p.is_dir()) if semantic_dir.is_dir() else []
+
+    entries: list[dict] = []
+    model_hashes: dict | None = None
+    any_hard_failure = False
+
+    for slug in target_slugs:
+        header = read_cache_header(semantic_dir / slug / "_brief.md")
+        if header is None:
+            entries.append({"slug": slug, "status": "no_cache"})
+            continue
+
+        if not cache_is_stale(header):
+            entries.append(
+                {"slug": slug, "status": "fresh", "generated_at": header["generated_at"]}
+            )
+            continue
+
+        if model_hashes is None:
+            resp = api_get("/api/semantic-models/context", params={"selections": json.dumps([])})
+            if resp.status_code != 200:
+                any_hard_failure = True
+                model_hashes = {}
+            else:
+                model_hashes = resp.json().get("model_hashes") or {}
+
+        live_hash = model_hashes.get(slug)
+        if live_hash is not None and live_hash == header["content_hash"]:
+            entries.append(
+                {
+                    "slug": slug,
+                    "status": "stale_unchanged",
+                    "generated_at": header["generated_at"],
+                    "ttl_seconds": header["ttl_seconds"],
+                }
+            )
+        else:
+            entries.append(
+                {
+                    "slug": slug,
+                    "status": "stale_changed",
+                    "generated_at": header["generated_at"],
+                    "ttl_seconds": header["ttl_seconds"],
+                }
+            )
+
+    if as_json:
+        typer.echo(json.dumps(entries, indent=2, default=str))
+    else:
+        for entry in entries:
+            slug = entry["slug"]
+            status = entry["status"]
+            if status == "no_cache":
+                typer.echo(f"`{slug}`: no local cache — run `agnes pull`.")
+            elif status == "fresh":
+                typer.echo(f"`{slug}`: fresh (generated {entry['generated_at']}).")
+            elif status == "stale_unchanged":
+                typer.echo(
+                    f"`{slug}`: stale by clock ({entry['ttl_seconds']}s elapsed), but content unchanged — "
+                    "safe to keep using."
+                )
+            else:
+                typer.echo(f"`{slug}`: stale AND changed — run `agnes pull` before trusting this file.")
+
+    any_stale_changed = any(e["status"] == "stale_changed" for e in entries)
+    if any_stale_changed or any_hard_failure:
+        raise typer.Exit(1)
+
+
 @semantic_model_app.command("schema")
 def schema(
     semantic_type: list[str] = typer.Argument(..., help=f"One or more of: {', '.join(_SEMANTIC_TYPES)}"),
