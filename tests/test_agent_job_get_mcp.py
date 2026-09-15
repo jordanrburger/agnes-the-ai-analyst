@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC
 
 import httpx
 import pytest
@@ -170,3 +171,57 @@ def test_reading_a_job_writes_a_disclosure_audit_row(env):
     matches = [r for r in rows if r["resource"] == f"/api/v1/jobs/{{job_id}} job_id={job_id}"]
     assert matches, "GET /api/v1/jobs/{job_id} must audit under agent.job_read, not exempt:noise"
     assert matches[0]["user_id"] == "owner1"
+
+
+def test_job_read_audited_even_when_a_pat_token_event_fires_first(env):
+    """Devin review follow-up: a PAT's own `token.first_use_new_ip` row (MCP
+    transport auth records no client IP, so this route's localhost self-call
+    always looks like a new IP to a token used over MCP before) must not
+    silently swallow `agent.job_read` via AuditFallbackMiddleware's
+    zero-counter check. The route now writes its own row instead of relying
+    on the fallback, so both actions must land."""
+    import hashlib
+    import uuid
+    from datetime import datetime, timedelta
+
+    from fastapi.testclient import TestClient
+
+    from app.auth.jwt import create_access_token
+    from src.db import get_system_db
+    from src.repositories.access_tokens import AccessTokenRepository
+
+    job_id = _enqueue_background_job(env)
+
+    conn = get_system_db()
+    tid = str(uuid.uuid4())
+    pat = create_access_token(
+        user_id="owner1", email="owner@test.com", token_id=tid, typ="pat", expires_delta=timedelta(days=90)
+    )
+    repo = AccessTokenRepository(conn)
+    repo.create(
+        id=tid,
+        user_id="owner1",
+        name="ci",
+        token_hash=hashlib.sha256(pat.encode()).hexdigest(),
+        prefix=tid.replace("-", "")[:8],
+        expires_at=datetime.now(UTC) + timedelta(days=90),
+    )
+    repo.mark_used(tid, ip="1.1.1.1")  # a "prior use" so the next call is a new IP
+    conn.close()
+
+    client = TestClient(env["client"].app)
+    resp = client.get(
+        f"/api/v1/jobs/{job_id}",
+        headers={"Authorization": f"Bearer {pat}", "X-Forwarded-For": "2.2.2.2"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    from src.repositories import audit_repo
+
+    token_rows, _ = audit_repo().query(action="token.first_use_new_ip", limit=10)
+    assert any(r["resource"] == f"token:{tid}" for r in token_rows), "test setup: new-IP token event must fire"
+
+    job_rows, _ = audit_repo().query(action="agent.job_read", limit=10)
+    assert any(r["resource"] == f"/api/v1/jobs/{{job_id}} job_id={job_id}" for r in job_rows), (
+        "agent.job_read must still be written even though token.first_use_new_ip fired first in this request"
+    )

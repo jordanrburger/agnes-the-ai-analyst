@@ -1031,9 +1031,13 @@ READ_POSTURE: dict[str, str] = {
     # Not noise like the admin worker-queue read below: a completed read
     # here hands back `result` -- the agent's actual answer, the owner's own
     # content, not an ops status blip -- so it is a real, cataloged read
-    # action. The fallback middleware writes it on every call under this
-    # route (queued/in-progress polls included, same one action) since a
-    # per-status split isn't expressible in this static declaration.
+    # action. Self-audited (not left to AuditFallbackMiddleware): PAT
+    # resolution can write its own `token.first_use_new_ip` row earlier in
+    # the SAME request (MCP transport auth records no client IP, so this
+    # route's localhost self-call from `agent_job_get` looks like a new IP
+    # to the token), which would leave the fallback's zero-counter check
+    # believing this route's own action already fired and skip it --
+    # exactly on the PAT-over-MCP path this route exists for.
     "GET /api/v1/jobs/{job_id}": "agent.job_read",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
