@@ -4160,7 +4160,7 @@ class ChatManager:
             "message": None,
         }
 
-    async def _ensure_slack_sink(self, live: LiveSession, slack_origin: dict) -> None:
+    async def _ensure_slack_sink(self, live: LiveSession, slack_origin: dict) -> object | None:
         """Make sure ``live`` has a ``SlackSinkBridge`` for the Slack
         channel in ``slack_origin`` (``{"channel": ..., "thread_ts": ...}``),
         creating and seating one if missing.
@@ -4184,20 +4184,31 @@ class ChatManager:
         is lazy + guarded so a deployment without the Slack extras
         installed degrades to a logged skip, never a crash in the consumer
         loop. Best-effort by design: idempotent per (session, channel).
+
+        Returns the ``SlackSinkBridge`` this call just built and seated, or
+        ``None`` when one already covered ``channel`` (nothing to do) or
+        seating failed. The caller (``_inbound_consumer_loop``) needs that
+        reference for exactly one thing: this method withholds a pending
+        ``confirmation_required`` replay from a freshly built bridge on the
+        assumption that the forwarded message about to be delivered will
+        resolve the stall (Devin Review on #2460) — if that delivery then
+        FAILS, the assumption breaks, and the caller must replay the stall
+        to this specific bridge itself rather than leave it never told at
+        all (Devin Review on #2460, round 2).
         """
         from app.instance_config import get_public_url
 
         channel = (slack_origin or {}).get("channel") or ""
         if not channel:
-            return
+            return None
         try:
             from services.slack_bot.sink import SlackSinkBridge
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
-            return
+            return None
         for entry in live.sinks:
             if isinstance(entry.sink, SlackSinkBridge) and entry.sink._channel == channel:
-                return
+                return None
         sink = SlackSinkBridge(
             channel=channel,
             thread_ts=(slack_origin or {}).get("thread_ts") or "",
@@ -4223,6 +4234,7 @@ class ChatManager:
         # guarantee (their own reply doesn't resolve the gate that raised
         # them), so they still replay unconditionally.
         await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
+        return sink
 
     async def _forward_inbound_message(
         self,
@@ -4414,13 +4426,14 @@ class ChatManager:
                         live.inbound_last_seq = seq
                         continue
                     slack_origin = entry.get("slack")
+                    rebuilt_slack_sink = None
                     if slack_origin:
                         # The message entered via a Slack webhook on a
                         # NON-owning replica — make sure the runner's reply
                         # has somewhere to land on Slack (a takeover builds
                         # LiveSession with sinks=[], and the non-owning
                         # webhook handler never attaches one).
-                        await self._ensure_slack_sink(live, slack_origin)
+                        rebuilt_slack_sink = await self._ensure_slack_sink(live, slack_origin)
                     try:
                         # entry["turn_id"] (present since
                         # produce_inbound_user_message started minting it
@@ -4437,6 +4450,21 @@ class ChatManager:
                         )
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
+                        # _ensure_slack_sink withheld a pending
+                        # confirmation_required replay from a freshly built
+                        # bridge above, betting that THIS delivery would
+                        # resolve the stall (Devin Review on #2460). It just
+                        # failed instead — _deliver_local_user_message's own
+                        # failure path never clears pending_confirmation, so
+                        # the stall is still real, and this bridge — seated
+                        # only moments ago — never heard about it at all.
+                        # Replay it now rather than leave the thread silent
+                        # (Devin Review on #2460, round 2).
+                        if rebuilt_slack_sink is not None and live.pending_confirmation is not None:
+                            with contextlib.suppress(Exception):
+                                await rebuilt_slack_sink.send_json(
+                                    {**live.pending_confirmation, "attended": _approval_attended(live)}
+                                )
                     live.inbound_last_seq = seq
                 wake.clear()
                 try:

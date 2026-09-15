@@ -24,9 +24,6 @@ from unittest.mock import AsyncMock, MagicMock
 import duckdb
 import pytest
 
-from src.db import _ensure_schema
-from tests.chat_fakes import FakeHandle, _wait_until
-
 import app.chat.routing as routing_mod
 from app.chat import inbound
 from app.chat.config import ChatConfig
@@ -36,6 +33,8 @@ from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination, reset_coordination_for_tests
+from src.db import _ensure_schema
+from tests.chat_fakes import FakeHandle, _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -721,6 +720,70 @@ class TestCrossGatewayRouting:
             _as_gateway(monkeypatch, "gw-a")
             await _wait_until(lambda: _stdin_texts(handle_a) == ["hi", "again"])
             assert sum(isinstance(e.sink, SlackSinkBridge) for e in live.sinks) == 1
+
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
+    def test_a_failed_forwarded_delivery_replays_the_stall_to_the_rebuilt_bridge(self, two_gateways, monkeypatch):
+        """Devin Review on #2460 (round 2): `_ensure_slack_sink` withholds a
+        pending `confirmation_required` replay from a bridge it just built,
+        betting that the forwarded message about to be delivered will
+        resolve the stall. If that delivery instead FAILS (a broken runner
+        pipe), the stall is still real, and the freshly-seated bridge —
+        which was never told at all, since the replay was withheld — must
+        hear about it here rather than stay permanently silent."""
+        from services.slack_bot.sink import SlackSinkBridge
+
+        mgr_a, mgr_b = two_gateways
+
+        class FailingStdinHandle(FakeHandle):
+            @property
+            def stdin(self):
+                class S:
+                    def write(self, b: bytes) -> None:
+                        pass
+
+                    async def drain(self) -> None:
+                        raise ConnectionError("pipe broke")
+
+                return S()
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, _handle_a = await _spawn_owned_session(mgr_a)
+            live_a = mgr_a._live[chat_id]
+            # The MagicMock primary sink from _spawn_owned_session auto-vends
+            # a truthy `supports_approvals` on any attribute access — pin it
+            # explicitly so `_approval_attended` reads this session as
+            # correctly unattended, matching a real Slack-only session.
+            live_a.sinks[0].sink.supports_approvals = False
+            live_a.pending_confirmation = {
+                "type": "confirmation_required",
+                "reason": "tool_call_budget",
+                "budget": 50,
+                "attended": False,
+            }
+            live_a.handle = FailingStdinHandle()
+
+            posted: list[str] = []
+
+            async def fake_send(ch, ts, text):
+                posted.append(text)
+
+            import services.slack_bot.sink as sink_mod
+
+            monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+            _as_gateway(monkeypatch, "gw-b")
+            await mgr_b.send_user_message(chat_id, "continue", slack_origin={"channel": "D9", "thread_ts": "1.2"})
+
+            _as_gateway(monkeypatch, "gw-a")
+            await _wait_until(lambda: bool(posted))
+
+            assert posted, "the freshly built bridge never heard about the still-pending stall"
+            assert any(isinstance(e.sink, SlackSinkBridge) for e in live_a.sinks)
+            assert live_a.pending_confirmation is not None, "delivery failed — the stall is still real"
 
             await mgr_a.kill(chat_id, reason="test_done")
 
