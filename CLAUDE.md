@@ -166,6 +166,25 @@ the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
 Design:
 [`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
+### Session analysis (conversation facet extraction)
+
+`src/session_analysis/` is a pure core (no DB/HTTP/LLM client) that turns one
+conversation — from either corpus, chat (web/Slack/Telegram/agent API) or
+uploaded analyst JSONL — into a fixed set of PII-free facets: task category,
+outcome, and a success verdict. Two thin drivers
+(`services/session_processors/facets.py`,
+`app/worker/kinds_session_facets.py`) map their corpus onto the shared
+`ConversationRecord` input and call one shared `extract_facets`, which is
+what keeps the two corpora from drifting apart on what a facet means. The
+success verdict is never just the model's own opinion: `reconcile.py` runs
+five ordered rules — explicit user feedback outranks a recorded error, which
+outranks everything inferred from the transcript — and stores which rule won
+on every row, so a surprising verdict is always traceable. Storage
+(`session_facets`, Postgres-only under the A3 ratchet) is cached on
+`(source, thread_id, conversation_end)` so a conversation is billed one LLM
+call only when it actually changes; off by default via
+`session_analysis.enabled`. Full reference: [`docs/session-analysis.md`](docs/session-analysis.md).
+
 ## Configuration
 
 Instance-specific config: `config/instance.yaml` (see example).

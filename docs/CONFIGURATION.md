@@ -301,6 +301,23 @@ surface). Same `observability.content_export` policy gate as the pull
 endpoint — refuses with no outbound request at all, and never advances the
 watermark, when that policy is off or excludes workload `chat`.
 
+### Session analysis (conversation facet extraction)
+
+See [`session-analysis.md`](session-analysis.md) for the full reference —
+the two corpora, incremental caching, the reconciliation rules, and cost.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Facet-extraction config block (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_config()` |
+
+Off by default. Setting `enabled: true` turns it on; `model` (blank = a
+cheap structured-extraction default) pins a specific model; `corpora`
+(empty = both) narrows to a subset of `[chat, analyst]`;
+`max_conversations_per_run` (default `500`, clamped `1`-`10000`) and
+`max_concurrent` (default `8`, clamped `1`-`32`) bound one scheduler tick.
+Postgres-only — a DuckDB-backed instance's drivers no-op cleanly rather than
+erroring.
+
 ---
 
 ## Annotated `instance.yaml` examples
