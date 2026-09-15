@@ -242,6 +242,16 @@
 
     <div class="rail-collapsible" id="rail-collapsible">
 
+    {# Resolved ONCE, above every reader.
+       It has moved twice now and both moves were the same bug: Jinja resolves an
+       unknown name to Undefined rather than raising, so a reader that sits above
+       the assignment does not fail — it silently renders nothing. First the `?`
+       menu's restore entry disappeared that way; then the Admin row's count did,
+       because the row is near the top of the column and the assignment was in
+       the foot. Declared here, before the first thing that touches it, so a
+       future reader anywhere below is safe by construction. #}
+    {% set _setup_chain = admin_setup_rail() if session.user.is_admin and dev_preview != 'member' else None %}
+
     {% set _home = home_route or '/dashboard' %}
     {# The semantic layer counts as Library here: under the rail the Library's
        Definitions strip is the only way in, and those pages carry no
@@ -720,7 +730,8 @@
        inventory both surfaces read. Active on the whole `/admin` subtree,
        since every one of those pages IS this destination. #}
     <div class="rail-admin">
-        <a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin">
+        <a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin"
+           {% if _setup_chain and _setup_chain.remaining %}aria-label="Admin — {{ _setup_chain.remaining }} setup step{{ 's' if _setup_chain.remaining != 1 else '' }} left"{% endif %}>
             {# The cog's every command after the moveto is RELATIVE, so the
                start y is what centres the whole outline: at the original 4.3 it
                ran 3.35 -> 24.45 (centre 13.9), i.e. 1.9 low — clipped at the
@@ -728,6 +739,20 @@
                2.4 puts it at 1.45 -> 22.55, matching the x extent exactly. #}
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10.3 2.4a2 2 0 0 1 3.4 0l.6 1a2 2 0 0 0 2.2.9l1.1-.3a2 2 0 0 1 2.4 2.4l-.3 1.1a2 2 0 0 0 .9 2.2l1 .6a2 2 0 0 1 0 3.4l-1 .6a2 2 0 0 0-.9 2.2l.3 1.1a2 2 0 0 1-2.4 2.4l-1.1-.3a2 2 0 0 0-2.2.9l-.6 1a2 2 0 0 1-3.4 0l-.6-1a2 2 0 0 0-2.2-.9l-1.1.3a2 2 0 0 1-2.4-2.4l.3-1.1a2 2 0 0 0-.9-2.2l-1-.6a2 2 0 0 1 0-3.4l1-.6a2 2 0 0 0 .9-2.2l-.3-1.1a2 2 0 0 1 2.4-2.4l1.1.3a2 2 0 0 0 2.2-.9l.6-1Z" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.5"/></svg>
             <span class="rail-i-label">Admin</span>
+            {# The chain's remaining count, and only while there is one.
+               A count rather than a dot, deliberately. A dot says "something":
+               it cannot show movement and cannot be finished, so on a chain
+               whose steps are readings of LIVE instance state — and which can
+               therefore regress — it becomes permanent furniture within a week.
+               A number that falls as the work lands is the difference between a
+               signal and an ornament.
+               It rides inside `.rail-i`, so the collapsed strip hides it with
+               every other label: a badge on a 56px icon reads as an unread
+               notification, which is a different promise from "your instance is
+               not finished". The row's `aria-label` carries it in full there. #}
+            {% if _setup_chain and _setup_chain.remaining %}
+            <span class="rail-i-count" aria-hidden="true">{{ _setup_chain.remaining }}</span>
+            {% endif %}
         </a>
     </div>
     {% elif session.user.is_admin_paused %}
@@ -771,15 +796,6 @@
        together. #}
     <div class="rail-foot">
 
-    {# Resolved at the TOP of the foot because TWO things below read it: the
-       chain card itself, and the `?` menu's "Show setup checklist" entry.
-       It used to sit with the card, which was fine while the card came first —
-       moving the card below Help left the menu reading an undefined name, so
-       the entry silently stopped rendering and an admin who had hidden the
-       chain had no way to bring it back. Jinja resolves an unknown name to
-       Undefined rather than raising, which is exactly why this was invisible.
-       One assignment, above every reader. #}
-    {% set _setup_chain = admin_setup_rail() if session.user.is_admin and dev_preview != 'member' else None %}
         {# ── Help ──────────────────────────────────────────────────────────
            A VISIBLE ROW, one click, always in the same place — not a corner
            button and not an entry buried in the account menu. Both of those
@@ -888,16 +904,10 @@
             <button type="button" class="rail-help-item" role="menuitem"
                     id="rail-restart-onboarding">Start over onboarding</button>
             {% endif %}
-            {# The admin setup chain's way back, same contract as before the
-               move: rendered under the SAME gate as the card, and hidden by
-               rail.css until the dismissal is actually stored — an entry
-               offering to bring back a checklist that is already on screen
-               names no action. rail_setupchain.js owns the attribute both
-               states read. #}
-            {% if _setup_chain and not _setup_chain.complete %}
-            <button type="button" class="rail-help-item rail-restart-setupchain"
-                    role="menuitem" id="rail-restart-setupchain">Show setup checklist</button>
-            {% endif %}
+            {# No "Show setup checklist" entry: it existed only to undo a
+               per-browser dismissal of the chain CARD, and there is no card and
+               no dismissal left to undo. The chain lives on /admin, which the
+               Admin row points at and whose count describes it. #}
         </div>
         </div>
 
@@ -962,123 +972,26 @@
        what keep that script off the chain: every lookup there is guarded
        (`if (count)`, `if (ringFill)`), so it finds nothing and leaves this
        row alone rather than writing analyst numbers over admin ones. #}
-    {% if _setup_chain and not _setup_chain.complete %}
-    {% set _pct = (_setup_chain.done / _setup_chain.total * 94.248) if _setup_chain.total else 0 %}
-    {# Skipped-state suppression, BEFORE the card paints ──────────────────
-       The analyst card retires itself by landing its steps, so the server
-       already knows to stop rendering it. This chain cannot work that way:
-       its six steps are readings of INSTANCE state (is a source connected,
-       is every table in a package…), so "skip" cannot mean "mark them done"
-       — that would be a checklist lying about the instance — and there is
-       no per-user preference table to write a dismissal into either (the
-       journey repo is a fixed column per analyst milestone, and the DuckDB
-       app-state ladder is frozen, so a seventh column is not available).
+    {# The admin setup chain is NOT a card here any more — it is a count on the
+       Admin row above (`_setup_chain.remaining`).
 
-       So the dismissal is a per-BROWSER preference in localStorage, the
-       same shelf the rail's other soft UI state uses (collapse, the nudge
-       dismissal in chat_onboarding.js). It costs nothing on the server and
-       nothing is lost if it is cleared — the chain simply comes back, which
-       is the honest failure direction for "you hid a setup checklist".
+       It rendered as a launcher plus a popover listing six labels and arrows,
+       and it could only ever be a worse copy of something one click away:
+       /admin renders the same six steps with the instance's live state ("3
+       tables are registered", "2 people · 2 groups"), a call to action per
+       step, and the diagnostics that actually matter ("1 package is shared with
+       nobody — invisible to analysts"). Nothing the rail version said was said
+       better here, and it cost the column its loudest element to say it.
 
-       Synchronous and inline, immediately before the card, on purpose: a
-       `defer`red script would hide the card only AFTER first paint, so
-       every page load would flash the thing the admin has already
-       dismissed. rail.css hides `.rail-setupchain` off this attribute. #}
-    <script>
-      try {
-        if (localStorage.getItem("agnes.setupchain.skipped") === "1") {
-          document.documentElement.setAttribute("data-setupchain-skipped", "1");
-        }
-      } catch (e) { /* private mode — render the chain, which is the default */ }
-    </script>
-    <div class="rail-getstarted rail-setupchain" id="railSetupChain">
-        <button type="button" class="rail-i rail-getstarted-btn"
-                id="rail-setupchain-toggle"
-                aria-expanded="false"
-                aria-controls="rail-setupchain-panel"
-                {# `aria-label` only, no `title`. The two carried the identical
-                   sentence, and the native tooltip was pure duplication of a
-                   panel that already opens on the same hover and says more —
-                   an unthemed OS box laid over the top of it, a beat later.
-                   The accessible name is unchanged. #}
-                aria-label="Set up {{ instance_brand_short or 'Agnes' }} — {{ _setup_chain.done }} of {{ _setup_chain.total }} steps complete">
-            <span class="rail-getstarted-ring" aria-hidden="true">
-                <svg viewBox="0 0 36 36" class="rail-getstarted-ring-svg">
-                    <circle class="rail-getstarted-ring-track" cx="18" cy="18" r="15"></circle>
-                    {# Same 2πr the script computes (r=15). Written here rather
-                       than left at zero because the number is already known. #}
-                    <circle class="rail-getstarted-ring-fill" cx="18" cy="18" r="15"
-                            style="stroke-dasharray: {{ '%.2f'|format(_pct) }} 94.248"></circle>
-                </svg>
-            </span>
-            <span class="rail-getstarted-body">
-                <span class="rail-getstarted-title">{% if _setup_chain.done %}Continue setup{% else %}Set up {{ instance_brand_short or 'Agnes' }}{% endif %}</span>
-                <span class="rail-getstarted-sub">{{ _setup_chain.done }} of {{ _setup_chain.total }} steps complete</span>
-            </span>
-        </button>
-        <div class="rail-getstarted-panel" id="rail-setupchain-panel"
-             role="region" aria-label="Set up {{ instance_brand_short or 'Agnes' }}">
-          {# The collapse chevron, top right, matching the analyst panel's ──────
-             The panel closed four ways already — a second click on the launcher,
-             click-away, Escape, mouse-leave — and advertised none of them, so
-             the card read as something that opens and then stays. The chevron
-             is the affordance for "this can be put away".
+       What the rail owes an admin is a SIGNAL, not a checklist: how much is
+       left, visible from wherever they are, moving as they work. That is a
+       count on the destination it points at. See `.rail-admin` above, and
+       `resolve_setup_rail` for where the number comes from.
 
-             A head row of its own rather than a head with a title in it: the
-             launcher directly above already says "Continue setup — 3 of 6 steps
-             complete", and repeating that inside the panel it opened would be
-             the same sentence twice, 4px apart. The analyst panel has a title
-             because chat_onboarding.js builds it for two mount contexts, only
-             one of which has a launcher to read it off.
-
-             `.cloud-chat-journey-iconbtn` is the analyst panel's own icon
-             button, so the two chevrons are one object — and rail.css's comment
-             on its touch-target cap already anticipated "whatever lands beside
-             it next", which is that panel's chevron. No handler here:
-             rail_popover.js listens for the attribute on the document. #}
-          <div class="rail-setupchain-head">
-            <button type="button" class="cloud-chat-journey-iconbtn" data-rail-popover-collapse
-                    title="Collapse" aria-label="Collapse setup checklist">&#8964;</button>
-          </div>
-          <ul class="rail-setupchain-list">
-            {% for st in _setup_chain.steps %}
-            {# A step whose own check RAISED is neither done nor safe to call
-               undone, so it says so and stays clickable — the page behind it
-               is where the failure is visible. Rendering it as an ordinary
-               open step would report a healthy chain built on a broken read. #}
-            <li class="rail-setupchain-step{% if st.done %} is-done{% endif %}{% if st.failed %} is-failed{% endif %}">
-              <a href="{{ st.href }}">
-                <span class="rail-setupchain-mark" aria-hidden="true">{% if st.done %}&#10003;{% elif st.failed %}!{% else %}&#8594;{% endif %}</span>
-                <span class="rail-setupchain-label">{{ st.label }}</span>
-                {% if st.failed %}<span class="rail-setupchain-note">could not check</span>{% endif %}
-              </a>
-            </li>
-            {% endfor %}
-          </ul>
-          {# The quiet way out, in the same slot and the same class the analyst
-             card's "Skip onboarding" uses (`.cloud-chat-journey-finish`, styled
-             for the rail in rail.css) — reusing the component rather than
-             copying its ruleset is what keeps the two cards' footers identical
-             as either one changes.
-
-             "Skip setup", matching the analyst card's "Skip onboarding",
-             because it is the same outcome and the same gesture: the card goes
-             away for good, recoverable only from the profile menu. It read
-             "Hide this checklist" first, on the argument that nothing is truly
-             skipped — the work the chain names still has to happen — but that
-             reasoning describes the INSTANCE, and the button acts on the CARD.
-             To a reader, "hide" promises the collapse that the chevron above
-             now actually provides, so the two words have to be different
-             things: chevron collapses, this skips.
-
-             `data-setupchain-skip` is the JS seam; with rail_setupchain.js
-             absent this is inert rather than broken, the same contract the
-             profile menu's restart entry keeps. #}
-          <button type="button" class="cloud-chat-journey-finish"
-                  data-setupchain-skip>Skip setup</button>
-        </div>
-    </div>
-    {% endif %}
+       Going with it: the per-browser "Skip setup" flag and its pre-paint
+       script. A count that is already quiet needs no dismissal, and a
+       dismissible signal for work that still has to happen is how the old card
+       ended up with a second menu entry to bring it back. #}
 
     {# `onboarding_enabled()` (features.onboarding_enabled) is the operator's
        kill switch: off, this whole card goes — not hidden with a class, not
@@ -1119,29 +1032,20 @@
        /api/chat/journey resolves, so without the resolved brand reaching the
        script a rebranded instance would show its own name for one frame and
        then have "Agnes" written over it. See `brandShort()` there. #}
-    {# The analyst row. For a member it is simply the row.
-       For an admin whose chain is unfinished it is the OTHER card in a
-       one-card slot, and which of the two shows is the admin's choice ──────
-       The slot has always held exactly one journey, and rightly: two progress
-       rings with different numerators, side by side, is the bug this
-       switching was introduced to fix. But "one card" was implemented as
-       "the other card is not rendered at all", which quietly made the profile
-       menu's "Start over onboarding" a dead control for exactly the callers
-       who had a chain — it reset the journey server-side and there was no card
-       in the document for the result to appear in.
+    {# The onboarding row. One card, for everyone who gets one.
 
-       So both cards now render for such an admin and the stored dismissal
-       decides which is VISIBLE: chain by default, this row once they have
-       hidden the chain. `data-chain-alternate` is what marks this row as the
-       standby one (rail.css hides it until the flag is set); without the
-       attribute — a member, or an admin whose chain is done — the row is the
-       slot's only occupant and nothing hides it.
+       It used to be one of TWO cards sharing this slot, with a `data-chain-
+       alternate` flag and a pair of complementary CSS rules deciding which was
+       visible — the admin setup chain by default, this row once the chain had
+       been dismissed. All of that machinery existed to stop two progress rings
+       with different numerators appearing together, and it is gone with the
+       second card: the instance chain is a count on the Admin row now, so there
+       is nothing left to alternate with.
 
-       `admin_setup` (defined only on /chat, only for an admin) is still
-       honoured for the same reason it was added, and it resolves to the same
-       standby treatment rather than to absence. #}
-    {% set _chain_alternate = (_setup_chain and not _setup_chain.complete)
-                              or (admin_setup and not admin_setup.complete) %}
+       (The switch outliving its second card is not hypothetical — it did, for
+       one build. The chain card was removed and this row kept the standby flag,
+       so the CSS went on hiding it and a member saw no onboarding at all. The
+       guard is `test_the_analyst_card_is_the_slot_s_only_occupant`.) #}
     {# The card paints in its RESOLVED state, like the chain above ──────────
        `journey_rail` (app/web/router.py → app/services/journey.py) reads the
        caller's checklist here, so the class, title, count and arc below are
@@ -1183,7 +1087,6 @@
       } catch (e) { /* private mode — render the card, which is the default */ }
     </script>
     <div class="rail-getstarted{% if _journey and _journey.complete %} is-complete{% endif %}" id="railGetStarted"
-         {% if _chain_alternate %}data-chain-alternate{% endif %}
          data-brand-short="{{ instance_brand_short or 'Agnes' }}">
         <button type="button" class="rail-i rail-getstarted-btn"
                 id="rail-getstarted-toggle"
@@ -1192,7 +1095,7 @@
                 {# The same sentence updateGetStartedIndicator writes; absent
                    when the journey could not be read, as everything else
                    here is then. #}
-                {% if _journey %}aria-label="{% if _journey.done %}Continue setup{% else %}Set up {{ instance_brand_short or 'Agnes' }}{% endif %} — {{ _journey.done }} of {{ _journey.total }} steps complete"{% endif %}>
+                {% if _journey %}aria-label="Getting started — {{ _journey.done }} of {{ _journey.total }} steps complete"{% endif %}>
             {# A circular progress meter: grey track for the whole journey,
                one primary-coloured arc for the part that's done, and
                NOTHING inside it. An icon in the middle was tried and
@@ -1223,7 +1126,22 @@
                 </svg>
             </span>
             <span class="rail-getstarted-body">
-                <span class="rail-getstarted-title" id="rail-getstarted-title">{% if _journey and _journey.done %}Continue setup{% else %}Set up {{ instance_brand_short or 'Agnes' }}{% endif %}</span>
+                {# "Getting started", never "Set up {brand}" or "Continue setup".
+
+                   The name is the whole fix for a real collision. On /chat an
+                   admin mid-setup sees the hero's INSTANCE chain ("Set up
+                   Agnes — 3 of 6", the door to /admin) and this row's PERSONAL
+                   checklist at the same time. Both used to be called some
+                   variant of "setup", with different totals, and nothing on
+                   screen said whose job either was — so the product hid one of
+                   them and called that a fix, which cost an analyst-admin their
+                   own onboarding entirely.
+
+                   Two names solve what hiding was papering over. "Set up
+                   Agnes" is what an admin does to the instance; "Getting
+                   started" is what anyone does with the product. They can now
+                   sit on one screen and be told apart at a glance. #}
+                <span class="rail-getstarted-title" id="rail-getstarted-title">Getting started</span>
                 {# The caller's real count ("3 of 6 steps complete"), the
                    sentence chat_onboarding.js writes — rendered here so the
                    line is there on the first paint rather than appearing a
@@ -1233,7 +1151,7 @@
             </span>
         </button>
         <div class="rail-getstarted-panel" id="rail-getstarted-panel"
-             role="region" aria-label="Set up {{ instance_brand_short or 'Agnes' }}">
+             role="region" aria-label="Getting started">
             {# Chat-driven onboarding progress — rendered by chat_onboarding.js. #}
             <div id="chat-journey" class="cloud-chat-journey" hidden></div>
         </div>
@@ -1399,13 +1317,9 @@
   }
 </script>
 {% endif %}
-{# Skip / restore for the admin setup chain. Gated on the CHAIN, not on
-   `can_chat` or `not _admin_page` like the module above: the chain is the one
-   card that renders on admin pages, and its two controls (the panel's own
-   button and the profile menu's entry) are exactly where an admin is when they
-   want them. Same gate as the card, so the pair never loads without its
-   markup. #}
-{% if _setup_chain and not _setup_chain.complete %}
-<script src="{{ static_url('js/rail_setupchain.js') }}" defer></script>
-{% endif %}
+{# No rail_setupchain.js. It wired two controls — the card's "Skip setup" and
+   the menu's "Show setup checklist" — and both went with the card: the chain is
+   a count on the Admin row now, and a count needs neither a dismissal nor a way
+   to undo one. The module and its CSS are left in the tree rather than deleted
+   in this change, so restoring the card is a revert rather than a rewrite. #}
 {% endif %}

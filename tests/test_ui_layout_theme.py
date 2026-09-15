@@ -780,7 +780,7 @@ class TestRailChatHistory:
         # /library no longer moves the needle. The property this line guards is
         # unchanged: the title is the caller's REAL state, server-rendered,
         # never a placeholder for chat_onboarding.js to overwrite.
-        assert ">Set up Agnes<" in text
+        assert ">Getting started<" in text
         assert 'id="rail-getstarted-count"' in text
         # The progress line used to render empty, on the reasoning that a
         # static "0 of 5" would flash the wrong number at anyone mid-way; the
@@ -840,25 +840,30 @@ class TestRailChatHistory:
         assert ".rail-getstarted.is-complete {" in css
         assert "display: none" in css.split(".rail-getstarted.is-complete {", 1)[1].split("}", 1)[0]
 
-    def test_onboarding_row_title_and_progress_are_js_driven(self, web_client, admin_cookie, monkeypatch):
-        """ "Set up {brand}" until the first step lands, "Continue setup" after —
-        and the ring's arc follows the same count.
+    def test_onboarding_row_progress_is_js_driven_and_its_title_is_fixed(self, web_client, admin_cookie, monkeypatch):
+        """The COUNT is written by the script; the TITLE no longer moves.
 
-        The product half of that title reads the brand seam (`brandShort()`,
-        fed by `data-brand-short` on `#railGetStarted`) rather than a literal:
-        the card is branded server-side and this function rewrites it, so a
-        literal here would replace an operator's brand with "Agnes" one frame
-        into the page. `tests/test_brand_prose_sweep.py` owns that invariant;
-        this line only pins that the flip itself is still JS-driven."""
+        It used to flip "Set up {brand}" → "Continue setup" on the first step,
+        reading the brand seam (`brandShort()`, fed by `data-brand-short`) so an
+        operator's brand survived the rewrite. Both halves of that are retired
+        because the title is now the constant "Getting started" — which is what
+        keeps it distinguishable from the chat hero's INSTANCE card, "Set up
+        {brand}", when an admin sees both at once.
+
+        A fixed title also removes the brand-seam hazard this test was half
+        about: there is no brand in the string to replace with a literal.
+        """
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         js = web_client.get("/static/js/chat_onboarding.js").text
         body = js.split("function updateGetStartedIndicator(", 1)[1].split("\n}", 1)[0]
-        assert 'done > 0 ? "Continue setup" : `Set up ${brandShort()}`' in body
+        # Comments explain the retired flip by name, so only code is under test —
+        # the same stripping tests/test_brand_prose_sweep.py does.
+        code = "\n".join(ln for ln in body.splitlines() if not ln.strip().startswith("//"))
+        assert 'const titleText = "Getting started";' in code
         assert "${done} of ${total} steps complete" in body
-        assert "(done / total) * 100" in body
-        assert "strokeDasharray" in body
-        assert 'classList.toggle("is-complete"' in body
-
+        # The retired flip, in either direction.
+        assert '"Continue setup"' not in code
+        assert "`Set up ${brandShort()}`" not in code
     def test_new_token_button_cancels_the_summary_toggle(self, web_client, admin_cookie, monkeypatch):
         """`+ New token` lives inside a <summary>, so it must cancel the disclosure.
 
@@ -2039,62 +2044,6 @@ class TestRailChatsDestination:
         # Still there on an app page — this is a scoping change, not a removal.
         assert 'id="railGetStarted"' in self._rail(web_client, admin_cookie)
 
-    def test_the_admin_chain_takes_the_slot_while_it_is_unfinished(self, web_client, admin_cookie, monkeypatch):
-        """An admin mid-chain had no view of their own progress anywhere but
-        /chat, and on app pages the rail showed them the ANALYST checklist —
-        six steps, none of them their job.
-
-        The row switches on whose steps can currently succeed: until a source
-        is connected and shared, "ask your first question" has nothing to
-        answer from. It is server-rendered with its own ids, so
-        chat_onboarding.js — whose every lookup is guarded — finds nothing and
-        cannot write analyst numbers over admin ones.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        chain = {
-            "done": 1,
-            "total": 6,
-            "complete": False,
-            "steps": [
-                {"label": "Connect a source", "done": True, "failed": False, "href": "/admin/data-sources"},
-                {"label": "Choose tables", "done": False, "failed": False, "href": "/admin/tables"},
-                {"label": "Invite people", "done": False, "failed": True, "href": "/admin/users"},
-            ],
-        }
-        _router.templates.env.globals["admin_setup_rail"] = lambda: chain
-        try:
-            for path in ("/library", "/admin/users"):
-                rail = self._rail(web_client, admin_cookie, path)
-                assert 'id="railSetupChain"' in rail, f"the chain is missing on {path}"
-                assert "1 of 6 steps complete" in rail
-                assert "Connect a source" in rail and "Choose tables" in rail
-                # The analyst row stands down — one journey VISIBLE in the
-                # slot, which is the whole reason this row exists. It is
-                # present in the document and marked as the standby occupant
-                # (rail.css hides it until the admin asks for it), because a
-                # row that is absent is a row the profile menu's "Start over
-                # onboarding" cannot reveal — it reset journey state into an
-                # empty rail, which is how that control came to do nothing.
-                if path == "/library":
-                    assert 'id="railGetStarted"' in rail
-                    assert "data-chain-alternate" in rail, (
-                        "the analyst row is not marked standby — it would render "
-                        "alongside the chain as a second progress ring"
-                    )
-                else:
-                    # Admin pages never carry the analyst row at all, chain or
-                    # no chain — a half-finished analyst checklist is not
-                    # relevant while you are registering a table.
-                    assert 'id="railGetStarted"' not in rail
-                # A step whose own check raised says so instead of reading as
-                # an ordinary open step on a healthy chain.
-                assert "could not check" in rail
-        finally:
-            _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
-
     def test_the_chain_is_wired_end_to_end_without_a_stub(self, web_client, admin_cookie, monkeypatch):
         """The two tests around this one inject the chain through the Jinja
         global, which proves the ROW renders and proves nothing about how the
@@ -2116,132 +2065,6 @@ class TestRailChatsDestination:
         for st in chain["steps"]:
             assert st["label"], "a step with no label renders as an empty row"
             assert st["href"], "every step is a door — one with no href is a dead line of text"
-
-    def test_the_chain_can_be_hidden_and_brought_back(self, web_client, admin_cookie, monkeypatch):
-        """The chain gets the analyst card's PAIR of controls: a quiet way out
-        in its own panel, and a way back in the profile menu once it is gone.
-
-        Everything asserted here is markup + wiring, because that is where the
-        pair can silently come apart. The dismissal itself is a per-browser
-        localStorage flag — the chain's six steps are readings of instance
-        state, so "skip" cannot mean "write them done" the way the analyst
-        journey's can, and there is no per-user preference table to hold it.
-
-        The no-flash half is the point of the inline script: `defer` would hide
-        the card only after first paint, so a dismissed card would flash back
-        on every single page load.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        _router.templates.env.globals["admin_setup_rail"] = lambda: {
-            "done": 1,
-            "total": 6,
-            "complete": False,
-            "steps": [{"label": "Connect a source", "done": False, "failed": False, "href": "/admin"}],
-        }
-        try:
-            for path in ("/library", "/admin/users"):
-                page = web_client.get(path, cookies=admin_cookie).text
-                rail = self._rail(web_client, admin_cookie, path)
-                # The panel's own control, and the JS seam it hangs on.
-                assert "data-setupchain-skip>" in rail, f"no way to skip the chain on {path}"
-                assert "Skip setup" in rail
-                # The way back. Rendered under the same gate as the card, so
-                # the two never ship apart; rail.css keeps it out of sight
-                # until the dismissal is actually stored.
-                assert 'id="rail-restart-setupchain"' in rail, f"no way back on {path}"
-                assert "Show setup checklist" in rail
-                # …and on an app page it sits with the analyst equivalent, not
-                # somewhere else in the menu: the two are one kind of action,
-                # and together they are the switch between the slot's two
-                # cards. On an admin page the analyst entry is gone (the row it
-                # re-arms is not rendered there), so there is no pair to order.
-                if path == "/library":
-                    assert rail.index("rail-restart-onboarding") < rail.index(
-                        "rail-restart-setupchain"
-                    )
-                else:
-                    assert "rail-restart-onboarding" not in rail
-                # The module that wires both. Asserted on the whole PAGE, not
-                # the rail slice: the rail's scripts sit after `</nav>`, which
-                # is exactly where `_rail()` cuts.
-                assert "rail_setupchain.js" in page, f"neither control is wired on {path}"
-
-                # The pre-paint guard, and the pair of ids it governs.
-                assert "agnes.setupchain.skipped" in rail
-                # Pre-paint suppression must be INLINE — a `src=` script is
-                # `defer`red and so runs only AFTER first paint, which is the
-                # flash this guard exists to prevent.
-                #
-                # Asserted on the LAST script element before the card, and on
-                # its BODY, because the two obvious weaker forms both pass the
-                # bug: the rail opens with an inline `<script>` of its own
-                # ~600 lines above, so `"<script>" in head` is true whatever
-                # this guard is, and the key string survives being moved onto
-                # an attribute of an external tag (`data-key="…"`), so the
-                # assertion above does not pin it either. Confirmed by
-                # mutation: rewriting the guard as
-                # `<script src=… data-key="agnes.setupchain.skipped" defer>`
-                # left both of those green.
-                head = rail.split('id="railSetupChain"', 1)[0]
-                guard = head[head.rindex("<script") :]
-                assert "src=" not in guard, (
-                    f"the pre-paint guard is an external script, so it cannot beat "
-                    f"first paint: {guard[:120]}"
-                )
-                assert 'localStorage.getItem("agnes.setupchain.skipped")' in guard, (
-                    "the script before the card does not read the dismissal — the "
-                    f"card will flash back on every load: {guard[:120]}"
-                )
-        finally:
-            _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
-
-    def test_the_two_cards_are_a_switch_not_a_stack(self, web_client, admin_cookie, monkeypatch):
-        """One card VISIBLE in the slot, and the stored flag picks which.
-
-        Two six-step journeys with different numerators side by side is the bug
-        the one-slot design exists to prevent, and it still cannot happen — but
-        the mechanism moved. It used to be "render only one", which made the
-        profile menu's "Start over onboarding" a dead control for an admin
-        mid-chain: it reset the journey server-side and there was no card in the
-        document for the result to appear in. Now both render and CSS picks,
-        which is what gives that entry something to reveal.
-
-        The complementary pair is the whole invariant, so both halves are
-        asserted here: miss the second rule and the two cards render stacked.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        _router.templates.env.globals["admin_setup_rail"] = lambda: {
-            "done": 1,
-            "total": 6,
-            "complete": False,
-            "steps": [{"label": "Connect a source", "done": False, "failed": False, "href": "/admin"}],
-        }
-        try:
-            rail = self._rail(web_client, admin_cookie)
-            # Both in the document…
-            assert 'id="railSetupChain"' in rail
-            assert 'id="railGetStarted"' in rail
-            # …and the analyst one marked as the standby.
-            standby = rail.split('id="railGetStarted"', 1)[1].split(">", 1)[0]
-            assert "data-chain-alternate" in standby
-        finally:
-            _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
-
-        css = (Path(__file__).resolve().parents[1] / "app/web/static/css/rail.css").read_text()
-        rail_scope = 'html[data-ui-layout="rail"]'
-        # No flag → the standby is hidden, so the chain is alone on screen.
-        assert (
-            f'{rail_scope}:not([data-setupchain-skipped="1"]) '
-            ".rail-getstarted[data-chain-alternate] {" in css
-        ), "nothing hides the standby card — both journeys would render stacked"
-        # Flag → the chain is hidden, so the standby is alone on screen.
-        assert f'{rail_scope}[data-setupchain-skipped="1"] .rail-setupchain {{' in css
 
     def test_the_restart_entry_is_absent_where_it_could_not_work(
         self, web_client, admin_cookie, monkeypatch
@@ -2302,45 +2125,6 @@ class TestRailChatsDestination:
                 "popover's business, and a second copy of it will drift"
             )
 
-    def test_both_panels_advertise_the_collapse(self):
-        """A chevron, top right, on BOTH launcher panels.
-
-        The panel closed four ways before this — a second click on the
-        launcher, click-away, Escape, mouse-leave — and advertised none of
-        them, so the card read as something that opens and then stays. The
-        chevron is the only visible affordance for putting it away, which is
-        why both panels must carry it and not just the one that happened to
-        get looked at.
-
-        The analyst panel's goes LAST in the actions row, past the ↻ replay
-        button: the chevron acts on the panel, ↻ acts on the panel's contents,
-        so the outermost control sits furthest right. Asserted by index rather
-        than by eye, because the two are adjacent in one template string and a
-        later edit reorders them without looking wrong.
-        """
-        js = Path(__file__).resolve().parents[1] / "app/web/static/js"
-        rail_tpl = (
-            Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html"
-        ).read_text()
-        onboarding = (js / "chat_onboarding.js").read_text()
-
-        # The admin chain's, in its own head row above the steps.
-        head = rail_tpl.split('id="rail-setupchain-panel"', 1)[1].split("<ul", 1)[0]
-        assert "data-rail-popover-collapse" in head, (
-            "the chain panel has no collapse chevron — it opens and cannot be told to close"
-        )
-
-        # The analyst panel's, after the replay button.
-        actions = onboarding.split("cloud-chat-journey-actions", 1)[1].split("</div>", 1)[0]
-        assert "data-rail-popover-collapse" in actions
-        assert actions.index("data-journey-replay") < actions.index(
-            "data-rail-popover-collapse"
-        ), "the chevron must sit to the RIGHT of the refresh button"
-
-        # Rail only: the inline /chat panel is part of the page, not a popover
-        # hanging off a launcher, so it keeps "×" (a different action) instead.
-        assert "data-journey-close" in actions
-
     def test_the_collapse_chevron_is_delegated_not_bound(self):
         """chat_onboarding.js rebuilds the analyst panel's innerHTML on every
         journey update, so a handler attached to the chevron would be discarded
@@ -2361,28 +2145,6 @@ class TestRailChatsDestination:
         # addEventListener on the chevron it just built.
         rendered = onboarding.split("data-rail-popover-collapse", 1)[1].split("</div>", 1)[0]
         assert "addEventListener" not in rendered
-
-    def test_skip_and_collapse_are_different_words_for_different_things(self):
-        """The chain's footer button says "Skip setup", matching the analyst
-        card's "Skip onboarding", because it is the same outcome and the same
-        gesture: the card goes for good, recoverable only from the profile menu.
-
-        It read "Hide this checklist" first, on the argument that nothing is
-        truly skipped — the work the chain names still has to happen. But that
-        reasoning describes the instance and the button acts on the card, and
-        to a reader "hide" promises exactly the collapse the chevron now
-        provides. Two controls that do different things cannot both be called
-        hiding.
-        """
-        rail_tpl = (
-            Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html"
-        ).read_text()
-        # `data-setupchain-skip>` with the closing bracket: the bare attribute
-        # name is a PREFIX of the pre-paint flag `data-setupchain-skipped`, so
-        # splitting on it lands in the inline script instead of on the button.
-        skip = rail_tpl.split("data-setupchain-skip>", 1)[1].split("</button>", 1)[0]
-        assert "Skip setup" in skip
-        assert "Hide" not in skip, "the skip button reads as the collapse affordance"
 
     def test_the_hidden_state_is_styled_not_guessed(self):
         """Both halves of the flag live in rail.css: the card goes when it is
@@ -2415,6 +2177,86 @@ class TestRailChatsDestination:
             assert 'id="railGetStarted"' in rail
         finally:
             _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
+
+
+    def test_the_admin_chain_is_a_count_not_a_card(self, web_client, admin_cookie, monkeypatch):
+        """The instance setup chain left the rail. It is a count on the Admin
+        row — the destination that owns it.
+
+        Five tests were deleted to write this one, and they were good tests: they
+        pinned the chain card taking the journey slot, its per-browser dismissal,
+        the way back from that dismissal, the two cards being a switch rather
+        than a stack, and "skip" and "collapse" meaning different things. All of
+        that machinery existed to make a second progress card share one slot with
+        the first. There is no second card now, so there is nothing to switch,
+        dismiss or restore, and a test for each would be a test with no subject.
+
+        What replaced it is smaller and says more. /admin already renders the
+        same six steps with live instance state, a call to action each, and the
+        diagnostics the rail could never fit; the rail's job is to say how much
+        is left and let the number move as the work lands."""
+        self._enable_chat(web_client, monkeypatch)
+        import app.web.router as _router
+
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
+        )
+        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+
+        # The count rides on the Admin row…
+        assert 'class="rail-i-count"' in rail
+        assert ">4</span>" in rail
+        assert 'aria-label="Admin — 4 setup steps left"' in rail
+        # …and the card, its dismissal and its restore entry are all gone.
+        for gone in ("railSetupChain", "rail-setupchain", "data-setupchain-skip", "rail-restart-setupchain"):
+            assert gone not in rail, gone
+
+    def test_the_analyst_card_is_the_slot_s_only_occupant(self, web_client, admin_cookie, monkeypatch):
+        """The onboarding row must actually RENDER for an admin whose instance
+        is still being set up.
+
+        This is the regression the browser caught and the other tests in this
+        class did not. Removing the chain card left `data-chain-alternate` on
+        this row and its complementary CSS rule in place — machinery whose only
+        job was deciding which of TWO cards held the slot. With one card left,
+        the rule had nothing to switch to and simply hid it: the chain was gone,
+        the count was right, every assertion passed, and an admin saw no
+        onboarding at all.
+
+        Asserting a thing is ABSENT is not the same as asserting the thing that
+        replaced it is present."""
+        self._enable_chat(web_client, monkeypatch)
+        import app.web.router as _router
+
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
+        )
+        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        assert 'id="railGetStarted"' in rail
+        assert "data-chain-alternate" not in rail, "the retired two-card switch would hide this row"
+
+        css = web_client.get("/static/css/rail.css").text
+        assert ".rail-getstarted[data-chain-alternate]" not in css
+
+    def test_a_finished_chain_shows_no_count_at_all(self, web_client, admin_cookie, monkeypatch):
+        """Zero is not "0 left" — it is nothing. A signal that persists after the
+        work is done is the furniture this change exists to remove, and
+        `remaining` is falsy at zero so the template needs no second condition."""
+        self._enable_chat(web_client, monkeypatch)
+        import app.web.router as _router
+
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {"done": 6, "total": 6, "remaining": 0, "complete": True, "steps": []},
+        )
+        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        assert 'href="/admin"' in rail
+        assert "rail-i-count" not in rail
 
 
 class TestRailAdminIsOnePlainLink:
@@ -3347,35 +3189,33 @@ class TestRedesignedPageContracts:
         assert "chat_row_menu.js" in resp.text
         assert 'id="chat-copy-transcript"' in resp.text
 
-    def test_the_analyst_journey_yields_to_an_unfinished_admin_chain(self, web_client, admin_cookie, monkeypatch):
-        """Two six-step "setup" journeys must never render together.
+    def test_the_two_setup_surfaces_are_told_apart_by_NAME_not_by_hiding_one(self, web_client, admin_cookie, monkeypatch):
+        """Two setup surfaces can share a screen, so long as they say whose job
+        they are.
 
-        The rail's ``railGetStarted`` card is the ANALYST journey (ask a
-        question, explore your Library, put knowledge in your stack…). The
-        hero card on the same page is the ADMIN chain (connect a source,
-        choose tables, bundle, invite, share, verify). They share no steps,
-        and rendering both put two "of 6" counters with different numerators
-        on one screen — the one the front door drove being the one that never
-        mentions the admin's actual job.
+        On /chat an admin mid-setup sees the hero's INSTANCE chain ("Set up
+        Agnes", the door to /admin) and the rail's PERSONAL checklist at once.
+        Both used to be called some variant of "setup" with different totals,
+        and nothing said which was which — so the product HID the analyst one
+        behind a `data-chain-alternate` switch. That cost an analyst-admin their
+        own onboarding entirely, and it was the wrong half to give up: the
+        collision was in the words, not in the number of cards.
 
-        So for an admin whose chain is unfinished the analyst journey yields.
-        This asserts the narrowing in BOTH directions: it is not "the journey
-        is gone", it is "the journey is not shown to the wrong person at the
-        wrong time". A non-admin, and an admin who has finished, still get it.
+        "Set up Agnes" is what an admin does to the instance. "Getting started"
+        is what anyone does with the product. Distinguishable at a glance, and
+        both allowed on screen.
         """
         resp = self._chat(web_client, admin_cookie)
         assert resp.status_code == 200
-        # This fixture's instance has no source and no tables, so the admin
-        # chain is unfinished and the analyst journey must stand down — as the
-        # slot's STANDBY occupant, not by being absent. Absent is what made
-        # "Start over onboarding" a control that reset state and showed
-        # nothing; `data-chain-alternate` keeps it hidden until the admin asks
-        # for it, so only one of the two counters is ever on screen.
-        assert 'id="railGetStarted"' in resp.text
-        standby = resp.text.split('id="railGetStarted"', 1)[1].split(">", 1)[0]
-        assert "data-chain-alternate" in standby
-        assert "window._agAdminSetupPending = true" in resp.text
+        rail = resp.text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
+        # The analyst row renders — no standby, no switch.
+        assert 'id="railGetStarted"' in rail
+        assert "data-chain-alternate" not in rail
+        assert ">Getting started<" in rail
+        # …and it does not borrow the instance chain's name.
+        assert "Continue setup" not in rail
+        assert "Set up Agnes" not in rail
     def test_the_analyst_journey_is_untouched_for_a_non_admin(self):
         """The narrowing keys off `admin_setup`, which the chat route computes
         only for an admin — so a member's render is bit-for-bit unchanged.

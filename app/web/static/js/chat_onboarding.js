@@ -438,11 +438,17 @@ function renderJourneyPanel() {
   // sent from "Set up Agnes" to a panel called something else reads as two
   // different features.
   const brand = escapeHtml(brandShort());
-  const heading = complete
-    ? `Set up ${brand}`
-    : steps.some((s) => s.done)
-      ? "Continue setup"
-      : `Set up ${brand}`;
+  // The panel's heading matches its launcher exactly: both say "Getting
+  // started", unconditionally. It used to flip between `Set up ${brand}` and
+  // "Continue setup", which put this panel one word away from the chat hero's
+  // INSTANCE setup card — the thing an admin can be looking at in the same
+  // moment. Two jobs, two names; see the note on the row in _app_rail.html.
+  //
+  // It also takes the brand OUT of this string, which is a small win on its
+  // own: a title with no product name in it cannot have an operator's rebrand
+  // overwritten by a literal, which is the hazard `brandShort()` exists for.
+  // The replay tooltip below still reads the seam.
+  const heading = "Getting started";
   // No "×" when the checklist is the rail's "Set up Agnes" popover: that panel
   // is transient chrome hanging off a launcher and already closes four other
   // ways (mouse-leave, Escape, click-away, a second click on the card — all in
@@ -686,7 +692,11 @@ function brandShort() {
 }
 
 function updateGetStartedIndicator(done, total, complete) {
-  const titleText = done > 0 ? "Continue setup" : `Set up ${brandShort()}`;
+  // "Getting started", unconditionally — see the note in _app_rail.html. The
+  // title used to flip between "Set up {brand}" and "Continue setup", which put
+  // it one word away from the INSTANCE setup card the chat hero shows an admin
+  // at the same moment. One name per job is what lets both be on screen.
+  const titleText = "Getting started";
   const title = document.getElementById("rail-getstarted-title");
   if (title) title.textContent = titleText;
 

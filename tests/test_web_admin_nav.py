@@ -981,8 +981,11 @@ class TestRailCollapsePreference:
             "rail-admin-caret",
         ):
             assert gone not in nav, gone
-        # ...and Admin is a plain link to the hub.
-        assert '<a class="rail-i " href="/admin">' in nav or '<a class="rail-i" href="/admin">' in nav
+        # ...and Admin is a plain link to the hub. Matched on the opening of the
+        # tag rather than its whole text: the row now carries a conditional
+        # `aria-label` for the remaining setup steps, and what this line is
+        # about is that it is a LINK and not a disclosure.
+        assert '<a class="rail-i " href="/admin"' in nav or '<a class="rail-i" href="/admin"' in nav
 
     # `test_topnav_default_is_unaffected_on_admin_and_non_admin_pages` was
     # here. It asserted the rail renders on NO page under the default layout —

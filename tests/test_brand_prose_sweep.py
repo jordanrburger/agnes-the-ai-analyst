@@ -176,8 +176,14 @@ def test_onboarding_script_reads_the_brand_seam_for_the_copy_it_rewrites():
     # "Continue setup"); only executable lines are under test.
     code = "\n".join(line for line in src.splitlines() if not line.strip().startswith("//"))
 
-    assert "`Set up ${brandShort()}`" in code, "rail card title no longer reads the brand seam"
-    assert "`Set up ${brand}`" in code, "popover heading no longer reads the brand seam"
+    # The rail card title and the popover heading are BOTH the fixed string
+    # "Getting started" now, so neither carries a brand to protect. That is a
+    # narrowing of this seam rather than a hole in it: the hazard being guarded
+    # is a literal "Agnes" overwriting an operator's rebrand, and a title with
+    # no product name in it cannot do that. The two absence assertions at the
+    # bottom of this test are what keep it honest, and the replay tooltip below
+    # is still a live consumer.
+    assert '"Getting started"' in code, "the rail card and popover share one fixed title"
     assert "`Replay the ${brand} tour`" in code or "Replay the ${brand} tour" in code, (
         "replay tooltip no longer reads the brand seam"
     )

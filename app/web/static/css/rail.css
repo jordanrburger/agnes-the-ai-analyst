@@ -552,6 +552,45 @@ html[data-ui-layout="rail"] .rail-i:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
+/* ── The Admin row's remaining-steps count ────────────────────────────────
+   How much of the instance setup is left, on the destination that owns it.
+
+   A COUNT, not a dot. A dot says "something" — it cannot show movement and
+   cannot be finished, and this chain's steps are readings of live instance
+   state, so it can regress: an indicator with no number and no end state
+   becomes permanent furniture within a week of anyone noticing it. A number
+   that falls as the work lands is the difference between a signal and an
+   ornament.
+
+   Neutral, not the accent. The rail spends `--rail-active-bg` on exactly one
+   thing — where you are — and a second tinted element in the same column would
+   spend the accent budget the COLOUR RULE at the top of this file exists to
+   protect. This is information, not a destination.
+
+   It is a child of `.rail-i`, so the collapsed strip hides it with every other
+   label and the row's `aria-label` carries it instead. A badge on a 56px icon
+   reads as an unread notification, which is a different promise from "your
+   instance is not finished yet". */
+html[data-ui-layout="rail"] .rail-i-count {
+    flex: 0 0 auto;
+    min-width: 18px;
+    padding: 1px 6px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-muted);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+    text-align: center;
+}
+
+/* On the active row the count has to stay legible against the accent tint. */
+html[data-ui-layout="rail"] .rail-i.on .rail-i-count {
+    background: var(--ds-surface);
+    color: var(--ds-primary-dark);
+}
+
 /* A row that reports a STATE rather than offering a destination of the same
    rank — today only "Admin paused" (elevation is off for this browser, so the
    Admin row is correctly gone and this says why). Quieter than a live
@@ -3579,18 +3618,9 @@ html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-restart-setupchai
     display: flex;
 }
 
-/* ── The slot holds ONE card, and the same flag picks which ───────────────
-   `[data-chain-alternate]` marks the analyst row as the STANDBY occupant —
-   set only for an admin whose chain is unfinished, so a member's row (and an
-   admin's once the chain is done) never matches and is never hidden here.
-
-   The two rules are exact complements of the pair above: no flag → chain
-   shows, this row waits; flag → chain goes, this row takes the slot. Two
-   progress rings with different numerators are never on screen together,
-   which is the property the original render-only-one gate was protecting;
-   the difference is that the standby card now EXISTS, so "Start over
-   onboarding" has something to reveal instead of resetting state into an
-   empty rail. */
-html[data-ui-layout="rail"]:not([data-setupchain-skipped="1"]) .rail-getstarted[data-chain-alternate] {
-    display: none;
-}
+/* No slot-switching rule any more. `[data-chain-alternate]` marked the analyst
+   row as the STANDBY occupant of a slot two cards shared, and hid it while the
+   admin setup chain held that slot. The chain is a count on the Admin row now,
+   so there is no second card, nothing to stand by for, and this rule would only
+   ever hide the one card that is left — which is exactly what it did for one
+   build before the browser caught it. */

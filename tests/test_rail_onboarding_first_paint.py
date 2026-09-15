@@ -148,12 +148,12 @@ def test_a_journey_in_progress_paints_its_count_title_and_arc(chat_rail, admin_c
     _seed_journey(first_asked=True, stack_setup_done=True, explored_stack=True)
     card = _card(chat_rail, admin_cookie)
     assert "is-complete" not in _opening_tag(card)
-    assert ">Continue setup<" in card
+    assert ">Getting started<" in card
     assert ">2 of 3 steps complete<" in card
     # Same 2πr the script draws (r=15 → 94.248), same fraction.
     assert 'style="stroke-dasharray: 62.83 94.248"' in card
     # The row's accessible name is the same sentence the script writes.
-    assert 'aria-label="Continue setup — 2 of 3 steps complete"' in card
+    assert 'aria-label="Getting started — 2 of 3 steps complete"' in card
 
 
 def test_an_untouched_journey_paints_zero_of_three(chat_rail, admin_cookie):
@@ -163,7 +163,7 @@ def test_an_untouched_journey_paints_zero_of_three(chat_rail, admin_cookie):
     # no longer counted, so /library would work here too.)
     card = _card(chat_rail, admin_cookie, path="/agents")
     assert "is-complete" not in _opening_tag(card)
-    assert ">Set up Agnes<" in card
+    assert ">Getting started<" in card
     assert ">0 of 3 steps complete<" in card
     assert 'style="stroke-dasharray: 0.00 94.248"' in card
 
@@ -180,7 +180,7 @@ def test_a_page_that_lands_a_step_counts_it_in_its_own_first_paint(chat_rail, ad
     it."""
     card = _card(chat_rail, admin_cookie, path="/how-it-works")
     assert "is-complete" not in _opening_tag(card)
-    assert ">Continue setup<" in card
+    assert ">Getting started<" in card
     assert ">1 of 3 steps complete<" in card
     assert 'style="stroke-dasharray: 31.42 94.248"' in card
 
