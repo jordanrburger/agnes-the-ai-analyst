@@ -4330,6 +4330,45 @@ class TestAgentRunsSmoke:
         assert r.json()["detail"]["code"] == "run_not_found"
 
 
+class TestAgentActivitySmoke:
+    """The agent activity surface: the owner-wide schedule listing and the page
+    that renders it.
+
+    Run OUTCOMES are Postgres-only, so the DuckDB leg of `seeded_app_both`
+    exercises the degraded path on purpose — the listing must still answer 200
+    there, with `runs_available` false, because the schedules are real on both
+    backends and only their outcomes are not.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/v1/agent-schedules",
+        "GET /agents/activity",
+    }
+
+    def test_schedule_listing_answers_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert isinstance(body.get("data"), list)
+        # The flag a client uses to tell "nothing has run" from "we cannot see
+        # what ran" — absent, those two render identically.
+        assert "runs_available" in body
+
+    def test_schedule_listing_refuses_an_unauthenticated_caller(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules")
+        assert r.status_code in (401, 403)
+
+    def test_the_activity_page_renders(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/agents/activity",
+            cookies={"access_token": seeded_app_both["analyst_token"]},
+            follow_redirects=False,
+        )
+        # 200 with agent profiles on, 302 home when the instance has them off —
+        # both are the contract; a 500 is not.
+        assert r.status_code in (200, 302), r.text
+
+
 def _collect_covered_routes() -> set:
     """Aggregate COVERED_ROUTES from every test class in both smoke and behavioral files."""
     import importlib

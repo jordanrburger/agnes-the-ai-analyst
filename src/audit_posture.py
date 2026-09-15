@@ -1931,6 +1931,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_runs": "exempt:self",
     "agent_run_get": "exempt:self",
     "agent_attention": "exempt:self",
+    # The caller's own schedules across their own agents — a read of their
+    # own stack, like the runs tools beside it.
+    "agent_schedules": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",
