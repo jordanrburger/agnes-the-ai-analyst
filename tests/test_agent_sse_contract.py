@@ -9,15 +9,28 @@ values. The wire format is a contract: a client parses these SSE records
 by `event:`/`id:`/`data:` lines, so a silent reordering, a dropped id, or
 an extra/missing lifecycle event breaks every consumer at once.
 
-``_drain_sse`` below intentionally mirrors (does not import)
-`app.api.agent_sessions._event_stream`'s frame-drain loop — map each frame
-through `frame_to_agui`, skip `None` (frame types with no AG-UI
-equivalent), serialize via `sse_bytes`, and stop after the first terminal
-event (`SSE_TERMINAL_TYPES`). Reimplementing it here keeps this test a
-pure, dependency-free check of the StreamingSink+mapper+serializer trio —
-no chat manager, no FastAPI app, no coordination backend — while `app.api.
-agent_sessions` module docstring cross-references this file as the wire
-contract test agent_sessions actually implements the same shape.
+This file has two drain helpers with deliberately different dependency
+footprints:
+
+- ``_drain_sse`` below intentionally mirrors (does not import)
+  `app.api.agent_sessions._event_stream`'s frame-drain loop — map each frame
+  through `frame_to_agui`, skip `None` (frame types with no AG-UI
+  equivalent), serialize via `sse_bytes`, and stop after the first terminal
+  event (`SSE_TERMINAL_TYPES`). Reimplementing it here keeps the goldens
+  above it a pure, dependency-free check of the StreamingSink+mapper+
+  serializer trio — no chat manager, no FastAPI app, no coordination
+  backend — which is exactly why a reordering or terminal-stop bug inside
+  the real generator could never fail one of them.
+- ``_drain_through_event_stream``, under "Goldens through the REAL
+  generator" below, closes that gap on purpose: it imports and runs
+  `app.api.agent_sessions._event_stream` itself end to end (a stub
+  `_NoopManager` standing in for the chat manager, plus the real
+  coordination singleton — `memory` by default, `redis` if
+  `AGNES_COORDINATION_BACKEND` is set) so a regression in the shipped tick
+  loop's ordering or terminal-stop logic fails here, not just in the mirror.
+
+`app.api.agent_sessions` module docstring cross-references this file as the
+wire contract test agent_sessions actually implements the same shape.
 
 Uses ``asyncio.run`` (not ``@pytest.mark.asyncio`` — this repo doesn't
 depend on pytest-asyncio, see ``tests/test_streaming_sink.py``).
@@ -298,7 +311,14 @@ def test_single_ready_frame_per_sink_yields_single_run_started():
 
 
 class _NoopManager:
-    """The only thing `_event_stream` asks of a manager on the way out."""
+    """The only thing `_event_stream` asks of a manager on the way out.
+
+    Its `finally` also releases the turn lease via the real coordination
+    singleton — not observed here (asserting it belongs to
+    `tests/test_agent_sessions_api.py:266`, which already pins lease
+    release); this stub only lets us assert the one call these goldens
+    care about, `detach_sink`.
+    """
 
     def __init__(self):
         self.detached = 0
@@ -309,7 +329,6 @@ class _NoopManager:
 
 async def _drain_through_event_stream(chat_id: str, frames: list[dict]) -> list[bytes]:
     from app.api.agent_sessions import _event_stream
-    from app.chat.streaming_sink import StreamingSink
 
     sink = StreamingSink(supports_approvals=True)
     for seq, frame in enumerate(frames, start=1):
@@ -320,8 +339,15 @@ async def _drain_through_event_stream(chat_id: str, frames: list[dict]) -> list[
     async for chunk in _event_stream(manager, chat_id, sink, f"agent-session-turn:{chat_id}", "holder-1"):
         out.append(chunk)
     assert manager.detached == 1, "the generator must always detach its sink"
-    # Keepalive comments carry no `event:` line and are filtered by
-    # `_event_types` — drop them here so the goldens read as event sequences.
+    # Keepalive comments carry no `event:` line and would be filtered by
+    # `_event_types` anyway — but no golden here actually produces one: every
+    # frame is queued before the drain starts and the sink is closed, so each
+    # `asyncio.wait` tick returns `done` immediately and neither the keepalive
+    # nor the lease-renewal branch is ever reached. This filter is defensive
+    # (keeps the goldens robust if a future one ever streams slowly); cadence
+    # and lease renewal are pinned in `tests/test_agent_sessions_api.py`
+    # (`test_the_stream_emits_keepalive_comments_while_waiting`,
+    # `test_a_lost_lease_ends_the_stream_with_lease_lost`).
     return [c for c in out if not c.startswith(b":")]
 
 
@@ -340,7 +366,7 @@ def test_golden_approval_allowed_turn():
                     "timeout_seconds": 300,
                     "attended": True,
                 },
-                {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow"},
+                {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow", "remembered": True},
                 {"type": "tool_call", "tool": "Bash", "args": {"command": "ls /work"}},
                 {"type": "tool_result", "result": "outputs\n"},
                 {"type": "assistant_message", "content": "One directory."},
@@ -368,6 +394,18 @@ def test_golden_approval_allowed_turn():
         "timeout_seconds": 300,
     }
     assert "attended" not in records[1].decode()
+    # `remembered` (the conditional field Task 1's dict-literal guard covers
+    # at the mapper level, tests/test_agent_sse.py:122-140/:358) also
+    # survives the real generator's serialization, end to end.
+    resolved = json.loads(
+        [ln for ln in records[2].decode().splitlines() if ln.startswith("data: ")][0][len("data: ") :]
+    )
+    assert resolved == {
+        "type": "APPROVAL_RESOLVED",
+        "request_id": "appr-1",
+        "decision": "allow",
+        "remembered": True,
+    }
 
 
 def test_golden_question_dismissed_turn():

@@ -164,6 +164,27 @@ def test_the_chain_carries_the_tool_name_the_runner_named(monkeypatch):
     assert [e["name"] for e in starts] == ["bash"]
 
 
+def test_the_chain_carries_an_approval_round_trip(monkeypatch):
+    """The `approval_request`/`approval_resolved` pair added to `RUNNER_FRAMES`
+    must actually cross the seam, not just ride along unobserved — confirmed
+    by mutation: patching `frame_to_agui` to drop both frame types (return
+    `None`) leaves every other test in this file green, so only an assertion
+    that reads `result.events` for these two event types catches a mapper
+    regression that silently swallows human-input cards.
+    """
+    from cli.commands.chat import _send_turn
+
+    _install_wire(monkeypatch, _wire_bytes(RUNNER_FRAMES))
+    result = _send_turn("sess-e2e", "What is MRR?", live_render=False)
+    cards = [e for e in result.events if e.get("type", "").startswith("APPROVAL_")]
+    assert [e["type"] for e in cards] == ["APPROVAL_REQUEST", "APPROVAL_RESOLVED"]
+    assert {e["request_id"] for e in cards} == {"appr-1"}
+    assert cards[0]["tool"] == "Bash"
+    assert cards[1]["decision"] == "allow"
+    # The card must not eat the answer that follows it on the same wire.
+    assert result.answer == "Monthly Recurring Revenue."
+
+
 def test_an_error_frame_surfaces_as_a_turn_error(monkeypatch):
     from cli.commands.chat import _send_turn
 
