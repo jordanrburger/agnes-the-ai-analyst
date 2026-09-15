@@ -14,6 +14,16 @@ import Foundation
 /// `consume(_:)` call hops onto the main actor to update this controller's
 /// own state and invoke `onRecord`; the loop driving the `AsyncStream` does
 /// not otherwise depend on the main actor's schedule.
+///
+/// `start()` is safe to call concurrently: every caller before the first
+/// resolution shares the same underlying attempt (`startTask`), so calling it
+/// twice launches the child once. And a `.failed` `StartupResult` — from a
+/// protocol/capability mismatch, `FATAL`, an unexpected first record, or the
+/// startup timeout — always means the controller has already asked the child
+/// to shut down (`shutdown(.forced)`, fire-and-forget). A caller does not need
+/// to shut down again after `.failed` for cleanliness, though doing so is
+/// harmless: `ChatConnection.shutdown` is idempotent. `stderrTail()` and
+/// `retainedBytes()` remain readable afterwards.
 @MainActor
 public final class ChatSessionController {
   public enum StartupResult: Equatable, Sendable {
@@ -44,6 +54,7 @@ public final class ChatSessionController {
   private var connection: ChatConnection?
   private var lifetime: Task<Void, Never>?
   private var startupTimeoutTask: Task<Void, Never>?
+  private var startTask: Task<StartupResult, Never>?
   private var startupContinuation: CheckedContinuation<StartupResult, Never>?
   private var startupResult: StartupResult?
 
@@ -61,9 +72,38 @@ public final class ChatSessionController {
     self.onRecord = onRecord
   }
 
+  deinit {
+    // A controller can be dropped without an explicit `shutdown` — an
+    // abandoned generation after the coordinator switches conversations, a
+    // cancelled test. `[weak self]` in both tasks already keeps this class
+    // from being kept alive by them; cancelling here additionally stops the
+    // timeout sleeper promptly and lets the lifetime task's `for await` exit
+    // as soon as its cancellation is observed, rather than only when the
+    // stream itself eventually ends. `shutdown` remains the correct way to
+    // also stop the *child process* — cancelling these tasks alone does not
+    // touch it.
+    lifetime?.cancel()
+    startupTimeoutTask?.cancel()
+  }
+
+  /// Safe to call concurrently or repeatedly: the first call's attempt is
+  /// cached in `startTask` and shared by every caller until it resolves, and
+  /// the resolved `startupResult` short-circuits every call after that. This
+  /// matters because the transition coordinator described in the spec can
+  /// issue two `start()` calls on one controller before the first resolves
+  /// (a rapid `select`/`select` or `select`/`openNew`) — without this, a
+  /// second concurrent call would launch a second child, orphan the first
+  /// detached consumer, and strand the first caller's continuation forever.
   public func start() async -> StartupResult {
     if let startupResult { return startupResult }
+    if let startTask { return await startTask.value }
 
+    let task = Task { await self.performStart() }
+    startTask = task
+    return await task.value
+  }
+
+  private func performStart() async -> StartupResult {
     let connection: ChatConnection
     do {
       connection = try await runner.start(launch: launch)
@@ -135,8 +175,9 @@ public final class ChatSessionController {
   }
 
   /// Test seam: awaits the lifetime task so assertions run after the last
-  /// record was forwarded.
-  public func waitForStreamEnd() async {
+  /// record was forwarded. Not part of the module's public surface — reached
+  /// in tests only via `@testable import`.
+  func waitForStreamEnd() async {
     await lifetime?.value
   }
 
@@ -161,6 +202,11 @@ public final class ChatSessionController {
       }
       session = value
       _ = finishStartup(.ready(value))
+    case .cliError(let error):
+      // A definite negative answer during the handshake — surface the CLI's
+      // own message instead of tolerating it and stalling for the full
+      // startup timeout.
+      _ = finishStartup(.failed("The CLI rejected the connection: \(error.message)"))
     case .fatal(let fatal):
       _ = finishStartup(.failed("The session could not be opened: \(fatal.message)"))
     case .cliExit(let reason, let exitCode, _):
@@ -182,18 +228,40 @@ public final class ChatSessionController {
 
   private func timeoutStartupIfStillPending() {
     _ = finishStartup(
-      .failed("The Agnes CLI did not open a session within \(Int(startupTimeout)) seconds (timed out)."))
+      .failed(
+        "The Agnes CLI did not open a session within \(Self.formatSeconds(startupTimeout)) seconds (timed out)."
+      ))
   }
 
   @discardableResult
   private func finishStartup(_ result: StartupResult) -> StartupResult {
-    guard startupResult == nil else { return startupResult! }
+    if let existing = startupResult { return existing }
     startupResult = result
     startupTimeoutTask?.cancel()
     startupTimeoutTask = nil
     startupContinuation?.resume(returning: result)
     startupContinuation = nil
+
+    if case .failed = result {
+      // The controller owns the connection, so it owns reaping a child a
+      // failed startup leaves running — `processExited`/`CLI_EXIT`/stream-end
+      // failures already have a dead child, and `ChatConnection.shutdown` is
+      // idempotent and cheap against one, so there is no separate "was it
+      // already gone" branch to get wrong here.
+      reapAfterFailedStartup()
+    }
     return result
+  }
+
+  private func reapAfterFailedStartup() {
+    guard let connection else { return }
+    Task { _ = await connection.shutdown(.forced) }
+  }
+
+  private static func formatSeconds(_ value: TimeInterval) -> String {
+    value.truncatingRemainder(dividingBy: 1) == 0
+      ? String(Int(value))
+      : String(format: "%.2f", value)
   }
 
   private static func validate(_ hello: ChatHello) -> String? {

@@ -7,6 +7,12 @@ import Foundation
 /// `emitLine` decodes through the real `ChatRecordDecoder`, so a fake
 /// transcript is held to exactly the shapes `docs/cli-chat-jsonl.md` documents
 /// — a fake that can express an impossible record proves nothing.
+///
+/// `@unchecked Sendable`: every piece of shared mutable state (`continuation`,
+/// `commands`, `shutdowns`, `stdinLimits`, `starts`, and the three
+/// test-configuration properties below) is stored privately and reached only
+/// through `lock`; nothing bypasses it, including from the `Writer` and the
+/// closures handed to `ChatConnection`.
 final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: AsyncStream<ChatRecord>.Continuation?
@@ -15,10 +21,22 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   private var stdinLimits: [Int?] = []
   private var starts = 0
   private let startError: ChatStartupError?
+  private var _stderrText = ""
+  private var _shutdownOutcome: ShutdownOutcome = .graceful
+  private var _sendError: ChatCommandError?
 
-  var stderrText = ""
-  var shutdownOutcome: ShutdownOutcome = .graceful
-  var sendError: ChatCommandError?
+  var stderrText: String {
+    get { lock.withLock { _stderrText } }
+    set { lock.withLock { _stderrText = newValue } }
+  }
+  var shutdownOutcome: ShutdownOutcome {
+    get { lock.withLock { _shutdownOutcome } }
+    set { lock.withLock { _shutdownOutcome = newValue } }
+  }
+  var sendError: ChatCommandError? {
+    get { lock.withLock { _sendError } }
+    set { lock.withLock { _sendError = newValue } }
+  }
 
   init(startError: ChatStartupError? = nil) {
     self.startError = startError
@@ -68,6 +86,19 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   func waitUntilStarted() async {
     while lock.withLock({ continuation == nil && startError == nil }) {
       await Task.yield()
+    }
+  }
+
+  /// Waits until at least one `shutdown` call has been recorded, or gives up
+  /// after a bounded number of scheduling turns. A controller's post-failure
+  /// reap is fire-and-forget relative to `start()` returning, so a test that
+  /// needs to observe it polls rather than assumes synchronous completion;
+  /// the bound keeps a genuine regression a fast test failure, not a hang.
+  func waitUntilShutdownCalled(maxAttempts: Int = 10_000) async {
+    var attempts = 0
+    while lock.withLock({ shutdowns.isEmpty }), attempts < maxAttempts {
+      await Task.yield()
+      attempts += 1
     }
   }
 

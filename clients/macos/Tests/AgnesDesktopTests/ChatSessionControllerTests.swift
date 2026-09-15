@@ -174,7 +174,7 @@ final class ChatSessionControllerTests: XCTestCase {
     XCTAssertEqual(stamped[3].1, .processExited(0))
   }
 
-  func testOnlyOneConsumerTaskIsStartedNoMatterHowManyTimesStartIsCalled() async {
+  func testStartIsIdempotentAfterResolutionAndDoesNotRelaunch() async {
     let runner = FakeChatSessionRunner()
     let controller = makeController(runner: runner)
 
@@ -186,6 +186,27 @@ final class ChatSessionControllerTests: XCTestCase {
     _ = await controller.start()
 
     XCTAssertEqual(runner.startCount, 1)
+  }
+
+  func testConcurrentStartCallsShareOneAttemptAndBothReceiveTheSameResult() async {
+    let runner = FakeChatSessionRunner()
+    let controller = makeController(runner: runner)
+
+    // Both calls race in before either resolves. Without the `startTask`
+    // cache, the second would launch a second child and strand the first
+    // caller's continuation forever.
+    async let a = controller.start()
+    async let b = controller.start()
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(session)
+
+    let resultA = await a
+    let resultB = await b
+
+    XCTAssertEqual(runner.startCount, 1)
+    XCTAssertEqual(resultA, resultB)
+    guard case .ready = resultA else { return XCTFail("expected .ready, got \(resultA)") }
   }
 
   func testShutdownForwardsThePolicyAndReturnsTheRunnerOutcome() async {
@@ -225,6 +246,72 @@ final class ChatSessionControllerTests: XCTestCase {
     } catch let error as ChatCommandError {
       XCTAssertEqual(error, .queueFull)
     }
+  }
+
+  func testStartupFailureViaTimeoutStillShutsDownTheChild() async {
+    let runner = FakeChatSessionRunner()
+    let controller = makeController(runner: runner, startupTimeout: 0.05)
+
+    let result = await controller.start()
+    guard case .failed = result else { return XCTFail("expected failure") }
+
+    await runner.waitUntilShutdownCalled()
+    XCTAssertEqual(
+      runner.shutdownCalls(), [.forced],
+      "a startup failure must reap the child, not leave it running")
+  }
+
+  func testStartupFailsFastOnCLIErrorDuringHandshakeInsteadOfWaitingForTheTimeout() async {
+    let runner = FakeChatSessionRunner()
+    let controller = makeController(runner: runner)
+
+    async let result = controller.start()
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(
+      #"{"type":"CLI_ERROR","op_id":null,"op":null,"code":"bad_request","message":"unsupported agent slug"}"#
+    )
+
+    guard case .failed(let message) = await result else { return XCTFail("expected failure") }
+    XCTAssertTrue(message.contains("unsupported agent slug"), message)
+  }
+
+  func testStderrTailAndRetainedBytesReadThroughToTheConnectionAfterStart() async {
+    let runner = FakeChatSessionRunner()
+    runner.stderrText = "warning: something"
+    let controller = makeController(runner: runner)
+
+    async let result = controller.start()
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(session)
+    _ = await result
+
+    let tail = await controller.stderrTail()
+    let bytes = await controller.retainedBytes()
+    XCTAssertEqual(tail, "warning: something")
+    XCTAssertEqual(bytes, 0)
+  }
+
+  func testPreStartGuardsFailClosedRatherThanCrashing() async {
+    let runner = FakeChatSessionRunner()
+    let controller = makeController(runner: runner)
+
+    do {
+      try await controller.send(.send(opID: "o1", input: "x"))
+      XCTFail("send before start() must throw")
+    } catch let error as ChatCommandError {
+      XCTAssertEqual(error, .closed)
+    } catch {
+      XCTFail("expected ChatCommandError, got \(error)")
+    }
+
+    let tail = await controller.stderrTail()
+    let bytes = await controller.retainedBytes()
+    let outcome = await controller.shutdown(.forced)
+    XCTAssertEqual(tail, "")
+    XCTAssertEqual(bytes, 0)
+    XCTAssertEqual(outcome, .graceful)
   }
 
   func testStartupArmsTheWriterStdinLimitFromHello() async {
