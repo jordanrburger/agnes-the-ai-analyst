@@ -13,6 +13,9 @@ struct ChatTranscriptView: View {
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 12) {
+          if model.currentState.items.isEmpty, let card = model.agentScopedIntroAgent {
+            agentScopedIntro(card)
+          }
           if model.currentState.historyTruncated {
             banner(
               Vocabulary.chatHistoryTruncatedNotice,
@@ -47,6 +50,28 @@ struct ChatTranscriptView: View {
         Task { await cache.retainOnly(visible) }
       }
     }
+  }
+
+  /// Spec 3.2's agent-scoped intro (Task 7 fix round 1, Important 2): shown
+  /// in place of the empty transcript for a conversation just opened with a
+  /// named, non-default agent (from Agents → Chat, or the composer's own
+  /// selector) — `ChatModel.agentScopedIntroAgent` carries the gating.
+  private func agentScopedIntro(_ card: AgentCard) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(Vocabulary.chatAgentIntroEyebrow)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(AgnesTheme.textMuted)
+      Text(Vocabulary.chatAgentIntroHeading(name: card.name ?? card.slug ?? card.id))
+        .font(.system(size: 20, weight: .bold))
+        .foregroundStyle(AgnesTheme.text)
+      if let role = card.role, !role.isEmpty {
+        Text(role)
+          .font(.callout)
+          .foregroundStyle(AgnesTheme.textSecondary)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.bottom, 8)
   }
 
   @ViewBuilder

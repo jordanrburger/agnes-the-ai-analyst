@@ -43,10 +43,34 @@ final class ChatDashboardModelTests: XCTestCase {
     XCTAssertEqual(model.loadState, .failed)
     XCTAssertTrue(model.suggestions.isEmpty)
     XCTAssertEqual(model.statusText, Vocabulary.chatSuggestionsFailed)
+    // Fix round 1, Important 3: the failed state keeps its single line —
+    // the second line is only for a genuinely empty, successful fetch.
+    XCTAssertNil(model.statusLede(brand: "Agnes"))
 
     cli.suggestionsResult = .success([])
     await model.refresh(executable: executable)
     XCTAssertEqual(model.loadState, .loaded)
+    XCTAssertEqual(model.statusText, Vocabulary.chatSuggestionsEmptyTitle)
+    XCTAssertEqual(model.statusLede(brand: "Agnes"), Vocabulary.chatSuggestionsEmptyLede(brand: "Agnes"))
+  }
+
+  /// Fix round 1, Minor 13: a fetch that succeeds but returns only
+  /// suggestions this build cannot send (an unrecognised `action.kind`) must
+  /// still read as "no suggested actions yet" — never a bare "Suggested for
+  /// you" heading over nothing.
+  func testANonPromptableSuggestionIsTreatedAsEmpty() async throws {
+    let cli = ChatTestCLI()
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let future = try decoder.decode(
+      ChatSuggestion.self,
+      from: Data(#"{"id":"x","label":"Open Library","action":{"kind":"open_library"}}"#.utf8))
+    cli.suggestionsResult = .success([future])
+    let model = ChatDashboardModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    XCTAssertTrue(model.promptableSuggestions.isEmpty)
     XCTAssertEqual(model.statusText, Vocabulary.chatSuggestionsEmptyTitle)
   }
 

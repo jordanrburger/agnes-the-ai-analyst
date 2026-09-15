@@ -74,6 +74,11 @@ public final class ChatModel: ObservableObject {
   /// entitles the screen to claim "Always in sync". Written by
   /// `ChatModelDirectory.swift`'s `refreshConversations()`.
   @Published public internal(set) var lastRefreshSucceeded = false
+  /// Whether the currently open conversation was just started fresh (`.new`)
+  /// rather than resumed — the agent-scoped intro (spec 3.2) only replaces
+  /// the greeting for a conversation that was just opened with a specific
+  /// agent, never a resumed one (Task 7 fix round 1, Important 2).
+  @Published public private(set) var openedFreshWithAgent = false
 
   public private(set) var connectionGeneration = 0
   /// Round 1, Finding 2 (ruling): `conversations`/`agents` are retained,
@@ -258,6 +263,10 @@ public final class ChatModel: ObservableObject {
 
   public var uploadedFiles: [ConversationFile] { sessionFiles.filter { $0.group == .uploaded } }
   public var generatedFiles: [ConversationFile] { sessionFiles.filter { $0.group == .generated } }
+  /// A `group` this build does not recognise — spec §5 requires an unknown
+  /// enum value be rendered as its `label`, never dropped (Task 7 fix
+  /// round 1, Important 6).
+  public var otherFiles: [ConversationFile] { sessionFiles.filter { $0.group == nil } }
 
   /// Spec 3.2: without the `artifacts` op the drawer shows only uploaded
   /// files, with this note.
@@ -284,8 +293,101 @@ public final class ChatModel: ObservableObject {
   }
 
   /// Re-submits the last user message text exactly, with no attachments.
+  ///
+  /// Fix round 1, Minor 8: a draft the user had already typed (but not yet
+  /// sent) is restored once the re-send is issued — `setDraft`/`send()`
+  /// would otherwise silently discard it in favour of the resubmitted text.
   public func askAgain() async {
     guard canAskAgain, let text = lastUserMessageText else { return }
+    let previousDraft = currentState.draft
+    setDraft(text)
+    await send()
+    if !previousDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      setDraft(previousDraft)
+    }
+  }
+
+  /// Spec 3.9: a workspace (account/instance) change must not let a
+  /// previous workspace's successful refresh keep entitling the trust line
+  /// before anything has been refreshed against the new one. Called from
+  /// `AccountModel.onWorkspaceChanged` (Task 7 fix round 1, Minor 12).
+  public func invalidateTrust() {
+    lastRefreshSucceeded = false
+  }
+
+  // MARK: - Agent selector and suggestion chips (Task 7 fix round 1)
+
+  /// The `AgentCard` behind the currently open conversation's agent, if
+  /// known — resolved via the conversation's `agentID` against the loaded
+  /// `agentCards` (Important 7: moved from `ChatComposerView` so it is
+  /// directly testable).
+  public var currentAgentCard: AgentCard? {
+    guard let conversationID = selectedConversationID,
+      let agentID = conversations.first(where: { $0.id == conversationID })?.agentID
+    else { return nil }
+    return agentCards.first { $0.id == agentID }
+  }
+
+  /// The composer's agent-selector label (spec 3.2): "Agnes" only when the
+  /// resolved card is genuinely the account's default. While `agentCards`
+  /// has not loaded, failed, or does not (yet) contain a matching row, this
+  /// falls back to the plain `AgentRow` name the conversation list already
+  /// has — never the brand name for a named agent (Task 7 fix round 1,
+  /// Important 7).
+  public var currentAgentSelectorLabel: String {
+    if let card = currentAgentCard {
+      return card.ownership.kind == "default"
+        ? Vocabulary.brandDefaultName : (card.name ?? card.slug ?? Vocabulary.brandDefaultName)
+    }
+    if let name = agentForCurrentConversation?.name, !name.isEmpty {
+      return name
+    }
+    return Vocabulary.brandDefaultName
+  }
+
+  /// Spec 3.2's agent-scoped intro: shown only for a conversation just
+  /// opened fresh (never resumed) with a named, non-default agent — from
+  /// Agents → Chat or the composer's own selector (Task 7 fix round 1,
+  /// Important 2).
+  public var agentScopedIntroAgent: AgentCard? {
+    guard openedFreshWithAgent, let agentID = sessionInfo?.agentID else { return nil }
+    guard let card = agentCards.first(where: { $0.id == agentID }) else { return nil }
+    guard card.ownership.kind != "default" else { return nil }
+    return card
+  }
+
+  /// The account's default agent (`ownership.kind == "default"`) — the
+  /// implicit target of a "Suggested for you" chip clicked before any
+  /// conversation exists (Critical 1's ruling).
+  public var defaultAgentSlug: String? {
+    agentCards.first { $0.ownership.kind == "default" }?.slug
+  }
+
+  /// Why a "Suggested for you" chip cannot be tapped right now; `nil` when
+  /// it may be (Task 7 fix round 1, Critical 1's ruling).
+  public var suggestionChipBlockedReason: String? {
+    if isTransitioning { return ChatGateReason.startingConversation }
+    if defaultAgentSlug == nil { return ChatGateReason.noDefaultAgent }
+    return nil
+  }
+
+  /// Spec 3.2: a "Suggested for you" chip clicked from the empty state (no
+  /// conversation open yet) opens a new conversation with the account's
+  /// default agent and sends the prompt as the first message once the
+  /// session is connected — never `setDraft` before a connection exists, so
+  /// a failed launch cannot strand the prompt in an unrelated conversation's
+  /// draft (the launch failure's own `connectionError` is what surfaces the
+  /// error). A chip inside an already-open conversation keeps using
+  /// `sendSuggestion(_:)` instead (Task 7 fix round 1, Critical 1).
+  public func sendSuggestionFromEmptyState(_ text: String) async {
+    guard suggestionChipBlockedReason == nil, let slug = defaultAgentSlug else { return }
+    await openNew(agentSlug: slug)
+    // `canSend` alone would always read `false` here — its own empty-draft
+    // check fires before `setDraft` below ever runs. `canIssueCommand` is
+    // the same connection-liveness gate without that check; a failed launch
+    // already left `connectionError` set for the empty state's banner, so
+    // there is nothing more to surface here.
+    guard canIssueCommand else { return }
     setDraft(text)
     await send()
   }
@@ -481,17 +583,22 @@ public final class ChatModel: ObservableObject {
       // before this call) tore down any previous connection, and the empty
       // chat state needs no key/state of its own.
       selectedConversationID = nil
+      openedFreshWithAgent = false
       return
     case .new(let slug):
       key = "new:\(UUID().uuidString)"
       // `--agent` never a positional slug: a slug equal to a subcommand name
       // (`sessions`, `skills`, `upload`) would be dispatched as the subcommand.
       arguments = ["chat", "--agent", slug, "--jsonl"]
+      // Fix round 1, Important 2: only a conversation just started fresh
+      // (never a resumed one) is eligible for the agent-scoped intro.
+      openedFreshWithAgent = true
     case .resume(let conversationID):
       key = conversationID
       // `--session` must be the LEADING option for the dispatcher's early
       // resolution to fire.
       arguments = ["chat", "--session", conversationID, "--jsonl"]
+      openedFreshWithAgent = false
     }
     selectedConversationID = key
     if states[key] == nil { states[key] = ConversationState() }

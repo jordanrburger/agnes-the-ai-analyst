@@ -55,7 +55,7 @@ struct ChatEmptyStateView: View {
         .foregroundStyle(AgnesTheme.textMuted)
 
       // Spec 3.2: only a `prompt` suggestion this build can send is offered.
-      let promptable = dashboard.suggestions.filter { $0.promptText != nil }
+      let promptable = dashboard.promptableSuggestions
       if !promptable.isEmpty {
         VStack(spacing: 8) {
           ForEach(promptable) { suggestion in
@@ -81,15 +81,29 @@ struct ChatEmptyStateView: View {
             .buttonStyle(AgnesSecondaryButtonStyle())
           }
         }
+        // Fix round 1, Important 3: the empty (never the failed) result
+        // also carries a second line naming what to do instead.
+        if let lede = dashboard.statusLede(brand: brand) {
+          Text(lede)
+            .font(.caption)
+            .foregroundStyle(AgnesTheme.textMuted)
+        }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
+  /// Fix round 1, Critical 1's ruling: a chip clicked here has no
+  /// conversation and no CLI child to send into — it opens a new one with
+  /// the account's default agent and sends the prompt once connected
+  /// (`ChatModel.sendSuggestionFromEmptyState`), and is disabled with the
+  /// gate reason while that is not yet possible (a transition already in
+  /// flight, or no default agent known yet).
   private func suggestionChip(_ suggestion: ChatSuggestion) -> some View {
-    Button {
+    let blockedReason = chat.suggestionChipBlockedReason
+    return Button {
       guard let text = suggestion.promptText else { return }
-      Task { await chat.sendSuggestion(text) }
+      Task { await chat.sendSuggestionFromEmptyState(text) }
     } label: {
       HStack(spacing: 8) {
         if let icon = suggestion.icon { Image(systemName: icon) }
@@ -105,6 +119,8 @@ struct ChatEmptyStateView: View {
       }
     }
     .buttonStyle(.plain)
+    .disabled(blockedReason != nil)
+    .help(blockedReason ?? "")
   }
 
   /// The two doors (spec 3.2): Library, and the browser jump to the

@@ -56,9 +56,14 @@ extension Vocabulary {
   public static let chatRefreshHistory = desktopChatRefreshHistory
   public static let chatContinueAnyway = desktopChatContinueAnyway
   public static let chatReconnect = desktopChatReconnect
-  public static let chatUploadTableNamePlaceholder = desktopChatUploadTableNamePlaceholder
-  public static let chatUploadConfirm = desktopChatUploadConfirm
+  // chatUploadTableNamePlaceholder/chatUploadConfirm need no alias: fix
+  // round 1, Important 5 promoted them from desktop_only to verified `keys`
+  // entries (chat.html DOES render both), so the generator already emits
+  // those exact names without a "desktop" prefix.
   public static let chatMessageTruncated = desktopChatMessageTruncated
   public static let chatHistoryTruncatedNotice = desktopChatHistoryTruncatedNotice
   public static let chatReadOnlyNotice = desktopChatReadOnlyNotice
+  // Fix round 1, Important 4: chat.send moved to desktop_only — the web's
+  // send button is aria-label only, not verified rendered text.
+  public static let chatSend = desktopChatSend
 }

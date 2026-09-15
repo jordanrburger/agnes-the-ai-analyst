@@ -38,6 +38,7 @@ struct ContentView: View {
         agents.invalidate()
         chats.invalidate()
         chatDashboard.invalidate()
+        chat.invalidateTrust()
       }
       // Spec 5.4: a Library membership change can change what Chat suggests
       // next, so a mutation there refreshes the dashboard's suggestions too.

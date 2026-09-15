@@ -148,3 +148,11 @@ enum SendBlockedReason {
   static let uploadPending = "Waiting for the upload to finish."
   static let emptyDraft = "Type a message to send."
 }
+
+/// Why a "Suggested for you" chip in the empty state cannot be tapped right
+/// now (Task 7 fix round 1, Critical 1's ruling) — the same "named constant,
+/// never an inline literal" discipline as `SendBlockedReason`.
+enum ChatGateReason {
+  static let startingConversation = "Starting a conversation…"
+  static let noDefaultAgent = "No default agent is available yet."
+}

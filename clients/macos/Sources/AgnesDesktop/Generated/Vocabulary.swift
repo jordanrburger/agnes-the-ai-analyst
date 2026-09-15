@@ -180,8 +180,9 @@ public enum Vocabulary {
   public static func commonTimeDaysAgo(days: CustomStringConvertible) -> String {
     "\(days)d ago"
   }
-  public static let chatSend = "Send"
   public static let chatStop = "Stop"
+  public static let chatUploadTableNamePlaceholder = "Table name (optional, defaults to filename)"
+  public static let chatUploadConfirm = "Upload"
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopDeveloper = "Developer"
@@ -243,11 +244,10 @@ public enum Vocabulary {
   public static let desktopChatRefreshHistory = "Refresh history"
   public static let desktopChatContinueAnyway = "Continue anyway"
   public static let desktopChatReconnect = "Reconnect"
-  public static let desktopChatUploadTableNamePlaceholder = "Table name (optional)"
-  public static let desktopChatUploadConfirm = "Upload"
   public static let desktopChatMessageTruncated = "This stored message was cut at the protocol's per-message size cap."
   public static let desktopChatHistoryTruncatedNotice = "Only the most recent messages are shown — this conversation is longer than the protocol's history cap."
   public static let desktopChatReadOnlyNotice = "This conversation is read-only: it is archived, or it has no agent to resume with."
+  public static let desktopChatSend = "Send"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -305,10 +305,9 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.chat_refresh_history", text: "Refresh history", rationale: "The uncertainty banner's history-refresh action (carried from #2488); a protocol-level recovery control with no verified web analogue."),
     VocabularyException(key: "desktop.chat_continue_anyway", text: "Continue anyway", rationale: "The uncertainty banner's explicit-override action (carried from #2488); a protocol-level recovery control with no verified web analogue."),
     VocabularyException(key: "desktop.chat_reconnect", text: "Reconnect", rationale: "Retries the desktop's own CLI subprocess connection after it disconnected; the web's reconnect is an automatic WebSocket retry with no button of its own."),
-    VocabularyException(key: "desktop.chat_upload_table_name_placeholder", text: "Table name (optional)", rationale: "The desktop's upload-confirmation row lets the user name the target table before uploading; the web's own upload flow has no equivalent field to be verbatim with."),
-    VocabularyException(key: "desktop.chat_upload_confirm", text: "Upload", rationale: "Confirms the desktop's staged-upload row (kind + optional table name); distinct from desktop.attach_file (chat.attach_file), which starts the upload picker rather than confirming a staged one."),
     VocabularyException(key: "desktop.chat_message_truncated", text: "This stored message was cut at the protocol's per-message size cap.", rationale: "Explains ChatTranscriptMessage.contentTruncated, a protocol-level limit (HELLO.limits.message_content_bytes) with no web analogue."),
     VocabularyException(key: "desktop.chat_history_truncated_notice", text: "Only the most recent messages are shown — this conversation is longer than the protocol's history cap.", rationale: "Explains HELLO.limits.history_messages, a protocol-level cap with no web analogue."),
     VocabularyException(key: "desktop.chat_read_only_notice", text: "This conversation is read-only: it is archived, or it has no agent to resume with.", rationale: "The desktop's own read-only banner (carried from #2488) explaining why the composer is disabled for this conversation; no verified single web string covers both reasons at once."),
+    VocabularyException(key: "desktop.chat_send", text: "Send", rationale: "The web's send button (app/web/templates/chat.html:764, .cloud-chat-send-btn) is SVG-only — the text lives only in aria-label, per its own comment (\"aria-label carries the 'Send' name the visible text used to provide\") — so it cannot be verified by the web-side rendered-text check (same precedent as desktop.library_view_table)."),
   ]
 }

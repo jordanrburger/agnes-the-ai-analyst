@@ -131,4 +131,158 @@ final class ChatParitySurfaceTests: XCTestCase {
     await model.refreshConversations()
     XCTAssertTrue(model.lastRefreshSucceeded)
   }
+
+  /// Fix round 1, Minor 12: a workspace change must drop a previous
+  /// workspace's "the trust line may claim sync" flag, not let it survive
+  /// until the next refresh against the new workspace actually runs.
+  func testInvalidateTrustClearsTheRefreshFlag() async {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    await model.refreshConversations()
+    XCTAssertTrue(model.lastRefreshSucceeded)
+
+    model.invalidateTrust()
+    XCTAssertFalse(model.lastRefreshSucceeded)
+  }
+
+  private func agentCardJSON(id: String, slug: String, name: String, ownershipKind: String, role: String? = nil)
+    -> String
+  {
+    let roleField = role.map { "\"role\": \"\($0)\"," } ?? ""
+    return """
+      {"data": [
+        {"id": "\(id)", "slug": "\(slug)", "name": "\(name)", "status": "ready",
+         \(roleField)
+         "counts": {"knowledge": 0, "tools": 0, "surfaces": 0},
+         "ownership": {"kind": "\(ownershipKind)"},
+         "management": {"edit": {"available": false}, "delete": {"available": false}}}
+      ]}
+      """
+  }
+
+  /// Fix round 1, Critical 1 (ruling): a "Suggested for you" chip clicked
+  /// with no conversation open opens a new one with the account's default
+  /// agent and sends the prompt as the first message once connected — never
+  /// stranding the prompt in a draft that outlives a failed launch.
+  func testSuggestionChipOpensAConversationWithTheDefaultAgentAndSendsThePrompt() async throws {
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot", ownershipKind: "default")))
+    await model.refreshAgentCards()
+    XCTAssertEqual(model.defaultAgentSlug, "bot")
+    XCTAssertNil(model.suggestionChipBlockedReason)
+    XCTAssertNil(model.selectedConversationID, "no conversation exists yet")
+
+    async let started: Void = model.sendSuggestionFromEmptyState("Show revenue")
+    await runner.waitUntilStarted()
+    runner.emitLine(hello(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"]))
+    runner.emitLine(session)
+    await started
+
+    XCTAssertEqual(model.selectedConversationID, "s1")
+    let sends = runner.sentCommands().compactMap { command -> String? in
+      if case .send(_, let input) = command { return input } else { return nil }
+    }
+    XCTAssertEqual(sends, ["Show revenue"])
+  }
+
+  /// Fix round 1, Critical 1: with no default agent known yet the chip is a
+  /// named, disabled no-op — it must never write a draft or start a child.
+  func testSuggestionChipIsBlockedUntilADefaultAgentIsKnown() async {
+    XCTAssertEqual(model.suggestionChipBlockedReason, ChatGateReason.noDefaultAgent)
+
+    await model.sendSuggestionFromEmptyState("Show revenue")
+
+    XCTAssertNil(model.selectedConversationID)
+    XCTAssertEqual(runner.startCount, 0)
+    XCTAssertEqual(model.currentState.draft, "")
+  }
+
+  /// Fix round 1, Important 2: the agent-scoped intro replaces the empty
+  /// transcript for a freshly opened, named, non-default agent, and is
+  /// withdrawn once that same agent turns out to be the account's default.
+  func testAgentScopedIntroForANamedAgentButNotForTheDefault() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(
+          id: "a1", slug: "bot", name: "Bot Agent", ownershipKind: "mine",
+          role: "Helps with bot things.")))
+    await model.refreshAgentCards()
+
+    let card = try XCTUnwrap(model.agentScopedIntroAgent)
+    XCTAssertEqual(card.name, "Bot Agent")
+
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot Agent", ownershipKind: "default")))
+    await model.refreshAgentCards()
+    XCTAssertNil(model.agentScopedIntroAgent, "the account's default agent never gets the intro")
+  }
+
+  /// Fix round 1, Minor 8: a draft the user had already started typing must
+  /// survive an "Ask again" click, not be silently replaced by the resent
+  /// text.
+  func testAskAgainRestoresANonEmptyDraftAfterResending() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    model.setDraft("what is revenue")
+    await model.send()
+    await waitUntil { self.model.turn.isActive }
+    runner.emitLine(
+      """
+      {"type":"TURN_END","op_id":"\(try XCTUnwrap(model.turn.opID))","outcome":"finished",\
+      "request_state":"done","remote_state":"stopped","stream_complete":true,"dropped_records":0,\
+      "error":null}
+      """)
+    await waitUntil { !self.model.turn.isActive }
+
+    model.setDraft("a different question, still being typed")
+    await model.askAgain()
+    await waitUntil { self.model.turn.isActive }
+
+    XCTAssertEqual(model.currentState.draft, "a different question, still being typed")
+  }
+
+  /// Fix round 1, Important 6: spec §5 requires an unknown enum value be
+  /// rendered as its `label`, never dropped — a file in a `group` this build
+  /// does not recognise must still be listed.
+  func testFilesDrawerKeepsAFileWithAnUnknownGroup() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    let json = """
+      {"items": [
+        {"id": "f_1", "name": "orders.csv", "group": "uploaded", "size_bytes": 1},
+        {"id": "f_3", "name": "weird.bin", "group": "archived", "size_bytes": 2}
+      ]}
+      """
+    cli.filesResult = .success(try AgnesCLIOutputParser.parseConversationFiles(json))
+
+    await model.refreshFiles(executable: executable)
+
+    XCTAssertEqual(model.otherFiles.map(\.id), ["f_3"])
+    XCTAssertEqual(model.otherFiles.first?.groupLabel, "archived")
+  }
+
+  /// Fix round 1, Important 7: before `agentCards` has loaded or matched,
+  /// the selector falls back to the plain `AgentRow` name it already has —
+  /// never the brand default for a genuinely named agent — and only shows
+  /// the brand name once a card confirms the agent really is the default.
+  func testAgentSelectorLabelNeverBrandNamesAKnownAgent() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    cli.agents = [AgentRow(id: "a1", slug: "bot", name: "Bot Named")]
+    await model.refreshAgents()
+    XCTAssertEqual(
+      model.currentAgentSelectorLabel, "Bot Named",
+      "before cards load, fall back to the AgentRow name")
+
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot Named", ownershipKind: "mine")))
+    await model.refreshAgentCards()
+    XCTAssertEqual(model.currentAgentSelectorLabel, "Bot Named")
+
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot Named", ownershipKind: "default")))
+    await model.refreshAgentCards()
+    XCTAssertEqual(model.currentAgentSelectorLabel, Vocabulary.brandDefaultName)
+  }
 }

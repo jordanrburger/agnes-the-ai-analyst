@@ -983,20 +983,28 @@
         "selector": null
       }
     },
-    "chat.send": {
-      "text": "Send",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cloud-chat-send-btn"
-      }
-    },
     "chat.stop": {
       "text": "Stop",
       "vars": [],
       "web": {
         "file": "app/web/templates/chat.html",
         "selector": ".cloud-chat-stop-btn"
+      }
+    },
+    "chat.upload_table_name_placeholder": {
+      "text": "Table name (optional, defaults to filename)",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": ".cloud-chat-upload-table-name-label"
+      }
+    },
+    "chat.upload_confirm": {
+      "text": "Upload",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": "#chat-data-submit"
       }
     }
   },
@@ -1279,16 +1287,6 @@
       "vars": [],
       "rationale": "Retries the desktop's own CLI subprocess connection after it disconnected; the web's reconnect is an automatic WebSocket retry with no button of its own."
     },
-    "desktop.chat_upload_table_name_placeholder": {
-      "text": "Table name (optional)",
-      "vars": [],
-      "rationale": "The desktop's upload-confirmation row lets the user name the target table before uploading; the web's own upload flow has no equivalent field to be verbatim with."
-    },
-    "desktop.chat_upload_confirm": {
-      "text": "Upload",
-      "vars": [],
-      "rationale": "Confirms the desktop's staged-upload row (kind + optional table name); distinct from desktop.attach_file (chat.attach_file), which starts the upload picker rather than confirming a staged one."
-    },
     "desktop.chat_message_truncated": {
       "text": "This stored message was cut at the protocol's per-message size cap.",
       "vars": [],
@@ -1303,6 +1301,11 @@
       "text": "This conversation is read-only: it is archived, or it has no agent to resume with.",
       "vars": [],
       "rationale": "The desktop's own read-only banner (carried from #2488) explaining why the composer is disabled for this conversation; no verified single web string covers both reasons at once."
+    },
+    "desktop.chat_send": {
+      "text": "Send",
+      "vars": [],
+      "rationale": "The web's send button (app/web/templates/chat.html:764, .cloud-chat-send-btn) is SVG-only — the text lives only in aria-label, per its own comment (\"aria-label carries the 'Send' name the visible text used to provide\") — so it cannot be verified by the web-side rendered-text check (same precedent as desktop.library_view_table)."
     }
   }
 }

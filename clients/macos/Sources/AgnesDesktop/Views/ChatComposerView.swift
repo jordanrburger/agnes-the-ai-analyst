@@ -165,31 +165,32 @@ struct ChatComposerView: View {
 
   // MARK: - Agent selector (spec 3.2/3.7): below the composer, not above it.
 
-  /// The `AgentCard` behind the open conversation's agent — carries
-  /// `ownership`, which `AgentRow` cannot, so the selector can tell the
-  /// account's default agent apart from a named one (Task 3 review,
-  /// deferred here).
-  private var currentAgentCard: AgentCard? {
-    guard let conversationID = model.selectedConversationID,
-      let agentID = model.conversations.first(where: { $0.id == conversationID })?.agentID
-    else { return nil }
-    return model.agentCards.first { $0.id == agentID }
-  }
+  /// Fix round 1, Important 7: the current-agent label now lives on
+  /// `ChatModel` (`currentAgentSelectorLabel`) so it is directly testable
+  /// and shares the exact same fallback the thread header already used —
+  /// never the brand name for a named agent just because `agentCards`
+  /// has not (yet) loaded or matched.
+  private var currentAgentLabel: String { model.currentAgentSelectorLabel }
 
+  /// A card's own label for the picker list: "Agnes" only for the genuine
+  /// default; otherwise its name, slug, or (fix round 1, Minor 9) its id as
+  /// a neutral last resort — never the brand name for a merely nameless,
+  /// non-default row.
   private func label(for card: AgentCard) -> String {
     card.ownership.kind == "default"
-      ? Vocabulary.brandDefaultName : (card.name ?? card.slug ?? Vocabulary.brandDefaultName)
-  }
-
-  private var currentAgentLabel: String {
-    currentAgentCard.map(label(for:)) ?? Vocabulary.brandDefaultName
+      ? Vocabulary.brandDefaultName : (card.name ?? card.slug ?? card.id)
   }
 
   private var filteredAgentCards: [AgentCard] {
     let term = agentFilterTerm.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     guard !term.isEmpty else { return model.agentCards }
+    // Fix round 1, Minor 9: match the card's real name/slug too, not only
+    // its displayed label — otherwise the default agent's actual `name`
+    // never finds it (only its slug did).
     return model.agentCards.filter { card in
-      label(for: card).lowercased().contains(term) || (card.slug ?? "").lowercased().contains(term)
+      label(for: card).lowercased().contains(term)
+        || (card.name ?? "").lowercased().contains(term)
+        || (card.slug ?? "").lowercased().contains(term)
     }
   }
 

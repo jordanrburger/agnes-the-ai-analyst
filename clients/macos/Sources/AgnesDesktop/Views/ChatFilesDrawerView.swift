@@ -36,6 +36,13 @@ struct ChatFilesDrawerView: View {
           }
         }
       }
+
+      // Spec §5: an unknown `group` is never dropped — it renders in its
+      // own section, labelled by the wire value itself (Task 7 fix round 1,
+      // Important 6).
+      ForEach(otherFileGroups, id: \.label) { section in
+        group(title: section.label, files: section.files)
+      }
     }
     .padding(16)
     .frame(width: 320)
@@ -43,6 +50,14 @@ struct ChatFilesDrawerView: View {
       guard let executable else { return }
       await chat.refreshFiles(executable: executable)
     }
+  }
+
+  /// `chat.otherFiles` grouped by their own raw `groupLabel`, so two
+  /// different unrecognised groups each get their own labelled section
+  /// rather than being merged under one generic heading.
+  private var otherFileGroups: [(label: String, files: [ConversationFile])] {
+    let grouped = Dictionary(grouping: chat.otherFiles, by: \.groupLabel)
+    return grouped.keys.sorted().map { (label: $0, files: grouped[$0] ?? []) }
   }
 
   private func group(title: String, files: [ConversationFile]) -> some View {

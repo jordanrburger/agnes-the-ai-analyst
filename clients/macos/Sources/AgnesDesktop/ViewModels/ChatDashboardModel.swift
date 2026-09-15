@@ -24,13 +24,31 @@ public final class ChatDashboardModel: ObservableObject {
     self.cli = cli
   }
 
+  /// Only a `prompt` suggestion this build can send is offered — spec 3.2's
+  /// "no suggested actions yet" is about what can actually be shown, not the
+  /// raw wire count (Task 7 fix round 1, Minor 13: a fetch that succeeds
+  /// with only non-promptable items must not render a bare "Suggested for
+  /// you" heading over nothing).
+  public var promptableSuggestions: [ChatSuggestion] {
+    suggestions.filter { $0.promptText != nil }
+  }
+
   /// A failure is never rendered as "no suggestions yet" (spec 3.2).
   public var statusText: String? {
     switch loadState {
     case .failed: needsCLIUpdate ? Vocabulary.desktopUpdateCLI : Vocabulary.chatSuggestionsFailed
-    case .loaded: suggestions.isEmpty ? Vocabulary.chatSuggestionsEmptyTitle : nil
+    case .loaded: promptableSuggestions.isEmpty ? Vocabulary.chatSuggestionsEmptyTitle : nil
     case .idle: nil
     }
+  }
+
+  /// The empty result's second line (spec 3.2: "Ask {brand} anything below,
+  /// or add more relevant sources and capabilities to your Stack") — `nil`
+  /// outside the loaded-and-empty state, so a failed fetch keeps its single
+  /// line (Task 7 fix round 1, Important 3).
+  public func statusLede(brand: String) -> String? {
+    guard loadState == .loaded, promptableSuggestions.isEmpty else { return nil }
+    return Vocabulary.chatSuggestionsEmptyLede(brand: brand)
   }
 
   public static func greeting(for date: Date, firstName: String, calendar: Calendar = .current)
