@@ -1,0 +1,146 @@
+name: Promote :standard
+
+# Standard release channel. Instances that pin `image_tag = "standard"` get
+# at most one upgrade a day: this workflow re-points `:standard` at the build
+# `:stable` (the rapid channel) holds at midnight America/New_York. The VM
+# side is unchanged — agnes-auto-upgrade.sh keeps ticking every 5 minutes and
+# simply sees a new digest once a day.
+#
+# Manual dispatch promotes on demand, or rolls `:standard` back by passing a
+# specific `stable-YYYY.MM.N` as source_tag.
+
+on:
+  schedule:
+    # GitHub cron is UTC-only. Midnight in New York is 04:00 UTC under EDT
+    # and 05:00 UTC under EST; the gate step below lets through only the
+    # entry matching the offset in force that day.
+    - cron: '0 4 * * *'
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: 'Image tag to promote to :standard — `stable` or a specific stable-YYYY.MM.N (rollback)'
+        type: string
+        default: 'stable'
+
+permissions:
+  contents: read
+  packages: write
+
+# A scheduled promotion and a manual rollback must not interleave.
+concurrency:
+  group: promote-standard-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Gate on midnight America/New_York
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [ "$EVENT" != "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Keyed on which cron entry fired, not on the wall clock at run
+          # time: a delayed scheduled run still promotes exactly once.
+          ZONE=$(TZ=America/New_York date +%Z)
+          case "$SCHEDULE:$ZONE" in
+            "0 4 * * *:EDT"|"0 5 * * *:EST") echo "run=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Skipping: cron '$SCHEDULE' is not midnight in New York while $ZONE is in force"
+               echo "run=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Validate source tag
+        if: steps.gate.outputs.run == 'true'
+        id: source
+        env:
+          SOURCE_INPUT: ${{ inputs.source_tag }}
+        run: |
+          SOURCE="${SOURCE_INPUT:-stable}"
+          if ! printf '%s' "$SOURCE" | grep -qE '^(stable|stable-[0-9]{4}\.[0-9]{2}\.[0-9]+)$'; then
+            echo "::error::source_tag must be 'stable' or 'stable-YYYY.MM.N', got '$SOURCE'"
+            exit 1
+          fi
+          echo "tag=$SOURCE" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.gate.outputs.run == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve AR mirror config
+        if: steps.gate.outputs.run == 'true'
+        id: armirror
+        env:
+          AR_LOCATION: ${{ vars.AR_LOCATION }}
+          AR_PROJECT: ${{ vars.AR_PROJECT }}
+          AR_REPO: ${{ vars.AR_REPO }}
+        run: |
+          if [ -n "$AR_LOCATION" ] && [ -n "$AR_PROJECT" ] && [ -n "$AR_REPO" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "repo=${AR_LOCATION}-docker.pkg.dev/${AR_PROJECT}/${AR_REPO}/agnes" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Authenticate to Google Cloud (Artifact Registry mirror)
+        id: gcp_auth
+        if: steps.gate.outputs.run == 'true' && steps.armirror.outputs.enabled == 'true'
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          token_format: access_token
+
+      - name: Log in to Artifact Registry
+        if: steps.gate.outputs.run == 'true' && steps.gcp_auth.outcome == 'success'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.AR_LOCATION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp_auth.outputs.access_token }}
+
+      - name: Re-point :standard
+        if: steps.gate.outputs.run == 'true'
+        env:
+          SOURCE: ${{ steps.source.outputs.tag }}
+          REPO_SLUG: ${{ github.repository }}
+          AR_ENABLED: ${{ steps.armirror.outputs.enabled }}
+          AR_REPO: ${{ steps.armirror.outputs.repo }}
+        run: |
+          set -euo pipefail
+          REPO="ghcr.io/${REPO_SLUG}"
+
+          # A build a rollback marked broken must not reach :standard.
+          if [ "$SOURCE" != "stable" ] \
+             && docker manifest inspect "$REPO:deprecated-${SOURCE#stable-}" >/dev/null 2>&1; then
+            echo "::error::$SOURCE carries :deprecated-${SOURCE#stable-} from a prior rollback — refusing to promote it"
+            exit 1
+          fi
+
+          # Resolve the digest once so :stable moving mid-step cannot leave
+          # the two registries on different builds.
+          DIGEST=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest)
+          echo "Promoting $REPO:$SOURCE ($DIGEST) to :standard"
+
+          # imagetools copies the manifest/index as-is (multi-arch and
+          # attestations included) without pulling layers. The mirror is fed
+          # from GHCR, not from its own :stable, because rollback.yml re-points
+          # only the GHCR tag.
+          docker buildx imagetools create -t "$REPO:standard" "$REPO@$DIGEST"
+          if [ "$AR_ENABLED" = "true" ]; then
+            docker buildx imagetools create -t "$AR_REPO:standard" "$REPO@$DIGEST"
+          fi
+
+          {
+            echo "### :standard promoted"
+            echo "- source: \`$SOURCE\`"
+            echo "- digest: \`$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"

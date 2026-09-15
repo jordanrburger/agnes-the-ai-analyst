@@ -113,14 +113,15 @@ if [ "$SECTION1_HAS_WORK" = "1" ]; then
 
     # CRITICAL: GHCR's DELETE-version drops the entire manifest, taking
     # EVERY tag on it (including `:stable`, `:dev`, `dev-<user>-latest`).
-    # After a rollback re-tag, the previous-known-good version carries
-    # both `:stable` and its CalVer tag — pruning that CalVer tag would
-    # vaporize `:stable`. So skip any version that also carries a
+    # After a rollback re-tag or a `:standard` promotion, a version carries
+    # both a floating alias and its CalVer tag — pruning that CalVer tag
+    # would vaporize the alias. So skip any version that also carries a
     # floating alias. The jq filter applies that exclusion up-front.
     TAG_TO_ID=$(echo "$VERSIONS_JSON" | jq -r '
       .[]
       | select(
           (.metadata.container.tags | index("stable") // false | not) and
+          (.metadata.container.tags | index("standard") // false | not) and
           (.metadata.container.tags | index("dev")    // false | not) and
           ((.metadata.container.tags | map(endswith("-latest")) | any) | not)
         )
@@ -160,7 +161,7 @@ if [ "$SECTION1_HAS_WORK" = "1" ]; then
           PRUNE_FAILED=1
         fi
       else
-        echo "  skipping GHCR image $TAG — no eligible version (already gone, or shares a manifest with :stable/:dev/*-latest)"
+        echo "  skipping GHCR image $TAG — no eligible version (already gone, or shares a manifest with :stable/:standard/:dev/*-latest)"
       fi
     done
   fi
