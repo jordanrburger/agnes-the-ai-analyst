@@ -1129,7 +1129,7 @@ class TestRailCollapseCss:
         peeks = re.findall(r"\.rail\.rail-icon-mode(\S*):is\(:hover, :focus-within\)", css)
         assert peeks, "no peek rules found"
         for gate in peeks:
-            assert gate == ":not(.rail-no-peek):where(:not(.rail-strip-only))", gate
+            assert gate == ":not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only))", gate
         # No surviving hover-only form: a rule that gates one trigger and not the
         # other is exactly the bug this replaced.
         assert ":hover:where(:not(.rail-strip-only))" not in css
@@ -1148,7 +1148,15 @@ class TestRailCollapseCss:
         assert ":not(.rail-strip-only):is(" not in css
         assert ":where(:not(.rail-strip-only)):is(" in css
         # The rule the specificity tie protects, still present and still last.
-        delay_free = 'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):focus-within .rail-i-label'
+        # It carries the flyout gate too: `:focus-within` is the KEYBOARD peek,
+        # so a caller tabbing into an open flyout would otherwise open the
+        # column underneath the panel they had just tabbed into — the same bug
+        # the hover gate exists for, through the other trigger. `:where()` adds
+        # no specificity, so the tie this test is about is unaffected.
+        delay_free = (
+            'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
+            ":where(:not(.rail-flyout-open)):focus-within .rail-i-label"
+        )
         assert delay_free in css
         assert css.index(delay_free) > css.index(PEEK_TRIGGER + " .rail-i-label")
 

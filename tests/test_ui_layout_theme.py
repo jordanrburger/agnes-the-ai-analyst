@@ -877,27 +877,34 @@ class TestRailChatHistory:
         assert "preventDefault()" in handler, "New token must cancel the <summary> default action, not only bubbling"
         assert "stopPropagation()" in handler
 
-    def test_profile_menu_can_restart_onboarding(self, web_client, admin_cookie, monkeypatch):
+    def test_help_menu_can_restart_onboarding(self, web_client, admin_cookie, monkeypatch):
         """The way back once the Finish setup row has retired itself at 5/5: the
-        row's own "Start over" goes with it, so the profile menu — the one thing
-        pinned to the rail in every state — carries the entry."""
+        row's own "Start over" goes with it, so a menu pinned to the rail in
+        every state carries the entry.
+
+        That menu is the `?`, not the account menu it used to live in. Restarting
+        onboarding is product help — "walk me through this again" — not a fact
+        about who you are signed in as, and filing it beside Profile and Change
+        password is how the account menu came to hold four unrelated jobs."""
         self._enable_chat(web_client, monkeypatch)
         rail = (
             web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         )
         assert 'id="rail-restart-onboarding"' in rail
         assert "Start over onboarding" in rail
-        # Inside the profile menu panel, after Profile. The landmark used to be
-        # "Learn how it works" (href="/home"), which no longer lives in this
-        # menu — it became a rail row of its own pointing at /how-it-works, so
-        # Profile is now the first item the entry must follow.
-        panel_pos = rail.find('id="userMenuPanel"')
-        profile_pos = rail.find('href="/me/profile"')
+        # Inside the `?` menu panel, in its product-help group — i.e. after the
+        # divider that separates "something is wrong" from "I do not understand
+        # this yet", and after "How Agnes works" which opens that group.
+        panel_pos = rail.find('id="railHelpPanel"')
+        howto_pos = rail.find('href="/how-it-works"')
         entry_pos = rail.find('id="rail-restart-onboarding"')
-        assert -1 < panel_pos < profile_pos < entry_pos
+        assert -1 < panel_pos < howto_pos < entry_pos
+        # …and NOT in the account menu, which is account and identity only now.
+        user_panel = rail.split('id="userMenuPanel"', 1)[1]
+        assert "rail-restart-onboarding" not in user_panel
         # A <button>, not a link — it has no page to navigate to; the handler
         # lives in chat_onboarding.js.
-        assert '<button type="button" class="app-user-menu-item app-user-menu-btn"' in rail
+        assert '<button type="button" class="rail-help-item" role="menuitem"' in rail
 
     def test_restart_onboarding_entry_is_chat_gated(self, web_client, admin_cookie, monkeypatch):
         """No chat grant → no onboarding row and nothing to restart."""
@@ -1080,17 +1087,25 @@ class TestRailTwoZones:
             'class="rail-history"',  # the conversations region…
             'id="rail-pinned"',  # …Pinned first,
             'id="chat-list"',  # …then Chats
-            'class="rail-nav rail-nav-bottom"',  # zone 2
+            'class="rail-nav rail-nav-bottom"',  # zone 2 — the DESTINATIONS
             'href="/library"',
             'href="/agents"',
+            # "Take Agnes to your tools" is a destination, and it sits with the
+            # other two rather than in the foot. It was a foot row until the
+            # sidebar IA pass, back when the foot was the shelf for everything
+            # that fitted nowhere (a second "Report a problem", the onboarding
+            # card, the account). The `?` menu owns support and orientation now;
+            # what is left in this zone is the things you GO to, and this has a
+            # page, a URL and an active state.
+            'href="/how-it-works#connect"',
             'class="rail-admin"',  # ...Admin behind a divider
             'class="rail-foot"',  # zone 3 — always reachable, never collapsed
-            'href="/how-it-works#connect"',  # …take Agnes elsewhere,
             # Either row — the analyst journey or the admin setup chain, which
             # share this slot and this class. Anchored without the closing
             # quote so the chain's `class="rail-getstarted rail-setupchain"`
             # matches too; the assertion is about WHERE the row sits.
-            'class="rail-getstarted',  # …then the onboarding row,
+            'class="rail-getstarted',  # …the onboarding row,
+            'id="railHelpMenu"',  # …the `?`, in the bottom-left corner,
             'id="userMenu"',  # …then profile, at the very bottom
         ]
         positions = [rail.find(anchor) for anchor in sequence]
@@ -1108,8 +1123,15 @@ class TestRailTwoZones:
             return body
 
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-admin {')
-        # The profile keeps its own divider (it is the very bottom row).
-        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
+        # The bottom zone keeps its own divider — drawn on `.rail-help`, the
+        # FIRST of the two rows down there, not between them. The `?` and the
+        # account are one zone ("you, and getting unstuck"), so one rule line
+        # marks the pair off from the navigation; a second between them would
+        # separate two things that belong together. It used to sit on
+        # `.rail-user-menu` because that row was then the only thing in the
+        # zone.
+        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
+        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
         # The conversations region draws none — the Pinned/Chats section labels
         # are separated by whitespace, not rules (see
         # test_chat_section_headers_are_labels_not_rows).
@@ -1278,6 +1300,315 @@ class TestRailTwoZones:
         assert "rail-history-all" not in js, "the link must not be conditional on a render"
 
 
+class TestRailHelpMenuAndAccountMenu:
+    """The sidebar's bottom zone: one `?` for support and orientation, one
+    account menu for who you are signed in as, and nothing crossing over.
+
+    What this replaced is the reason the guards are this specific. Support and
+    product help were in three places at once — "Report a problem" as a rail
+    foot row AND an account-menu item onto the same dialog, "My reports" as an
+    account-menu item with no rail entry, "How Agnes works" / "Start over
+    onboarding" / "Show setup checklist" filed beside Profile and Change
+    password. Nothing had an obvious home, so the account menu became the shelf
+    for whatever fitted nowhere, eleven items deep across four unrelated jobs.
+    """
+
+    def _enable_chat(self, web_client, monkeypatch):
+        import app.auth.access as access
+
+        monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
+        web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+
+    def _rail(self, web_client, admin_cookie, path="/library"):
+        text = web_client.get(path, cookies=admin_cookie).text
+        return text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+
+    def test_help_button_sits_in_the_corner_above_the_account(self, web_client, admin_cookie, monkeypatch):
+        """Bottom-left corner, its own row, directly above the account — the
+        slot that is identical at 240px and at 56px. A control whose whole value
+        is being findable without looking cannot move between states."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+        foot = rail.split('class="rail-foot"', 1)[1]
+        help_pos = foot.find('id="railHelpMenu"')
+        user_pos = foot.find('id="userMenu"')
+        assert help_pos != -1, "the `?` belongs in the rail foot, the zone that survives collapse"
+        assert help_pos < user_pos, "the `?` sits above the account row"
+        # Outside `.rail-collapsible`, like the account row: a help button you
+        # cannot reach while the ≤1024px bar's nav is closed is not a help
+        # button.
+        assert "railHelpMenu" not in rail.split('class="rail-foot"', 1)[0]
+
+    def test_report_a_problem_has_exactly_one_home(self, web_client, admin_cookie, monkeypatch):
+        """It was a rail foot row and an account-menu item at once, both wired
+        to #issue-dialog by issue_report.js. One control, one place."""
+        self._enable_chat(web_client, monkeypatch)
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        rail = self._rail(web_client, admin_cookie)
+        assert rail.count(">Report a problem<") == 1
+        assert "rail-report-issue-menu" not in rail
+        panel = rail.split('id="railHelpPanel"', 1)[1]
+        assert 'id="rail-report-issue"' in panel
+        # …and its companion, which used to be the account menu's alone.
+        assert 'href="/me/issues"' in panel
+
+    def test_the_help_menu_is_two_groups_behind_one_divider(self, web_client, admin_cookie, monkeypatch):
+        """Something is WRONG, then I do not UNDERSTAND this yet. Two groups is
+        the whole information architecture of this menu, so the rule line
+        between them is load-bearing rather than decorative."""
+        self._enable_chat(web_client, monkeypatch)
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        panel = self._rail(web_client, admin_cookie).split('id="railHelpPanel"', 1)[1]
+        order = [
+            'id="rail-report-issue"',
+            'href="/me/issues"',
+            'class="rail-help-sep"',
+            'href="/how-it-works"',
+            'id="rail-restart-onboarding"',
+        ]
+        positions = [panel.find(a) for a in order]
+        assert -1 not in positions, [a for a, p in zip(order, positions) if p == -1]
+        assert positions == sorted(positions), "the `?` menu's two groups are out of order"
+
+    def test_the_help_menu_is_never_a_door_onto_an_empty_room(self, web_client, admin_cookie, monkeypatch):
+        """Every item in here is conditional EXCEPT one. Issue reporting needs a
+        Postgres app-state backend; both onboarding entries need a checklist to
+        act on; News is off by default. "How Agnes works" is ungated, which is
+        what keeps the button honest on the instance where everything else is
+        absent."""
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
+        rail = self._rail(web_client, admin_cookie)          # no chat grant either
+        assert 'id="railHelpTrigger"' in rail
+        assert "rail-report-issue" not in rail
+        assert "rail-restart-onboarding" not in rail
+        panel = rail.split('id="railHelpPanel"', 1)[1]
+        assert 'href="/how-it-works"' in panel
+
+    def test_the_account_menu_is_account_and_identity_only(self, web_client, admin_cookie, monkeypatch):
+        """Profile, Change password, My connections, My activity, Logout, Theme.
+        Everything about the PRODUCT rather than about the caller moved to the
+        `?` — which is the only reason this menu has a predictable shape."""
+        self._enable_chat(web_client, monkeypatch)
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        rail = self._rail(web_client, admin_cookie)
+        panel = rail.split('id="userMenuPanel"', 1)[1]
+        for kept in ("/me/profile", "/auth/password/change", "/me/connections", "/me/activity"):
+            assert f'href="{kept}"' in panel, kept
+        assert "Logout" in panel
+        assert 'id="themeToggle"' in panel, "the theme switcher stays in the account menu"
+        for moved in (
+            "Report a problem",
+            "/me/issues",
+            "/how-it-works",
+            "rail-restart-onboarding",
+            "rail-restart-setupchain",
+            "/news",
+        ):
+            assert moved not in panel, f"{moved} belongs in the `?` menu, not the account menu"
+
+    def test_news_moved_to_the_product_help_group(self, web_client, admin_cookie, monkeypatch):
+        """A changelog is a fact about the PRODUCT, not about the caller. Still
+        behind `can_news`, which is off by default — with the surface hidden the
+        route redirects home, and this row is the one entry point that would
+        otherwise still advertise it."""
+        self._enable_chat(web_client, monkeypatch)
+        monkeypatch.setattr("app.web.router.get_news_enabled", lambda: True, raising=False)
+        rail = self._rail(web_client, admin_cookie)
+        if 'href="/news"' not in rail:
+            pytest.skip("this instance does not expose the news surface")
+        panel = rail.split('id="railHelpPanel"', 1)[1]
+        assert 'href="/news"' in panel
+        assert panel.find('class="rail-help-sep"') < panel.find('href="/news"')
+
+    def test_both_menus_are_wired_to_the_keyboard_module(self, web_client, admin_cookie, monkeypatch):
+        """`role="menu"` with `role="menuitem"` children is a promise of
+        arrow-key navigation, and app.js's `wireDropdown` never kept it — it
+        gave the account menu open/close and Escape and nothing else. Both menus
+        run on js/rail_menu.js now.
+
+        `data-rail-menu-wired` is authored in the MARKUP, not stamped by the
+        script: app.js's tag precedes rail_menu.js's, so both being deferred
+        means app.js's init runs FIRST and a flag set from the module would
+        arrive after the binding it exists to prevent — two handlers on one
+        trigger, toggling the panel open and shut in a single click. That is a
+        bug this change actually shipped and then fixed, so the guard is on the
+        attribute's PLACE, not merely its presence."""
+        self._enable_chat(web_client, monkeypatch)
+        page = web_client.get("/library", cookies=admin_cookie).text
+        assert "js/rail_menu.js" in page
+        rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        assert 'id="userMenu" data-rail-menu-wired' in rail
+        app_js = (Path("app/web/static/app.js")).read_text()
+        assert "data-rail-menu-wired" in app_js, "wireDropdown must stand down on a claimed menu"
+
+    def test_the_collapsed_rail_keeps_the_help_button_and_flies_its_menu_out(self, web_client, admin_cookie):
+        """At 56px the `?` stays in the same corner at the same size — half a
+        pixel of travel, by the same centring formula every other icon uses —
+        and its menu opens beside the strip rather than crushing itself into it.
+        A 240px menu anchored to a 40px row renders as a ribbon of clipped
+        labels over the icon column."""
+        css = web_client.get("/static/css/rail.css").text
+        assert 'html[data-ui-layout="rail"] .rail-help-btn {' in css
+        assert 'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-btn { margin-left: 5.5px; }' in css
+        collapsed = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-panel {', 1)[1]
+        assert "left: calc(100% + 14px);" in collapsed.split("}", 1)[0]
+        # …and it still names itself for a pointer and for the keyboard, through
+        # the SAME `.rail-i-label` the row carries — one string, not a
+        # `data-label` copy.
+        assert ".rail-help-btn:hover .rail-i-label" in css
+        assert ".rail-help-btn:focus-visible .rail-i-label" in css
+
+    def test_the_collapsed_rail_can_still_reach_the_conversations(self, web_client, admin_cookie, monkeypatch):
+        """The hole this redesign had to close.
+
+        The conversation region is text end to end, so the 56px strip cannot
+        draw it; the Chats bubble was therefore a LINK to /chats, and on an
+        admin page — where the hover peek is deliberately off, so the column
+        never widens — that navigation was the only thing the collapsed rail
+        could offer. "Show me my recent chats" meant leaving the page you were
+        on. It now opens the region as a flyout beside the strip: New chat, the
+        rows, and "View all chats" at its foot.
+
+        Still an <a href="/chats">, deliberately: without JS, on a middle-click
+        or on a Cmd/Ctrl-click it is the plain navigation it always was."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+        assert 'id="nav-chats" href="/chats" data-chats-flyout-trigger' in rail
+        assert 'id="rail-history-panel"' in rail
+        assert 'class="rail-history-new"' in rail
+        assert 'class="rail-history-all" href="/chats"' in rail
+
+        css = web_client.get("/static/css/rail.css").text
+        flyout = 'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-panel {'
+        assert flyout in css
+        body = css.split(flyout, 1)[1].split("}", 1)[0]
+        assert "position: fixed;" in body
+        # The section itself must stay in flow — it is what reserves the
+        # region's height in the collapsed column, and taking it out would slide
+        # Library, Agents, Admin, the `?` and the account up as the flyout
+        # opened. Only its CONTENTS leave.
+        assert "position: fixed" not in css.split(
+            'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history {', 1
+        )[1].split("}", 1)[0]
+        # `opacity` on the parent cannot be undone by a child, so the section
+        # has to go to 1 itself or the flyout paints nothing at all — which is
+        # exactly what it did the first time.
+        reveal = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open {', 1)[1]
+        assert "opacity: 1;" in reveal.split("}", 1)[0]
+
+    def test_the_flyout_suppresses_the_hover_peek_with_a_gate_of_its_own(self, web_client):
+        """An open flyout and the hover peek cannot both happen.
+
+        The flyout is a DOM descendant of the <nav>, so `.rail:hover` matches
+        while the pointer is inside the panel — ungated, the column peeks open
+        to 240px underneath the thing it is displaying.
+
+        The gate has to be its own class. Reusing `.rail-no-peek` was tried and
+        is wrong: rail_toggle.js owns that one and REMOVES it on the next
+        pointermove outside the rail, and the flyout opens beside the rail, so
+        moving the pointer onto the panel is exactly such a move — the other
+        owner strips the suppression on the way to the thing it protects. Two
+        writers, one class, opposite lifetimes.
+
+        `:where()` keeps the added specificity at zero, which every peek rule
+        depends on: the `:focus-within`-only rule that follows the hover rules
+        is silently outranked the moment one of them gains a class."""
+        css = web_client.get("/static/css/rail.css").text
+        peek_rules = [
+            ln for ln in css.split("\n")
+            if "html[data-ui-layout=" in ln and ":not(.rail-no-peek)" in ln
+        ]
+        assert peek_rules, "no peek rules found — this guard has lost its subject"
+        ungated = [ln for ln in peek_rules if ":where(:not(.rail-flyout-open))" not in ln]
+        assert not ungated, f"peek rules missing the flyout gate: {ungated[:3]}"
+        # …and the module sets that class, not the toggle's.
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        assert 'classList.toggle("rail-flyout-open", open)' in js
+        assert 'classList.toggle("rail-no-peek"' not in js
+
+    def test_the_help_button_names_itself_at_both_rail_widths(self, web_client):
+        """Every other row has a visible label at 240px and borrows the chip only
+        in the 56px strip. This one is a bare circle at BOTH widths, so without
+        an unconditional chip it is the one control in the sidebar a caller
+        cannot name — and being findable without looking is its entire argument
+        for owning a fixed corner."""
+        css = web_client.get("/static/css/rail.css").text
+        chip = 'html[data-ui-layout="rail"] .rail-help-btn:hover .rail-i-label,'
+        assert chip in css, "the `?` chip must not be scoped to the collapsed rail"
+        # Not inside either collapse media block — those only fire at one width.
+        before_collapse = css.split("@media (min-width: 1025px)", 1)[0]
+        assert chip in before_collapse
+        body = css.split(chip, 1)[1].split("{", 1)[1].split("}", 1)[0]
+        # It has to beat the collapsed rail's blanket hide on every label.
+        assert "visibility: visible" in body
+        assert "clip-path: none" in body
+
+    def test_the_tools_row_uses_the_rails_active_class(self, web_client, admin_cookie, monkeypatch):
+        """`.rail-i.on` is the rail's active treatment; `.rail-i.is-active` is
+        styled nowhere. This row carried `is-active` for its whole life and never
+        once highlighted — invisible while it sat alone in the foot, and obvious
+        the moment it joined three destinations that do."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie, path="/how-it-works")
+        row = rail.split('href="/how-it-works#connect"', 1)[0]
+        anchor_start = row.rfind("<a class=")
+        assert ' on"' in row[anchor_start:] or " on " in row[anchor_start:], row[anchor_start:]
+        css = web_client.get("/static/css/rail.css").text
+        assert 'html[data-ui-layout="rail"] .rail-i.on {' in css
+        assert 'html[data-ui-layout="rail"] .rail-i.is-active {' not in css
+
+    def test_arrow_keys_walk_menu_items_and_tab_walks_everything(self):
+        """The account panel holds a control that is IN it without being an item
+        OF it: the theme switcher, a radiogroup with its own arrow semantics.
+        Sweeping every focusable into the arrow cycle walked those three radios
+        as if they were menu items and preventDefault'd their native selection
+        away. Restricting the TAB cycle the same way would have put the one
+        non-menu-item control out of keyboard reach entirely — so the two lists
+        are deliberately different."""
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        items = js.split("function itemsIn(panel) {", 1)[1].split("}", 1)[0]
+        assert "'[role=\"menuitem\"]'" in items or '"[role=\"menuitem\"]"' in items
+        assert "input" not in items, "arrow navigation must not sweep in form controls"
+        assert "function focusablesIn(panel) {" in js
+        tab = js.split('if (e.key === "Tab") {', 1)[1].split("}", 1)[0]
+        assert "focusablesIn(panel)" in tab, "the Tab trap must cycle every focusable, not only menu items"
+
+    def test_a_modified_click_on_the_chats_row_is_left_alone(self):
+        """Cmd/Ctrl/Shift-click on a link is the caller asking for a new tab.
+        The flyout used to swallow it — `preventDefault()` ran for every
+        left-click while the rail was collapsed — and a comment claimed the
+        guard lived somewhere it did not."""
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        handler = js.split('trigger.addEventListener("click", function (e) {', 1)[1]
+        # Split on the CALL, not the word: the comment above the guard names
+        # `shouldIntercept` too, and splitting on the bare identifier cut the
+        # block in half before the checks it was meant to find.
+        guard = handler.split("opts.shouldIntercept()", 1)[0]
+        for mod in ("metaKey", "ctrlKey", "shiftKey", "altKey"):
+            assert mod in guard, f"{mod} must be checked BEFORE the click is intercepted"
+
+    def test_the_shortcut_does_not_fire_from_under_a_modal(self):
+        """`?` opening the help menu behind a focus-trapping dialog gives the
+        caller a menu they can neither reach nor dismiss — including, pointedly,
+        the dialog this menu's own "Report a problem" just opened."""
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        shortcut = js.split('if (e.key !== "?"', 1)[1].split("});", 1)[0]
+        assert "dialog[open]" in shortcut
+        assert "isTyping(document.activeElement)" in shortcut
+
+    def test_new_chat_behaves_the_same_from_the_strip_and_the_flyout(self):
+        """Two elements, one action. `#new-chat` resets the conversation in
+        place on /chat (chat.js owns it); the flyout's row is a plain link
+        because two elements cannot share that id. Left alone, the flyout copy
+        reloaded the page you were already on and took the composer's contents
+        with it, one row away from a `+` that did not."""
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        assert "[data-chats-flyout-new]" in js
+        block = js.split("[data-chats-flyout-new]", 1)[1].split("}\n", 1)[0]
+        assert 'window.location.pathname === "/chat"' in block
+        assert "inPlaceNew.click()" in block
+
+
 class TestRailBrandMark:
     """A custom lockup survives the 56px strip (#1898 item 5).
 
@@ -1356,13 +1687,13 @@ class TestRailBrandMark:
         # show the lockup AND the mark at once.
         peek_sel = (
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-mark {"
+            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-mark {"
         )
         peek = css.split(peek_sel, 1)[1].split("}", 1)[0]
         assert "visibility: hidden" in peek
         assert (
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full," in css
+            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full," in css
         )
 
     def test_the_swap_is_stepped_when_motion_is_reduced(self, web_client):
@@ -1482,7 +1813,7 @@ class TestRailChatsDestination:
         # A peeked rail is showing the lists, so the stand-in folds again.
         peek = css.split(
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i--collapsed-only {",
+            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i--collapsed-only {",
             1,
         )[1].split("}", 1)[0]
         assert "height: 0" in peek
