@@ -200,9 +200,6 @@ final class VocabularyTests: XCTestCase {
       "remove when Task 7 migrates it (spec 3.2/3.7: placeholder, agent selector)",
     "Views/ChatInspectorView.swift":
       "remove when Task 9 addresses developer-mode literals (spec 3.6); not otherwise touched by a task",
-    "Views/ChatSidebarView.swift":
-      "not deleted or modified by name in any task's Files list; superseded in practice by "
-        + "RailView (Task 3) / ChatsView (Task 6) — reassess once Task 6 lands",
     "Views/ChatTranscriptView.swift":
       "remove when Task 7 migrates it (spec 3.2: per-message Copy and Ask again)",
     "Views/ChatView.swift":
@@ -220,7 +217,7 @@ final class VocabularyTests: XCTestCase {
   /// `Vocabulary` must delete its `exempt` row AND lower this number in the
   /// same diff — the guard cannot go quietly vacuous again (fix round 1,
   /// Important 5).
-  private static let exemptCount = 11
+  private static let exemptCount = 10
 
   /// Spec 4: "views use keys, never literals." Recursively walks the whole
   /// `Sources/AgnesDesktop` tree (not just `Views/`, and not just its top

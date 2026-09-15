@@ -43,7 +43,6 @@ final class StrictConcurrencyTests: XCTestCase {
     "ViewModels/ChatModelDirectory.swift",
     "ViewModels/TerminationCoordinator.swift",
     "Views/ChatView.swift",
-    "Views/ChatSidebarView.swift",
     "Views/ChatTranscriptView.swift",
     "Views/ChatComposerView.swift",
     "Views/ChatInspectorView.swift",

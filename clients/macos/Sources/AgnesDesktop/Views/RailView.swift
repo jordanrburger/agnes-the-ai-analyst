@@ -3,8 +3,10 @@ import SwiftUI
 /// The rail's two conversation lists (spec 3.1 item 4). Pure functions so
 /// the ordering and the cap are testable without a view.
 enum RailModel {
-  /// The web's `RAIL_RECENT_LIMIT`.
-  static let recentLimit = 8
+  /// The web's `RAIL_RECENT_LIMIT` — `app/web/static/js/rail_history.js:71`,
+  /// mirrored at `app/web/static/js/chat.js:2115`. (Review round 1,
+  /// Important 1: this was pinned at 8, which is neither web source.)
+  static let recentLimit = 5
 
   static func pinned(from rows: [ConversationRow]) -> [ConversationRow] {
     rows.filter { $0.pinned == true && $0.archived != true }
@@ -13,6 +15,21 @@ enum RailModel {
   static func recent(from rows: [ConversationRow], limit: Int) -> [ConversationRow] {
     precondition(limit > 0, "recent(limit:) must be positive, got \(limit)")
     return Array(rows.filter { $0.pinned != true && $0.archived != true }.prefix(limit))
+  }
+
+  /// Spec 3.1 item 7 / `_app_rail.html:845`: the onboarding card is gated on
+  /// a chat grant and an incomplete journey — `started` plays no part (review
+  /// round 1, Important 2 corrects the prior `journey.started` requirement,
+  /// which hid the card from the one caller who most needs it: 0 of N done).
+  static func showsOnboardingCard(canChat: Bool, journey: AccountJourney?) -> Bool {
+    guard canChat, let journey else { return false }
+    return !journey.isComplete
+  }
+
+  /// `_app_rail.html:964`: `{% if _journey.done %}Continue setup{% else %}Set
+  /// up {{ brand }}{% endif %}` — "done" is `completed_steps > 0`.
+  static func onboardingTitle(completedSteps: Int, brand: String) -> String {
+    completedSteps > 0 ? Vocabulary.railContinueSetup : Vocabulary.railSetUp(brand: brand)
   }
 }
 
@@ -34,7 +51,13 @@ struct RailView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       brandRow
-      if !app.isRailCollapsed {
+      // Review round 1, Minor 7: the web keeps global search reachable for
+      // every rail width (`_app_rail.html:265-286`, outside the `can_chat`
+      // zone); a collapsed rail gets an icon button that opens the same
+      // popover instead of losing the affordance.
+      if app.isRailCollapsed {
+        collapsedSearchButton
+      } else {
         searchField
       }
       // The web wraps New chat, the conversation lists and Chats/"View all
@@ -60,8 +83,10 @@ struct RailView: View {
     .frame(maxHeight: .infinity)
     .background(AgnesTheme.surface)
     .task {
+      // Review round 1, Minor 9: the rail renders no agent data (that moved
+      // to the chat screen's own picker with finding 3) — refreshing it here
+      // was a leftover from when the rail raised the agent-picker popover.
       await chat.refreshConversations()
-      await chat.refreshAgents()
     }
   }
 
@@ -101,10 +126,38 @@ struct RailView: View {
       }
   }
 
+  private var collapsedSearchButton: some View {
+    Button {
+      isSearchPresented = true
+    } label: {
+      railLabel(systemImage: "magnifyingglass", title: Vocabulary.railSearchPlaceholder)
+    }
+    .buttonStyle(.plain)
+    .popover(isPresented: $isSearchPresented, arrowEdge: .trailing) {
+      SearchPopoverView(app: app, account: account)
+        // The rail's own search field never expanded (it is hidden while
+        // collapsed), so the popover carries its own — the term still lives
+        // on `app.railSearchTerm`, shared with the expanded field.
+        .safeAreaInset(edge: .top) { collapsedSearchField }
+    }
+  }
+
+  private var collapsedSearchField: some View {
+    TextField(Vocabulary.railSearchPlaceholder, text: $app.railSearchTerm)
+      .textFieldStyle(.roundedBorder)
+      .padding(AgnesTheme.compactSpacing)
+      .onSubmit {
+        guard let executable = app.executableURL else { return }
+        Task { await app.runSearch(executable: executable) }
+      }
+  }
+
+  /// Spec 3.2: "New chat" lands on the empty chat state (review round 1,
+  /// Important 3) — it no longer raises a rail-level agent picker.
   private var newChatRow: some View {
     Button {
       app.selectedDestination = .chat
-      chat.isAgentPickerPresented = true
+      Task { await chat.beginNewConversation() }
     } label: {
       railLabel(systemImage: AppModel.Destination.chat.systemImage, title: Vocabulary.railNewChat)
     }
@@ -212,16 +265,21 @@ struct RailView: View {
     }
     .buttonStyle(.plain)
 
-    // Spec ruling: the onboarding card shows only when the journey has
-    // started and has steps left to complete.
-    if let journey = identity?.journey, journey.started, !journey.isComplete {
+    // Review round 1, Important 2: gated on a chat grant and an incomplete
+    // journey only — `started` plays no part (the web shows this to a
+    // brand-new caller at 0 of N steps too).
+    if RailModel.showsOnboardingCard(
+      canChat: AppModel.Destination.chat.isVisible(for: identity), journey: identity?.journey),
+      let journey = identity?.journey
+    {
+      let title = RailModel.onboardingTitle(completedSteps: journey.completedSteps, brand: brand)
       Button {
         WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.howItWorks)
       } label: {
         HStack(spacing: AgnesTheme.compactSpacing) {
           ProgressView(value: journey.progress).progressViewStyle(.circular).controlSize(.small)
           if !app.isRailCollapsed {
-            Text(Vocabulary.railContinueSetup)
+            Text(title)
               .font(.system(size: 13, weight: .medium))
           }
         }
@@ -230,7 +288,7 @@ struct RailView: View {
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(Vocabulary.railContinueSetup)
+      .accessibilityLabel(title)
     }
 
     UserMenuView(app: app, account: account)

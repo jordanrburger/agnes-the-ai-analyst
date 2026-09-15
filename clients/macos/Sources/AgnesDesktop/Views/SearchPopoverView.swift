@@ -31,8 +31,16 @@ struct SearchPopoverView: View {
           }
           .frame(maxHeight: 360)
         }
-      } else {
+      } else if app.isSearching {
         ProgressView()
+          .padding(AgnesTheme.spacing)
+      } else {
+        // Review round 1, Minor 4: no error, no results and not currently
+        // searching is the genuine idle/cleared state (e.g. the term was
+        // reduced to whitespace) — a spinner here never resolves.
+        Text(Vocabulary.railSearchPlaceholder)
+          .font(.callout)
+          .foregroundStyle(AgnesTheme.textMuted)
           .padding(AgnesTheme.spacing)
       }
     }
@@ -51,8 +59,13 @@ struct SearchPopoverView: View {
     }
   }
 
+  /// Review round 1, Minor 5: the glyph and the disabled state are derived
+  /// from the same `resolvedAction` the click handler uses, so a result that
+  /// truly does nothing (no recognized native destination, no browser path
+  /// either) is shown disabled with the browser-jump glyph and its
+  /// explanation, rather than a dead, unexplained click target.
   private func resultRow(_ result: SearchResult) -> some View {
-    let isBrowserResult = result.open.native == nil
+    let action = result.open.resolvedAction
     return Button {
       app.openSearchResult(result, webUrl: account.webUrl)
     } label: {
@@ -70,7 +83,9 @@ struct SearchPopoverView: View {
           }
         }
         Spacer(minLength: 0)
-        if isBrowserResult {
+        if case .nativeLibrary = action {
+          // A native jump — no browser-jump glyph.
+        } else {
           Image(systemName: "arrow.up.forward.app")
             .foregroundStyle(AgnesTheme.textMuted)
             .help(Vocabulary.opensInYourBrowser)
@@ -81,5 +96,6 @@ struct SearchPopoverView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .disabled(action == .none)
   }
 }

@@ -187,9 +187,10 @@ final class AppModel: ObservableObject {
   private static let executablePathKey = "agnesExecutablePath"
   private static let agentSlugKey = "agnesAgentSlug"
   private let cli: any AgnesCLIProviding
-  /// `internal(set)`: the rail, the user menu and every screen from Task 4
-  /// on need the resolved executable, and re-resolving it per view would let
-  /// two screens disagree about which CLI they are talking to.
+  /// `private(set)`: the getter stays internal (default), so the rail, the
+  /// user menu and every screen from Task 4 on can read the resolved
+  /// executable — re-resolving it per view would let two screens disagree
+  /// about which CLI they are talking to — but only this type can assign it.
   private(set) var executableURL: URL?
   private var activeRequestID: UUID?
   private var runTask: Task<Void, Never>?
@@ -430,15 +431,18 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Native when the server said so, browser otherwise (spec 5.9).
+  /// Native when the server said so, browser otherwise (spec 5.9). Shares
+  /// `SearchOpen.resolvedAction` with the popover's own glyph/disabled state
+  /// (review round 1, Minor 5) so the two can never disagree.
   func openSearchResult(_ result: SearchResult, webUrl: String?) {
-    if let native = result.open.native, native.destination == Destination.library.rawValue {
-      pendingLibraryRowKey = native.key
+    switch result.open.resolvedAction {
+    case .nativeLibrary(let key):
+      pendingLibraryRowKey = key
       selectedDestination = .library
-      return
-    }
-    if let path = result.open.path {
+    case .browser(let path):
       linkOpener(webUrl, path)
+    case .none:
+      break
     }
   }
 

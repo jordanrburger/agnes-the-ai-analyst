@@ -21,19 +21,21 @@ enum AgnesTheme {
   static let compactSpacing: CGFloat = 8
   static let spacing: CGFloat = 16
   static let sectionSpacing: CGFloat = 24
-  /// The chat screen's three-column layout facts (round 1, Minor 5) — named
-  /// once instead of repeated as a bare `270`/`300` in `ChatView.swift` and
-  /// `ChatSidebarView.swift`/`ChatInspectorView.swift`.
+  /// The chat screen's inspector column width (round 1, Minor 5) — named
+  /// once instead of repeated as a bare `300` in `ChatInspectorView.swift`.
+  /// `sidebarWidth` is unused since Task 3 retired `ChatSidebarView.swift`
+  /// (the rail is the one conversation list now); left for a future screen
+  /// that needs the same 270 pt column rather than deleted outright.
   static let sidebarWidth: CGFloat = 270
   static let inspectorWidth: CGFloat = 300
   static let controlRadius: CGFloat = 9
 
-  /// The rail's two widths (spec 3.1's "240 px expanded / 56 px collapsed")
-  /// and one row height shared by every rail row (New chat, a conversation,
-  /// Library, Agents, the foot rows).
+  /// The rail's two widths and its row height — spec 6's web token
+  /// alignment: "rail 240 / 56, row 34". (Review round 1, Minor 6: this was
+  /// 32, matching neither the spec nor any grepped web token.)
   static let railWidth: CGFloat = 240
   static let railCollapsedWidth: CGFloat = 56
-  static let railRowHeight: CGFloat = 32
+  static let railRowHeight: CGFloat = 34
 
   static let headerGradient = LinearGradient(
     colors: [surface, Color(red: 247 / 255, green: 250 / 255, blue: 255 / 255)],

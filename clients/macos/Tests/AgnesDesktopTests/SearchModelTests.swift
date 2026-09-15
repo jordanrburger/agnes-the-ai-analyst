@@ -67,4 +67,21 @@ final class SearchModelTests: XCTestCase {
     XCTAssertEqual(openedLinks.first?.webUrl, "https://agnes.example.com")
     XCTAssertEqual(openedLinks.first?.path, "/library/board/f/9")
   }
+
+  /// Review round 1, Minor 5: a native `destination` this build does not
+  /// recognize falls back to the `path` when the server also sent one, and
+  /// resolves to no action at all only when it sent neither — never a dead
+  /// click that is also drawn without the browser-jump glyph.
+  func testUnknownNativeDestinationFallsBackToThePathElseResolvesToNoAction() {
+    let unknownWithPath = SearchOpen(
+      native: SearchNativeTarget(destination: "agents", key: "a1"), path: "/agents/a1")
+    XCTAssertEqual(unknownWithPath.resolvedAction, .browser(path: "/agents/a1"))
+
+    let unknownWithoutPath = SearchOpen(
+      native: SearchNativeTarget(destination: "agents", key: "a1"), path: nil)
+    XCTAssertEqual(unknownWithoutPath.resolvedAction, .none)
+
+    let library = SearchOpen(native: SearchNativeTarget(destination: "library", key: "l1"), path: nil)
+    XCTAssertEqual(library.resolvedAction, .nativeLibrary(key: "l1"))
+  }
 }

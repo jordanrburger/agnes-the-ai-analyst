@@ -24,6 +24,29 @@ public struct SearchOpen: Decodable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey { case native, path }
 
   public static let empty = SearchOpen(native: nil, path: nil)
+
+  /// What actually happens when a result is chosen — computed once here so
+  /// the click handler (`AppModel.openSearchResult`) and the row's own
+  /// browser-jump glyph (`SearchPopoverView`) can never disagree about it.
+  /// Review round 1, Minor 5: a native `destination` this build does not
+  /// recognize used to fall through to nothing at all (a dead click, drawn
+  /// without the glyph that would have explained why) — it now falls back to
+  /// the `path`, and only shows `.none` when the server gave neither.
+  public enum ResolvedAction: Equatable {
+    case nativeLibrary(key: String)
+    case browser(path: String)
+    case none
+  }
+
+  public var resolvedAction: ResolvedAction {
+    if let native, native.destination == "library" {
+      return .nativeLibrary(key: native.key)
+    }
+    if let path {
+      return .browser(path: path)
+    }
+    return .none
+  }
 }
 
 public struct SearchResult: Decodable, Equatable, Sendable, Identifiable {

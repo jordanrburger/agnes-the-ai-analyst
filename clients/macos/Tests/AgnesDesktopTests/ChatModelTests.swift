@@ -728,6 +728,28 @@ final class ChatModelTests: XCTestCase {
       "detaching keeps the session and does not cancel the run")
   }
 
+  /// Task 3 review, Important 3: "New chat" must land on the empty chat
+  /// state — no conversation selected, no new CLI child spawned — after
+  /// gracefully disconnecting whatever was live, exactly like a normal
+  /// `select`/`openNew` transition would.
+  func testBeginNewConversationClearsSelectionAndDisconnectsGracefully() async {
+    await connect()
+    XCTAssertNotNil(model.selectedConversationID)
+    XCTAssertTrue(model.isConnected)
+    let startsBeforeNewChat = runner.startCount
+
+    await model.beginNewConversation()
+
+    XCTAssertNil(model.selectedConversationID)
+    XCTAssertFalse(model.isConnected)
+    XCTAssertFalse(model.isTransitioning)
+    XCTAssertEqual(
+      runner.startCount, startsBeforeNewChat, "beginNewConversation must not spawn a new child")
+    XCTAssertEqual(
+      runner.shutdownCalls().last, .graceful(cancelRunningTurn: nil),
+      "the previous conversation is disconnected gracefully, exactly like detach() elsewhere")
+  }
+
   func testASecondSelectDuringAnInFlightTransitionReturnsOnlyAfterItsOwnTargetIsSelected() async {
     model.conversations = [
       ConversationRow(id: "A", agentID: "a1"),

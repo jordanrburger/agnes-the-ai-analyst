@@ -116,6 +116,11 @@ public final class ChatModel: ObservableObject {
   private enum Transition: Equatable {
     case new(agentSlug: String)
     case resume(conversationID: String)
+    /// Task 3 review, Important 3: "New chat" lands on the empty chat
+    /// state rather than immediately spawning a child for a picked agent —
+    /// this transition detaches the current connection exactly like `.new`
+    /// or `.resume` would, then selects nothing.
+    case none
   }
 
   public init(
@@ -236,6 +241,16 @@ public final class ChatModel: ObservableObject {
   public func select(conversationID: String) async {
     guard conversationID != selectedConversationID || controller == nil else { return }
     await transition(.resume(conversationID: conversationID))
+  }
+
+  /// Spec 3.2 / Task 3 review, Important 3: "New chat" disconnects the
+  /// current conversation exactly like `openNew`/`select` would (`detach()`
+  /// marks a running turn `executionMayContinue` rather than dropping it)
+  /// and lands on the empty chat state — no conversation selected, no CLI
+  /// child spawned. Picking an agent happens afterward, from the chat
+  /// screen's own agent picker, not from a rail-level modal up front.
+  public func beginNewConversation() async {
+    await transition(.none)
   }
 
   /// The coordinator. Requests coalesce — the latest wins — and the previous
@@ -394,6 +409,12 @@ public final class ChatModel: ObservableObject {
     let key: String
     let arguments: [String]
     switch request {
+    case .none:
+      // Nothing to launch: `detach()` (already run by `transition(_:)`
+      // before this call) tore down any previous connection, and the empty
+      // chat state needs no key/state of its own.
+      selectedConversationID = nil
+      return
     case .new(let slug):
       key = "new:\(UUID().uuidString)"
       // `--agent` never a positional slug: a slug equal to a subcommand name

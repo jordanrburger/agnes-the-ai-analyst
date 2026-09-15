@@ -26,6 +26,14 @@ final class NavigationTests: XCTestCase {
     XCTAssertTrue(AppModel.Destination.chat.isVisible(for: identity))
   }
 
+  /// Review round 1, Important 1: the web's `RAIL_RECENT_LIMIT` is 5
+  /// (`app/web/static/js/rail_history.js:71`, mirrored in `chat.js:2115`),
+  /// not 8 — pinned literally so a future edit can't drift back to the
+  /// wrong number and still pass the self-referential cap test below.
+  func testRecentLimitMatchesTheWebsConstant() {
+    XCTAssertEqual(RailModel.recentLimit, 5)
+  }
+
   /// Spec 3.1 item 4: Pinned first, then Recent, capped.
   func testRailSplitsPinnedFromRecentAndCapsRecent() {
     let rows = (1...(RailModel.recentLimit + 3)).map { index in
@@ -48,6 +56,39 @@ final class NavigationTests: XCTestCase {
       ConversationRow(id: "b", title: "Archived", archived: true),
     ]
     XCTAssertEqual(RailModel.recent(from: rows, limit: RailModel.recentLimit).map(\.id), ["a"])
+  }
+
+  /// Review round 1, Important 2: the onboarding card is gated on a chat
+  /// grant and an incomplete journey only — `started` plays no part.
+  /// `_app_rail.html:845` gates on `can_chat and not _admin_page`; the
+  /// completed state is hidden by CSS, never by a "started" check.
+  func testOnboardingCardShowsWheneverIncompleteRegardlessOfStarted() {
+    let zeroSteps = AccountJourney(started: false, completedSteps: 0, totalSteps: 6)
+    XCTAssertTrue(RailModel.showsOnboardingCard(canChat: true, journey: zeroSteps))
+
+    let partial = AccountJourney(started: true, completedSteps: 3, totalSteps: 6)
+    XCTAssertTrue(RailModel.showsOnboardingCard(canChat: true, journey: partial))
+
+    let complete = AccountJourney(started: true, completedSteps: 6, totalSteps: 6)
+    XCTAssertFalse(RailModel.showsOnboardingCard(canChat: true, journey: complete))
+
+    XCTAssertFalse(
+      RailModel.showsOnboardingCard(canChat: false, journey: partial),
+      "no chat grant, no card, however incomplete the journey")
+    XCTAssertFalse(RailModel.showsOnboardingCard(canChat: true, journey: nil))
+  }
+
+  /// `_app_rail.html:964`: `{% if _journey.done %}Continue setup{% else %}Set
+  /// up {{ brand }}{% endif %}` — "done" is `completed_steps > 0`, not
+  /// `started`.
+  func testOnboardingTitleIsSetUpAtZeroStepsAndContinueOtherwise() {
+    XCTAssertEqual(
+      RailModel.onboardingTitle(completedSteps: 0, brand: "Agnes"),
+      Vocabulary.railSetUp(brand: "Agnes"))
+    XCTAssertEqual(
+      RailModel.onboardingTitle(completedSteps: 1, brand: "Agnes"), Vocabulary.railContinueSetup)
+    XCTAssertEqual(
+      RailModel.onboardingTitle(completedSteps: 3, brand: "Agnes"), Vocabulary.railContinueSetup)
   }
 
   /// Task 3: the rail's expanded/collapsed widths and the collapse toggle
