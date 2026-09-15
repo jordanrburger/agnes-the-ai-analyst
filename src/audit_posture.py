@@ -1734,6 +1734,11 @@ JOB_POSTURE: dict[str, str] = {
     "webhook-deliver": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
+    # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no
+    # `log_safe` row of its own -- the generic `job.run` row `dispatch_job`
+    # already writes is the only one, so there is nothing more specific to
+    # name (see "Supplements" above).
+    "session-facets": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
