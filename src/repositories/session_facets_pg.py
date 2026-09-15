@@ -1,0 +1,172 @@
+"""Postgres-backed repository for ``session_facets`` (0122_session_facets).
+
+PG-ONLY under the A3 PG-first ratchet — no DuckDB sibling, no DuckDB
+``_REGISTRY`` backend. Resolving ``session_facets_repo()`` on a DuckDB
+instance raises ``RequiresPostgresBackend`` and the handler in
+``app/main.py`` answers a typed ``501``.
+
+Aggregation happens in SQL, not in Python. The admin page's summary is five
+GROUP BYs over a table that grows with every conversation the instance ever
+had; pulling rows into the process to count them would be the obvious way to
+make this page the slowest one in the admin area.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Engine
+
+from src.models.session_facets import SessionFacet
+
+#: Hard ceiling on a single list_facets page, whatever the caller asks for.
+MAX_PAGE = 500
+
+
+class SessionFacetsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    # -- writes ---------------------------------------------------------
+
+    def upsert(self, row: dict[str, Any]) -> None:
+        """Insert or replace one conversation's facets, keyed (source, thread_id).
+
+        Re-extraction is a REPLACE, never an append: a conversation has one
+        current set of facets, and a prompt-version bump must not leave two
+        generations of the same conversation double-counted in the aggregate.
+        """
+        table = SessionFacet.__table__
+        stmt = pg_insert(table).values(**row)
+        update_cols = {c.name: stmt.excluded[c.name] for c in table.columns if c.name not in ("source", "thread_id")}
+        stmt = stmt.on_conflict_do_update(index_elements=["source", "thread_id"], set_=update_cols)
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    # -- reads ----------------------------------------------------------
+
+    def get_cache_keys(self, source: str) -> dict[str, datetime | None]:
+        """``{thread_id: conversation_end}`` for one corpus.
+
+        Read once per driver tick rather than once per conversation — a
+        per-conversation existence check is one round trip per candidate and
+        was the obvious source of a slow tick.
+        """
+        table = SessionFacet.__table__
+        stmt = sa.select(table.c.thread_id, table.c.conversation_end).where(table.c.source == source)
+        with self._engine.connect() as conn:
+            return {r.thread_id: r.conversation_end for r in conn.execute(stmt)}
+
+    def count_rows(self, source: str | None) -> int:
+        table = SessionFacet.__table__
+        stmt = sa.select(sa.func.count()).select_from(table)
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar_one())
+
+    def summary(self, since: datetime | None, source: str | None) -> dict[str, Any]:
+        """Aggregates for the admin page, computed in SQL."""
+        table = SessionFacet.__table__
+
+        def _filtered(stmt):
+            if since is not None:
+                stmt = stmt.where(table.c.conversation_start >= since)
+            if source:
+                stmt = stmt.where(table.c.source == source)
+            return stmt
+
+        succeeded_sum = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0))
+
+        totals_stmt = _filtered(sa.select(sa.func.count().label("total"), succeeded_sum.label("succeeded")))
+
+        by_category_stmt = (
+            _filtered(
+                sa.select(
+                    table.c.task_category,
+                    sa.func.count().label("total"),
+                    succeeded_sum.label("succeeded"),
+                )
+            )
+            .group_by(table.c.task_category)
+            .order_by(sa.desc(sa.func.count()))
+        )
+
+        by_failure_stmt = (
+            _filtered(sa.select(table.c.failure_type, sa.func.count().label("total")))
+            .where(table.c.task_succeeded.is_(False))
+            .where(table.c.failure_type.isnot(None))
+            .where(table.c.failure_type != "")
+            .group_by(table.c.failure_type)
+            .order_by(sa.desc(sa.func.count()))
+        )
+
+        by_sentiment_stmt = _filtered(sa.select(table.c.user_sentiment, sa.func.count().label("total"))).group_by(
+            table.c.user_sentiment
+        )
+
+        by_source_stmt = _filtered(
+            sa.select(
+                table.c.source,
+                sa.func.count().label("total"),
+                succeeded_sum.label("succeeded"),
+            )
+        ).group_by(table.c.source)
+
+        with self._engine.connect() as conn:
+            totals = conn.execute(totals_stmt).one()
+            return {
+                "total": int(totals.total or 0),
+                "succeeded": int(totals.succeeded or 0),
+                "by_category": [
+                    {
+                        "task_category": r.task_category,
+                        "total": int(r.total),
+                        "succeeded": int(r.succeeded or 0),
+                    }
+                    for r in conn.execute(by_category_stmt)
+                ],
+                "by_failure_type": [
+                    {"failure_type": r.failure_type, "total": int(r.total)} for r in conn.execute(by_failure_stmt)
+                ],
+                "by_sentiment": [
+                    {"user_sentiment": r.user_sentiment, "total": int(r.total)} for r in conn.execute(by_sentiment_stmt)
+                ],
+                "by_source": [
+                    {
+                        "source": r.source,
+                        "total": int(r.total),
+                        "succeeded": int(r.succeeded or 0),
+                    }
+                    for r in conn.execute(by_source_stmt)
+                ],
+            }
+
+    def list_facets(
+        self,
+        *,
+        source: str | None,
+        category: str | None,
+        succeeded: bool | None,
+        limit: int,
+        offset: int,
+    ) -> list[dict[str, Any]]:
+        """One page of rows, newest conversation first."""
+        table = SessionFacet.__table__
+        stmt = sa.select(table)
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        if category:
+            stmt = stmt.where(table.c.task_category == category)
+        if succeeded is not None:
+            stmt = stmt.where(table.c.task_succeeded.is_(succeeded))
+        stmt = (
+            stmt.order_by(sa.desc(table.c.conversation_start))
+            .limit(max(1, min(limit, MAX_PAGE)))
+            .offset(max(0, offset))
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]

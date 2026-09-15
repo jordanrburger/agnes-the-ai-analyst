@@ -1,0 +1,142 @@
+"""Contract test for the PG-only session_facets repository.
+
+PG-first ratchet (A3): brand-new app-state table, no DuckDB half to
+parametrize against. Follows ``tests/db_pg/test_memory_detection_runs_pg.py``
+— the table is created from ``Base.metadata`` for the single model under
+test rather than by running the whole Alembic ladder;
+``tests/db_pg/test_alembic_roundtrip.py`` already owns "the migration and
+the model agree".
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+
+def _make_repo(pg_engine, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    import src.db_pg as db_pg
+    from src.models.session_facets import SessionFacet
+
+    db_pg.dispose()
+    engine = db_pg.get_engine()
+    SessionFacet.__table__.create(engine, checkfirst=True)
+
+    from src.repositories.session_facets_pg import SessionFacetsPgRepository
+
+    return SessionFacetsPgRepository(engine)
+
+
+def _row(thread_id: str, **overrides):
+    base = {
+        "source": "chat",
+        "thread_id": thread_id,
+        "conversation_start": datetime(2026, 9, 1, 10, 0, tzinfo=UTC),
+        "conversation_end": datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        "extracted_at": datetime(2026, 9, 2, 0, 0, tzinfo=UTC),
+        "model": "test-model",
+        "prompt_version": 1,
+        "conversation_language": "en",
+        "contains_code": False,
+        "tools_used": ["query"],
+        "tool_count_by_name": {"query": 1},
+        "tool_error_count": 0,
+        "last_message_role": "assistant",
+        "assistant_responded_after_last_tool": True,
+        "final_assistant_message_complete": True,
+        "is_very_short_conversation": False,
+        "is_very_long_conversation": False,
+        "abandonment_risk_score": 0.0,
+        "task_summary": "summary",
+        "task_label": "label",
+        "task_category": "data-analysis",
+        "outcome_type": "query-result",
+        "improvement_suggestion": "",
+        "conversation_completed": True,
+        "user_acknowledgment": False,
+        "follow_up_question": False,
+        "task_completed": True,
+        "estimated_satisfaction": 4,
+        "user_sentiment": "neutral",
+        "task_success_confidence": 0.8,
+        "explicit_feedback": "",
+        "task_succeeded": True,
+        "failure_type": "",
+        "failure_detail": "",
+        "failure_category": None,
+        "is_technical_failure": False,
+        "success_signal_source": "llm_verdict",
+        "turn_count": 3,
+        "message_count": 6,
+        "tool_call_count": 1,
+        "total_tokens": 1000,
+        "total_cost": 0.01,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_upsert_then_read_cache_keys(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    keys = repo.get_cache_keys("chat")
+    assert "t1" in keys
+    assert keys["t1"] == datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
+
+
+def test_upsert_is_idempotent_on_source_and_thread(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_label="first"))
+    repo.upsert(_row("t1", task_label="second"))
+    assert repo.count_rows("chat") == 1
+    rows = repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    assert rows[0]["task_label"] == "second"
+
+
+def test_same_thread_id_in_two_corpora_does_not_collide(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("shared", source="chat"))
+    repo.upsert(_row("shared", source="analyst"))
+    assert repo.count_rows(None) == 2
+
+
+def test_summary_counts_by_category_and_success(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_category="data-analysis", task_succeeded=True))
+    repo.upsert(_row("t2", task_category="data-analysis", task_succeeded=False,
+                     failure_category="technical", is_technical_failure=True,
+                     failure_type="tool_error"))
+    repo.upsert(_row("t3", task_category="sql-authoring", task_succeeded=True))
+    out = repo.summary(since=None, source=None)
+    assert out["total"] == 3
+    assert out["succeeded"] == 2
+    by_cat = {c["task_category"]: c for c in out["by_category"]}
+    assert by_cat["data-analysis"]["total"] == 2
+    assert by_cat["data-analysis"]["succeeded"] == 1
+    by_failure = {f["failure_type"]: f["total"] for f in out["by_failure_type"]}
+    assert by_failure["tool_error"] == 1
+
+
+def test_summary_respects_the_since_window(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    old = datetime.now(UTC) - timedelta(days=90)
+    repo.upsert(_row("old", conversation_start=old, conversation_end=old))
+    repo.upsert(_row("new"))
+    out = repo.summary(since=datetime(2026, 8, 1, tzinfo=UTC), source=None)
+    assert out["total"] == 1
+
+
+def test_list_facets_filters_by_success(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_succeeded=True))
+    repo.upsert(_row("t2", task_succeeded=False))
+    failed = repo.list_facets(source=None, category=None, succeeded=False, limit=10, offset=0)
+    assert [r["thread_id"] for r in failed] == ["t2"]
+
+
+def test_json_columns_round_trip_as_structures(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", tools_used=["a", "b"], tool_count_by_name={"a": 2, "b": 1}))
+    row = repo.list_facets(source=None, category=None, succeeded=None, limit=1, offset=0)[0]
+    assert row["tools_used"] == ["a", "b"]
+    assert row["tool_count_by_name"] == {"a": 2, "b": 1}
