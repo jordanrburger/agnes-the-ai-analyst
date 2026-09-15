@@ -950,10 +950,9 @@ variable "publications_host" {
   EOT
   type        = string
   default     = ""
-  validation {
-    condition     = !var.publications_enabled || var.publications_host != ""
-    error_message = "publications_host must be set when publications_enabled = true — the reader host has no same-origin fallback."
-  }
+  # The "required when publications_enabled" rule lives as a lifecycle
+  # precondition on google_storage_bucket.publications (main.tf): a variable
+  # validation block may only reference the variable itself.
 }
 
 variable "firewall_ssh_source_ranges" {

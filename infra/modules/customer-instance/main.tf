@@ -426,6 +426,13 @@ resource "google_storage_bucket" "publications" {
   location                    = var.region
   uniform_bucket_level_access = true
 
+  lifecycle {
+    precondition {
+      condition     = var.publications_host != ""
+      error_message = "publications_host must be set when publications_enabled = true — the reader host has no same-origin fallback."
+    }
+  }
+
   versioning {
     enabled = true
   }
