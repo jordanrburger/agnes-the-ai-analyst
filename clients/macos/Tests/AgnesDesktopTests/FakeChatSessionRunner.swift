@@ -182,11 +182,13 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _sessionsContinuation: CheckedContinuation<Void, Never>?
   private var _whoamiResult: Result<AccountIdentity, Error> = .failure(
     AgnesCLIError.invalidJSON("not used"))
-  private var _authStatusResult: Result<AuthStatus, Error> = .failure(
-    AgnesCLIError.invalidJSON("not used"))
-  private var _versionResult = "agnes test"
+  // Satisfies `CLIRequirements` by default so a test that does not care
+  // about the version gate does not have to restate it; the too-old and
+  // command-unavailable paths override this explicitly.
+  private var _versionResult = "agnes, version \(CLIRequirements.step1Release.displayText)"
   private var _authLoginCallCount = 0
   private var _authLogoutCallCount = 0
+  private var _authLogoutError: Error?
 
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
@@ -209,16 +211,16 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { lock.withLock { _whoamiResult } }
     set { lock.withLock { _whoamiResult = newValue } }
   }
-  var authStatusResult: Result<AuthStatus, Error> {
-    get { lock.withLock { _authStatusResult } }
-    set { lock.withLock { _authStatusResult = newValue } }
-  }
   var versionResult: String {
     get { lock.withLock { _versionResult } }
     set { lock.withLock { _versionResult = newValue } }
   }
   var authLoginCallCount: Int { lock.withLock { _authLoginCallCount } }
   var authLogoutCallCount: Int { lock.withLock { _authLogoutCallCount } }
+  var authLogoutError: Error? {
+    get { lock.withLock { _authLogoutError } }
+    set { lock.withLock { _authLogoutError = newValue } }
+  }
 
   /// Arms the *next* `listChatSessions` call to suspend, after it has
   /// already snapshotted `sessions`/`sessionsError`, until
@@ -274,14 +276,15 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func whoami(executable: URL) async throws -> AccountIdentity {
     try whoamiResult.get()
   }
-  func authStatus(executable: URL) async throws -> AuthStatus {
-    try authStatusResult.get()
-  }
+  // `authStatus` is unused by any test today and comes from the shared
+  // default in `AgnesCLIProvidingTestDefaults.swift` (fix round 1, Minor 8:
+  // dropped rather than kept as scaffolding nothing exercises).
   func authLogin(executable: URL) async throws {
     lock.withLock { _authLoginCallCount += 1 }
   }
   func authLogout(executable: URL) async throws -> AuthLogoutResult {
     lock.withLock { _authLogoutCallCount += 1 }
+    if let authLogoutError { throw authLogoutError }
     return try AgnesCLIOutputParser.parseAuthLogout(
       "{\"server_token_revoked\": false}")
   }

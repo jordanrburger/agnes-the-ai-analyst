@@ -115,4 +115,80 @@ final class AccountModelTests: XCTestCase {
       "This signs the Agnes CLI out on this Mac, including your terminal. "
         + "Your token is removed from this machine, not revoked on the server.")
   }
+
+  /// Fix round 1, Important 1: a CLI older than `CLIRequirements.step1Release`
+  /// never even attempts `whoami` — it renders "Update the Agnes CLI", never
+  /// a raw Click usage error.
+  func testTooOldCLIRendersUpdateCLIState() async throws {
+    let cli = ChatTestCLI()
+    cli.versionResult = "agnes, version 0.101.0"
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    XCTAssertEqual(model.state, .unavailable(Vocabulary.desktopUpdateCLI))
+    XCTAssertEqual(model.cliVersion, AgnesCLIVersion(0, 101, 0))
+  }
+
+  /// Fix round 1, Important 1: even if the version gate is somehow
+  /// satisfied, a `command_unavailable` typed error from `whoami` itself
+  /// still renders the same "Update the Agnes CLI" copy — never the raw
+  /// Click usage text carried in the error's message, and never the
+  /// signed-out state.
+  func testCommandUnavailableFromWhoamiRendersUpdateCLIState() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(
+        code: "command_unavailable",
+        message: "Usage: agnes [OPTIONS] COMMAND [ARGS]...\nError: No such command 'whoami'."))
+    let model = AccountModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    XCTAssertEqual(model.state, .unavailable(Vocabulary.desktopUpdateCLI))
+  }
+
+  /// Fix round 1, Minor 7a.
+  func testBootstrapWithNilExecutableIsUnavailable() async {
+    let model = AccountModel(cli: ChatTestCLI())
+
+    await model.bootstrap(executable: nil)
+
+    XCTAssertEqual(model.state, .unavailable(Vocabulary.cliNotFound))
+  }
+
+  /// Fix round 1, Minor 7b: the single most important negative — a
+  /// transport failure must never be read as "signed out".
+  func testRefreshWithTransportErrorIsUnavailableNotSignedOut() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom"))
+    let model = AccountModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    guard case .unavailable(let reason) = model.state else {
+      return XCTFail("expected unavailable, got \(model.state)")
+    }
+    XCTAssertFalse(reason.isEmpty)
+  }
+
+  /// Fix round 1, Minor 7c.
+  func testSignOutFailingForNonAuthReasonIsUnavailable() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    await model.refresh(executable: executable)
+
+    cli.authLogoutError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom")
+    await model.signOut(executable: executable)
+
+    guard case .unavailable = model.state else {
+      return XCTFail("expected unavailable, got \(model.state)")
+    }
+    // The credential was never confirmed removed, so the workspace is not
+    // torn down as if the user had actually signed out.
+    XCTAssertNotNil(model.workspaceKey)
+  }
 }

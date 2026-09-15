@@ -40,6 +40,11 @@ public final class AccountModel: ObservableObject {
 
   public func bootstrap(executable: URL?) async {
     guard let executable else {
+      // Losing the executable is not a workspace change (there is no new
+      // account/instance to key by), so `lastWorkspaceKey` is left as-is:
+      // a later refresh against a re-found binary in the SAME workspace
+      // does not spuriously re-announce (spec 3.9 fires only on a real
+      // `(account_id, instance_id)` change).
       state = .unavailable(Vocabulary.cliNotFound)
       return
     }
@@ -51,8 +56,16 @@ public final class AccountModel: ObservableObject {
     isBusy = true
     defer { isBusy = false }
 
-    if let version = try? await cli.version(executable: executable) {
-      cliVersion = AgnesCLIVersion(version)
+    // Unconditional: a repointed or now-broken executable must not leave a
+    // stale version from a previous binary published (Minor 3).
+    cliVersion = (try? await cli.version(executable: executable)).flatMap(AgnesCLIVersion.init)
+
+    // Spec 8 / `CLIRequirements`: a too-old CLI renders the "Update the
+    // Agnes CLI" state for this surface — never a raw Click usage error,
+    // and never by attempting `whoami` against a binary that predates it.
+    guard CLIRequirements.isSatisfied(.whoami, by: cliVersion) else {
+      state = .unavailable(Vocabulary.desktopUpdateCLI)
+      return
     }
 
     do {
@@ -61,6 +74,13 @@ public final class AccountModel: ObservableObject {
       state = .signedIn(me)
     } catch {
       if handle(error) { return }
+      if (error as? AgnesCLIError)?.isCommandUnavailable == true {
+        // A version gate should already have caught this; a CLI that
+        // still rejects the subcommand for its own reasons gets the same
+        // "Update the Agnes CLI" copy, never the raw Click usage text.
+        state = .unavailable(Vocabulary.desktopUpdateCLI)
+        return
+      }
       // `status --json` still keys the cache when `whoami` failed for a
       // non-auth reason (spec 5.5).
       if let report = try? await cli.status(executable: executable) {
@@ -86,18 +106,17 @@ public final class AccountModel: ObservableObject {
   public func signOut(executable: URL) async {
     guard !isBusy else { return }
     isBusy = true
+    defer { isBusy = false }
     do {
       _ = try await cli.authLogout(executable: executable)
     } catch {
       // A logout that failed for a non-auth reason leaves the user informed
       // rather than silently "signed out" while the credential is still there.
       if !handle(error) {
-        isBusy = false
         state = .unavailable(error.localizedDescription)
         return
       }
     }
-    isBusy = false
     announceWorkspaceIfChanged(nil)
     state = .signedOut
   }
