@@ -554,18 +554,21 @@ Three things behave differently after a `DOMAIN` change and are worth checking
 in the same pass — the first two must be changed immediately, the third keeps
 working on its own but is worth tracking:
 
-- **Every public-origin pin — `AGNES_BASE_URL` (takes precedence when set)
-  and `SERVER_URL`** (and `PUBLIC_URL` / `server.public_url` in
-  `instance.yaml`, if set) — pins the public origin used for OAuth redirects,
-  magic links, the MCP issuer, and the sandbox's `AGNES_SERVER`. A stale value
-  leaves the MCP consent POST failing its same-origin check, and it also
-  defeats the alias passthrough above: the app treats the pinned origin as
-  the canonical host, so a pin still naming the *old* host keeps the MCP
-  issuer there and turns the alias-aware metadata into a no-op. `SERVER_URL`
-  is **sticky across a reboot** — the startup script preserves an existing
+- **The two MCP origin pins — `AGNES_BASE_URL` (takes precedence when set)
+  and `SERVER_URL`** — fix the public origin used for the MCP issuer, the
+  consent form's same-origin check, magic links and the sandbox's
+  `AGNES_SERVER`, and they are what activates the alias-aware metadata above.
+  A stale value leaves the MCP consent POST failing its same-origin check and
+  defeats the alias passthrough: the app treats the pinned origin as the
+  canonical host, so a pin still naming the *old* host keeps the MCP issuer
+  there and turns the alias-aware metadata into a no-op. `SERVER_URL` is
+  **sticky across a reboot** — the startup script preserves an existing
   `.env` value rather than regenerating it — so after a cutover confirm every
   pin that is set already names the *new* host; only a VM recreate is
-  guaranteed to pick up a change made elsewhere.
+  guaranteed to pick up a change made elsewhere. `PUBLIC_URL` /
+  `server.public_url` in `instance.yaml` are a *separate* setting for public
+  links (Slack deep links, the `/mcp-connect` snippets, data-app URLs); update
+  them too if set, but they do not stand in for the two pins above.
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.

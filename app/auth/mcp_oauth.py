@@ -407,7 +407,18 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from datetime import timedelta
 
         from app.auth.jwt import create_access_token
+
+        # Re-check the indicator validated at /authorize: the alias (or the
+        # canonical pin) may have changed within the code's lifetime, and a
+        # token minted for it would be refused on first use.
+        from app.auth.public_url import canonical_mcp_resource
         from src.repositories import oauth_clients_repo
+
+        if canonical_mcp_resource(authorization_code.resource) is None:
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code is bound to a resource this server no longer serves",
+            )
 
         # Delete code immediately (one-time use).
         oauth_clients_repo().delete_auth_code(authorization_code.code)

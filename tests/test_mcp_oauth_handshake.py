@@ -1852,3 +1852,64 @@ def test_refresh_after_alias_retirement_is_refused_with_invalid_grant(seeded_app
     assert row is not None and row.get("revoked_at") is None, (
         "a refused refresh must not have rotated or revoked the grant"
     )
+
+
+def test_code_exchange_after_alias_retirement_is_refused_with_invalid_grant(seeded_app, monkeypatch):
+    """The indicator is validated when `/authorize` starts, but the alias can
+    be retired within the code's lifetime; the exchange re-checks it and
+    refuses with `invalid_grant` — without consuming the code — instead of
+    minting tokens the audience check would refuse on first use."""
+    admin_token = seeded_app["admin_token"]
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+    from src.repositories import oauth_clients_repo
+
+    client = TestClient(create_app(), base_url="https://agnes.example.com")
+    redirect_uri = "http://localhost:9999/callback"
+    reg = _register_client(client)
+    verifier, challenge = _pkce()
+    r = client.get(
+        f"{MCP_MOUNT}/authorize",
+        params={
+            "response_type": "code",
+            "client_id": reg["client_id"],
+            "redirect_uri": redirect_uri,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "xyz",
+            "scope": "read",
+            "resource": "https://old.example.com/api/mcp/http",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code in (302, 307), r.text
+    pending = parse_qs(urlparse(r.headers["location"]).query)["pending"][0]
+    auth_hdr = {"Authorization": f"Bearer {admin_token}"}
+    assert client.get("/api/mcp/oauth/consent", params={"pending": pending}, headers=auth_hdr).status_code == 200
+    r = client.post(
+        "/api/mcp/oauth/consent",
+        data={"pending": pending, "action": "allow"},
+        headers={**auth_hdr, "Origin": "https://agnes.example.com"},
+        follow_redirects=False,
+    )
+    assert r.status_code in (302, 307), r.text
+    code = parse_qs(urlparse(r.headers["location"]).query)["code"][0]
+
+    monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
+    r = client.post(
+        f"{MCP_MOUNT}/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "client_id": reg["client_id"],
+            "client_secret": reg.get("client_secret", ""),
+            "code_verifier": verifier,
+        },
+    )
+    assert r.status_code == 400, f"exchange after alias retirement must be refused: {r.status_code} {r.text}"
+    assert r.json()["error"] == "invalid_grant"
+    assert oauth_clients_repo().get_auth_code(code) is not None, "a refused exchange must not consume the code"
