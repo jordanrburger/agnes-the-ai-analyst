@@ -547,6 +547,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "effective_access",
     "skills",
     "chat_skills",
+    # Chat empty-state "Suggested for you" starters (spec §5.4, desktop/web
+    # IA parity task 6). Triple-surface with GET /api/chat/suggestions +
+    # `agnes chat suggestions`.
+    "chat_suggestions",
     "stack_browse",
     "stack_subscribe",
     "stack_unsubscribe",
@@ -2437,6 +2441,29 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/chat/skills",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def chat_suggestions() -> dict:
+        """Your chat empty state's "Suggested for you" starter prompts (spec §5.4).
+
+        The same server-side selection the web ``/chat`` page's Dashboard
+        fetches — ``app.chat.suggestions.build_suggestions``, keyed off your
+        own RBAC-scoped table count and admin status. Every item's
+        ``action.text`` is a ready-to-send opener: send it as your next
+        chat message (or via ``@delegate``) to start that guided
+        conversation.
+
+        Returns ``{"items": [{"id", "label", "description", "icon",
+        "action": {"kind", "text"}, "sources": [...]}]}``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/chat/suggestions",
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -5009,9 +5036,7 @@ def register_foundation_tools(
         if cursor:
             params["cursor"] = cursor
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5031,9 +5056,7 @@ def register_foundation_tools(
         ``agnes agent run show``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

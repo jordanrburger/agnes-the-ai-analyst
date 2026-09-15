@@ -759,6 +759,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "schema": "Get Table Schema",
     "skills": "List Skills",
     "chat_skills": "List Chat Skills",
+    "chat_suggestions": "List Suggested Chat Starters",
     "tool_docs": "Get Tool Documentation",
     "documentation_api": "Get API Documentation",
     "pull": "Sync Data To This Machine",
