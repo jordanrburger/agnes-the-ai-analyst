@@ -64,6 +64,32 @@ final class ChatModelTests: XCTestCase {
     }
   }
 
+  /// Polls for the watchdog firing instead of a fixed sleep, for the
+  /// positive assertion ("it did fire").
+  private func waitUntilTurnIsIdle(
+    timeout: TimeInterval = 2, file: StaticString = #filePath, line: UInt = #line
+  ) async {
+    let deadline = Date().addingTimeInterval(timeout)
+    while model.turn != .idle {
+      if Date() > deadline {
+        return XCTFail("the turn never went idle", file: file, line: line)
+      }
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+  }
+
+  /// For the negative assertion ("nothing fired") a bounded wait is
+  /// legitimate — there is no event to poll for — but the margin is named
+  /// rather than a bare literal: several multiples of the watchdog's own
+  /// timeout, so a hypothetical late fire well past the announced timeout
+  /// would still be caught.
+  private static let watchdogGraceMultiplier: TimeInterval = 6
+
+  private func waitLongerThanTheWatchdog() async {
+    let margin = model.malformedWatchdogSeconds * Self.watchdogGraceMultiplier
+    try? await Task.sleep(nanoseconds: UInt64(margin * 1_000_000_000))
+  }
+
   private func startTurn(opID: String = "t1") async throws {
     model.setDraft("ping")
     await model.send()
@@ -119,6 +145,19 @@ final class ChatModelTests: XCTestCase {
     model.setDraft("ping")
     XCTAssertFalse(model.canSend)
     XCTAssertTrue(model.currentState.isReadOnly)
+  }
+
+  func testSelectingAConversationWithNoAgentIsReadOnlyAndNeverConnects() async {
+    model.conversations = [ConversationRow(id: "w1", agentID: nil)]
+    await model.select(conversationID: "w1")
+
+    XCTAssertTrue(model.state(for: "w1").isReadOnly)
+    XCTAssertEqual(
+      model.connectionError,
+      "This conversation has no agent and cannot be resumed from the desktop yet.")
+    XCTAssertFalse(model.isConnected)
+    model.setDraft("ping")
+    XCTAssertFalse(model.canSend)
   }
 
   // MARK: text accumulation
@@ -243,6 +282,10 @@ final class ChatModelTests: XCTestCase {
       ("finished", "admitted", "stopped", false),
       ("run_error", "admitted", "unknown", true),
       ("http_error", "rejected", "not_started", false),
+      // The one cell that discriminates the rule from a version that dropped
+      // the `requestState` clause entirely: `rejected` must win over
+      // `unknown` even when `remoteState` alone would say "uncertain".
+      ("http_error", "rejected", "unknown", false),
       ("http_error", "unknown", "unknown", true),
       ("transport_error", "unknown", "unknown", true),
       ("transport_error", "admitted", "unknown", true),
@@ -362,6 +405,23 @@ final class ChatModelTests: XCTestCase {
 
     XCTAssertNil(model.pending.cancel)
     XCTAssertTrue(model.turn.isActive)
+  }
+
+  func testAnAbsentAppliedKeyIsReportedTheSameAsAnExplicitNull() async throws {
+    await connect()
+    try await startTurn()
+    await model.stop()
+    let cancelOpID = try XCTUnwrap(model.pending.cancel).opID
+
+    // No "applied" key at all — distinct from `"applied":null`, but the
+    // wording should be identical: both mean the server did not say.
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(cancelOpID)","op":"cancel","ok":true,"result":{"request_sent":true}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertTrue(
+      model.currentState.items.contains { $0.text.contains("whether it applied is unknown") },
+      "\(model.currentState.items.map(\.text))")
   }
 
   func testRunErrorCancelledIsNotTreatedAsProofThatTheRunStopped() async throws {
@@ -498,6 +558,28 @@ final class ChatModelTests: XCTestCase {
     XCTAssertNotNil(model.currentState.lastDisconnection)
   }
 
+  func testStderrTailAndRetainedBytesSurviveTheControllerBeingDropped() async {
+    await connect()
+    runner.stderrText = "boom: something broke"
+    runner.retainedBytes = 4096
+
+    runner.emit(.processExited(9))
+    runner.finish()
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    // The capture runs in a `Task` spawned after `apply()` returns (`apply`
+    // itself is synchronous) — poll rather than assume it has landed yet.
+    let deadline = Date().addingTimeInterval(2)
+    while model.currentState.stderrTail.isEmpty {
+      if Date() > deadline {
+        return XCTFail("stderrTail was never captured after the controller was dropped")
+      }
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+    XCTAssertEqual(model.currentState.stderrTail, "boom: something broke")
+    XCTAssertEqual(model.currentState.retainedBytes, 4096)
+  }
+
   // MARK: malformed-record watchdog
 
   func testAMalformedRecordDoesNotChangeTurnStateButArmsTheWatchdog() async throws {
@@ -509,7 +591,7 @@ final class ChatModelTests: XCTestCase {
     await waitForRecords(model.appliedRecordCount + 1)
     XCTAssertEqual(model.turn.opID, opID, "a malformed line alone does not end the turn")
 
-    try? await Task.sleep(nanoseconds: 300_000_000)
+    await waitUntilTurnIsIdle()
     XCTAssertEqual(model.turn, .idle)
     XCTAssertTrue(model.currentState.executionMayContinue)
     XCTAssertTrue(
@@ -526,11 +608,25 @@ final class ChatModelTests: XCTestCase {
     runner.emit(.malformedLine("junk"))
     runner.emitLine(turnEndLine(opID: opID))
     await waitForRecords(model.appliedRecordCount + 2)
-    try? await Task.sleep(nanoseconds: 300_000_000)
+    await waitLongerThanTheWatchdog()
 
     XCTAssertFalse(model.currentState.executionMayContinue)
     XCTAssertFalse(
       model.currentState.items.contains { $0.tags.contains("interrupted (malformed record)") })
+  }
+
+  func testFatalDisarmsTheMalformedWatchdog() async throws {
+    await connect()
+    try await startTurn()
+
+    runner.emit(.malformedLine("junk"))
+    runner.emitLine(#"{"type":"FATAL","op_id":null,"code":"version_floor","message":"nope"}"#)
+    await waitForRecords(model.appliedRecordCount + 2)
+    await waitLongerThanTheWatchdog()
+
+    XCTAssertFalse(
+      model.currentState.items.contains { $0.tags.contains("interrupted (malformed record)") },
+      "\(model.currentState.items.map(\.tags))")
   }
 
   // MARK: switching
@@ -547,16 +643,18 @@ final class ChatModelTests: XCTestCase {
     async let third: Void = model.select(conversationID: "C")
 
     // The first request in a rapid burst is already committed to a real
-    // launch by the time "B"/"C" can update the pending request — an
-    // inherent race, since `transition()` cannot cancel network I/O already
-    // in flight — so two real connection attempts happen here, not one: "A"
-    // for real, then the coalesced "C" once "A" resolves. Both need answering.
-    await runner.waitUntilStartCount(atLeast: 1)
-    runner.emitLine(hello)
-    runner.emitLine(sessionLine(id: "A", agent: nil, resumed: true))
-    await runner.waitUntilStartCount(atLeast: 2)
-    runner.emitLine(hello)
-    runner.emitLine(sessionLine(id: "C", agent: nil, resumed: true))
+    // launch before "B"/"C" can update the pending request — an inherent
+    // race, since `transition()` cannot cancel network I/O already in
+    // flight. Exactly how many real connection attempts a given burst costs
+    // before settling on the final coalesced target is an implementation
+    // detail this test does not pin down (Minor 8) — answer every attempt,
+    // in order, always as "C", until the coordinator stops asking for more.
+    for attempt in 1...3 {
+      await runner.waitUntilStartCount(atLeast: attempt)
+      guard runner.startCount >= attempt else { break }
+      runner.emitLine(hello)
+      runner.emitLine(sessionLine(id: "C", agent: nil, resumed: true))
+    }
     _ = await (first, second, third)
 
     XCTAssertEqual(model.selectedConversationID, "C")
@@ -586,6 +684,55 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(
       runner.shutdownCalls().first, .graceful(cancelRunningTurn: nil),
       "detaching keeps the session and does not cancel the run")
+  }
+
+  func testASecondSelectDuringAnInFlightTransitionReturnsOnlyAfterItsOwnTargetIsSelected() async {
+    model.conversations = [
+      ConversationRow(id: "A", agentID: "a1"),
+      ConversationRow(id: "B", agentID: "a1"),
+    ]
+    async let first: Void = model.select(conversationID: "A")
+    async let second: Void = model.select(conversationID: "B")
+
+    // Feeding the runner's responses runs concurrently with the `await
+    // second` below — under the bug, `second` returns almost immediately
+    // (recording intent needed no `await` of its own), well before any of
+    // this has even started; under the fix, `second` shares `first`'s
+    // `Task` and cannot return before this loop has satisfied it.
+    async let feeding: Void = { @MainActor in
+      for attempt in 1...3 {
+        await runner.waitUntilStartCount(atLeast: attempt)
+        guard runner.startCount >= attempt else { break }
+        runner.emitLine(hello)
+        runner.emitLine(sessionLine(id: "B", agent: nil, resumed: true))
+      }
+    }()
+
+    // The coalesced caller's `await` must span the whole transition, not
+    // just the moment its request was recorded — otherwise a caller doing
+    // `await model.select(id); render(model.currentState)` reads the
+    // previous conversation intermittently, depending on scheduling.
+    await second
+    let observedAtSecondReturn = model.selectedConversationID
+    await first
+    await feeding
+
+    XCTAssertEqual(
+      observedAtSecondReturn, "B",
+      "a coalesced caller's await must not return before its own target is live")
+  }
+
+  // MARK: disconnect
+
+  func testDisconnectClearsLiveTurnStateNotJustTheController() async throws {
+    await connect()
+    try await startTurn()
+
+    _ = await model.disconnect(cancelRunningTurn: false)
+
+    XCTAssertEqual(model.turn, .idle, "a dead connection must not still report a running turn")
+    XCTAssertNil(model.pending.cancel)
+    XCTAssertFalse(model.isConnected)
   }
 
   // MARK: canSend

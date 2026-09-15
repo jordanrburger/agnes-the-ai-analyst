@@ -1,11 +1,23 @@
 import Foundation
 
-/// Lets a plain human-readable message serve as `Result`'s `Failure` for the
-/// executable-locator outcome (`Result<URL, String>`) without a dedicated
-/// wrapper type: every failure here is already a final, user-facing string
-/// with nothing else to carry, so a bespoke `Error` type would only add
-/// ceremony around an unwrap that immediately reads the message back out.
-extension String: @retroactive Error {}
+/// The executable-locator failure: a single, already-final user-facing
+/// message. `ExpressibleByStringLiteral` so every `.failure("...")` call site
+/// (in `defaultExecutableLocator` and in tests) keeps compiling verbatim —
+/// this replaces a module-wide `extension String: Error`, which made
+/// `throw "any literal"` legal everywhere in `AgnesDesktop` just to satisfy
+/// this one call site, and was a retroactive conformance on a stdlib type
+/// this module does not own.
+public struct ExecutableLocationError: Error, Equatable, Sendable, ExpressibleByStringInterpolation {
+  public let message: String
+  public init(stringLiteral value: String) { self.message = value }
+  // `ExpressibleByStringLiteral` alone does not cover an interpolated
+  // literal (`"...: \(raw)"`, used below) — that needs the interpolation
+  // refinement too.
+  public init(stringInterpolation: DefaultStringInterpolation) {
+    self.message = String(stringInterpolation: stringInterpolation)
+  }
+  public init(_ message: String) { self.message = message }
+}
 
 /// The chat screen's whole state.
 ///
@@ -39,7 +51,7 @@ public final class ChatModel: ObservableObject {
   public var malformedWatchdogSeconds: TimeInterval = 30
 
   let cli: any AgnesCLIProviding
-  let executableLocator: () -> Result<URL, String>
+  let executableLocator: () -> Result<URL, ExecutableLocationError>
   private let runnerFactory: @Sendable () -> any ChatSessionRunning
   private let opIDs = ChatOpIDGenerator()
 
@@ -54,6 +66,10 @@ public final class ChatModel: ObservableObject {
   private var turnAgentItemID: String?
   private var isShuttingDown = false
   private var pendingTransition: Transition?
+  /// The in-flight coordinator loop, so a coalesced caller can `await` it
+  /// directly instead of returning the instant it has merely recorded its
+  /// request — see `transition(_:)`.
+  private var transitionTask: Task<Void, Never>?
   private var watchdog: Task<Void, Never>?
   private var sendTexts: [String: String] = [:]
 
@@ -65,7 +81,8 @@ public final class ChatModel: ObservableObject {
   public init(
     runnerFactory: @escaping @Sendable () -> any ChatSessionRunning = { ChatSessionRunner() },
     cli: any AgnesCLIProviding = AgnesCLIClient(),
-    executableLocator: @escaping () -> Result<URL, String> = ChatModel.defaultExecutableLocator
+    executableLocator: @escaping () -> Result<URL, ExecutableLocationError> =
+      ChatModel.defaultExecutableLocator
   ) {
     self.runnerFactory = runnerFactory
     self.cli = cli
@@ -79,7 +96,7 @@ public final class ChatModel: ObservableObject {
   /// `executableLocator` closure type is deliberately not `@MainActor` (the
   /// coordinator calls it synchronously mid-transition), so the default
   /// value must match that isolation rather than inherit the class's own.
-  public nonisolated static func defaultExecutableLocator() -> Result<URL, String> {
+  public nonisolated static func defaultExecutableLocator() -> Result<URL, ExecutableLocationError> {
     let raw = (UserDefaults.standard.string(forKey: "agnesExecutablePath") ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     if !raw.isEmpty {
@@ -108,7 +125,7 @@ public final class ChatModel: ObservableObject {
   /// shortcut, a suggestion chip and a direct call cannot each pass it.
   public var canSend: Bool {
     guard controller != nil, isConnected, !isShuttingDown else { return false }
-    guard let session = sessionInfo, session.state == "active" else { return false }
+    guard let session = sessionInfo, session.isSendable else { return false }
     let state = currentState
     guard !state.isReadOnly, !state.executionMayContinue, state.lastFatal == nil else { return false }
     guard turn == .idle, pending.cancel == nil, pending.upload == nil else { return false }
@@ -137,17 +154,35 @@ public final class ChatModel: ObservableObject {
 
   /// The coordinator. Requests coalesce — the latest wins — and the previous
   /// connection is shut down to real process exit before the next launch.
+  ///
+  /// A `Task` handle, not a bare `isTransitioning` bool: the bool alone let a
+  /// coalesced caller's `await` return the instant it had merely *recorded*
+  /// its request, before the transition it asked for had actually happened
+  /// — `await model.select(id); render(model.currentState)` would then
+  /// intermittently read the previous conversation's state. Every caller in
+  /// a burst now awaits the same `Task`, so no `await` returns before the
+  /// whole coalesced loop (every `detach()`/`launch()` pair it ran) has
+  /// finished. `isTransitioning` remains published for the UI.
   private func transition(_ request: Transition) async {
     pendingTransition = request
-    guard !isTransitioning else { return }
-    isTransitioning = true
-    defer { isTransitioning = false }
-
-    while let next = pendingTransition {
-      pendingTransition = nil
-      await detach()
-      await launch(next)
+    if let running = transitionTask {
+      await running.value
+      return
     }
+    let task = Task { @MainActor in
+      isTransitioning = true
+      defer {
+        isTransitioning = false
+        transitionTask = nil
+      }
+      while let next = pendingTransition {
+        pendingTransition = nil
+        await detach()
+        await launch(next)
+      }
+    }
+    transitionTask = task
+    await task.value
   }
 
   private func detach() async {
@@ -161,13 +196,46 @@ public final class ChatModel: ObservableObject {
       }
     }
     _ = await controller.shutdown(.graceful(cancelRunningTurn: nil))
+    // The controller (and the evidence it alone can read) is about to be
+    // dropped — capture it into the retained state before that happens, not
+    // after, or it is gone for good.
+    await captureRetention(from: controller, key: conversationKey)
     self.controller = nil
     isConnected = false
+    clearLiveState()
+  }
+
+  /// Resets everything about the *live connection* to its ground state,
+  /// independent of `self.controller` — shared by `detach()` (about to
+  /// relaunch), `disconnect(cancelRunningTurn:)` (about to go connectionless)
+  /// and `reconcileDisconnection` (the connection is already gone), so none
+  /// of them can leave the model reporting a running turn, a pending
+  /// command, or a retained draft-in-flight against a controller that no
+  /// longer exists.
+  private func clearLiveState() {
     turn = .idle
     pending = PendingCommands()
     openAgentItemID = nil
+    turnAgentItemID = nil
     watchdog?.cancel()
     watchdog = nil
+    // Only one turn is ever in flight across the whole model — a single live
+    // controller at a time — so any retained draft text still here belongs
+    // to a turn whose connection just ended; nothing will ever correlate it
+    // again.
+    sendTexts.removeAll()
+  }
+
+  /// Reads the controller's stderr tail and retained-byte counter into the
+  /// retained `ConversationState` before the controller (their only source)
+  /// is dropped. Called from every site that clears `self.controller`.
+  private func captureRetention(from controller: ChatSessionController, key: String) async {
+    let tail = await controller.stderrTail()
+    let bytes = await controller.retainedBytes()
+    mutate(key) {
+      $0.stderrTail = tail
+      $0.retainedBytes = bytes
+    }
   }
 
   private func launch(_ request: Transition) async {
@@ -204,8 +272,12 @@ public final class ChatModel: ObservableObject {
     let executable: URL
     switch executableLocator() {
     case .success(let url): executable = url
-    case .failure(let message):
-      connectionError = message
+    case .failure(let error):
+      connectionError = error.message
+      // No controller was ever created, so there is no evidence to lose —
+      // an empty placeholder left at a synthesized `"new:<UUID>"` key would
+      // otherwise survive forever (Minor 6: each retry mints a fresh UUID).
+      pruneIfEmpty(key)
       return
     }
 
@@ -245,10 +317,28 @@ public final class ChatModel: ObservableObject {
       // race a still-live previous child. `shutdown` is idempotent, so this
       // is a no-op beyond waiting when the controller's own reap already won.
       _ = await controller.shutdown(.forced)
+      // Capture whatever the child said on stderr before startup failed —
+      // often the only clue why (e.g. a bad CLI flag, a missing agent) — and
+      // only then decide whether the placeholder state is worth keeping.
+      await captureRetention(from: controller, key: key)
+      pruneIfEmpty(key)
       guard generation == connectionGeneration else { return }
       connectionError = message
       isConnected = false
       self.controller = nil
+    }
+  }
+
+  /// Drops an empty placeholder state left behind by a transition that never
+  /// reached `SESSION` — otherwise a `.new` request's synthesized
+  /// `"new:<UUID>"` key (moved out of `states` only by `adopt()`) survives
+  /// forever after a startup failure that captured no evidence, and every
+  /// retry mints a fresh UUID. Never prunes a state that carries real
+  /// evidence (a captured stderr tail, a read-only marker, …) — only one
+  /// that is still exactly the default.
+  private func pruneIfEmpty(_ key: String) {
+    if states[key] == ConversationState() {
+      states[key] = nil
     }
   }
 
@@ -354,8 +444,14 @@ public final class ChatModel: ObservableObject {
     let policy: ShutdownPolicy = .graceful(
       cancelRunningTurn: cancelRunningTurn ? turn.opID : nil)
     let outcome = await controller.shutdown(policy)
+    await captureRetention(from: controller, key: conversationKey)
     self.controller = nil
     isConnected = false
+    // Minor 16: `detach()` already reset the live-turn fields on its own
+    // teardown path; `disconnect` must too, or the model keeps reporting a
+    // running turn (and a live watchdog) against a controller that is
+    // already `nil`.
+    clearLiveState()
     if outcome == .remoteExecutionUnknown {
       mutate(conversationKey) { $0.executionMayContinue = true }
     }
@@ -400,6 +496,12 @@ public final class ChatModel: ObservableObject {
       if let sessionID = fatal.sessionID, !conversations.contains(where: { $0.id == sessionID }) {
         conversations.insert(ConversationRow(id: sessionID), at: 0)
       }
+      // The spec lists FATAL among the records that satisfy the malformed
+      // watchdog; the fatal golden also carries a TURN_END right after it
+      // (which disarms it anyway), but a FATAL is on its own already proof
+      // enough that nothing more is coming for this op.
+      watchdog?.cancel()
+      watchdog = nil
 
     case .cliExit(let reason, let exitCode, let sessionID):
       if let sessionID, !conversations.contains(where: { $0.id == sessionID }) {
@@ -418,12 +520,20 @@ public final class ChatModel: ObservableObject {
       armMalformedWatchdog(key: key)
 
     case .processExited(let status):
+      // `apply` is synchronous, so the capture has to be a spawned `Task` —
+      // but the controller reference must be hoisted out *before* `apply`
+      // returns and `controller` is set to `nil`, or there is nothing left
+      // for that `Task` to read from.
+      let priorController = controller
       reconcileDisconnection(
         summary: "The CLI process exited with status \(status).",
         sawCLIExit: false,
         key: key)
       controller = nil
       isConnected = false
+      if let priorController {
+        Task { await self.captureRetention(from: priorController, key: key) }
+      }
     }
   }
 
@@ -484,6 +594,16 @@ public final class ChatModel: ObservableObject {
       // and the malformed-record watchdog already tag. This is what makes the
       // outcome visible even for a turn that produced no agent bubble at all
       // (an error before any TEXT_MESSAGE_CONTENT/END).
+      //
+      // Deliberately unconditional, not an `else` of the branch above: a
+      // turn WITH an agent bubble gets tagged on both the bubble and its
+      // originating user item, so `possibly incomplete` (for example) can
+      // show twice in the transcript. That duplication is accepted here as
+      // the safer default — the user item is the one guaranteed to exist for
+      // every turn, so it must always carry the tag on its own; whether a
+      // rendered row should suppress a tag it can see already shown on its
+      // paired bubble is a display decision for Task 7, not a data decision
+      // for this model.
       if !tags.isEmpty {
         mutate(key) { state in
           if let index = state.items.firstIndex(where: { $0.id == end.opID }) {
@@ -501,6 +621,13 @@ public final class ChatModel: ObservableObject {
         "Turn \(end.opID) ended: \(end.outcome.wireValue)", raw: end.error, key: key)
     }
 
+    // Deliberately outside the `turn.opID == end.opID` branch above: a
+    // TURN_END for an op that is no longer the current turn (the watchdog
+    // already idled it, or it is simply a late, unrelated record on this
+    // connection) still means the protocol could not assert the remote side
+    // stopped, and treating any uncertain TURN_END on this connection as the
+    // session's own uncertainty is the conservative reading — never clearing
+    // the marker on an unrelated TURN_END would be the unsafe alternative.
     if end.marksSessionUncertain {
       mutate(key) {
         $0.executionMayContinue = true
@@ -513,8 +640,13 @@ public final class ChatModel: ObservableObject {
     if let opID, pending.cancel?.opID == opID {
       pending.cancel = nil
       let applied = result["applied"]
+      // An absent key (`nil`) means the same thing as an explicit `null`:
+      // the server did not say. `applied?.isNull` alone misses the absent
+      // case — optional chaining on a `nil` `JSONValue?` yields `nil`, not
+      // `true` — and used to fall into the "unknown" wording below anyway,
+      // just phrased as if the key had been present and simply unreadable.
       appendActivity(
-        applied?.isNull == true
+        applied == nil || applied?.isNull == true
           ? "Cancel delivered; whether it applied is unknown."
           : "Cancel delivered (applied: \(applied?.boolValue.map(String.init) ?? "unknown")).",
         raw: result, key: key)
@@ -587,10 +719,7 @@ public final class ChatModel: ObservableObject {
         $0.uncertainOpID = self.turn.opID
       }
     }
-    turn = .idle
-    pending = PendingCommands()
-    watchdog?.cancel()
-    watchdog = nil
+    clearLiveState()
     mutate(key) { $0.lastDisconnection = summary }
     if sawCLIExit { isConnected = false }
     Task { await self.refreshConversations() }
@@ -613,6 +742,9 @@ public final class ChatModel: ObservableObject {
         state.uncertainOpID = opID
       }
       self.turn = .idle
+      // The send this op reserved can never be correlated to anything now —
+      // its connection has stopped producing usable records.
+      self.sendTexts.removeValue(forKey: opID)
     }
   }
 

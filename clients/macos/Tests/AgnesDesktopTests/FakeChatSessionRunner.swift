@@ -9,7 +9,7 @@ import Foundation
 /// — a fake that can express an impossible record proves nothing.
 ///
 /// `@unchecked Sendable`: every piece of shared mutable state (`continuation`,
-/// `commands`, `shutdowns`, `stdinLimits`, `starts`, and the three
+/// `commands`, `shutdowns`, `stdinLimits`, `starts`, and the four
 /// test-configuration properties below) is stored privately and reached only
 /// through `lock`; nothing bypasses it, including from the `Writer` and the
 /// closures handed to `ChatConnection`.
@@ -22,12 +22,17 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   private var starts = 0
   private let startError: ChatStartupError?
   private var _stderrText = ""
+  private var _retainedBytes = 0
   private var _shutdownOutcome: ShutdownOutcome = .graceful
   private var _sendError: ChatCommandError?
 
   var stderrText: String {
     get { lock.withLock { _stderrText } }
     set { lock.withLock { _stderrText = newValue } }
+  }
+  var retainedBytes: Int {
+    get { lock.withLock { _retainedBytes } }
+    set { lock.withLock { _retainedBytes = newValue } }
   }
   var shutdownOutcome: ShutdownOutcome {
     get { lock.withLock { _shutdownOutcome } }
@@ -67,7 +72,7 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
         return self.shutdownOutcome
       },
       stderrTail: { [weak self] in self?.stderrText ?? "" },
-      retainedStdoutBytes: { 0 }
+      retainedStdoutBytes: { [weak self] in self?.retainedBytes ?? 0 }
     )
   }
 

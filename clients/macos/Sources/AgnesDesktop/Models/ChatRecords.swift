@@ -185,6 +185,9 @@ public struct ChatSessionInfo: Equatable, Sendable {
   }
 
   public var isArchived: Bool { state == "archived" }
+  /// The one place "active" is spelled — `canSend` reads this instead of
+  /// re-testing `state == "active"` itself.
+  public var isSendable: Bool { state == "active" }
 }
 
 public struct ChatTurnEnd: Equatable, Sendable {
@@ -441,6 +444,14 @@ public enum ChatRecordDecoder {
       // position within the message array is stable across those, unlike a
       // random id, so a message missing `id` still keeps one place in the
       // transcript rather than a new bubble every time.
+      //
+      // Residual weakness (should not be reachable: the server always sends
+      // `id`): this positional id is shared by `SESSION` and the `history`
+      // `OP_RESULT` (`decodeHistoryResult` below), and the history window is
+      // capped at the last N messages — once that window slides, `hist-0`
+      // names a different message than it used to. Task 6's reconciliation
+      // should key its diffing on `(role, createdAt, content)` for any row
+      // with this synthetic id shape rather than trusting id stability alone.
       id: value["id"]?.stringValue ?? "hist-\(index)",
       role: value["role"]?.stringValue ?? "unknown",
       content: value["content"]?.stringValue ?? "",
