@@ -936,6 +936,52 @@
         "file": "app/web/templates/catalog_package_detail.html",
         "selector": null
       }
+    },
+    "chats.default_agent": {
+      "text": "Default agent",
+      "vars": [],
+      "web": {
+        "file": "app/web/router.py",
+        "selector": null
+      }
+    },
+    "common.time_just_now": {
+      "text": "just now",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/datetime.js",
+        "selector": null
+      }
+    },
+    "common.time_minutes_ago": {
+      "text": "{minutes}m ago",
+      "vars": [
+        "minutes"
+      ],
+      "web": {
+        "file": "app/web/static/js/datetime.js",
+        "selector": null
+      }
+    },
+    "common.time_hours_ago": {
+      "text": "{hours}h ago",
+      "vars": [
+        "hours"
+      ],
+      "web": {
+        "file": "app/web/static/js/datetime.js",
+        "selector": null
+      }
+    },
+    "common.time_days_ago": {
+      "text": "{days}d ago",
+      "vars": [
+        "days"
+      ],
+      "web": {
+        "file": "app/web/static/js/datetime.js",
+        "selector": null
+      }
     }
   },
   "desktop_only": {
@@ -1126,7 +1172,7 @@
     "chats.delete_permanently": {
       "text": "Delete permanently",
       "vars": [],
-      "rationale": "The web has no separate soft/permanent delete distinction on chats.html — destroy() always hits the /permanent endpoint — so there is no verbatim web menu label for this desktop-only action, offered only from the archived view per spec 3.5."
+      "rationale": "The web has no separate soft/permanent delete distinction on chats.html — destroy() always hits the /permanent endpoint — so there is no verbatim web menu label for this desktop-only action, offered only from the archived view per spec 3.5. Reused verbatim for the confirmation dialog's title and confirm-button text too: the web's own permanent-delete dialog (chats_page.js::confirmDelete) titles itself \"Delete this conversation?\" with a \"Delete\" button, but that dialog belongs to the web's ordinary (always-permanent) Delete — there is no web dialog for *this* action to be verbatim with, so one desktop string fills all three roles rather than inventing two more unverifiable ones."
     },
     "desktop.library_access_locked": {
       "text": "Locked",
@@ -1184,6 +1230,13 @@
       "text": "Try again",
       "vars": [],
       "rationale": "Generic retry-button label matching the web's own retry-button convention (e.g. admin_access.js:1901's \"Try again\" button), not claimed as this exact surface's verbatim web copy."
+    },
+    "chats.showing_first_n": {
+      "text": "Showing the first {n} conversations",
+      "vars": [
+        "n"
+      ],
+      "rationale": "Spec 5.3 pages chat sessions via --limit/--cursor, but next_cursor is still dropped by AgnesCLIOutputParser.parseChatSessions (Task 1 fix round 1, Important 2) and all three browse models (Library/Agents/Chats) cap at one page with no \"Load more\" — a deliberate deferral to the final fix wave (Task 6 review, Important 5), recorded here so a caller with more than pageSize conversations is told the list is truncated rather than reading 200 as the whole world."
     }
   }
 }

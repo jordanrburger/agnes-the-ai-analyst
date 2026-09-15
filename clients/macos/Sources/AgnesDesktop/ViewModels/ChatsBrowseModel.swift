@@ -49,6 +49,43 @@ public final class ChatsBrowseModel: ObservableObject {
     row.archived == true
   }
 
+  /// Fix round 1, Important 4: the web withholds Pin *and* Unpin on an
+  /// archived row in either direction (`chat_row_menu.js:218-221`: "No pin
+  /// item on an archived row, in either direction") — an archived row is a
+  /// state the web treats as "cannot be pinned", not merely "not currently
+  /// pinned".
+  public static func canPin(_ row: ConversationRow) -> Bool {
+    row.archived != true
+  }
+
+  /// The agent name for a row's `agentID`, resolved against the roster the
+  /// desktop already fetches (`AgnesCLIProviding.listAgents` /
+  /// `ChatModel.agents`) — the closest local equivalent to the web's
+  /// server-computed `agent_label` (`app/web/router.py:12709`), which
+  /// `agnes chat sessions --json` does not carry yet (Task 6 review,
+  /// Important 3 — the wire gap is raised cross-plan for server Task 5 to
+  /// add `agent_label` to that row). `nil` `agentID` matches the web's own
+  /// default ("Default agent" for a session with no agent); an id the
+  /// roster does not recognise renders as the raw id rather than guessing.
+  public static func agentLabel(for row: ConversationRow, agents: [AgentRow]) -> String {
+    guard let agentID = row.agentID else { return Vocabulary.chatsDefaultAgent }
+    return agents.first { $0.id == agentID }?.name ?? agentID
+  }
+
+  /// Fix round 1, Important 5 (ruling): spec 5.3's `--cursor` paging is
+  /// deferred to the final fix wave for all three browse models
+  /// (Library/Agents/Chats) — `AgnesCLIOutputParser.parseChatSessions`
+  /// still drops `next_cursor` (Task 1 fix round 1, Important 2), and
+  /// wiring a paged return type through `listChatSessions` touches
+  /// `ChatModelDirectory.refreshConversations` and every existing test
+  /// double, which is a merge-magnet edit better done once, covering all
+  /// three models together. Until then, `pageSize` is a silent display cap
+  /// unless a caller is told otherwise — `isAtPageCap` is what `ChatsView`
+  /// uses to show `Vocabulary.chatsShowingFirstN(n:)` rather than letting a
+  /// caller with more than `pageSize` conversations read 200 as the whole
+  /// list.
+  public var isAtPageCap: Bool { rows.count == Self.pageSize }
+
   public func refresh(executable: URL) async {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence
@@ -73,7 +110,12 @@ public final class ChatsBrowseModel: ObservableObject {
     }
   }
 
+  /// Fix round 1, Important 4: silently refuses on an archived row, same
+  /// belt-and-suspenders shape as `delete`'s `permanent` gate — the view
+  /// is expected to hide the control the same way, so reaching this guard
+  /// at all means the two have disagreed.
   public func setPinned(_ row: ConversationRow, on pinned: Bool, executable: URL) async {
+    guard Self.canPin(row) else { return }
     await mutate {
       try await self.cli.pinConversation(
         executable: executable, conversationID: row.id, pinned: pinned)
@@ -82,7 +124,10 @@ public final class ChatsBrowseModel: ObservableObject {
 
   public func rename(_ row: ConversationRow, to title: String, executable: URL) async {
     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
+    // Fix round 1, Minor 4: mirrors `chats_page.js:205`'s `title ===
+    // current` short-circuit — an unchanged title is a no-op, not a CLI
+    // round-trip and an `onConversationRenamed` fire for nothing.
+    guard !trimmed.isEmpty, trimmed != (row.title ?? "") else { return }
     await mutate {
       let updated = try await self.cli.renameConversation(
         executable: executable, conversationID: row.id, title: trimmed)
@@ -92,9 +137,29 @@ public final class ChatsBrowseModel: ObservableObject {
   }
 
   public func setArchived(_ row: ConversationRow, on archived: Bool, executable: URL) async {
-    await mutate {
-      try await self.cli.setConversationArchived(
-        executable: executable, conversationID: row.id, archived: archived)
+    // Fix round 1, Minor 7: `mutate`'s return tells us whether the archive
+    // call actually succeeded — a failed call must never fall through to
+    // the unpin follow-up or the local-removal line below (both of which
+    // used to run unconditionally, "correct by accident of the predicate"
+    // per the review, since a failed mutation leaves `rows` unchanged and
+    // the removal predicate then just happened not to match).
+    guard
+      let updated = await mutate({
+        try await self.cli.setConversationArchived(
+          executable: executable, conversationID: row.id, archived: archived)
+      })
+    else { return }
+    // Fix round 1, Important 4: mirrors `chats_page.js:131` — archiving a
+    // pinned row unpins it. The server's own answer to the archive call is
+    // trusted first (a server that already clears `pinned` on archive
+    // needs no follow-up); only a still-`pinned` row after an `archived:
+    // true` mutation gets an explicit unpin call, so a server that behaves
+    // correctly costs nothing extra.
+    if archived, updated.pinned == true {
+      await mutate {
+        try await self.cli.pinConversation(
+          executable: executable, conversationID: row.id, pinned: false)
+      }
     }
     // A row that just left this view's filter (unarchiving while viewing
     // Archived, or archiving while viewing the active list) leaves the list
@@ -131,8 +196,14 @@ public final class ChatsBrowseModel: ObservableObject {
     needsCLIUpdate = false
   }
 
-  private func mutate(_ body: @escaping () async throws -> ConversationRow) async {
-    guard !isMutating else { return }
+  /// Returns the server's updated row on success, `nil` on failure (a typed
+  /// error is recorded via `apply(_:)`, or `isMutating` was already true) —
+  /// callers that need to know whether the mutation actually happened
+  /// (`setArchived`'s unpin follow-up and its local-removal line) branch on
+  /// this instead of re-deriving success from `rows`' own state.
+  @discardableResult
+  private func mutate(_ body: @escaping () async throws -> ConversationRow) async -> ConversationRow? {
+    guard !isMutating else { return nil }
     isMutating = true
     defer { isMutating = false }
     do {
@@ -142,8 +213,10 @@ public final class ChatsBrowseModel: ObservableObject {
       }
       errorMessage = nil
       needsCLIUpdate = false
+      return updated
     } catch {
       apply(error)
+      return nil
     }
   }
 

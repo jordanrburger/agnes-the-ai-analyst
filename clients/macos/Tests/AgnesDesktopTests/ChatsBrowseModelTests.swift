@@ -252,4 +252,175 @@ final class ChatsBrowseModelTests: XCTestCase {
 
     XCTAssertEqual(model.rows.map(\.id), ["s2"])
   }
+
+  // MARK: - Fix round 1
+
+  /// Fix round 1, Important 4: the web withholds Pin/Unpin on an archived
+  /// row in both directions.
+  func testPinIsWithheldOnAnArchivedRow() {
+    XCTAssertFalse(ChatsBrowseModel.canPin(ConversationRow(id: "a", archived: true)))
+    XCTAssertTrue(ChatsBrowseModel.canPin(ConversationRow(id: "b", archived: false)))
+    XCTAssertTrue(ChatsBrowseModel.canPin(ConversationRow(id: "c", archived: nil)))
+  }
+
+  /// Fix round 1, Important 4: `setPinned` refuses on an archived row —
+  /// the model's own backstop, mirroring `delete`'s `permanent` gate.
+  func testSetPinnedIsRefusedOnAnArchivedRow() async throws {
+    let (model, cli) = await loaded()
+    model.showsArchived = true
+    await model.refresh(executable: executable)
+    let row = try XCTUnwrap(model.rows.first { $0.id == "s3" })
+
+    await model.setPinned(row, on: true, executable: executable)
+
+    XCTAssertTrue(cli.pinCalls.isEmpty)
+  }
+
+  /// Fix round 1, Important 4: archiving a row the server did NOT already
+  /// unpin (its returned row still says `pinned: true`) triggers an
+  /// explicit follow-up unpin call, mirroring `chats_page.js:131`.
+  func testArchivingAPinnedRowUnpinsItWhenTheServerDidNotAlready() async throws {
+    let (model, cli) = await loaded()
+    // s1 starts pinned; the archive verb's answer still says pinned: true —
+    // the server did not clear it on its own.
+    cli.conversationRowResultsQueue = [
+      .success(ConversationRow(id: "s1", pinned: true, archived: true)),
+      .success(ConversationRow(id: "s1", pinned: false, archived: true)),
+    ]
+    let row = try XCTUnwrap(model.rows.first { $0.id == "s1" })
+
+    await model.setArchived(row, on: true, executable: executable)
+
+    XCTAssertEqual(cli.archiveCalls.map(\.id), ["s1"])
+    XCTAssertEqual(cli.pinCalls.map { ($0.id, $0.pinned) }.map(Pair.init), [Pair("s1", false)])
+  }
+
+  /// Fix round 1, Important 4 (no extra call needed): a server that already
+  /// clears `pinned` on archive gets no follow-up unpin call.
+  func testArchivingAPinnedRowMakesNoExtraCallWhenTheServerAlreadyUnpinned() async throws {
+    let (model, cli) = await loaded()
+    cli.conversationRowResult = .success(ConversationRow(id: "s1", pinned: false, archived: true))
+    let row = try XCTUnwrap(model.rows.first { $0.id == "s1" })
+
+    await model.setArchived(row, on: true, executable: executable)
+
+    XCTAssertTrue(cli.pinCalls.isEmpty)
+  }
+
+  /// Fix round 1, Minor 4: an unchanged title is a no-op, mirroring
+  /// `chats_page.js:205`'s `title === current` short-circuit.
+  func testRenameToTheUnchangedTitleIsANoOp() async throws {
+    let (model, cli) = await loaded()
+    let row = try XCTUnwrap(model.rows.first { $0.id == "s2" })
+    await model.rename(row, to: row.title ?? "", executable: executable)
+    XCTAssertTrue(cli.renameCalls.isEmpty)
+  }
+
+  /// Fix round 1, Important 1: a mutation failure over an already-loaded
+  /// list must leave `rows` untouched — the failure surfaces only as
+  /// `errorMessage`, which the view then banners over the still-visible
+  /// rows instead of replacing them.
+  func testMutationFailureOverALoadedListLeavesRowsIntact() async throws {
+    let (model, cli) = await loaded()
+    let countBefore = model.rows.count
+    cli.conversationRowResult = .failure(
+      AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom"))
+    let row = try XCTUnwrap(model.rows.first { $0.id == "s2" })
+
+    await model.setPinned(row, on: true, executable: executable)
+
+    XCTAssertEqual(model.rows.count, countBefore)
+    XCTAssertNotNil(model.errorMessage)
+  }
+
+  /// Fix round 1, Minor 7: `setArchived`'s local removal must not fire when
+  /// the underlying CLI call failed — a failed archive leaves the row
+  /// exactly where it was, not vanished from a list it never actually left.
+  func testSetArchivedDoesNotRemoveTheRowWhenTheCLICallFails() async throws {
+    let (model, cli) = await loaded()
+    cli.conversationRowResult = .failure(
+      AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom"))
+    let row = try XCTUnwrap(model.rows.first { $0.id == "s2" })
+
+    await model.setArchived(row, on: true, executable: executable)
+
+    XCTAssertTrue(model.rows.contains { $0.id == "s2" })
+    XCTAssertNotNil(model.errorMessage)
+  }
+
+  /// Fix round 1, Minor 7: a successful delete resets `needsCLIUpdate`.
+  func testDeleteResetsNeedsCLIUpdateOnSuccess() async throws {
+    let (model, cli) = await loaded()
+    // Put the model into the needsCLIUpdate state first.
+    cli.conversationRowResult = .failure(
+      AgnesCLIError.typed(code: "command_unavailable", message: "No such command."))
+    let row = try XCTUnwrap(model.rows.first { $0.id == "s2" })
+    await model.setPinned(row, on: true, executable: executable)
+    XCTAssertTrue(model.needsCLIUpdate)
+
+    await model.delete(row, permanent: false, executable: executable)
+
+    XCTAssertFalse(model.needsCLIUpdate)
+  }
+
+  /// `agentLabel` resolves against the roster by id, falls back to the
+  /// web's own default label when there is no agent, and to the raw id
+  /// when the roster does not recognise it (fix round 1, Important 3).
+  func testAgentLabelResolvesAgainstTheRoster() {
+    let agents = [AgentRow(id: "ag_1", slug: "sales", name: "Sales Agent")]
+    XCTAssertEqual(
+      ChatsBrowseModel.agentLabel(for: ConversationRow(id: "a", agentID: "ag_1"), agents: agents),
+      "Sales Agent")
+    XCTAssertEqual(
+      ChatsBrowseModel.agentLabel(for: ConversationRow(id: "b", agentID: nil), agents: agents),
+      Vocabulary.chatsDefaultAgent)
+    XCTAssertEqual(
+      ChatsBrowseModel.agentLabel(for: ConversationRow(id: "c", agentID: "ag_unknown"), agents: agents),
+      "ag_unknown")
+  }
+
+  /// Fix round 1, Important 5: `isAtPageCap` is what the view uses to show
+  /// the "Showing the first N conversations" disclosure.
+  func testIsAtPageCapReflectsTheRowCount() async {
+    let cli = ChatTestCLI()
+    cli.sessions = (0..<ChatsBrowseModel.pageSize).map {
+      ConversationRow(id: "s\($0)", archived: false)
+    }
+    let model = ChatsBrowseModel(cli: cli)
+    await model.refresh(executable: executable)
+    XCTAssertTrue(model.isAtPageCap)
+
+    cli.sessions = [ConversationRow(id: "only-one", archived: false)]
+    await model.refresh(executable: executable)
+    XCTAssertFalse(model.isAtPageCap)
+  }
+
+  /// Exercises `ChatTestCLI.conversationRowResultsQueue` (previously added
+  /// but unused — fix round 1, Minor 7): two sequential mutations get two
+  /// distinguishable answers.
+  func testSequentialMutationsCanGetDistinctQueuedAnswers() async throws {
+    let (model, cli) = await loaded()
+    cli.conversationRowResultsQueue = [
+      .success(ConversationRow(id: "s1", title: "First", archived: false)),
+      .success(ConversationRow(id: "s2", title: "Second", archived: false)),
+    ]
+    let first = try XCTUnwrap(model.rows.first { $0.id == "s1" })
+    let second = try XCTUnwrap(model.rows.first { $0.id == "s2" })
+
+    await model.rename(first, to: "renamed once", executable: executable)
+    await model.rename(second, to: "renamed twice", executable: executable)
+
+    XCTAssertEqual(model.rows.first { $0.id == "s1" }?.title, "First")
+    XCTAssertEqual(model.rows.first { $0.id == "s2" }?.title, "Second")
+  }
+}
+
+/// A tiny `Equatable` tuple stand-in — Swift tuples cannot conform to
+/// `Equatable` themselves, and this is used only to compare `(id, pinned)`
+/// pairs collected from `ChatTestCLI.pinCalls` in one assertion.
+private struct Pair: Equatable {
+  let id: String
+  let pinned: Bool
+  init(_ id: String, _ pinned: Bool) { self.id = id; self.pinned = pinned }
+  init(_ tuple: (id: String, pinned: Bool)) { self.init(tuple.id, tuple.pinned) }
 }

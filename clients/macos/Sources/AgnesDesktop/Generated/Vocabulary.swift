@@ -169,6 +169,17 @@ public enum Vocabulary {
   public static let libraryDetailMcpServers = "MCP servers"
   public static let libraryDetailUseCases = "When to use it"
   public static let libraryDetailTables = "Tables in this package"
+  public static let chatsDefaultAgent = "Default agent"
+  public static let commonTimeJustNow = "just now"
+  public static func commonTimeMinutesAgo(minutes: CustomStringConvertible) -> String {
+    "\(minutes)m ago"
+  }
+  public static func commonTimeHoursAgo(hours: CustomStringConvertible) -> String {
+    "\(hours)h ago"
+  }
+  public static func commonTimeDaysAgo(days: CustomStringConvertible) -> String {
+    "\(days)d ago"
+  }
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopDeveloper = "Developer"
@@ -222,6 +233,9 @@ public enum Vocabulary {
   public static let desktopLibraryLoadFailed = "Couldn't load your library."
   public static let desktopAgentsLoadFailed = "Couldn't load your agents."
   public static let desktopRetry = "Try again"
+  public static func chatsShowingFirstN(n: CustomStringConvertible) -> String {
+    "Showing the first \(n) conversations"
+  }
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -261,7 +275,7 @@ public enum Vocabulary {
     VocabularyException(key: "chats.column_agent", text: "Agent", rationale: "Same as chats.column_title: no table column header exists on the web for this list."),
     VocabularyException(key: "chats.column_last_message", text: "Last message", rationale: "Same as chats.column_title."),
     VocabularyException(key: "chats.column_messages", text: "Messages", rationale: "Same as chats.column_title."),
-    VocabularyException(key: "chats.delete_permanently", text: "Delete permanently", rationale: "The web has no separate soft/permanent delete distinction on chats.html — destroy() always hits the /permanent endpoint — so there is no verbatim web menu label for this desktop-only action, offered only from the archived view per spec 3.5."),
+    VocabularyException(key: "chats.delete_permanently", text: "Delete permanently", rationale: "The web has no separate soft/permanent delete distinction on chats.html — destroy() always hits the /permanent endpoint — so there is no verbatim web menu label for this desktop-only action, offered only from the archived view per spec 3.5. Reused verbatim for the confirmation dialog's title and confirm-button text too: the web's own permanent-delete dialog (chats_page.js::confirmDelete) titles itself \"Delete this conversation?\" with a \"Delete\" button, but that dialog belongs to the web's ordinary (always-permanent) Delete — there is no web dialog for *this* action to be verbatim with, so one desktop string fills all three roles rather than inventing two more unverifiable ones."),
     VocabularyException(key: "desktop.library_access_locked", text: "Locked", rationale: "Last-resort Access-cell label when a locked row carries no server label at all (spec 3.3 access model) — the server is expected to always send one, so this only guards a malformed response."),
     VocabularyException(key: "desktop.library_detail_version", text: "Version", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
     VocabularyException(key: "desktop.library_detail_tagline", text: "Tagline", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
@@ -273,5 +287,6 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.library_load_failed", text: "Couldn't load your library.", rationale: "The per-surface load-failure state (spec 3.3 principle: a failed fetch is never the empty state, mirrored from desktop.suggestions_failed's same rule for Chat). No single verified web string covers this desktop-only error surface."),
     VocabularyException(key: "desktop.agents_load_failed", text: "Couldn't load your agents.", rationale: "Same per-surface load-failure headline as desktop.library_load_failed, for the Agents screen (Task 5 fix round 1, Important 5) — the raw CLI/decoder message is demoted to secondary detail text, never the headline."),
     VocabularyException(key: "desktop.retry", text: "Try again", rationale: "Generic retry-button label matching the web's own retry-button convention (e.g. admin_access.js:1901's \"Try again\" button), not claimed as this exact surface's verbatim web copy."),
+    VocabularyException(key: "chats.showing_first_n", text: "Showing the first {n} conversations", rationale: "Spec 5.3 pages chat sessions via --limit/--cursor, but next_cursor is still dropped by AgnesCLIOutputParser.parseChatSessions (Task 1 fix round 1, Important 2) and all three browse models (Library/Agents/Chats) cap at one page with no \"Load more\" — a deliberate deferral to the final fix wave (Task 6 review, Important 5), recorded here so a caller with more than pageSize conversations is told the list is truncated rather than reading 200 as the whole world."),
   ]
 }
