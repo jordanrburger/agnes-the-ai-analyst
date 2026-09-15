@@ -51,6 +51,10 @@ final class ChatModelDirectoryTests: XCTestCase {
     // never arrives at all.
     XCTAssertGreaterThanOrEqual(
       model.appliedRecordCount, count, "records never arrived", file: file, line: line)
+    // As in `ChatModelTests`: a delta applied within the same throttle window
+    // as a prior flush is published by a scheduled flush, not a synchronous
+    // one — await it so `currentState` is settled for the caller's assertions.
+    await model.awaitPendingFlushForTesting()
   }
 
   private func turnEndLine(

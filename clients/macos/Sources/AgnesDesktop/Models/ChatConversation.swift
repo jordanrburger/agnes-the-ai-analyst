@@ -7,8 +7,10 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
   public var agentID: String?
   public var surface: String?
   public var lastMessageAt: String?
-  public var messageCount: Int
-  public var pinned: Bool
+  /// `nil` when the listing row did not carry this field — never coerced to
+  /// `0`/`false`, which would read as a real, known value (Task 6 Finding 10).
+  public var messageCount: Int?
+  public var pinned: Bool?
 
   public init(
     id: String,
@@ -16,8 +18,8 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
     agentID: String? = nil,
     surface: String? = nil,
     lastMessageAt: String? = nil,
-    messageCount: Int = 0,
-    pinned: Bool = false
+    messageCount: Int? = nil,
+    pinned: Bool? = nil
   ) {
     self.id = id
     self.title = title

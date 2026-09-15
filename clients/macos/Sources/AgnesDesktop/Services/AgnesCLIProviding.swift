@@ -448,8 +448,8 @@ enum AgnesCLIOutputParser {
         agentID: row["agent_id"]?.stringValue,
         surface: row["surface"]?.stringValue,
         lastMessageAt: row["last_message_at"]?.stringValue,
-        messageCount: row["message_count"]?.intValue ?? 0,
-        pinned: row["pinned"]?.boolValue ?? false
+        messageCount: row["message_count"]?.intValue,
+        pinned: row["pinned"]?.boolValue
       )
     }
   }

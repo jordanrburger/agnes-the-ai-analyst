@@ -404,6 +404,27 @@ final class AgnesCLIClientTests: XCTestCase {
     }
   }
 
+  func testListChatSessionsLeavesMessageCountAndPinnedNilWhenTheRowOmitsThem() async throws {
+    let body = """
+      [
+        {"id": "s1", "title": "Revenue", "agent_id": "a1", "message_count": 4, "pinned": true},
+        {"id": "s2", "title": "No counters"}
+      ]
+      """
+    let runner = StubRunner(outputs: [
+      .success(.init(exitCode: 0, standardOutput: body, standardError: ""))
+    ])
+    let client = AgnesCLIClient(runner: runner)
+
+    let rows = try await client.listChatSessions(executable: executable, limit: nil)
+
+    XCTAssertEqual(rows.map(\.id), ["s1", "s2"])
+    XCTAssertEqual(rows[0].messageCount, 4)
+    XCTAssertEqual(rows[0].pinned, true)
+    XCTAssertNil(rows[1].messageCount, "an omitted field must stay unknown, never a fake 0")
+    XCTAssertNil(rows[1].pinned, "an omitted field must stay unknown, never a fake false")
+  }
+
   func testCancelForwardsOnlyTheRequestedProcessID() async throws {
     let runner = BlockingRunner()
     let client = AgnesCLIClient(runner: runner)

@@ -1,12 +1,15 @@
 import Foundation
 
-struct AgentMarkdownListItem: Equatable, Sendable {
+// `public`: `ChatMarkdownCache.blocks(...)` (Task 7) returns `[AgentMarkdownBlock]`
+// from a public actor, and a public API cannot expose an internal type in its
+// signature.
+public struct AgentMarkdownListItem: Equatable, Sendable {
   let level: Int
   let ordinal: Int?
   let text: String
 }
 
-enum AgentMarkdownBlock: Equatable, Sendable {
+public enum AgentMarkdownBlock: Equatable, Sendable {
   case heading(level: Int, text: String)
   case paragraph(String)
   case list(ordered: Bool, items: [AgentMarkdownListItem])

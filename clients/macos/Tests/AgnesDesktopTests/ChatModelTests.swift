@@ -62,6 +62,11 @@ final class ChatModelTests: XCTestCase {
       }
       try? await Task.sleep(nanoseconds: 1_000_000)
     }
+    // A delta that arrived within the same throttle window as a prior flush
+    // is applied to published state by a scheduled (not synchronous) flush —
+    // await it so callers can read `currentState` right after this call
+    // without racing the 30 Hz publish throttle.
+    await model.awaitPendingFlushForTesting()
   }
 
   /// Polls for the watchdog firing instead of a fixed sleep, for the

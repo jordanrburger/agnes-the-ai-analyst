@@ -161,6 +161,15 @@ public final class ChatModel: ObservableObject {
     return !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
+  /// A suggestion chip may only send when a fresh message could be sent.
+  public var canSendSuggestions: Bool {
+    guard controller != nil, isConnected, !isShuttingDown else { return false }
+    guard let session = sessionInfo, session.state == "active" else { return false }
+    let state = currentState
+    guard !state.isReadOnly, !state.executionMayContinue, state.lastFatal == nil else { return false }
+    return turn == .idle && pending.cancel == nil && pending.upload == nil
+  }
+
   /// The malformed-record watchdog offers a restart rather than a silent hang.
   public var canOfferRestart: Bool {
     currentState.executionMayContinue && controller != nil
@@ -610,8 +619,10 @@ public final class ChatModel: ObservableObject {
 
   private func applyTurnEnd(_ end: ChatTurnEnd, key: String) {
     var tags: [String] = []
-    if !end.streamComplete { tags.append("possibly incomplete") }
-    if end.droppedRecords > 0 { tags.append("\(end.droppedRecords) records dropped") }
+    if !end.streamComplete { tags.append(TranscriptTag.possiblyIncomplete) }
+    if end.droppedRecords > 0 {
+      tags.append(TranscriptTag.recordsDropped(end.droppedRecords))
+    }
     if end.outcome != .finished { tags.append(end.outcome.wireValue) }
 
     if turn.opID == end.opID {
@@ -759,10 +770,11 @@ public final class ChatModel: ObservableObject {
   }
 
   private func reconcileDisconnection(summary: String, sawCLIExit: Bool, key: String) {
+    flushDeltas(key: key)
     let hadTurn = turn.isActive
     if hadTurn {
-      var tags = ["cancelled_locally", "unknown"]
-      if !sawCLIExit { tags.append("interrupted (no CLI_EXIT)") }
+      var tags = [TranscriptTag.cancelledLocally, TranscriptTag.unknown]
+      if !sawCLIExit { tags.append(TranscriptTag.interruptedNoCLIExit) }
       closeOpenItem(replacingWith: nil, tags: tags, key: key)
       if let opID = turn.opID {
         mutate(key) { state in
@@ -790,10 +802,10 @@ public final class ChatModel: ObservableObject {
       try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
       guard !Task.isCancelled, let self, self.turn.opID == opID else { return }
       self.closeOpenItem(
-        replacingWith: nil, tags: ["interrupted (malformed record)"], key: key)
+        replacingWith: nil, tags: [TranscriptTag.interruptedMalformedRecord], key: key)
       self.mutate(key) { state in
         if let index = state.items.firstIndex(where: { $0.id == opID }) {
-          state.items[index].tags.append("interrupted (malformed record)")
+          state.items[index].tags.append(TranscriptTag.interruptedMalformedRecord)
         }
         state.executionMayContinue = true
         state.uncertainOpID = opID
@@ -807,25 +819,51 @@ public final class ChatModel: ObservableObject {
 
   // MARK: - Transcript helpers
 
+  private var deltaBuffer: [String: String] = [:]
+  private var throttle = TranscriptPublishThrottle()
+  private var flushTask: Task<Void, Never>?
+
   private func appendDelta(_ delta: String, key: String) {
     guard !delta.isEmpty else { return }
-    if let openID = openAgentItemID {
-      mutate(key) { state in
-        guard let index = state.items.firstIndex(where: { $0.id == openID }) else { return }
-        state.items[index].text += delta
-        state.items[index].revision += 1
-      }
-    } else {
+    if openAgentItemID == nil {
       let id = "agent-\(UUID().uuidString)"
       openAgentItemID = id
       turnAgentItemID = id
       appendItem(
-        TranscriptItem(id: id, kind: .agent, role: "assistant", text: delta, isOpen: true),
-        key: key)
+        TranscriptItem(id: id, kind: .agent, role: "assistant", text: "", isOpen: true), key: key)
+    }
+    guard let openID = openAgentItemID else { return }
+    deltaBuffer[openID, default: ""] += delta
+
+    if throttle.shouldPublish() {
+      flushDeltas(key: key)
+    } else if flushTask == nil {
+      flushTask = Task { [weak self] in
+        try? await Task.sleep(
+          nanoseconds: UInt64(TranscriptPublishThrottle.interval * 1_000_000_000))
+        self?.flushTask = nil
+        self?.flushDeltas(key: key)
+      }
+    }
+  }
+
+  /// Also called before any transition that reads the item's text (closing it,
+  /// finalizing a turn, disconnecting), so no delta is ever lost to the timer.
+  func flushDeltas(key: String) {
+    guard !deltaBuffer.isEmpty else { return }
+    let pendingDeltas = deltaBuffer
+    deltaBuffer = [:]
+    mutate(key) { state in
+      for (id, text) in pendingDeltas {
+        guard let index = state.items.firstIndex(where: { $0.id == id }) else { continue }
+        state.items[index].text += text
+        state.items[index].revision += 1
+      }
     }
   }
 
   private func closeOpenItem(replacingWith content: String?, tags: [String], key: String) {
+    flushDeltas(key: key)
     guard let openID = openAgentItemID else {
       if let content, !content.isEmpty {
         let id = "agent-\(UUID().uuidString)"
@@ -902,4 +940,12 @@ public final class ChatModel: ObservableObject {
   /// Used by `ChatModelDirectory.swift`'s `refreshHistory`, `upload` and
   /// `cancelUncertainTurn` to reserve an op id the same way `send()` does.
   func nextOpID() -> String { opIDs.next() }
+
+  /// Test seam: awaits any throttled flush the last delta scheduled but did
+  /// not run synchronously, so a test can observe the coalesced text right
+  /// after a delta burst instead of sleeping a fixed amount. A no-op when
+  /// nothing is scheduled (`flushTask` is `nil`).
+  func awaitPendingFlushForTesting() async {
+    await flushTask?.value
+  }
 }
