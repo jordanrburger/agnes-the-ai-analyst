@@ -1,6 +1,9 @@
 ### Added
 
 - `LLMQuotaExhaustedError` — an exhausted provider budget is now its own error type instead of being reported as `LLMUnsupportedError` / "request rejected by the provider". Anthropic signals a spent workspace budget as a plain `400 invalid_request_error`, indistinguishable by type from a malformed request, so an operator was sent hunting for a request defect that did not exist while the one actionable fact — when access returns — read as incidental detail. The new type keeps the provider's wording (which carries the reset instant) and is not retried, since a spend cap clears on a billing boundary rather than in seconds. An unrecognised quota wording still raises `LLMUnsupportedError`, exactly as before.
+
+### Fixed
+
 - **A builder turn that hits the spend cap stops telling the author to try
   again.** `builder_core.turn_failure` maps every LLM failure to a named kind,
   but the new quota type was not among them, so an exhausted budget arrived as
