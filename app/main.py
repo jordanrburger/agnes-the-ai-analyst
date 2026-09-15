@@ -1099,6 +1099,10 @@ async def lifespan(app):
 
     validate_deployment()
 
+    from app.startup_guards import validate_publications
+
+    validate_publications()
+
     # Opt-in OTLP trace export (docs/observability.md → "OpenTelemetry
     # export"). Idempotent: setup_logging already tried at import; this
     # repeat catches an endpoint that only reached the environment later.

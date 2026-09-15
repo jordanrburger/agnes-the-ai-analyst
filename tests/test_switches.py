@@ -440,3 +440,11 @@ class TestBackwardCompatibility:
                 "non-bool default needs its own render path first (the `experience` select "
                 "above shows the pattern)"
             )
+
+
+def test_publications_switch_is_locked_and_restart_effect():
+    s = get_switch("publications")
+    assert s.config_keys == ("publications", "enabled")
+    assert s.env_var == "AGNES_PUBLICATIONS_ENABLED"
+    assert s.default is False and s.kind == "bool" and s.effect == "restart"
+    assert s.editable is False and "publications.host" in s.lock_reason
