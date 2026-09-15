@@ -127,3 +127,29 @@ def validate_deployment() -> None:
             + "\n  - ".join(problems)
             + "\nSee docs/DEPLOYMENT.md#multi-process."
         )
+
+
+def validate_publications() -> None:
+    """Refuse to boot with `publications.enabled` but no host, no bucket, no
+    boto3 or a DuckDB app-state backend — the feature is PG-only and has no
+    same-origin or local-disk fallback by design (spec §17)."""
+    from app.instance_config import publications_config, publications_object_store_config
+
+    cfg = publications_config()
+    if not cfg["enabled"]:
+        return
+    problems: list[str] = []
+    if not cfg["host"]:
+        problems.append("publications.host must be set (a DNS name under the instance wildcard)")
+    if publications_object_store_config() is None:
+        problems.append("publications.object_store.bucket must be set")
+    from src.object_store import boto3
+
+    if boto3 is None:
+        problems.append("boto3 is not installed (pip install 'agnes[distribution]')")
+    if not _use_pg():
+        problems.append("app-state backend must be Postgres (publications is a PG-only feature)")
+    if problems:
+        raise DeploymentConfigError(
+            "publications_misconfigured:\n  - " + "\n  - ".join(problems) + "\nSee docs/publications.md."
+        )

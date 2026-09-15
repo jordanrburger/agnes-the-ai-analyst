@@ -374,6 +374,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="publications",
+        config_keys=("publications", "enabled"),
+        env_var="AGNES_PUBLICATIONS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Publications need a dedicated reader host (`publications.host`, a DNS name "
+            "under the instance's wildcard) and an object-store bucket "
+            "(`publications.object_store.bucket`); flipping the flag without them fails "
+            "startup. Configure both in instance.yaml and restart."
+        ),
+        description=(
+            "Publications: self-contained HTML/Markdown documents published at a stable "
+            "link on a dedicated host, with versions, proposals, inline comments, guests "
+            "and design systems. Off by default."
+        ),
+    ),
+    Switch(
         name="library_show_unverified_trust",
         config_keys=("library", "show_unverified_trust"),
         env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",

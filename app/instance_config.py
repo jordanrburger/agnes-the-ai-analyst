@@ -2,7 +2,7 @@
 
 import logging
 import os
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +21,7 @@ class InstanceConfigUnreadable(RuntimeError):
     """
 
 
-_instance_config: Optional[dict] = None
+_instance_config: dict | None = None
 # True once this process has successfully built a config. Gates the
 # unreadable-overlay refusal to startup — see `load_instance_config`.
 _loaded_once: bool = False
@@ -30,7 +30,7 @@ _loaded_once: bool = False
 # stops being readable, and it is the only thing that HAS the operator's
 # sections at that point — `_instance_config` is None by then, since
 # `load_instance_config` returns early whenever it is not.
-_last_good_config: Optional[dict] = None
+_last_good_config: dict | None = None
 
 # ``(mtime_ns, size)`` of the writable overlay the last time this process
 # built `_instance_config` from it (or ``None`` when no overlay file existed
@@ -41,7 +41,7 @@ _last_good_config: Optional[dict] = None
 # observed within seconds, with no restart and no explicit `reset_cache()`
 # call from the process that didn't handle the save. See
 # `_overlay_fingerprint`.
-_overlay_cache_fingerprint: Optional[tuple[int, int]] = None
+_overlay_cache_fingerprint: tuple[int, int] | None = None
 
 # ``id(_instance_config)`` at the moment this module itself last built and
 # cached it. The test suite widely relies on
@@ -55,7 +55,7 @@ _overlay_cache_fingerprint: Optional[tuple[int, int]] = None
 # returned as-is with no second-guessing. Deliberately not reset by
 # `reset_cache()` — an id that no longer matches `_instance_config` (which
 # `reset_cache()` sets to ``None``) is inert on its own.
-_last_built_instance_config_id: Optional[int] = None
+_last_built_instance_config_id: int | None = None
 
 # Why the static `CONFIG_DIR/instance.yaml` could not be loaded, if it could
 # not. A validation failure there is NOT fatal — the app boots on built-in
@@ -63,7 +63,7 @@ _last_built_instance_config_id: Optional[int] = None
 # the wrong name, with the wrong data source, and the only evidence is a log
 # line. `get_static_config_error()` exposes this for the admin UI to surface
 # — not wired up there yet.
-_static_config_error: Optional[str] = None
+_static_config_error: str | None = None
 
 # Keys already warned about once this process — see `_warn_once`. Process
 # lifetime, like `_loaded_once` above: a retired config value should log a
@@ -84,7 +84,7 @@ def _warn_once(key: str, message: str) -> None:
     logger.warning(message)
 
 
-def get_static_config_error() -> Optional[str]:
+def get_static_config_error() -> str | None:
     """Reason the static ``instance.yaml`` failed to load, or ``None``.
 
     Non-``None`` means the running instance is serving built-in defaults for
@@ -108,7 +108,7 @@ def get_static_config_error() -> Optional[str]:
     return _static_config_error
 
 
-def _overlay_fingerprint(path) -> Optional[tuple[int, int]]:
+def _overlay_fingerprint(path) -> tuple[int, int] | None:
     """``(mtime_ns, size)`` of ``path``, or ``None`` if it doesn't exist or
     can't be stat'd. A plain ``stat()`` — no read — so it works even while
     the file is unreadable to this process (0600 + uid mismatch): staleness
@@ -510,7 +510,7 @@ def coerce_flag_value(raw: Any, default: bool = False) -> bool:
     return str(raw).strip().lower() not in ("0", "false", "no", "off", "")
 
 
-def feature_enabled(*keys: str, env_var: Optional[str] = None, default: bool = False) -> bool:
+def feature_enabled(*keys: str, env_var: str | None = None, default: bool = False) -> bool:
     """Canonical feature-flag resolution used across Agnes (#1022).
 
     Resolution order: ``env_var`` (if given and present in ``os.environ``) >
@@ -535,8 +535,8 @@ def feature_enabled(*keys: str, env_var: Optional[str] = None, default: bool = F
 # Re-exported under the old name because `app/web/router.py` and
 # `app/api/admin.py` import it from here. `Switch` is a superset of the old
 # `FeatureFlag`, so every attribute those callers read still resolves.
-from app.switches import SWITCHES as FEATURE_FLAGS  # noqa: E402,F401
-from app.switches import Switch as FeatureFlag  # noqa: E402,F401
+from app.switches import SWITCHES as FEATURE_FLAGS  # noqa: F401
+from app.switches import Switch as FeatureFlag  # noqa: F401
 
 
 def get_data_source_type() -> str:
@@ -660,7 +660,7 @@ def get_gws_oauth_credentials() -> dict:
     try:
         from app.datasource_secrets import datasource_secret as _ds_secret
     except Exception:
-        _ds_secret = lambda _n: None  # noqa: E731
+        _ds_secret = lambda _n: None
 
     cid = (
         os.environ.get("AGNES_GWS_CLIENT_ID")
@@ -1588,8 +1588,7 @@ def get_atlassian_base_url() -> str:
     if raw is None:
         raw = get_value("instance", "atlassian", "base_url", default="")
     value = (raw or "").strip().rstrip("/")
-    if value.endswith("/wiki"):
-        value = value[: -len("/wiki")]
+    value = value.removesuffix("/wiki")
     return value
 
 
@@ -1806,7 +1805,7 @@ def get_data_apps_config() -> dict:
     return cfg
 
 
-def session_cookie_domain() -> Optional[str]:
+def session_cookie_domain() -> str | None:
     """``Domain`` attribute for the session cookie (``access_token``), or
     ``None`` for no ``Domain`` attribute at all — i.e. exactly today's
     pre-data-apps behavior (cookie scoped to the exact host that set it).
@@ -2324,7 +2323,7 @@ def distribution_signed_urls_mode() -> str:
     return value
 
 
-def distribution_object_store_config() -> Optional[dict]:
+def distribution_object_store_config() -> dict | None:
     """Resolved object-store connection config, or ``None`` when no bucket
     is configured (the store is simply not set up for this instance).
 
@@ -2378,6 +2377,111 @@ def distribution_object_store_config() -> Optional[dict]:
         "access_key": access_key,
         "secret_key": secret_key,
     }
+
+
+# --- Publications (spec docs/superpowers/specs/2026-09-15-publications- --
+# --- design.md, §16-17) ---------------------------------------------------
+
+_DEFAULT_PUBLICATIONS_OBJECT_STORE_PREFIX = "agnes/publications"
+
+_PUBLICATIONS_LIMIT_DEFAULTS: dict[str, int] = {
+    "max_html_bytes": 31457280,
+    "max_versions_per_day": 200,
+    "max_comments_per_hour": 100,
+    "max_live_versions": 50,
+    "max_proposed_versions": 50,
+    "max_concurrent_streams": 32,
+    "max_exports_per_hour": 20,
+    "max_invitations_per_publication": 20,
+    "diff_max_bytes": 2097152,
+}
+
+_PUBLICATIONS_DS_LIMIT_DEFAULTS: dict = {
+    "max_bundle_bytes": 2097152,
+    "max_per_owner": 20,
+    "max_versions": 50,
+    "max_versions_per_day": 20,
+    "max_tokens": 5000,
+    "max_token_depth": 16,
+    "max_alias_depth": 32,
+    "max_components": 100,
+    "max_component_bytes": 65536,
+    "max_guidance_bytes": 262144,
+    "max_palette": 12,
+    "max_description_chars": 500,
+    "max_font_links": 4,
+    "font_hosts": ["fonts.googleapis.com"],
+}
+
+
+def publications_config() -> dict:
+    """``publications:`` block — the Publications feature (spec 2026-09-15).
+
+    ``enabled`` is the switch ``publications``; ``host`` is the dedicated
+    reader hostname (REQUIRED when enabled, see ``validate_publications``).
+    """
+    raw = dict(get_value("publications", default={}) or {})
+    cfg = {
+        "enabled": bool(raw.get("enabled", False)),
+        "host": str(raw.get("host") or "").strip().lower().rstrip("."),
+        "external_access": str(raw.get("external_access") or "allow"),
+        "default_visibility": str(raw.get("default_visibility") or "instance"),
+        "reader_menu_default": bool(raw.get("reader_menu_default", True)),
+        "upload_grace_seconds": int(raw.get("upload_grace_seconds") or 900),
+        "invitation_ttl_days": int(raw.get("invitation_ttl_days") or 90),
+    }
+    env_enabled = os.environ.get("AGNES_PUBLICATIONS_ENABLED")
+    if env_enabled is not None:
+        cfg["enabled"] = coerce_flag_value(env_enabled, default=False)
+    env_host = os.environ.get("AGNES_PUBLICATIONS_HOST")
+    if env_host is not None:
+        cfg["host"] = env_host.strip().lower().rstrip(".")
+    env_ext = os.environ.get("AGNES_PUBLICATIONS_EXTERNAL_ACCESS")
+    if env_ext in ("allow", "deny"):
+        cfg["external_access"] = env_ext
+    if cfg["external_access"] not in ("allow", "deny"):
+        cfg["external_access"] = "allow"
+    if cfg["default_visibility"] not in ("instance", "public"):
+        cfg["default_visibility"] = "instance"
+    return cfg
+
+
+def publications_object_store_config() -> dict | None:
+    """Resolved bucket config for publication blobs, or ``None`` when no
+    bucket is configured. Same shape and ``*_env`` indirection as
+    ``distribution_object_store_config``; a separate namespace so the
+    publication bucket can differ from the parquet-distribution one."""
+
+    def _v(name: str, default=None):
+        return os.environ.get(f"AGNES_PUBLICATIONS_OBJECT_STORE_{name.upper()}") or get_value(
+            "publications", "object_store", name, default=default
+        )
+
+    bucket = (_v("bucket") or "").strip()
+    if not bucket:
+        return None
+    access_key_env = _v("access_key_env")
+    secret_key_env = _v("secret_key_env")
+    return {
+        "bucket": bucket,
+        "endpoint_url": (_v("endpoint_url") or "").strip() or None,
+        "prefix": (_v("prefix", _DEFAULT_PUBLICATIONS_OBJECT_STORE_PREFIX) or "").strip()
+        or _DEFAULT_PUBLICATIONS_OBJECT_STORE_PREFIX,
+        "region": (_v("region") or "").strip() or None,
+        "access_key": os.environ.get(access_key_env) if access_key_env else None,
+        "secret_key": os.environ.get(secret_key_env) if secret_key_env else None,
+    }
+
+
+def publications_limits() -> dict:
+    raw = dict(get_value("publications", "limits", default={}) or {})
+    out: dict = {k: int(raw.get(k, d)) for k, d in _PUBLICATIONS_LIMIT_DEFAULTS.items()}
+    ds_raw = dict(get_value("publications", "design_systems", default={}) or {})
+    out["design_systems"] = {
+        k: (list(ds_raw.get(k, d)) if isinstance(d, list) else int(ds_raw.get(k, d)))
+        for k, d in _PUBLICATIONS_DS_LIMIT_DEFAULTS.items()
+    }
+    return out
 
 
 #: The four per-feature SharePoint switches that `sharepoint.enabled` replaced.
@@ -2472,7 +2576,7 @@ def _conversation_export_endpoint_is_acceptable(endpoint: str) -> bool:
     return ok
 
 
-def get_conversation_export_config() -> Optional[dict]:
+def get_conversation_export_config() -> dict | None:
     """Resolved ``observability.conversation_export`` block (design
     2026-09-08 §3.12, Task 11) — the settings the scheduler's
     ``conversation-export`` tick and the worker job kind of the same name
