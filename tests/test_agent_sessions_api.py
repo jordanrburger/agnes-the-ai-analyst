@@ -1017,39 +1017,72 @@ def test_a_long_interactive_turn_renews_its_lease_and_still_blocks_a_competitor(
     """The 600 s TTL is wall-clock and was never renewed, while the runner's
     idle watchdog PAUSES during a human-input gate — so an interactive turn
     can legitimately outlive it and a competing POST would be admitted onto
-    the same runner (spec Decision 6)."""
-    from app.api import agent_sessions
+    the same runner (spec Decision 6).
 
-    renewals: list[tuple[str, str]] = []
+    Review finding 5: assert on the REAL `_renew_turn_lease` result and a
+    shrunk `_TURN_LOCK_TTL_S`, not merely that the helper was called — a
+    stub that always returned `False` must not make this test pass."""
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    renewal_results: list[bool] = []
     real_renew = agent_sessions._renew_turn_lease
 
     async def _recording_renew(lock_key, lock_holder):
-        renewals.append((lock_key, lock_holder))
-        return await real_renew(lock_key, lock_holder)
+        result = await real_renew(lock_key, lock_holder)
+        renewal_results.append(result)
+        return result
 
     monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _recording_renew)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_TTL_S", 0.2)  # shrunk: renewal must extend past this
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 0.2)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)  # renew on every tick
     monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
-    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.3)
+    # Long enough to outlast the competitor probe at 0.35s below, short
+    # enough that the request (the fake manager stalls after `ready` and
+    # never emits a terminal frame) does not hang the test.
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.6)
 
     session_id = _create_session(env, monkeypatch)
     manager = FakeManager(stall_after_ready=True)
     _patch_manager(monkeypatch, manager)
 
-    r = env["client"].post(
-        f"/api/v1/sessions/{session_id}/messages",
-        json={"input": "hi", "interactive": True},
-        headers=_auth(env["owner_token"]),
-    )
+    lock_key = f"agent-session-turn:{session_id}"
+
+    import threading
+
+    competitor_result: dict[str, bool] = {}
+
+    def _probe_after_original_ttl():
+        # The original (shrunk) TTL would have lapsed by 0.2s; probe well
+        # past it while the turn is still streaming (it ends via idle
+        # timeout only after 0.6s, i.e. well after this probe).
+        competitor_result["acquired"] = coordination().lease_acquire(lock_key, "competitor", ttl_s=600)
+
+    timer = threading.Timer(0.35, _probe_after_original_ttl)
+    timer.start()
+    try:
+        r = env["client"].post(
+            f"/api/v1/sessions/{session_id}/messages",
+            json={"input": "hi", "interactive": True},
+            headers=_auth(env["owner_token"]),
+        )
+    finally:
+        timer.cancel()
+
     assert r.status_code == 200
-    assert renewals, "the turn lease was never renewed"
-    assert all(k == f"agent-session-turn:{session_id}" for k, _ in renewals)
-    # One holder for the whole turn — a renewal under a fresh holder id would
-    # be an acquire race, not a renewal.
-    assert len({h for _, h in renewals}) == 1
+    assert renewal_results, "the turn lease was never renewed"
+    assert all(renewal_results), "a renewal attempt returned False under normal operation"
+    assert competitor_result.get("acquired") is False, (
+        "a competitor acquired the lease after the original (shrunk) TTL lapsed — renewal did not actually extend it"
+    )
+    coordination().lease_release(lock_key, "competitor")
 
 
 def test_a_lost_lease_ends_the_stream_with_lease_lost(env, monkeypatch):
+    """With the grace period ALSO shrunk to zero, the very first failed
+    renewal ends the stream — the grace period itself is covered separately
+    by the "blip then recovery" and "failures past the TTL" tests below."""
     from app.api import agent_sessions
 
     async def _always_lost(lock_key, lock_holder):
@@ -1057,6 +1090,7 @@ def test_a_lost_lease_ends_the_stream_with_lease_lost(env, monkeypatch):
 
     monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _always_lost)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 0.0)
     monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
     monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 30.0)
 
@@ -1075,6 +1109,161 @@ def test_a_lost_lease_ends_the_stream_with_lease_lost(env, monkeypatch):
     assert manager.detached == [session_id], "the sink must still be detached on the way out"
 
 
+def test_a_renewal_blip_then_recovery_keeps_the_turn_alive(env, monkeypatch):
+    """Review finding 3 (ruling): a failed renewal is retried every tick, and
+    the turn is NOT ended as long as a subsequent renewal succeeds before the
+    grace period (measured from the last successful renewal) elapses."""
+    from app.api import agent_sessions
+
+    calls = {"n": 0}
+    real_renew = agent_sessions._renew_turn_lease
+
+    async def _fail_once_then_succeed(lock_key, lock_holder):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return False
+        return await real_renew(lock_key, lock_holder)
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _fail_once_then_succeed)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)
+    # Grace period generous relative to the tick cadence: one failed tick
+    # must not exhaust it.
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 10.0)
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.3)
+
+    session_id = _create_session(env, monkeypatch)
+    manager = FakeManager(stall_after_ready=True)
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert calls["n"] >= 2, "the renewal was not retried after the first failure"
+    assert '"code": "lease_lost"' not in r.text, "a single renewal blip ended the turn"
+    # The stream still ends eventually (idle timeout here, since the fake
+    # manager stalls after `ready`), proving the turn wasn't just hung.
+    assert '"code": "idle_timeout"' in r.text
+
+
+def test_renewal_failures_past_the_ttl_grace_end_the_turn(env, monkeypatch):
+    """Review finding 3 (ruling): once failures persist long enough that the
+    lease, measured from the last successful renewal, would actually have
+    lapsed, the turn DOES end with `lease_lost` — the grace period is a
+    bounded tolerance, not unconditional forgiveness."""
+    from app.api import agent_sessions
+
+    async def _always_lost(lock_key, lock_holder):
+        return False
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _always_lost)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 0.05)
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 30.0)
+
+    session_id = _create_session(env, monkeypatch)
+    manager = FakeManager(stall_after_ready=True)
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert '"code": "lease_lost"' in r.text
+
+
+def test_a_continuously_streaming_turn_still_renews_every_tick(monkeypatch):
+    """Review finding 1 (Critical): a turn with NO quiet tick at all — every
+    heartbeat wait resolves early because a frame is already ready — must
+    still renew, and that renewal must actually extend the lease past the
+    original (shrunk) TTL. Drives `_event_stream` directly (no wholesale
+    replacement of `_renew_turn_lease` — it is wrapped, not stubbed) so this
+    exercises the real renewal call end to end."""
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.05)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_TTL_S", 0.2)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 0.2)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 1000.0)
+
+    renewal_results: list[bool] = []
+    real_renew = agent_sessions._renew_turn_lease
+
+    async def _recording_renew(lock_key, lock_holder):
+        result = await real_renew(lock_key, lock_holder)
+        renewal_results.append(result)
+        return result
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _recording_renew)
+
+    lock_key = "agent-session-turn:continuous-stream"
+    lock_holder = "holder-continuous"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=0.2)
+
+    class ContinuousSink:
+        """Never has a quiet tick: a frame is ready almost immediately every
+        time, for far longer than the (monkeypatched, tiny) original TTL."""
+
+        def __init__(self, n_frames: int):
+            self.n_frames = n_frames
+            self.i = 0
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self.i >= self.n_frames:
+                raise StopAsyncIteration
+            self.i += 1
+            await asyncio.sleep(0.005)  # faster than _SSE_HEARTBEAT_S
+            if self.i == self.n_frames:
+                return {"type": "done", "id": f"f{self.i}"}
+            return {"type": "token", "text": "x", "id": f"f{self.i}"}
+
+    class RecordingManager:
+        def __init__(self):
+            self.detached: list[str] = []
+
+        async def detach_sink(self, session_id, sink) -> None:
+            self.detached.append(session_id)
+
+    manager = RecordingManager()
+    sink = ContinuousSink(n_frames=80)  # ~80 * 5ms = 400ms > the 0.2s TTL
+
+    competitor_result: dict[str, bool] = {}
+
+    async def _drive():
+        gen = agent_sessions._event_stream(manager, "sess-continuous", sink, lock_key, lock_holder)
+        n_events = 0
+        async for _chunk in gen:
+            n_events += 1
+            if n_events == 60 and "acquired" not in competitor_result:
+                # ~300ms elapsed — comfortably past the original 200ms TTL.
+                competitor_result["acquired"] = coordination().lease_acquire(lock_key, "competitor", ttl_s=600)
+
+    asyncio.run(_drive())
+
+    assert renewal_results, "renewal was never attempted on a continuously streaming turn"
+    assert any(renewal_results), "no renewal attempt succeeded"
+    assert competitor_result.get("acquired") is False, (
+        "a competitor acquired the lease mid-stream even though renewal should have kept it "
+        "held past the original TTL — the renewal check must run every tick, not only on a "
+        "quiet (no-frame) tick"
+    )
+    assert manager.detached == ["sess-continuous"]
+    assert coordination().lease_owner(lock_key) is None
+
+
 def test_a_competing_post_during_an_in_flight_turn_is_409(env, monkeypatch):
     """The lock is held for the whole streamed turn, renewed or not."""
     session_id = _create_session(env, monkeypatch)
@@ -1091,6 +1280,122 @@ def test_a_competing_post_during_an_in_flight_turn_is_409(env, monkeypatch):
     )
     assert r.status_code == 409 and r.json()["detail"]["code"] == "turn_in_flight"
     coordination().lease_release(lock_key, "the-in-flight-turn")
+
+
+def test_renew_turn_lease_direct_branches(monkeypatch):
+    """Review finding 6: the real `_renew_turn_lease` helper's own branches —
+    never exercised by tests that stub it out wholesale."""
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.base import CoordinationUnavailable
+
+    class _RaisingBackend:
+        def lease_renew(self, name, holder_id, *, ttl_s):
+            raise CoordinationUnavailable("simulated transport failure")
+
+    class _DenyingBackend:
+        def lease_renew(self, name, holder_id, *, ttl_s):
+            return False
+
+    class _GrantingBackend:
+        def __init__(self):
+            self.seen_ttl_s = None
+
+        def lease_renew(self, name, holder_id, *, ttl_s):
+            self.seen_ttl_s = ttl_s
+            return True
+
+    monkeypatch.setattr(agent_sessions, "coordination", lambda: _RaisingBackend())
+    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) is False
+
+    monkeypatch.setattr(agent_sessions, "coordination", lambda: _DenyingBackend())
+    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) is False
+
+    granting = _GrantingBackend()
+    monkeypatch.setattr(agent_sessions, "coordination", lambda: granting)
+    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) is True
+    assert granting.seen_ttl_s == agent_sessions._TURN_LOCK_TTL_S
+
+
+def test_renew_turn_lease_lets_unexpected_exceptions_propagate(monkeypatch):
+    """Review finding 2: only `CoordinationUnavailable` is fail-closed — a
+    programming error (wrong signature, a broken backend refactor, ...) must
+    not be silently turned into a client-visible `lease_lost`."""
+    import asyncio
+
+    from app.api import agent_sessions
+
+    class _BrokenBackend:
+        def lease_renew(self, name, holder_id, *, ttl_s):
+            raise TypeError("simulated programming error")
+
+    monkeypatch.setattr(agent_sessions, "coordination", lambda: _BrokenBackend())
+    with pytest.raises(TypeError):
+        asyncio.run(agent_sessions._renew_turn_lease("k", "h"))
+
+
+def test_an_unexpected_renewal_exception_propagates_and_does_not_leak_the_pending_task(monkeypatch):
+    """Findings 2 + 4 together: when `_renew_turn_lease` raises something
+    other than `CoordinationUnavailable`, `_event_stream` must let it
+    propagate (not swallow it into `lease_lost`) AND must still drain the
+    pending `aiter.__anext__()` task on the way out — no leaked task, sink
+    still detached, lease still released."""
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    # Heartbeat small so the first tick (and thus the renewal check) fires
+    # promptly, even though the sink itself never resolves within the test.
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)  # renew on the very first tick
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 1000.0)
+
+    async def _broken_renew(lock_key, lock_holder):
+        raise RuntimeError("simulated broken renewal")
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _broken_renew)
+
+    lock_key = "agent-session-turn:exception-test"
+    lock_holder = "holder-exc"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
+
+    class HangingSink:
+        def __init__(self):
+            self.anext_cancelled = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            try:
+                await asyncio.sleep(1000)
+            except asyncio.CancelledError:
+                self.anext_cancelled = True
+                raise
+            raise StopAsyncIteration
+
+    class RecordingManager:
+        def __init__(self):
+            self.detached: list[str] = []
+
+        async def detach_sink(self, session_id, sink) -> None:
+            self.detached.append(session_id)
+
+    sink = HangingSink()
+    manager = RecordingManager()
+
+    async def _drive():
+        gen = agent_sessions._event_stream(manager, "sess-exc", sink, lock_key, lock_holder)
+        await gen.__anext__()
+
+    with pytest.raises(RuntimeError, match="simulated broken renewal"):
+        asyncio.run(_drive())
+
+    assert sink.anext_cancelled, "the pending aiter.__anext__() task leaked past the propagated exception"
+    assert manager.detached == ["sess-exc"]
+    assert coordination().lease_owner(lock_key) is None
 
 
 def test_client_disconnect_mid_tick_cancels_the_pending_frame_task_and_releases_the_lock(monkeypatch):

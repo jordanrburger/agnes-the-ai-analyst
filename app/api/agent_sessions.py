@@ -49,13 +49,21 @@ turns onto the same runner.
 The lease is RENEWED every `_TURN_LOCK_RENEW_S` while the response is open,
 because the TTL is wall-clock and the runner's idle watchdog pauses during a
 human-input gate — an interactive turn can legitimately outlive `_TURN_LOCK_
-TTL_S`. A failed renewal ends the stream with `RUN_ERROR{code: "lease_lost"}`
-rather than streaming on without the exclusivity the lock represents.
+TTL_S`. A renewal failure alone does not end the stream (a coordination blip
+is retried every tick); only once the lease would ACTUALLY have lapsed
+(`_TURN_LOCK_RENEW_GRACE_S` past the last successful renewal) does the stream
+end with `RUN_ERROR{code: "lease_lost"}`. Closing the stream at that point
+does not itself stop the runner — same as any other client disconnect, the
+runner keeps running and burning budget, and a competitor's `POST .../
+messages` can now legitimately start a second turn on it, since the
+exclusivity the lock represented is genuinely gone by then. A caller that
+wants the run itself to stop must still call `POST .../cancel`.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from collections.abc import AsyncIterator
@@ -83,6 +91,7 @@ from app.chat.manager import (
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
 from app.chat.types import Surface
+from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
@@ -118,8 +127,25 @@ _IDLE_TIMEOUT_S = 300.0
 #: turn can legitimately outlive the TTL and a competing POST would then be
 #: admitted onto the same runner. Well under the TTL so a couple of missed
 #: ticks (a slow event loop, a coordination blip) do not lose the lease
-#: (spec Decision 6).
-_TURN_LOCK_RENEW_S = 60
+#: (spec Decision 6). This check runs once per tick UNCONDITIONALLY — a turn
+#: that streams frames faster than `_SSE_HEARTBEAT_S` never has a quiet tick,
+#: and gating renewal on "no frame arrived this tick" would silently starve
+#: renewal for the entire duration of such a turn (review finding 1).
+_TURN_LOCK_RENEW_S = 60.0
+
+#: Grace period, in seconds, that renewal FAILURES are tolerated before the
+#: turn is actually ended with `lease_lost`. A failed renewal (the backend
+#: returned `False`, or was unavailable) is retried on every subsequent tick
+#: rather than aborting immediately; the stream only gives up once this many
+#: seconds have passed since the last *successful* renewal (or since the
+#: lease was originally acquired, if none has succeeded yet) — i.e. once the
+#: lease, measured from the last point we know we held it, would actually
+#: have lapsed. Derived from (and equal to) `_TURN_LOCK_TTL_S`: ending sooner
+#: would give up exclusivity the lease still provably grants us; a single
+#: coordination blip (one `CoordinationUnavailable`, one lost race with our
+#: own retry) must not abort a live turn while nine-plus minutes of provable
+#: validity remain.
+_TURN_LOCK_RENEW_GRACE_S = _TURN_LOCK_TTL_S
 
 #: How often `_event_stream` wakes while waiting for a frame — the upper bound
 #: on how long a renewal or an idle check can be late, and (from Task 7) the
@@ -136,13 +162,20 @@ async def _renew_turn_lease(lock_key: str, lock_holder: str) -> bool:
     backends, so no re-acquire fallback is needed. Off the event loop
     (`asyncio.to_thread`) because the Redis backend does network I/O
     synchronously — the same treatment `app/coordination/leases.py` gives it.
-    A `CoordinationUnavailable` (or anything else) counts as a failed renewal:
-    a lease we cannot prove we hold is one we must stop acting on.
+
+    Only `CoordinationUnavailable` (a transport failure the backend itself
+    raises) is treated as a failed renewal here — anything else is a bug
+    (wrong argument types, a broken backend refactor) and must propagate
+    rather than being silently swallowed into a client-visible `lease_lost`.
+    The CALLER (the `_event_stream` tick loop) decides how many consecutive
+    failures to tolerate before actually ending the stream (spec-mandated
+    grace period, `_TURN_LOCK_RENEW_GRACE_S`) — this helper reports only
+    whether THIS attempt succeeded.
     """
     try:
         return await asyncio.to_thread(coordination().lease_renew, lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S)
-    except Exception:
-        logger.warning("agent-session turn lease renewal failed for %s", lock_key, exc_info=True)
+    except CoordinationUnavailable:
+        logger.warning("agent-session turn lease renewal unavailable for %s", lock_key, exc_info=True)
         return False
 
 
@@ -358,12 +391,23 @@ async def _event_stream(
     `asyncio.wait_for` (which CANCELS it on timeout). An unshielded
     `__anext__` cancelled mid-wait closes the async generator underneath it,
     which would end the stream every time a tick fired with no frame in hand.
+
+    The renewal check below runs UNCONDITIONALLY once per tick — never nested
+    inside the "no frame arrived" branch. A turn that streams frames faster
+    than `_SSE_HEARTBEAT_S` has no quiet tick at all, and gating renewal on
+    "no frame this tick" would silently starve renewal for its entire
+    duration (review finding 1) — the exact admission race Decision 6 exists
+    to close.
     """
     aiter = sink.__aiter__()
     loop = asyncio.get_running_loop()
     pending: asyncio.Task | None = None
     last_frame_at = loop.time()
     last_renew_at = loop.time()
+    # Last time a renewal actually SUCCEEDED (or the lease was acquired, at
+    # generator start). A failed renewal does not move this forward, so it is
+    # the clock `_TURN_LOCK_RENEW_GRACE_S` measures against (finding 3).
+    last_renew_ok_at = loop.time()
     try:
         while True:
             if pending is None:
@@ -372,15 +416,23 @@ async def _event_stream(
             wait_s = min(_SSE_HEARTBEAT_S, max(0.0, last_frame_at + _IDLE_TIMEOUT_S - now))
             done, _ = await asyncio.wait({pending}, timeout=wait_s)
             now = loop.time()
+
+            if now - last_renew_at >= _TURN_LOCK_RENEW_S:
+                last_renew_at = now
+                if await _renew_turn_lease(lock_key, lock_holder):
+                    last_renew_ok_at = now
+                elif now - last_renew_ok_at >= _TURN_LOCK_RENEW_GRACE_S:
+                    # A failed renewal alone is retried every tick (a single
+                    # coordination blip must not abort a live turn); only
+                    # once the lease, measured from the last point we KNOW we
+                    # held it, would actually have lapsed do we give up.
+                    yield sse_bytes(
+                        {"type": "RUN_ERROR", "message": "turn lease lost", "code": "lease_lost"},
+                        None,
+                    )
+                    break
+
             if not done:
-                if now - last_renew_at >= _TURN_LOCK_RENEW_S:
-                    last_renew_at = now
-                    if not await _renew_turn_lease(lock_key, lock_holder):
-                        yield sse_bytes(
-                            {"type": "RUN_ERROR", "message": "turn lease lost", "code": "lease_lost"},
-                            None,
-                        )
-                        break
                 if now - last_frame_at >= _IDLE_TIMEOUT_S:
                     yield sse_bytes(
                         {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
@@ -393,20 +445,44 @@ async def _event_stream(
                 frame = task.result()
             except StopAsyncIteration:
                 break
-            last_frame_at = now
+            last_frame_at = loop.time()
             event = frame_to_agui(frame)
             if event is None:
                 continue
             yield sse_bytes(event, frame.get("id"))
+            # Re-stamped after the yield returns: the idle clock should
+            # measure time waiting on the SINK, not time a slow consumer
+            # spent parked on this yield (review finding 10).
+            last_frame_at = loop.time()
             if event["type"] in SSE_TERMINAL_TYPES:
                 break
     finally:
         if pending is not None:
             pending.cancel()
+            # Drain the cancellation here rather than leaving it scheduled —
+            # an unretrieved cancelled task (or an unretrieved exception from
+            # one that raced to completion) is exactly the "Task was
+            # destroyed but it is pending" / "exception was never retrieved"
+            # shutdown noise review finding 4 flags. This is cleanup only:
+            # any outcome here must not mask why the generator is exiting.
+            with contextlib.suppress(BaseException):
+                await pending
+        # The sink's own async generator (`sink.__aiter__()`) is otherwise
+        # left suspended at its `yield` on every non-StopAsyncIteration exit
+        # path, relying on GC/asyncgen-finalizer hooks to close it. Close it
+        # explicitly instead (finding 4).
+        with contextlib.suppress(BaseException):
+            await aiter.aclose()
         try:
             await manager.detach_sink(session_id, sink)
         finally:
-            coordination().lease_release(lock_key, lock_holder)
+            try:
+                await asyncio.to_thread(coordination().lease_release, lock_key, lock_holder)
+            except CoordinationUnavailable:
+                # Best-effort: the lease then just expires on its own TTL —
+                # matches `_renew_turn_lease`'s narrow-catch treatment of the
+                # same failure mode (finding 8).
+                logger.warning("agent-session turn lease release unavailable for %s", lock_key, exc_info=True)
 
 
 @router.post("/sessions/{session_id}/messages")
