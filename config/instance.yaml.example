@@ -497,9 +497,9 @@ auth:
 # conversation count by the rate it reports.
 #
 # The conversation_language facet additionally needs the optional
-# agnes[session-analysis] extra (langdetect), which the published image does
-# NOT install: without it that one field is always "und" and every other
-# facet is unaffected.
+# agnes[session-analysis] extra (langdetect). The published image installs
+# it; on a build that does not, that one field is always "und" and every
+# other facet is unaffected.
 #
 # Transcripts are sent in full to the LLM provider configured under `ai:`,
 # regardless of observability.content_export — see docs/session-analysis.md.

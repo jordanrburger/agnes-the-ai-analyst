@@ -39,6 +39,10 @@ logger = logging.getLogger(__name__)
 #: doesn't take on usage_lib's unrelated `src.repositories` import for one
 #: frozenset. Keep the two lists in sync; both describe the same JSONL wire
 #: format.
+#: Filename prefix the runner gives exported CHAT sessions. Same constant
+#: as `services/session_processors/usage.py::_CHAT_SESSION_PREFIX`.
+_CHAT_SESSION_PREFIX = "chat-"
+
 _SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
 
 
@@ -212,6 +216,24 @@ class FacetsProcessor:
         # the state row unwritten, and each tick retries the same files forever
         # while producing no facets. ``verification.py`` carries the same
         # parameter for the same reason.
+        # Chat sessions are NOT this driver's corpus, even though they sit in
+        # the same directory. `run_processor` exports recently-active chat
+        # sessions as `<user_id>/chat-<chat_id>.jsonl` before every scan
+        # (`_sweep_chat_session_exports`), so without this guard the same
+        # conversation is extracted twice: once here as source="analyst" and
+        # once by `app/worker/kinds_session_facets.py` as source="chat". The
+        # primary key is (source, thread_id), so the two rows do not collide
+        # — they both persist, double-billing the LLM and double-counting the
+        # conversation in every aggregate the admin page draws.
+        #
+        # The chat driver owns that corpus because it can see strictly more:
+        # feedback verdicts (reconciliation Rule 1), real token costs, and
+        # recorded error status from the llm_calls ledger. None of that
+        # survives the jsonl export. `usage.py` special-cases the same prefix
+        # for the opposite reason — it WANTS the chat rows.
+        if session_key.rsplit("/", 1)[-1].startswith(_CHAT_SESSION_PREFIX):
+            return ProcessorResult(items_count=0)
+
         turns = parse_jsonl(session_path)
         if not turns:
             return ProcessorResult(items_count=0)

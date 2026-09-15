@@ -319,9 +319,10 @@ Turning it on is what registers the scheduler rows for the enabled corpora
 (`SCHEDULER_SESSION_FACETS_INTERVAL`, default hourly, drives both);
 Postgres-only — a DuckDB-backed instance's drivers no-op cleanly rather than
 erroring. The `conversation_language` facet additionally needs the optional
-`agnes[session-analysis]` extra, which the published image does not install:
-without it that one field is always `"und"` and every other facet is
-unaffected.
+`agnes[session-analysis]` extra (just `langdetect` — pure Python, no torch).
+The published image installs it. On a build that does not, that one field is
+always `"und"` and every other facet is unaffected — the import is lazy and
+its absence is a clean fallback, not an error.
 
 ---
 

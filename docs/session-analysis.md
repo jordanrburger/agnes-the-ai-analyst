@@ -69,12 +69,13 @@ keys with the same defaults.
 ### The `session-analysis` extra (`conversation_language`)
 
 One facet — `conversation_language` — needs `langdetect`, which ships in the
-optional `agnes[session-analysis]` extra. **The published Docker image does
-not install it** (`Dockerfile` installs `server slack-socket telegram
-extraction`), so on a standard deploy that field is always `"und"`. Every
-other facet is unaffected: the import is lazy and its absence is a clean
-fallback, not an error. Install the extra (or add it to `EXTRA_EXTRAS` at
-image build time) if you want real language codes. Detection is seeded
+optional `agnes[session-analysis]` extra. **The published Docker image
+installs it**, so language detection works out of the box; the extra stays
+opt-in for source installs, where `pip install agnes[session-analysis]` (or
+adding it to `EXTRA_EXTRAS` at image build time) enables it. Without it that
+one field is always `"und"` and every other facet is unaffected: the import
+is lazy and its absence is a clean fallback, not an error. Detection is
+seeded
 (`DetectorFactory.seed`) so the same transcript always yields the same
 language — without that, `langdetect` samples randomly and a re-extraction
 could silently change a stored facet with no input change.

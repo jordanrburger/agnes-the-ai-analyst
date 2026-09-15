@@ -346,3 +346,39 @@ def test_a_prompt_version_bump_reprocesses_a_cached_session(tmp_path, monkeypatc
     repo.cache = {"s1": (stored["conversation_end"], record_mod.PROMPT_VERSION - 1)}
     assert proc.process_session(path, "alice", "sess.jsonl", None, user_id="u1").items_count == 1
     assert extractor.calls == 2
+
+
+def test_exported_chat_sessions_are_not_analysed_as_analyst_sessions(tmp_path):
+    """`chat-<id>.jsonl` belongs to the chat worker, not this processor.
+
+    `run_processor` exports recently-active chat sessions into the very
+    directory it then scans, so without a guard the same conversation is
+    extracted twice — once here as source="analyst", once by the chat worker
+    as source="chat". The primary key is (source, thread_id), so both rows
+    persist: the instance pays twice and every aggregate counts the
+    conversation twice.
+    """
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+
+    path = _write_session(tmp_path, name="chat-abc123.jsonl")
+    result = proc.process_session(path, "alice", "u1/chat-abc123.jsonl", None, user_id="u1")
+
+    assert result.items_count == 0
+    assert extractor.calls == 0, "an exported chat session must not reach the LLM here"
+    assert repo.rows == {}
+
+
+def test_an_uploaded_session_whose_name_merely_contains_chat_is_still_analysed(tmp_path):
+    """The guard keys on the PREFIX, not a substring — an analyst session
+    legitimately named e.g. `my-chat-notes.jsonl` is still this corpus."""
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+
+    path = _write_session(tmp_path, name="my-chat-notes.jsonl")
+    result = proc.process_session(path, "alice", "alice/my-chat-notes.jsonl", None, user_id="u1")
+
+    assert result.items_count == 1
+    assert extractor.calls == 1
