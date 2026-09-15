@@ -155,6 +155,15 @@ class TestSaveRefusesUnsupportedReferences:
         assert "AGNES_CONFIG_OVERLAY_ENV_REFS" in detail
         assert not self._overlay_path(seeded_app).exists()
 
+    def test_an_allowed_secret_in_another_consumers_credential_field_is_refused(self, seeded_app, plant_overlay):
+        resp = self._post(seeded_app, {"ai": {"api_key": "${KEBOOLA_OAUTH_CLIENT_SECRET}"}})
+
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert "ai.api_key" in detail
+        assert "KEBOOLA_OAUTH_CLIENT_SECRET" in detail
+        assert not self._overlay_path(seeded_app).exists()
+
     @pytest.mark.parametrize(
         "sections",
         [

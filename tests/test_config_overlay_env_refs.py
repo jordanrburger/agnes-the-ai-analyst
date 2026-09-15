@@ -3,7 +3,7 @@
 The static ``CONFIG_DIR/instance.yaml`` resolves every reference. An overlay
 reference (``STATE_DIR/instance.yaml``, written through the admin API)
 resolves only in a credential field inside a section other than
-``connectors``, and only for an env var on the overlay allowlist
+``connectors``, and only for an env var bound to that exact field
 (``AGNES_CONFIG_OVERLAY_ENV_REFS``); anything else stays the literal text.
 """
 
@@ -19,10 +19,19 @@ import yaml
 ALLOWED_VALUE = "allowed-reference-value-4f1c"
 REFUSED_VALUE = "refused-reference-value-9b7e"
 
+AI_KEY = ("ai", "api_key")
+KEBOOLA_OAUTH_SECRET = ("auth", "keboola", "client_secret")
+
 
 @pytest.fixture(autouse=True)
 def _no_operator_override(monkeypatch):
-    monkeypatch.delenv("AGNES_CONFIG_OVERLAY_ENV_REFS", raising=False)
+    for env_name in (
+        "AGNES_CONFIG_OVERLAY_ENV_REFS",
+        "AGNES_REMOTE_ATTACH_TOKEN_ENVS",
+        "AGNES_CONFIG_SECRET_ENVS",
+        "AGNES_SEMANTIC_GIT_TOKEN_ENVS",
+    ):
+        monkeypatch.delenv(env_name, raising=False)
 
 
 def _write_overlay(data_dir: Path, payload: dict) -> None:
@@ -33,13 +42,33 @@ def _write_overlay(data_dir: Path, payload: dict) -> None:
 
 class TestOverlayEnvRefAllowlist:
     @pytest.mark.parametrize(
-        "name",
-        ["ANTHROPIC_API_KEY", "LLM_API_KEY", "OPENROUTER_API_KEY", "KEBOOLA_OAUTH_CLIENT_SECRET"],
+        "path, name",
+        [
+            (AI_KEY, "ANTHROPIC_API_KEY"),
+            (AI_KEY, "LLM_API_KEY"),
+            (AI_KEY, "OPENROUTER_API_KEY"),
+            (("ai", "anthropic_api_key"), "ANTHROPIC_API_KEY"),
+            (KEBOOLA_OAUTH_SECRET, "KEBOOLA_OAUTH_CLIENT_SECRET"),
+        ],
     )
-    def test_default_allows_the_references_agnes_writes_or_recommends(self, name):
+    def test_default_allows_each_reference_agnes_writes_or_recommends_at_its_own_field(self, path, name):
         from src.orchestrator_security import is_config_overlay_env_ref_allowed
 
-        assert is_config_overlay_env_ref_allowed(name) is True
+        assert is_config_overlay_env_ref_allowed(path, name) is True
+
+    @pytest.mark.parametrize(
+        "path, name",
+        [
+            (AI_KEY, "KEBOOLA_OAUTH_CLIENT_SECRET"),
+            (KEBOOLA_OAUTH_SECRET, "ANTHROPIC_API_KEY"),
+            (("ai", "anthropic_api_key"), "LLM_API_KEY"),
+            (("email", "smtp_password"), "ANTHROPIC_API_KEY"),
+        ],
+    )
+    def test_an_allowed_name_is_refused_at_a_field_it_is_not_bound_to(self, path, name):
+        from src.orchestrator_security import is_config_overlay_env_ref_allowed
+
+        assert is_config_overlay_env_ref_allowed(path, name) is False
 
     @pytest.mark.parametrize(
         "name",
@@ -55,18 +84,41 @@ class TestOverlayEnvRefAllowlist:
             "FAKE_BOOTSTRAP_SECRET",
         ],
     )
-    def test_server_secrets_are_refused_by_default(self, name):
+    def test_server_secrets_are_refused_at_every_default_field(self, name):
+        from src.orchestrator_security import _DEFAULT_CONFIG_OVERLAY_ENV_REFS, is_config_overlay_env_ref_allowed
+
+        for path in _DEFAULT_CONFIG_OVERLAY_ENV_REFS:
+            assert is_config_overlay_env_ref_allowed(path, name) is False
+
+    def test_operator_override_replaces_the_default_bindings(self, monkeypatch):
         from src.orchestrator_security import is_config_overlay_env_ref_allowed
 
-        assert is_config_overlay_env_ref_allowed(name) is False
+        monkeypatch.setenv(
+            "AGNES_CONFIG_OVERLAY_ENV_REFS",
+            "ai.api_key=MY_LITELLM_KEY, auth.keboola.client_secret=MY_OAUTH_SECRET",
+        )
 
-    def test_operator_override_replaces_the_default(self, monkeypatch):
-        from src.orchestrator_security import is_config_overlay_env_ref_allowed
+        assert is_config_overlay_env_ref_allowed(AI_KEY, "MY_LITELLM_KEY") is True
+        assert is_config_overlay_env_ref_allowed(KEBOOLA_OAUTH_SECRET, "MY_OAUTH_SECRET") is True
+        assert is_config_overlay_env_ref_allowed(KEBOOLA_OAUTH_SECRET, "MY_LITELLM_KEY") is False
+        assert is_config_overlay_env_ref_allowed(AI_KEY, "ANTHROPIC_API_KEY") is False
 
-        monkeypatch.setenv("AGNES_CONFIG_OVERLAY_ENV_REFS", "MY_LITELLM_KEY")
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "MY_LITELLM_KEY",
+            "api_key=MY_LITELLM_KEY",
+            "ai.api_key=",
+            "ai..api_key=MY_LITELLM_KEY",
+            "ai.api_key=my_litellm_key",
+        ],
+    )
+    def test_a_malformed_override_entry_is_ignored(self, monkeypatch, entry):
+        from src.orchestrator_security import get_allowed_config_overlay_env_refs
 
-        assert is_config_overlay_env_ref_allowed("MY_LITELLM_KEY") is True
-        assert is_config_overlay_env_ref_allowed("ANTHROPIC_API_KEY") is False
+        monkeypatch.setenv("AGNES_CONFIG_OVERLAY_ENV_REFS", f"{entry},ai.api_key=LLM_API_KEY")
+
+        assert get_allowed_config_overlay_env_refs() == {AI_KEY: {"LLM_API_KEY"}}
 
     @pytest.mark.parametrize(
         "name",
@@ -79,21 +131,41 @@ class TestOverlayEnvRefAllowlist:
             "GITHUB_TOKEN",
         ],
     )
-    def test_a_name_owned_by_another_consumer_class_is_refused_even_when_listed(self, monkeypatch, name):
+    def test_a_name_reserved_by_another_consumer_class_is_refused_even_when_bound(self, monkeypatch, name):
         from src.orchestrator_security import is_config_overlay_env_ref_allowed
 
-        monkeypatch.setenv("AGNES_CONFIG_OVERLAY_ENV_REFS", f"ANTHROPIC_API_KEY,{name}")
+        monkeypatch.setenv("AGNES_CONFIG_OVERLAY_ENV_REFS", f"ai.api_key=ANTHROPIC_API_KEY,ai.api_key={name}")
 
-        assert is_config_overlay_env_ref_allowed(name) is False
-        assert is_config_overlay_env_ref_allowed("ANTHROPIC_API_KEY") is True
+        assert is_config_overlay_env_ref_allowed(AI_KEY, name) is False
+        assert is_config_overlay_env_ref_allowed(AI_KEY, "ANTHROPIC_API_KEY") is True
+
+    @pytest.mark.parametrize(
+        "other_class_override",
+        ["AGNES_REMOTE_ATTACH_TOKEN_ENVS", "AGNES_CONFIG_SECRET_ENVS", "AGNES_SEMANTIC_GIT_TOKEN_ENVS"],
+    )
+    def test_a_custom_name_another_consumer_class_allows_is_refused_even_when_bound(
+        self, monkeypatch, other_class_override
+    ):
+        from src.orchestrator_security import is_config_overlay_env_ref_allowed
+
+        monkeypatch.setenv(other_class_override, "MY_SHARED_SECRET")
+        monkeypatch.setenv("AGNES_CONFIG_OVERLAY_ENV_REFS", "ai.api_key=MY_SHARED_SECRET")
+
+        assert is_config_overlay_env_ref_allowed(AI_KEY, "MY_SHARED_SECRET") is False
+
+    def test_a_reserved_default_stays_refused_when_its_own_class_override_drops_it(self, monkeypatch):
+        from src.orchestrator_security import is_config_overlay_env_ref_allowed
+
+        monkeypatch.setenv("AGNES_REMOTE_ATTACH_TOKEN_ENVS", "SOMETHING_ELSE")
+        monkeypatch.setenv("AGNES_CONFIG_OVERLAY_ENV_REFS", "ai.api_key=KEBOOLA_STORAGE_TOKEN")
+
+        assert is_config_overlay_env_ref_allowed(AI_KEY, "KEBOOLA_STORAGE_TOKEN") is False
 
     @pytest.mark.parametrize("name", ["anthropic_api_key", "NOT A NAME", "1BAD", "FOO:-bar"])
-    def test_structurally_invalid_name_is_refused_even_when_listed(self, monkeypatch, name):
+    def test_structurally_invalid_name_is_refused(self, name):
         from src.orchestrator_security import is_config_overlay_env_ref_allowed
 
-        monkeypatch.setenv("AGNES_CONFIG_OVERLAY_ENV_REFS", name)
-
-        assert is_config_overlay_env_ref_allowed(name) is False
+        assert is_config_overlay_env_ref_allowed(AI_KEY, name) is False
 
 
 class TestResolveOverlayEnvRefs:
@@ -122,6 +194,10 @@ class TestResolveOverlayEnvRefs:
             pytest.param({"instance": {"subtitle": "${FAKE_BOOTSTRAP_SECRET}"}}, id="plain-field-unlisted-name"),
             pytest.param({"instance": {"subtitle": "${ANTHROPIC_API_KEY}"}}, id="plain-field-allowlisted-name"),
             pytest.param({"ai": {"api_key": "${FAKE_BOOTSTRAP_SECRET}"}}, id="credential-field-unlisted-name"),
+            pytest.param(
+                {"ai": {"api_key": "${KEBOOLA_OAUTH_CLIENT_SECRET}"}},
+                id="allowed-name-in-another-consumers-field",
+            ),
             pytest.param(
                 {"connectors": {"globals": {"AGNES_GWS_CLIENT_SECRET": "${ANTHROPIC_API_KEY}"}}},
                 id="connectors-section",
@@ -164,6 +240,14 @@ class TestResolveOverlayEnvRefs:
         from app.config_env_refs import resolve_overlay_env_refs
 
         overlay = {"chat": {"concurrency_per_user": 3, "enabled": True, "nothing": None}}
+
+        assert resolve_overlay_env_refs(overlay) == overlay
+
+    def test_an_operator_binding_on_a_plain_field_still_does_not_resolve(self, monkeypatch):
+        from app.config_env_refs import resolve_overlay_env_refs
+
+        monkeypatch.setenv("AGNES_CONFIG_OVERLAY_ENV_REFS", "instance.subtitle=ANTHROPIC_API_KEY")
+        overlay = {"instance": {"subtitle": "${ANTHROPIC_API_KEY}"}}
 
         assert resolve_overlay_env_refs(overlay) == overlay
 
@@ -241,6 +325,14 @@ class TestCredentialSlotAgreesWithTheEditorMask:
             f"them in clear: {unmasked_slots} — add them to app.config_env_refs' non-credential names"
         )
 
+    def test_every_default_binding_is_a_credential_slot_outside_distributed_sections(self):
+        from app.config_env_refs import DISTRIBUTED_SECTIONS, is_credential_slot
+        from src.orchestrator_security import _DEFAULT_CONFIG_OVERLAY_ENV_REFS
+
+        for path in _DEFAULT_CONFIG_OVERLAY_ENV_REFS:
+            assert path[0] not in DISTRIBUTED_SECTIONS, path
+            assert is_credential_slot(path[-1]), path
+
 
 class TestLoaderAppliesTheOverlayPolicy:
     @pytest.fixture(autouse=True)
@@ -270,6 +362,25 @@ class TestLoaderAppliesTheOverlayPolicy:
             from app.instance_config import get_value
 
             assert get_value("instance", "copyright") == "${ANTHROPIC_API_KEY}"
+
+    def test_an_allowed_secret_in_another_consumers_field_reaches_it_only_as_literal_text(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("KEBOOLA_OAUTH_CLIENT_SECRET", ALLOWED_VALUE)
+        _write_overlay(
+            tmp_path,
+            {
+                "ai": {
+                    "provider": "openai_compat",
+                    "base_url": "https://llm.example.com/v1",
+                    "api_key": "${KEBOOLA_OAUTH_CLIENT_SECRET}",
+                }
+            },
+        )
+
+        with patch("config.loader.load_instance_config", return_value={}):
+            from app.instance_config import get_value
+
+            assert get_value("ai", "api_key") == "${KEBOOLA_OAUTH_CLIENT_SECRET}"
 
     def test_the_static_base_still_resolves_every_reference(self, tmp_path, monkeypatch):
         import config.loader as loader_mod

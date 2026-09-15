@@ -139,8 +139,9 @@ raw-http tag).
 environment, so it is for operator-authored files only. The writable
 `STATE_DIR/instance.yaml` overlay is admin-written: resolve it through
 `app.config_env_refs.resolve_overlay_env_refs` (a credential field outside
-`connectors`, an env var allowed by `is_config_overlay_env_ref_allowed`) and
-refuse the rest at save time (`refused_env_refs`). The read surfaces mask by
+`connectors`, an env var `is_config_overlay_env_ref_allowed` binds to that exact
+field — never one name for every field, because the same admin picks where
+some fields are sent) and refuse the rest at save time (`refused_env_refs`). The read surfaces mask by
 key name only, so a reference resolved into a plain field is served in clear —
 to the editor, the audit log, and any page or endpoint that renders the field.
 

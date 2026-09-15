@@ -294,13 +294,14 @@ def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     if not refused:
         return
     listed = "; ".join(f"{path} (${{{name}}}): {reason}" for path, name, reason in refused)
-    allowed = ", ".join(sorted(get_allowed_config_overlay_env_refs())) or "none"
+    bindings = get_allowed_config_overlay_env_refs()
+    allowed = ", ".join(sorted(f"{'.'.join(path)}={name}" for path, names in bindings.items() for name in names))
     raise HTTPException(
         status_code=422,
         detail=(
             f"env reference not allowed — {listed}. A ${{VAR}} reference in this editor is resolved only in a "
-            f"credential field outside `connectors`, for an env var on the overlay allowlist ({allowed}; the "
-            "operator sets AGNES_CONFIG_OVERLAY_ENV_REFS). Enter any other value literally."
+            f"credential field outside `connectors`, for an env var bound to that field ({allowed or 'none'}; "
+            "the operator sets AGNES_CONFIG_OVERLAY_ENV_REFS). Enter any other value literally."
         ),
     )
 

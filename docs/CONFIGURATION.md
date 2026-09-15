@@ -22,10 +22,14 @@ Most knobs resolve in this order — **first non-empty wins**:
    A `${VAR}` reference resolves wherever it appears in the static base. In
    the overlay it resolves only in a credential field (`api_key`,
    `client_secret`, `password`, …) outside `connectors`, and only for an env
-   var on the overlay allowlist — `ANTHROPIC_API_KEY`, `LLM_API_KEY`,
-   `OPENROUTER_API_KEY` and `KEBOOLA_OAUTH_CLIENT_SECRET` by default, replaced
-   (not extended) by `AGNES_CONFIG_OVERLAY_ENV_REFS`. Any other overlay
-   reference stays literal text, and `/admin/server-config` refuses to save it.
+   var bound to that exact field. The default bindings are `ai.api_key` →
+   `ANTHROPIC_API_KEY`, `LLM_API_KEY` or `OPENROUTER_API_KEY`;
+   `ai.anthropic_api_key` → `ANTHROPIC_API_KEY`; and
+   `auth.keboola.client_secret` → `KEBOOLA_OAUTH_CLIENT_SECRET`.
+   `AGNES_CONFIG_OVERLAY_ENV_REFS` replaces (not extends) them with
+   comma-separated `<dotted.key.path>=<ENV_VAR>` entries, for example
+   `ai.api_key=MY_PROXY_KEY`. Any other overlay reference stays literal text,
+   and `/admin/server-config` refuses to save it.
 3. **Built-in default** — baked into the resolver in `app/instance_config.py`.
 
 > **Footgun:** because the env var wins over `instance.yaml`, an instance that

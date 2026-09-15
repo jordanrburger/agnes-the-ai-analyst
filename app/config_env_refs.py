@@ -11,8 +11,9 @@ a reference only when :func:`env_ref_refusal` has no objection:
   or numeric knob that only happens to be named like a credential;
 - the section is not one whose values are served verbatim to every
   authenticated principal (:data:`DISTRIBUTED_SECTIONS`);
-- the env var is on the overlay allowlist
-  (:func:`src.orchestrator_security.is_config_overlay_env_ref_allowed`).
+- the env var is bound to that exact field
+  (:func:`src.orchestrator_security.is_config_overlay_env_ref_allowed`), so a
+  secret allowed for one consumer's field cannot be moved into another's.
 
 A refused reference stays the literal text that was saved, and
 ``POST /api/admin/server-config`` refuses to save one (:func:`refused_env_refs`).
@@ -88,8 +89,8 @@ def env_ref_refusal(path: tuple[Any, ...], name: str) -> str | None:
             "only a credential field (api_key, client_secret, password, …) may reference an env var — "
             "enter this value literally"
         )
-    if not is_config_overlay_env_ref_allowed(name):
-        return f"{name} is not on the overlay env-reference allowlist (AGNES_CONFIG_OVERLAY_ENV_REFS)"
+    if not is_config_overlay_env_ref_allowed(tuple(keys), name):
+        return f"{name} is not bound to {'.'.join(keys)} (AGNES_CONFIG_OVERLAY_ENV_REFS)"
     return None
 
 
