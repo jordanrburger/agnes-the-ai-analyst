@@ -572,7 +572,9 @@ working on its own but is worth tracking:
 - **Existing MCP connectors** configured with the *old* hostname keep working
   through the passthrough above — nothing forces a reconnect. Repoint them at
   `DOMAIN` anyway before the old DNS record is retired; the alias is a bridge,
-  not a permanent second name. One caveat: a client that already failed
+  not a permanent second name. Their tokens carry the old hostname as their
+  RFC 8707 resource, which the token check accepts only while `DOMAIN_ALIAS`
+  names it — retiring the alias makes those clients sign in once more. One caveat: a client that already failed
   between the cutover and the release that added this passthrough may need a
   manual remove/re-add rather than just resuming on its next call — the MCP
   TypeScript SDK (the engine behind Claude clients) caches discovery state

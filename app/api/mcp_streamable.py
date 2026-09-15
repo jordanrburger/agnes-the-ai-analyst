@@ -597,10 +597,10 @@ def _make_streamable_app() -> ASGIApp:
     auth = AuthSettings(
         issuer_url=AnyHttpUrl(mcp_url),
         resource_server_url=AnyHttpUrl(mcp_url),
-        # Tokens may carry a DOMAIN_ALIAS resource, which the SDK's exact-match
-        # audience check would refuse — keep it off until load_access_token
-        # (app/auth/mcp_oauth.py) maps alias resources onto the canonical one.
-        validate_token_resource=False,
+        # Exact-match audience check against resource_server_url; it holds for
+        # DOMAIN_ALIAS and indicator-less tokens because load_access_token maps
+        # every indicator this server serves onto the canonical URL.
+        validate_token_resource=True,
         client_registration_options=_oauth_client_registration_options(),
         revocation_options=_oauth_revocation_options(),
         required_scopes=["read"],

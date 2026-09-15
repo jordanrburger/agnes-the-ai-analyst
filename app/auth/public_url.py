@@ -145,6 +145,56 @@ def mcp_resource_url(*, request: Request) -> str:
     return mcp_issuer_url(request=request)
 
 
+_MCP_RESOURCE_PATH = "/api/mcp/http"
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin_key(url: str) -> tuple[str, str, int | None]:
+    """``(scheme, host, effective port)`` of ``url`` for origin comparison.
+
+    Raises ``ValueError`` (via ``urlsplit``/``.port``) for a malformed URL.
+    """
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    return scheme, (parts.hostname or "").lower(), parts.port or _DEFAULT_PORTS.get(scheme)
+
+
+def canonical_mcp_resource(value: str | None) -> str | None:
+    """Map an RFC 8707 resource indicator onto this instance's one MCP resource.
+
+    Agnes is both the authorization server and the only resource server for
+    the tokens it issues, so every indicator that names this server — the
+    canonical origin or the configured ``DOMAIN_ALIAS`` origin, at the
+    connector path, a sub-path of it, or the bare origin (a trailing slash is
+    tolerated) — maps onto the canonical ``mcp_issuer_url()``. ``None`` (no
+    indicator sent) maps there too. Anything else returns ``None``: it is not
+    a resource this server serves. Without a pinned public origin there is
+    nothing to compare the origin against, so only the path is checked.
+    """
+    canonical = mcp_issuer_url()
+    if value is None:
+        return canonical
+    try:
+        parts = urlsplit(value)
+        if parts.scheme.lower() not in _DEFAULT_PORTS or not parts.hostname or parts.query or parts.fragment:
+            return None
+        path = parts.path.rstrip("/")
+        if path not in ("", _MCP_RESOURCE_PATH) and not path.startswith(f"{_MCP_RESOURCE_PATH}/"):
+            return None
+        pinned = pinned_public_base_url()
+        if pinned is not None:
+            allowed = {_origin_key(pinned)}
+            alias = _cached_alias_host_and_port(os.environ.get("DOMAIN_ALIAS", ""))
+            if alias is not None:
+                pinned_scheme = urlsplit(pinned).scheme.lower()
+                allowed.add((pinned_scheme, alias[0], alias[1] or _DEFAULT_PORTS.get(pinned_scheme)))
+            if _origin_key(value) not in allowed:
+                return None
+    except ValueError:
+        return None
+    return canonical
+
+
 def cookie_secure(request: Request | None = None) -> bool:
     """Whether to set the ``Secure`` flag on the auth session cookie.
 

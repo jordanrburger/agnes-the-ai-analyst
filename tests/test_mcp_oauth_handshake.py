@@ -1699,3 +1699,98 @@ def test_malformed_domain_alias_does_not_disable_the_connector(seeded_app, monke
         headers={"Accept": "application/json, text/event-stream"},
     )
     assert r.status_code == 401, "the connector must still be mounted (401, not a 404 from a disabled connector)"
+
+
+def test_authorize_refuses_a_resource_this_server_does_not_serve(seeded_app, monkeypatch):
+    """RFC 8707: with a pinned public origin, an indicator naming another
+    resource server is refused at `/authorize` (the SDK has no `invalid_target`
+    code, so `invalid_request` goes back to the client's redirect_uri) and no
+    pending consent state is created."""
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://agnes.example.com")
+    reg = _register_client(client)
+    _verifier, challenge = _pkce()
+    r = client.get(
+        f"{MCP_MOUNT}/authorize",
+        params={
+            "response_type": "code",
+            "client_id": reg["client_id"],
+            "redirect_uri": "http://localhost:9999/callback",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "xyz",
+            "scope": "read",
+            "resource": "https://evil.example.com/api/mcp/http",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code in (302, 307), r.text
+    location = r.headers["location"]
+    assert location.startswith("http://localhost:9999/callback"), location
+    qs = parse_qs(urlparse(location).query)
+    assert qs["error"][0] == "invalid_request"
+    assert "pending" not in qs and "code" not in qs
+
+
+def test_bearer_token_issued_for_an_unrelated_resource_is_refused(seeded_app, monkeypatch):
+    """The negative half of RFC 8707 audience binding, with a pinned origin and
+    a configured alias: a stored access token whose `resource` names another
+    server is refused by the streamable transport's audience check, while the
+    same row bound to THIS server — the canonical indicator, the alias
+    indicator, or none at all (an indicator-less client) — clears it and drives
+    a real JSON-RPC call. Runs the ASGI lifespan for the SDK session manager."""
+    import time as _time
+
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.auth.public_url import mcp_issuer_url
+    from app.main import create_app
+    from src.repositories import oauth_clients_repo
+
+    def _row(client_id: str, resource: str | None) -> str:
+        token = "audience-test-" + secrets.token_urlsafe(16)
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id=client_id,
+            scopes=["read"],
+            expires_at=int(_time.time()) + 600,
+            subject="audience-test",
+            resource=resource,
+        )
+        return token
+
+    def _initialize(client, token: str):
+        return client.post(
+            MCP_MOUNT,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "audience-test", "version": "0"},
+                },
+            },
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
+            follow_redirects=True,
+        )
+
+    with TestClient(create_app(), base_url="https://agnes.example.com") as client:
+        reg = _register_client(client)
+
+        r = _initialize(client, _row(reg["client_id"], "https://evil.example.com/api/mcp/http"))
+        assert r.status_code == 401, f"a token for another resource must be refused: {r.status_code} {r.text[:200]}"
+        assert "invalid_token" in r.headers.get("www-authenticate", "")
+
+        for resource in (mcp_issuer_url(), "https://old.example.com/api/mcp/http", None):
+            r = _initialize(client, _row(reg["client_id"], resource))
+            assert r.status_code == 200, f"resource={resource!r} must pass: {r.status_code} {r.text[:200]}"
+            assert "serverInfo" in r.text

@@ -55,6 +55,7 @@ from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    AuthorizeError,
     OAuthAuthorizationServerProvider,
     RefreshToken,
     TokenError,
@@ -235,6 +236,8 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
     if user is None or isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
         return None
 
+    from app.auth.public_url import mcp_issuer_url
+
     exp = payload.get("exp")
     return AccessToken(
         token=token,
@@ -242,6 +245,9 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
         scopes=list(_PAT_SCOPES),
         expires_at=int(exp) if exp is not None else None,
         subject=str(user.get("id") or "") or None,
+        # A PAT carries no RFC 8707 indicator; it is a credential for this
+        # server, which is what the SDK's audience check compares against.
+        resource=mcp_issuer_url(),
     )
 
 
@@ -320,6 +326,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         # after the login round-trip without relying on a cookie (some
         # clients open the authorize URL in a system browser with no shared
         # cookie jar).
+        from app.auth.public_url import canonical_mcp_resource
+
+        # RFC 8707: an indicator must name THIS resource server (canonical or
+        # DOMAIN_ALIAS origin at the connector path); the SDK has no
+        # `invalid_target` code, so the closest RFC 6749 one is used.
+        if params.resource is not None and canonical_mcp_resource(params.resource) is None:
+            raise AuthorizeError(
+                error="invalid_request",
+                error_description=f"resource {params.resource} is not served by this authorization server",
+            )
+
         pending_token = "pending_" + secrets.token_urlsafe(32)
         from src.repositories import oauth_clients_repo
 
@@ -332,8 +349,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
             expires_at=time.time() + _AUTH_CODE_TTL,
             subject=None,  # not yet resolved — filled in at consent
-            # Stored verbatim on purpose (RFC 8707 wants authorize/token match);
-            # load_access_token is the seam for an audience mapping if ever needed.
+            # Stored verbatim (validated above); load_access_token maps it onto
+            # the canonical resource for the SDK's audience check.
             resource=params.resource,
             # Persist the client's CSRF state server-side. It is read back from
             # this row when minting the code — NEVER from the (forgeable) consent
@@ -604,6 +621,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         exp = row.get("expires_at")
         if exp is not None and exp < int(time.time()):
             return None
+        from app.auth.public_url import canonical_mcp_resource
+
         return AccessToken(
             # RAW token, not row["token"] (the stored digest): the SDK passes it
             # back into revoke_access_token() which hashes again (audit M4 /
@@ -613,7 +632,10 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             scopes=row["scopes"],
             expires_at=row.get("expires_at"),
             subject=row.get("subject"),
-            resource=row.get("resource"),
+            # The SDK compares this to resource_server_url exactly: the stored
+            # indicator (canonical, DOMAIN_ALIAS, a sub-path, or none at all)
+            # maps onto the canonical URL; anything else stays None and is refused.
+            resource=canonical_mcp_resource(row.get("resource")),
         )
 
     # ------------------------------------------------------------------

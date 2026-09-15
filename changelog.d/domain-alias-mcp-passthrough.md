@@ -6,3 +6,11 @@
   `authorize` step still redirects to the canonical domain for sign-in, and
   every other path on the alias keeps showing the "this address has moved"
   notice (or redirecting), unchanged.
+- The MCP OAuth server now enforces RFC 8707 resource indicators. `/authorize`
+  refuses a `resource` that does not name this instance (its canonical or
+  `DOMAIN_ALIAS` origin at the connector path), and every bearer token is
+  checked against the canonical resource — a token issued for an unrelated
+  resource is refused. Connectors that send no indicator, PATs, and tokens
+  issued for the alias keep working; a token whose stored resource names a
+  hostname that is neither the canonical host nor `DOMAIN_ALIAS` is refused
+  and that client signs in once more.

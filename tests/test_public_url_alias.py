@@ -320,3 +320,91 @@ def test_mcp_resource_url_falls_back_to_the_issuer_when_unpinned(monkeypatch):
 
     request = _request(b"agnes.example.com")
     assert mcp_resource_url(request=request) == mcp_issuer_url(request=request)
+
+
+# --- canonical_mcp_resource --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "https://agnes.example.com/api/mcp/http",
+        "https://agnes.example.com/api/mcp/http/",
+        "https://agnes.example.com/api/mcp/http/mcp",
+        "https://agnes.example.com",
+        "https://agnes.example.com/",
+        "HTTPS://AGNES.example.com:443/api/mcp/http",
+        "https://old.example.com/api/mcp/http",
+        "https://old.example.com/api/mcp/http/mcp",
+        "https://old.example.com",
+    ],
+)
+def test_canonical_mcp_resource_maps_this_servers_indicators_onto_the_canonical_url(monkeypatch, value):
+    """Every RFC 8707 indicator that names THIS server — canonical or alias
+    origin, connector path or a sub-path, bare origin, trailing slash, default
+    port spelled out, and "no indicator" — maps onto the one canonical URL the
+    SDK compares bearer tokens against."""
+    _pin_canonical(monkeypatch)
+    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
+    from app.auth.public_url import canonical_mcp_resource
+
+    assert canonical_mcp_resource(value) == "https://agnes.example.com/api/mcp/http"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://evil.example.com/api/mcp/http",
+        "https://agnes.example.com:8443/api/mcp/http",
+        "http://agnes.example.com/api/mcp/http",
+        "https://agnes.example.com/api/mcp",
+        "https://agnes.example.com/api/mcp/httpx",
+        "https://agnes.example.com/api/mcp/http?x=1",
+        "https://agnes.example.com/api/mcp/http#frag",
+        "ftp://agnes.example.com/api/mcp/http",
+        "not a url",
+        "https://agnes.example.com:abc/api/mcp/http",
+        "",
+    ],
+)
+def test_canonical_mcp_resource_refuses_anything_else(monkeypatch, value):
+    _pin_canonical(monkeypatch)
+    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
+    from app.auth.public_url import canonical_mcp_resource
+
+    assert canonical_mcp_resource(value) is None
+
+
+def test_canonical_mcp_resource_ignores_the_alias_when_none_is_configured(monkeypatch):
+    _pin_canonical(monkeypatch)
+    monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
+    from app.auth.public_url import canonical_mcp_resource
+
+    assert canonical_mcp_resource("https://old.example.com/api/mcp/http") is None
+    assert canonical_mcp_resource("https://agnes.example.com/api/mcp/http") == "https://agnes.example.com/api/mcp/http"
+
+
+def test_canonical_mcp_resource_honours_an_alias_port(monkeypatch):
+    _pin_canonical(monkeypatch)
+    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com:8443")
+    from app.auth.public_url import canonical_mcp_resource
+
+    assert (
+        canonical_mcp_resource("https://old.example.com:8443/api/mcp/http") == "https://agnes.example.com/api/mcp/http"
+    )
+    assert canonical_mcp_resource("https://old.example.com/api/mcp/http") is None
+
+
+def test_canonical_mcp_resource_checks_only_the_path_when_unpinned(monkeypatch):
+    """Without a pinned public origin there is nothing to compare an origin
+    against, so any host at the connector path maps onto the (localhost)
+    canonical URL the SDK was built with — and a foreign path still does not."""
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
+    from app.auth.public_url import canonical_mcp_resource, mcp_issuer_url
+
+    assert canonical_mcp_resource("https://anything.example.com/api/mcp/http") == mcp_issuer_url()
+    assert canonical_mcp_resource(None) == mcp_issuer_url()
+    assert canonical_mcp_resource("https://anything.example.com/api/other") is None
