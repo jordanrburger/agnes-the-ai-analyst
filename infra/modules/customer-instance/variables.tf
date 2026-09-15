@@ -492,6 +492,11 @@ variable "prod_instance" {
   }
 
   validation {
+    condition     = can(regex("^[0-9]*$", var.prod_instance.upgrade_max_defer_seconds))
+    error_message = "prod_instance.upgrade_max_defer_seconds must be \"\" (unbounded), \"0\" (never defer) or a positive whole number of seconds. agnes-auto-upgrade.sh parses it as digits and treats anything else as unset, so a typo would silently restore the unbounded wait this field exists to cap."
+  }
+
+  validation {
     condition     = var.prod_instance.otlp_headers_secret == "" || var.prod_instance.otlp_endpoint != ""
     error_message = "prod_instance.otlp_headers_secret is set but otlp_endpoint is empty — the headers are the collector's credential and mean nothing without a collector to send to."
   }
@@ -726,6 +731,11 @@ variable "dev_instances" {
   validation {
     condition     = alltrue([for d in var.dev_instances : try(d.otlp_endpoint, "") == "" || can(regex("^https?://", d.otlp_endpoint))])
     error_message = "dev_instances[*].otlp_endpoint must be an http(s) URL — the collector's BASE URL, without the /v1/traces suffix the SDK appends itself."
+  }
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : can(regex("^[0-9]*$", try(d.upgrade_max_defer_seconds, "")))])
+    error_message = "dev_instances[*].upgrade_max_defer_seconds must be \"\" (unbounded), \"0\" (never defer) or a positive whole number of seconds. agnes-auto-upgrade.sh parses it as digits and treats anything else as unset, so a typo would silently restore the unbounded wait this field exists to cap."
   }
 
   validation {

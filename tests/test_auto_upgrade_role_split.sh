@@ -837,4 +837,52 @@ grep -q "defer cap reached after" "$transcript" \
 echo "OK: N — a positive cap defers first, then recreates once the pending drift outlives it"
 rm -rf "$tmp"
 
+# =====================================================================
+# Scenario O: a tick with NO drift must clear a leftover defer marker.
+# The marker times ONE pending drift. If that drift disappears — a
+# stable tag rolled back onto the running image, a config file reverted
+# — a marker left behind would be inherited by the next, unrelated
+# drift, which could then blow through the cap on its very first tick
+# and interrupt a sync it should have deferred. Only a successful
+# recreate used to clear it; a vanished drift must too.
+# =====================================================================
+run_scenario O
+echo "AGNES_UPGRADE_MAX_DEFER_SECONDS=600" >> "$tmp/opt/agnes/.env"
+marker=$tmp/opt/agnes/.agnes-upgrade-deferred-since
+
+# Tick 1: drift present, nothing busy — recreate, which records the
+# applied config hash so the next tick can see "no config drift".
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=single \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "O: the priming recreate must exit 0 (got $rc)"
+grep -qF "docker compose up -d" "$transcript" \
+    || fail "O: the priming tick must actually recreate so the config hash is recorded"
+
+# A deferral clock left over from a drift that has since gone away.
+printf '%s\n' "$(( $(date +%s) - 601 ))" > "$marker"
+: > "$transcript"
+
+# Tick 2: image ids equal and config unchanged since tick 1 — no drift.
+rc=0
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=single \
+    FAKE_TAG_ID=sha256:sameimage000 \
+    FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || rc=$?
+[ "$rc" -eq 0 ] || fail "O: a no-drift tick must exit 0 (got $rc)"
+grep -qF "docker compose up -d" "$transcript" \
+    && fail "O: there is no drift on this tick, so nothing may be recreated"
+[ -f "$marker" ] \
+    && fail "O: a tick with no drift must clear the stale defer marker, or the next drift inherits this wait"
+echo "OK: O — a vanished drift clears the deferral clock, not just a successful recreate"
+rm -rf "$tmp"
+
 echo "OK"
