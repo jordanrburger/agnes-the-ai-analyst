@@ -435,6 +435,49 @@ def test_mcp_tools_registered():
         )
 
 
+def _assert_library_not_stuck_in_exempt(mcp_tool_names: set[str]) -> None:
+    """Forcing function for task-2-review.md Finding 1: `/api/library`'s
+    `_EXEMPT` entry names Task 13 (the `library_list` MCP tool) as the
+    reason it isn't in `_COHORT` yet — but nothing mechanical enforced that
+    the entry actually moves once that debt is paid. This is that
+    mechanism: once `library_list` exists as a registered MCP tool,
+    `/api/library` must no longer be `_EXEMPT` (it belongs in `_COHORT`,
+    paired with `("library list", "library_list")`, alongside its
+    `library_show`/`library_add`/`library_remove` siblings)."""
+    if "library_list" in mcp_tool_names and "/api/library" in _EXEMPT:
+        raise AssertionError(
+            "library_list MCP tool now exists — move '/api/library' from _EXEMPT "
+            "to _COHORT in this file (cli_cmd='library list', mcp_tool='library_list')"
+        )
+
+
+def test_library_cohort_migration_is_enforced_once_mcp_tool_lands():
+    """Real guard, run against the LIVE registered MCP tools. Currently a
+    no-op (no `library_list` tool exists yet) — starts failing the moment
+    Task 13 registers one, unless that same change also moves the
+    `_EXEMPT` entry to `_COHORT`."""
+    import asyncio
+
+    from app.api.mcp_http import mcp
+
+    tools = asyncio.run(mcp.list_tools())
+    _assert_library_not_stuck_in_exempt({t.name for t in tools})
+
+
+def test_library_cohort_migration_forcing_function_actually_fires():
+    """Proves the guard above is not vacuous, without waiting for Task 13:
+    simulates the exact future condition (the tool registered, the entry
+    still exempt — true right now, since `/api/library` IS in `_EXEMPT`
+    today) and asserts it raises. This is what makes
+    `test_library_cohort_migration_is_enforced_once_mcp_tool_lands` a real
+    forcing function rather than a guard that happens to never fire."""
+    import pytest
+
+    assert "/api/library" in _EXEMPT, "test assumes /api/library is still exempt; update this test if that changed"
+    with pytest.raises(AssertionError, match="library_list MCP tool now exists"):
+        _assert_library_not_stuck_in_exempt({"library_list"})
+
+
 _BASELINE_PATH = Path(__file__).resolve().parent / "api_triple_surface_grandfathered.txt"
 
 # Endpoints consciously REST-only (admin mutations, internal, webhooks). Reason

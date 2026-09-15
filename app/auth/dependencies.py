@@ -422,10 +422,19 @@ def get_current_user(
             # genuinely in force for this exact caller.
             user = _maybe_view_as(user, conn) or user
         _attach_admin_flag(user, conn)
-        # Propagate token kind so audit helpers can tag client_kind correctly.
+        # Propagate token kind so audit helpers can tag client_kind correctly
+        # AND so `app.auth_context.classify_credential` can tell a durable
+        # agent-scoped PAT apart from a plain user PAT — that classifier
+        # already reads `token_type == "agent_pat"` (added for the
+        # desktop-web IA parity design), but nothing stamped it here until
+        # now: an agent PAT resolved through this generic dict branch (as
+        # opposed to a live `agent_session` token, which returns an
+        # `AgentPrincipal` further up) silently read back as a `session`
+        # credential — the widest authority any credential holds, exactly
+        # what an agent-scoped PAT must never be mistaken for.
         payload = verify_token(token) or {}
-        if payload.get("typ") == "pat":
-            user["token_type"] = "pat"
+        if payload.get("typ") in ("pat", "agent_pat"):
+            user["token_type"] = payload.get("typ")
         # Park chat-session claim on request.state so the BQ scan accumulator
         # in app/api/query.py can charge the per-session budget bucket.
         _stash_chat_session_id_from_token(request, token)

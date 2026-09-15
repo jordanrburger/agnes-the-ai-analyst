@@ -1063,24 +1063,58 @@ def get_agent_profiles_enabled() -> bool:
     return feature_enabled("agent_profiles", "enabled", env_var="AGNES_AGENT_PROFILES_ENABLED", default=True)
 
 
+def _persisted_instance_id() -> str:
+    """Read-or-create the plain, non-secret instance id file.
+
+    Deliberately its OWN helper rather than `app.secrets._load_or_generate`
+    (task-2-review Finding 4): that helper is built for genuinely sensitive
+    values (`.jwt_secret`, `.session_secret`) and chmods the file `0600` and
+    logs "Auto-generated <secret> -> <path>" — both wrong for an identifier
+    that is meant to be read by any caller of `GET /api/library` and is not
+    a credential. Reuses `app.secrets._state_dir()` purely for the directory
+    resolution (`${STATE_DIR}` env var, else `${DATA_DIR}/state`) — the same
+    private-but-already-reused-in-this-file helper `load_instance_config`
+    calls a few functions up for the overlay path — not for the
+    generate-and-persist behavior itself.
+    """
+    import uuid
+
+    from app.secrets import _state_dir
+
+    env_override = os.environ.get("AGNES_INSTANCE_ID", "")
+    if env_override:
+        return env_override
+    path = _state_dir() / ".instance_id"
+    if path.exists():
+        value = path.read_text().strip()
+        if value:
+            return value
+    value = uuid.uuid4().hex
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(value)
+    logger.info("Generated instance id -> %s (set AGNES_INSTANCE_ID to use a fixed value)", path)
+    return value
+
+
 def get_instance_id() -> str:
     """Stable per-instance identifier — `generated_for.instance_id` in
     `GET /api/library` (and, from Task 7 on, `GET /api/me`).
 
     An explicit `instance.id` in `instance.yaml` wins when set (an operator
     running several instances behind one Terraform module may want a
-    predictable value). Otherwise a persisted id under `${STATE_DIR}` (same
-    layout as `app.secrets`' own `.jwt_secret`/`.session_secret`), generated
-    once and reused forever — deliberately never a per-process random value,
-    which would make every replica of the SAME instance, or the same
-    instance across a restart, report a different identity.
+    predictable value). Otherwise a persisted id under `${STATE_DIR}/.
+    instance_id` (`_persisted_instance_id`), generated once and reused
+    forever — deliberately never a per-process random value, which would
+    make every replica of the SAME instance, or the same instance across a
+    restart, report a different identity. Stability across processes (not
+    just within one) is what `tests/test_api_library.py::
+    test_instance_id_is_stable_across_processes` proves, via a subprocess
+    re-import rather than two calls in the same interpreter.
     """
     configured = get_value("instance", "id")
     if configured:
         return str(configured)
-    from app.secrets import _load_or_generate
-
-    return _load_or_generate("AGNES_INSTANCE_ID", ".instance_id")
+    return _persisted_instance_id()
 
 
 def get_instance_name() -> str:

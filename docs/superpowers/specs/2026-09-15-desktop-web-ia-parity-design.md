@@ -403,7 +403,8 @@ fields (3, principle 3). Response:
     ]},
     {"key": "capabilities", "label": "Capabilities", "sections": ["…"]}
   ],
-  "next_cursor": null
+  "next_cursor": null,
+  "load_errors": []
 }
 ```
 
@@ -419,6 +420,12 @@ fields (3, principle 3). Response:
   "Agents use it" number.
 - `--tab` restricts the response to that tab; sections are stable and
   ordered as the web.
+- `load_errors`: additive (ruling, fix round 1) — a list of
+  `{"section": str, "error": str}` for a backing service the page/API
+  could not read (mirrors `library_load_errors` on the web page). An empty
+  list is the normal case; a non-empty one means the rest of the response
+  is genuinely partial, not wrong — everything else in it is still up to
+  date. `agnes library list` prints one warning line per entry to stderr.
 
 `agnes library show <kind> <id> [--json]` returns the kind's detail model
 (the same the web detail hero renders, incl. for plugins the fields

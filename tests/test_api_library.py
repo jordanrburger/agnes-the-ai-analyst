@@ -1,19 +1,31 @@
 """GET /api/library — the normative Library wire shape (spec §5.1)."""
 
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+import uuid
+
 import pytest
+
+from app.auth.jwt import create_access_token
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch, seeded_app):
-    """One Library row guaranteed for `analyst1` (our "member" caller): a
-    collection they own, same seed the page-vs-API parity fixture uses."""
+    """Two Library rows guaranteed for `analyst1` (our "member" caller): two
+    collections they own, so paging tests have somewhere to go (task-2-review
+    Finding 7 — a single-row fixture made the second page of every paging
+    test conditional on `next_cursor`, which could be falsy)."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    r = seeded_app["client"].post(
-        "/api/collections",
-        json={"name": "Fixture Collection"},
-        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
-    )
-    assert r.status_code == 201, r.text
+    for name in ("Fixture Collection One", "Fixture Collection Two"):
+        r = seeded_app["client"].post(
+            "/api/collections",
+            json={"name": name},
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+        )
+        assert r.status_code == 201, r.text
     return seeded_app
 
 
@@ -25,12 +37,66 @@ def _get(seeded, **params):
     return r.json()
 
 
+def _mint_user_pat(user_id: str, email: str, *, surface: str = "all") -> str:
+    """Mint a real user PAT the same way `tests/test_agent_reads_on_pat.py`
+    does — a genuine `pat_resolver` round trip, not a hand-built dict."""
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="test-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface=surface,
+    )
+    return jwt_token
+
+
+def _mint_agent_pat(user_id: str, email: str, agent_id: str) -> str:
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(
+        user_id=user_id, email=email, token_id=token_id, typ="agent_pat", extra_claims={"agent_id": agent_id}
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="test-agent-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        agent_id=agent_id,
+    )
+    return jwt_token
+
+
 def test_top_level_shape(client):
     body = _get(client)
-    assert set(body) >= {"generated_for", "definitions", "counts", "tabs", "next_cursor"}
+    # Pinned exactly, not `>=` (task-2-review Minor 6): the spec's envelope
+    # is closed apart from the `load_errors` addition (ruling, fix round 1),
+    # so an accidental `rows` / `library_items` leak must fail this test.
+    assert set(body) == {"generated_for", "definitions", "counts", "tabs", "next_cursor", "load_errors"}
     assert set(body["generated_for"]) == {"account_id", "instance_id", "credential"}
     assert set(body["definitions"]) == {"semantic_models", "metrics", "glossary_terms", "browse_path"}
     assert set(body["counts"]) == {"knowledge", "capabilities", "in_stack"}
+    assert body["load_errors"] == []
+
+
+def test_definitions_default_when_the_caller_has_no_semantic_layer_content(client):
+    """task-2-review Finding 12: the fixture seeds no semantic model/metrics/
+    glossary content, so `library_definitions` is genuinely `{}` here — this
+    pins the `_wire_definitions` empty-input branch the review found
+    untested, not just its happy path."""
+    body = _get(client)
+    assert body["definitions"] == {
+        "semantic_models": 0,
+        "metrics": 0,
+        "glossary_terms": 0,
+        "browse_path": "/semantic-layer",
+    }
 
 
 def test_row_shape_is_the_spec_row(client):
@@ -97,6 +163,20 @@ def test_unsupported_filter_kind_is_a_typed_400(client):
     assert r.json()["detail"]["error"] == "invalid_query"
 
 
+def test_limit_over_the_ceiling_is_a_typed_400_not_a_bare_422(client):
+    """task-2-review Finding 9: FastAPI's own `le=` validation answers a
+    bare 422 the CLI's typed-error renderer cannot parse. The route checks
+    the ceiling itself instead, so this is `400 invalid_query` like every
+    other query-shape error."""
+    r = client["client"].get(
+        "/api/library",
+        params={"limit": 99999},
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_query"
+
+
 def test_a_malformed_cursor_is_a_typed_400(client):
     r = client["client"].get(
         "/api/library",
@@ -108,14 +188,35 @@ def test_a_malformed_cursor_is_a_typed_400(client):
 
 
 def test_limit_and_cursor_page(client):
+    """Unconditional (task-2-review Minor 7): the fixture now seeds two
+    rows, so `limit=1` always has a second page to prove disjoint."""
     page1 = _get(client, limit=1)
     rows1 = [r for t in page1["tabs"] for s in t["sections"] for r in s["rows"]]
     assert len(rows1) == 1
-    if page1["next_cursor"]:
-        page2 = _get(client, limit=1, cursor=page1["next_cursor"])
-        rows2 = [r for t in page2["tabs"] for s in t["sections"] for r in s["rows"]]
-        assert rows2
-        assert rows2[0]["key"] != rows1[0]["key"]
+    assert page1["next_cursor"], "fixture seeds 2+ rows; a 1-row page must always have a next_cursor"
+    page2 = _get(client, limit=1, cursor=page1["next_cursor"])
+    rows2 = [r for t in page2["tabs"] for s in t["sections"] for r in s["rows"]]
+    assert rows2
+    assert rows2[0]["key"] != rows1[0]["key"]
+
+
+def test_a_degraded_section_is_recorded_in_load_errors(client, monkeypatch):
+    """task-2-review Finding 3 (ruling): a backing-service failure must be
+    visible on the wire, not silently dropped — an API caller whose read
+    partially failed gets a well-formed but INCOMPLETE body otherwise, with
+    nothing distinguishing it from a complete one."""
+
+    def _boom():
+        raise RuntimeError("simulated backend outage")
+
+    monkeypatch.setattr("src.repositories.file_corpora_repo", _boom)
+    body = _get(client)
+    assert body["load_errors"] == [{"section": "files and collections", "error": "could not be loaded"}]
+
+
+def test_unauthenticated_request_is_401(client):
+    r = client["client"].get("/api/library")
+    assert r.status_code == 401
 
 
 def test_credential_kind_is_session_for_a_jwt_caller(client):
@@ -123,7 +224,68 @@ def test_credential_kind_is_session_for_a_jwt_caller(client):
     assert body["generated_for"]["credential"] == "session"
 
 
+def test_credential_kind_is_user_pat_for_a_full_surface_pat(client):
+    token = _mint_user_pat("analyst1", "analyst@test.com", surface="all")
+    r = client["client"].get("/api/library", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200, r.text
+    assert r.json()["generated_for"]["credential"] == "user_pat"
+
+
+def test_credential_kind_is_stack_pat_for_a_stack_surface_pat(client):
+    token = _mint_user_pat("analyst1", "analyst@test.com", surface="stack")
+    r = client["client"].get("/api/library", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200, r.text
+    assert r.json()["generated_for"]["credential"] == "stack_pat"
+
+
+def test_credential_kind_is_agent_pat_and_rows_are_not_wider_than_the_owners(client):
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_or_create_default("analyst1")
+    token = _mint_agent_pat("analyst1", "analyst@test.com", agent["id"])
+    r = client["client"].get("/api/library", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200, r.text
+    agent_body = r.json()
+    assert agent_body["generated_for"]["credential"] == "agent_pat"
+
+    session_body = _get(client)
+
+    def _row_count(body: dict) -> int:
+        return sum(len(s["rows"]) for t in body["tabs"] for s in t["sections"])
+
+    assert _row_count(agent_body) <= _row_count(session_body)
+
+
 def test_instance_id_is_stable_across_calls(client):
     first = _get(client)["generated_for"]["instance_id"]
     second = _get(client)["generated_for"]["instance_id"]
     assert first and first == second
+
+
+def test_instance_id_is_stable_across_processes(tmp_path, monkeypatch):
+    """task-2-review Finding 4: two calls in the SAME process would also
+    pass against a module-level `uuid4()` cached at import — exactly the
+    implementation the ruling forbids. This spawns a fresh interpreter
+    twice against the same DATA_DIR and proves the id survives that."""
+    monkeypatch.delenv("AGNES_INSTANCE_ID", raising=False)
+    env = {**__import__("os").environ, "DATA_DIR": str(tmp_path)}
+    env.pop("AGNES_INSTANCE_ID", None)
+    code = "from app.instance_config import get_instance_id; print(get_instance_id())"
+    first = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True
+    ).stdout.strip()
+    second = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True
+    ).stdout.strip()
+    assert first and first == second
+    assert (tmp_path / "state" / ".instance_id").read_text().strip() == first
+
+
+def test_instance_id_configured_in_yaml_wins_over_the_persisted_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_INSTANCE_ID", raising=False)
+    from app import instance_config
+
+    instance_config.reset_cache()
+    monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None: "configured-instance-id")
+    assert instance_config.get_instance_id() == "configured-instance-id"

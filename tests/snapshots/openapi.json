@@ -50355,7 +50355,7 @@
     },
     "/api/library": {
       "get": {
-        "description": "The caller's Library \u2014 the same rows `/library` renders, for the same\nauthorization context (spec \u00a72.3, \u00a75.1).",
+        "description": "The caller's Library \u2014 the same rows `/library` renders, for the same\nauthorization context (spec \u00a72.3, \u00a75.1).\n\nThe response envelope is `{generated_for, definitions, counts, tabs,\nnext_cursor, load_errors}`. `load_errors` is additive over the spec's\noriginal shape (ruling, fix round 1): a list of `{\"section\": str,\n\"error\": str}` naming a backing service that failed to enumerate \u2014\nempty in the normal case. A non-empty list means the rest of the\nresponse is genuinely partial (some section may be short), not wrong;\n`agnes library list` prints one warning line per entry.",
         "operationId": "get_library_api_library_get",
         "parameters": [
           {
@@ -50451,7 +50451,6 @@
             "required": false,
             "schema": {
               "default": 50,
-              "maximum": 200,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"

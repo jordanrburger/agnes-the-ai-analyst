@@ -869,7 +869,7 @@ def _validate_sort(sort: str | None) -> None:
     loop, which runs zero times (and so never validates anything) for a
     caller whose result set happens to be empty (N2, fix round 2)."""
     if sort is not None and sort not in _SORT_KEY_FNS:
-        raise UnsupportedLibraryQueryError(f"unsupported_sort:{sort}")
+        raise UnsupportedLibraryQueryError(f"unsupported_sort:{sort} (allowed: {', '.join(_SORT_KEY_FNS)})")
 
 
 def _sort_rows(rows: list, sort: str | None) -> list:
