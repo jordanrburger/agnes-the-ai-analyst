@@ -4903,14 +4903,22 @@ def register_foundation_tools(
         """One-shot synchronous request/response over one of your agents.
 
         Sync-only: this tool never sets ``background: true`` and does not
-        poll ``GET /api/v1/jobs/{id}`` for you. If the run outlasts
-        ``timeout_s`` the server degrades to a background job and replies
-        with a ``job_id`` instead of an answer — the underlying run keeps
-        going server-side, only the wait was bounded. Waiting out a
-        background run (foreground polling to completion) has no MCP tool
-        by design — an MCP tool call blocking on a poll loop is a poor fit
-        for a chat turn; use ``agnes agent ask`` (CLI) or
-        ``POST /api/v1/agents/{slug}/responses`` directly for that.
+        poll for you. If the run outlasts ``timeout_s`` the server degrades
+        to a background job and replies with a ``202``-shaped body instead
+        of an answer — the underlying run keeps going server-side, only the
+        wait was bounded. Waiting out a background run (foreground polling
+        to completion) has no MCP tool by design — an MCP tool call
+        blocking on a poll loop is a poor fit for a chat turn.
+
+        To get the answer back after a degrade: call ``agent_run_get(slug,
+        run_id)`` — the degraded body's ``run_id`` (present whenever this
+        instance's app-state backend is Postgres; call again once its
+        ``status`` is no longer ``"queued"``/``"running"``). ``job_id`` is
+        also returned but has no non-admin MCP tool to resolve it directly —
+        ``run_id``/``agent_run_get`` is the reachable path from here; use
+        ``agnes agent ask`` (CLI, which polls ``GET /api/v1/jobs/{id}`` for
+        you) or ``POST /api/v1/agents/{slug}/responses`` directly if you
+        need the raw job resolved instead.
 
         Args:
             slug:      Agent slug (from ``agent_list``).
@@ -4920,8 +4928,10 @@ def register_foundation_tools(
 
         Returns the ``200`` body — ``{"answer", "session_id", "response_id",
         "usage", "agent_config_hash", "request_id"}`` — or, on a ``202``
-        degrade, ``{"job_id": ...}`` with no ``answer`` yet. Mirrors
-        ``POST /api/v1/agents/{slug}/responses`` and ``agnes agent ask``.
+        degrade, ``{"job_id": ..., "run_id": ...}`` with no ``answer`` yet
+        (``run_id`` omitted on a DuckDB-backed instance — ``agent_runs`` is
+        Postgres-only). Mirrors ``POST /api/v1/agents/{slug}/responses`` and
+        ``agnes agent ask``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -5009,9 +5019,7 @@ def register_foundation_tools(
         if cursor:
             params["cursor"] = cursor
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5031,9 +5039,7 @@ def register_foundation_tools(
         ``agnes agent run show``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
