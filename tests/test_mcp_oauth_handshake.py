@@ -18,8 +18,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+from datetime import UTC
 from urllib.parse import parse_qs, urlparse
-
 
 MCP_MOUNT = "/api/mcp/http"
 MCP_ENDPOINT = f"{MCP_MOUNT}/mcp"
@@ -89,8 +89,9 @@ def test_discovery_metadata_uses_request_host_when_env_unset(seeded_app, monkeyp
     monkeypatch.delenv("AGNES_BASE_URL", raising=False)
     monkeypatch.delenv("SERVER_URL", raising=False)
 
-    from app.main import create_app
     from starlette.testclient import TestClient
+
+    from app.main import create_app
 
     client = TestClient(create_app(), base_url="https://agnes.example.com")
     r = client.get("/.well-known/oauth-authorization-server")
@@ -109,8 +110,9 @@ def test_unauthenticated_mcp_www_authenticate_uses_request_host(seeded_app, monk
     monkeypatch.delenv("AGNES_BASE_URL", raising=False)
     monkeypatch.delenv("SERVER_URL", raising=False)
 
-    from app.main import create_app
     from starlette.testclient import TestClient
+
+    from app.main import create_app
 
     client = TestClient(create_app(), base_url="https://agnes.example.com")
     r = client.post(
@@ -493,7 +495,7 @@ def _mint_full_surface_pat(user_id: str, email: str) -> str:
     """
     import hashlib
     import uuid
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     from app.auth.jwt import create_access_token
     from src.repositories import access_token_repo
@@ -506,7 +508,7 @@ def _mint_full_surface_pat(user_id: str, email: str) -> str:
         name="stolen-pat",
         token_hash=hashlib.sha256(pat.encode()).hexdigest(),
         prefix=tid.replace("-", "")[:8],
-        expires_at=datetime.now(timezone.utc) + timedelta(days=90),
+        expires_at=datetime.now(UTC) + timedelta(days=90),
     )
     return pat
 
@@ -973,7 +975,7 @@ def test_loopback_redirect_uri_different_port_accepted(seeded_app):
     reg = r.json()
     client_id = reg["client_id"]
 
-    verifier, challenge = _pkce()
+    _verifier, challenge = _pkce()
     # Use a different port than was registered — this is the VS Code scenario.
     loopback_uri = "http://127.0.0.1:33418/callback"
 
@@ -1006,8 +1008,9 @@ def test_create_app_boots_with_plain_http_server_url(seeded_app, monkeypatch):
     monkeypatch.delenv("AGNES_BASE_URL", raising=False)
     monkeypatch.setenv("SERVER_URL", "http://203.0.113.10")
 
-    from app.main import create_app
     from starlette.testclient import TestClient
+
+    from app.main import create_app
 
     app = create_app()  # must not raise
     assert app.state.mcp_streamable_instance is None
@@ -1348,3 +1351,295 @@ def test_non_numeric_expires_in_does_not_break_the_refresh():
     # unusable values mean "no known expiry", never a crash
     for bad in (None, "", "abc", True, [], {}):
         assert _coerce_expires_in(bad) is None, bad
+
+
+# ---------------------------------------------------------------------------
+# DOMAIN_ALIAS — the legacy hostname also serves the MCP connector
+#
+# A moved instance keeps answering on its old hostname (Caddy alias site
+# block: browser -> notice page, everything else -> 308). The MCP surface is
+# the one exception carved out of that redirect: RFC 9728 lets `resource`
+# name a different host than `authorization_servers`, so a connector still
+# configured with the old URL can keep discovering and authenticating itself
+# there while login/consent/token stay on the canonical host.
+# ---------------------------------------------------------------------------
+
+
+def _pin_alias_env(monkeypatch) -> None:
+    """Pin a canonical host plus a configured legacy alias."""
+    monkeypatch.setenv("AGNES_BASE_URL", "https://agnes.example.com")
+    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
+    monkeypatch.delenv("SERVER_URL", raising=False)
+
+
+def test_alias_host_protected_resource_metadata(seeded_app, monkeypatch):
+    """A connector still configured with the legacy hostname discovers itself
+    there: `resource` follows the alias host it was dialled at, while
+    `authorization_servers` still names the canonical issuer."""
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://old.example.com")
+    r = client.get("/.well-known/oauth-protected-resource/api/mcp/http")
+    assert r.status_code == 200, r.text
+    pr = r.json()
+    assert pr["resource"] == "https://old.example.com/api/mcp/http"
+    assert pr["authorization_servers"] == ["https://agnes.example.com/api/mcp/http"]
+
+
+def test_alias_host_authorization_server_metadata_stays_canonical(seeded_app, monkeypatch):
+    """The AS document — issuer and every endpoint — stays on the canonical
+    host even when dialled at the alias: login, consent and token exchange
+    only exist there."""
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://old.example.com")
+    for path in (
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/oauth-authorization-server/api/mcp/http",
+        "/.well-known/openid-configuration",
+        "/.well-known/openid-configuration/api/mcp/http",
+        f"{MCP_MOUNT}/.well-known/oauth-authorization-server",
+    ):
+        r = client.get(path)
+        assert r.status_code == 200, f"{path}: {r.text}"
+        meta = r.json()
+        assert meta["issuer"] == "https://agnes.example.com/api/mcp/http", path
+        for key in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
+            assert meta[key].startswith("https://agnes.example.com/"), f"{path}: {key}={meta[key]}"
+        assert "none" in meta.get("token_endpoint_auth_methods_supported", []), path
+
+
+def test_alias_host_unauthenticated_401_challenge_points_at_alias_resource(seeded_app, monkeypatch):
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://old.example.com")
+    for path in (MCP_MOUNT, MCP_ENDPOINT):
+        r = client.post(
+            path,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            headers={"Accept": "application/json, text/event-stream"},
+            follow_redirects=True,
+        )
+        assert r.status_code == 401, f"{path}: {r.status_code}"
+        www = r.headers.get("www-authenticate", "")
+        assert 'resource_metadata="https://old.example.com/.well-known/oauth-protected-resource/api/mcp/http"' in www, (
+            f"{path}: {www}"
+        )
+
+
+def test_canonical_host_metadata_and_challenge_unaffected_by_configured_alias(seeded_app, monkeypatch):
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://agnes.example.com")
+
+    r = client.get("/.well-known/oauth-protected-resource/api/mcp/http")
+    assert r.status_code == 200, r.text
+    pr = r.json()
+    assert pr["resource"] == "https://agnes.example.com/api/mcp/http"
+    assert pr["authorization_servers"] == ["https://agnes.example.com/api/mcp/http"]
+
+    r = client.post(
+        MCP_ENDPOINT,
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        headers={"Accept": "application/json, text/event-stream"},
+    )
+    assert r.status_code == 401
+    www = r.headers.get("www-authenticate", "")
+    assert 'resource_metadata="https://agnes.example.com/.well-known/oauth-protected-resource/api/mcp/http"' in www
+
+
+def test_unknown_host_never_reflected_into_metadata_or_challenge(seeded_app, monkeypatch):
+    """SECURITY: only the configured DOMAIN_ALIAS value may ever appear in the
+    resource / resource_metadata URLs. An arbitrary Host header must not be
+    reflected back — otherwise any hostname pointed at this instance could
+    mint itself a protected-resource document (and 401 challenge)."""
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://evil.example.com")
+
+    r = client.get("/.well-known/oauth-protected-resource/api/mcp/http")
+    assert r.status_code == 200, r.text
+    pr = r.json()
+    assert pr["resource"] == "https://agnes.example.com/api/mcp/http"
+    assert "evil.example.com" not in r.text
+
+    r = client.post(
+        MCP_ENDPOINT,
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        headers={"Accept": "application/json, text/event-stream"},
+    )
+    assert r.status_code == 401
+    www = r.headers.get("www-authenticate", "")
+    assert 'resource_metadata="https://agnes.example.com/.well-known/oauth-protected-resource/api/mcp/http"' in www
+    assert "evil.example.com" not in www
+
+
+def test_domain_alias_unset_treats_the_would_be_alias_host_as_unknown(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_BASE_URL", "https://agnes.example.com")
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://old.example.com")
+    r = client.get("/.well-known/oauth-protected-resource/api/mcp/http")
+    assert r.status_code == 200, r.text
+    assert r.json()["resource"] == "https://agnes.example.com/api/mcp/http"
+
+
+def test_unpinned_mode_ignores_domain_alias_and_uses_request_host(seeded_app, monkeypatch):
+    """DOMAIN_ALIAS only matters once a canonical origin is pinned
+    (AGNES_BASE_URL / SERVER_URL) — unpinned, today's request-host-derived
+    behaviour must be unaffected by a coincidentally-set DOMAIN_ALIAS."""
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://agnes.example.com")
+    r = client.get("/.well-known/oauth-protected-resource/api/mcp/http")
+    assert r.status_code == 200, r.text
+    assert r.json()["resource"] == "https://agnes.example.com/api/mcp/http"
+
+    r = client.post(
+        MCP_ENDPOINT,
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        headers={"Accept": "application/json, text/event-stream"},
+    )
+    assert r.status_code == 401
+    www = r.headers.get("www-authenticate", "")
+    assert 'resource_metadata="https://agnes.example.com/.well-known/oauth-protected-resource/api/mcp/http"' in www
+
+
+def test_full_authorization_code_flow_keeps_alias_resource_and_authenticates_both_hosts(seeded_app, monkeypatch):
+    """The end-to-end proof: a client that requests the alias `resource` at
+    `/authorize` (RFC 8707) gets it stored VERBATIM on the auth code, the
+    access token and the refresh token — never rewritten to the canonical
+    host — and the minted token then drives a live JSON-RPC call through
+    BOTH hostnames."""
+    admin_token = seeded_app["admin_token"]
+    _pin_alias_env(monkeypatch)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    app = create_app()
+    with TestClient(app, base_url="https://agnes.example.com") as client:
+        redirect_uri = "http://localhost:9999/callback"
+        alias_resource = "https://old.example.com/api/mcp/http"
+        reg = _register_client(client)
+        client_id = reg["client_id"]
+        verifier, challenge = _pkce()
+
+        r = client.get(
+            f"{MCP_MOUNT}/authorize",
+            params={
+                "response_type": "code",
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": "xyz",
+                "scope": "read",
+                "resource": alias_resource,
+            },
+            follow_redirects=False,
+        )
+        assert r.status_code in (302, 307), r.text
+        pending = parse_qs(urlparse(r.headers["location"]).query)["pending"][0]
+
+        auth_hdr = {"Authorization": f"Bearer {admin_token}"}
+        r = client.get(
+            "/api/mcp/oauth/consent",
+            params={"pending": pending},
+            headers=auth_hdr,
+            follow_redirects=False,
+        )
+        assert r.status_code == 200, r.text
+
+        r = client.post(
+            "/api/mcp/oauth/consent",
+            data={"pending": pending, "action": "allow"},
+            headers={**auth_hdr, "Origin": "https://agnes.example.com"},
+            follow_redirects=False,
+        )
+        assert r.status_code in (302, 307), r.text
+        code = parse_qs(urlparse(r.headers["location"]).query)["code"][0]
+
+        from src.repositories import oauth_clients_repo
+
+        code_row = oauth_clients_repo().get_auth_code(code)
+        assert code_row is not None
+        assert code_row["resource"] == alias_resource, "the authorization code must keep the alias resource verbatim"
+
+        r = client.post(
+            f"{MCP_MOUNT}/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "client_id": client_id,
+                "client_secret": reg.get("client_secret", ""),
+                "code_verifier": verifier,
+            },
+        )
+        assert r.status_code == 200, r.text
+        tok = r.json()
+        access_token = tok["access_token"]
+        refresh_token = tok["refresh_token"]
+
+        access_row = oauth_clients_repo().get_access_token(access_token)
+        assert access_row is not None
+        assert access_row["resource"] == alias_resource, "the access token must keep the alias resource verbatim"
+        refresh_row = oauth_clients_repo().get_refresh_token(refresh_token)
+        assert refresh_row is not None
+        assert refresh_row["resource"] == alias_resource, "the refresh token must keep the alias resource verbatim"
+
+        # The resulting token authenticates a live JSON-RPC call on BOTH hosts.
+        for host, rpc_id in (("agnes.example.com", 10), ("old.example.com", 11)):
+            r = client.post(
+                f"https://{host}{MCP_MOUNT}",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-03-26",
+                        "capabilities": {},
+                        "clientInfo": {"name": "alias-handshake-test", "version": "0"},
+                    },
+                },
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Accept": "application/json, text/event-stream",
+                },
+                follow_redirects=True,
+            )
+            assert r.status_code == 200, f"{host}: {r.status_code} {r.text[:200]}"
+            assert "serverInfo" in r.text

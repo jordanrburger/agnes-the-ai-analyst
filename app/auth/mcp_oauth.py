@@ -51,10 +51,6 @@ import time
 import uuid
 from urllib.parse import quote, urlparse
 
-from pydantic import AnyUrl
-from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
-
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
@@ -64,7 +60,9 @@ from mcp.server.auth.provider import (
     TokenError,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-
+from pydantic import AnyUrl
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 # ---------------------------------------------------------------------------
 # RFC 8252 §7.3 — loopback redirect URI helpers
@@ -271,8 +269,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         return _LoopbackAwareClient(**base.model_dump())
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
-        from src.repositories import oauth_clients_repo
         from app.secrets import encrypt_client_secret
+        from src.repositories import oauth_clients_repo
 
         # mode="json" is load-bearing: pydantic keeps client_uri/logo_uri/
         # policy_uri/tos_uri/jwks_uri as AnyHttpUrl in python mode, which the
@@ -334,6 +332,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
             expires_at=time.time() + _AUTH_CODE_TTL,
             subject=None,  # not yet resolved — filled in at consent
+            # Stored verbatim on purpose (RFC 8707 wants authorize/token match);
+            # load_access_token is the seam for an audience mapping if ever needed.
             resource=params.resource,
             # Persist the client's CSRF state server-side. It is read back from
             # this row when minting the code — NEVER from the (forgeable) consent
