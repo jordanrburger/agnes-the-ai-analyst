@@ -158,6 +158,12 @@
             data-schedule-id="{{ s.id }}"
             {% if _needs %}data-needs-attention="1" data-run-id="{{ s.last_run.id }}"{% endif %}
             data-agent-slug="{{ s.agent_slug }}"
+            {#- What the Last run column already rendered. The opened body
+                fetches its own history, and the two must never contradict
+                each other: an empty list under a row that just said
+                "Succeeded 4d ago" is a failure to READ the history, not
+                evidence the schedule never ran. -#}
+            {% if s.last_run %}data-has-run="1"{% endif %}
             data-agent-id="{{ s.agent_id }}">
           <td>
             <button type="button" class="act-open" aria-expanded="false"

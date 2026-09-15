@@ -172,10 +172,17 @@
     });
   }
 
-  function render(body, runs) {
+  /** `hadRun` is what the collapsed row already told the reader, from
+   *  `data-has-run`. An empty list means two different things depending on it,
+   *  and only one of them is "nothing happened" — saying that over a row whose
+   *  own Last run column reads "Succeeded 4d ago" makes the page argue with
+   *  itself, and the reader has no way to tell which half to believe. */
+  function render(body, runs, hadRun) {
     body.textContent = "";
     if (!runs.length) {
-      body.appendChild(cell(null, "This schedule hasn’t run yet. Its first run is the next cadence tick."));
+      body.appendChild(cell(null, hadRun
+        ? "Couldn’t find this schedule’s run history, though it has run. Reload to try again."
+        : "This schedule hasn’t run yet. Its first run is the next cadence tick."));
       return;
     }
     var cap = document.createElement("p");
@@ -190,7 +197,7 @@
   /** Fetch a schedule's runs. Failure is stated, never rendered as "no runs" —
    *  an empty history and an unreachable one are different facts, and the
    *  quiet one is the misleading one. */
-  function load(body, slug, scheduleId) {
+  function load(body, slug, scheduleId, hadRun) {
     var url =
       "/api/v1/agents/" +
       encodeURIComponent(slug) +
@@ -204,7 +211,7 @@
         return r.json();
       })
       .then(function (d) {
-        render(body, (d && d.data) || []);
+        render(body, (d && d.data) || [], hadRun);
       })
       .catch(function () {
         body.textContent = "";
@@ -367,7 +374,7 @@
         // — and a reload is one keystroke away when they do want that.
         if (!open && !loaded) {
           loaded = true;
-          load(body, row.dataset.agentSlug, row.dataset.scheduleId);
+          load(body, row.dataset.agentSlug, row.dataset.scheduleId, row.dataset.hasRun === "1");
         }
       });
     });

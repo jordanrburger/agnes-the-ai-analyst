@@ -858,3 +858,45 @@ class TestADraftAgentsSchedules:
 
         assert "1 is paused." in html
         assert "1 is waiting on an agent that is still a draft." in html
+
+
+class TestTheOpenedRowAgreesWithTheRowAboveIt:
+    """The collapsed row's Last run column and the opened body's history are
+    two reads. When they disagree the page must not assert the more alarming
+    one — "hasn't run yet" printed under a row that just said "Succeeded 4d
+    ago" leaves the reader with no way to tell which half to believe."""
+
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
+        ).read_text(encoding="utf-8")
+
+    def test_the_row_carries_whether_it_has_a_run(self, web_client, admin_cookie, monkeypatch):
+        import app.services.agent_activity as svc
+
+        _agent("a1", "Delivery Health", "delivery-health")
+        _schedule("s1", "a1", "revenue-reconciliation")
+        real = svc.owner_schedules
+
+        def with_run(owner, *, now=None):
+            out = real(owner, now=now)
+            for row in out.rows:
+                row["last_run"] = {"id": "run_1", "status": "succeeded", "needs_attention": False}
+            return out
+
+        monkeypatch.setattr(svc, "owner_schedules", with_run)
+        assert 'data-has-run="1"' in _get(web_client, admin_cookie)
+
+    def test_a_schedule_with_no_run_carries_nothing(self, web_client, admin_cookie):
+        _agent("a1", "Delivery Health", "delivery-health")
+        _schedule("s1", "a1", "revenue-reconciliation")
+
+        assert "data-has-run" not in _get(web_client, admin_cookie)
+
+    def test_an_empty_history_under_a_run_is_not_called_never_run(self):
+        js = self._js()
+        assert "hadRun" in js, "the opened body ignores what the row already said"
+        assert "though it has run" in js
