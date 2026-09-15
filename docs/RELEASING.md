@@ -560,7 +560,8 @@ workflow first waits (up to 120 min) until no `release.yml` run on `main` and
 no `rollback.yml` run is in flight, so it never snapshots a build that is
 about to be rolled back.
 
-**Promote now** (skip the wait):
+**Promote now** instead of waiting for 05:00 UTC (it still waits for any
+`release.yml` run on `main` or `rollback.yml` run in flight):
 
 ```bash
 gh workflow run promote-standard.yml \

@@ -97,11 +97,29 @@ jobs:
           set -euo pipefail
           REPO="ghcr.io/${REPO_SLUG}"
 
-          # A build a rollback marked broken must not reach :standard.
-          if [ "$SOURCE" != "stable" ] \
-             && docker manifest inspect "$REPO:deprecated-${SOURCE#stable-}" >/dev/null 2>&1; then
-            echo "::error::$SOURCE carries :deprecated-${SOURCE#stable-} from a prior rollback — refusing to promote it"
-            exit 1
+          # A build a rollback marked broken must not reach :standard. Fails
+          # closed: only a registry 404 proves the :deprecated-* tag is absent;
+          # any other answer (timeout, auth, 5xx) stops the promotion. Secrets
+          # go to curl through -K on stdin, never on argv.
+          if [ "$SOURCE" != "stable" ]; then
+            DEPRECATED="deprecated-${SOURCE#stable-}"
+            REGISTRY_TOKEN=$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" \
+              | curl -sf --max-time 30 -K - \
+                  "https://ghcr.io/token?scope=repository:${REPO_SLUG}:pull&service=ghcr.io" \
+              | jq -er .token)
+            STATUS=$(printf 'header = "Authorization: Bearer %s"\n' "$REGISTRY_TOKEN" \
+              | curl -s --max-time 30 -o /dev/null -w '%{http_code}' -K - -I \
+                  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+                  "https://ghcr.io/v2/${REPO_SLUG}/manifests/${DEPRECATED}") || true
+            case "$STATUS" in
+              404) ;;
+              200)
+                echo "::error::$SOURCE carries :$DEPRECATED from a prior rollback — refusing to promote it"
+                exit 1 ;;
+              *)
+                echo "::error::could not confirm whether :$DEPRECATED exists (registry answered '${STATUS:-no response}') — not promoting"
+                exit 1 ;;
+            esac
           fi
 
           resolve_digest() {
