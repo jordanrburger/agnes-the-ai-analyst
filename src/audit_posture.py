@@ -809,6 +809,11 @@ POSTURE: dict[str, str] = {
     # separate cataloged action exists for that narrower scope, so it
     # shares "design_system.delete" with the whole-row DELETE above.
     "DELETE /api/design-systems/{ref}/versions/{number}": "design_system.delete",
+    # Admin one-shot bootstrap: creates the shipped starter design systems.
+    # It writes one real "design_system.create" row PER created row itself,
+    # so the fallback middleware stays silent for the request; declaring the
+    # same action here keeps the posture honest about what the route does.
+    "POST /api/admin/design-systems/import-examples": "design_system.create",
     # The chat/Library "Publish" actions -- same effect as POST
     # /api/publications above (a new publication, version 1), just sourced
     # from an existing file instead of an inline body.

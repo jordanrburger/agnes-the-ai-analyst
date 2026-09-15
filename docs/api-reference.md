@@ -3223,6 +3223,7 @@ otherwise — existence itself is not secret here, unlike a publication).
 - /api/design-systems/{ref}/versions
 - /api/design-systems/{ref}/fork
 - /api/design-systems/{ref}/versions/{number}
+- /api/admin/design-systems/import-examples
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,
@@ -3237,6 +3238,16 @@ design system (`forked_from: {slug, version}` recorded, immutable).
 Limits (`publications.limits.design_systems.*`, admin-editable) cap bytes,
 versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 `max_versions` answers `429 quota_exceeded` / `409 retention_full`.
+
+`POST /api/admin/design-systems/import-examples` (Admin) is the one-shot
+that seeds an instance with the starter systems shipped under
+`docs/examples/design-systems/*.json` — each becomes a design system owned
+by the importing admin with its bundle as version 1. Idempotent by slug:
+the response is `{imported: [slug...], skipped: [slug...]}` and a slug that
+already exists is never touched, so re-running it after a new starter file
+lands imports only that one. It is the Import-starter-systems button on
+`/publications/design-systems` and has no CLI or MCP sibling (`agnes
+design-system version` already covers pushing any single bundle).
 
 **Postgres-only** (A3 ratchet), same posture as `/api/publications` above.
 

@@ -2313,6 +2313,12 @@ _EXEMPT: dict[str, str] = {
         "agnes design-system delete (Task 9 CLI, covers one version or the whole system); "
         "no MCP tool"
     ),
+    "/api/admin/design-systems/import-examples": (
+        "admin one-shot bootstrap, web-only: the Import-starter-systems button on "
+        "/publications/design-systems. No CLI or MCP surface — an agent has no reason "
+        "to seed an instance's catalogue, and `agnes design-system version` already "
+        "covers pushing any single bundle"
+    ),
     # The chat/Library "Publish" actions reuse publication_create's shape
     # once it exists (spec §15) but the file-selection step itself is a
     # web/CLI affordance, not a distinct agent-facing tool.

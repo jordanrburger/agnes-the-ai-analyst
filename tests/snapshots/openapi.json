@@ -6173,6 +6173,32 @@
         "title": "ImportBundleResponse",
         "type": "object"
       },
+      "ImportExamplesResponse": {
+        "properties": {
+          "imported": {
+            "description": "Slugs created by this call.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Imported",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Slugs that already existed and were left untouched.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "imported",
+          "skipped"
+        ],
+        "title": "ImportExamplesResponse",
+        "type": "object"
+      },
       "InitialWorkspaceSummary": {
         "properties": {
           "branch": {
@@ -22961,6 +22987,62 @@
         "summary": "Get Db State",
         "tags": [
           "admin-db"
+        ]
+      }
+    },
+    "/api/admin/design-systems/import-examples": {
+      "post": {
+        "description": "Create the starter design systems an instance ships with (spec \u00a712).\n\nIdempotent by slug: a slug that already exists is reported under\n``skipped`` and is never touched \u2014 re-running this after adding an\neleventh example imports only the new one, and it can never overwrite a\ndesign system somebody has since edited or pushed versions onto.\n\nEach created row also gets its bundle as version 1, which is what makes\nit usable from the \"New publication\" dialog immediately (a design system\nwith no version has nothing to render against).",
+        "operationId": "import_example_design_systems_api_admin_design_systems_import_examples_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportExamplesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Example Design Systems",
+        "tags": [
+          "design-systems"
         ]
       }
     },

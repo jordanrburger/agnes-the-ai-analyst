@@ -723,6 +723,7 @@ from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.issues import router as issues_router
 from app.api.publications import router as publications_router
 from app.api.publication_comments import router as publication_comments_router
+from app.api.design_systems import admin_router as design_systems_admin_router
 from app.api.design_systems import router as design_systems_router
 from app.api.publications_admin import router as publications_admin_router
 from app.api.activity import router as activity_router
@@ -3354,6 +3355,7 @@ def create_app() -> FastAPI:
     app.include_router(publications_router)
     app.include_router(publication_comments_router)
     app.include_router(design_systems_router)
+    app.include_router(design_systems_admin_router)
     app.include_router(publications_admin_router)
     # Block 3 of #1707: the ONE scheduled refresh over registered
     # `semantic_sources` (git/upload/connection kinds). The Keboola and

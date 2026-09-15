@@ -149,6 +149,18 @@ regardless of what an individual publication's owner sets.
 draft/final) and trash/restore; only the owner (or Admin) can set a
 password, flip visibility to `public`, rotate the link, or purge.
 
+**Setting the levels.** The owner (or an Admin) opens **Share** on the
+publication's own page — the same dialog the Library uses for every other
+resource, with one addition for publications: each checked group carries a
+level select (Read / Contribute / Manage). Saving is one idempotent `PUT
+/api/sharing/publication/{id}` carrying `group_ids` plus a `levels` map, and
+the server reconciles `publication_grants` to exactly that end state, so
+unchecking a group also clears any contribute/manage grant it held. The
+page's **Shared with** block lists the current groups and their levels
+underneath, and the same dialog is reachable from the sharing badge on the
+`/publications` list. Grants to groups the caller cannot share into are
+preserved untouched — an owner can never revoke an Admin's grant from here.
+
 **Guests** hold an invitation (`pin_<16 hex>` id + a secret shown once,
 stored hashed) scoped to one publication; they read it, read its comments,
 and write/resolve/delete only their own threads. Invitations expire
@@ -213,10 +225,33 @@ Fonts are restricted to the configured allowlist
 per owner, versions per day, etc.) — every key editable in
 `/admin/server-config`.
 
-The `/publications/design-systems` page lists them; `GET /ds` on the reader
-host is the public gallery; `GET /ds/{ref}/{bundle,tokens,css,starter,
-guidance}` are the machine-readable endpoints an agent or a publication's
-own page template consumes.
+The `/publications/design-systems` page lists them as a card gallery, each
+card linking to its style guide on the reader host (`https://<publications
+host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
+/ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
+endpoints an agent or a publication's own page template consumes.
+
+### Starter systems
+
+Agnes ships ten ready-made design systems under
+`docs/examples/design-systems/*.json` — academic paper, board deck, data
+dashboard, end-user guide, executive report, incident post-mortem,
+old-school memo, software manual, technical documentation and a website
+style. Each file is `{slug, name, description, note, bundle}`, where
+`bundle` is exactly the document `POST /api/design-systems/{ref}/versions`
+takes, so any one of them can also be pushed by hand with
+`agnes design-system register <file>.json`.
+
+An Admin installs the whole set in one click: `/publications/design-systems`
+shows an **Import the starter design systems** button whenever some of them
+are missing, and it calls `POST /api/admin/design-systems/import-examples`.
+The import is idempotent by slug — it reports `{imported: [...], skipped:
+[...]}` and never touches a slug that already exists, so an admin who has
+already edited `tech-docs` keeps their version, and re-running it after a
+new starter file lands imports only that one. Each created system gets its
+bundle as version 1, which is what makes it immediately selectable in the
+**New publication** dialog. Every one is an ordinary design system
+afterwards: rename it, push a new version onto it, fork it, or delete it.
 
 ## Agents
 

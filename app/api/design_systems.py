@@ -17,18 +17,52 @@ unlike a publication).
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.auth.access import is_user_admin
+from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.publications.access import human_id
 from src.audit_helpers import log_safe
 from src.publications.designs import BundleError, DesignLimits, validate_bundle
 
 router = APIRouter(prefix="/api/design-systems", tags=["design-systems"])
+
+#: The starter bundles shipped with the source tree — one JSON file per
+#: design system, ``{slug, name, description, note, bundle}``, where
+#: ``bundle`` is exactly what ``POST /api/design-systems/{ref}/versions``
+#: takes. They are documentation AND the payload of the admin bootstrap
+#: below, which is why ``.dockerignore`` un-ignores this one directory out
+#: of ``docs/``.
+EXAMPLE_DESIGN_SYSTEMS_DIR = Path(__file__).resolve().parents[2] / "docs" / "examples" / "design-systems"
+
+
+def load_example_design_systems() -> list[dict[str, Any]]:
+    """Read the shipped starter bundles, slug-ordered and deterministic.
+
+    Returns ``[]`` when the directory is absent rather than raising — the
+    endpoint turns that into a typed ``503``, and the guard test asserts the
+    directory IS there, so a build that drops it fails loudly in CI instead
+    of quietly at an operator's first click.
+    """
+    if not EXAMPLE_DESIGN_SYSTEMS_DIR.is_dir():
+        return []
+    examples: list[dict[str, Any]] = []
+    for path in sorted(EXAMPLE_DESIGN_SYSTEMS_DIR.glob("*.json")):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        examples.append(
+            {
+                "slug": doc["slug"],
+                "name": doc["name"],
+                "description": doc.get("description"),
+                "bundle": doc["bundle"],
+            }
+        )
+    return examples
 
 
 def _repo() -> Any:
@@ -298,4 +332,106 @@ async def delete_bundle_version(
     log_safe(user_id=human_id(user), action="design_system.delete", resource=ds["id"], params={"number": number})
 
 
-__all__ = ["router"]
+# ---------------------------------------------------------------------------
+# Admin bootstrap — the starter design systems shipped with the source tree
+# ---------------------------------------------------------------------------
+# A separate router because the path lives under `/api/admin/...` (the prefix
+# an operator surface wears here, cf. `app/api/publications_admin.py`), not
+# under the catalogue's own `/api/design-systems`.
+admin_router = APIRouter(prefix="/api/admin/design-systems", tags=["design-systems"])
+
+
+class ImportExamplesResponse(BaseModel):
+    imported: list[str] = Field(description="Slugs created by this call.")
+    skipped: list[str] = Field(description="Slugs that already existed and were left untouched.")
+
+
+@admin_router.post("/import-examples", response_model=ImportExamplesResponse)
+async def import_example_design_systems(
+    user: Any = Depends(require_admin), repo: Any = Depends(_repo)
+) -> ImportExamplesResponse:
+    """Create the starter design systems an instance ships with (spec §12).
+
+    Idempotent by slug: a slug that already exists is reported under
+    ``skipped`` and is never touched — re-running this after adding an
+    eleventh example imports only the new one, and it can never overwrite a
+    design system somebody has since edited or pushed versions onto.
+
+    Each created row also gets its bundle as version 1, which is what makes
+    it usable from the "New publication" dialog immediately (a design system
+    with no version has nothing to render against).
+    """
+    examples = load_example_design_systems()
+    if not examples:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "examples_unavailable",
+                "message": f"no starter design systems found at {EXAMPLE_DESIGN_SYSTEMS_DIR}",
+            },
+        )
+
+    uid = human_id(user)
+    limits = _limits()
+    pending = [e for e in examples if repo.get(e["slug"]) is None]
+    skipped = [e["slug"] for e in examples if e not in pending]
+    if not pending:
+        return ImportExamplesResponse(imported=[], skipped=skipped)
+    if repo.count_for_owner(uid) + len(pending) > limits.max_per_owner:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "quota_exceeded",
+                "message": (
+                    f"importing {len(pending)} starter design systems would take you past "
+                    f"{limits.max_per_owner}, the per-owner limit"
+                ),
+            },
+        )
+
+    import hashlib
+
+    store = _store_or_503()
+    imported: list[str] = []
+    for example in pending:
+        try:
+            bundle, _warnings = validate_bundle(example["bundle"], limits=limits)
+        except BundleError as exc:
+            raise _bundle_error(exc) from exc
+        try:
+            ds = repo.create(
+                slug=example["slug"],
+                name=example["name"],
+                description=example["description"],
+                owner_user_id=uid,
+            )
+        except Exception:
+            # Lost a race with a concurrent import (or a hand-created slug)
+            # between the pre-scan above and here — that is exactly the state
+            # "skip what exists" wants, so record it and carry on.
+            skipped.append(example["slug"])
+            continue
+        payload = json.dumps(bundle, ensure_ascii=False).encode("utf-8")
+        with repo.engine.begin() as conn:
+            number = repo.allocate_version_number(conn, ds["id"])
+            key = f"design-systems/{ds['id']}/v{number}/bundle.json"
+            store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
+            repo.add_version(
+                conn,
+                ds["id"],
+                number,
+                bundle_key=key,
+                bundle_sha256=hashlib.sha256(payload).hexdigest(),
+                bundle_bytes=len(payload),
+                author_user_id=uid,
+            )
+        # One row per created design system, under the same cataloged action
+        # the ordinary create path writes — an admin bootstrap is still ten
+        # creations, not one unnamed bulk event.
+        log_safe(user_id=uid, action="design_system.create", resource=ds["id"], params={"slug": ds["slug"]})
+        imported.append(ds["slug"])
+
+    return ImportExamplesResponse(imported=imported, skipped=sorted(skipped))
+
+
+__all__ = ["admin_router", "router"]
