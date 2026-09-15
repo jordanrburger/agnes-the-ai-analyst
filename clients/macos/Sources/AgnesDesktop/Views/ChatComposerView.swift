@@ -3,6 +3,10 @@ import SwiftUI
 
 struct ChatComposerView: View {
   @ObservedObject var model: ChatModel
+  /// Round 1, Important 4: the upload is no longer immediate — the panel
+  /// only stages a URL, and the kind/table-name row below confirms it.
+  @State private var pendingUploadURL: URL?
+  @State private var uploadKind: ChatUploadKind = .data
   @State private var tableName = ""
 
   private var draft: Binding<String> {
@@ -31,6 +35,10 @@ struct ChatComposerView: View {
         }
       }
 
+      if let pendingUploadURL {
+        uploadConfirmationRow(for: pendingUploadURL)
+      }
+
       HStack(alignment: .bottom, spacing: 9) {
         Button {
           chooseUpload()
@@ -38,15 +46,26 @@ struct ChatComposerView: View {
           Image(systemName: "plus.circle")
         }
         .buttonStyle(.plain)
-        .disabled(model.pending.upload != nil || model.currentState.isReadOnly)
-        .help("Upload a file into the conversation workspace")
+        // Round 1, Important 5: gated on `canIssueCommand` too — without it,
+        // the `+` button stayed enabled while disconnected, opened the modal
+        // panel, and the upload then silently no-op'd inside the model. A
+        // disabled control is a better failure than that.
+        .disabled(
+          model.pending.upload != nil || model.currentState.isReadOnly || !model.canIssueCommand
+        )
+        .help(
+          model.canIssueCommand
+            ? "Upload a file into the conversation workspace"
+            : SendBlockedReason.notConnected)
 
         TextEditor(text: draft)
           .font(.system(size: 13))
           .frame(minHeight: 44, maxHeight: 140)
           .padding(6)
-          .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 9))
-          .overlay { RoundedRectangle(cornerRadius: 9).stroke(AgnesTheme.border) }
+          .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
+          .overlay {
+            RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border)
+          }
 
         if model.turn.isActive {
           Button("Stop") { Task { await model.stop() } }
@@ -59,11 +78,57 @@ struct ChatComposerView: View {
             .buttonStyle(AgnesPrimaryButtonStyle())
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!model.canSend)
+            .help(model.sendBlockedReason ?? "Send (\u{2318}\u{21A9})")
         }
+      }
+
+      // Round 1, Important 5: a disabled Send used to give no reason at all
+      // — read-only and fatal already had banners, so "not connected" and "a
+      // turn is still running" were exactly the unexplained common cases.
+      if let reason = model.sendBlockedReason {
+        Text(reason)
+          .font(.caption2)
+          .foregroundStyle(AgnesTheme.textMuted)
       }
     }
     .padding(14)
     .background(AgnesTheme.surface)
+  }
+
+  private func uploadConfirmationRow(for url: URL) -> some View {
+    HStack(spacing: 8) {
+      Image(systemName: "tray.and.arrow.up")
+      Text(url.lastPathComponent)
+        .font(.caption2)
+        .lineLimit(1)
+      // Round 1, Important 4: the spec calls for a user-changeable kind — the
+      // panel only infers a starting value (`ChatUploadKind.inferred`).
+      Picker("Kind", selection: $uploadKind) {
+        ForEach(ChatUploadKind.allCases, id: \.self) { kind in
+          Text(kind.title).tag(kind)
+        }
+      }
+      .pickerStyle(.menu)
+      .labelsHidden()
+      .frame(width: 110)
+      TextField("Table name (optional)", text: $tableName)
+        .textFieldStyle(.roundedBorder)
+        .frame(width: 170)
+      Button("Upload") {
+        let table = tableName.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { await model.upload(url: url, kind: uploadKind, asTable: table.isEmpty ? nil : table) }
+        pendingUploadURL = nil
+        tableName = ""
+      }
+      .buttonStyle(AgnesPrimaryButtonStyle())
+      Button("Cancel") {
+        pendingUploadURL = nil
+        tableName = ""
+      }
+      .buttonStyle(AgnesSecondaryButtonStyle())
+    }
+    .padding(8)
+    .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
   }
 
   private func chooseUpload() {
@@ -72,8 +137,8 @@ struct ChatComposerView: View {
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    let kind = ChatUploadKind.inferred(for: url)
-    let table = tableName.trimmingCharacters(in: .whitespacesAndNewlines)
-    Task { await model.upload(url: url, kind: kind, asTable: table.isEmpty ? nil : table) }
+    uploadKind = ChatUploadKind.inferred(for: url)
+    tableName = ""
+    pendingUploadURL = url
   }
 }

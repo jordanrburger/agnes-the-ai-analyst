@@ -7,7 +7,7 @@ struct ChatView: View {
   var body: some View {
     HStack(spacing: 0) {
       ChatSidebarView(model: model)
-        .frame(width: 270)
+        .frame(width: AgnesTheme.sidebarWidth)
       Divider().overlay(AgnesTheme.border)
 
       VStack(spacing: 0) {
@@ -21,7 +21,7 @@ struct ChatView: View {
 
       Divider().overlay(AgnesTheme.border)
       ChatInspectorView(model: model)
-        .frame(width: 300)
+        .frame(width: AgnesTheme.inspectorWidth)
     }
     .background(AgnesTheme.canvas)
   }

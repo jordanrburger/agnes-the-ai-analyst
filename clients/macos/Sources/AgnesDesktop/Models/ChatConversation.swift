@@ -78,6 +78,12 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
   public var rawJSON: String?
   /// Bumped on every text change; the Markdown cache keys on (id, revision).
   public var revision: Int = 0
+  /// `text.utf8.count`, maintained wherever an open item's `text` changes
+  /// (`ChatModel.flushDeltas`) rather than recomputed by a view on every body
+  /// evaluation (round 1, Minor 6). Only meaningful while `isOpen` — a closed
+  /// item is never render-policy-gated on size, so a stale value there is
+  /// harmless.
+  public var byteCount: Int = 0
 }
 
 public enum TurnState: Equatable, Sendable {

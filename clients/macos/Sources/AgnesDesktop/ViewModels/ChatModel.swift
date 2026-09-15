@@ -161,12 +161,35 @@ public final class ChatModel: ObservableObject {
     return !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  /// A suggestion chip may only send when a fresh message could be sent.
-  public var canSendSuggestions: Bool {
-    guard controller != nil, isConnected, !isShuttingDown else { return false }
-    guard let session = sessionInfo, session.state == "active" else { return false }
+  /// One named reason `canSend` is currently `false` — `nil` exactly when
+  /// `canSend` is `true`. Mirrors `canSend`'s own gate order so the composer
+  /// can show *why* Send is disabled instead of a dead control (round 1,
+  /// Important 5).
+  public var sendBlockedReason: String? {
+    guard controller != nil, isConnected, !isShuttingDown else { return SendBlockedReason.notConnected }
+    guard let session = sessionInfo, session.isSendable else { return SendBlockedReason.sessionNotReady }
     let state = currentState
-    guard !state.isReadOnly, !state.executionMayContinue, state.lastFatal == nil else { return false }
+    if state.lastFatal != nil { return SendBlockedReason.fatal }
+    if state.isReadOnly { return SendBlockedReason.readOnly }
+    if state.executionMayContinue { return SendBlockedReason.uncertain }
+    if turn != .idle { return SendBlockedReason.turnRunning }
+    if pending.cancel != nil { return SendBlockedReason.cancelPending }
+    if pending.upload != nil { return SendBlockedReason.uploadPending }
+    if state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return SendBlockedReason.emptyDraft
+    }
+    return nil
+  }
+
+  /// A suggestion chip may only send when a fresh message could be sent; the
+  /// draft is about to be replaced (`sendSuggestion` is `setDraft` then
+  /// `send()`), so its emptiness is not a gate — everything else `canSend`
+  /// checks still applies, reached through the same shared `canIssueCommand`
+  /// gate rather than re-typing it (round 1, Important 3).
+  public var canSendSuggestions: Bool {
+    guard canIssueCommand else { return false }
+    let state = currentState
+    guard !state.isReadOnly, !state.executionMayContinue else { return false }
     return turn == .idle && pending.cancel == nil && pending.upload == nil
   }
 
@@ -258,6 +281,19 @@ public final class ChatModel: ObservableObject {
   /// surfaced on the right conversation's transcript rather than silently
   /// discarded along with `pending`.
   private func clearLiveState(key: String) {
+    // Round 1, Important 1: a delta buffered inside the current throttle
+    // window must be settled into `key`'s transcript before anything else
+    // resets — otherwise the tail of a still-streaming answer silently
+    // disappears on detach/disconnect, and a leftover scheduled flush can
+    // later misapply a stale buffer to whatever conversation is live by
+    // then. `flushDeltas` itself cancels `flushTask` and empties the buffer
+    // when there is something to flush; the explicit reset below is a
+    // backstop for the case there was nothing pending.
+    flushDeltas(key: key)
+    flushTask?.cancel()
+    flushTask = nil
+    deltaBuffer.removeAll()
+    deltaBufferKey = nil
     if pending.history != nil {
       appendActivity(
         "History request abandoned: the connection closed before a result arrived.",
@@ -820,6 +856,15 @@ public final class ChatModel: ObservableObject {
   // MARK: - Transcript helpers
 
   private var deltaBuffer: [String: String] = [:]
+  /// The conversation `deltaBuffer` currently belongs to. A scheduled flush
+  /// only drains the buffer when this still matches the key it was scheduled
+  /// for; `clearLiveState` clears both together on teardown, so a task that
+  /// wakes after the conversation has since switched finds a mismatch and
+  /// does nothing instead of misapplying stale text to the wrong
+  /// conversation's items (round 1, Important 1). Belt-and-suspenders on top
+  /// of `flushTask?.cancel()`, which alone cannot stop a task already past
+  /// its `Task.sleep` when teardown runs.
+  private var deltaBufferKey: String?
   private var throttle = TranscriptPublishThrottle()
   private var flushTask: Task<Void, Never>?
 
@@ -834,6 +879,7 @@ public final class ChatModel: ObservableObject {
     }
     guard let openID = openAgentItemID else { return }
     deltaBuffer[openID, default: ""] += delta
+    deltaBufferKey = key
 
     if throttle.shouldPublish() {
       flushDeltas(key: key)
@@ -841,22 +887,33 @@ public final class ChatModel: ObservableObject {
       flushTask = Task { [weak self] in
         try? await Task.sleep(
           nanoseconds: UInt64(TranscriptPublishThrottle.interval * 1_000_000_000))
-        self?.flushTask = nil
-        self?.flushDeltas(key: key)
+        guard let self else { return }
+        self.flushTask = nil
+        guard self.deltaBufferKey == key else { return }
+        self.flushDeltas(key: key)
       }
     }
   }
 
-  /// Also called before any transition that reads the item's text (closing it,
-  /// finalizing a turn, disconnecting), so no delta is ever lost to the timer.
+  /// Also called before any transition that reads the item's text (closing
+  /// it, finalizing a turn, disconnecting, tearing down), so no delta is ever
+  /// lost to the timer. Cancels any still-pending scheduled flush: after this
+  /// call the buffer is empty, so a woken timer task would only no-op, and a
+  /// redundant wake is worth removing rather than merely tolerating (round 1,
+  /// Minor 3).
   func flushDeltas(key: String) {
     guard !deltaBuffer.isEmpty else { return }
     let pendingDeltas = deltaBuffer
     deltaBuffer = [:]
+    deltaBufferKey = nil
+    throttle.markPublished()
+    flushTask?.cancel()
+    flushTask = nil
     mutate(key) { state in
       for (id, text) in pendingDeltas {
         guard let index = state.items.firstIndex(where: { $0.id == id }) else { continue }
         state.items[index].text += text
+        state.items[index].byteCount = state.items[index].text.utf8.count
         state.items[index].revision += 1
       }
     }

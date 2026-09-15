@@ -32,7 +32,7 @@ struct ChatInspectorView: View {
       Spacer(minLength: 0)
     }
     .padding(14)
-    .frame(minWidth: 260)
+    .frame(minWidth: AgnesTheme.inspectorWidth)
     .background(AgnesTheme.surface)
   }
 
@@ -58,6 +58,8 @@ struct ChatInspectorView: View {
       InspectorMetric(label: "Resumed", value: (model.sessionInfo?.resumed ?? false) ? "yes" : "no")
       InspectorMetric(
         label: "Retained stdout", value: "\(model.currentState.retainedBytes.formatted()) bytes")
+      InspectorMetric(
+        label: "History truncated", value: model.currentState.historyTruncated ? "yes" : "no")
       if let fatal = model.currentState.lastFatal {
         InspectorMetric(label: "Fatal", value: fatal)
       }

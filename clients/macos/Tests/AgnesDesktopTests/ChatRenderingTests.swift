@@ -42,4 +42,70 @@ final class ChatRenderingTests: XCTestCase {
     XCTAssertFalse(throttle.shouldPublish(now: start.addingTimeInterval(0.01)))
     XCTAssertTrue(throttle.shouldPublish(now: start.addingTimeInterval(0.04)))
   }
+
+  // MARK: round 1, Minor 3 — a publish outside `shouldPublish` must still count
+
+  func testMarkPublishedResetsTheWindowSoTheVeryNextDeltaDoesNotAlsoPublish() {
+    var throttle = TranscriptPublishThrottle()
+    let start = Date()
+    XCTAssertTrue(throttle.shouldPublish(now: start))
+
+    // A timer-driven flush publishes without going through `shouldPublish` —
+    // without recording it, the throttle's notion of "last publish" goes
+    // stale and the very next delta publishes again immediately.
+    let timerFlushedAt = start.addingTimeInterval(0.033)
+    throttle.markPublished(now: timerFlushedAt)
+
+    XCTAssertFalse(
+      throttle.shouldPublish(now: timerFlushedAt.addingTimeInterval(0.001)),
+      "a delta right after a recorded publish must wait for the next window")
+  }
+
+  // MARK: round 1, Important 2 — the Markdown cache is bounded
+
+  func testTheCacheEvictsTheOldestEntryOnceTheCapIsReached() async {
+    let cache = ChatMarkdownCache()
+    for index in 0..<ChatMarkdownCache.maxEntries {
+      _ = await cache.blocks(id: "m\(index)", revision: 1, text: "# \(index)")
+    }
+    let countAtCap = await cache.entryCount()
+    XCTAssertEqual(countAtCap, ChatMarkdownCache.maxEntries)
+    let parsesAtCap = await cache.parseCount()
+
+    // One more distinct id pushes the cap and must evict "m0".
+    _ = await cache.blocks(
+      id: "mOverflow", revision: 1, text: "# overflow")
+    let countAfterOverflow = await cache.entryCount()
+    XCTAssertEqual(countAfterOverflow, ChatMarkdownCache.maxEntries, "the cap must not grow")
+
+    _ = await cache.blocks(id: "m0", revision: 1, text: "# 0")
+    let parsesAfterRequery = await cache.parseCount()
+    XCTAssertEqual(
+      parsesAfterRequery, parsesAtCap + 2,
+      "the evicted entry must re-parse, proving it was actually dropped")
+  }
+
+  func testRetainOnlyEvictsEntriesNotInTheVisibleConversation() async {
+    let cache = ChatMarkdownCache()
+    _ = await cache.blocks(id: "m1", revision: 1, text: "# One")
+    _ = await cache.blocks(id: "m2", revision: 1, text: "# Two")
+    let parsesBeforeSwitch = await cache.parseCount()
+
+    // A conversation switch: only "m2" is still on screen.
+    await cache.retainOnly(["m2"])
+    let countAfterRetain = await cache.entryCount()
+    XCTAssertEqual(countAfterRetain, 1)
+
+    _ = await cache.blocks(id: "m2", revision: 1, text: "# Two")
+    let parsesAfterVisibleRequery = await cache.parseCount()
+    XCTAssertEqual(
+      parsesAfterVisibleRequery, parsesBeforeSwitch,
+      "the still-visible entry must still hit the cache")
+
+    _ = await cache.blocks(id: "m1", revision: 1, text: "# One")
+    let parsesAfterDroppedRequery = await cache.parseCount()
+    XCTAssertEqual(
+      parsesAfterDroppedRequery, parsesBeforeSwitch + 1,
+      "the entry dropped by retainOnly must re-parse")
+  }
 }

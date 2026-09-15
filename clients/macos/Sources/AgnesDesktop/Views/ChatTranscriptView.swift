@@ -38,6 +38,14 @@ struct ChatTranscriptView: View {
           proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
         }
       }
+      // Round 1, Important 2 (ruling): the cache also evicts by visibility,
+      // not only by its entry cap — a conversation switch (or a teardown
+      // that settles items into a different key) drops every cached parse
+      // that does not belong to what is now on screen.
+      .onChange(of: model.selectedConversationID) { _, _ in
+        let visible = Set(model.currentState.items.map(\.id))
+        Task { await cache.retainOnly(visible) }
+      }
     }
   }
 
@@ -70,7 +78,7 @@ struct ChatTranscriptView: View {
 
   private func agentBubble(_ item: TranscriptItem) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      if ChatRenderPolicy.rendersAsPlainText(isStreaming: item.isOpen, byteCount: item.text.utf8.count) {
+      if ChatRenderPolicy.rendersAsPlainText(isStreaming: item.isOpen, byteCount: item.byteCount) {
         Text(item.text)
           .font(.system(size: 13))
           .textSelection(.enabled)
@@ -112,7 +120,7 @@ struct ChatTranscriptView: View {
     if !item.tags.isEmpty {
       HStack(spacing: 6) {
         ForEach(item.tags, id: \.self) { tag in
-          Text(tag)
+          Text(TranscriptTag.displayName(for: tag))
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
@@ -143,12 +151,25 @@ private struct CachedMarkdown: View {
   @State private var renderedRevision = -1
 
   var body: some View {
-    AgentMarkdownView(blocks: blocks)
-      .task(id: revision) {
-        let parsed = await cache.blocks(id: id, revision: revision, text: text)
-        guard revision > renderedRevision else { return }
-        renderedRevision = revision
-        blocks = parsed
+    Group {
+      // Round 1, Minor 8: `AgentMarkdownView(blocks: [])` on first mount
+      // rendered nothing at all — every agent bubble flashed empty for one
+      // frame, even when the cache already held the parse (e.g. scrolling a
+      // long, already-loaded transcript). Plain, unstyled text is present
+      // from the first frame and upgrades in place once the parse lands.
+      if renderedRevision < 0 {
+        Text(text)
+          .font(.system(size: 13))
+          .textSelection(.enabled)
+      } else {
+        AgentMarkdownView(blocks: blocks)
       }
+    }
+    .task(id: revision) {
+      let parsed = await cache.blocks(id: id, revision: revision, text: text)
+      guard revision > renderedRevision else { return }
+      renderedRevision = revision
+      blocks = parsed
+    }
   }
 }

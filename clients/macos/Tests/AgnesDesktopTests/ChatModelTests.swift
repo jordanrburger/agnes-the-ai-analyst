@@ -69,6 +69,24 @@ final class ChatModelTests: XCTestCase {
     await model.awaitPendingFlushForTesting()
   }
 
+  /// Like `waitForRecords`, but deliberately does NOT await a pending
+  /// throttled flush — used by the round 1 teardown tests, which exist
+  /// specifically to prove that tearing down the connection (not the 30 Hz
+  /// timer) is what settles a delta still sitting in the buffer.
+  private func waitUntilAppliedRecordCountOnly(
+    _ count: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async {
+    let deadline = Date().addingTimeInterval(2)
+    while model.appliedRecordCount < count {
+      if Date() > deadline {
+        return XCTFail(
+          "timed out waiting for \(count) records, saw \(model.appliedRecordCount)",
+          file: file, line: line)
+      }
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+  }
+
   /// Polls for the watchdog firing instead of a fixed sleep, for the
   /// positive assertion ("it did fire").
   private func waitUntilTurnIsIdle(
@@ -772,6 +790,110 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(
       runner.sentCommands().filter { if case .send = $0 { return true } else { return false } }.count,
       1)
+  }
+
+  // MARK: delta coalescing and teardown (round 1)
+
+  func testSeveralDeltasWithinOneThrottleWindowPublishAsOneRevisionBump() async throws {
+    await connect()
+    try await startTurn()
+    let opID = try XCTUnwrap(model.turn.opID)
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"a"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    let afterFirst = try XCTUnwrap(model.currentState.items.last(where: \.isAgentBubble))
+
+    // Two more deltas, no `await` between them: both land inside the same
+    // throttle window as each other and must coalesce into a single
+    // scheduled flush rather than one publish per delta.
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:3","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"b"}}"#)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:4","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"c"}}"#)
+    await waitForRecords(model.appliedRecordCount + 2)
+
+    let settled = try XCTUnwrap(model.currentState.items.last(where: \.isAgentBubble))
+    XCTAssertEqual(settled.text, "abc", "deltas must apply in arrival order")
+    XCTAssertEqual(
+      settled.revision, afterFirst.revision + 1,
+      "two deltas inside one throttle window must publish once, not twice")
+  }
+
+  func testDisconnectFlushesAPendingDeltaBeforeClearingLiveState() async throws {
+    await connect()
+    try await startTurn()
+    let opID = try XCTUnwrap(model.turn.opID)
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"par"}}"#)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:3","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"tial"}}"#)
+    // Deliberately does not await the throttle's own scheduled flush — this
+    // is exactly the race `clearLiveState` must close: the second delta
+    // sits only in the buffer when the connection tears down.
+    await waitUntilAppliedRecordCountOnly(model.appliedRecordCount + 2)
+
+    _ = await model.disconnect(cancelRunningTurn: false)
+
+    XCTAssertEqual(
+      agentText, "partial",
+      "a delta still buffered when the connection tears down must not be dropped")
+  }
+
+  func testANewConversationsFirstDeltaSurvivesASwitchMidThrottleWindow() async throws {
+    model.conversations = [
+      ConversationRow(id: "s1", agentID: "a1"), ConversationRow(id: "s2", agentID: "a1"),
+    ]
+    await connect()
+    try await startTurn()
+    let opID = try XCTUnwrap(model.turn.opID)
+
+    // The first delta on a fresh model always publishes synchronously (the
+    // throttle's very first `shouldPublish()` call is unconditionally
+    // true) — a second delta right behind it is what actually lands only in
+    // the buffer, scheduled for a flush 33 ms later.
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"kept"}}"#)
+    await waitUntilAppliedRecordCountOnly(model.appliedRecordCount + 1)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:3","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"stale"}}"#)
+    await waitUntilAppliedRecordCountOnly(model.appliedRecordCount + 1)
+
+    let startsBeforeSwitch = runner.startCount
+    async let switched: Void = model.select(conversationID: "s2")
+    await runner.waitUntilStartCount(atLeast: startsBeforeSwitch + 1)
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "s2", agent: nil, resumed: true))
+    await switched
+
+    XCTAssertEqual(
+      model.state(for: "s1").items.last(where: \.isAgentBubble)?.text, "keptstale",
+      "the outgoing conversation's buffered delta must be settled, not dropped")
+
+    try await startTurn(opID: "t2")
+    let newOpID = try XCTUnwrap(model.turn.opID)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(newOpID)","sse_id":"s2:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"fresh"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertEqual(
+      agentText, "fresh",
+      "the new conversation's first delta must not be lost to a stale flush from the old one")
+  }
+
+  // MARK: canSendSuggestions
+
+  func testCanSendSuggestionsMirrorsCanSendMinusTheDraftCheck() async throws {
+    await connect()
+    // No draft at all — `canSend` is false only because of the empty draft;
+    // `canSendSuggestions` must not inherit that gate.
+    XCTAssertFalse(model.canSend)
+    XCTAssertTrue(model.canSendSuggestions)
+
+    try await startTurn()
+    XCTAssertFalse(model.canSend, "a turn is in flight")
+    XCTAssertFalse(model.canSendSuggestions, "every other canSend gate still applies")
   }
 }
 

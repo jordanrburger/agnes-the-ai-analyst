@@ -35,7 +35,13 @@ struct ChatSidebarView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      List(rows, selection: .constant(model.selectedConversationID)) { row in
+      // `List(rows, selection:)` isn't used here: with a constant binding it
+      // can never own selection, and every row is a plain-styled `Button`,
+      // so `List` also draws no selection chrome of its own — the open
+      // conversation would look identical to every other row (round 1,
+      // Minor 1). The row's own background does that job instead.
+      List(rows) { row in
+        let isSelected = row.id == model.selectedConversationID
         Button {
           Task { await model.select(conversationID: row.id) }
         } label: {
@@ -69,6 +75,11 @@ struct ChatSidebarView: View {
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(
+          isSelected ? AgnesTheme.actionTint : .clear,
+          in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
       }
       .listStyle(.sidebar)
 
@@ -83,7 +94,7 @@ struct ChatSidebarView: View {
       .buttonStyle(AgnesSecondaryButtonStyle())
     }
     .padding(12)
-    .frame(minWidth: 240)
+    .frame(minWidth: AgnesTheme.sidebarWidth)
     .background(AgnesTheme.surface)
     .task {
       await model.refreshConversations()
