@@ -15,7 +15,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
-from app.chat.agent_display import resolve_agent_display
+from app.chat.agent_display import is_hidden_session, resolve_agent_display
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -266,6 +266,10 @@ async def list_sessions(
     _reject_restricted_principal(user, "list conversations")
     repo = _get_repo(request)
     rows = repo.list_sessions(user["email"])
+    # A /skills Preview runs as a deliberately invisible scratch agent; its
+    # SESSION was the one place that machinery reached the caller's own list,
+    # where it read as an ordinary chat with nothing beside it.
+    rows = [s for s in rows if not is_hidden_session(s.agent_id)]
     # WHO answered, resolved once for the whole page rather than per row. The
     # bare `agent_id` below is an opaque string, so every client that wanted to
     # show the agent had to fetch `/api/v1/agents` itself and join — which
@@ -302,10 +306,14 @@ async def list_sessions(
             # mechanism). `agent_deleted` keeps a removed agent's name on
             # screen instead of silently reattributing its conversations.
             "agent_name": display[s.agent_id].name if s.agent_id in display else None,
+            # No agent recorded is the DEFAULT agent's conversation: before this
+            # column existed there was one chat and it was that one. Saying "we
+            # do not know" is true of the column and false about the world, and
+            # it left every pre-agents conversation unmarked in the list.
+            "agent_is_default": (display[s.agent_id].is_default if s.agent_id in display else True),
             # Derived here, not in the browser: three renderers draw this mark
             # and only two of them are JavaScript. See `agent_display.initials`.
             "agent_initials": display[s.agent_id].initials if s.agent_id in display else "",
-            "agent_is_default": display[s.agent_id].is_default if s.agent_id in display else False,
             "agent_deleted": display[s.agent_id].deleted if s.agent_id in display else False,
             # Pin state for the history panel's Pinned group. `pinned_at` is
             # also exposed so a client can order pins itself; the repo already

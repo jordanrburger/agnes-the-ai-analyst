@@ -77,6 +77,12 @@
   .ag-card:hover { border-color: var(--ds-primary); box-shadow: var(--ds-shadow-md); }
   .ag-card-top { display: flex; align-items: center; gap: 11px; }
   .ag-ava { width: 38px; height: 38px; border-radius: 10px; background: var(--ds-agnes-soft); color: var(--ds-agnes); display: grid; place-items: center; flex-shrink: 0; }
+  /* Holding the shared agent mark, which brings its own fill and ink — the
+     tile is only a 38px slot here, so a second background would sit behind it
+     as a ring the other surfaces do not have. */
+  .ag-ava--mark { background: none; }
+  .ag-ava--mark .agent-mark { width: 30px; height: 30px; border-radius: 8px; font-size: 13px; }
+  .ag-ava--mark .agent-mark-ico { width: 18px; height: 18px; }
   .ag-ava svg { width: 21px; height: 21px; }
   .ag-card h3 { font-size: 15px; margin: 0; line-height: 1.25; }
   .ag-card-role { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -193,6 +199,7 @@
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 <script>
 (function () {
   'use strict';
@@ -388,6 +395,24 @@
       ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
   }
 
+  /* The agent's mark and its display name, both from the shared component
+     (js/components/agent_mark.js) so a card, a chat row and an activity row
+     cannot disagree about what an agent looks like or is called. */
+  function agentMarkHtml(a) {
+    if (window.agentMark && window.agentMark.forAgent) {
+      var node = window.agentMark.forAgent(a);
+      if (node) return '<span class="ag-ava ag-ava--mark">' + node.outerHTML + '</span>';
+    }
+    return '<span class="ag-ava">' + AVA_SVG + '</span>';
+  }
+
+  function agentName(a) {
+    if (window.agentMark && window.agentMark.agentLabel) {
+      return window.agentMark.agentLabel(a) || 'Untitled';
+    }
+    return a.name || 'Untitled';
+  }
+
   var AVA_SVG = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>';
   /* Rendered from the shared icon macro rather than hand-copied path data, so
      the builder's notice glyph cannot drift from the head's. */
@@ -509,8 +534,14 @@
       : '';
     return '<div class="ag-card" ' + open + ' role="button" tabindex="0">' +
       '<div class="ag-card-top">' +
-        '<span class="ag-ava">' + AVA_SVG + '</span>' +
-        '<div style="min-width:0;flex:1"><h3>' + (esc(a.name) || 'Untitled') + '</h3></div>' +
+        // The agent's OWN mark — initials for one you named, the neutral glyph
+        // for the default — so the agent you recognise as "DH" in the chat list
+        // is the same agent here. It used to be a generic robot on every card,
+        // which made every agent look alike on the one page that is about
+        // telling them apart. `agentMarkHtml` falls back to the old glyph if
+        // the shared component has not loaded.
+        agentMarkHtml(a) +
+        '<div style="min-width:0;flex:1"><h3>' + esc(agentName(a)) + '</h3></div>' +
         statusPill(a) +
       '</div>' +
       '<div class="ag-card-role">' + (esc(a.role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +

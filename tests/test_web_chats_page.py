@@ -156,6 +156,12 @@ class TestTheAgentCell:
         agents_repo().create(owner_user_id=uid, **kw)
         return kw["id"]
 
+    @staticmethod
+    def _seeded_default(web_client):
+        from src.repositories import agents_repo
+
+        return agents_repo().get_or_create_default("admin1")["id"]
+
     def test_a_named_agent_wears_its_own_initials(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
@@ -199,17 +205,37 @@ class TestTheAgentCell:
         assert "removed" in cell
         assert "agent-mark--gone" in cell
 
-    def test_a_conversation_with_no_agent_claims_nothing(self, web_client, admin_cookie, monkeypatch):
-        """A session predating the column. No mark and no name — and crucially
-        NOT the default agent's, which is the attribution that used to be made
-        up here."""
+    def test_a_conversation_from_before_agents_reads_as_the_default_one(self, web_client, admin_cookie, monkeypatch):
+        """A session predating `chat_sessions.agent_id`. It ran on the default
+        agent — back then there was one chat and it was that one — so it wears
+        the default mark and the instance's name.
+
+        The stricter reading ("we do not know who answered") is true about the
+        COLUMN and false about the world, and it left every pre-agents
+        conversation with a blank where its mark belongs plus a "Not recorded"
+        bucket in the agent filter."""
         _enable_chat(web_client, monkeypatch)
         sid = _seed(web_client, title="From before agents existed")
 
         cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
 
-        assert "agent-mark" not in cell
-        assert "Not recorded" in cell
+        assert "agent-mark--default" in cell
+        assert "agent-mark-ico" in cell
+        assert "Not recorded" not in cell
+
+    def test_a_preview_session_is_not_listed_at_all(self, web_client, admin_cookie, monkeypatch):
+        """A /skills Preview runs as a scratch agent the builder calls "a single
+        invisible row" and every agent listing filters out. Its SESSION was the
+        one place that machinery reached the caller's own history, where it read
+        as an ordinary chat nobody could explain."""
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_scratch", name="Template preview", slug="template-preview", status="scratch")
+        sid = _seed(web_client, title="Preview scratch turn", agent_id="agt_scratch")
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+
+        assert sid not in html
+        assert "Preview scratch turn" not in html
 
     def test_an_unattended_run_says_so(self, web_client, admin_cookie, monkeypatch):
         """A scheduled run creates a real session owned by the caller. It used
@@ -274,12 +300,17 @@ class TestChatsPage:
         assert f'data-href="/chat?session={sid}"' in row
         # The agent is a filterable key on the row — it is the one fact about a
         # conversation that its title cannot give you. This fixture seeds a
-        # session with no agent at all, which is the pre-agents case;
-        # `TestTheAgentCell` below covers the three that name one.
-        assert 'data-agent-label="Not recorded"' in row
+        # session with no `agent_id`, which is the pre-agents case and reads as
+        # the DEFAULT agent's: before that column there was one chat and it was
+        # that one.
+        assert 'data-agent-label="Agnes"' in row
         assert "Default agent" not in html, (
             "the old label is back — it was ALSO what a conversation with a deleted "
             "agent fell through to, which made it a false claim about who answered"
+        )
+        assert "Not recorded" not in html, (
+            "a pre-agents conversation reads as unknown again — true of the column, "
+            "false about the world, and it costs every such row its mark"
         )
         # The message count is NOT: it says nothing about which conversation this
         # is, and a column of small numbers is the kind of furniture that made

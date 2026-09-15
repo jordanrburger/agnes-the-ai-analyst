@@ -15,11 +15,21 @@ which is a false claim about who answered, assembled out of information the
 database still holds. ``/chats`` shipped that bug; this module is where it
 stops being possible to write twice.
 
-**A scratch agent names nothing.** ``status='scratch'`` is the throwaway
-identity a /skills Preview runs as, not an agent anyone made
-(``AgentsRepository.list_for_user``'s own note). Its conversations resolve to
-no display at all, so they render unmarked like a pre-agents session rather
-than surfacing machinery the caller cannot explain.
+**A scratch agent is not shown at all.** ``status='scratch'`` is the throwaway
+identity a /skills Preview runs as — ``app/api/entity_builder.py`` calls it "a
+single invisible row" and ``AgentsRepository.list_for_user`` filters it out of
+every list. Its SESSIONS leaked into the conversation list anyway, where they
+appeared as ordinary chats nobody could explain; :func:`is_hidden_session` is
+what keeps them out. Resolving one still returns ``None``, so a surface that
+does not filter degrades to "say nothing" rather than to a wrong name.
+
+**A session with NO agent is the default agent's.** Before ``chat_sessions.
+agent_id`` existed there was one chat and it was this one, so "no agent
+recorded" and "the default agent" are the same fact about the same
+conversation — which is what the ``/chats`` page said before this module
+existed, deliberately. A stricter reading ("we do not know") is true of the
+COLUMN and false about the world, and it cost every pre-agents conversation
+its mark and put a "Not recorded" bucket in the agent filter.
 """
 
 from __future__ import annotations
@@ -113,6 +123,29 @@ def _display(row: dict[str, Any], owner_user_id: str) -> AgentDisplay | None:
         # next client that renders `agent_initials` without checking the flag.
         initials="" if is_default else initials(name),
     )
+
+
+def is_hidden_session(agent_id: str | None) -> bool:
+    """Whether a conversation with this agent should be listed at all.
+
+    True only for a /skills Preview's scratch identity. That agent row is
+    deliberately invisible everywhere else — the builder calls it "a single
+    invisible row" and every agent listing filters it — but its conversations
+    were not, so a Preview left an ordinary-looking chat in the caller's
+    history with no agent beside it and no way to explain what it was.
+
+    Deliberately narrow: this hides the caller's OWN machinery, never a
+    conversation they had. Anything it cannot resolve is not hidden, because
+    hiding a real conversation is a far worse failure than showing an odd one.
+    """
+    if not agent_id:
+        return False
+    try:
+        row = agents_repo().get_by_id(agent_id)
+    except Exception:
+        logger.exception("agent display: resolving %s for visibility failed", agent_id)
+        return False
+    return bool(row) and (row.get("status") or "") == "scratch"
 
 
 def resolve_agent_display(owner_user_id: str, agent_ids: Iterable[str | None]) -> dict[str, AgentDisplay]:

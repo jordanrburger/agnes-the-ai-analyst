@@ -24,18 +24,24 @@
     font-weight: 600;
 }
 
-/* The table scrolls inside its own box rather than the page scrolling
-   sideways — five columns do not fit a narrow window, and a horizontally
-   scrolling PAGE loses the rail. */
-.act-table-wrap {
-    overflow-x: auto;
-}
+/* Scrolling and the "there is more this way" edge cue both come from
+   `.data-table-wrap` (style-custom.css + table_scroll_cue.js), which ten admin
+   tables already use. This class had its own `overflow-x` and nothing else, so
+   at a narrow window the table was cut mid-column with no cue anywhere near
+   the cut — exactly the failure that component was written for. */
 .act-table {
     width: 100%;
     min-width: 720px;
 }
+/* One row height whatever a row happens to contain. Without this a row with a
+   status badge sat ~3px taller than one without, and a list whose rhythm
+   wobbles row to row reads as unfinished long before anyone works out why. */
 .act-table td {
     vertical-align: middle;
+    height: 44px;
+}
+.act-table tbody .act-runs > td {
+    height: auto;
 }
 
 /* ── The schedule cell ───────────────────────────────────────────────
@@ -211,6 +217,21 @@
     color: var(--ds-text-muted);
 }
 
+/* A status never wraps. A two-line badge pushed its row ~8px taller than its
+   neighbours, and a table whose rhythm wobbles row to row reads as unfinished
+   long before anyone works out why — the wrap point also moved with the
+   window, so the same list looked different at two widths. The table scrolls,
+   so the column can simply be as wide as its widest status. */
+.act-table .badge {
+    white-space: nowrap;
+}
+
+/* The row's own actions sit at the table's right edge; without this they press
+   against it, since `.ds-table` zeroes the last cell's right padding. */
+.act-actions {
+    padding-right: 4px;
+}
+
 /* The run row's trailing controls. Grouped so the grid keeps one column for
    them however many there are — a run that can be dismissed AND opened must
    not push the summary narrower than a run that can only be opened. */
@@ -241,3 +262,45 @@
     color: var(--ds-text-disabled);
     cursor: default;
 }
+
+/* ── The row's "⋮" ───────────────────────────────────────────────────
+   `chat_row_menu.js` builds the trigger but deliberately styles NONE of it —
+   its own header says the button "lives inside the row and so stays with the
+   row styles … where it can inherit each host's sizing". A host that forgets
+   gets a 4px sliver with a zero-width icon in unthemed black, which is what
+   this page shipped until it was looked at.
+
+   Same metrics as /chats (.ch-rowmenu), so the control that opens Pause here
+   and the one that opens Rename there are the same control. */
+.act-actions .chat-rowmenu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    flex-shrink: 0;
+    border: none;
+    border-radius: 7px;
+    background: none;
+    color: var(--ds-text-muted);
+    line-height: 1;
+    cursor: pointer;
+}
+.act-actions .chat-rowmenu-btn svg { width: 15px; height: 15px; }
+.act-actions .chat-rowmenu-btn:hover,
+.act-actions .chat-rowmenu-btn[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+    color: var(--ds-text-primary);
+}
+.act-actions .chat-rowmenu-btn:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+
+/* Unlike /chats the trigger is NOT hidden until hover. That page's rows are a
+   reading list where the menu is an occasional aside; these rows are the
+   controls — pausing a schedule that failed overnight is the reason someone
+   opened the page — and an action you must hover to discover is one most
+   people never find. It also keeps the column's width honest at every row. */
+

@@ -13046,7 +13046,13 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
     # — a false claim about who answered, made out of a name the database still
     # holds. `GET /api/chat/sessions` renders the same fact for the rail, and
     # the two must not be able to disagree about it again.
-    from app.chat.agent_display import resolve_agent_display
+    from app.chat.agent_display import is_hidden_session, resolve_agent_display
+
+    # A /skills Preview's scratch session is machinery, not a conversation —
+    # its agent row is invisible everywhere else, and the session was the one
+    # place it leaked into the caller's own history.
+    own = [s for s in own if not is_hidden_session(s.agent_id)]
+    shared_with_me = [s for s in shared_with_me if not is_hidden_session(s.agent_id)]
 
     agent_display = resolve_agent_display(
         user.get("id") or "",
@@ -13109,9 +13115,16 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
         # do and what made a deleted agent's chats lie about their author.
         shown = agent_display.get(s.agent_id or "")
         if shown is None:
-            agent_label = "Not recorded"
+            # No agent recorded. Before `chat_sessions.agent_id` existed there
+            # was one chat and it was this one, so "not recorded" and "the
+            # default agent" describe the same conversation — which is what
+            # this page said, deliberately, before the shared resolver existed.
+            # Saying "we do not know" instead is true of the COLUMN and false
+            # about the world, and it cost every pre-agents conversation its
+            # mark and grew a "Not recorded" bucket in the agent filter.
+            agent_label = brand_short
             agent_initials = ""
-            agent_kind = "none"
+            agent_kind = "default"
         elif shown.is_default:
             agent_label = brand_short
             agent_initials = ""

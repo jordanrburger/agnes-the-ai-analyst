@@ -395,3 +395,85 @@ class TestTheAttentionCount:
         monkeypatch.setattr(wr, "get_agent_profiles_enabled", lambda: False)
 
         assert wr._agent_attention_count({"id": "admin1"}) == 0
+
+
+class TestWhatTheQaPassFound:
+    """Regressions found by walking the page as a user, each with the reason it
+    was wrong rather than just the assertion that it is now right."""
+
+    def _html(self, web_client, admin_cookie) -> str:
+        _agent("a1", "Delivery Health", "delivery-health")
+        _schedule("s1", "a1", "revenue-reconciliation")
+        return _get(web_client, admin_cookie)
+
+    def test_the_unavailable_notice_keeps_its_explanation(self, web_client, admin_cookie):
+        """`compact=True` hides `.state-panel__text` outright (state_panel.css),
+        so the panel showed a bare warning title — no reason, and none of the
+        reassurance that the schedules still run."""
+        html = self._html(web_client, admin_cookie)
+
+        assert "Agnes records what each run did in Postgres" in html, (
+            "the explanation is hidden again — a bare warning title is worse than no panel"
+        )
+
+    def test_the_table_uses_the_scrolling_wrapper_that_has_a_cue(self, web_client, admin_cookie):
+        """`.data-table-wrap` carries `overflow-x` AND is what
+        `table_scroll_cue.js` decorates with an edge cue. A page-local wrapper
+        had the overflow and no cue, so at a narrow window the table was cut
+        mid-column with nothing anywhere near the cut to say so."""
+        assert 'class="data-table-wrap' in self._html(web_client, admin_cookie)
+
+    def test_the_dispatch_status_is_said_in_words(self, web_client, admin_cookie):
+        """"Queued: enqueued" is the database's vocabulary talking to itself,
+        and `failed_enqueue` names a mechanism no reader has reason to know."""
+        from src.repositories import agent_schedules_repo
+
+        html = self._html(web_client, admin_cookie)
+        assert "Queued: enqueued" not in html
+        assert "failed_enqueue" not in html
+
+        agent_schedules_repo().record_dispatch_result("s1", "failed_enqueue")
+        assert "Could not queue" in _get(web_client, admin_cookie)
+
+    def test_a_schedule_that_never_fired_says_so(self, web_client, admin_cookie):
+        assert "Hasn’t run yet" in self._html(web_client, admin_cookie)
+
+
+class TestTheRowMenuIsUsable:
+    """The actions are the reason someone opens this page — pausing a schedule
+    that failed overnight is the whole point — so they cannot be conditional on
+    anything else working."""
+
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
+        ).read_text(encoding="utf-8")
+
+    def test_the_menu_is_wired_before_the_expand_guard(self):
+        """It used to sit after `if (!btn || btn.disabled) return;`, so on an
+        instance that cannot show run outcomes — where the disclosure button is
+        disabled — every row silently lost Pause, Resume and Open agent too.
+        "Cannot expand" and "has no actions" are different facts."""
+        js = self._js()
+        menu_at = js.index("slot.appendChild(menu)")
+        guard_at = js.index("if (!btn || btn.disabled) return;")
+        assert menu_at < guard_at, (
+            "the row menu is wired after the expand guard again — it disappears "
+            "entirely on an instance without run outcomes"
+        )
+
+    def test_the_page_styles_the_trigger_it_borrows(self):
+        """`chat_row_menu.js` styles none of its trigger on purpose — its own
+        header says the button "stays with the row styles … where it can
+        inherit each host's sizing". A host that forgets renders a 4px sliver
+        with a zero-width icon in unthemed black."""
+        from pathlib import Path
+
+        css = (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "agent_activity.css"
+        ).read_text(encoding="utf-8")
+        assert ".act-actions .chat-rowmenu-btn" in css
+        assert ".act-actions .chat-rowmenu-btn svg" in css

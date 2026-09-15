@@ -272,16 +272,22 @@
     hydrateTimes(document);
     var rows = document.querySelectorAll(".act-row");
     Array.prototype.forEach.call(rows, function (row) {
+      // The MENU first, and unconditionally. It used to be wired after the
+      // early return below, so on an instance that cannot show run outcomes —
+      // where the disclosure button is disabled — every row lost Pause, Resume
+      // and Open agent too. "This row cannot expand" and "this row has no
+      // actions" are different facts, and pausing a schedule that is failing
+      // is the MOST useful thing on the page, not the least.
+      var slot = row.querySelector(".act-menu-slot");
+      var menu = menuFor(row);
+      if (slot && menu) slot.appendChild(menu);
+
       var btn = row.querySelector(".act-open");
       if (!btn || btn.disabled) return;
       var panel = document.getElementById(btn.getAttribute("aria-controls"));
       if (!panel) return;
       var body = panel.querySelector("[data-act-runs-body]");
       var loaded = false;
-
-      var slot = row.querySelector(".act-menu-slot");
-      var menu = menuFor(row);
-      if (slot && menu) slot.appendChild(menu);
 
       btn.addEventListener("click", function () {
         var open = btn.getAttribute("aria-expanded") === "true";

@@ -111,6 +111,30 @@ class TestWhatMustNotBeNamed:
 
         assert resolve_agent_display(owner, ["agt_scratch"]) == {}
 
+    def test_a_scratch_preview_session_is_hidden_outright(self, seeded_app):
+        """Resolving it to nothing was not enough: the conversation still
+        appeared, as an ordinary chat with a blank where its agent belongs.
+        The agent row is invisible everywhere else by design — the session is
+        the one place it leaked."""
+        from app.chat.agent_display import is_hidden_session
+
+        owner = _owner()
+        _make(owner, "agt_scratch2", "Preview", status="scratch")
+        _make(owner, "agt_real", "Delivery Health")
+
+        assert is_hidden_session("agt_scratch2") is True
+        assert is_hidden_session("agt_real") is False
+
+    def test_hiding_never_swallows_a_real_conversation(self, seeded_app):
+        """Deliberately narrow. Hiding a conversation someone actually had is a
+        far worse failure than showing an odd one, so anything unresolvable is
+        shown."""
+        from app.chat.agent_display import is_hidden_session
+
+        assert is_hidden_session(None) is False
+        assert is_hidden_session("") is False
+        assert is_hidden_session("no-such-agent") is False
+
     def test_another_owners_default_is_not_this_callers_default(self, seeded_app):
         """An agent shared in from another owner carries THEIR default flag.
         Honouring it would label someone else's agent with this instance's own

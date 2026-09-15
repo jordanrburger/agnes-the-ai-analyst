@@ -40,12 +40,23 @@
   {%- if s.last_run.started_at %}
   <time class="act-when" datetime="{{ s.last_run.started_at }}" data-hydrated="1" data-act-when>{{ s.last_run.started_at[:16] | replace('T', ' ') }} UTC</time>
   {%- endif -%}
-{%- elif runs_available -%}
-  <span class="badge badge--muted">Hasn’t run yet</span>
 {%- elif s.last_dispatch_status -%}
-  <span class="badge badge--muted" title="Whether Agnes queued a job — not whether the agent succeeded">Queued: {{ s.last_dispatch_status }}</span>
+  {#- No outcome to show, so the DISPATCH status is all this instance knows.
+      Said in words rather than raw: "Queued: enqueued" is the database's
+      vocabulary talking to itself, and `failed_enqueue` names a mechanism no
+      reader has any reason to know about. The title carries the distinction
+      that actually matters — this is about whether Agnes got the job onto the
+      queue, never about whether the agent then succeeded. -#}
+  {%- set _dispatch = {
+        'enqueued': 'Queued',
+        'backlogged': 'Still queued',
+        'failed_enqueue': 'Could not queue',
+      }.get(s.last_dispatch_status, s.last_dispatch_status) -%}
+  {%- set _tone = 'danger' if s.last_dispatch_status == 'failed_enqueue' else 'muted' -%}
+  <span class="badge badge--{{ _tone }}" title="{{ 'Whether Agnes put this run on the queue — not whether the agent succeeded. No outcome was recorded for it.' if runs_available else 'Whether Agnes put this run on the queue — not whether the agent succeeded. This instance cannot record outcomes.' }}">{{ _dispatch }}</span>
 {%- else -%}
-  <span class="act-muted">—</span>
+  {#- Nothing dispatched and nothing recorded: it genuinely has not fired. -#}
+  <span class="badge badge--muted">Hasn’t run yet</span>
 {%- endif -%}
 {% endmacro %}
 
@@ -88,8 +99,7 @@
      precisely what `blocked` means — and rendering this case as an empty
      Outcome column would say "nothing ran", which is false. #}
   {{ state.panel('blocked', 'Run outcomes are not available on this instance',
-                 body='Agnes records what each run did in Postgres, and this deployment uses the built-in database. Your schedules still run on time and you can still pause or edit them — only the record of how each run went is missing.',
-                 compact=True) }}
+                 body='Agnes records what each run did in Postgres, and this deployment uses the built-in database. Your schedules still run on time, and you can still pause or edit them here — only the record of how each run went is missing.') }}
   {% endif %}
 
   {# The sentence before the table, so a good morning costs no reading at all.
@@ -110,7 +120,7 @@
     {%- if _paused %} {{ _paused | length }} {{ 'is' if _paused | length == 1 else 'are' }} paused.{% endif %}
   </p>
 
-  <div class="act-table-wrap">
+  <div class="data-table-wrap act-table-wrap">
     <table class="ds-table act-table">
       <thead>
         <tr>

@@ -36,6 +36,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
+from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from src.object_store import object_store
@@ -285,6 +286,12 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    # The monogram this agent wears wherever it appears — the chat list, the
+    # rail, the activity table and (since the QA pass) its own card. Derived
+    # here rather than in the browser so the rule has ONE implementation: an
+    # agent reading as "DH" in one place and something else in another is two
+    # agents as far as anyone looking at it is concerned.
+    out["initials"] = agent_initials(row.get("name") or "")
     knowledge, plugins = _hydrate_builder_axes(
         row["id"],
         _decode(row.get("knowledge"), []),

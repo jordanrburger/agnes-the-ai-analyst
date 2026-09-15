@@ -34,11 +34,15 @@
  *   window.agentMark.label(session, brand) -> string             ("" = say nothing)
  *
  * `session` is a row from GET /api/chat/sessions: it needs `agent_name`,
- * `agent_initials`, `agent_is_default` and `agent_deleted`. A row missing
- * `agent_name` — a conversation predating the column, a /skills Preview's
- * scratch identity, an agent that no longer resolves — gets an EMPTY tile and
- * an empty label: saying nothing is the honest answer there, and `register`
- * returns null so a caller can tell that case apart.
+ * `agent_initials`, `agent_is_default` and `agent_deleted`.
+ *
+ * A conversation that predates `chat_sessions.agent_id` arrives with the
+ * DEFAULT flag and no name — correctly, since before that column there was one
+ * chat and it was the default one — so it wears the default mark like any
+ * other. What gets an EMPTY tile and an empty label is only a row nothing can
+ * be said about at all; `register` returns null there so a caller can tell
+ * that case apart. (A /skills Preview's scratch session used to land here too;
+ * it is now filtered out of the list entirely — `is_hidden_session`.)
  *
  * Loaded with `defer` (not a module) wherever a conversation list is drawn.
  * ===================================================================== */
@@ -60,11 +64,18 @@
   }
 
   /** Which of the three tile styles a row wears, or null when there is no
-   *  agent to name. The one place that decision is made. */
+   *  agent to name. The one place that decision is made.
+   *
+   *  `agent_is_default` is checked BEFORE the name, because a conversation
+   *  from before `chat_sessions.agent_id` existed has the flag and no name —
+   *  and it is the default agent's, since back then there was one chat and it
+   *  was that one. Keying on the name alone left every pre-agents conversation
+   *  with a blank where its mark should be. */
   function register(session) {
-    if (!session || !session.agent_name) return null;
-    if (session.agent_deleted) return "gone";
+    if (!session) return null;
+    if (session.agent_deleted && session.agent_name) return "gone";
     if (session.agent_is_default) return "default";
+    if (!session.agent_name) return null;
     return "named";
   }
 
@@ -147,5 +158,44 @@
     return who ? conversation + " — " + who : conversation;
   }
 
-  window.agentMark = { el: el, label: label, register: register, brand: brand, describe: describe };
+  /** The same mark for an AGENT row rather than a conversation.
+   *
+   * /agents draws a card per agent and used to give every one of them the same
+   * generic robot tile — so the agent you had just learned to recognise as "DH"
+   * in your chat list was unrecognisable on its own page. One agent, two
+   * appearances, which is one too many.
+   *
+   * `agent` is a row from `GET /api/v1/agents`: `name`, `initials` (derived
+   * server-side, same rule as a session's) and `is_default`. */
+  function forAgent(agent) {
+    if (!agent) return null;
+    return el({
+      agent_name: agent.name || "",
+      agent_initials: agent.initials || "",
+      agent_is_default: !!agent.is_default,
+      agent_deleted: false,
+    });
+  }
+
+  /** What to CALL an agent on its own card.
+   *
+   * The seeded default row is literally named "Default", which answers "who is
+   * this" with the mechanism — and the chat header has called it by the
+   * instance's name since agent identity shipped. Two names for one agent is
+   * how a person ends up believing there are two. */
+  function agentLabel(agent) {
+    if (!agent) return "";
+    if (agent.is_default) return brand();
+    return agent.name || "Untitled agent";
+  }
+
+  window.agentMark = {
+    el: el,
+    label: label,
+    register: register,
+    brand: brand,
+    describe: describe,
+    forAgent: forAgent,
+    agentLabel: agentLabel,
+  };
 })();
