@@ -79,7 +79,6 @@ _SKIP_SUBSTR = (
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/session-analysis/backfill/estimate": (
-    "POST /api/admin/session-analysis/run": (
         "the estimate reports analyzed_count via session_facets_repo().count_rows(), a "
         "PG-only repo (0122_session_facets, A3 ratchet) -- DuckDB has no implementation to "
         "resolve; see src/repositories/session_facets_pg.py"

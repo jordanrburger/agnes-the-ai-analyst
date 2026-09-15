@@ -871,10 +871,12 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
-    # Session-facet analysis (design 2026-09-14). All three routes exist to
-    # render ONE admin page (/admin/session-analysis) and nothing else: two
-    # aggregate reads whose only consumer is that page's own fetch, and a
-    # cost estimate that spends nothing and mutates nothing. There is no
+    # Session-facet analysis (design 2026-09-14). All five routes exist to
+    # render and drive ONE admin page (/admin/session-analysis) and nothing
+    # else: two aggregate reads whose only consumer is that page's own fetch,
+    # a cost estimate that spends nothing and mutates nothing, and the
+    # management strip's own status read plus its "run a batch now" button.
+    # There is no
     # scriptable analyst task here — an analyst cannot see other people's
     # conversation facets at all — so no CLI verb; and an agent must not be
     # able to read across every user's conversations, so no MCP tool. The
@@ -898,6 +900,21 @@ _EXEMPT: dict[str, str] = {
         "one-off budgeting click taken while deciding whether to enable the "
         "feature, not a scriptable task, and it exposes no conversation "
         "content for an agent to want"
+    ),
+    "/api/admin/session-analysis/status": (
+        "admin-console read behind /admin/session-analysis: the management "
+        "strip's own state (enabled, resolved model, corpora, cadence, row "
+        "count) so the page can say what it is about to do. It reports config "
+        "the operator just set on that same page; there is nothing to script "
+        "and no conversation content in it"
+    ),
+    "/api/admin/session-analysis/run": (
+        "admin-console operator action behind /admin/session-analysis: "
+        "\"process a batch now\" so an operator who just enabled the feature "
+        "sees rows without restarting a service. The scheduled path is the "
+        "real runner -- this is the impatience button beside the toggle, not "
+        "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
+        "must not hold that lever"
     ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "

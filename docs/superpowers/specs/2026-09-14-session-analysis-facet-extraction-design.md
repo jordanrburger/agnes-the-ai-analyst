@@ -195,7 +195,8 @@ like the `observability.conversation_export` block above it:
 ```yaml
 # session_analysis:          # off unless `enabled: true`
 #   enabled: false
-#   model: ""                # blank = a cheap structured-extraction default;
+#   model: ""                # blank = the instance's own ai.model (NOT a cheap
+#                            # default — pinning a small model is the cost control);
 #                            # overridable per instance
 #   corpora: []              # empty = both; else subset of [chat, analyst]
 #   max_conversations_per_run: 500

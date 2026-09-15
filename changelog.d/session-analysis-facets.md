@@ -23,6 +23,22 @@
   a DuckDB-backed instance answers a clean `501` instead of running the
   feature. See `docs/session-analysis.md`.
 
+- **Session analysis is manageable from the admin page, not just
+  configurable in a file.** `/admin/session-analysis` now carries a
+  management strip: the feature toggle (`session_analysis` switch, env
+  `AGNES_SESSION_ANALYSIS_ENABLED`), the resolved model and cadence, and a
+  "run a batch now" button (`POST /api/admin/session-analysis/run`) so an
+  operator who just turned it on sees real rows without restarting a
+  service. `GET /api/admin/session-analysis/status` reports the same state
+  for the page. The manual run takes the same per-processor lock as the
+  scheduled pass and honours the same batch caps, so it cannot double-spend
+  against a tick already in flight.
+- **A blank `session_analysis.model` inherits the instance's `ai.model`** —
+  documented until now as "a cheap structured-extraction default", which it
+  never was. Since the feature costs one call per conversation, pinning a
+  small model is the cost control; the admin page shows which model actually
+  resolved.
+
 ### Fixed
 
 - **Session-facet extraction over the chat corpus advances a real keyset

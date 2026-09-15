@@ -467,7 +467,12 @@ auth:
 #
 # session_analysis:
 #   enabled: false
-#   model: ""              # blank = a cheap structured-extraction default.
+#   model: ""              # blank = the instance's own ai.model, which may
+#                          # be a frontier model — NOT a cheap default.
+#                          # One call per conversation, so pinning a small
+#                          # structured-extraction model here is the cost
+#                          # control. /admin/session-analysis shows which
+#                          # model actually resolved.
 #                          # Facet extraction is a bounded JSON task; a
 #                          # small model does it well and costs roughly a
 #                          # tenth of a frontier one across a full backfill.

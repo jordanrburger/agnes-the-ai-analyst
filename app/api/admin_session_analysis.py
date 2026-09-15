@@ -230,16 +230,53 @@ def run_now(
         if "analyst" not in cfg["corpora"]:
             skipped.append({"corpus": "analyst", "reason": "not in session_analysis.corpora"})
         else:
+            from app.api.admin import _get_processor_run_lock, _session_processor_max_per_run
             from services.session_pipeline.runner import run_processor
-            from services.session_processors import get_processor
+            from services.session_processors.facets import build_facets_processor
 
-            proc = get_processor("facets")
-            if proc is None:
-                skipped.append({"corpus": "analyst", "reason": "processor unavailable (LLM not configured?)"})
+            # Share the generic endpoint's lock. Without it a manual run and
+            # the scheduled one can overlap and extract the same pending
+            # sessions twice — two paid calls for one conversation, and the
+            # facet cache cannot dedupe them because neither has written a
+            # row yet when the other starts.
+            proc_lock = _get_processor_run_lock("facets")
+            if not proc_lock.acquire(blocking=False):
+                skipped.append({"corpus": "analyst", "reason": "a facets pass is already running"})
             else:
-                stats = run_processor(None, proc)
-                started.append("analyst")
-                skipped.append({"corpus": "analyst", "stats": {k: v for k, v in stats.items() if k != "errors_detail"}})
+                try:
+                    # Build fresh rather than via `get_processor`: the registry
+                    # is lru_cached per API process, so one built while the
+                    # feature was off keeps returning None after an operator
+                    # turns it on — which would make this very button report
+                    # "unavailable" until the API restarted.
+                    proc = build_facets_processor()
+                    # Honour BOTH caps, tighter wins — exactly as the generic
+                    # endpoint does. Skipping them here would mean the button
+                    # that spends money is the one path with no spend limit.
+                    caps = [
+                        c
+                        for c in (
+                            getattr(proc, "max_sessions_per_run", None),
+                            _session_processor_max_per_run(),
+                        )
+                        if isinstance(c, int) and c > 0
+                    ]
+                    stats = run_processor(None, proc, max_sessions_per_run=min(caps) if caps else None)
+                    started.append("analyst")
+                    skipped.append(
+                        {"corpus": "analyst", "stats": {k: v for k, v in stats.items() if k != "errors_detail"}}
+                    )
+                except Exception as exc:  # noqa: BLE001 - reported, not swallowed
+                    # `build_facets_processor` raises RuntimeError when the
+                    # feature is off for this corpus, and the extractor factory
+                    # raises ValueError when no LLM is configured at all. Both
+                    # are operator-fixable states, not server faults: report the
+                    # message so the page can say what to fix. Narrowing this to
+                    # RuntimeError would 500 the button on precisely the
+                    # instance that has session analysis on and no LLM wired.
+                    skipped.append({"corpus": "analyst", "reason": str(exc)})
+                finally:
+                    proc_lock.release()
 
     if corpus in ("both", "chat"):
         if "chat" not in cfg["corpora"]:
@@ -249,7 +286,7 @@ def run_now(
             from src.repository_errors import RequiresPostgresBackend
 
             try:
-                jobs_repo().enqueue(kind="session-facets", idempotency_key="session-facets")
+                jobs_repo().enqueue(kind="session-facets", payload={}, idempotency_key="session-facets")
                 started.append("chat")
             except RequiresPostgresBackend:
                 # A DuckDB app-state instance cannot run this feature at all.

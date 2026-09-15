@@ -242,3 +242,36 @@ def test_the_estimate_reads_the_pinned_model_while_the_feature_is_off(seeded_app
     ).json()
     assert body["enabled"] is False
     assert body["model"] == "pinned-cheap-model"
+
+
+def test_run_now_reports_an_unconfigured_llm_instead_of_500ing(seeded_app, monkeypatch):
+    """`build_facets_processor` raises two different exception types.
+
+    RuntimeError when session analysis is off for the analyst corpus, and —
+    from `create_extractor_from_env_or_config` underneath it — ValueError when
+    no LLM is configured at all. Catching only the first would 500 the "Run
+    now" button on exactly the instance that has the feature enabled and no
+    LLM wired, which is an operator-fixable state, not a server fault.
+    """
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(
+        mod,
+        "get_session_analysis_config",
+        lambda: {"model": "", "corpora": ["analyst"], "max_conversations_per_run": 500, "max_concurrent": 8},
+    )
+
+    def _boom() -> None:
+        raise ValueError("LLM not configured. Add an ai: block to instance.yaml")
+
+    monkeypatch.setattr("services.session_processors.facets.build_facets_processor", _boom)
+
+    resp = seeded_app["client"].post(
+        "/api/admin/session-analysis/run?corpus=analyst",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["started"] == []
+    reasons = [s.get("reason", "") for s in body["detail"]]
+    assert any("LLM not configured" in r for r in reasons), body

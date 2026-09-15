@@ -310,8 +310,10 @@ the two corpora, incremental caching, the reconciliation rules, and cost.
 |------|----------------------|---------|----------|
 | Facet-extraction config block (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_config()` |
 
-Off by default. Setting `enabled: true` turns it on; `model` (blank = a
-cheap structured-extraction default) pins a specific model; `corpora`
+Off by default. Setting `enabled: true` turns it on; `model` (blank = the
+instance's own `ai.model`, which may be a frontier model — one call per
+conversation, so pinning a small model here is the cost control) pins a
+specific model; `corpora`
 (empty = both) narrows to a subset of `[chat, analyst]`;
 `max_conversations_per_run` (default `500`, clamped `1`-`10000`) and
 `max_concurrent` (default `8`, clamped `1`-`32`) bound one scheduler tick.
