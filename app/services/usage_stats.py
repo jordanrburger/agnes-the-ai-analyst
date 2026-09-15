@@ -285,6 +285,15 @@ def token_totals(user_id: Optional[str], since_days: Optional[int] = None) -> Di
                 "tokens_source": "unavailable",
             }
         rows, totals = turns
+        # NOT reconciled against the summaries, and that is a known gap rather
+        # than an oversight: this branch can only read `usage_turns`, and the
+        # two aggregates define a window DIFFERENTLY — summaries by a session's
+        # `started_at`, the ledger by each turn's `occurred_at`. A session that
+        # began before the window and took a turn inside it makes them differ
+        # legitimately, so equality is not a completeness test (Devin Review on
+        # #2375). A sound check needs an instance-wide per-category aggregate
+        # with turn-time semantics; that is a new repository read and belongs
+        # with the rest of that work in the follow-up.
         return _assemble(rows, totals, sessions=0, source="turns")
 
     totals = _session_totals(user_id, since_days)
