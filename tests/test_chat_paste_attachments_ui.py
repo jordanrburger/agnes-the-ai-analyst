@@ -99,6 +99,13 @@ input.id = "chat-input";
 input.tagName = "TEXTAREA";
 input.value = "";
 input.setSelectionRange = () => {};
+/** What the composer's own `input` listener does in the page: end history
+ *  browsing, resize, re-read the slash menu. Counted here. */
+const composerInputEvents = [];
+input.dispatchEvent = (ev) => { composerInputEvents.push(ev.type); return true; };
+class Event {
+  constructor(type) { this.type = type; }
+}
 function autosizeComposer() {}
 const form = _mkEl("form");
 form.id = "chat-form";
@@ -606,19 +613,49 @@ def test_a_promised_file_that_never_arrives_lands_as_a_url_not_a_navigation():
 
 
 def test_a_url_drop_while_an_upload_dialog_is_open_is_only_cancelled():
-    """The dialog owns that drop. Cancelling still matters — the default is a
-    navigation — but nothing is typed into the composer behind it."""
+    """The dialog owns every drop inside it. Cancelling still matters — the
+    default is a navigation, or a URL typed into the dialog's own table-name
+    field — but nothing is inserted into the composer behind it.
+
+    The dialog's question is asked FIRST, before "is the browser's default safe
+    on this target": the dialog's fields ARE text inputs, so the safe-target
+    answer would hand the browser exactly the drop the dialog flow excludes."""
     out = _run("""
       _overlayOpen = true;
-      const { prevented } = drag("drop", [], {
+      const dialogField = _mkEl("input");
+      dialogField.tagName = "INPUT";
+      const uri = { "text/uri-list": "https://example.com/pic.png" };
+      const onBackdrop = drag("drop", [], { types: ["Files", "text/uri-list"], data: uri });
+      const onDialogInput = drag("drop", [], {
+        types: ["Files", "text/uri-list"], data: uri, target: dialogField,
+      });
+      console.log(JSON.stringify({
+        onBackdrop: onBackdrop.prevented,
+        onDialogInput: onDialogInput.prevented,
+        value: input.value,
+        calls: calls.length,
+      }));
+    """)
+    assert out["onBackdrop"] is True
+    assert out["onDialogInput"] is True, "a text field inside the dialog is still the dialog's"
+    assert out["value"] == ""
+    assert out["calls"] == 0
+
+
+def test_a_dropped_url_tells_the_composer_it_changed():
+    """Assigning ``value`` fires nothing, and the composer's ``input`` listener
+    is what ends prompt-history browsing, resizes the box and re-reads the
+    slash menu. Without the event a URL dropped while "/" was open leaves the
+    menu on screen and the next ArrowUp overwrites the URL."""
+    out = _run("""
+      drag("drop", [], {
         types: ["Files", "text/uri-list"],
         data: { "text/uri-list": "https://example.com/pic.png" },
       });
-      console.log(JSON.stringify({ prevented, value: input.value, calls: calls.length }));
+      console.log(JSON.stringify({ value: input.value, events: composerInputEvents }));
     """)
-    assert out["prevented"] is True
-    assert out["value"] == ""
-    assert out["calls"] == 0
+    assert out["value"] == "https://example.com/pic.png"
+    assert out["events"] == ["input"]
 
 
 def test_a_web_image_that_does_deliver_bytes_is_attached():

@@ -8975,13 +8975,20 @@ const ChatAttachments = (() => {
   }
 
   /** Put text at the end of the composer, as the textarea's own drop default
-   *  would have done had the drop landed on it. */
+   *  would have done had the drop landed on it.
+   *
+   *  The ``input`` event is dispatched, not skipped: assigning ``value`` fires
+   *  nothing, and the composer's own input listener is what ends prompt-history
+   *  browsing, resizes the box and re-reads the slash menu. Without it a URL
+   *  dropped while "/" was open leaves the menu on screen over text that is no
+   *  longer a command, and the next ArrowUp overwrites the dropped URL with a
+   *  history entry. */
   function _appendToComposer(text) {
     const ta = $("chat-input");
     if (!ta || !text) return;
     const before = String(ta.value || "");
     ta.value = before && !/\s$/.test(before) ? before + " " + text : before + text;
-    autosizeComposer();
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
     ta.focus();
     if (ta.setSelectionRange) ta.setSelectionRange(ta.value.length, ta.value.length);
   }
@@ -9009,9 +9016,16 @@ const ChatAttachments = (() => {
     //   • anywhere else, this handler — because there the browser's default
     //     is to NAVIGATE to the URL and take the conversation with it.
     if (!files.length) {
+      // The dialog's question comes FIRST. While an upload overlay is open it
+      // owns every drop inside it, and its own fields are text inputs — so
+      // asking "is the default safe here" first would hand the browser a drop
+      // it answers by typing a URL into the dialog's table-name box.
+      if (!_dropTargetsComposer(e.target)) {
+        e.preventDefault();
+        return;
+      }
       if (_dropDefaultIsSafe(e.target)) return;
       e.preventDefault();
-      if (!_dropTargetsComposer(e.target)) return;
       _appendToComposer(urlFromTransfer(dt));
       return;
     }
