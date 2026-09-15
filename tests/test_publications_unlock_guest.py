@@ -308,3 +308,12 @@ def test_origin_null_still_allows_a_read(reader_client, invited):
     """Reads are not refused: a sandboxed frame legitimately loads the review
     document, and refusing GETs would break the review page itself."""
     assert reader_client.get(f"/p/{SHARE}", headers={**_guest(), "Origin": "null"}).status_code == 200
+
+
+def test_unlock_refuses_origin_null_even_with_a_valid_csrf_token(locked_client):
+    """The unlock POST does not pass through ``resolve_reader_context``, so
+    it carries the same ``Origin: null`` refusal on its own (review N-1)."""
+    response = _unlock(locked_client, headers={**_browser(), "Origin": "null"})
+    assert response.status_code == 403  # rendered as the host's HTML error page for a browser
+    assert unlock_cookie_name(SHARE) not in response.cookies
+    assert locked_client.get(f"/p/{SHARE}").status_code == 401  # still locked

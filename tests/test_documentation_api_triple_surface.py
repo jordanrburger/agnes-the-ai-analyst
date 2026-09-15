@@ -2319,7 +2319,7 @@ _EXEMPT: dict[str, str] = {
     "/api/chat/sessions/{chat_id}/files/publish": (
         "the chat Files panel's Publish action; publication_create (Task 10 MCP) covers "
         "publishing new content directly, this convenience endpoint (source = an existing "
-        "session file) is web/CLI-only"
+        "session file) is web-only"
     ),
     "/api/collections/{collection_id}/files/{file_id}/publish": (
         "the Library file detail page's Publish action; same reasoning as the chat "

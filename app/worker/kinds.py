@@ -1341,12 +1341,13 @@ def _run_publications_reconcile(payload: dict) -> dict:
     internally (a concurrent call is a clean skip, not a race)."""
     from src.publications.gc import reconcile
     from src.publications.store import publications_object_store
-    from src.repositories import publications_repo
+    from src.repositories import design_systems_repo, publications_repo
 
     result = reconcile(
         repo=publications_repo(),
         store=publications_object_store(),
         grace_seconds=_publications_grace_seconds(payload),
+        design_systems_repo=design_systems_repo(),
     )
     log_safe(
         user_id=None,

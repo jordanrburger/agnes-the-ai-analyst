@@ -16,6 +16,12 @@ from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstra
 from tests.publications.fakes import FakeObjectStore
 
 
+def _ds(repos):
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+    return DesignSystemsPgRepository(repos.engine)
+
+
 def _upgrade(pg_engine) -> None:
     from alembic import command
     from alembic.config import Config
@@ -177,7 +183,7 @@ def test_expire_reserved_leaves_recent_rows_alone(repos, store):
 def test_reconcile_deletes_unknown_but_keeps_recent(repos, store, monkeypatch):
     store.objects["publications/zzz/v9/index.html"] = b"orphan"
     monkeypatch.setattr("src.publications.gc._object_age_seconds", lambda store, key: 10_000)
-    out = reconcile(repo=repos, store=store, grace_seconds=900)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
     assert out["unknown_deleted"] == 1
 
 
@@ -190,7 +196,7 @@ def test_reconcile_keeps_referenced_and_reserved_keys(repos, store):
     store.objects[live_key] = b"live"
     store.objects[reserved_key] = b"still-uploading"
 
-    out = reconcile(repo=repos, store=store, grace_seconds=900)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
     assert out == {"unknown_deleted": 0, "missing": []}
     assert live_key in store.objects
@@ -210,7 +216,7 @@ def test_reconcile_keeps_design_system_bundle_keys(repos, store):
         )
     store.objects[bundle_key] = b"{}"
 
-    out = reconcile(repo=repos, store=store, grace_seconds=900)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
     assert out == {"unknown_deleted": 0, "missing": []}
     assert bundle_key in store.objects
@@ -223,7 +229,7 @@ def test_reconcile_skips_pending_outbox_keys(repos, store):
     with repos.engine.begin() as conn:
         repos.enqueue_blob_deletions(conn, "p1", ["publications/p1/v1/index.html"])
 
-    out = reconcile(repo=repos, store=store, grace_seconds=900)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
     assert out == {"unknown_deleted": 0, "missing": []}
     assert "publications/p1/v1/index.html" in store.objects
@@ -235,7 +241,7 @@ def test_reconcile_reports_missing_referenced_key(repos, store):
     _n, html_key = _reserve(repos, pid, state="live")
     # Deliberately never put the blob in the store -- simulates a lost upload.
 
-    out = reconcile(repo=repos, store=store, grace_seconds=900)
+    out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
     assert out["missing"] == [html_key]
 
@@ -247,7 +253,7 @@ def test_reconcile_skips_when_lease_already_held(repos, store):
     other_holder = "someone-else:1"
     assert coordination().lease_acquire("publications-reconcile", other_holder, ttl_s=60)
     try:
-        out = reconcile(repo=repos, store=store, grace_seconds=900)
+        out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
         assert out == {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
         assert "publications/zzz/v9/index.html" in store.objects  # untouched
     finally:

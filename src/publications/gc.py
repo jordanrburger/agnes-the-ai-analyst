@@ -123,21 +123,14 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
     return {"expired": expired}
 
 
-def _design_system_referenced_keys(repo: Any) -> set[str]:
+def _design_system_referenced_keys(ds_repo: Any) -> set[str]:
     """Every ``bundle_key`` any design system's version still points at.
 
-    Built from ``repo.engine`` directly (a ``DesignSystemsPgRepository``
-    sharing the SAME connection as the publications repo, both tables
-    living in one migration/one database — 0122_publications) rather than
-    through the ``design_systems_repo()`` factory: that factory resolves
-    the process-wide configured backend, which a test driving ``reconcile``
-    against an isolated ``pg_engine`` has no reason to have pointed at the
-    same database. Sharing the connection is also simply correct in
-    production, where there is only ever one Postgres instance.
+    ``ds_repo`` is the design-systems repository handed in by the caller —
+    the worker job obtains it through the ``design_systems_repo()`` factory
+    (the only sanctioned way to reach a repo, ``tests/test_backend_split_guard``),
+    a test binds one to its isolated ``pg_engine``.
     """
-    from src.repositories.design_systems_pg import DesignSystemsPgRepository
-
-    ds_repo = DesignSystemsPgRepository(repo.engine)
     keys: set[str] = set()
     for ds in ds_repo.list(limit=1000):
         for version in ds_repo.list_versions(ds["id"]):
@@ -182,7 +175,7 @@ def _object_age_seconds(store: ObjectStore, key: str) -> float | None:
         return None
 
 
-def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dict:
+def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any = None) -> dict:
     """Diff the bucket against the metadata database (spec §6, §18).
 
     Every key under ``publications/`` or ``design-systems/`` that nothing
@@ -225,7 +218,13 @@ def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dict:
         logger.warning("publications-reconcile: coordination backend unavailable; proceeding unserialized")
 
     try:
-        return _reconcile_locked(repo=repo, store=store, grace_seconds=grace_seconds)
+        if design_systems_repo is None:
+            from src.repositories import design_systems_repo as _factory
+
+            design_systems_repo = _factory()
+        return _reconcile_locked(
+            repo=repo, store=store, grace_seconds=grace_seconds, design_systems_repo=design_systems_repo
+        )
     finally:
         if held_by_us is not None:
             try:
@@ -234,8 +233,8 @@ def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dict:
                 pass
 
 
-def _reconcile_locked(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dict:
-    referenced = repo.all_referenced_keys() | _design_system_referenced_keys(repo)
+def _reconcile_locked(*, repo: Any, store: ObjectStore, grace_seconds: int, design_systems_repo: Any) -> dict:
+    referenced = repo.all_referenced_keys() | _design_system_referenced_keys(design_systems_repo)
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
 
     unknown_deleted = 0

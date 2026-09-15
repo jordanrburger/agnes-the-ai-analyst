@@ -463,9 +463,13 @@ class PublicationsService:
     def delete_live_version(self, *, actor: Any, publication_id: str, number: int) -> None:
         """Delete a live version — never the head, a pin, the last one, or one
         an open comment thread is anchored to (spec §4, §10)."""
+        from app.publications.access import at_least
+
         publication = self._require(publication_id)
         self._refuse_if_finalized(publication)
         self._refuse_if_trashed(publication)
+        if not at_least(self._level(actor, publication), "manage"):
+            raise InsufficientLevel("only a manager or the owner can delete a live version")
         version = self._require_version(publication_id, number)
         if version["state"] != "live":
             raise InvalidState(f"v{number} is {version['state']}, not live")

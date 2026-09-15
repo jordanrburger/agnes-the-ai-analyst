@@ -70,8 +70,17 @@ def _get_or_404(repo: Any, ref: str) -> dict:
 
 
 def _require_owner(user: Any, row: dict) -> None:
+    """Owner or Admin — with the same restricted-principal rule as
+    ``app.publications.access._is_admin``: an ``AgentPrincipal`` (or any
+    other ``PRINCIPAL_TYPES`` member) acts as the human it is scoped to for
+    OWNERSHIP, but never inherits that human's Admin god-mode (review B-1;
+    ``app/auth/access.py::require_admin`` hard-denies principals for the same
+    reason)."""
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
     uid = human_id(user)
-    if row["owner_user_id"] != uid and not is_user_admin(uid):
+    is_admin = (not isinstance(user, PRINCIPAL_TYPES)) and is_user_admin(uid)
+    if row["owner_user_id"] != uid and not is_admin:
         raise HTTPException(status_code=403, detail={"error": "insufficient_level", "message": "owner or Admin only"})
 
 

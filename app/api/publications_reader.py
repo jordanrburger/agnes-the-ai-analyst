@@ -1191,6 +1191,12 @@ async def unlock(request: Request, share_id: str, password: str = Form(""), csrf
     """
     from src.repositories import publications_repo
 
+    # The one reader-host write that does not pass through
+    # ``resolve_reader_context`` — apply its ``Origin: null`` refusal here
+    # too (spec §8.1, §21.7; review N-1), so the invariant has one meaning.
+    if (request.headers.get("origin") or "").strip().lower() == "null":
+        raise HTTPException(status_code=403, detail={"error": "origin_not_allowed"})
+
     response: Response
     if not csrf_ok(request, csrf_token or request.headers.get("x-csrf-token", "")):
         response = JSONResponse({"error": "csrf_failed"}, status_code=403)

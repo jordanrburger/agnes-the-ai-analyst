@@ -963,3 +963,17 @@ def test_every_documented_error_code_carries_its_status():
     assert CODE_STATUS["password_wrong"] == 403
     body = PublicationError("storage_failed", 503, "nope", hint="retry").as_dict()
     assert body == {"error": "storage_failed", "message": "nope", "hint": "retry"}
+
+
+# -- review B-2: deleting a live version needs manage --------------------------
+
+
+def test_delete_live_version_requires_manage(svc):
+    pub = _create(svc)
+    _submit(svc, pub)  # v2, live, head moves to 2
+    with pytest.raises(PublicationError) as exc:
+        svc.delete_live_version(actor={"id": "u2", "level": "contribute"}, publication_id=pub["id"], number=1)
+    assert exc.value.code == "insufficient_level"
+    assert svc.repo.get_version(pub["id"], 1)["state"] == "live"
+    svc.delete_live_version(actor=U1, publication_id=pub["id"], number=1)
+    assert svc.repo.get_version(pub["id"], 1) is None

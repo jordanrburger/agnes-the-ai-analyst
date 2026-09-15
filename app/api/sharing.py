@@ -58,6 +58,7 @@ from app.auth.access import is_user_admin
 from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from app.services.library_sharing import (
+    shareable_group_ids,
     SHAREABLE_TYPES,
     current_share_group_ids,
     is_shareable,
@@ -90,7 +91,9 @@ def _publication_levels(resource_id: str) -> dict[str, str]:
     return {g["group_id"]: g["level"] for g in publications_repo().grants_for(resource_id)}
 
 
-def _apply_publication_levels(resource_id: str, levels: dict[str, str]) -> dict[str, str]:
+def _apply_publication_levels(
+    resource_id: str, levels: dict[str, str], *, actor_id: str, is_admin: bool
+) -> dict[str, str]:
     """Reconcile ``publication_grants`` to match *levels* (group_id ->
     level). Groups already granted a level that are absent from *levels* are
     cleared — same "desired end state" contract as ``set_shares`` uses for
@@ -101,6 +104,11 @@ def _apply_publication_levels(resource_id: str, levels: dict[str, str]) -> dict[
     for level in levels.values():
         if level not in _PUBLICATION_GRANT_LEVELS:
             raise ValueError("invalid_level")
+    # Same containment as ``set_shares`` enforces for ``group_ids`` (review
+    # NB-1): a level can only be handed to a group the caller may share into.
+    outside = set(levels) - shareable_group_ids(actor_id, is_admin=is_admin)
+    if outside:
+        raise ValueError("group_not_shareable")
     repo = publications_repo()
     existing = _publication_levels(resource_id)
     for group_id, level in levels.items():
@@ -230,7 +238,7 @@ async def put_share_state(
             is_admin=admin,
         )
         if resource_type == "publication" and payload.levels is not None:
-            _apply_publication_levels(resource_id, payload.levels)
+            _apply_publication_levels(resource_id, payload.levels, actor_id=user["id"], is_admin=admin)
     except ValueError as e:
         # Stable machine token: the caller asked for a group they may not
         # share into (or, for publications, an out-of-vocabulary level).
