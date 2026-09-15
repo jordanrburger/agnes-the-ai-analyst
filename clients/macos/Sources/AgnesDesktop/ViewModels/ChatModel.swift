@@ -43,11 +43,22 @@ public final class ChatModel: ObservableObject {
   @Published public private(set) var connectionError: String?
   @Published public private(set) var sessionInfo: ChatSessionInfo?
   // `internal(set)` for the same reason as `pending` above: `ChatModelDirectory.swift`
-  // (Task 6), in another file, writes it.
-  @Published public internal(set) var directoryError: String?
+  // (Task 6), in another file, writes it. Split in two (round 1, Finding 6):
+  // `conversations` and `agents` are refreshed independently, and sharing one
+  // field let a successful agents refresh erase a sessions-refresh failure
+  // the user still needed to see.
+  @Published public internal(set) var conversationsError: String?
+  @Published public internal(set) var agentsError: String?
   @Published public var isAgentPickerPresented = false
 
   public private(set) var connectionGeneration = 0
+  /// Round 1, Finding 2 (ruling): `conversations`/`agents` are retained,
+  /// process-independent state, so they must not be invalidated by
+  /// `connectionGeneration` — a conversation switch would then silently
+  /// discard (and never re-issue) a listing that was already in flight. This
+  /// counter is bumped once per transition instead (`launch()`), and a
+  /// listing crossed by it is re-issued exactly once rather than lost.
+  public private(set) var directoryEpoch = 0
   public private(set) var appliedRecordCount = 0
   public private(set) var lastLaunch: ChatLaunch?
 
@@ -125,13 +136,27 @@ public final class ChatModel: ObservableObject {
     states[key] ?? ConversationState()
   }
 
+  /// The shared part of the command gate (round 1, Finding 4): the
+  /// connection must be alive, past startup (`isConnected` flips only on
+  /// `SESSION`, but `self.controller` is assigned before that — checking
+  /// `controller != nil` alone would admit a command issued mid-startup),
+  /// not mid-shutdown, in a sendable session state, and not already fatally
+  /// broken. `executionMayContinue` and `isReadOnly` are deliberately
+  /// excluded — the uncertainty banner's "Refresh history" action and the
+  /// always-allowed cancel must keep working while either is set; `send()`
+  /// and `upload()` layer their own extra checks on top of this.
+  var canIssueCommand: Bool {
+    guard controller != nil, isConnected, !isShuttingDown else { return false }
+    guard let session = sessionInfo, session.isSendable else { return false }
+    return currentState.lastFatal == nil
+  }
+
   /// Evaluated inside `send()` after the turn is reserved, so a keyboard
   /// shortcut, a suggestion chip and a direct call cannot each pass it.
   public var canSend: Bool {
-    guard controller != nil, isConnected, !isShuttingDown else { return false }
-    guard let session = sessionInfo, session.isSendable else { return false }
+    guard canIssueCommand else { return false }
     let state = currentState
-    guard !state.isReadOnly, !state.executionMayContinue, state.lastFatal == nil else { return false }
+    guard !state.isReadOnly, !state.executionMayContinue else { return false }
     guard turn == .idle, pending.cancel == nil, pending.upload == nil else { return false }
     return !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -234,6 +259,12 @@ public final class ChatModel: ObservableObject {
         "Upload request abandoned: the connection closed before a result arrived.",
         raw: nil, key: key)
     }
+    if let cancel = pending.cancel {
+      appendActivity(
+        "Cancel request abandoned: the connection closed before a result arrived "
+          + "(target \(cancel.target)).",
+        raw: nil, key: key)
+    }
     turn = .idle
     pending = PendingCommands()
     openAgentItemID = nil
@@ -261,6 +292,7 @@ public final class ChatModel: ObservableObject {
 
   private func launch(_ request: Transition) async {
     connectionGeneration += 1
+    directoryEpoch += 1
     let generation = connectionGeneration
     connectionError = nil
     sessionInfo = nil
@@ -622,6 +654,20 @@ public final class ChatModel: ObservableObject {
           }
         }
       }
+      // Round 1, Critical 1: a clean finish means the turn's items are now
+      // persisted server-side. Marking them here — rather than leaving that
+      // to a later history fetch — is what lets `applyHistory`'s
+      // reconciliation replace them with the server's own rows instead of
+      // keeping a second, "unconfirmed" copy alongside those rows. Gated on
+      // `!end.marksSessionUncertain` even though `.finished` should never
+      // pair with an unknown remote state in practice — a turn the protocol
+      // itself cannot vouch for must never be marked as safely persisted.
+      if end.outcome == .finished, !end.marksSessionUncertain {
+        markPersisted(itemID: end.opID, key: key)
+        if let agentItemID = turnAgentItemID {
+          markPersisted(itemID: agentItemID, key: key)
+        }
+      }
       turn = .idle
       watchdog?.cancel()
       watchdog = nil
@@ -806,10 +852,17 @@ public final class ChatModel: ObservableObject {
     openAgentItemID = nil
   }
 
-  private func appendActivity(_ text: String, raw: JSONValue?, key: String? = nil) {
+  /// Round 1, Finding 12: the one place an activity item's id is minted.
+  static func activityID() -> String { "activity-\(UUID().uuidString)" }
+
+  /// `internal`, not `private` (round 1, Finding 15): `ChatModelDirectory.swift`
+  /// reuses this instead of hand-rolling its own copy of the same
+  /// `TranscriptItem(kind: .activity, …)` shape — the same reasoning already
+  /// applied to `pending` and `conversationsError`/`agentsError` above.
+  func appendActivity(_ text: String, raw: JSONValue?, key: String? = nil) {
     appendItem(
       TranscriptItem(
-        id: "activity-\(UUID().uuidString)",
+        id: Self.activityID(),
         kind: .activity,
         role: "system",
         text: text,
@@ -826,6 +879,19 @@ public final class ChatModel: ObservableObject {
     var state = states[key] ?? ConversationState()
     body(&state)
     states[key] = state
+  }
+
+  /// Round 1, Critical 1: flips an item from "local, unresolved" to
+  /// "persisted server-side" in place, clearing `isUnconfirmed` at the same
+  /// time — a clean finish is proof positive, not merely "no longer flagged
+  /// suspicious", so leaving a stale `true` behind would be its own lie.
+  private func markPersisted(itemID: String, key: String) {
+    mutate(key) { state in
+      if let index = state.items.firstIndex(where: { $0.id == itemID }) {
+        state.items[index].isPersisted = true
+        state.items[index].isUnconfirmed = false
+      }
+    }
   }
 
   /// Test seam used by `testCanSendRequiresEveryGateAtOnce`.

@@ -156,20 +156,80 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
 /// A CLI double that answers nothing beyond the two chat discovery methods
 /// Task 6 needs. Every other call is unreachable from these tests.
 ///
-/// `@unchecked Sendable`: `sessions`/`agents`/`*Error` are configured by the
-/// test on `@MainActor` before the model (also `@MainActor`) ever calls into
-/// this double, and read back on that same actor — there is no concurrent
-/// writer, so the unsynchronized storage is safe in practice even though the
-/// compiler cannot see that through the protocol existential.
+/// `@unchecked Sendable`: round 1 (Finding 16) replaced the previous
+/// "configured before the model ever calls in" argument — which stopped
+/// being true once a test needed to mutate `sessions` *while* a call is
+/// in flight (see `blockNextListChatSessions()`) — with the same
+/// `lock.withLock` discipline `ModelTestCLI` already uses for the same job.
 final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
-  var sessions: [ConversationRow] = []
-  var agents: [AgentRow] = []
-  var sessionsError: Error?
-  var agentsError: Error?
+  private let lock = NSLock()
+  private var _sessions: [ConversationRow] = []
+  private var _agents: [AgentRow] = []
+  private var _sessionsError: Error?
+  private var _agentsError: Error?
+  private var _listChatSessionsCallCount = 0
+  private var _blockNextListChatSessions = false
+  private var _sessionsContinuation: CheckedContinuation<Void, Never>?
+
+  var sessions: [ConversationRow] {
+    get { lock.withLock { _sessions } }
+    set { lock.withLock { _sessions = newValue } }
+  }
+  var agents: [AgentRow] {
+    get { lock.withLock { _agents } }
+    set { lock.withLock { _agents = newValue } }
+  }
+  var sessionsError: Error? {
+    get { lock.withLock { _sessionsError } }
+    set { lock.withLock { _sessionsError = newValue } }
+  }
+  var agentsError: Error? {
+    get { lock.withLock { _agentsError } }
+    set { lock.withLock { _agentsError = newValue } }
+  }
+  var listChatSessionsCallCount: Int { lock.withLock { _listChatSessionsCallCount } }
+
+  /// Arms the *next* `listChatSessions` call to suspend, after it has
+  /// already snapshotted `sessions`/`sessionsError`, until
+  /// `resumeListChatSessions()` releases it — lets a test cross an in-flight
+  /// listing with a real transition before the listing's result lands.
+  func blockNextListChatSessions() {
+    lock.withLock { _blockNextListChatSessions = true }
+  }
+
+  /// Waits until a blocked `listChatSessions` call has actually suspended, or
+  /// gives up after a bounded number of scheduling turns.
+  func waitUntilListChatSessionsIsBlocked(maxAttempts: Int = 10_000) async {
+    var attempts = 0
+    while lock.withLock({ _sessionsContinuation == nil }), attempts < maxAttempts {
+      await Task.yield()
+      attempts += 1
+    }
+  }
+
+  func resumeListChatSessions() {
+    let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+      defer { _sessionsContinuation = nil }
+      return _sessionsContinuation
+    }
+    continuation?.resume()
+  }
 
   func listChatSessions(executable: URL, limit: Int?) async throws -> [ConversationRow] {
-    if let sessionsError { throw sessionsError }
-    return sessions
+    let (shouldBlock, snapshot, error) = lock.withLock {
+      () -> (Bool, [ConversationRow], Error?) in
+      _listChatSessionsCallCount += 1
+      let block = _blockNextListChatSessions
+      _blockNextListChatSessions = false
+      return (block, _sessions, _sessionsError)
+    }
+    if shouldBlock {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        lock.withLock { _sessionsContinuation = continuation }
+      }
+    }
+    if let error { throw error }
+    return snapshot
   }
 
   func listAgents(executable: URL) async throws -> [AgentRow] {

@@ -56,7 +56,7 @@ public struct ChatAttachment: Identifiable, Equatable, Sendable {
   /// What the chip says. A data file that was not registered says so, with the
   /// server's own hint — never "uploaded" as if a table appeared.
   public var summary: String {
-    if result.kind == "data" {
+    if result.kind == ChatUploadKind.data.rawValue {
       if let tableName = result.tableName {
         return "\(result.workspacePath) — registered as \(tableName)"
       }

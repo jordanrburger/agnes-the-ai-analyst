@@ -39,11 +39,37 @@ final class ChatModelDirectoryTests: XCTestCase {
     await opened
   }
 
-  private func waitForRecords(_ count: Int) async {
+  private func waitForRecords(
+    _ count: Int, file: StaticString = #filePath, line: UInt = #line
+  ) async {
     let deadline = Date().addingTimeInterval(2)
     while model.appliedRecordCount < count, Date() < deadline {
       try? await Task.sleep(nanoseconds: 1_000_000)
     }
+    // Round 1, Finding 7: without this, a test whose assertion happens to
+    // also hold for the pre-record state passes vacuously when the record
+    // never arrives at all.
+    XCTAssertGreaterThanOrEqual(
+      model.appliedRecordCount, count, "records never arrived", file: file, line: line)
+  }
+
+  private func turnEndLine(
+    opID: String,
+    outcome: String = "finished",
+    requestState: String = "admitted",
+    remoteState: String = "stopped",
+    streamComplete: Bool = true,
+    dropped: Int = 0
+  ) -> String {
+    """
+    {"type":"TURN_END","op_id":"\(opID)","outcome":"\(outcome)",\
+    "request_state":"\(requestState)","remote_state":"\(remoteState)",\
+    "stream_complete":\(streamComplete),"dropped_records":\(dropped),"error":null}
+    """
+  }
+
+  private func fatalLine() -> String {
+    #"{"type":"FATAL","op_id":null,"code":"version_floor","message":"upgrade required","status":426,"body":null,"session_id":null}"#
   }
 
   private var emptySession: String {
@@ -90,7 +116,40 @@ final class ChatModelDirectoryTests: XCTestCase {
     await model.refreshConversations()
 
     XCTAssertEqual(model.conversations.map(\.id), ["s1"])
-    XCTAssertNotNil(model.directoryError)
+    XCTAssertNotNil(model.conversationsError)
+  }
+
+  func testAnAdoptedConversationRowSurvivesAListingThatHasNotCaughtUpYet() async {
+    await connect(emptySession)
+    cli.sessions = [ConversationRow(id: "other", agentID: "a2")]
+
+    await model.refreshConversations()
+
+    XCTAssertTrue(
+      model.conversations.contains { $0.id == "s1" },
+      "the locally adopted row is not dropped by a listing that has not caught up")
+    XCTAssertEqual(model.conversations.first?.id, "other", "server rows keep the server's order")
+  }
+
+  func testAListingCrossedByATransitionIsReissuedOnceWithFreshResults() async {
+    cli.sessions = [ConversationRow(id: "before", agentID: "a1")]
+    cli.blockNextListChatSessions()
+
+    async let refreshed: Void = model.refreshConversations()
+    await cli.waitUntilListChatSessionsIsBlocked()
+    // A real transition while the first attempt is still suspended — this is
+    // what "crossed by a transition" means, not a simulated counter bump.
+    await connect(emptySession)
+    cli.sessions = [ConversationRow(id: "after", agentID: "a1")]
+    cli.resumeListChatSessions()
+    await refreshed
+
+    XCTAssertEqual(
+      cli.listChatSessionsCallCount, 2, "a crossed listing is re-issued exactly once")
+    XCTAssertTrue(model.conversations.contains { $0.id == "after" })
+    XCTAssertFalse(
+      model.conversations.contains { $0.id == "before" },
+      "the stale result from the crossed attempt is not the one applied")
   }
 
   // MARK: history
@@ -143,6 +202,66 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(items.last?.id, opID, "never deduplicated by text")
   }
 
+  // MARK: reconciliation (round 1, Critical 1)
+
+  func testACleanTurnEndMarksBothItemsPersistedSoAFollowingHistoryRefreshNeverDuplicates() async {
+    await connect(emptySession)
+    model.setDraft("question")
+    await model.send()
+    let opID = model.turn.opID!
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:1","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"answer"}}"#
+    )
+    await waitForRecords(model.appliedRecordCount + 1)
+    runner.emitLine(turnEndLine(opID: opID))
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    let agentItemID = model.currentState.items.first { $0.kind == .agent }!.id
+
+    // The server's own counterparts for the exact same turn, as a resume or
+    // a later `refreshHistory()` would deliver them.
+    model.applyHistoryForTesting(
+      [
+        ChatHistoryMessage(
+          id: opID, role: "user", content: "question", toolCalls: nil, createdAt: nil,
+          contentTruncated: false),
+        ChatHistoryMessage(
+          id: agentItemID, role: "assistant", content: "answer", toolCalls: nil, createdAt: nil,
+          contentTruncated: false),
+      ],
+      historyTruncated: false,
+      key: "s1")
+
+    let items = model.currentState.items
+    XCTAssertEqual(items.filter { $0.role == "user" }.count, 1, "the user turn is not duplicated")
+    XCTAssertEqual(items.filter { $0.kind == .agent }.count, 1, "the answer is not duplicated")
+  }
+
+  func testAMidTurnHistoryRefreshDoesNotLeaveTheAnswerUnconfirmedAfterACleanFinish() async {
+    await connect(emptySession)
+    model.setDraft("question")
+    await model.send()
+    let opID = model.turn.opID!
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:1","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"partial"}}"#
+    )
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    // A history refresh mid-turn: the server has not seen this turn yet, so
+    // the reconciliation correctly flags the still-open answer unconfirmed.
+    model.applyHistoryForTesting([], historyTruncated: false, key: "s1")
+    let agentItemID = model.currentState.items.first { $0.kind == .agent }!.id
+    XCTAssertTrue(model.currentState.items.first { $0.id == agentItemID }!.isUnconfirmed)
+
+    runner.emitLine(turnEndLine(opID: opID))
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    let agentItem = model.currentState.items.first { $0.id == agentItemID }!
+    XCTAssertFalse(
+      agentItem.isUnconfirmed, "a clean finish clears the mid-refresh unconfirmed flag")
+    XCTAssertTrue(agentItem.isPersisted)
+  }
+
   func testAStaleHistoryResultFromAnOlderGenerationIsRejected() async {
     await connect(emptySession)
     let stale = model.connectionGeneration - 1
@@ -153,6 +272,55 @@ final class ChatModelDirectoryTests: XCTestCase {
         result: .object(["messages": .array([]), "history_truncated": .bool(true)])))
 
     XCTAssertFalse(model.currentState.historyTruncated)
+  }
+
+  func testAHistoryResultWithAnArchivedStateMarksTheConversationReadOnly() async {
+    await connect(emptySession)
+    XCTAssertFalse(model.currentState.isReadOnly)
+    await model.refreshHistory()
+    let opID = model.pending.history!
+
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(opID)","op":"history","ok":true,"result":{"state":"archived","agent_id":"a1","messages":[],"history_truncated":false}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertTrue(model.currentState.isReadOnly)
+  }
+
+  func testAHistoryResultWithANullStateNeverClearsAnExistingReadOnlyFlag() async {
+    await connect(emptySession)
+    model.applyHistoryForTesting([], historyTruncated: false, key: "s1")
+    // Establish a read-only flag out of band, the way an earlier archived
+    // history result or a resume of an archived session would.
+    model.mutate("s1") { $0.isReadOnly = true }
+    await model.refreshHistory()
+    let opID = model.pending.history!
+
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(opID)","op":"history","ok":true,"result":{"state":null,"agent_id":"a1","messages":[],"history_truncated":false}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertTrue(
+      model.currentState.isReadOnly,
+      "decodeSession's \"active\" default for a null state must never clear a real flag")
+  }
+
+  func testAHistoryResultWithNoMessagesFieldLeavesTheTranscriptAlone() async {
+    await connect(
+      String(decoding: try! ChatFixture.lines("handauthored_history_truncated")[1], as: UTF8.self))
+    let itemsBefore = model.currentState.items
+    await model.refreshHistory()
+    let opID = model.pending.history!
+
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(opID)","op":"history","ok":true,"result":{"state":"active","agent_id":"a1"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    // The malformed result appends one explanatory activity note; every
+    // pre-existing item survives untouched ahead of it.
+    XCTAssertEqual(
+      Array(model.currentState.items.prefix(itemsBefore.count)).map(\.id), itemsBefore.map(\.id))
+    XCTAssertTrue(model.currentState.historyTruncated, "the earlier cap marker is not wiped either")
   }
 
   func testRefreshHistoryNeverClearsTheUncertaintyMarker() async {
@@ -170,6 +338,73 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertTrue(
       model.currentState.executionMayContinue,
       "a snapshot of persisted messages proves nothing about execution")
+  }
+
+  // MARK: command gate (round 1, Important 4)
+
+  func testUploadIsRefusedAfterFatal() async {
+    await connect(emptySession)
+    runner.emitLine(fatalLine())
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    await model.upload(url: URL(fileURLWithPath: "/tmp/a.csv"), kind: .data, asTable: nil)
+
+    XCTAssertNil(model.pending.upload)
+    XCTAssertTrue(
+      runner.sentCommands().filter { if case .upload = $0 { return true } else { return false } }
+        .isEmpty,
+      "a fatal session must never admit an upload")
+  }
+
+  func testRefreshHistoryIsRefusedAfterFatal() async {
+    await connect(emptySession)
+    runner.emitLine(fatalLine())
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    await model.refreshHistory()
+
+    XCTAssertNil(model.pending.history)
+    XCTAssertTrue(
+      runner.sentCommands().filter { if case .history = $0 { return true } else { return false } }
+        .isEmpty,
+      "a fatal session must never admit a history refresh")
+  }
+
+  func testUploadIsRefusedDuringStartupBeforeTheSessionIsReady() async {
+    async let opened: Void = model.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    // `self.controller` already exists at this point, but no HELLO/SESSION
+    // has been sent yet, so `isConnected` is still false.
+    XCTAssertFalse(model.isConnected)
+
+    await model.upload(url: URL(fileURLWithPath: "/tmp/a.csv"), kind: .data, asTable: nil)
+
+    XCTAssertNil(model.pending.upload)
+    XCTAssertTrue(
+      runner.sentCommands().filter { if case .upload = $0 { return true } else { return false } }
+        .isEmpty,
+      "a command issued mid-startup, before HELLO/SESSION, must never be admitted")
+
+    runner.emitLine(hello)
+    runner.emitLine(emptySession)
+    await opened
+  }
+
+  func testRefreshHistoryIsRefusedDuringStartupBeforeTheSessionIsReady() async {
+    async let opened: Void = model.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    XCTAssertFalse(model.isConnected)
+
+    await model.refreshHistory()
+
+    XCTAssertNil(model.pending.history)
+    XCTAssertTrue(
+      runner.sentCommands().filter { if case .history = $0 { return true } else { return false } }
+        .isEmpty)
+
+    runner.emitLine(hello)
+    runner.emitLine(emptySession)
+    await opened
   }
 
   // MARK: uploads
@@ -240,6 +475,76 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(ChatUploadKind.inferred(for: URL(fileURLWithPath: "/tmp/a.csv")), .data)
     XCTAssertEqual(ChatUploadKind.inferred(for: URL(fileURLWithPath: "/tmp/a.png")), .image)
     XCTAssertEqual(ChatUploadKind.inferred(for: URL(fileURLWithPath: "/tmp/a.pdf")), .document)
+  }
+
+  func testRemoveAttachmentRemovesExactlyThatChipAndLeavesTheDraftAlone() async {
+    await connect(emptySession)
+    await model.upload(url: URL(fileURLWithPath: "/tmp/a.csv"), kind: .data, asTable: "a")
+    let opID1 = model.pending.upload!
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(opID1)","op":"upload","ok":true,"result":{"filename":"a.csv","workspace_path":"uploads/a.csv","size_bytes":1,"kind":"data","table_name":"a","hint":"registered"}}"#
+    )
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    await model.upload(url: URL(fileURLWithPath: "/tmp/b.csv"), kind: .data, asTable: "b")
+    let opID2 = model.pending.upload!
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(opID2)","op":"upload","ok":true,"result":{"filename":"b.csv","workspace_path":"uploads/b.csv","size_bytes":1,"kind":"data","table_name":"b","hint":"registered"}}"#
+    )
+    await waitForRecords(model.appliedRecordCount + 1)
+    let draftBefore = model.currentState.draft
+
+    model.removeAttachment(id: opID1)
+
+    XCTAssertEqual(model.currentState.attachments.map(\.id), [opID2])
+    XCTAssertEqual(model.currentState.draft, draftBefore, "removing a chip does not touch the draft")
+  }
+
+  // MARK: dropped-pending surfacing (round 1, Important 5 / Finding 14)
+
+  func testATeardownAbandonsAPendingHistoryRequestWithAVisibleNote() async {
+    await connect(emptySession)
+    await model.refreshHistory()
+    XCTAssertNotNil(model.pending.history)
+
+    _ = await model.disconnect(cancelRunningTurn: false)
+
+    XCTAssertNil(model.pending.history)
+    XCTAssertTrue(
+      model.state(for: "s1").items.contains { $0.text.contains("History") && $0.text.contains("abandoned") })
+  }
+
+  func testATeardownAbandonsAPendingUploadRequestWithAVisibleNote() async {
+    await connect(emptySession)
+    await model.upload(url: URL(fileURLWithPath: "/tmp/x.csv"), kind: .data, asTable: nil)
+    XCTAssertNotNil(model.pending.upload)
+
+    _ = await model.disconnect(cancelRunningTurn: false)
+
+    XCTAssertNil(model.pending.upload)
+    XCTAssertTrue(
+      model.state(for: "s1").items.contains { $0.text.contains("Upload") && $0.text.contains("abandoned") })
+  }
+
+  func testATeardownAbandonsAPendingCancelRequestWithAVisibleNote() async {
+    await connect(emptySession)
+    model.setDraft("ping")
+    await model.send()
+    await model.stop()
+    XCTAssertNotNil(model.pending.cancel)
+
+    _ = await model.disconnect(cancelRunningTurn: false)
+
+    XCTAssertNil(model.pending.cancel)
+    XCTAssertTrue(
+      model.state(for: "s1").items.contains { $0.text.contains("Cancel") && $0.text.contains("abandoned") })
+  }
+
+  func testUncertainBannerTextIsTheSpecWording() {
+    XCTAssertEqual(
+      model.uncertainBannerText,
+      "The previous request may still be running on the server. Cancel it (best effort), "
+        + "start a new conversation, or check on the web and continue.")
   }
 
   // MARK: uncertainty actions

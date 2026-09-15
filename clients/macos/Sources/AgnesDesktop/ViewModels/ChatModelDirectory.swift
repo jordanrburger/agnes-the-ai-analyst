@@ -5,38 +5,72 @@ extension ChatModel {
 
   /// Refreshed on screen entry, after every `CLI_EXIT`, and on demand.
   ///
-  /// Generation-stamped: the fetch crosses an `await`, so a transition can
-  /// land while it is in flight. A refresh started under an older connection
-  /// must never overwrite `conversations`/`directoryError` with what it found
-  /// under that older context after a newer one has already taken over.
+  /// Round 1, Finding 2 (ruling): stamped with `directoryEpoch`, not
+  /// `connectionGeneration` — `conversations` is retained, process-independent
+  /// state, so a conversation switch must not discard a listing that was
+  /// already in flight. A listing whose epoch moved while it was in flight is
+  /// re-issued exactly once against the post-transition world; the result is
+  /// then merged by id rather than replacing the array wholesale, so a row
+  /// `adopt()` (or the `FATAL`/`CLI_EXIT` paths) inserted locally survives a
+  /// server listing that has not caught up to it yet.
   public func refreshConversations() async {
     guard case .success(let executable) = executableLocator() else { return }
-    let generation = connectionGeneration
-    do {
-      let rows = try await cli.listChatSessions(executable: executable, limit: nil)
-      guard generation == connectionGeneration else { return }
-      conversations = rows
-      directoryError = nil
-    } catch {
-      guard generation == connectionGeneration else { return }
-      // Keep the last good rows; the list is a convenience, not the session.
-      directoryError = error.localizedDescription
+    var attempt = 0
+    while attempt < 2 {
+      let epoch = directoryEpoch
+      do {
+        let rows = try await cli.listChatSessions(executable: executable, limit: nil)
+        if epoch != directoryEpoch, attempt == 0 {
+          attempt += 1
+          continue
+        }
+        conversations = Self.mergedByID(existing: conversations, fresh: rows)
+        conversationsError = nil
+        return
+      } catch {
+        if epoch != directoryEpoch, attempt == 0 {
+          attempt += 1
+          continue
+        }
+        // Keep the last good rows; the list is a convenience, not the session.
+        conversationsError = error.localizedDescription
+        return
+      }
     }
   }
 
-  /// Same generation-stamping rationale as `refreshConversations()`.
+  /// Same epoch/merge rationale as `refreshConversations()`.
   public func refreshAgents() async {
     guard case .success(let executable) = executableLocator() else { return }
-    let generation = connectionGeneration
-    do {
-      let rows = try await cli.listAgents(executable: executable)
-      guard generation == connectionGeneration else { return }
-      agents = rows
-      directoryError = nil
-    } catch {
-      guard generation == connectionGeneration else { return }
-      directoryError = error.localizedDescription
+    var attempt = 0
+    while attempt < 2 {
+      let epoch = directoryEpoch
+      do {
+        let rows = try await cli.listAgents(executable: executable)
+        if epoch != directoryEpoch, attempt == 0 {
+          attempt += 1
+          continue
+        }
+        agents = Self.mergedByID(existing: agents, fresh: rows)
+        agentsError = nil
+        return
+      } catch {
+        if epoch != directoryEpoch, attempt == 0 {
+          attempt += 1
+          continue
+        }
+        agentsError = error.localizedDescription
+        return
+      }
     }
+  }
+
+  /// Server rows keep the server's order; any row known only locally (not
+  /// yet reflected in a listing that has not caught up) is appended after
+  /// them rather than dropped.
+  static func mergedByID<T: Identifiable>(existing: [T], fresh: [T]) -> [T] {
+    let freshIDs = Set(fresh.map(\.id))
+    return fresh + existing.filter { !freshIDs.contains($0.id) }
   }
 
   /// `SESSION.agent_slug` is null on resume; the agent comes from `agent_id`.
@@ -51,35 +85,73 @@ extension ChatModel {
   // MARK: - History
 
   public func refreshHistory() async {
-    guard let controller, pending.history == nil else { return }
+    guard let controller else {
+      appendActivity("History refresh not sent: no active connection.", raw: nil, key: conversationKey)
+      return
+    }
+    // Round 1, Finding 4: shares `send()`'s connection-liveness gate — a
+    // history request must not be admitted mid-startup, mid-shutdown, or
+    // after `FATAL`. `executionMayContinue` is deliberately not part of
+    // `canIssueCommand`: "Refresh history" is one of the uncertainty
+    // banner's own recovery actions and must keep working while it is set.
+    guard canIssueCommand else {
+      appendActivity(
+        "History refresh not sent: the connection is not ready to accept commands.",
+        raw: nil, key: conversationKey)
+      return
+    }
+    guard pending.history == nil else { return }
     let opID = nextOpID()
+    let key = conversationKey
     pending.history = opID
     do {
       try await controller.send(.history(opID: opID))
     } catch {
       pending.history = nil
+      appendActivity(
+        "History refresh could not be sent: \(error.localizedDescription)", raw: nil, key: key)
     }
   }
 
   func applyHistoryResult(_ result: JSONValue, key: String) {
     guard let info = ChatRecordDecoder.decodeHistoryResult(result) else { return }
+    // Round 1, Finding 8: `decodeHistoryResult` happily decodes a `result`
+    // object with no `messages` field at all into `messages: []`, which
+    // would otherwise wipe every persisted row and the truncation marker.
+    guard result["messages"]?.arrayValue != nil else {
+      appendActivity("History result carried no messages.", raw: result, key: key)
+      return
+    }
+    // Round 1, Finding 3: `decodeSession` defaults a missing/null `state` to
+    // `"active"`, so applying `info.isArchived` unconditionally would clear a
+    // legitimate read-only flag whenever the CLI sends `"state": null`. Apply
+    // it only when the field is actually present — the presence check, not
+    // the value, is what makes this correct.
+    if result["state"]?.stringValue != nil {
+      mutate(key) { $0.isReadOnly = info.isArchived }
+    }
     applyHistory(info.messages, historyTruncated: info.historyTruncated, key: key)
   }
 
-  /// Persisted messages replace persisted items; local items that never got a
-  /// server id stay **after** them, flagged unconfirmed, never deduplicated by
-  /// text — two identical questions are two questions.
+  /// Persisted messages replace persisted items; local items that never got
+  /// marked persisted (`ChatModel.markPersisted`, set on a clean `TURN_END`)
+  /// stay in the transcript, flagged unconfirmed, never deduplicated by text
+  /// — two identical questions are two questions.
+  ///
+  /// Round 1, Finding 9: the surviving remainder keeps every item's original
+  /// relative order — an activity row (a tool call, a refusal, an
+  /// "abandoned" notice) interleaved with a still-local user/agent item must
+  /// stay interleaved with it, not hoisted in front of every local item.
   func applyHistory(_ messages: [ChatHistoryMessage], historyTruncated: Bool, key: String) {
     mutate(key) { state in
       state.historyTruncated = historyTruncated
-      let local = state.items.filter { !$0.isPersisted && $0.kind != .activity }
-        .map { item -> TranscriptItem in
-          var copy = item
-          copy.isUnconfirmed = true
-          return copy
-        }
-      let activity = state.items.filter { $0.kind == .activity }
-      state.items = messages.map(ChatModel.historyItem) + activity + local
+      let remainder = state.items.filter { !$0.isPersisted }.map { item -> TranscriptItem in
+        guard item.kind != .activity else { return item }
+        var copy = item
+        copy.isUnconfirmed = true
+        return copy
+      }
+      state.items = messages.map(ChatModel.historyItem) + remainder
     }
   }
 
@@ -93,8 +165,23 @@ extension ChatModel {
   // MARK: - Uploads
 
   public func upload(url: URL, kind: ChatUploadKind, asTable: String?) async {
+    guard let controller else {
+      appendActivity("Upload not sent: no active connection.", raw: nil, key: conversationKey)
+      return
+    }
+    // Round 1, Finding 4: without this, an upload could be admitted mid-startup
+    // (`self.controller` is assigned before `SESSION` arrives), during
+    // `disconnect()`'s shutdown window, or after `FATAL` — the last of which
+    // is the dangerous case, since `side_effects: possible` means a file can
+    // land in the workspace while the UI reports the command as abandoned.
+    guard canIssueCommand else {
+      appendActivity(
+        "Upload not sent: the connection is not ready to accept commands.",
+        raw: nil, key: conversationKey)
+      return
+    }
     // Reserve before suspending, exactly like `send`.
-    guard let controller, pending.upload == nil, !currentState.isReadOnly else { return }
+    guard pending.upload == nil, !currentState.isReadOnly else { return }
     let opID = nextOpID()
     let key = conversationKey
     pending.upload = opID
@@ -103,7 +190,7 @@ extension ChatModel {
         .upload(opID: opID, path: url.path, kind: kind.rawValue, asTable: asTable))
     } catch {
       pending.upload = nil
-      appendUploadFailure(error.localizedDescription, key: key)
+      appendActivity("Upload failed: \(error.localizedDescription)", raw: nil, key: key)
     }
   }
 
@@ -121,18 +208,6 @@ extension ChatModel {
     mutate(conversationKey) { $0.attachments.removeAll { $0.id == id } }
   }
 
-  private func appendUploadFailure(_ message: String, key: String) {
-    mutate(key) { state in
-      state.items.append(
-        TranscriptItem(
-          id: "activity-\(UUID().uuidString)",
-          kind: .activity,
-          role: "system",
-          text: "Upload failed: \(message)"
-        ))
-    }
-  }
-
   // MARK: - Uncertainty
 
   public var uncertainBannerText: String {
@@ -142,17 +217,23 @@ extension ChatModel {
 
   /// Best-effort policy, not admission protection: `/cancel` is a no-op before
   /// the sandbox handle exists and does not wait for the runner to stop, so
-  /// the banner stays until the user explicitly resolves it.
+  /// the banner stays until the user explicitly resolves it. Deliberately
+  /// outside `canIssueCommand`'s gate — a control command like cancel is
+  /// always allowed, unlike `send()`/`upload()`/`refreshHistory()`.
   public func cancelUncertainTurn() async {
-    guard let controller, let target = currentState.uncertainOpID, pending.cancel == nil else {
+    guard let controller else {
+      appendActivity("Cancel not sent: no active connection.", raw: nil, key: conversationKey)
       return
     }
+    guard let target = currentState.uncertainOpID, pending.cancel == nil else { return }
     let opID = nextOpID()
     pending.cancel = PendingCancel(opID: opID, target: target)
     do {
       try await controller.send(.cancel(opID: opID, targetOpID: target))
     } catch {
       pending.cancel = nil
+      appendActivity(
+        "Cancel could not be sent: \(error.localizedDescription)", raw: nil, key: conversationKey)
     }
   }
 
@@ -161,14 +242,9 @@ extension ChatModel {
     mutate(conversationKey) { state in
       state.executionMayContinue = false
       state.uncertainOpID = nil
-      state.items.append(
-        TranscriptItem(
-          id: "activity-\(UUID().uuidString)",
-          kind: .activity,
-          role: "system",
-          text: "You checked on the web and continued this conversation."
-        ))
     }
+    appendActivity(
+      "You checked on the web and continued this conversation.", raw: nil, key: conversationKey)
   }
 
   /// The strictly safe recovery from uncertainty.
