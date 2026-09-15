@@ -204,6 +204,7 @@ public enum Vocabulary {
   public static let desktopDeveloperShowChatInspector = "Show chat inspector"
   public static let desktopDeveloperCommandSurface = "Command surface"
   public static let desktopOneShotRun = "One-shot run"
+  public static let desktopOneShotRunMenuItem = "One-shot run…"
   public static let desktopOneShotRunLede = "Runs one prompt in an isolated session through `agnes chat --once`; not a conversation."
   public static let desktopOpensInYourBrowser = "Opens in your browser"
   public static let desktopManageAgent = "Manage agent"
@@ -285,6 +286,7 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.developer.show_chat_inspector", text: "Show chat inspector", rationale: "Toggles the Turn / Session / Raw column, a protocol surface the web never shows. Permanent, per above."),
     VocabularyException(key: "desktop.developer.command_surface", text: "Command surface", rationale: "Lists the exact CLI invocations this build makes; a debugging aid. Permanent, per above."),
     VocabularyException(key: "desktop.one_shot_run", text: "One-shot run", rationale: "The isolated `agnes chat --once` runner; no web counterpart. Permanent, per above."),
+    VocabularyException(key: "desktop.one_shot_run_menu_item", text: "One-shot run…", rationale: "Fix round 2, Minor N5: the Developer menu ITEM that opens the window carries the spec's ellipsis (macOS HIG: a menu item that opens a window takes '…'), distinct from desktop.one_shot_run, which is the window title and in-view header — the same split M1 introduced for desktop.settings / desktop.settings_heading."),
     VocabularyException(key: "desktop.one_shot_run_lede", text: "Runs one prompt in an isolated session through `agnes chat --once`; not a conversation.", rationale: "Explains the runner's honest limits (spec 3.6). Permanent, per above."),
     VocabularyException(key: "desktop.opens_in_your_browser", text: "Opens in your browser", rationale: "The spec's required explanation on every browser-located control (spec 2.6). Permanent — a native chrome affordance with no web analogue by construction."),
     VocabularyException(key: "desktop.manage_agent", text: "Manage agent", rationale: "The task label for the web builder jump; the web's own control is the card body. Permanent — native single-agent jump label."),

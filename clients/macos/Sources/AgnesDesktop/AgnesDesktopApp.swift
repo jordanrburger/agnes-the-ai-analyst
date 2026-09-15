@@ -91,8 +91,10 @@ struct AgnesDesktopApp: App {
       // so wrapping the whole `CommandMenu` removes it wholesale.
       if model.isDeveloperMenuVisible {
         CommandMenu(Vocabulary.desktopDeveloper) {
-          Button(Vocabulary.desktopOneShotRun) {
-            model.isOneShotWindowOpen = true
+          // Fix round 2, Minor N5: the ellipsis belongs to the MENU ITEM
+          // (it opens a window), not to the window title or in-view header
+          // — the same split Minor 1 introduced for Desktop settings.
+          Button(Vocabulary.desktopOneShotRunMenuItem) {
             openWindow(id: AgnesWindowMetrics.oneShotWindowID)
           }
           Toggle(
@@ -102,8 +104,15 @@ struct AgnesDesktopApp: App {
               set: { model.isChatInspectorVisible = $0 }
             )
           )
+          // Fix round 2, Important N2: call `openSettings()` directly —
+          // the same "second door" bug C3 fixed for One-shot run
+          // (`isDesktopSettingsPresented` is observed only by an `.onChange`
+          // in the MAIN window's content body, so with the main window
+          // closed that handler is unmounted and this item did nothing).
+          // `openSettings` is already an environment value on this App, so
+          // no flag is needed for this call site at all.
           Button(Vocabulary.desktopDeveloperCommandSurface) {
-            model.isDesktopSettingsPresented = true
+            openSettings()
           }
         }
       }
@@ -121,18 +130,13 @@ struct AgnesDesktopApp: App {
     // as its own window rather than the mainWindowID destination it used to
     // be.
     //
-    // Fix round 1, Critical 3 + Important 3 (ruling): `isOneShotWindowOpen`
-    // must follow the REAL window (cleared on close, via `onDisappear`
-    // below — the app has no separate NSWindow-delegate plumbing to hook
-    // instead), and the window body itself gates on
-    // `model.keepsOneShotWindowOpen` at appear time so macOS window
-    // restoration or its automatic "Window" menu entry cannot revive this
-    // screen with the switch off and no run active: an appearance that
-    // fails the gate renders nothing and immediately dismisses itself.
-    // Turning the switch off while the window is already open does NOT
-    // dismiss it (Important 1 ruling) — that path never touches
-    // `isOneShotWindowOpen`, so this gate only ever fires on a fresh
-    // appearance, not on an existing, already-visible session.
+    // Fix round 2, Important N1: the window body renders off
+    // `model.isOneShotWindowOpen` — a LATCH set once by
+    // `oneShotWindowDidAppear()` — rather than recomputing
+    // `keepsOneShotWindowOpen` on every body evaluation. That is what makes
+    // the I1 ruling actually hold: a run finishing, or the switch flipping
+    // off, after the window is already showing its workspace no longer
+    // blanks the content out from under the user.
     Window(Vocabulary.desktopOneShotRun, id: AgnesWindowMetrics.oneShotWindowID) {
       OneShotRunWindowContent(model: model)
     }
@@ -141,16 +145,25 @@ struct AgnesDesktopApp: App {
   }
 }
 
-/// The one-shot window's content, split out so it can gate its own
-/// appearance independently of the menu action that (usually) opens it —
-/// fix round 1, Critical 3 + Important 3.
-private struct OneShotRunWindowContent: View {
+/// The one-shot window's content. Internal (not `private`) and its
+/// rendering decision (`showsWorkspace`) is a plain computed property so
+/// `AgnesDesktopAppTests` can construct it and assert on the branch
+/// directly — fix round 2, Important N1 (the re-review's own suggested
+/// seam): the appear/disappear closures are now one call each into
+/// `AppModel`, and the actual decision logic lives there as ordinary,
+/// headlessly-testable unit work (`oneShotWindowDidAppear()` /
+/// `oneShotWindowDidClose()`).
+struct OneShotRunWindowContent: View {
   @ObservedObject var model: AppModel
   @Environment(\.dismissWindow) private var dismissWindow
 
+  /// What the body renders off — a direct read of the latch, never a live
+  /// recomputation of `keepsOneShotWindowOpen`.
+  var showsWorkspace: Bool { model.isOneShotWindowOpen }
+
   var body: some View {
     Group {
-      if model.keepsOneShotWindowOpen {
+      if showsWorkspace {
         ChatWorkspaceView(model: model)
           .navigationSubtitle(Vocabulary.desktopOneShotRunLede)
       } else {
@@ -164,18 +177,12 @@ private struct OneShotRunWindowContent: View {
       minWidth: AgnesWindowMetrics.oneShotMinWidth,
       minHeight: AgnesWindowMetrics.oneShotMinHeight)
     .onAppear {
-      guard model.keepsOneShotWindowOpen else {
-        model.isOneShotWindowOpen = false
+      if !model.oneShotWindowDidAppear() {
         dismissWindow(id: AgnesWindowMetrics.oneShotWindowID)
-        return
       }
-      model.isOneShotWindowOpen = true
     }
     .onDisappear {
-      // The only place `isOneShotWindowOpen` is cleared on a real,
-      // user-initiated close (Cmd+W, the red-dot button, or Close from the
-      // Window menu) — fix round 1, Critical 3.
-      model.isOneShotWindowOpen = false
+      model.oneShotWindowDidClose()
     }
   }
 }

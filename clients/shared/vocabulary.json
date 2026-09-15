@@ -1109,6 +1109,11 @@
       "vars": [],
       "rationale": "The isolated `agnes chat --once` runner; no web counterpart. Permanent, per above."
     },
+    "desktop.one_shot_run_menu_item": {
+      "text": "One-shot run…",
+      "vars": [],
+      "rationale": "Fix round 2, Minor N5: the Developer menu ITEM that opens the window carries the spec's ellipsis (macOS HIG: a menu item that opens a window takes '…'), distinct from desktop.one_shot_run, which is the window title and in-view header — the same split M1 introduced for desktop.settings / desktop.settings_heading."
+    },
     "desktop.one_shot_run_lede": {
       "text": "Runs one prompt in an isolated session through `agnes chat --once`; not a conversation.",
       "vars": [],

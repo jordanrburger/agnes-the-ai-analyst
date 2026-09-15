@@ -4,27 +4,34 @@ import XCTest
 
 @MainActor
 final class DeveloperModeTests: XCTestCase {
-  /// Fix round 1, Important 2: an injected, throwaway `UserDefaults` suite
-  /// per test — never `UserDefaults.standard` — so a run of this class
-  /// leaves nothing behind for another test or another run to trip over.
-  private var suiteName: String!
-  private var suiteDefaults: UserDefaults!
+  /// Fix round 1, Important 2: an injected defaults double — never
+  /// `UserDefaults.standard` — so a run of this class leaves nothing
+  /// behind for another test or another run to trip over.
+  ///
+  /// Fix round 2, Minor N4: `UserDefaults(suiteName:)` — even with a fixed
+  /// name, `removePersistentDomain`, AND an explicit file delete in
+  /// `tearDown` — still leaves a `.plist` file under
+  /// `~/Library/Preferences` on this machine (confirmed empirically: the
+  /// file reappears after a full-suite run despite all three cleanup
+  /// steps, matching the re-review's own probe of three variants). The
+  /// only fully reliable fix is to never touch disk at all: `AppModel` now
+  /// takes `any AppDefaultsProviding` (`ViewModels/AppModel.swift`), and
+  /// tests inject `InMemoryAppDefaults` — a volatile, dictionary-backed
+  /// double.
+  private var testDefaults: InMemoryAppDefaults!
 
   override func setUp() {
     super.setUp()
-    suiteName = "DeveloperModeTests.\(UUID().uuidString)"
-    suiteDefaults = UserDefaults(suiteName: suiteName)
+    testDefaults = InMemoryAppDefaults()
   }
 
   override func tearDown() {
-    UserDefaults.standard.removePersistentDomain(forName: suiteName)
-    suiteDefaults = nil
-    suiteName = nil
+    testDefaults = nil
     super.tearDown()
   }
 
   private func model() -> AppModel {
-    AppModel(cli: ChatTestCLI(), defaults: suiteDefaults)
+    AppModel(cli: ChatTestCLI(), defaults: testDefaults)
   }
 
   /// Spec 3.6: "one switch, "Show developer tools", off by default,
@@ -40,11 +47,11 @@ final class DeveloperModeTests: XCTestCase {
     let app = model()
     app.setDeveloperMode(true)
     XCTAssertTrue(app.isDeveloperMenuVisible)
-    XCTAssertTrue(suiteDefaults.bool(forKey: AppModel.developerModeKey))
+    XCTAssertTrue(testDefaults.bool(forKey: AppModel.developerModeKey))
 
-    // A second instance over the SAME suite (a relaunch on this machine)
-    // reads the persisted value back.
-    let reloaded = AppModel(cli: ChatTestCLI(), defaults: suiteDefaults)
+    // A second instance over the SAME defaults double (a relaunch on this
+    // machine) reads the persisted value back.
+    let reloaded = AppModel(cli: ChatTestCLI(), defaults: testDefaults)
     XCTAssertTrue(reloaded.isDeveloperModeEnabled)
   }
 
@@ -69,12 +76,14 @@ final class DeveloperModeTests: XCTestCase {
   /// turning the switch off while a one-shot run is active leaves an
   /// ALREADY-OPEN window alone — it does not get auto-dismissed the
   /// instant the run finishes. Only the menu disappears; the window stays
-  /// open until the user closes it themselves.
+  /// open until the user closes it themselves. Routes through
+  /// `oneShotWindowDidAppear()` (the real production entry point, fix
+  /// round 2, Minor N3) rather than setting `isOneShotWindowOpen` by hand.
   func testTurningItOffDuringARunLeavesAnAlreadyOpenWindowAlone() {
     let app = model()
     app.setDeveloperMode(true)
-    app.isOneShotWindowOpen = true
     app.beginRunForTesting()
+    XCTAssertTrue(app.oneShotWindowDidAppear(), "developer mode on: the window may appear")
 
     app.setDeveloperMode(false)
 
@@ -111,27 +120,78 @@ final class DeveloperModeTests: XCTestCase {
     XCTAssertFalse(app.keepsOneShotWindowOpen, "switch off, run over: refused again")
   }
 
-  /// Fix round 1, Critical 3: the real bug was that nothing ever cleared
-  /// `isOneShotWindowOpen` on a user-initiated close, so the Developer
-  /// menu's "One-shot run…" action became a permanent no-op after the
-  /// first close. `AgnesDesktopApp`'s `OneShotRunWindowContent.onDisappear`
-  /// is the real fix (SwiftUI scene lifecycle, not unit-testable headlessly
-  /// here); this test pins the state-machine contract it depends on — nothing
-  /// else blocks `isOneShotWindowOpen` from being set back to `true` once a
-  /// close has cleared it.
-  func testWindowFlagCanReopenAfterASimulatedClose() {
+  /// Fix round 2, Important N1 (a): the re-review's exact sequence — a run
+  /// finishes with the switch off, after the window is already showing
+  /// its workspace. `OneShotRunWindowContent.showsWorkspace` (now
+  /// `internal`, fix round 2, Minor N1/N3) must still read `true`: the
+  /// latch set at appear must not be revoked by a later state change.
+  func testAnswerStaysVisibleWhenARunFinishesWithTheSwitchOff() {
     let app = model()
     app.setDeveloperMode(true)
-    app.isOneShotWindowOpen = true
+    app.beginRunForTesting()
+    XCTAssertTrue(app.oneShotWindowDidAppear())
 
-    // Simulate what OneShotRunWindowContent.onDisappear does on a real close.
-    app.isOneShotWindowOpen = false
+    let content = OneShotRunWindowContent(model: app)
+    XCTAssertTrue(content.showsWorkspace, "allowed appearance: the workspace shows")
 
-    // Simulate picking "One-shot run…" from the Developer menu again.
-    app.isOneShotWindowOpen = true
+    app.setDeveloperMode(false)
+    app.finishRunForTesting()
+
     XCTAssertTrue(
-      app.isOneShotWindowOpen,
-      "closing the window must not leave any flag stuck such that reopening is a no-op")
+      content.showsWorkspace,
+      "the latch must not be re-evaluated after appear — a run finishing or the switch "
+        + "flipping off must not blank an already-showing window")
+  }
+
+  /// Fix round 2, Important N1 (b): a window revived (restoration, the
+  /// automatic macOS Window menu) with the switch off and no run active
+  /// must render the empty/closing state, never the developer workspace.
+  func testRestoredWindowWithTheSwitchOffRendersTheEmptyState() {
+    let app = model()
+    let content = OneShotRunWindowContent(model: app)
+
+    XCTAssertFalse(app.oneShotWindowDidAppear(), "switch off, no run: the appearance is refused")
+    XCTAssertFalse(
+      content.showsWorkspace, "a refused appearance renders the empty state, not the workspace")
+  }
+
+  /// Fix round 2, Important N1 (c): repeatedly appearing (or appearing
+  /// after a close) must be a deterministic, one-shot decision each time —
+  /// never a flip-flop or a self-closing loop.
+  func testRepeatedAppearIsIdempotentAndNeverLoops() {
+    let app = model()
+    app.setDeveloperMode(true)
+    XCTAssertTrue(app.oneShotWindowDidAppear())
+    XCTAssertTrue(app.oneShotWindowDidAppear(), "a second appear while still allowed stays allowed")
+
+    app.oneShotWindowDidClose()
+    XCTAssertFalse(app.isOneShotWindowOpen)
+
+    app.setDeveloperMode(false)
+    XCTAssertFalse(
+      app.oneShotWindowDidAppear(),
+      "closed, then a revival attempt with the switch off: refused once, not a loop")
+    XCTAssertFalse(app.isOneShotWindowOpen)
+  }
+
+  /// Fix round 1, Critical 3 / fix round 2, Minor N3: the real bug was that
+  /// nothing ever cleared `isOneShotWindowOpen` on a user-initiated close,
+  /// so the Developer menu's "One-shot run…" action became a permanent
+  /// no-op after the first close. This exercises the actual production
+  /// entry points (`oneShotWindowDidAppear()` / `oneShotWindowDidClose()`,
+  /// which `OneShotRunWindowContent.onAppear`/`onDisappear` call) rather
+  /// than assigning the flag directly.
+  func testWindowCanReopenAfterAClose() {
+    let app = model()
+    app.setDeveloperMode(true)
+    XCTAssertTrue(app.oneShotWindowDidAppear())
+
+    app.oneShotWindowDidClose()
+    XCTAssertFalse(app.isOneShotWindowOpen)
+
+    XCTAssertTrue(
+      app.oneShotWindowDidAppear(),
+      "closing the window must not leave anything stuck such that reopening is refused")
   }
 
   /// Spec 3.6: the inspector is hidden unless Developer mode is on.
@@ -154,11 +214,11 @@ final class DeveloperModeTests: XCTestCase {
     let app = model()
     app.setDeveloperMode(true)
 
-    // A brand new AppModel over the same UserDefaults suite is what a
+    // A brand new AppModel over the same defaults double is what a
     // relaunch — including one after sign-out/sign-in — looks like from
     // this type's point of view; nothing about identity ever reaches this
     // key.
-    let afterRelaunch = AppModel(cli: ChatTestCLI(), defaults: suiteDefaults)
+    let afterRelaunch = AppModel(cli: ChatTestCLI(), defaults: testDefaults)
     XCTAssertTrue(afterRelaunch.isDeveloperModeEnabled)
   }
 }

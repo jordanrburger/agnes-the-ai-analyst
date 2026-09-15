@@ -1,5 +1,40 @@
 import Foundation
 
+/// The minimal `UserDefaults` surface `AppModel` needs. Fix round 2, Minor
+/// N4: `UserDefaults(suiteName:)` leaves a `.plist` file under
+/// `~/Library/Preferences` even after `removePersistentDomain` AND an
+/// explicit file delete in `tearDown` — `cfprefsd` can hold a dirty write
+/// for the domain and re-flush it to disk after the delete, so no
+/// disk-backed suite is fully reliable to clean up from a test. Tests
+/// inject `InMemoryAppDefaults` instead — a volatile double that never
+/// touches disk at all, per the coordinator's ruling.
+protocol AppDefaultsProviding {
+  func bool(forKey key: String) -> Bool
+  func string(forKey key: String) -> String?
+  func set(_ value: Bool, forKey key: String)
+  func set(_ value: String, forKey key: String)
+}
+
+extension UserDefaults: AppDefaultsProviding {
+  func set(_ value: String, forKey key: String) {
+    self.set(value as Any?, forKey: key)
+  }
+}
+
+/// A volatile, in-memory `AppDefaultsProviding` — backs onto a plain
+/// dictionary, never disk. `@unchecked Sendable`: only ever constructed and
+/// used on the main actor (matching `AppModel` itself), same as
+/// `UserDefaults` being implicitly `Sendable` by Foundation's own
+/// (unaudited) annotation.
+final class InMemoryAppDefaults: AppDefaultsProviding, @unchecked Sendable {
+  private var storage: [String: Any] = [:]
+
+  func bool(forKey key: String) -> Bool { storage[key] as? Bool ?? false }
+  func string(forKey key: String) -> String? { storage[key] as? String }
+  func set(_ value: Bool, forKey key: String) { storage[key] = value }
+  func set(_ value: String, forKey key: String) { storage[key] = value }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
   /// The web's four IA destinations (spec 3.1). The old marketplace catalog
@@ -115,12 +150,20 @@ final class AppModel: ObservableObject {
   /// persisted per machine" — never per account, so signing out never
   /// resets it.
   @Published private(set) var isDeveloperModeEnabled: Bool
-  /// Tracks the REAL window: `true` only while the one-shot window is
-  /// actually on screen. The window's own `onAppear`/`onDisappear` (in
-  /// `AgnesDesktopApp`) are the only writers besides the Developer menu's
-  /// "One-shot run…" action — fix round 1, Critical 3: previously nothing
-  /// ever cleared this on a user-initiated close, so the menu action became
-  /// a permanent no-op after the first close.
+  /// Whether the one-shot window is currently showing its workspace. This is
+  /// a LATCH, not a live recomputation: `oneShotWindowDidAppear()` sets it
+  /// once, at appear time, and nothing else changes it until
+  /// `oneShotWindowDidClose()` runs. Fix round 2, Important N1: the
+  /// previous version had `OneShotRunWindowContent`'s body re-evaluate
+  /// `keepsOneShotWindowOpen` continuously, so an open window's content
+  /// blanked the instant a run finished with the switch off — the window
+  /// (the NSWindow) survived per the I1 ruling, but its content did not,
+  /// which defeated the ruling's actual point. Latching at appear means a
+  /// later change to `isDeveloperModeEnabled` or `isRunningAgent` cannot
+  /// retroactively hide an already-showing session. This is also the flag's
+  /// production reader (fix round 2, Minor N3): `OneShotRunWindowContent`
+  /// renders off it directly, and it is the only state the Developer menu's
+  /// "One-shot run…" action and a real window close ultimately affect.
   @Published var isOneShotWindowOpen = false
   /// Backing store for the inspector toggle; the public property refuses to
   /// report `true` while the switch is off, so no path can leave a protocol
@@ -140,13 +183,34 @@ final class AppModel: ObservableObject {
 
   var isDeveloperMenuVisible: Bool { isDeveloperModeEnabled }
 
-  /// Whether the one-shot window is currently ALLOWED to exist — used only
-  /// by the window scene's own appear-time gate (`AgnesDesktopApp`), never
-  /// to force-close an already-open window. Fix round 1, Important 1
+  /// Whether a FRESH appearance of the one-shot window is currently
+  /// ALLOWED — consulted only by `oneShotWindowDidAppear()` below, never to
+  /// force-close an already-latched-open window. Fix round 1, Important 1
   /// (ruling): turning the switch off leaves an already-open window alone
   /// until the user closes it — including after an active run finishes —
   /// so this is deliberately independent of `isOneShotWindowOpen`.
   var keepsOneShotWindowOpen: Bool { isDeveloperModeEnabled || isRunningAgent }
+
+  /// Called from the one-shot window's `onAppear` (`AgnesDesktopApp`).
+  /// Decides ONCE whether this appearance may show the workspace, and
+  /// latches that decision into `isOneShotWindowOpen` for the window body
+  /// to render off — fix round 2, Important N1: lifting the decision here
+  /// (rather than inlining it in the view) makes the whole state machine —
+  /// refuse-and-clear, allow-and-latch, close-then-reopen — ordinary,
+  /// headlessly testable unit work. Returns the same decision so the
+  /// caller knows whether to dismiss the window.
+  @discardableResult
+  func oneShotWindowDidAppear() -> Bool {
+    isOneShotWindowOpen = keepsOneShotWindowOpen
+    return isOneShotWindowOpen
+  }
+
+  /// Called from the one-shot window's `onDisappear`. The only place the
+  /// latch is cleared on a real, user-initiated close (Cmd+W, the red-dot
+  /// button, Close from the Window menu) — fix round 1, Critical 3.
+  func oneShotWindowDidClose() {
+    isOneShotWindowOpen = false
+  }
 
   func setDeveloperMode(_ enabled: Bool) {
     isDeveloperModeEnabled = enabled
@@ -184,7 +248,7 @@ final class AppModel: ObservableObject {
   /// Fix round 1, Important 2: injectable so tests never touch
   /// `UserDefaults.standard` (matching the pattern `AccountModel`/
   /// `RefreshCoordinator` already use for their own dependencies).
-  private let defaults: UserDefaults
+  private let defaults: any AppDefaultsProviding
   /// `private(set)`: the getter stays internal (default), so the rail, the
   /// user menu and every screen from Task 4 on can read the resolved
   /// executable — re-resolving it per view would let two screens disagree
@@ -205,7 +269,7 @@ final class AppModel: ObservableObject {
     linkOpener: @escaping (String?, String) -> Void = { webUrl, path in
       WebLinkOpener.open(webUrl: webUrl, path: path)
     },
-    defaults: UserDefaults = .standard
+    defaults: any AppDefaultsProviding = UserDefaults.standard
   ) {
     self.cli = cli
     self.linkOpener = linkOpener
