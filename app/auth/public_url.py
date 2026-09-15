@@ -126,7 +126,9 @@ def alias_public_base_url(*, request: Request) -> str | None:
     pinned_parts = urlsplit(pinned)
     if alias_host == (pinned_parts.hostname or "").lower():
         return None
-    netloc = f"{alias_host}:{alias_port}" if alias_port is not None else alias_host
+    # urlsplit().hostname strips the brackets from an IPv6 literal; a URL needs them back.
+    host_for_url = f"[{alias_host}]" if ":" in alias_host else alias_host
+    netloc = f"{host_for_url}:{alias_port}" if alias_port is not None else host_for_url
     return f"{pinned_parts.scheme}://{netloc}"
 
 

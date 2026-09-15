@@ -498,8 +498,8 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   that works for every other API call would just break the connector. Only
   the OAuth *browser* leg (`/api/mcp/http/authorize`) still 308s to `DOMAIN`:
   login, the session cookie and the consent form's same-origin check all live
-  on the canonical host only, so a *new* sign-in always makes that one hop to
-  `DOMAIN` and back before returning to the flow. The authorization *server*
+  on the canonical host only, so a *new* sign-in hands the browser to `DOMAIN`
+  for login and consent and the flow completes from there. The authorization *server*
   itself — issuer, token endpoint, every URL inside the discovery documents —
   stays canonical on both hostnames; only the *resource* identifier follows
   whichever hostname the client dialled.

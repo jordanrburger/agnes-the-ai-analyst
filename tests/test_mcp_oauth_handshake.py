@@ -1643,3 +1643,33 @@ def test_full_authorization_code_flow_keeps_alias_resource_and_authenticates_bot
             )
             assert r.status_code == 200, f"{host}: {r.status_code} {r.text[:200]}"
             assert "serverInfo" in r.text
+
+        # A refresh grant sent to the ALIAS host (the token endpoint is proxied
+        # there too) rotates the pair and keeps the alias resource verbatim.
+        r = client.post(
+            f"https://old.example.com{MCP_MOUNT}/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": client_id,
+                "client_secret": reg.get("client_secret", ""),
+            },
+        )
+        assert r.status_code == 200, r.text
+        refreshed = r.json()
+        assert refreshed["access_token"] != access_token
+        refreshed_row = oauth_clients_repo().get_access_token(refreshed["access_token"])
+        assert refreshed_row is not None
+        assert refreshed_row["resource"] == alias_resource, (
+            "a refreshed access token must keep the alias resource verbatim"
+        )
+        r = client.post(
+            f"https://old.example.com{MCP_MOUNT}",
+            json={"jsonrpc": "2.0", "id": 12, "method": "ping", "params": {}},
+            headers={
+                "Authorization": f"Bearer {refreshed['access_token']}",
+                "Accept": "application/json, text/event-stream",
+            },
+            follow_redirects=True,
+        )
+        assert r.status_code == 200, f"refreshed token on the alias host: {r.status_code} {r.text[:200]}"

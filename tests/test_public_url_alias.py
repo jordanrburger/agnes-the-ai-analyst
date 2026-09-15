@@ -201,6 +201,22 @@ def test_alias_public_base_url_keeps_the_configured_port(monkeypatch):
     assert alias_public_base_url(request=_request(b"old.example.com")) == "https://old.example.com:8443"
 
 
+def test_alias_public_base_url_rebrackets_an_ipv6_literal(monkeypatch):
+    """``urlsplit().hostname`` drops the brackets of an IPv6 literal; the origin
+    must put them back or ``AnyHttpUrl`` rejects the protected-resource URL
+    (a 500 on the discovery document instead of a served alias)."""
+    from pydantic import AnyHttpUrl
+
+    _pin_canonical(monkeypatch)
+    monkeypatch.setenv("DOMAIN_ALIAS", "[::1]:8081")
+    from app.auth.public_url import alias_public_base_url, mcp_resource_url
+
+    assert alias_public_base_url(request=_request(b"[::1]:8081")) == "https://[::1]:8081"
+    resource = mcp_resource_url(request=_request(b"[::1]:8081"))
+    assert resource == "https://[::1]:8081/api/mcp/http"
+    assert str(AnyHttpUrl(resource)).startswith("https://[::1]:8081/")
+
+
 def test_alias_public_base_url_matches_on_hostname_not_netloc(monkeypatch):
     """A dialled ``Host`` carrying its own port must still match — only the
     ALIAS's configured port (if any) ends up in the returned origin, never

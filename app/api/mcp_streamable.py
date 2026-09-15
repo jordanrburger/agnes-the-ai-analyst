@@ -478,6 +478,7 @@ class _FixMcpOAuthResourceMetadataMiddleware:
             return
 
         request = Request(scope)
+        origin: str | None
         if pinned_public_base_url() is None:
             origin = public_base_url(request=request)
         else:
@@ -595,10 +596,11 @@ def _make_streamable_app() -> ASGIApp:
 
     auth = AuthSettings(
         issuer_url=AnyHttpUrl(mcp_url),
-        # Canonical, so enabling validate_token_resource (SDK 3.0 default)
-        # would reject tokens carrying a DOMAIN_ALIAS resource — make it
-        # alias-aware first, see load_access_token in app/auth/mcp_oauth.py.
         resource_server_url=AnyHttpUrl(mcp_url),
+        # Tokens may carry a DOMAIN_ALIAS resource, which the SDK's exact-match
+        # audience check would refuse — keep it off until load_access_token
+        # (app/auth/mcp_oauth.py) maps alias resources onto the canonical one.
+        validate_token_resource=False,
         client_registration_options=_oauth_client_registration_options(),
         revocation_options=_oauth_revocation_options(),
         required_scopes=["read"],
