@@ -9,7 +9,7 @@ import secrets
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
@@ -34,6 +34,7 @@ from app.chat.turn_context import read_turn
 from app.chat.types import Surface
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from app.cursor import decode_cursor, encode_cursor
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.observability import otel as _otel
@@ -251,11 +252,93 @@ async def create_session(
     }
 
 
+#: The web's label for a session whose agent has no name to show — an
+#: unnamed session (attributed to the caller's own default agent, see
+#: create_session) or one whose named agent has since been deleted.
+_DEFAULT_AGENT_LABEL = "Default agent"
+
+#: Page size when a caller asks for paging at all (any of
+#: archived/all/limit/cursor). Named because the desktop's rail and the
+#: /chats page both ask for a page, and a literal in two places is how they
+#: come to disagree about what "a page" is.
+SESSIONS_DEFAULT_PAGE_SIZE = 50
+SESSIONS_MAX_PAGE_SIZE = 200
+
+
+def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
+    """The web page's label for ``agent_id`` — the agent's own name, or
+    ``_DEFAULT_AGENT_LABEL`` when there is no agent, the lookup fails, or the
+    agent has since been deleted. CROSS-PLAN REQUEST (desktop step): the
+    desktop's rail shows this next to ``agent_id``. Memoized per-request in
+    ``cache`` — a caller's session list often repeats the same agent_id many
+    times over, and this would otherwise be an N+1 lookup per listing.
+    """
+    if not agent_id:
+        return _DEFAULT_AGENT_LABEL
+    if agent_id in cache:
+        return cache[agent_id]
+    try:
+        agent = agents_repo().get_by_id(agent_id)
+    except Exception:  # noqa: BLE001 - a lookup failure degrades to the default label, never a 500
+        agent = None
+    label = _DEFAULT_AGENT_LABEL
+    if agent and agent.get("deleted_at") is None:
+        name = agent.get("name")
+        if isinstance(name, str) and name.strip():
+            label = name
+    cache[agent_id] = label
+    return label
+
+
+def _session_row(s: Any, agent_label_cache: dict[str, str]) -> dict:
+    """One conversation row, the shape both the legacy bare-array listing and
+    the paged envelope project (spec §5.3)."""
+    return {
+        "id": s.id,
+        "surface": s.surface.value,
+        "title": s.title,
+        # Raw datetimes, not .isoformat(): DuckDB reads come back naive
+        # (clock value UTC), and pre-stringifying bypasses the app's
+        # datetime encoder (app/serialization.py) that labels them
+        # `+00:00` — the browser then parses the offset-less string as
+        # LOCAL time and every timestamp shifts by the viewer's UTC
+        # offset after a reload.
+        "started_at": s.started_at,
+        "last_message_at": s.last_message_at,
+        "message_count": s.message_count,
+        "paused": s.sandbox_paused_at is not None,
+        # See create_session: lets the composer's agent picker show WHO a
+        # reopened conversation is with. Column has existed since v101;
+        # it was simply never projected onto the wire.
+        "agent_id": s.agent_id,
+        "agent_label": _agent_label(s.agent_id, agent_label_cache),
+        # Pin state for the history panel's Pinned group. `pinned_at` is
+        # also exposed so a client can order pins itself; the repo already
+        # returns pinned-first, so the flag alone is enough for the rail.
+        "pinned": s.pinned_at is not None,
+        "pinned_at": s.pinned_at,
+        # Guaranteed boolean (never absent) so a client never has to special
+        # case a row with no key here (spec §5.3).
+        "archived": bool(s.archived),
+    }
+
+
 @router.get("/sessions")
 async def list_sessions(
     request: Request,
+    archived: bool = Query(False, description="Only archived conversations"),
+    all_: bool = Query(False, alias="all", description="Archived and live together"),
+    limit: int | None = Query(None, ge=1, le=SESSIONS_MAX_PAGE_SIZE),
+    cursor: str | None = Query(None),
     user: dict = Depends(require_chat_access),
 ):
+    """The caller's conversations, pinned first then by last message.
+
+    Shape contract (spec §8, backward compatible across one minor version):
+    a call with NO new parameter returns the historical bare array the web
+    rail reads; any of `archived`/`all`/`limit`/`cursor` opts into the paged
+    envelope `{"sessions": [...], "next_cursor": ...}`.
+    """
     # Seven sibling routes on this router carry this guard; this one never did,
     # so a restricted principal got a 500 (``user["email"]`` on a frozen
     # dataclass) where 403 is the answer. Listing "your" conversations has no
@@ -264,34 +347,25 @@ async def list_sessions(
     # owner's.
     _reject_restricted_principal(user, "list conversations")
     repo = _get_repo(request)
-    rows = repo.list_sessions(user["email"])
-    return [
-        {
-            "id": s.id,
-            "surface": s.surface.value,
-            "title": s.title,
-            # Raw datetimes, not .isoformat(): DuckDB reads come back naive
-            # (clock value UTC), and pre-stringifying bypasses the app's
-            # datetime encoder (app/serialization.py) that labels them
-            # `+00:00` — the browser then parses the offset-less string as
-            # LOCAL time and every timestamp shifts by the viewer's UTC
-            # offset after a reload.
-            "started_at": s.started_at,
-            "last_message_at": s.last_message_at,
-            "message_count": s.message_count,
-            "paused": s.sandbox_paused_at is not None,
-            # See create_session: lets the composer's agent picker show WHO a
-            # reopened conversation is with. Column has existed since v101;
-            # it was simply never projected onto the wire.
-            "agent_id": s.agent_id,
-            # Pin state for the history panel's Pinned group. `pinned_at` is
-            # also exposed so a client can order pins itself; the repo already
-            # returns pinned-first, so the flag alone is enough for the rail.
-            "pinned": s.pinned_at is not None,
-            "pinned_at": s.pinned_at,
-        }
-        for s in rows
-    ]
+    rows = repo.list_sessions(user["email"], include_archived=archived or all_)
+    if archived and not all_:
+        rows = [s for s in rows if s.archived]
+    agent_label_cache: dict[str, str] = {}
+    projected = [_session_row(s, agent_label_cache) for s in rows]
+    paged = archived or all_ or limit is not None or cursor is not None
+    if not paged:
+        return projected
+    try:
+        offset = decode_cursor(cursor)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."},
+        )
+    size = limit or SESSIONS_DEFAULT_PAGE_SIZE
+    page = projected[offset : offset + size]
+    more = offset + size < len(projected)
+    return {"sessions": page, "next_cursor": encode_cursor(offset + size) if more else None}
 
 
 class PinSessionBody(BaseModel):
@@ -796,59 +870,93 @@ def _message_sources(m, user: dict) -> dict:
     return sources
 
 
+#: Page size for `GET /sessions/{id}/messages` when a caller opts into
+#: paging (limit or cursor given). A transcript page is a different unit
+#: than a sessions-listing page (a turn can carry a lot of content), so this
+#: is its own literal rather than reusing SESSIONS_DEFAULT_PAGE_SIZE.
+MESSAGES_DEFAULT_PAGE_SIZE = 200
+MESSAGES_MAX_PAGE_SIZE = 500
+
+
+def _message_row(m: Any, user: dict) -> dict:
+    return {
+        "id": m.id,
+        "role": m.role,
+        "content": m.content,
+        "tool_calls": m.tool_calls,
+        # The turn's ordered shape, so a reload renders prose and tool
+        # cards in the sequence they actually happened (#1504). NULL for a
+        # row written before schema v123 — the client falls back to the
+        # positionless `tool_calls` above and renders those after the
+        # answer, which is all the old row can honestly support.
+        "parts": m.parts,
+        # The composer reads this for two filters, both of which are dead
+        # without it: the ArrowUp prompt-recall stack (a co-drive peer's
+        # prompt must not surface under the owner's history) and
+        # `renderMessage`'s peer-attribution badge, which otherwise
+        # disappears on every reload. `/api/chat/copresence` already
+        # exposes the field to participants and this route is owner-only
+        # (a non-owner 404s above), so it discloses nothing new.
+        "sender_email": m.sender_email,
+        # Raw datetime, not .isoformat() — the app's datetime encoder
+        # (app/serialization.py) labels the naive-UTC value `+00:00`;
+        # pre-stringified it went out offset-less and the browser
+        # parsed it as local time, shifting every reloaded bubble's
+        # timestamp by the viewer's UTC offset.
+        "created_at": m.created_at,
+        # NULL on a row written before migration 0117, and always NULL on
+        # the frozen DuckDB backend (PG-only column, dropped on write —
+        # the `chat_messages` cache-token precedent). What the web client
+        # stamps onto the reloaded article so the feedback thumbs
+        # (POST .../feedback) know which turn a reload's answer belongs
+        # to, same as the live frame already carries (§3.2).
+        "turn_id": getattr(m, "turn_id", None),
+        # Recomputed on read rather than stored (see app/chat/sources.py):
+        # the pair it needs is already here, so this costs no column, no
+        # migration step and no DuckDB/Postgres parity surface — and a
+        # better matcher improves history instead of only new answers.
+        **({"sources": _message_sources(m, user)} if m.role == "assistant" else {}),
+    }
+
+
 @router.get("/sessions/{chat_id}/messages")
 async def list_messages(
     chat_id: str,
     request: Request,
     after_id: str | None = None,
+    limit: int | None = Query(None, ge=1, le=MESSAGES_MAX_PAGE_SIZE),
+    cursor: str | None = Query(None),
     user: dict = Depends(require_chat_access),
 ):
+    """This session's messages, oldest first.
+
+    Shape contract, same rule as `GET /sessions` (spec §5.3/§8): a call with
+    neither `limit` nor `cursor` returns the historical bare array every
+    existing caller (the chat page's reload, `test_chat_api.py`) reads;
+    passing either opts into the paged envelope `{"messages": [...],
+    "next_cursor": ...}` — what `agnes chat transcript` uses to walk the
+    whole thread without a cap, never the caller of a single in-memory page.
+    """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     msgs = repo.list_messages(chat_id, after_id=after_id)
-    return [
-        {
-            "id": m.id,
-            "role": m.role,
-            "content": m.content,
-            "tool_calls": m.tool_calls,
-            # The turn's ordered shape, so a reload renders prose and tool
-            # cards in the sequence they actually happened (#1504). NULL for a
-            # row written before schema v123 — the client falls back to the
-            # positionless `tool_calls` above and renders those after the
-            # answer, which is all the old row can honestly support.
-            "parts": m.parts,
-            # The composer reads this for two filters, both of which are dead
-            # without it: the ArrowUp prompt-recall stack (a co-drive peer's
-            # prompt must not surface under the owner's history) and
-            # `renderMessage`'s peer-attribution badge, which otherwise
-            # disappears on every reload. `/api/chat/copresence` already
-            # exposes the field to participants and this route is owner-only
-            # (a non-owner 404s above), so it discloses nothing new.
-            "sender_email": m.sender_email,
-            # Raw datetime, not .isoformat() — the app's datetime encoder
-            # (app/serialization.py) labels the naive-UTC value `+00:00`;
-            # pre-stringified it went out offset-less and the browser
-            # parsed it as local time, shifting every reloaded bubble's
-            # timestamp by the viewer's UTC offset.
-            "created_at": m.created_at,
-            # NULL on a row written before migration 0117, and always NULL on
-            # the frozen DuckDB backend (PG-only column, dropped on write —
-            # the `chat_messages` cache-token precedent). What the web client
-            # stamps onto the reloaded article so the feedback thumbs
-            # (POST .../feedback) know which turn a reload's answer belongs
-            # to, same as the live frame already carries (§3.2).
-            "turn_id": getattr(m, "turn_id", None),
-            # Recomputed on read rather than stored (see app/chat/sources.py):
-            # the pair it needs is already here, so this costs no column, no
-            # migration step and no DuckDB/Postgres parity surface — and a
-            # better matcher improves history instead of only new answers.
-            **({"sources": _message_sources(m, user)} if m.role == "assistant" else {}),
-        }
-        for m in msgs
-    ]
+    projected = [_message_row(m, user) for m in msgs]
+    paged = limit is not None or cursor is not None
+    if not paged:
+        return projected
+    try:
+        offset = decode_cursor(cursor)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."},
+        )
+    size = limit or MESSAGES_DEFAULT_PAGE_SIZE
+    page = projected[offset : offset + size]
+    more = offset + size < len(projected)
+    return {"messages": page, "next_cursor": encode_cursor(offset + size) if more else None}
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)

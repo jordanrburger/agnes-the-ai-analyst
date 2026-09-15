@@ -40,14 +40,17 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Optional
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 import typer
 from typer.core import TyperGroup
 
-from cli.client import AgnesTransportError, ApiSseError, api_delete, api_get, api_post, api_post_sse
+from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
+from cli.client import api_delete as _sandbox_api_delete
 from cli.error_render import render_error
+from cli.query_hints import chat_session_not_found_hint
+from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
 
 
 class _ChatGroup(TyperGroup):
@@ -162,7 +165,7 @@ def chat_upload(
         "--kind",
         help="File kind: data | image | document",
     ),
-    as_table: Optional[str] = typer.Option(
+    as_table: str | None = typer.Option(
         None,
         "--as-table",
         help="Register uploaded data file as a workspace-local queryable table with this name.",
@@ -409,10 +412,10 @@ class TurnResult:
 
     events: list[dict] = field(default_factory=list)
     answer: str = ""
-    error: Optional[str] = None
-    http_error: Optional[tuple[int, Any]] = None
+    error: str | None = None
+    http_error: tuple[int, Any] | None = None
     cancelled: bool = False
-    transport_error: Optional[AgnesTransportError] = None
+    transport_error: AgnesTransportError | None = None
 
 
 def _best_effort_cancel(session_id: str) -> None:
@@ -443,7 +446,7 @@ def _best_effort_delete_session(session_id: str) -> None:
     network drop) does NOT do this — the session is left for the server's
     own idle/paused reaper to reclaim on its own schedule."""
     try:
-        api_delete(f"/api/v1/sessions/{session_id}", timeout=10.0)
+        _sandbox_api_delete(f"/api/v1/sessions/{session_id}", timeout=10.0)
     except Exception:
         pass
 
@@ -504,8 +507,8 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
     """
     events: list[dict] = []
     answer_parts: list[str] = []
-    final_content: Optional[str] = None
-    error_message: Optional[str] = None
+    final_content: str | None = None
+    error_message: str | None = None
     terminal_seen = False
 
     def _stdout_write(s: str) -> None:
@@ -673,7 +676,7 @@ def _repl(
             "`agnes chat --agent <slug>` to address it unambiguously."
         ),
     ),
-    once: Optional[str] = typer.Option(
+    once: str | None = typer.Option(
         None, "--once", help="Send a single prompt non-interactively and exit (scriptable)"
     ),
     as_json: bool = typer.Option(
@@ -753,3 +756,513 @@ def _repl(
 
     if exit_code:
         raise typer.Exit(exit_code)
+
+
+# ---------------------------------------------------------------------------
+# `agnes chat sessions ...` — conversation commands over the existing
+# `/api/chat/sessions/{id}/…` routes (spec §5.3)
+# ---------------------------------------------------------------------------
+
+
+def _typed_error(code: str, message: str, *, as_json: bool, reason: str | None = None) -> None:
+    """Print one typed CLI error and stop. Top-level `{"error", "message"}`
+    under `--json` (plus `"reason"` when given), else the plain message —
+    same shape `cli/commands/library.py::_render_typed_error` uses, for a
+    client-generated error (no server round trip involved, e.g. the
+    permanent-delete archive check below)."""
+    if as_json:
+        body: dict = {"error": code, "message": message}
+        if reason:
+            body["reason"] = reason
+        typer.echo(json.dumps(body))
+    else:
+        typer.echo(message, err=True)
+    raise typer.Exit(1)
+
+
+def _unwrap_chat_error(exc: V2ClientError) -> tuple[str, str, str | None]:
+    """(code, message, reason) from a server error on the chat session routes.
+
+    Unlike the Library routes (`app/api/library.py`, always
+    `HTTPException(status, detail={"error", "message"})`), the chat session
+    routes predate that convention and answer inconsistently: some carry
+    `detail={"error": ..., "message": ...}` (e.g. `session_archived` on
+    pin), some carry `detail={"kind": ..., "hint": ...}` (e.g.
+    `invalid_title` on rename), some carry a bare string `detail` (e.g.
+    "file not found" on file download), and the ownership-gated routes
+    (pin/rename/archive/delete/messages/files) answer a bare
+    `HTTPException(404)` with NO body at all. This normalizes all four into
+    one shape instead of surfacing "request_failed" for the common case.
+    """
+    raw = exc.body if isinstance(exc.body, dict) else {}
+    detail = raw.get("detail")
+    body = detail if isinstance(detail, dict) else {}
+    if "error" in body:
+        return body.get("error") or "request_failed", body.get("message") or str(exc), body.get("reason")
+    if "kind" in body:
+        return body.get("kind") or "request_failed", body.get("hint") or str(exc), None
+    if exc.status_code == 404:
+        message = detail if isinstance(detail, str) and detail else chat_session_not_found_hint()
+        return "not_found", message, None
+    if isinstance(detail, str) and detail:
+        return "request_failed", detail, None
+    return "request_failed", str(exc), None
+
+
+def _render_chat_error(exc: V2ClientError, *, as_json: bool) -> None:
+    """Unwrap and print a server-raised chat error, then stop. Always raises
+    `typer.Exit` — there is no return path."""
+    code, message, reason = _unwrap_chat_error(exc)
+    _typed_error(code, message, as_json=as_json, reason=reason)
+
+
+def _mutate(as_json: bool, fn, summary) -> None:
+    """Run one PUT/DELETE mutation against a chat session route, then print
+    the result: raw JSON under `--json`, else `summary(body)`. `fn` and
+    `summary` are thunks so every subcommand below reads as its one line of
+    intent."""
+    try:
+        body = fn()
+    except V2ClientError as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+    else:
+        typer.echo(summary(body))
+
+
+sessions_app = typer.Typer(
+    help="Your conversations — list, or act on one via a subcommand (spec §5.3).",
+)
+chat_app.add_typer(sessions_app, name="sessions")
+
+
+def _render_sessions_table(rows: list[dict]) -> None:
+    if not rows:
+        typer.echo("No conversations.")
+        return
+    for row in rows:
+        flags = "".join(
+            [
+                "P" if row.get("pinned") else " ",
+                "A" if row.get("archived") else " ",
+            ]
+        )
+        agent = row.get("agent_label") or "Default agent"
+        typer.echo(
+            f"{flags}  {row.get('id', ''):20s} {row.get('title') or '(untitled)':40.40s} "
+            f"{agent:20.20s} msgs={row.get('message_count', 0)}"
+        )
+
+
+@sessions_app.callback(invoke_without_command=True)
+def chat_sessions(
+    ctx: typer.Context,
+    archived: bool = typer.Option(False, "--archived", help="Only archived conversations"),
+    all_: bool = typer.Option(False, "--all", help="Archived and live together"),
+    limit: int | None = typer.Option(None, "--limit", help="Rows per page (server default when omitted)"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next_cursor"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Your conversations, pinned first then by last message.
+
+    Bare `agnes chat sessions --json` keeps the historical bare-array shape
+    (spec §8 backward compatibility) — nothing here changed for an existing
+    caller that passes none of the flags below. Passing `--archived`,
+    `--all`, `--limit` or `--cursor` opts into the paged envelope
+    `{"sessions": [...], "next_cursor": ...}`.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    params: dict = {}
+    if archived:
+        params["archived"] = True
+    if all_:
+        params["all"] = True
+    if limit is not None:
+        params["limit"] = limit
+    if cursor:
+        params["cursor"] = cursor
+    try:
+        body = api_get_json("/api/chat/sessions", **params)
+    except V2ClientError as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    rows = body if isinstance(body, list) else body.get("sessions", [])
+    _render_sessions_table(rows)
+    if isinstance(body, dict) and body.get("next_cursor"):
+        typer.echo(f"\nMore: agnes chat sessions --cursor {body['next_cursor']}", err=True)
+
+
+@sessions_app.command("pin")
+def chat_sessions_pin(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Pin a conversation to the top of your list."""
+    _mutate(
+        as_json,
+        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/pin", {"pinned": True}),
+        lambda body: f"Pinned {body.get('id', chat_id)}.",
+    )
+
+
+@sessions_app.command("unpin")
+def chat_sessions_unpin(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Unpin a conversation."""
+    _mutate(
+        as_json,
+        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/pin", {"pinned": False}),
+        lambda body: f"Unpinned {body.get('id', chat_id)}.",
+    )
+
+
+@sessions_app.command("rename")
+def chat_sessions_rename(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    title: str = typer.Argument(..., help="New title"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Rename a conversation."""
+    _mutate(
+        as_json,
+        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/title", {"title": title}),
+        lambda body: f'Renamed {chat_id} to "{body.get("title", title)}".',
+    )
+
+
+@sessions_app.command("archive")
+def chat_sessions_archive(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Archive a conversation — it leaves your list; nothing is deleted."""
+    _mutate(
+        as_json,
+        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/archived", {"archived": True}),
+        lambda body: f"Archived {body.get('id', chat_id)}.",
+    )
+
+
+@sessions_app.command("unarchive")
+def chat_sessions_unarchive(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Restore an archived conversation."""
+    _mutate(
+        as_json,
+        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/archived", {"archived": False}),
+        lambda body: f"Restored {body.get('id', chat_id)}.",
+    )
+
+
+#: Bound on `_find_session_row`'s single-page lookup (spec §5.3's "only for
+#: archived conversations" rule on `--permanent`). There is no
+#: single-session read route on this router (only listing, messages and
+#: files) — this is the only way the CLI can check a session's archived
+#: state without adding one. A caller with more open conversations than
+#: this cap gets a conservative "not found" past it rather than a delete
+#: command that silently pages an unbounded number of times.
+_SESSION_LOOKUP_PAGE_SIZE = 200
+
+
+def _find_session_row(chat_id: str) -> dict | None:
+    """The row for `chat_id` out of the caller's full (`all=true`) session
+    list, or `None` if it isn't on the first page — see the cap above."""
+    body = api_get_json("/api/chat/sessions", all=True, limit=_SESSION_LOOKUP_PAGE_SIZE)
+    rows = body.get("sessions", []) if isinstance(body, dict) else []
+    return next((row for row in rows if row.get("id") == chat_id), None)
+
+
+@sessions_app.command("delete")
+def chat_sessions_delete(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    permanent: bool = typer.Option(
+        False, "--permanent", help="Delete for good (archived conversations only) — cannot be undone"
+    ),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Delete a conversation.
+
+    Without `--permanent` this is the web's soft delete: the conversation is
+    archived (`DELETE /api/chat/sessions/{id}`), reversible with `agnes chat
+    sessions unarchive`. `--permanent` is the web's "Delete permanently" —
+    only for a conversation that is ALREADY archived, and irreversible, so
+    it asks for confirmation outside `--json` (skip with `--yes`).
+    """
+    if permanent:
+        try:
+            row = _find_session_row(chat_id)
+        except V2ClientError as exc:
+            _render_chat_error(exc, as_json=as_json)
+            return
+        if row is None:
+            _typed_error("not_found", chat_session_not_found_hint(), as_json=as_json)
+            return
+        if not row.get("archived"):
+            _typed_error(
+                "not_archived",
+                f"Archive this conversation before deleting it permanently: agnes chat sessions archive {chat_id}",
+                as_json=as_json,
+            )
+            return
+        if not as_json and not yes:
+            typer.confirm(
+                f"Permanently delete conversation {chat_id}? This cannot be undone.",
+                abort=True,
+            )
+        path = f"/api/chat/sessions/{chat_id}/permanent"
+    else:
+        path = f"/api/chat/sessions/{chat_id}"
+    try:
+        body = api_delete(path)
+    except V2ClientError as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(body or {"id": chat_id, "deleted": True, "permanent": permanent}, indent=2, default=str))
+    else:
+        typer.echo(f"Permanently deleted {chat_id}." if permanent else f"Archived {chat_id}.")
+
+
+# ---------------------------------------------------------------------------
+# `agnes chat sessions files ...` — the Files drawer (spec §5.3)
+# ---------------------------------------------------------------------------
+
+
+class _FilesGroup(TyperGroup):
+    """Redirect a bare conversation id (not the literal "download") to
+    `_list`. Mirrors `_ChatGroup`'s trick above for the identical shape
+    clash: `agnes chat sessions files <id>` must list, but `download` is
+    also a real subcommand, and Click cannot resolve a Group that has both
+    an argument-taking callback and a named subcommand without one
+    shadowing the other."""
+
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and not args[0].startswith("-"):
+            args = ["_list", *args]
+        return super().parse_args(ctx, args)
+
+
+files_app = typer.Typer(cls=_FilesGroup, help="Files in a conversation's workspace (uploaded and generated).")
+sessions_app.add_typer(files_app, name="files")
+
+
+@files_app.command("_list", hidden=True)
+def chat_sessions_files_list(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Files in this conversation's workspace — the web's Files drawer."""
+    try:
+        body = api_get_json(f"/api/chat/sessions/{chat_id}/files")
+    except V2ClientError as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    files = body.get("files", [])
+    if not files:
+        typer.echo("No files.")
+        return
+    for f in files:
+        typer.echo(f"{f.get('path', ''):55.55s} {f.get('size_bytes', 0):>12,} bytes")
+
+
+@files_app.command("download")
+def chat_sessions_files_download(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    file_id: str = typer.Argument(..., help="File path, from `agnes chat sessions files <id>`"),
+    to: Path | None = typer.Option(
+        None, "--to", help="Local path to save to (default: the file's own name in the current directory)"
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing local file"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Download one file from a conversation's workspace, straight to disk —
+    never through a capped in-memory buffer (`api_get_stream`)."""
+    dest = to if to is not None else Path(PurePosixPath(file_id).name)
+    if dest.exists() and not force:
+        _typed_error(
+            "file_exists",
+            f"'{dest}' already exists. Use --force to overwrite or --to to pick another path.",
+            as_json=as_json,
+        )
+        return
+    try:
+        written = api_get_stream(f"/api/chat/sessions/{chat_id}/files/download", str(dest), path=file_id)
+    except V2ClientError as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps({"path": str(dest), "size_bytes": written}, indent=2))
+    else:
+        typer.echo(f"Downloaded {written:,} bytes to {dest}")
+
+
+# ---------------------------------------------------------------------------
+# `agnes chat transcript <id>` — the web's Copy transcript (spec §5.3, §3.2)
+# ---------------------------------------------------------------------------
+
+# Twin of chat.js's `_TOOL_LABELS` (`fetchTranscriptMarkdown`'s tool-call
+# rendering) — one human head per raw tool id, so the CLI's plain-text
+# export reads the same as the web's clipboard copy instead of drifting the
+# moment either side adds a tool.
+_TOOL_LABELS: dict[str, str] = {
+    "Bash": "Running a command",
+    "Read": "Reading a file",
+    "Write": "Writing a file",
+    "Edit": "Editing a file",
+    "Glob": "Listing files",
+    "Grep": "Searching files",
+    "Task": "Delegating to a subagent",
+    "WebSearch": "Searching the web",
+    "WebFetch": "Fetching a page",
+    "TodoWrite": "Planning steps",
+    "fact_search": "Searched the knowledge graph",
+    "fact_neighbors": "Walked related facts",
+    "fact_edges": "Listed relationships",
+    "fact_claims": "Read the evidence",
+    "delegate_to_agent": "Delegating to another agent",
+}
+
+# Twin of chat.js's `_BASH_COMMAND_LABELS` — order matters, first prefix
+# match wins.
+_BASH_COMMAND_LABELS: list[tuple[str, str]] = [
+    ("agnes catalog", "Reading the data catalog"),
+    ("agnes schema", "Reading a table schema"),
+    ("agnes describe", "Sampling table rows"),
+    ("agnes query", "Querying data"),
+    ("agnes snapshot", "Snapshotting remote data"),
+    ("agnes stack", "Browsing data packages"),
+    ("agnes pull", "Syncing data"),
+    ("python", "Running Python"),
+]
+
+_MCP_TOOL_RE = re.compile(r"^mcp__.+?__(.+)$")
+
+
+def _plain_tool_name(tool: str) -> str:
+    """`mcp__<server>__<tool>` -> `<tool>`; anything else unchanged. Twin of
+    chat.js's `_plainToolName`."""
+    m = _MCP_TOOL_RE.match(tool or "")
+    return m.group(1) if m else (tool or "")
+
+
+def _tool_label(tool: str, args: dict | None) -> str:
+    """Twin of chat.js's `_toolLabel`."""
+    bare = _plain_tool_name(tool)
+    if bare == "Bash":
+        cmd = (args or {}).get("command")
+        cmd = cmd.strip() if isinstance(cmd, str) else ""
+        for prefix, label in _BASH_COMMAND_LABELS:
+            if cmd.startswith(prefix):
+                return label
+        return _TOOL_LABELS["Bash"]
+    if bare in _TOOL_LABELS:
+        return _TOOL_LABELS[bare]
+    words = re.sub(r"[_-]+", " ", bare).strip()
+    if not words:
+        return "tool"
+    return words[0].upper() + words[1:]
+
+
+def _format_tool_call(tc: dict) -> tuple[str, str, str] | None:
+    """(label, tool, args_json) for one `tool_calls[]` entry, or `None` for
+    a row with no `tool` name — the shape of the chat manager's
+    cancelled/interrupted markers (`{"cancelled": true}`,
+    `{"interrupted": true, "reason": ...}`), which are the only
+    `tool_calls` a persisted message ever actually carries otherwise. Twin
+    of chat.js's `formatToolCall`."""
+    tool = tc.get("tool") if isinstance(tc, dict) else None
+    if not isinstance(tool, str):
+        return None
+    args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+    return _tool_label(tool, args), tool, json.dumps(args, indent=2)
+
+
+_TRANSCRIPT_ROLE_LABELS = {"user": "You", "assistant": "Agnes"}
+
+
+def render_transcript(messages: list[dict]) -> str:
+    """The thread's messages as markdown, in the web's Copy-transcript
+    layout (`fetchTranscriptMarkdown` in chat.js) — the per-message body
+    only. The web's export additionally prepends a title/session-id/export-
+    timestamp header, which this function does not: those three values are
+    not part of a message list, and `chat_transcript` below never fabricates
+    a title `GET /sessions/{id}/messages` doesn't return.
+    """
+    out: list[str] = []
+    for msg in messages:
+        role = msg.get("role", "")
+        who = _TRANSCRIPT_ROLE_LABELS.get(role, role)
+        content = _strip_next_actions((msg.get("content") or "").strip())
+        out.append(f"## {who} · {msg.get('created_at', '')}")
+        out.append("")
+        out.append(content)
+        out.append("")
+        for tc in msg.get("tool_calls") or []:
+            call = _format_tool_call(tc)
+            if call is None:
+                continue
+            label, tool, args_json = call
+            out.append(f"<details><summary>tool: {label} ({tool})</summary>")
+            out.append("")
+            out.append("```json")
+            out.append(args_json)
+            out.append("```")
+            out.append("")
+            out.append("</details>")
+            out.append("")
+    return "\n".join(out).rstrip() + "\n"
+
+
+#: Page size `agnes chat transcript` requests per `GET .../messages` call.
+#: Deliberately its own literal rather than the server's
+#: `MESSAGES_DEFAULT_PAGE_SIZE` (`app/api/chat.py`) — the CLI never mirrors
+#: a server default as its own constant (same rule `cli/commands/
+#: library.py` follows), it just always asks for one explicitly.
+_TRANSCRIPT_PAGE_SIZE = 200
+
+
+@chat_app.command("transcript")
+def chat_transcript(
+    chat_id: str = typer.Argument(..., help="Conversation id (see `agnes chat sessions`)"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the raw message list instead of markdown"),
+) -> None:
+    """The whole thread, in the web's Copy transcript markdown layout.
+
+    Pages `GET /api/chat/sessions/{id}/messages` until the server reports no
+    more (`next_cursor: null`) — never capped at one page, unlike a single
+    reload's in-memory fetch.
+    """
+    messages: list[dict] = []
+    cursor: str | None = None
+    while True:
+        params: dict = {"limit": _TRANSCRIPT_PAGE_SIZE}
+        if cursor:
+            params["cursor"] = cursor
+        try:
+            body = api_get_json(f"/api/chat/sessions/{chat_id}/messages", **params)
+        except V2ClientError as exc:
+            _render_chat_error(exc, as_json=as_json)
+            return
+        page = body.get("messages", []) if isinstance(body, dict) else []
+        messages.extend(page)
+        cursor = body.get("next_cursor") if isinstance(body, dict) else None
+        if not cursor:
+            break
+    if as_json:
+        typer.echo(json.dumps({"messages": messages}, indent=2, default=str))
+        return
+    typer.echo(render_transcript(messages), nl=False)

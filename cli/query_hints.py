@@ -21,6 +21,7 @@ import re
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 
 __all__ = [
+    "chat_session_not_found_hint",
     "column_not_found_hint",
     "facts_not_found_hint",
     "library_not_found_hint",
@@ -85,6 +86,14 @@ def library_not_found_hint() -> str:
     something this caller cannot reach — so the hint can never be used to
     probe for an id's existence."""
     return "Not found. List what you can reach: agnes library list"
+
+
+def chat_session_not_found_hint() -> str:
+    """Hint for a `404` from `agnes chat sessions <verb> <id>` /
+    `agnes chat transcript <id>` (spec §5.3). The routes answer 404 for both
+    a wrong id and someone else's conversation, never 403 — so this wording
+    covers both without confirming which."""
+    return "Not found. List your conversations: agnes chat sessions"
 
 
 def sharepoint_connection_not_found_hint(connection_id: str) -> str:

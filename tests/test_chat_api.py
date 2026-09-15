@@ -211,7 +211,6 @@ def test_wire_timestamps_carry_a_utc_offset(api_client: TestClient, logged_in_us
     raw ``datetime`` lets the encoder label it ``+00:00``.
     """
     import app.serialization  # noqa: F401 — installs the ENCODERS_BY_TYPE override
-
     from tests.test_datetime_serialization import ISO_WITH_OFFSET
 
     c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
@@ -816,3 +815,133 @@ def test_journey_requires_rbac_grant():
     client = TestClient(app)
     r = client.get("/api/chat/journey")
     assert r.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# GET /api/chat/sessions — archived filter, paging, guaranteed flags
+# (task-5-brief.md / spec §5.3)
+# ---------------------------------------------------------------------------
+
+
+def test_sessions_row_carries_guaranteed_pinned_archived_and_agent_label(api_client: TestClient, logged_in_user):
+    from src.repositories import agents_repo
+
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    row = api_client.get("/api/chat/sessions").json()[0]
+    assert row["id"] == c["id"]
+    assert row["pinned"] is False
+    assert row["archived"] is False
+    default_agent = agents_repo().get_or_create_default(TEST_USER["id"])
+    assert row["agent_label"] == default_agent["name"]
+
+
+def _seed_session(api_client: TestClient, *, title: str) -> str:
+    """Seed a session directly through the repo, not the create-session HTTP
+    route: two POSTs against this fixture's in-memory DuckDB connection race
+    across FastAPI's worker threadpool and can silently collapse to one row
+    (a harness quirk, not a chat behavior this task touches) — every test
+    below that needs several sessions in one go seeds them this way instead,
+    same pattern as `tests/test_web_chats_page.py::_seed`."""
+    from app.chat.types import Surface
+
+    repo = api_client.app.state.chat_repo
+    return repo.create_session(user_email=TEST_USER["email"], surface=Surface.WEB, title=title).id
+
+
+def test_sessions_limit_switches_to_the_paged_envelope(api_client: TestClient, logged_in_user):
+    _seed_session(api_client, title="one")
+    _seed_session(api_client, title="two")
+    body = api_client.get("/api/chat/sessions", params={"limit": 1}).json()
+    assert set(body) == {"sessions", "next_cursor"}
+    assert len(body["sessions"]) == 1
+    assert body["next_cursor"]
+
+    body2 = api_client.get("/api/chat/sessions", params={"limit": 1, "cursor": body["next_cursor"]}).json()
+    assert len(body2["sessions"]) == 1
+    assert body2["sessions"][0]["id"] != body["sessions"][0]["id"]
+    assert body2["next_cursor"] is None
+
+
+def test_sessions_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_in_user):
+    r = api_client.get("/api/chat/sessions", params={"limit": 1, "cursor": "not-a-cursor"})
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_sessions_archived_only_and_all_are_distinct_views(api_client: TestClient, logged_in_user):
+    live_id = _seed_session(api_client, title="live")
+    archived_id = _seed_session(api_client, title="archived")
+    api_client.put(f"/api/chat/sessions/{archived_id}/archived", json={"archived": True})
+
+    live_view = api_client.get("/api/chat/sessions", params={"limit": 50}).json()
+    archived_view = api_client.get("/api/chat/sessions", params={"limit": 50, "archived": True}).json()
+    all_view = api_client.get("/api/chat/sessions", params={"limit": 50, "all": True}).json()
+
+    live_ids = {s["id"] for s in live_view["sessions"]}
+    archived_ids = {s["id"] for s in archived_view["sessions"]}
+    all_ids = {s["id"] for s in all_view["sessions"]}
+
+    assert live_id in live_ids and live_id not in archived_ids
+    assert archived_id in archived_ids and archived_id not in live_ids
+    assert live_ids | archived_ids == all_ids
+
+
+def test_sessions_pinned_rows_lead_the_default_order(api_client: TestClient, logged_in_user):
+    first_id = _seed_session(api_client, title="first")
+    second_id = _seed_session(api_client, title="second")
+    api_client.put(f"/api/chat/sessions/{second_id}/pin", json={"pinned": True})
+
+    body = api_client.get("/api/chat/sessions", params={"limit": 50}).json()
+    assert body["sessions"][0]["id"] == second_id
+    assert first_id in {s["id"] for s in body["sessions"]}
+
+
+def test_sessions_archived_only_excludes_live_even_with_no_limit(api_client: TestClient, logged_in_user):
+    """`archived=true` alone (no `limit`/`cursor`) still opts into the paged
+    envelope — the legacy bare array has no way to carry an archived-only
+    view."""
+    to_archive = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.put(f"/api/chat/sessions/{to_archive['id']}/archived", json={"archived": True})
+    body = api_client.get("/api/chat/sessions", params={"archived": True}).json()
+    assert set(body) == {"sessions", "next_cursor"}
+    assert {s["id"] for s in body["sessions"]} == {to_archive["id"]}
+
+
+# ---------------------------------------------------------------------------
+# GET /api/chat/sessions/{id}/messages — optional paging (task-5-brief.md)
+# ---------------------------------------------------------------------------
+
+
+def test_messages_bare_array_is_unchanged_by_default(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(session_id=c["id"], role="user", content="hi", sender_email=None)
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages")
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+
+def test_messages_limit_switches_to_the_paged_envelope(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    for i in range(3):
+        repo.append_message(session_id=c["id"], role="user", content=f"msg {i}", sender_email=None)
+
+    body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2}).json()
+    assert set(body) == {"messages", "next_cursor"}
+    assert len(body["messages"]) == 2
+    assert body["next_cursor"]
+
+    body2 = api_client.get(
+        f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2, "cursor": body["next_cursor"]}
+    ).json()
+    assert len(body2["messages"]) == 1
+    assert body2["next_cursor"] is None
+    assert [m["content"] for m in body["messages"] + body2["messages"]] == ["msg 0", "msg 1", "msg 2"]
+
+
+def test_messages_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 1, "cursor": "garbage"})
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"

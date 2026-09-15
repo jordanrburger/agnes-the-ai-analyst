@@ -43631,8 +43631,67 @@
     },
     "/api/chat/sessions": {
       "get": {
+        "description": "The caller's conversations, pinned first then by last message.\n\nShape contract (spec \u00a78, backward compatible across one minor version):\na call with NO new parameter returns the historical bare array the web\nrail reads; any of `archived`/`all`/`limit`/`cursor` opts into the paged\nenvelope `{\"sessions\": [...], \"next_cursor\": ...}`.",
         "operationId": "list_sessions_api_chat_sessions_get",
         "parameters": [
+          {
+            "description": "Only archived conversations",
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only archived conversations",
+              "title": "Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Archived and live together",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Archived and live together",
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 200,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -44312,6 +44371,7 @@
     },
     "/api/chat/sessions/{chat_id}/messages": {
       "get": {
+        "description": "This session's messages, oldest first.\n\nShape contract, same rule as `GET /sessions` (spec \u00a75.3/\u00a78): a call with\nneither `limit` nor `cursor` returns the historical bare array every\nexisting caller (the chat page's reload, `test_chat_api.py`) reads;\npassing either opts into the paged envelope `{\"messages\": [...],\n\"next_cursor\": ...}` \u2014 what `agnes chat transcript` uses to walk the\nwhole thread without a cap, never the caller of a single in-memory page.",
         "operationId": "list_messages_api_chat_sessions__chat_id__messages_get",
         "parameters": [
           {
@@ -44337,6 +44397,40 @@
                 }
               ],
               "title": "After Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
