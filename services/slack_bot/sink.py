@@ -57,12 +57,25 @@ class SlackSinkBridge:
         chat_id: str = "",
         owner: str = "",
         web_base: str = "",
+        is_dm: bool = True,
     ) -> None:
         self._channel = channel
         self._thread_ts = thread_ts
         self._chat_id = chat_id
         self._owner = owner
         self._web_base = web_base
+        # A plain-text reply only reaches the runner from a DM
+        # (`services.slack_bot.events.dispatch_event` routes a bare
+        # "message" event to `_handle_dm`, which requires `channel_type ==
+        # "im"`); a public channel thread needs an `app_mention` instead
+        # (`_handle_mention`). `_post_confirmation_required`'s "reply
+        # `continue`" instruction is only actionable when this bridge is
+        # backing a DM session — a channel-thread session needs the
+        # mention-based instruction instead (Devin Review on #2460).
+        # Defaults True (a DM) rather than raising on a missing kwarg:
+        # every pre-#2460 caller of this constructor is in fact a DM path,
+        # so the default preserves their behavior unchanged.
+        self._is_dm = is_dm
         self._closed = asyncio.Event()
         # ts of the current turn's button-bearing post, if any. Set on the
         # first assistant_message of a turn; cleared when the button is
@@ -267,16 +280,39 @@ class SlackSinkBridge:
         notices anything is wrong. Silent when a live web sink is already
         showing it (`attended`), the same posture as the approval/question
         nudges above.
+
+        The plain-text instruction only works for a DM (Devin Review on
+        #2460): `services.slack_bot.events.dispatch_event` only forwards a
+        bare "message" event to a session-resuming handler when
+        `channel_type == "im"` — a public channel thread's session only
+        ever hears from a user via an `app_mention`, so telling one to
+        "reply `continue`" describes an instruction that silently does
+        nothing there. `self._is_dm` (set at construction — see
+        `services.slack_bot.events._handle_dm` vs `_handle_mention`)
+        branches the wording; the "Continue on web" link, when configured,
+        works either way and is offered on both.
         """
         if data.get("attended"):
             return
         budget = data.get("budget")
         suffix = f" ({budget})" if budget else ""
-        text = (
-            f"This task needs more tool calls than the default per-turn budget{suffix} "
-            "— reply `continue` to keep going."
-        )
-        await send_thread_reply(self._channel, self._thread_ts, text)
+        lines = [f"This task needs more tool calls than the default per-turn budget{suffix}."]
+        if self._is_dm:
+            lines.append("Reply `continue` to keep going.")
+        else:
+            lines.append("A plain reply here won't reach me — mention me in this thread with `continue` instead.")
+        link = continue_on_web_block(web_base=self._web_base, chat_id=self._chat_id)
+        if link is None:
+            await send_thread_reply(self._channel, self._thread_ts, "\n".join(lines))
+        else:
+            lines.append("Or continue on the web.")
+            text = "\n".join(lines)
+            await post_thread_reply_with_blocks(
+                self._channel,
+                self._thread_ts,
+                text,
+                [{"type": "section", "text": {"type": "mrkdwn", "text": text}}, link],
+            )
 
     async def _strip_stop_button(self) -> None:
         """Edit the turn's button-bearing post to remove the Stop button.

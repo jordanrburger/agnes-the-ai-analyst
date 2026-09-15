@@ -325,6 +325,69 @@ def test_slack_sink_stays_quiet_on_confirmation_required_when_a_web_client_holds
     assert sent == []
 
 
+def test_slack_sink_confirmation_required_nudge_fits_a_channel_thread(monkeypatch):
+    """A public channel thread only ever hears from a user via an
+    `app_mention` (`services.slack_bot.events.dispatch_event` routes a bare
+    `message` event to `_handle_dm`, which requires `channel_type == "im"`),
+    so telling one to "reply `continue`" describes an instruction that
+    silently does nothing there. `is_dm=False` must swap in wording that
+    says so instead (Devin Review on #2460)."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    sent: list[str] = []
+
+    async def fake_send(ch, ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1", is_dm=False)
+        await bridge.send_json(
+            {"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50, "attended": False}
+        )
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert len(sent) == 1
+    assert "reply `continue`" not in sent[0], "a plain reply here is silently dropped — must not be advertised"
+    assert "mention me" in sent[0].lower()
+    assert "continue" in sent[0]
+
+
+def test_slack_sink_confirmation_required_nudge_offers_the_web_link_when_configured(monkeypatch):
+    """Same posture as the approval/question nudges: when a public web URL is
+    configured, offer "Continue on web" too — it resumes the turn either way,
+    DM or channel thread, without depending on Slack's message-routing rules
+    (Devin Review on #2460)."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    posted: list[tuple] = []
+
+    async def fake_post(channel, thread_ts, text, blocks):
+        posted.append((channel, thread_ts, text, blocks))
+        return "9.9"
+
+    monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(
+            channel="C1", thread_ts="1.1", chat_id="chat_1", is_dm=False, web_base="https://agnes.example.com"
+        )
+        await bridge.send_json(
+            {"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50, "attended": False}
+        )
+
+    asyncio.run(_run())
+    assert len(posted) == 1
+    blocks = posted[0][3]
+    assert any(b.get("type") == "actions" for b in blocks), "no Continue-on-web button offered"
+
+
 # ---------------------------------------------------------------------------
 # _handle_dm tests — verification code + assistant-back pump
 # ---------------------------------------------------------------------------

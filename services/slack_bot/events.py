@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Any, Awaitable, Callable, Coroutine, Optional
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any
 
 from app.chat import routing
 from services.slack_bot.binding import (
     bind_prompt,
-    issue_verification_code,
     is_channel_allowlisted,
+    issue_verification_code,
     lookup_user_email,
 )
 from services.slack_bot.sender import add_reaction, send_ephemeral_to_user, send_thread_reply
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
 
 
-def _schedule(coro: "Coroutine[Any, Any, Any]") -> asyncio.Task:
+def _schedule(coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
     """Schedule a coroutine on the running loop, retaining a strong ref.
 
     Used at every transport's dispatch call site (HTTP endpoint + Socket
@@ -39,9 +40,9 @@ def _schedule(coro: "Coroutine[Any, Any, Any]") -> asyncio.Task:
 
 
 async def _run_logged(
-    coro: "Coroutine[Any, Any, Any]",
+    coro: Coroutine[Any, Any, Any],
     *,
-    on_failure: Optional[Callable[[BaseException], Awaitable[None]]] = None,
+    on_failure: Callable[[BaseException], Awaitable[None]] | None = None,
 ) -> None:
     """Wrap a scheduled dispatch coroutine — the ONLY recovery path.
 
@@ -64,12 +65,12 @@ async def _run_logged(
     """
     try:
         await coro
-    except Exception as exc:  # noqa: BLE001 — last line of defence for a detached task
+    except Exception as exc:
         logger.exception("scheduled Slack dispatch failed")
         if on_failure is not None:
             try:
                 await on_failure(exc)
-            except Exception:  # noqa: BLE001 — recovery notice is best-effort
+            except Exception:
                 logger.exception("best-effort Slack failure notice failed")
 
 
@@ -201,7 +202,7 @@ def _has_slack_sink(mgr, chat_id: str, channel: str) -> bool:
 
 
 async def _produce_slack_message(
-    app, *, user_email: str, surface, channel: str, thread_ts: str, text: str, agent_id: Optional[str] = None
+    app, *, user_email: str, surface, channel: str, thread_ts: str, text: str, agent_id: str | None = None
 ) -> None:
     """Thin-producer forward for a Slack message handled on a process with
     NO ChatManager — i.e. an api-role replica, where ``app.state.
@@ -383,6 +384,7 @@ async def _handle_dm(app, event: dict) -> None:
             chat_id=session.id,
             owner=user_email,
             web_base=web_base,
+            is_dm=True,
         )
         _schedule(mgr.attach(session.id, sink))
         # attach() never returns during a session's lifetime (it awaits the
@@ -407,6 +409,7 @@ async def _handle_dm(app, event: dict) -> None:
             chat_id=session.id,
             owner=user_email,
             web_base=getattr(app.state, "public_url", ""),
+            is_dm=True,
         )
         _schedule(mgr.attach(session.id, sink))
     await mgr.send_user_message(session.id, text)
@@ -478,7 +481,7 @@ async def _handle_mention(app, event: dict) -> None:
     from src.repositories import agents_repo
 
     bound_agent = None
-    routed_session_user: Optional[str] = None
+    routed_session_user: str | None = None
     try:
         bound_agent = agents_repo().agent_for_scope_item("slack_channel", channel)
     except Exception:
@@ -720,6 +723,7 @@ async def _handle_mention(app, event: dict) -> None:
             chat_id=session.id,
             owner=session.user_email,
             web_base=getattr(app.state, "public_url", ""),
+            is_dm=False,
         )
         _schedule(mgr.attach(session.id, sink))
         # Bounded wait for the live session — attach() spawns the sandbox
@@ -740,6 +744,7 @@ async def _handle_mention(app, event: dict) -> None:
             chat_id=session.id,
             owner=session.user_email,
             web_base=getattr(app.state, "public_url", ""),
+            is_dm=False,
         )
         _schedule(mgr.attach(session.id, sink))
 

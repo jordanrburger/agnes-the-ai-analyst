@@ -4435,6 +4435,59 @@ def test_a_resuming_user_message_clears_the_pending_confirmation(manager: ChatMa
     asyncio.run(_run())
 
 
+def test_a_fast_continuation_during_a_slow_broadcast_does_not_resurrect_the_stall(manager: ChatManager):
+    """`_broadcast` can await a slow sink for a while. `pending_confirmation`
+    is registered BEFORE that fan-out (not after — see the sibling test
+    above) precisely so a user message reaching `_deliver_local_user_message`
+    on a DIFFERENT task, WHILE the broadcast is still stuck on the slow sink,
+    can clear it right away. This test proves the other half: once the slow
+    sink finally returns, the pump's post-broadcast bookkeeping must not
+    write the now-stale frame back (Devin Review on #2460) — that would nudge
+    someone to "continue" a turn that already has.
+    """
+
+    async def _run():
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        class SlowWeb:
+            supports_approvals = False
+
+            async def send_json(self, frame):
+                if frame.get("type") == "confirmation_required":
+                    entered.set()
+                    await release.wait()
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", SlowWeb(), surface=Surface.SLACK_DM.value)
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await entered.wait()
+        # The broadcast is stuck inside the slow sink's send_json right now.
+        # Registration happens before the fan-out, so it is visible already.
+        assert live.pending_confirmation is not None
+
+        # The resuming message arrives on a DIFFERENT task while that
+        # broadcast is still in flight.
+        await manager._deliver_local_user_message(live, "continue")
+        assert live.pending_confirmation is None, "the resuming message must clear it immediately"
+
+        release.set()
+        await asyncio.sleep(0.05)  # let the pump's post-broadcast bookkeeping run
+        assert live.pending_confirmation is None, "the finishing broadcast resurrected an already-resolved stall"
+
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(_run())
+
+
 def test_the_kill_switch_is_settable_again(manager: ChatManager):
     """`docs/cloud-chat.md` advertises `AGNES_APPROVALS=off` as the operator
     kill-switch and the runner still honours it, but the sandbox environment is

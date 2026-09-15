@@ -2857,6 +2857,17 @@ class ChatManager:
                 # (the Slack bridge) can decide whether to post its own
                 # actionable nudge.
                 frame["attended"] = _approval_attended(live)
+                # Registered as pending BEFORE the fan-out too, not after
+                # (Devin Review on #2460): `_broadcast` below can await a
+                # slow sink for a while, and in that window a user message
+                # arriving through a *different* task (the WS/Slack inbound
+                # handler) reaches `_deliver_local_user_message`, which
+                # un-parks the runner and clears `pending_confirmation`.
+                # Registering only after the fan-out finished would let that
+                # already-resolved stall get written back afterwards — the
+                # correction block below double-checks
+                # ``live.pending_confirmation is frame`` for the same race.
+                live.pending_confirmation = frame
             if frame.get("type") == "assistant_message":
                 # Stamp provenance BEFORE the fan-out, so the live turn and a
                 # later reload of the same thread agree — `GET
@@ -2945,8 +2956,6 @@ class ChatManager:
                     live.pending_questions[rid] = frame
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
-            elif ftype == "confirmation_required":
-                live.pending_confirmation = frame
             elif ftype == "error":
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
@@ -2963,10 +2972,21 @@ class ChatManager:
                 # anywhere. Re-derive afterwards and correct the record
                 # (Devin Review on #1157; extended to the tool-call-budget
                 # stall, which has no request_id to key a pending dict by —
-                # `live.pending_confirmation` above already holds this same
-                # frame object, so mutating it here is enough — on Devin
-                # Review on #2460).
-                if frame.get("attended") and not _approval_attended(live):
+                # `live.pending_confirmation` was registered as this same
+                # frame object above, before the fan-out, so mutating it
+                # here is enough — on Devin Review on #2460).
+                #
+                # `live.pending_confirmation is not frame` catches a second,
+                # narrower #2460 race for confirmation_required specifically:
+                # the fan-out just awaited above can take long enough for a
+                # user message arriving on a different task to reach
+                # `_deliver_local_user_message` and clear (resolve) this
+                # exact stall WHILE this broadcast was still in flight for a
+                # slow sink. Correcting or renudging a THIS-frame that the
+                # session has already moved past would tell someone to
+                # "continue" a turn that already has.
+                stale_confirmation = ftype == "confirmation_required" and live.pending_confirmation is not frame
+                if not stale_confirmation and frame.get("attended") and not _approval_attended(live):
                     frame["attended"] = False
                     rid = frame.get("request_id")
                     if rid:
@@ -4179,6 +4199,7 @@ class ChatManager:
             chat_id=live.chat_id,
             owner=live.user_email,
             web_base=(get_public_url() or os.environ.get("SERVER_URL", "").rstrip("/")),
+            is_dm=(live.surface == Surface.SLACK_DM.value),
         )
         live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
         logger.info("re-established Slack sink for %s (channel %s) on forwarded message", live.chat_id, channel)
