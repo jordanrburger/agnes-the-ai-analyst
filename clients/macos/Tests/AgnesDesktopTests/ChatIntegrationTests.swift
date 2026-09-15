@@ -261,6 +261,48 @@ final class ChatIntegrationTests: XCTestCase {
       try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
     }
   }
+
+  /// Spec 7: the real-CLI integration test is extended with `whoami`,
+  /// `library list` and `search` against the fake server.
+  func testTheRealCLIAnswersWhoamiLibraryAndSearch() async throws {
+    try XCTSkipUnless(
+      ProcessInfo.processInfo.environment["AGNES_DESKTOP_INTEGRATION"] == "1",
+      "set AGNES_DESKTOP_INTEGRATION=1 to run the integration test")
+
+    let root = ChatFixture.repositoryRoot
+    let python = root.appendingPathComponent(".venv/bin/python")
+    let agnes = root.appendingPathComponent(".venv/bin/agnes")
+    try XCTSkipUnless(
+      FileManager.default.isExecutableFile(atPath: python.path)
+        && FileManager.default.isExecutableFile(atPath: agnes.path),
+      "the checkout has no .venv/bin/python + .venv/bin/agnes")
+
+    let url = try await startFakeServer(python: python, root: root)
+    let configDir = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("agnes-desktop-integration-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: configDir) }
+
+    let runner = SystemAgnesCLIProcessRunner(
+      environment: [
+        "AGNES_SERVER": url,
+        "AGNES_TOKEN": "test",
+        "AGNES_CONFIG_DIR": configDir.path,
+        "AGNES_NO_UPDATE_CHECK": "1",
+        "NO_COLOR": "1",
+      ])
+    let client = AgnesCLIClient(runner: runner)
+
+    let me = try await client.whoami(executable: agnes)
+    XCTAssertFalse(me.accountId.isEmpty)
+    XCTAssertFalse(me.instance.webUrl.isEmpty)
+
+    let library = try await client.libraryList(executable: agnes, query: LibraryQuery())
+    XCTAssertFalse(library.tabs.isEmpty, "the fake server serves at least one tab")
+
+    let results = try await client.search(executable: agnes, term: "crm", limit: 5)
+    XCTAssertFalse(results.groups.isEmpty)
+  }
 }
 
 private enum IntegrationTestError: Error {

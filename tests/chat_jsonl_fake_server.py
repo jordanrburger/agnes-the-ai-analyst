@@ -136,6 +136,12 @@ class _Handler(BaseHTTPRequestHandler):
                     "messages": s.script["messages"],
                 },
             )
+        if self.path == "/api/me":
+            return self._json(200, s.script["me"])
+        if self.path.startswith("/api/library"):
+            return self._json(200, s.script["library"])
+        if self.path.startswith("/api/knowledge/search"):
+            return self._json(200, s.script["search"])
         self._json(404, {"detail": "no route"})
 
     def do_DELETE(self) -> None:
@@ -313,6 +319,104 @@ class FakeAgnes:
             "create_hold": None,
             "messages_hold": None,
             "upload_hold": None,
+            # `/api/me`, `/api/library`, `/api/knowledge/search` (Task 12):
+            # the shapes match the hand-authored Swift fixtures
+            # (`AccountModelTests`, `LibraryBrowseModelTests`,
+            # `SearchModels` tests) in snake_case, since the desktop's
+            # `AgnesCLIOutputParser` decodes with `.convertFromSnakeCase`.
+            "me": {
+                "account_id": "u_1",
+                "name": "Fake Agnes",
+                "first_name": "Fake",
+                "email": "fake@example.com",
+                "is_admin": False,
+                "admin_elevated": False,
+                "credential": "test",
+                "features": {
+                    "can_chat": True,
+                    "can_agent_profiles": True,
+                    "can_news": False,
+                    "password_auth": False,
+                    "data_apps": False,
+                },
+                "brand": {"name": "Agnes"},
+                "instance": {"id": "i_1", "web_url": "https://example.com"},
+                "journey": None,
+            },
+            "library": {
+                "generated_for": {
+                    "account_id": "u_1",
+                    "instance_id": "i_1",
+                    "credential": "test",
+                },
+                "definitions": {
+                    "semantic_models": 0,
+                    "metrics": 0,
+                    "glossary_terms": 0,
+                    "browse_path": None,
+                },
+                "counts": {"knowledge": 1, "capabilities": 0, "in_stack": 0},
+                "tabs": [
+                    {
+                        "key": "knowledge",
+                        "label": "Knowledge",
+                        "sections": [
+                            {
+                                "key": "data_package",
+                                "label": "Data packages",
+                                "lede": None,
+                                "total": 1,
+                                "rows": [
+                                    {
+                                        "kind": "data_package",
+                                        "id": "dp_1",
+                                        "key": "data_package:dp_1",
+                                        "name": "CRM export",
+                                        "description": "Sample data package",
+                                        "owner": {
+                                            "kind": "team",
+                                            "label": "Team",
+                                            "name": None,
+                                            "is_me": False,
+                                        },
+                                        "sharing": {"kind": "shared", "label": "Shared"},
+                                        "access": {
+                                            "member": True,
+                                            "requirement": "none",
+                                            "label": None,
+                                            "actions": {
+                                                "add": {"available": False, "reason": None, "label": None},
+                                                "remove": {"available": False, "reason": None, "label": None},
+                                            },
+                                        },
+                                        "detail_path": None,
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+                "next_cursor": None,
+            },
+            "search": {
+                "groups": [
+                    {
+                        "key": "knowledge",
+                        "label": "Knowledge",
+                        "results": [
+                            {
+                                "id": "data_package:dp_1",
+                                "title": "CRM export",
+                                "subtitle": "Sample data package",
+                                "open": {
+                                    "native": {"destination": "library", "key": "data_package:dp_1"},
+                                    "path": None,
+                                },
+                            }
+                        ],
+                    }
+                ]
+            },
         }
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
