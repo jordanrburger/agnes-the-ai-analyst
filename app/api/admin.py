@@ -55,8 +55,8 @@ from src.repositories import (
     users_repo,
 )
 from src.scheduler import is_valid_schedule
-from src.store_versions import safe_to_remove_whole_item
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
+from src.store_versions import safe_to_remove_whole_item
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -1837,6 +1837,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "prototype-derived light look (redesign). The "
                 "`instance.experience: redesign` preset defaults this to "
                 "`paper`."
+            ),
+        },
+        # Navigation chrome — one presentation mode over one template, not a
+        # second chrome: `rail` is the left column, `topbar` lays the same
+        # navigation across the top. Resolved by
+        # `app/instance_config.py::get_nav_style()`. Deliberately NOT the
+        # retired `ui_layout`, which stays inert and warns.
+        "nav_style": {
+            "kind": "select",
+            # Full valid set per get_nav_style() — same rule as `theme`: a
+            # select whose options lag the resolver can only write a value
+            # that erases an operator's working choice.
+            "options": ["rail", "topbar"],
+            "default": "rail",
+            "hint": (
+                "Where the navigation sits. `rail` (default) is the left "
+                "column; `topbar` lays the same destinations across the top "
+                "as a horizontal bar, moving what does not fit — the "
+                "conversation history, the setup progress — behind a "
+                "popover. Below 1024px the rail's mobile behaviour applies "
+                "either way."
             ),
         },
         # Deployment display name — page titles, email subjects, and the
@@ -4719,6 +4740,7 @@ def _unpinned_catalog_remedy() -> str:
     default one. Name that when it is the case, and keep the legacy config
     advice for an instance with no Databricks connection at all.
     """
+
     def _names(rows: list) -> str:
         return ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
 

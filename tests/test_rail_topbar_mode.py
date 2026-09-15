@@ -1,0 +1,413 @@
+"""The rail's third presentation mode: a horizontal topbar.
+
+`_app_rail.html` already has a precedent for a second presentation of the
+SAME markup — `.rail-icon-mode.rail-strip-only`, toggled by a class on the
+wrapping `<nav>`, with the server supplying the value for first paint. The
+topbar mode (`nav_style == "topbar"` in the template context — supplied by
+whatever renders the page, read here with a safe default) follows the exact
+same shape: one class, `.rail-topbar`, added to the same `<nav>` element.
+Nothing else about the DOM changes; every zone that already exists is laid
+out horizontally by CSS instead of vertically.
+
+The load-bearing risk this file guards against is the one a hand-built
+prototype actually hit: a flat `.rail.rail-topbar > *` rule turns every
+direct child into a flex item, INCLUDING the inline `<script>` tags the rail
+carries between its real zones — which then render their JavaScript source as
+visible text in the 56px bar. Scoping every rule to a NAMED zone avoids that,
+but only if every zone actually has one. `TestTopbarZoneCoverage` derives the
+zone list from the template's own structure (not a hand-maintained list a
+new zone could silently miss) and fails the moment a zone has no explicit
+topbar rule — positioning or hiding, either counts — in rail.css.
+"""
+
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+RAIL_TEMPLATE = ROOT / "app/web/templates/_app_rail.html"
+RAIL_CSS = ROOT / "app/web/static/css/rail.css"
+RAIL_TOPBAR_JS = ROOT / "app/web/static/js/rail_topbar_history.js"
+
+
+# ── Zone extraction ──────────────────────────────────────────────────────
+#
+# A "zone" is any element that is a DIRECT CHILD of the rail's three
+# structural containers: `<nav class="rail">` itself, `#rail-collapsible`
+# (the column-mode wrapper the ≤1024px bar also collapses as one unit) and
+# `.rail-foot` (the profile row's own wrapper, deliberately outside
+# `#rail-collapsible`). Those three are exactly the containers a horizontal
+# reflow has to lay out — everything nested deeper is an implementation
+# detail of whichever zone it lives in, not a zone the topbar has to place on
+# its own (a `.rail-i` row inside `.rail-nav-top`, say, is carried by that
+# zone's own flex rule, not placed individually).
+#
+# Parsed from the TEMPLATE SOURCE, not a rendered page, and on purpose: a new
+# zone gated behind a feature flag this test's render happens not to enable
+# would otherwise slip past unnoticed — exactly the silent miss the guard
+# exists to prevent. Jinja delimiters are stripped (comments dropped
+# entirely, `{% %}` / `{{ }}` markers removed but their surrounding HTML
+# left in place) so every branch of an `{% if %}/{% elif %}` is visible to
+# the parser at once; two flattened copies of the same zone (e.g. the two
+# `.rail-admin` variants) are harmless duplicates, not a problem to solve.
+_VOID_TAGS = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+
+
+def _strip_jinja(src: str) -> str:
+    src = re.sub(r"\{#.*?#\}", "", src, flags=re.DOTALL)
+    src = re.sub(r"\{%.*?%\}", "", src, flags=re.DOTALL)
+    src = re.sub(r"\{\{.*?\}\}", "", src, flags=re.DOTALL)
+    return src
+
+
+class _Zone:
+    __slots__ = ("classes", "id", "tag")
+
+    def __init__(self, tag: str, classes: set, id_: str) -> None:
+        self.tag = tag
+        self.classes = classes
+        self.id = id_
+
+    def __repr__(self) -> str:  # pragma: no cover - debug aid only
+        return f"<{self.tag} class={sorted(self.classes)!r} id={self.id!r}>"
+
+
+class _RailZoneParser(HTMLParser):
+    """Collects direct children of nav.rail / #rail-collapsible / .rail-foot."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[tuple[str, bool]] = []  # (tag, is_target_container)
+        self.zones: list[_Zone] = []
+
+    def _open(self, tag: str, attrs, self_closing: bool) -> None:
+        a = dict(attrs)
+        classes = set((a.get("class") or "").split())
+        id_ = a.get("id") or ""
+
+        parent_is_target = bool(self.stack) and self.stack[-1][1]
+        if parent_is_target:
+            self.zones.append(_Zone(tag, classes, id_))
+
+        is_nav_rail = tag == "nav" and "rail" in classes
+        is_collapsible = id_ == "rail-collapsible"
+        is_foot = "rail-foot" in classes
+        is_target = is_nav_rail or is_collapsible or is_foot
+
+        if not self_closing and tag not in _VOID_TAGS:
+            self.stack.append((tag, is_target))
+
+    def handle_starttag(self, tag, attrs):
+        self._open(tag, attrs, self_closing=False)
+
+    def handle_startendtag(self, tag, attrs):
+        self._open(tag, attrs, self_closing=True)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+
+def _extract_zones(html_src: str) -> list[_Zone]:
+    parser = _RailZoneParser()
+    parser.feed(_strip_jinja(html_src))
+    return parser.zones
+
+
+# ── CSS-side lookup ──────────────────────────────────────────────────────
+
+
+def _rule_pairs(css_src: str) -> list[tuple[str, str]]:
+    """(selector_text, body_text) for every leaf CSS rule, `@media`-nesting
+    included — the regex finds the innermost `{...}` pairs regardless of how
+    many `@media (...) {` wrappers sit outside them."""
+    no_comments = re.sub(r"/\*.*?\*/", "", css_src, flags=re.DOTALL)
+    return re.findall(r"([^{}]+)\{([^{}]*)\}", no_comments)
+
+
+def _topbar_selectors(css_src: str) -> list[str]:
+    return [sel for sel, _body in _rule_pairs(css_src) if "rail-topbar" in sel]
+
+
+def _zone_is_covered(zone: _Zone, topbar_selectors: list[str]) -> bool:
+    tokens = [f".{c}" for c in zone.classes]
+    if zone.id:
+        tokens.append(f"#{zone.id}")
+
+    if tokens:
+        return any(re.search(re.escape(tok) + r"(?![\w-])", sel) for sel in topbar_selectors for tok in tokens)
+
+    # No class, no id — a bare tag (the rail's inline <script> blocks are
+    # exactly this). Match by element type: some combinator or the start of
+    # the selector, then the tag name, not as a prefix of a longer word.
+    pat = re.compile(r"(?:^|[\s>+~,])" + re.escape(zone.tag) + r"(?![\w-])")
+    return any(pat.search(sel) for sel in topbar_selectors)
+
+
+def _span_from_brace(css_src: str, brace_start: int) -> str:
+    """Full `{...}` text starting at the `{` found at `brace_start`, brace
+    depth tracked so nested rules (an `@media` full of its own rules) don't
+    truncate early at the first inner `}`."""
+    depth = 1
+    i = brace_start + 1
+    while depth > 0:
+        c = css_src[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return css_src[brace_start:i]
+
+
+def _block_span(css_src: str, header_literal: str) -> str:
+    """Full `{...}` text of the FIRST block starting at `header_literal`.
+
+    Only safe for a header that occurs once in the file — several
+    `@media (min-width: 1025px)` blocks share the identical literal header
+    text, so a caller that needs a SPECIFIC one among several duplicates
+    must locate its own `{` offset (e.g. via `re.finditer`) and call
+    `_span_from_brace` directly instead.
+    """
+    start = css_src.index(header_literal)
+    brace_start = css_src.index("{", start)
+    return _span_from_brace(css_src, brace_start)
+
+
+class TestTopbarZoneCoverage:
+    """Every zone the rail can render has an explicit topbar placement."""
+
+    def test_every_named_zone_has_a_topbar_rule(self):
+        zones = _extract_zones(RAIL_TEMPLATE.read_text())
+        assert zones, "the zone extractor found nothing — it is broken, not the rail"
+
+        selectors = _topbar_selectors(RAIL_CSS.read_text())
+        assert selectors, "rail.css has no `.rail-topbar` rules yet"
+
+        missing = [repr(z) for z in zones if not _zone_is_covered(z, selectors)]
+        assert not missing, (
+            "these rail zones have no explicit topbar rule (positioning or "
+            "hiding) in rail.css — a zone that falls through here disappears "
+            "or breaks the 56px bar rather than being placed on purpose:\n" + "\n".join(f"  {m}" for m in missing)
+        )
+
+    def test_the_checker_can_fail(self):
+        """Prove the guard actually guards.
+
+        A checker that always returns True, or a zone extractor that quietly
+        drops elements, would pass the test above for the wrong reason. Feed
+        the real extractor a template with one more top-level zone than
+        rail.css has ever heard of, and the real CSS-side lookup, and confirm
+        it is reported as uncovered.
+        """
+        html_src = RAIL_TEMPLATE.read_text()
+        injected = html_src.replace(
+            '<div class="rail-foot">',
+            '<div class="rail-foot"><div class="rail-totally-new-zone-xyz"></div>',
+            1,
+        )
+        zones = _extract_zones(injected)
+        new_zone = next((z for z in zones if "rail-totally-new-zone-xyz" in z.classes), None)
+        assert new_zone is not None, "injection did not produce a detectable zone"
+
+        selectors = _topbar_selectors(RAIL_CSS.read_text())
+        assert not _zone_is_covered(new_zone, selectors), (
+            "the checker reported an invented, never-styled zone as covered "
+            "— it cannot fail, so it cannot guard anything"
+        )
+
+    def test_zone_extractor_finds_the_known_structural_zones(self):
+        """Names a few zones by hand so a change to the extractor itself
+        (not the template) that silently narrows what counts as a zone is
+        caught here, separately from the coverage test above."""
+        zones = _extract_zones(RAIL_TEMPLATE.read_text())
+        found = {frozenset(z.classes) for z in zones if z.classes}
+        for expected in (
+            frozenset({"rail-logo-row"}),
+            frozenset({"rail-collapsible"}),
+            frozenset({"rail-search"}),
+            frozenset({"rail-nav", "rail-nav-top"}),
+            frozenset({"rail-history"}),
+            frozenset({"rail-nav", "rail-nav-bottom"}),
+            frozenset({"rail-admin"}),
+            frozenset({"rail-foot"}),
+            frozenset({"rail-getstarted", "rail-setupchain"}),
+            frozenset({"app-user-menu", "rail-user-menu"}),
+        ):
+            assert expected in found, f"zone extractor missed {sorted(expected)}"
+        # At least one bare, class-less zone — the inline <script> blocks.
+        assert any(z.tag == "script" and not z.classes and not z.id for z in zones)
+
+
+class TestTopbarGatedToDesktop:
+    """Below 1024px the rail keeps today's row-of-wrapping-icons bar
+    regardless of `nav_style` — the topbar mode is a desktop-only third
+    presentation, not a replacement for the existing mobile behaviour."""
+
+    def test_topbar_rules_absent_from_the_mobile_block(self):
+        css = RAIL_CSS.read_text()
+        mobile = _block_span(css, "@media (max-width: 1024px) {")
+        assert "rail-topbar" not in mobile, (
+            "a `.rail-topbar` rule leaked into the ≤1024px block — topbar must not apply below the desktop breakpoint"
+        )
+
+    def test_every_topbar_rule_is_gated_to_a_min_width_media_query(self):
+        # Comments stripped first — prose describing the feature (this very
+        # docstring's neighbour in rail.css) mentions "rail-topbar" too, and
+        # is not a rule the gate has to account for.
+        css = re.sub(r"/\*.*?\*/", "", RAIL_CSS.read_text(), flags=re.DOTALL)
+        total = css.count("rail-topbar")
+        assert total > 0, "no `.rail-topbar` rules found at all"
+
+        gated = 0
+        for m in re.finditer(r"@media \(min-width: 1025px\)[^{]*\{", css):
+            brace_start = m.end() - 1
+            block = _span_from_brace(css, brace_start)
+            gated += block.count("rail-topbar")
+        assert gated == total, (
+            f"{total - gated} occurrence(s) of `rail-topbar` sit outside any "
+            "`@media (min-width: 1025px)` block — unscoped, they would also "
+            "apply at mobile widths"
+        )
+
+
+class TestNavStyleReadsWithASafeDefault:
+    """`nav_style` is supplied by whatever renders the page (a config layer
+    this file does not own); `_app_rail.html` only has to read it safely."""
+
+    @staticmethod
+    def _class_attr(rendered_context: dict) -> str:
+        """Render the `<nav ...>` open tag's class attribute the way Jinja
+        would, using the SAME expression the template carries, in isolation
+        — avoids depending on a full app render (and the other agent's not
+        yet merged `nav_style` plumbing) for a template-local contract."""
+        from jinja2 import Environment
+
+        env = Environment()
+        tmpl = env.from_string(
+            'rail{% if _admin_page and nav_style != "topbar" %}'
+            " rail-icon-mode rail-strip-only{% endif %}"
+            '{% if nav_style == "topbar" %} rail-topbar{% endif %}'
+        )
+        return tmpl.render(**rendered_context)
+
+    def test_default_is_unchanged_when_nav_style_is_absent(self):
+        assert self._class_attr({"_admin_page": False}) == "rail"
+
+    def test_admin_default_is_unchanged_when_nav_style_is_absent(self):
+        assert self._class_attr({"_admin_page": True}) == "rail rail-icon-mode rail-strip-only"
+
+    def test_topbar_value_adds_the_one_new_class(self):
+        assert self._class_attr({"_admin_page": False, "nav_style": "topbar"}) == "rail rail-topbar"
+
+    def test_topbar_wins_over_the_admin_icon_strip(self):
+        """The two are different PRESENTATIONS of the same rail, not
+        layers — combining a vertical 56px-strip collapse with a horizontal
+        56px bar has no coherent rendering, so an instance-wide topbar
+        choice is not also collapsed to icon-mode on /admin."""
+        assert self._class_attr({"_admin_page": True, "nav_style": "topbar"}) == "rail rail-topbar"
+
+    def test_garbage_nav_style_falls_back_to_the_default(self):
+        assert self._class_attr({"_admin_page": False, "nav_style": "sidebar"}) == "rail"
+
+    def test_template_itself_uses_this_exact_condition(self):
+        """Pins the real file to the same expression exercised above, so a
+        change to one without the other cannot go unnoticed."""
+        src = RAIL_TEMPLATE.read_text()
+        assert "{% if nav_style == 'topbar' %} rail-topbar{% endif %}" in src or (
+            '{% if nav_style == "topbar" %} rail-topbar{% endif %}' in src
+        )
+
+
+class TestTopbarHistoryPopover:
+    """Requirement beyond the throwaway prototype: the conversation history
+    the column rail keeps permanently on screen has to stay REACHABLE in the
+    topbar, where there is no room for it inline — as a popover off the
+    existing 'Chats' row, using the rail's one shared popover implementation
+    rather than a second one."""
+
+    def test_a_topbar_specific_js_module_exists(self):
+        assert RAIL_TOPBAR_JS.exists(), (
+            "expected a new js module wiring #nav-chats to #rail-history via window.railPopover"
+        )
+
+    def test_it_self_guards_on_topbar_being_active(self):
+        src = RAIL_TOPBAR_JS.read_text()
+        assert "rail-topbar" in src, (
+            "the module must no-op outside topbar mode, the same way "
+            "rail_toggle.js and rail_popover.js self-guard on the rail's "
+            "presence at all"
+        )
+
+    def test_it_reuses_the_shared_popover_rather_than_a_second_copy(self):
+        src = RAIL_TOPBAR_JS.read_text()
+        assert "railPopover.wire" in src, (
+            "the history popover must go through the shared implementation "
+            "(rail_popover.js) — a second click/Escape/outside-click "
+            "handler here would drift from it"
+        )
+        # Same discipline the shared implementation's own contract test
+        # (tests/test_ui_layout_theme.py) holds every OTHER caller to: never
+        # touch `.is-closed` directly, that belongs to rail_popover.js alone.
+        assert '"is-closed"' not in src and "'is-closed'" not in src
+
+    def test_it_wires_the_real_trigger_and_target_ids(self):
+        src = RAIL_TOPBAR_JS.read_text()
+        assert "nav-chats" in src, "the launcher is the existing #nav-chats row"
+        assert "rail-history" in src, "the panel is the existing #rail-history region"
+
+    def test_it_prevents_navigation_so_the_popover_can_open(self):
+        """`#nav-chats` is a plain `<a href="/chats">` — without an explicit
+        preventDefault, a click would navigate away before any popover had a
+        chance to open."""
+        src = RAIL_TOPBAR_JS.read_text()
+        assert "preventDefault" in src
+
+    def test_history_panel_keeps_its_existing_empty_and_error_states(self):
+        """The popover reuses the SAME `#rail-history` markup the column rail
+        renders — `#cloud-chat-empty-state` and the failed-state panel
+        (rail_history.js) are already inside it and need no new markup or
+        JS; this pins that the ids the two states are keyed on are still
+        nested inside `#rail-history`, not moved out from under it by a
+        future edit."""
+        rail_src = RAIL_TEMPLATE.read_text()
+        # `#rail-history` nests two OTHER `<section>`s (`#rail-pinned`,
+        # `#rail-chats`) before its own closing tag, so the first
+        # `</section>` found after the opener belongs to one of those, not
+        # to `#rail-history` itself. Bound the slice on the next SIBLING
+        # zone instead (`.rail-nav-bottom`, the zone that follows it).
+        history = rail_src.split('id="rail-history"', 1)[1].split('<div class="rail-nav rail-nav-bottom"', 1)[0]
+        assert "cloud-chat-empty-state" in history
+        assert "cloud-chat-failed-state" in history
+
+
+class TestTopbarUsesOnlyDesignSystemTokens:
+    """Binding standard for all rail UI: `--ds-*` tokens, no raw hex, so the
+    third presentation works under every theme (paper/blue/navy/dark) same
+    as the other two already do."""
+
+    def test_no_raw_hex_colors_in_the_topbar_rules(self):
+        css = RAIL_CSS.read_text()
+        for sel, body in _rule_pairs(css):
+            if "rail-topbar" not in sel:
+                continue
+            assert not re.search(r"#[0-9a-fA-F]{3,8}\b", body), (
+                f"raw hex color in a topbar rule ({sel.strip()!r}) — use a --ds-* token"
+            )

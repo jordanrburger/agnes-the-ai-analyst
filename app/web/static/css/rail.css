@@ -2634,6 +2634,239 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
    left the content column as little as ~660px) also get the top-bar layout;
    above this, laptops/desktops keep the side rail with a comfortable ≥784px
    content column. */
+/* ── Third rail presentation: the horizontal topbar ──────────────────────
+ * `.rail-topbar` (stamped on the SAME `<nav class="rail">` this whole sheet
+ * already styles — see the class-assembly comment in `_app_rail.html`) lays
+ * every zone out in a 56px bar across the TOP of the page instead of a
+ * 240px (or icon-mode-collapsed) column down the left edge. No markup fork:
+ * every rule below targets a zone that already exists in the column layout,
+ * reflowed by CSS alone — the same precedent `.rail-icon-mode` set earlier
+ * in this file.
+ *
+ * Gated to `min-width: 1025px` on purpose: below it the existing
+ * narrow-width query further down already turns the rail
+ * into its own wrapping bar, unconditionally — that behaviour must not
+ * change just because an instance also chose the topbar presentation for
+ * wide viewports (tests/test_rail_topbar_mode.py::TestTopbarGatedToDesktop
+ * pins both directions: none of this leaks into that block, and none of it
+ * sits unscoped outside a `min-width: 1025px` query either).
+ *
+ * Every zone the rail can render has an explicit rule in here — positioning
+ * or hiding, either counts — checked by
+ * tests/test_rail_topbar_mode.py::TestTopbarZoneCoverage, which derives the
+ * zone list from _app_rail.html's own structure rather than a
+ * hand-maintained one a new zone could silently fall out of. The reason
+ * that matters, found the hard way in a throwaway prototype: the rail
+ * carries plain `<script>` tags between its real zones (the icon-mode
+ * bootstrap, the setup-chain skip check), and an unscoped `.rail.rail-topbar
+ * > *` rule turns each into a flex item and prints its JS source as visible
+ * text in the bar.
+ *
+ * Two things this mode does that the prototype it started from did not:
+ *
+ *   1. The conversation history (`.rail-history`) stays REACHABLE rather
+ *      than disappearing outright — `#nav-chats` (the column rail's
+ *      collapsed-only stand-in for the same region) becomes this bar's
+ *      popover launcher instead, wired by js/rail_topbar_history.js through
+ *      the rail's one shared popover implementation (js/rail_popover.js,
+ *      the same one both onboarding cards use). The empty and failed
+ *      states already live inside `#rail-history` (rail_history.js) and
+ *      need no changes here — the popover only changes where that markup is
+ *      drawn, never what is inside it.
+ *   2. `_app_rail.html` keeps this mode and the admin icon-strip
+ *      (`.rail-icon-mode`) mutually exclusive rather than combined — a
+ *      vertical column collapsed to a narrower vertical strip has no
+ *      coherent combination with a bar that is already horizontal.
+ */
+@media (min-width: 1025px) {
+    html[data-ui-layout="rail"] body:has(.rail.rail-topbar) {
+        padding-left: 0;
+        padding-top: 56px;
+        --rail-clearance: 0px;
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-topbar {
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: auto;
+        width: auto;
+        height: 56px;
+        flex-direction: row;
+        align-items: center;
+        flex-wrap: nowrap;
+        gap: 10px;
+        padding: 0 18px;
+        border-right: 0;
+        border-bottom: 1px solid var(--ds-border);
+        overflow: hidden;
+    }
+
+    /* See the section header above — these two are the rail's own inline
+       <script> tags, neither carrying a class or id, matched by element
+       type and scoped to their two actual parents (`<nav>` directly, and
+       `.rail-foot`). */
+    html[data-ui-layout="rail"] .rail.rail-topbar > script,
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-foot > script {
+        display: none;
+    }
+
+    /* Normally the ≤1024px bar's one collapsible unit (both nav zones, the
+       history and Admin, folded behind `.rail-collapse-toggle`) — here it is
+       simply the topbar's own flex row, always expanded. There is nothing
+       to collapse in a topbar: no remembered icon-mode width, and
+       `.rail-collapse-toggle` is not this bar's control (hidden below). */
+    html[data-ui-layout="rail"] .rail.rail-topbar #rail-collapsible {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        flex-wrap: nowrap;
+        gap: 6px;
+        flex: 1 1 auto;
+        min-width: 0;
+        height: auto;
+        overflow: visible;
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-logo-row {
+        order: 0;
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 0;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav-top {
+        order: 1;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav-bottom {
+        order: 2;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-admin {
+        order: 3;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-search {
+        order: 9;
+        margin-left: auto;
+        flex: 0 1 300px;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 2px;
+        margin: 0;
+        padding: 0;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-i {
+        white-space: nowrap;
+        width: auto;
+        margin: 0;
+    }
+
+    /* `#nav-chats` ("Chats") is folded away unconditionally outside
+       icon-mode (the rule near the top of this file, `.rail
+       .rail-i--collapsed-only`) — the column rail's own lists are the
+       better answer there. The topbar has no inline room for those lists
+       EITHER, but unlike a vertical strip it has room for a popover, so
+       this is the one other place the row has to stay on screen: it becomes
+       that popover's launcher (js/rail_topbar_history.js). */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-i--collapsed-only {
+        height: auto;
+        min-height: 0;
+        margin: 0;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        opacity: 1;
+        visibility: visible;
+        overflow: visible;
+        transition: none;
+    }
+
+    /* Zones with no useful form at 56px tall — exactly the classes
+       `.rail-icon-mode` already hides at the narrower column width, reused
+       rather than reinvented. `.rail-history` is the deliberate exception:
+       it does not disappear, it becomes a popover (below). */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-collapse-toggle,
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-txt,
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-title,
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-sub,
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-setupchain {
+        display: none;
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-foot {
+        order: 10;
+        flex: 0 0 auto;
+        width: auto;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted {
+        order: 8;
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 0;
+    }
+    /* The onboarding ring's panel normally opens UPWARD (anchored to the
+       foot of a column) — in a 56px-tall bar it has to open downward
+       instead, the same fix the ≤1024px block already makes for the same
+       geometry reason. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-panel {
+        bottom: auto;
+        top: calc(100% + 8px);
+    }
+
+    /* The profile row — last in the bar. Its dropdown has the identical
+       upward-anchored-by-default problem the onboarding panel does, fixed
+       the same way. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-menu {
+        order: 11;
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-menu .app-user-menu-panel {
+        bottom: auto;
+        top: calc(100% + 8px);
+    }
+
+    /* The conversation history, reachable rather than hidden — see the
+       section header above and js/rail_topbar_history.js. `#nav-chats`
+       toggles `.is-open` through the rail's one shared popover
+       implementation (window.railPopover, js/rail_popover.js); nothing here
+       reveals the panel on hover, so the `.is-closed` class that same
+       implementation also sets is an inert no-op in this mode — there is no
+       competing CSS reveal for it to suppress. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-history {
+        display: none;
+        position: fixed;
+        top: 64px;
+        left: 12px;
+        width: 320px;
+        max-height: min(70vh, 480px);
+        overflow-y: auto;
+        background: var(--ds-surface);
+        border: 1px solid var(--ds-border);
+        border-radius: 14px;
+        box-shadow: 0 12px 34px rgba(0, 0, 0, 0.16);
+        padding: 6px;
+        z-index: 60;
+        flex: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-history.is-open {
+        display: flex;
+        flex-direction: column;
+    }
+}
+
 @media (max-width: 1024px) {
     /* Selector kept in lockstep with the desktop rule above: `:has()` takes the
        specificity of its argument, so a plain `body` here would now LOSE to
@@ -2951,3 +3184,4 @@ html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-restart-setupchai
 html[data-ui-layout="rail"]:not([data-setupchain-skipped="1"]) .rail-getstarted[data-chain-alternate] {
     display: none;
 }
+

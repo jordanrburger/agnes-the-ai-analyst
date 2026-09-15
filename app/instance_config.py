@@ -858,6 +858,37 @@ def get_ui_layout() -> str:
     return "rail"
 
 
+def get_nav_style() -> str:
+    """Nav-chrome variant — ``"rail"`` (default) or ``"topbar"``.
+
+    Deliberately independent of :func:`get_ui_layout`, which stays frozen at
+    ``"rail"`` (Wave 0, 2026-08) and is not reopened by this knob — setting
+    ``nav_style`` never resurrects a second value for ``ui_layout`` or
+    changes what it returns. This is a new, separate axis a template may
+    read to pick between a fixed left rail and a horizontal top bar.
+
+    Values:
+      - ``rail``   — the fixed left-rail nav (default).
+      - ``topbar`` — a horizontal top bar (opt-in).
+
+    Resolution: ``AGNES_NAV_STYLE`` env var (Terraform-friendly) >
+    ``instance.nav_style`` in instance.yaml > ``"rail"``. Shape mirrors
+    :func:`get_instance_theme`, its nearest sibling — the same small,
+    operator-facing enum resolved env > yaml > default, with an
+    unrecognised value falling back to the default rather than
+    propagating a typo into the chrome.
+    """
+    raw = os.environ.get("AGNES_NAV_STYLE")
+    if raw is None:
+        raw = get_value("instance", "nav_style", default="rail")
+    if not isinstance(raw, str):
+        return "rail"
+    value = raw.strip().lower()
+    if value not in ("rail", "topbar"):
+        return "rail"
+    return value
+
+
 def get_home_automode_visibility() -> bool:
     """Whether /home renders the "Step 3 — turn on auto-accept mode"
     install-block. /home recommends launching with

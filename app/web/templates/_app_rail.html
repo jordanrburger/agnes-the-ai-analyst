@@ -117,7 +117,31 @@
    present adds it, absent removes it. Same division of labour as
    `.rail-icon-mode` directly above — the server supplies the value that has to
    be right before paint, and script owns the truth. #}
-<nav class="rail{% if _admin_page %} rail-icon-mode rail-strip-only{% endif %}" aria-label="Primary"
+{# A third PRESENTATION of this exact same DOM: `.rail-topbar` lays every zone
+   out in a 56px horizontal bar across the top of the page instead of a 240px
+   (or icon-mode-collapsed) column down the left edge. Same precedent as
+   `.rail-icon-mode` right above — one class on this `<nav>`, the server
+   supplies the value for first paint, no markup forks anywhere below. The
+   value itself (`nav_style`) is not this file's concern: it is read here
+   with a safe default (absent or anything other than the literal `"topbar"`
+   leaves the rail exactly as it renders today), and whatever resolves it —
+   instance config today — is free to change without touching this template.
+
+   Mutually exclusive with the admin icon-strip above, not layered on top of
+   it: `.rail-icon-mode` collapses a VERTICAL column to a narrower vertical
+   strip, which has no coherent combination with a HORIZONTAL bar that is
+   already 56px tall. An instance that chose the topbar presentation keeps it
+   on /admin too, rather than admin pages alone reverting to a squeezed
+   hybrid nobody asked for.
+
+   Every zone this rail can render has an explicit rule for this mode in
+   rail.css (`tests/test_rail_topbar_mode.py::TestTopbarZoneCoverage`,
+   derived from this file's own structure rather than a hand-maintained list
+   a new zone could silently miss) — the load-bearing lesson from a
+   throwaway prototype: an unscoped `.rail.rail-topbar > *` rule turns the
+   inline `<script>` tags below into flex items and prints their source as
+   visible text in the bar. #}
+<nav class="rail{% if _admin_page and nav_style != 'topbar' %} rail-icon-mode rail-strip-only{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}" aria-label="Primary"
      data-rail-context="{{ 'admin' if _admin_page else 'app' }}">
     <script>
       (function () {
@@ -1195,6 +1219,14 @@
 {% if can_chat %}
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
+{# Topbar-only: opens `#rail-history` as a popover off `#nav-chats` instead
+   of leaving it folded away, using the same window.railPopover this file's
+   two onboarding cards already share. Self-guards on `.rail-topbar` being
+   present, so loading it here (same gate as rail_history.js, since there is
+   nothing for it to wire without `#rail-history`) is a no-op under the
+   column layout. See rail.css's "Third rail presentation" section and
+   js/rail_topbar_history.js. #}
+<script src="{{ static_url('js/rail_topbar_history.js') }}" defer></script>
 {% endif %}
 {# Mounts the onboarding checklist into the card's popover on rail pages
    OTHER than /chat (there chat.js's initChatOnboarding already renders it, with

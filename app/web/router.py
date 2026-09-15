@@ -54,6 +54,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_nav_style,
     get_news_enabled,
     get_onboarding_enabled,
     get_privacy_policy_url,
@@ -7273,6 +7274,13 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "workspace_dir": get_workspace_dir_name(),
         "workspace_launcher_word": get_workspace_launcher_word(),
         "instance_theme": get_instance_theme(),
+        # Nav-chrome variant ("rail" default | "topbar") — independent of the
+        # frozen `ui_layout` knob (see get_ui_layout()'s docstring). Set here,
+        # not only in _build_context, same reasoning as instance_theme above:
+        # this dict is composed into _build_context's context too (#996), so
+        # a chrome-consuming template gets the key on every page that renders
+        # chrome, not only the heavier _build_context ones.
+        "nav_style": get_nav_style(),
         # Resolved to a ready-to-use `<link rel="icon">` href (env/YAML
         # value as-is for a data:/absolute URL, otherwise static_url()-
         # wrapped) — see get_instance_favicon(). Set here, not duplicated in

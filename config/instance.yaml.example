@@ -65,6 +65,12 @@ instance:
                                      # AGNES_UI_LAYOUT) to anything is ignored, with a
                                      # one-time startup warning; kept only so an older
                                      # instance.yaml still boots.
+  # nav_style: "rail"                # Nav-chrome variant: rail (default, fixed left
+                                     # sidebar) | topbar (horizontal bar). Independent of
+                                     # `ui_layout` above (which stays frozen at "rail" and
+                                     # is not reopened by this knob) — a typo or any other
+                                     # unrecognised value falls back to "rail". Env
+                                     # override: AGNES_NAV_STYLE.
   # workspace_dir: "FoundryAI"       # Filesystem-safe folder name for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from
                                      # `brand` by stripping non-alphanumerics ("Foundry AI" ->
