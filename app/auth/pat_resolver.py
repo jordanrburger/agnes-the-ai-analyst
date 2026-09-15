@@ -53,20 +53,26 @@ ResolutionReason = Literal[
 # against. Everything else — legacy `/api/*`, `/git/`, `/marketplace.zip`,
 # and the `/api/v1/agents` *management* verbs (those use session auth) —
 # hard-rejects with "agent_pat_wrong_surface". Tuple (not a set) because it
-# is consumed via ``str.startswith(prefixes_tuple)``.
+# is consumed via ``str.startswith(prefixes_tuple)``. Every entry is bounded
+# with a trailing `/` so a future sibling path (`/api/v1/agents-admin`, say)
+# can never match by accident.
 #
-# `/api/library` (exact, no trailing slash — the route has no sub-path) was
-# added for the desktop-web IA parity design: `app.auth_context`'s own
-# docstring says `GET /api/library` "can be called from inside an agent
-# turn (@delegate), which resolves to an AgentPrincipal" — a claim that was
-# untestable, and untrue in practice, while this allowlist rejected every
-# agent PAT before `get_current_user` ever ran. The row set an agent PAT
-# gets back is still RBAC-scoped to the agent's own intersection
-# (`app/library_model.py::build_library_model`'s `auth.user` handling), and
-# `_access_block` already narrows every mutation action to
-# `interactive_session_required` for this credential kind — this entry only
-# makes the READ half of that design reachable.
-_AGENT_PAT_ALLOWED_PREFIXES = ("/api/v1/agents/", "/api/v1/sessions/", "/api/v1/jobs/", "/api/library")
+# `/api/library` was tried here in a prior round and REMOVED (task-2-rereview
+# NEW-1, ruling): an agent PAT (`typ="agent_pat"`) never becomes an
+# `AgentPrincipal` — `resolve_token_to_user` only builds one for
+# `typ="agent_session"` (the live @delegate turn's own credential, which
+# never reaches this allowlist check at all — it is gated on `typ ==
+# "agent_pat"` a few lines below). A durable agent PAT resolves through the
+# generic user-dict branch and hands back the OWNER's full identity with no
+# scope intersection applied — `build_library_model` passes that dict
+# straight to `get_accessible_tables`, `readable_semantic_model_rows`, etc.
+# (`app/library_model.py`), so admitting it here would read the owner's
+# WHOLE Library, not the agent's `selected` scope. Spec principle 3: a
+# weaker credential gets a documented SUBSET, never more — and the desktop
+# never authenticates `GET /api/library` with an agent PAT in the first
+# place. `GET /api/library` with an agent PAT is therefore
+# `agent_pat_wrong_surface` (403), same as any other unlisted route.
+_AGENT_PAT_ALLOWED_PREFIXES = ("/api/v1/agents/", "/api/v1/sessions/", "/api/v1/jobs/")
 
 # JWT `typ` values that live in `personal_access_tokens` and must run the
 # same DB-backed validity chain (revoked/expired/unknown/hash-mismatch +

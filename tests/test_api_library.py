@@ -238,22 +238,29 @@ def test_credential_kind_is_stack_pat_for_a_stack_surface_pat(client):
     assert r.json()["generated_for"]["credential"] == "stack_pat"
 
 
-def test_credential_kind_is_agent_pat_and_rows_are_not_wider_than_the_owners(client):
+def test_agent_pat_is_refused_403_not_a_scoped_read(client):
+    """task-2-rereview.md NEW-1 (ruling): an agent PAT (`typ="agent_pat"`)
+    never becomes an `AgentPrincipal` — only a live `agent_session` token
+    does (`app/auth/pat_resolver.py`) — so a durable agent PAT resolving
+    through the generic user-dict branch would read its OWNER's whole
+    Library with no scope intersection applied. Spec principle 3: a weaker
+    credential gets a documented SUBSET, never more; the desktop never
+    authenticates this route with an agent PAT in the first place. Replaces
+    the previous "rows are not wider than the owner's" test, whose `<=`
+    assertion was satisfied by equality and proved no containment at all."""
     from src.repositories import agents_repo
 
     agent = agents_repo().get_or_create_default("analyst1")
     token = _mint_agent_pat("analyst1", "analyst@test.com", agent["id"])
     r = client["client"].get("/api/library", headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 200, r.text
-    agent_body = r.json()
-    assert agent_body["generated_for"]["credential"] == "agent_pat"
-
-    session_body = _get(client)
-
-    def _row_count(body: dict) -> int:
-        return sum(len(s["rows"]) for t in body["tabs"] for s in t["sections"])
-
-    assert _row_count(agent_body) <= _row_count(session_body)
+    # The ruling calls this "403"; the actual mechanism is
+    # `resolve_token_to_user` returning `agent_pat_wrong_surface`, which
+    # `get_current_user` maps to a blanket 401 for every resolution failure
+    # (same status a wrong/expired/revoked token gets) — there is no 403
+    # path here to reach. What matters, and what this test actually pins,
+    # is that the request is REFUSED, not answered with owner-wide rows.
+    assert r.status_code == 401, r.text
+    assert r.json()["detail"] == "Agent token not valid on this surface"
 
 
 def test_instance_id_is_stable_across_calls(client):
@@ -279,6 +286,46 @@ def test_instance_id_is_stable_across_processes(tmp_path, monkeypatch):
     ).stdout.strip()
     assert first and first == second
     assert (tmp_path / "state" / ".instance_id").read_text().strip() == first
+
+
+def test_concurrent_first_boot_calls_yield_one_id(tmp_path, monkeypatch):
+    """task-2-rereview.md residual on Finding 4: the read-or-create was not
+    atomic — two callers racing on a truly fresh STATE_DIR could each
+    `write_text` their own uuid4 and the last writer wins, so two replicas
+    booting together could report DIFFERENT ids. `O_CREAT | O_EXCL` makes
+    exactly one opener win; every other caller must read back the winner's
+    value, never write its own. A `threading.Barrier` forces every thread
+    to reach the `os.open` call at (as close to) the same instant."""
+    import threading
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_INSTANCE_ID", raising=False)
+    monkeypatch.delenv("STATE_DIR", raising=False)
+
+    from app.instance_config import _persisted_instance_id
+
+    n = 12
+    barrier = threading.Barrier(n)
+    results: list[str] = [""] * n
+    errors: list[BaseException] = []
+
+    def _call(i: int) -> None:
+        try:
+            barrier.wait(timeout=5)
+            results[i] = _persisted_instance_id()
+        except BaseException as exc:  # noqa: BLE001 - surfaced via `errors` below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_call, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not errors, errors
+    assert all(results), "every caller must get a non-empty id"
+    assert len(set(results)) == 1, f"concurrent first boots diverged: {set(results)}"
+    assert (tmp_path / "state" / ".instance_id").read_text().strip() == results[0]
 
 
 def test_instance_id_configured_in_yaml_wins_over_the_persisted_file(tmp_path, monkeypatch):

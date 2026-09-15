@@ -1089,9 +1089,33 @@ def _persisted_instance_id() -> str:
         value = path.read_text().strip()
         if value:
             return value
-    value = uuid.uuid4().hex
+    # Atomic first-boot creation (task-2-rereview.md, residual on Finding 4):
+    # two processes racing to create this file on a truly fresh STATE_DIR
+    # (two replicas booting together, or two threads in one process) must
+    # converge on ONE id, not each mint their own and let the last
+    # `write_text` win. `O_CREAT | O_EXCL` makes the create atomic at the
+    # OS level — exactly one opener wins it; every loser gets `FileExistsError`
+    # and reads back whatever the winner wrote instead of generating its own.
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(value)
+    value = uuid.uuid4().hex
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        # Lost the race — the winner's file exists now (or is still being
+        # written; retry the read a few times rather than trusting a single
+        # read of a possibly-empty, in-progress file).
+        import time
+
+        for _ in range(50):
+            existing = path.read_text().strip()
+            if existing:
+                return existing
+            time.sleep(0.02)
+        raise RuntimeError(f"instance id file {path} exists but never became readable")
+    try:
+        os.write(fd, value.encode())
+    finally:
+        os.close(fd)
     logger.info("Generated instance id -> %s (set AGNES_INSTANCE_ID to use a fixed value)", path)
     return value
 
