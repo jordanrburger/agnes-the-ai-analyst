@@ -898,6 +898,10 @@ def _config_proxy() -> type:
         # reads it off `config` rather than the `instance_brand` context key,
         # because the partial renders on chromes whose builders don't set it.
         INSTANCE_BRAND = get_instance_brand()
+        # Empty unless the operator set instance.privacy_policy_url — the
+        # footer/pre-auth privacy link renders a plain external link to it
+        # (never our in-app modal, see _privacy_modal.html) when set.
+        PRIVACY_POLICY_URL = get_privacy_policy_url()
         LOGO_SVG = get_instance_logo_svg()
         # The mark for slots a lockup does not fit (the rail's collapsed
         # strip). Only read where LOGO_SVG is set — see the resolver.
