@@ -31,11 +31,46 @@ def _edge_key(fact: dict) -> _Key:
     return ("edge", fact.get("src"), fact.get("type"), fact.get("dst"))
 
 
+def _is_edge(fact: dict) -> bool:
+    """An edge fact carries both endpoints; everything else is a node."""
+    return "src" in fact and "dst" in fact
+
+
+def _cites_only_known_docs(fact: dict, known_doc_ids: set[str]) -> bool:
+    """False if any evidence quote cites a doc_id outside the corpus.
+
+    A model can hallucinate a citation to a document that was never part of
+    the run; such a candidate must never reach a human reviewer or the gold
+    set, so it is dropped before merging rather than merely flagged.
+    """
+    return all(ev.get("doc_id") in known_doc_ids for ev in fact.get("evidence") or [])
+
+
 def bootstrap(per_model: dict[str, list[dict]], *, docs: list[Document]) -> dict[str, Any]:
-    """Merge each model's facts into candidates tagged with who proposed them."""
+    """Merge each model's facts into candidates tagged with who proposed them.
+
+    Each model's list is filtered and split by shape before merging: a
+    candidate citing a doc_id absent from `docs` is dropped, then what
+    remains is routed to the node-shaped or edge-shaped bucket (an edge
+    carries both `src` and `dst`; everything else is a node). Splitting
+    first means node candidates and edge candidates never contend for the
+    same merge key.
+    """
+    known_doc_ids = {d.doc_id for d in docs}
+    nodes_per_model: dict[str, list[dict]] = {}
+    edges_per_model: dict[str, list[dict]] = {}
+    for model_key, facts in per_model.items():
+        nodes: list[dict] = []
+        edges: list[dict] = []
+        for fact in facts:
+            if not _cites_only_known_docs(fact, known_doc_ids):
+                continue
+            (edges if _is_edge(fact) else nodes).append(fact)
+        nodes_per_model[model_key] = nodes
+        edges_per_model[model_key] = edges
     return {
-        "nodes": _merge_candidates(per_model, _node_key),
-        "edges": _merge_candidates(per_model, _edge_key),
+        "nodes": _merge_candidates(nodes_per_model, _node_key),
+        "edges": _merge_candidates(edges_per_model, _edge_key),
     }
 
 
@@ -57,15 +92,21 @@ def _merge_candidates(per_model: dict[str, list[dict]], key_of: Callable[[dict],
 
 
 def merge_gold(existing: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
-    """Fold newly bootstrapped candidates into an existing gold file WITHOUT
-    disturbing anything already reviewed."""
+    """Fold newly bootstrapped candidates into an existing gold file.
+
+    A reviewed fact is frozen: kept exactly as it is, never re-proposed or
+    overwritten by a later bootstrap. An unreviewed fact is refreshed by the
+    freshly proposed one instead — its evidence and `_agreement` (which
+    drives review ordering) must be able to reflect a later run's
+    corroboration, or the ordering never improves as the corpus grows.
+    """
     out: dict[str, Any] = {"nodes": [], "edges": []}
     for bucket, key_of in (("nodes", _node_key), ("edges", _edge_key)):
-        by_key = {key_of(f): f for f in existing.get(bucket) or []}
+        merged: dict[_Key, dict] = {key_of(f): f for f in existing.get(bucket) or []}
         for fact in new.get(bucket) or []:
             k = key_of(fact)
-            if k in by_key and by_key[k].get("_reviewed"):
-                continue  # a reviewed fact is never re-proposed or overwritten
-            by_key.setdefault(k, fact)
-        out[bucket] = list(by_key.values())
+            if k in merged and merged[k].get("_reviewed"):
+                continue  # reviewed facts are frozen
+            merged[k] = fact  # new or unreviewed: the latest proposal wins
+        out[bucket] = list(merged.values())
     return out
