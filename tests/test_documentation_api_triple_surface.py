@@ -325,6 +325,29 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
+    # Publications (spec 2026-09-15, plan Task 6). One cohort row per PATH
+    # (`_live_surface_paths` collapses methods), matching the MCP foundation
+    # tool list of spec §15: publication_create/update/propose/promote/get/
+    # list/versions/diff/comments/comment/share, design_system_list/get.
+    # The CLI (`agnes publish ...` / `agnes design-system ...`, Task 9) and
+    # the MCP tools themselves (Task 10) are NOT implemented by this task —
+    # `test_cli_subcommands_registered` / `test_mcp_tools_registered` stay
+    # red for these rows until those two tasks land; this row's job today is
+    # only to keep `test_new_endpoints_are_classified` honest about intent.
+    "/api/publications": ("publish list", "publication_list"),
+    "/api/publications/{publication_id}": ("publish show", "publication_get"),
+    "/api/publications/{publication_id}/versions": ("publish propose", "publication_propose"),
+    "/api/publications/{publication_id}/versions/{number}/promote": ("publish promote", "publication_promote"),
+    "/api/publications/{publication_id}/diff/{spec}": ("publish diff", "publication_diff"),
+    "/api/publications/{publication_id}/comments": ("publish comments", "publication_comments"),
+    "/api/design-systems": ("design-system list", "design_system_list"),
+    "/api/design-systems/{ref}": ("design-system show", "design_system_get"),
+    # Publications GC (Task 8, spec §6, §18) — REST landed here; CLI
+    # (`agnes admin publications gc`, Task 9) and MCP (`admin_publications_gc`,
+    # Task 10) land in later tasks of the same plan. This entry is
+    # deliberately red until both follow-on tasks register their surface —
+    # the cohort is the ratchet that keeps them honest, not a note-to-self.
+    "/api/admin/publications/gc": ("admin publications gc", "admin_publications_gc"),
 }
 
 
@@ -2222,6 +2245,85 @@ _EXEMPT: dict[str, str] = {
         "a live agent a tool that reads back the whole corpus (other users' "
         "conversations, tool call bodies) under the content-export policy is a "
         "bulk admin export, not an agent-facing query"
+    ),
+    # Publications (spec 2026-09-15, plan Task 6) — the write/admin/guest
+    # verbs spec §14 gives a CLI subcommand but spec §15 does NOT give a
+    # matching MCP foundation tool (the 13-tool list is read/propose/share
+    # only). REST-only for classification purposes until Task 9's CLI
+    # lands; no agent-facing MCP lever is planned for any of these.
+    "/api/publications/{publication_id}/visibility": (
+        "agnes publish visibility (Task 9 CLI); no MCP tool — spec §15's foundation "
+        "tools cover read/propose/share only, not the owner-only settings"
+    ),
+    "/api/publications/{publication_id}/password": (
+        "agnes publish password (Task 9 CLI); no MCP tool, same reasoning as visibility above"
+    ),
+    "/api/publications/{publication_id}/rotate-link": (
+        "agnes publish rotate-link (Task 9 CLI); no MCP tool — burning a public link is "
+        "an owner action, not something an agent should be able to trigger"
+    ),
+    "/api/publications/{publication_id}/restore": (
+        "agnes publish restore (Task 9 CLI); no MCP tool for the trash/restore lifecycle"
+    ),
+    "/api/publications/{publication_id}/purge": (
+        "agnes publish purge (Task 9 CLI); irreversible delete, deliberately no MCP tool"
+    ),
+    "/api/publications/{publication_id}/versions/{number}": (
+        "agnes publish show <n> / reject (Task 9 CLI); no MCP tool for a single version or "
+        "for reject — publication_versions (the /versions list path, already in _COHORT) "
+        "is the MCP-visible read"
+    ),
+    "/api/publications/{publication_id}/head": (
+        "agnes publish head (Task 9 CLI); no MCP tool — pinning the head is a manager setting"
+    ),
+    "/api/publications/{publication_id}/comments/{thread_id}/replies": (
+        "agnes publish comment --thread <id> (Task 9 CLI); no separate MCP tool — "
+        "publication_comment (spec §15) covers opening a new thread only"
+    ),
+    "/api/publications/{publication_id}/comments/{thread_id}/resolve": (
+        "agnes publish resolve (Task 9 CLI); no MCP tool for resolving a thread"
+    ),
+    "/api/publications/{publication_id}/comments/{thread_id}": (
+        "agnes publish comment delete (Task 9 CLI); no MCP tool for deleting a thread"
+    ),
+    "/api/publications/{publication_id}/invitations": (
+        "agnes publish invite (Task 9 CLI); guest invitations are a human workflow, "
+        "deliberately no MCP tool"
+    ),
+    "/api/publications/{publication_id}/invitations/{invitation_id}": (
+        "agnes publish invite --revoke (Task 9 CLI); same reasoning as the invitations "
+        "list above"
+    ),
+    "/api/admin/publications/usage": (
+        "agnes admin publications usage (Task 9 CLI, admin-only); no MCP tool — storage "
+        "visibility is an operator surface, not an agent one"
+    ),
+    "/api/admin/publications/{publication_id}/transfer-ownership": (
+        "agnes admin publications transfer-ownership (Task 9 CLI, admin-only); no MCP "
+        "tool, same reasoning as usage above"
+    ),
+    "/api/design-systems/{ref}/versions": (
+        "agnes design-system version (Task 9 CLI); design_system_list/get (spec §15) "
+        "are read-only, no MCP write tool for a new bundle version"
+    ),
+    "/api/design-systems/{ref}/fork": (
+        "agnes design-system fork (Task 9 CLI); no MCP tool, same reasoning as versions above"
+    ),
+    "/api/design-systems/{ref}/versions/{number}": (
+        "agnes design-system delete (Task 9 CLI, covers one version or the whole system); "
+        "no MCP tool"
+    ),
+    # The chat/Library "Publish" actions reuse publication_create's shape
+    # once it exists (spec §15) but the file-selection step itself is a
+    # web/CLI affordance, not a distinct agent-facing tool.
+    "/api/chat/sessions/{chat_id}/files/publish": (
+        "the chat Files panel's Publish action; publication_create (Task 10 MCP) covers "
+        "publishing new content directly, this convenience endpoint (source = an existing "
+        "session file) is web/CLI-only"
+    ),
+    "/api/collections/{collection_id}/files/{file_id}/publish": (
+        "the Library file detail page's Publish action; same reasoning as the chat "
+        "publish endpoint above"
     ),
 }
 

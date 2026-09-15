@@ -31,6 +31,7 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
@@ -85,6 +86,16 @@ from src.models.misc import (
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.publications import (
+    Publication,
+    PublicationBlobDeletion,
+    PublicationCommentReply,
+    PublicationCommentThread,
+    PublicationCounter,
+    PublicationGrant,
+    PublicationInvitation,
+    PublicationVersion,
+)
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -156,6 +167,8 @@ __all__ = [
     "DataPackageSemanticModel",
     "DataPackageTable",
     "DataPackageTool",
+    "DesignSystem",
+    "DesignSystemVersion",
     "Edge",
     "EdgeCollectionMembership",
     "ExportWatermark",
@@ -205,6 +218,14 @@ __all__ = [
     "OntologyDraft",
     "PendingCode",
     "PersonalAccessToken",
+    "Publication",
+    "PublicationBlobDeletion",
+    "PublicationCommentReply",
+    "PublicationCommentThread",
+    "PublicationCounter",
+    "PublicationGrant",
+    "PublicationInvitation",
+    "PublicationVersion",
     "Recipe",
     "ResourceGrant",
     "ResourceSourceTag",

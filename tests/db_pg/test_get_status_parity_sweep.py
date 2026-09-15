@@ -166,6 +166,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "llm_calls_repo() / chat_message_feedback_repo() are PG-only (A3 ratchet) "
         "-- DuckDB has no implementation to resolve; see src/repositories/llm_calls_pg.py"
     ),
+    # Publications (spec 2026-09-15, plan Task 6) -- every route resolves
+    # `_service()`, which builds `publications_repo()` (PG-only) FIRST --
+    # DuckDB -> typed 501 before anything else runs.
+    "GET /api/publications": "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py",
+    "GET /api/admin/publications/usage": (
+        "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py"
+    ),
+    # Design systems (spec §12) -- `_repo` resolves `design_systems_repo()`
+    # (PG-only) before the handler body runs.
+    "GET /api/design-systems": (
+        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
+    ),
 }
 
 # A different shape of the same A3 divergence: `/me/issues` and `/admin/issues`

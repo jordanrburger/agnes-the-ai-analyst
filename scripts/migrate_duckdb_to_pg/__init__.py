@@ -165,6 +165,15 @@ _PK_COLUMNS: Dict[str, List[str]] = {
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],
+    # publications (0122) — PG-only with no DuckDB source; a version is keyed
+    # by (publication, number), a grant by (publication, group), and a quota
+    # counter by (scope, key, bucket) because the time bucket IS part of its
+    # identity. The parent `publications`, the comment tables, the invitations
+    # and the deletion outbox all keep a plain "id" PK and need no entry.
+    "publication_versions": ["publication_id", "number"],
+    "publication_grants": ["publication_id", "group_id"],
+    "publication_counters": ["scope", "key", "bucket"],
+    "design_system_versions": ["design_system_id", "number"],
 }
 
 

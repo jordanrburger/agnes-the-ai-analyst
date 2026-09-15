@@ -721,6 +721,10 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.issues import router as issues_router
+from app.api.publications import router as publications_router
+from app.api.publication_comments import router as publication_comments_router
+from app.api.design_systems import router as design_systems_router
+from app.api.publications_admin import router as publications_admin_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
@@ -732,6 +736,7 @@ from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_adoption import router as admin_adoption_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
+from app.api.publications_gc import router as publications_gc_router
 from app.api.db_state import router as db_state_router
 from app.api.admin_analytics import router as admin_analytics_router
 from app.marketplace_server.router import router as marketplace_server_router
@@ -1098,6 +1103,10 @@ async def lifespan(app):
     from app.startup_guards import validate_deployment
 
     validate_deployment()
+
+    from app.startup_guards import validate_publications
+
+    validate_publications()
 
     # Opt-in OTLP trace export (docs/observability.md → "OpenTelemetry
     # export"). Idempotent: setup_logging already tried at import; this
@@ -2845,6 +2854,16 @@ def create_app() -> FastAPI:
 
     app.add_middleware(DataAppSubdomainMiddleware)
 
+    # Publications host (spec 2026-09-15 §8): a request whose `Host` is
+    # `publications.host` is tagged and rewritten onto the internal `/_pub`
+    # prefix that `app/api/publications_reader.py` owns. Same pure-ASGI shape
+    # and the same reason as the data-apps rewrite above — the reader streams
+    # author HTML, so nothing here may buffer a body. Inert when
+    # `publications.host` is unset (the default).
+    from app.publications.host_middleware import PublicationsHostMiddleware
+
+    app.add_middleware(PublicationsHostMiddleware)
+
     # Read-only "view this page as another user" (app/auth/view_as.py): stamp
     # the request-scoped ticket, and refuse every non-GET/HEAD request (and
     # every WebSocket handshake) while one is active. Pure ASGI, so it covers
@@ -3329,6 +3348,13 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    # Publications (spec 2026-09-15, plan Task 6) -- PG-only, same
+    # registration shape as issues_router just above: unconditional, the
+    # PG-only repos answer the typed 501 on a DuckDB-backed instance.
+    app.include_router(publications_router)
+    app.include_router(publication_comments_router)
+    app.include_router(design_systems_router)
+    app.include_router(publications_admin_router)
     # Block 3 of #1707: the ONE scheduled refresh over registered
     # `semantic_sources` (git/upload/connection kinds). The Keboola and
     # Databricks refresh endpoints it replaced are gone; their sources are
@@ -3345,6 +3371,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_dashboard_router)
     app.include_router(admin_adoption_router)
     app.include_router(admin_upgrade_freeze_router)
+    app.include_router(publications_gc_router)
     app.include_router(admin_contributed_skills_router)
     app.include_router(db_state_router)
     app.include_router(admin_analytics_router)
@@ -3390,6 +3417,14 @@ def create_app() -> FastAPI:
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the
     # holding page. See app/api/data_apps_proxy.py.
     app.include_router(data_apps_proxy_router)
+
+    # The publications reader host. Registered unconditionally: every route
+    # depends on the scope tag PublicationsHostMiddleware sets, so on the main
+    # origin the whole `/_pub` prefix answers 404 (and does so by route
+    # dependency rather than by whether the feature happens to be enabled).
+    from app.api.publications_reader import router as publications_reader_router
+
+    app.include_router(publications_reader_router)
 
     # Authenticated Swagger / ReDoc / OpenAPI JSON — requires a valid session
     # so the full admin API surface is not visible to unauthenticated callers.

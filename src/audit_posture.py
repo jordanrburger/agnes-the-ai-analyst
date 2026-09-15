@@ -775,6 +775,69 @@ POSTURE: dict[str, str] = {
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
+    # -- app.api.publications / publication_comments / design_systems /
+    # publications_admin (spec 2026-09-15, plan Task 6) -------------------
+    "POST /api/publications": "publication.create",
+    "PATCH /api/publications/{publication_id}": "publication.settings.update",
+    "PUT /api/publications/{publication_id}/visibility": "publication.visibility.update",
+    "PUT /api/publications/{publication_id}/password": "publication.password.set",
+    "DELETE /api/publications/{publication_id}/password": "publication.password.clear",
+    "POST /api/publications/{publication_id}/rotate-link": "publication.link.rotate",
+    "DELETE /api/publications/{publication_id}": "publication.trash",
+    "POST /api/publications/{publication_id}/restore": "publication.restore",
+    "DELETE /api/publications/{publication_id}/purge": "publication.purge",
+    "POST /api/publications/{publication_id}/versions": "publication.version.submit",
+    "POST /api/publications/{publication_id}/versions/{number}/promote": "publication.version.promote",
+    # Reject (withdraw a proposal) is the primary/success branch; deleting a
+    # LIVE version is the other branch this same route reaches and writes
+    # its own real "publication.version.delete" row on that path.
+    "DELETE /api/publications/{publication_id}/versions/{number}": "publication.version.reject",
+    "PUT /api/publications/{publication_id}/head": "publication.head.pin",
+    "POST /api/publications/{publication_id}/comments": "publication.comment.create",
+    "POST /api/publications/{publication_id}/comments/{thread_id}/replies": "publication.comment.reply",
+    "POST /api/publications/{publication_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
+    "DELETE /api/publications/{publication_id}/comments/{thread_id}": "publication.comment.delete",
+    "POST /api/publications/{publication_id}/invitations": "publication.invitation.create",
+    "DELETE /api/publications/{publication_id}/invitations/{invitation_id}": "publication.invitation.revoke",
+    "POST /api/admin/publications/{publication_id}/transfer-ownership": "publication.ownership.transfer",
+    "POST /api/design-systems": "design_system.create",
+    "PUT /api/design-systems/{ref}": "design_system.update",
+    "DELETE /api/design-systems/{ref}": "design_system.delete",
+    "POST /api/design-systems/{ref}/versions": "design_system.version",
+    "POST /api/design-systems/{ref}/fork": "design_system.fork",
+    # One bundle version of a design system, not the whole row -- no
+    # separate cataloged action exists for that narrower scope, so it
+    # shares "design_system.delete" with the whole-row DELETE above.
+    "DELETE /api/design-systems/{ref}/versions/{number}": "design_system.delete",
+    # The chat/Library "Publish" actions -- same effect as POST
+    # /api/publications above (a new publication, version 1), just sourced
+    # from an existing file instead of an inline body.
+    "POST /api/chat/sessions/{chat_id}/files/publish": "publication.create",
+    "POST /api/collections/{collection_id}/files/{file_id}/publish": "publication.create",
+    # -- app.api.publications_gc -------------------------------------------
+    "POST /api/admin/publications/gc": "publication.gc",
+    # -- app.api.publications_reader (host) --------------------------------
+    # The publications host (spec 2026-09-15 §8). Paths carry the internal
+    # `/_pub` prefix the host middleware rewrites onto; they are unreachable
+    # on the main origin (every route depends on the host scope tag).
+    #
+    # The four comment mutations write their OWN row through `_audit_comment`,
+    # which says what the fallback middleware cannot: which thread, and
+    # whether the writer was a guest (a guest has no user id, so the fallback
+    # would attribute the row to nobody). Never both — the middleware only
+    # fires when the handler wrote nothing.
+    "POST /_pub/p/{share_id}/comments": "publication.comment.create",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "publication.comment.reply",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
+    "DELETE /_pub/p/{share_id}/comments/{thread_id}": "publication.comment.delete",
+    # A successful unlock is a real, security-relevant effect (this browser
+    # proved it knows the password), so it is cataloged rather than exempt.
+    # FAILED attempts are deliberately not audited: the surface is anonymous
+    # by design, so a row per wrong guess is attributable to nobody and is
+    # exactly the flood spec §17 calls out -- the two rate limits (per IP,
+    # and the per-publication hourly counter) are what actually bound
+    # guessing, and they are counters, not log lines.
+    "POST /_pub/p/{share_id}/unlock": "publication.unlock",
 }
 
 
@@ -1597,6 +1660,82 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
+    # -- app.api.publications / publication_comments / design_systems /
+    # publications_admin (spec 2026-09-15, plan Task 6) -------------------
+    "GET /api/publications": "publication.read",
+    "GET /api/publications/{publication_id}": "publication.read",
+    "GET /api/publications/{publication_id}/versions": "publication.read",
+    "GET /api/publications/{publication_id}/versions/{number}": "publication.read",
+    "GET /api/publications/{publication_id}/diff/{spec}": "publication.read",
+    "GET /api/publications/{publication_id}/comments": "publication.read",
+    "GET /api/publications/{publication_id}/invitations": "publication.read",
+    "GET /api/admin/publications/usage": "publication.usage",
+    # No cataloged read action exists for design systems (only their four
+    # mutations do -- src.audit_events.CATALOG); the catalogue is readable
+    # by every signed-in user (spec section 12) with nothing sensitive in a
+    # listing, so these are UI-support reads rather than a new action.
+    "GET /api/design-systems": "exempt:ui_support",
+    "GET /api/design-systems/{ref}": "exempt:ui_support",
+    # -- app.api.publications_reader (host) --------------------------------
+    # Spec §17 decides this whole surface: reader-host page views are
+    # `exempt:noise`, counted by statistics rather than by one audit row per
+    # anonymous view -- a published link is meant to be read by many people
+    # many times, and a row each would drown the trail that matters. That
+    # covers every representation of the document (the page, /raw, a specific
+    # version, the review frame, the Markdown export): they are all the same
+    # act of reading one link.
+    "GET /_pub/p/{share_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
+    "GET /_pub/p/{share_id}/source": "exempt:noise",
+    "GET /_pub/p/{share_id}/review": "exempt:noise",
+    "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
+    # Two exceptions to that blanket, and they are the repo-wide read
+    # policy's, not this spec's: a DOWNLOAD and a BUNDLE always get a real
+    # action (tests/test_audit_read_posture.py::test_sensitive_reads_are_
+    # not_exempt enforces it). An anonymous reader still produces no row --
+    # there is no identity to attribute one to -- so the flood spec §17
+    # worries about does not materialise from these two either.
+    "GET /_pub/p/{share_id}/export/markdown": "publication.read",
+    "GET /_pub/p/{share_id}/meta": "exempt:noise",
+    "GET /_pub/p/{share_id}/live": "exempt:noise",
+    "GET /_pub/p/{share_id}/versions": "exempt:noise",
+    "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
+    "GET /_pub/p/{share_id}/comments": "exempt:noise",
+    "GET /_pub/p/{share_id}/guest": "exempt:noise",
+    # The design-system gallery and its machine endpoints are brand
+    # presentation, public on the host by design (spec §12).
+    "GET /_pub/ds": "exempt:noise",
+    "GET /_pub/ds/{ref}": "exempt:noise",
+    "GET /_pub/ds/{ref}/versions": "exempt:noise",
+    "GET /_pub/ds/{ref}/bundle": "design_system.read",
+    "GET /_pub/ds/{ref}/tokens": "exempt:noise",
+    "GET /_pub/ds/{ref}/css": "exempt:noise",
+    "GET /_pub/ds/{ref}/starter": "exempt:noise",
+    "GET /_pub/ds/{ref}/guidance": "exempt:noise",
+    "GET /_pub/health": "exempt:health",
+    "GET /_pub/llms.txt": "exempt:static",
+    "GET /_pub/context": "exempt:static",
+    "GET /_pub/_static/{name}": "exempt:static",
+    # The one reader-host GET that is NOT a read: redeeming the handoff code
+    # mints a 12-hour viewer session, so it declares the auth action and the
+    # handler writes that row itself (with the host, never the code or the
+    # nonce).
+    "GET /_pub/_handoff": "publication.viewer_session",
+    # -- app.web.router (publications handoff, main origin) ----------------
+    # Step 2 of the handoff only MINTS a 60-second code. The row worth having
+    # is written where the outcome is known -- at redemption on the host,
+    # above -- because a code that is minted and never redeemed is not a
+    # session, and auditing both ends would put two rows on every sign-in.
+    "GET /publications/handoff": "exempt:noise",
+    # -- app.web.router publications pages (plan Task 11) -------------------
+    # List/gallery/detail pages assembled from the same PG-only repos the
+    # REST API reads -- no content beyond what a caller's own `GET /api/
+    # publications*` call would already return, so `ui_support` (same
+    # reasoning as every other page-backing list/lookup read above).
+    "GET /publications": "exempt:ui_support",
+    "GET /publications/design-systems": "exempt:ui_support",
+    "GET /publications/{publication_id}": "exempt:ui_support",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -1808,6 +1947,17 @@ JOB_POSTURE: dict[str, str] = {
     # or a caught mid-walk failure), same shape as the pull endpoint's own
     # `conversations.export` row. Per the "Names a more specific action"
     # bullet above, the generic `job.run` row still fires too.
+    # Publications GC (spec 2026-09-15, plan Task 8, spec §6/§18) -- three
+    # independent, idempotent sweeps the admin `POST /api/admin/publications/
+    # gc` route enqueues (app/api/publications_gc.py) and the daily
+    # scheduler tuple hits the same way. `publications-reconcile` ALSO
+    # writes its own more-specific `publication.blob_missing` row per
+    # orphaned key found (src/publications/gc.py); per the "Names a more
+    # specific action" bullet above, the generic `job.run` row still fires
+    # too for all three.
+    "publications-blob-delete": "job.run",
+    "publications-reserved-expire": "job.run",
+    "publications-reconcile": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -1994,6 +2144,32 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_queue_list": "issue.queue_read",
     "issue_reply": "issue.comment",
     "issue_resolve": "issue.resolved",
+    # Publications (spec 2026-09-15, plan Task 10) -- same posture as the
+    # underlying REST routes each tool self-calls (HTTP_POSTURE / READ_POSTURE
+    # above, "-- app.api.publications / ... -- (spec 2026-09-15, plan Task 6)"
+    # sections). `publication_update`/`publication_propose` are two tool
+    # names over the identical `POST .../versions` call, so both reuse
+    # `publication.version.submit`.
+    "publication_create": "publication.create",
+    "publication_update": "publication.version.submit",
+    "publication_propose": "publication.version.submit",
+    "publication_promote": "publication.version.promote",
+    "publication_get": "publication.read",
+    "publication_list": "publication.read",
+    "publication_versions": "publication.read",
+    "publication_diff": "publication.read",
+    "publication_comments": "publication.read",
+    "publication_comment": "publication.comment.create",
+    # `PUT /api/sharing/publication/{id}` self-writes `publication.share.
+    # update` instead of the generic `sharing.state_update` every OTHER
+    # resource type's PUT falls back to (see app/api/sharing.py's module
+    # docstring) -- this tool always calls it with resource_type="publication",
+    # so it reuses that specific action rather than the generic one
+    # `data_app_share` above reuses.
+    "publication_share": "publication.share.update",
+    "design_system_list": "exempt:ui_support",
+    "design_system_get": "exempt:ui_support",
+    "admin_publications_gc": "publication.gc",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

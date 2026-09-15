@@ -91,6 +91,7 @@ from app.chat.kai_engine_files import (
 from app.chat.workdir import WORKSPACE_LINK_ENTRIES, _safe_email_dir
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
+from src.audit_helpers import log_safe
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo
 
@@ -1333,3 +1334,113 @@ async def save_session_file_as_artefact(
         slug,
     )
     return SaveArtefactResponse(artefact_slug=slug, library_url=f"/library/{slug}")
+
+
+class PublishSessionFileBody(BaseModel):
+    path: str
+    title: str | None = None
+    visibility: str | None = None
+    design_system: str | None = None
+
+
+_PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
+
+
+@router.post("/sessions/{chat_id}/files/publish", status_code=201)
+async def publish_session_file(
+    chat_id: str,
+    body: PublishSessionFileBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+) -> dict:
+    """Publish a session-workspace ``.html``/``.md`` file as a Publication —
+    the chat Files panel's "Publish" action (spec §13, §19).
+
+    Reuses the SAME byte-reading branches as
+    :func:`save_session_file_as_artefact` above: this is the second consumer
+    of a session file's raw bytes, not a new path into the engine or the
+    local filesystem.
+    """
+    from app.api.publications import _service, _translate
+    from app.instance_config import publications_config, publications_limits
+    from app.publications.access import human_id
+    from src.publications.errors import PublicationError
+
+    def _unsupported_type_415(filename: str) -> HTTPException:
+        return HTTPException(
+            status_code=415,
+            detail=f"'{filename}' is not .html/.htm or .md/.markdown — Publish only accepts those.",
+        )
+
+    user = _owned_session_or_404(request, chat_id, user)
+    rel = _validate_rel_path(body.path)
+    cfg = _chat_config(request)
+    max_bytes = publications_limits()["max_html_bytes"]
+
+    if _files_source(cfg) == "engine":
+        name = rel.rsplit("/", 1)[-1]
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in _PUBLISHABLE_EXTS:
+            raise _unsupported_type_415(name)
+        token = await _engine_token(user, chat_id)
+        try:
+            data = await fetch_engine_file_bytes(
+                base_url=_engine_base_url(cfg),
+                chat_id=chat_id,
+                path=rel,
+                token=token,
+                max_bytes=max_bytes,
+                transport=_ENGINE_TRANSPORT,
+            )
+        except EngineFileTooLarge:
+            raise HTTPException(
+                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB publications ceiling."
+            ) from None
+        except EngineFilesUnavailable:
+            logger.warning("chat_session_files: engine fetch unavailable for session %s", chat_id, exc_info=True)
+            raise _engine_unavailable_502() from None
+        if data is None:
+            raise HTTPException(status_code=404, detail="file not found")
+    else:
+        resolved = _resolve_file_or_404(user["email"], chat_id, rel)
+        name = resolved.name
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in _PUBLISHABLE_EXTS:
+            raise _unsupported_type_415(name)
+        if resolved.stat().st_size > max_bytes:
+            raise HTTPException(
+                status_code=413, detail=f"File exceeds the {max_bytes // 1024 // 1024} MB publications ceiling."
+            )
+        data = resolved.read_bytes()
+
+    if not user.get("id"):
+        raise HTTPException(status_code=403, detail="Publishing requires a personal user account.")
+
+    text = data.decode("utf-8", errors="replace")
+    content = {"html": text} if ext in ("html", "htm") else {"markdown": text}
+
+    svc_cfg = publications_config()
+    svc = _service()
+    try:
+        pub = svc.create(
+            actor={"id": user["id"]},
+            title=body.title,
+            content=content,
+            visibility=body.visibility or svc_cfg["default_visibility"],
+            instance_audience="shared",
+            accept_versions_mode="off",
+            comments_mode="anyone",
+            reader_menu=svc_cfg["reader_menu_default"],
+            password=None,
+            design_system_ref=body.design_system,
+        )
+    except PublicationError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id({"id": user["id"]}),
+        action="publication.create",
+        resource=pub["id"],
+        params={"source": "chat_session_file", "chat_id": chat_id, "visibility": pub["visibility"]},
+    )
+    return pub
+

@@ -1,0 +1,332 @@
+/* The reader menu, spec §8.5 — "what can I do with this document?".
+ *
+ * WHERE THIS RUNS. Inside the published document itself, appended by the
+ * reader router after the last byte of the streamed HTML. There is no wrapper
+ * frame (unlike the Hub this is ported from): the document IS the page, in an
+ * opaque origin created by the `sandbox` directive of its own CSP. So this
+ * script has no access to any Agnes credential — there is none on the page to
+ * have — and it deliberately keeps it that way: it calls no API, reads no
+ * cookie and stores nothing. Its entire job is links plus a copy button.
+ *
+ * WHY THE CSS IS INLINE HERE. The document's CSP is `style-src
+ * 'unsafe-inline'` with no `'self'`, so `<link rel="stylesheet">` is blocked
+ * inside it. The `CSS` constant below is therefore a byte-identical copy of
+ * `app/web/static/publications/menu.css`, and
+ * tests/test_publications_reader_pages.py fails if the two drift.
+ *
+ * THE STORED OBJECT IS NEVER MODIFIED. `/p/{id}/raw`, `/v/{n}` and every
+ * download are byte-exact; this tag is appended to the RESPONSE only. An
+ * author whose own script hides the menu has made a choice Agnes honours —
+ * the `Link` response headers, `/review` and `/versions` all remain.
+ */
+(function () {
+  "use strict";
+
+  var LABEL = "What can I do with this document?";
+
+  /* --- begin menu.css (see the header comment; keep byte-identical) --- */
+  var CSS = `
+/* Reader-menu styles for the publications host (spec §8.5).
+ *
+ * This sheet has a twin: 'reader-menu.js' carries the exact same text in its
+ * 'CSS' constant and injects it as a '<style>' element. That duplication is
+ * deliberate and guarded (tests/test_publications_reader_pages.py asserts the
+ * two are byte-identical): the menu is injected into an AUTHOR's document,
+ * whose CSP is 'style-src 'unsafe-inline'' with no ''self'', so a
+ * '<link rel="stylesheet" href="/_static/menu.css">' inside that document is
+ * blocked by the browser. An inline '<style>' is the only channel. The file
+ * still exists so Agnes-owned chrome pages on the host can '<link>' the same
+ * look, and so the rules are reviewable as CSS rather than as a JS string.
+ *
+ * Every background is written 'var(--token, #hex)': the reader menu lands in a
+ * document that has none of Agnes's design tokens (a self-contained
+ * publication, possibly with its own '--*' names), so a working fallback is
+ * mandatory — and the fallback form is also what keeps the raw-hex design
+ * guard satisfied. Dark values live under 'prefers-color-scheme', which is the
+ * only theme signal available inside somebody else's document.
+ *
+ * Class prefix 'pubmenu-' and a z-index just under the 32-bit ceiling: the
+ * document this is injected into is author-controlled and may itself stack
+ * things high.
+ */
+
+.pubmenu-btn {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 2147483100;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--pubmenu-accent, #1442e0);
+  background: var(--pubmenu-accent, #1442e0);
+  color: var(--pubmenu-on-accent, #ffffff);
+  cursor: pointer;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.1rem;
+  line-height: 1;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 22px rgba(13, 22, 34, .22);
+}
+.pubmenu-btn:hover { opacity: .9; }
+.pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+
+.pubmenu {
+  position: fixed;
+  right: 1rem;
+  bottom: 4.2rem;
+  z-index: 2147483099;
+  width: min(23rem, calc(100vw - 2rem));
+  max-height: min(32rem, calc(100vh - 6rem));
+  overflow: auto;
+  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border-radius: 10px;
+  background: var(--pubmenu-panel, #ffffff);
+  color: var(--pubmenu-ink, #0d1622);
+  box-shadow: 0 10px 34px rgba(13, 22, 34, .22);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: .82rem;
+  line-height: 1.45;
+  padding: .85rem .95rem 0;
+}
+.pubmenu[hidden] { display: none; }
+.pubmenu h2 {
+  margin: 0 0 .5rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .74rem;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--pubmenu-muted, #697687);
+}
+.pubmenu-item { padding: .5rem 0; border-top: 1px solid var(--pubmenu-grid, #e6ecf3); }
+.pubmenu-item:first-of-type { border-top: 0; }
+.pubmenu-item a { color: var(--pubmenu-accent-ink, #1442e0); font-weight: 600; text-decoration: none; }
+.pubmenu-item a:hover { text-decoration: underline; }
+.pubmenu-item p { margin: .2rem 0 0; color: var(--pubmenu-ink-2, #38455a); }
+.pubmenu-item code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .92em;
+  background: var(--pubmenu-accent-soft, #e7ecfd);
+  color: var(--pubmenu-accent-ink, #1442e0);
+  padding: .05rem .25rem;
+  border-radius: 4px;
+}
+.pubmenu-copy {
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: .35rem;
+  padding: .25rem .55rem;
+  border-radius: 6px;
+  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  background: var(--pubmenu-paper, #f6f8fb);
+  color: var(--pubmenu-ink, #0d1622);
+}
+.pubmenu-copy:hover { border-color: var(--pubmenu-accent, #1442e0); }
+.pubmenu-url {
+  display: block;
+  width: 100%;
+  margin-top: .35rem;
+  padding: .3rem .4rem;
+  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border-radius: 6px;
+  background: var(--pubmenu-paper, #f6f8fb);
+  color: var(--pubmenu-ink-2, #38455a);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .72rem;
+  box-sizing: border-box;
+}
+.pubmenu-url[hidden] { display: none; }
+.pubmenu-foot {
+  margin: .2rem -.95rem 0;
+  padding: .55rem .95rem;
+  border-top: 1px solid var(--pubmenu-grid, #e6ecf3);
+  background: var(--pubmenu-paper, #f6f8fb);
+  color: var(--pubmenu-muted, #697687);
+  font-size: .72rem;
+  border-radius: 0 0 9px 9px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pubmenu-btn {
+    border-color: #7aa2ff;
+    background: #7aa2ff;
+    color: #0b1119;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, .55);
+  }
+  .pubmenu-btn:focus-visible { outline-color: #e7edf5; }
+  .pubmenu {
+    border-color: #22303f;
+    background: #111a25;
+    color: #e7edf5;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, .6);
+  }
+  .pubmenu h2 { color: #8e9cae; }
+  .pubmenu-item { border-top-color: #141e2b; }
+  .pubmenu-item a { color: #9dbaff; }
+  .pubmenu-item p { color: #b3c0d1; }
+  .pubmenu-item code { background: #16233d; color: #9dbaff; }
+  .pubmenu-copy { border-color: #22303f; background: #0b1119; color: #e7edf5; }
+  .pubmenu-copy:hover { border-color: #7aa2ff; }
+  .pubmenu-url { border-color: #22303f; background: #0b1119; color: #b3c0d1; }
+  .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
+}
+`;
+  /* --- end menu.css --- */
+
+  var script = document.currentScript;
+  if (!script) { return; }
+  var share = String(script.getAttribute("data-share") || "");
+  var mode = String(script.getAttribute("data-accept-versions") || "off");
+  if (!share) { return; }
+
+  /* Built with createElement/textContent throughout rather than innerHTML:
+     the share id arrives from the URL, and this script runs in a document
+     that is author-controlled to begin with. Nothing here parses markup. */
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) { node.className = cls; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  var base = "/p/" + encodeURIComponent(share);
+
+  var style = document.createElement("style");
+  style.textContent = CSS;
+  (document.head || document.documentElement).appendChild(style);
+
+  var btn = el("button", "pubmenu-btn", "?");
+  btn.type = "button";
+  btn.id = "pubmenu-btn";
+  btn.setAttribute("aria-haspopup", "dialog");
+  btn.setAttribute("aria-expanded", "false");
+  btn.setAttribute("aria-controls", "pubmenu-panel");
+  btn.setAttribute("aria-label", LABEL);
+  btn.title = LABEL;
+
+  var panel = el("div", "pubmenu");
+  panel.id = "pubmenu-panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", LABEL);
+  panel.hidden = true;
+  panel.appendChild(el("h2", null, LABEL));
+
+  /* One row: a heading line (link or plain text), a one-line how-to, and
+     whatever extra node the row needs. */
+  function item(headingNode, note, extra) {
+    var row = el("div", "pubmenu-item");
+    row.appendChild(headingNode);
+    row.appendChild(el("p", null, note));
+    if (extra) { row.appendChild(extra); }
+    panel.appendChild(row);
+  }
+
+  function link(href, text) {
+    var a = el("a", null, text);
+    a.href = href;
+    return a;
+  }
+
+  item(
+    link(base + "/review", "Comment on this document"),
+    "Select a passage, write a note. You need to be signed in to this Agnes " +
+      "instance, or to open an invitation link from the owner."
+  );
+  item(
+    link(base + "/versions?format=html", "Versions and history"),
+    "Every version this publication has had, who submitted it and what changed."
+  );
+  /* The proposal row follows the publication's own mode: one that takes no
+     contributions says so, instead of teaching a route that would answer 403. */
+  if (mode === "anyone" || mode === "shared") {
+    item(
+      link(base + "/versions?format=html", "Propose a new version"),
+      "Publish your revision with the Publications API or `agnes publish " +
+        "propose`; a manager reviews it before it goes live."
+    );
+  } else {
+    item(
+      el("strong", null, "Propose a new version"),
+      "This publication does not accept proposals."
+    );
+  }
+  item(
+    link(base + "/export/markdown", "Read as Markdown"),
+    "Downloads the document as a plain Markdown file, for reading somewhere " +
+      "else or for reuse."
+  );
+
+  var copy = el("button", "pubmenu-copy", "Copy link");
+  copy.type = "button";
+  var field = document.createElement("input");
+  field.className = "pubmenu-url";
+  field.readOnly = true;
+  field.hidden = true;
+  field.setAttribute("aria-label", "Link to this document");
+  field.value = window.location.origin + base;
+  var share_extra = document.createElement("span");
+  share_extra.appendChild(copy);
+  share_extra.appendChild(field);
+  item(
+    el("strong", null, "Share with an AI assistant"),
+    "Paste this link; the page tells the assistant where the document and the " +
+      "API live (/llms.txt).",
+    share_extra
+  );
+  item(
+    link("/llms.txt", "About publications"),
+    "One web address for a document, governed by the Agnes account you " +
+      "already have."
+  );
+
+  var foot = el("p", "pubmenu-foot", "Hidden by the owner? Toggle the reader menu in the publication's settings.");
+  panel.appendChild(foot);
+
+  var root = document.body || document.documentElement;
+  root.appendChild(panel);
+  root.appendChild(btn);
+
+  function setOpen(open) {
+    panel.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      /* The panel is a dialog, so move the reading position into it rather
+         than leaving a screen reader on the button it just described. */
+      panel.tabIndex = -1;
+      panel.focus();
+    }
+  }
+
+  btn.addEventListener("click", function () { setOpen(panel.hidden); });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && !panel.hidden) { setOpen(false); btn.focus(); }
+  });
+  document.addEventListener("click", function (ev) {
+    if (panel.hidden) { return; }
+    if (panel.contains(ev.target) || btn.contains(ev.target)) { return; }
+    setOpen(false);
+  });
+
+  copy.addEventListener("click", function () {
+    var url = field.value;
+    function fallback() {
+      /* Clipboard denied (or absent): show the link to copy by hand rather
+         than reporting a success that did not happen. */
+      field.hidden = false;
+      field.focus();
+      field.select();
+      copy.textContent = "Copy it from here";
+    }
+    if (!navigator.clipboard || !navigator.clipboard.writeText) { fallback(); return; }
+    navigator.clipboard.writeText(url).then(function () {
+      copy.textContent = "Link copied";
+      window.setTimeout(function () { copy.textContent = "Copy link"; }, 2000);
+    }, fallback);
+  });
+})();

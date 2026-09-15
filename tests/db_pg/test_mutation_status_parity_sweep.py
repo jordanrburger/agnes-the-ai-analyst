@@ -152,6 +152,23 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # (and raises RequiresPostgresBackend on DuckDB) BEFORE FastAPI validates
     # the body, so an empty `{}` 501s on DuckDB rather than 422ing.
     "POST /api/issues": "filing an issue report writes `issue_reports`, a PG-only table (issue reporting step 1)",
+    # Publications (spec 2026-09-15, plan Task 6). Every field on
+    # `PublicationCreate` is optional, so `{}` passes Pydantic validation and
+    # the `_service` dependency (which resolves `publications_repo()` FIRST)
+    # is what raises -- DuckDB -> typed 501, Postgres -> either a real 201
+    # (an untitled markdown-less create would actually 400 invalid_content
+    # inside the handler once reached) or the clean 503 storage_unavailable
+    # this sweep's environment has no publications bucket configured for.
+    # Either way the two backends diverge by construction, same shape as
+    # `POST /api/facts/search` above.
+    "POST /api/publications": "publications_repo() is PG-only (A3 ratchet); see src/repositories/publications_pg.py",
+    # Design systems (spec §12). `slug`/`name` are required on
+    # `DesignSystemCreate`, but `_repo` (design_systems_repo(), PG-only) is
+    # a route dependency resolved before Pydantic validation runs -- same
+    # empty-body-501s-on-DuckDB-first shape as the ontology drafts row above.
+    "POST /api/design-systems": (
+        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
+    ),
 }
 
 
