@@ -1,9 +1,10 @@
-"""Pasting a screenshot into the chat composer.
+"""Pasting — and dropping — a file into the chat composer.
 
-The gesture people actually use for a screenshot is Cmd-V. Before this, the
-only route into a chat was the "+" menu's file dialog, which means saving the
-image to disk first — so the guards here are about the paste path existing and
-about the two things that silently break it:
+The gesture people actually use for a screenshot is Cmd-V; for a file already
+on disk it is a drag. Before this, the only route into a chat was the "+"
+menu's file dialog, which means saving the image to disk first — so the guards
+here are about those two paths existing and about the things that silently
+break them. For the paste path:
 
 1. **The filename.** ``app/api/chat_uploads.py`` REJECTS a name it dislikes
    (``_SAFE_FILENAME_RE``) rather than sanitizing it, and a macOS screenshot is
@@ -14,6 +15,12 @@ about the two things that silently break it:
    ``uploads/<name>``, which resolves because ``WorkdirManager`` symlinks the
    workspace ``uploads`` directory into every session dir
    (``tests/test_chat_uploads.py`` guards the server half).
+
+The drop path adds a third thing, which is why it needs guards of its own: a
+file drop has a **default**, and every default here is destructive — dropped on
+the page the browser navigates to ``file:///…`` and the conversation is gone.
+So the page-level handler must cancel every file drag it sees, including the
+ones it then declines to take, while leaving a dragged text selection alone.
 
 The behavioural tests run the SHIPPED module under node against stubs (there is
 no DOM harness in CI), same ``_node_run`` pattern as
@@ -67,9 +74,16 @@ let _uploadStatus = 200;
 let _overlayOpen = false;
 
 function _mkEl(tag) {
+  const classes = new Set();
   const el = {
     tag, className: "", textContent: "", type: "", src: "", alt: "",
     hidden: false, dataset: {}, kids: [], attrs: {}, listeners: {},
+    classList: {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      contains(c) { return classes.has(c); },
+      toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
+    },
     setAttribute(k, v) { el.attrs[k] = v; },
     addEventListener(name, fn) { el.listeners[name] = fn; },
     appendChild(c) { el.kids.push(c); return c; },
@@ -82,11 +96,14 @@ const strip = _mkEl("div");
 strip.hidden = true;
 const input = _mkEl("textarea");
 input.id = "chat-input";
+const form = _mkEl("form");
+form.id = "chat-form";
 let focused = 0;
 input.focus = () => { focused += 1; };
 function $(id) {
   if (id === "chat-attachments") return strip;
   if (id === "chat-input") return input;
+  if (id === "chat-form") return form;
   return null;
 }
 const document = {
@@ -128,6 +145,22 @@ function paste(files, text = "", target = document.body) {
     },
   });
   return prevented;
+}
+/** A drag payload. ``types`` is what the handlers may read before the drop —
+ *  the browser hides the items' data until then. */
+function _transfer(files, types) {
+  return {
+    types: types || (files.length ? ["Files"] : []),
+    items: files.map((f) => ({ kind: "file", getAsFile: () => f })),
+    files: [],
+    dropEffect: "",
+  };
+}
+function drag(name, files, { types, target = document.body } = {}) {
+  let prevented = false;
+  const dataTransfer = _transfer(files || [], types);
+  handlers[name]({ target, dataTransfer, preventDefault() { prevented = true; } });
+  return { prevented, dropEffect: dataTransfer.dropEffect };
 }
 const png = { name: "image.png", type: "image/png", size: 1024 };
 """
@@ -447,3 +480,108 @@ def test_chat_upload_dialogs_bind_the_sanitized_name():
         assert "ChatAttachments.uploadName" in bound[var], (
             f'fd.append("file", {var}) sends the OS filename — a space in it is a 400 (#2184)'
         )
+
+
+# ---------------------------------------------------------------------------
+# The drop gesture — the same destination, for a file that is on disk
+# ---------------------------------------------------------------------------
+
+
+def test_dropped_file_uploads_and_becomes_a_ready_attachment():
+    """Dragging a screenshot onto the conversation is the other half of the
+    gesture Cmd-V answers. It lands in the same strip, by the same upload."""
+    out = _run("""
+      (async () => {
+        const { prevented } = drag("drop", [png]);
+        const { ready } = await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({
+          prevented,
+          calls,
+          chips: ready.length,
+          path: ready.length ? ready[0].path : null,
+        }));
+      })();
+    """)
+    assert out["prevented"] is True, "an un-prevented drop navigates away from the conversation"
+    assert len(out["calls"]) == 1
+    assert out["calls"][0]["url"] == "/api/chat/uploads"
+    assert out["calls"][0]["kind"] == "image"
+    assert out["path"].startswith("uploads/pasted-")
+
+
+def test_dragover_permits_the_drop_and_marks_the_composer():
+    """Two claims in one gesture: without ``preventDefault`` on dragover the
+    drop event never fires at all, and the reader needs to see that the
+    composer is the thing about to receive the file."""
+    out = _run("""
+      const enter = drag("dragenter", [png]);
+      const over = drag("dragover", [png]);
+      console.log(JSON.stringify({
+        overPrevented: over.prevented,
+        dropEffect: over.dropEffect,
+        markedWhileOver: form.classList.contains("is-dragover"),
+        markedAfterLeave: (drag("dragleave", [png]), form.classList.contains("is-dragover")),
+        markedAfterDrop: (drag("dragenter", [png]), drag("drop", [png]),
+                          form.classList.contains("is-dragover")),
+      }));
+    """)
+    assert out["overPrevented"] is True
+    assert out["dropEffect"] == "copy", "without it the cursor says 'move', and some sources refuse"
+    assert out["markedWhileOver"] is True
+    assert out["markedAfterLeave"] is False
+    assert out["markedAfterDrop"] is False, "the highlight must not outlive the drop"
+
+
+def test_dragging_text_is_left_to_the_browser():
+    """Dragging a selection into the composer is a real editing gesture. Only
+    a drag that carries FILES is an attachment."""
+    out = _run("""
+      const over = drag("dragover", [], { types: ["text/plain"] });
+      const dropped = drag("drop", [], { types: ["text/plain"] });
+      console.log(JSON.stringify({
+        over: over.prevented,
+        drop: dropped.prevented,
+        calls: calls.length,
+        marked: form.classList.contains("is-dragover"),
+      }));
+    """)
+    assert out["over"] is False
+    assert out["drop"] is False, "preventing it would break dropping text into the textarea"
+    assert out["calls"] == 0
+    assert out["marked"] is False
+
+
+def test_a_drop_the_composer_will_not_take_still_never_navigates():
+    """While an upload dialog is open the drop belongs to its own zone. The
+    page-level handler still cancels the browser's default, because the
+    default is 'leave this conversation and open the file'."""
+    out = _run("""
+      _overlayOpen = true;
+      const { prevented } = drag("drop", [png]);
+      console.log(JSON.stringify({ prevented, calls: calls.length }));
+    """)
+    assert out["prevented"] is True
+    assert out["calls"] == 0, "the dialog's own drop zone owns that drop"
+
+
+def test_drop_in_a_co_drive_session_is_refused_with_the_same_reason_as_paste():
+    out = _run("""
+      ChatAttachments.setCoDrive(true);
+      drag("drop", [png]);
+      const during = calls.length;
+      ChatAttachments.setCoDrive(false);
+      drag("drop", [png]);
+      console.log(JSON.stringify({
+        during,
+        after: calls.length,
+        said: toasts.map((t) => t[0]).join(" "),
+      }));
+    """)
+    assert out["during"] == 0
+    assert out["after"] == 1
+    assert "co-drive" in out["said"]
+
+
+def test_the_composer_shows_a_drop_target():
+    css = _read(CHAT_CSS)
+    assert ".cloud-chat-form.is-dragover .cloud-chat-composer {" in css

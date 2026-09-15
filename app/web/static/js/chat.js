@@ -8510,7 +8510,7 @@ function renderCoPresence(host, participants) {
 }
 
 // ---------------------------------------------------------------------------
-// §5b Composer attachments — paste a screenshot straight into the chat
+// §5b Composer attachments — paste or drop a file straight into the chat
 // ---------------------------------------------------------------------------
 // The "+" menu (§6 below) is the deliberate, form-filling path: open a dialog,
 // pick a file, press Upload. That is the wrong shape for the commonest thing
@@ -8524,6 +8524,11 @@ function renderCoPresence(host, participants) {
 // clipboard, uploads it to the same POST /api/chat/uploads the dialogs use,
 // and parks a chip above the composer. On send, each ready chip appends one
 // line naming the file's path so the agent can open it — see composeText().
+//
+// Dragging a file onto the conversation ends in the same place (see "drag and
+// drop" below): same upload, same chip, same line. It is not merely the same
+// gesture with a mouse — a file drop has a destructive DEFAULT, so the page
+// has to claim it or the browser navigates away from the conversation.
 //
 // Where the bytes go, and why the agent can read them: the endpoint writes
 // into the user's workspace ``uploads/`` directory, which WorkdirManager
@@ -8864,14 +8869,7 @@ const ChatAttachments = (() => {
     // Refused rather than half-done: the upload itself would succeed (it goes
     // to the paster's own workspace), and then the message would point the
     // agent at a path its ephemeral sandbox cannot open. Say so instead.
-    if (_coDrive) {
-      showToast(
-        "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace.",
-        "error",
-        { durationMs: 6000 },
-      );
-      return;
-    }
+    if (_refusedForCoDrive()) return;
     // A clipboard can carry both (copying an image with its caption out of a
     // document). Only swallow the event when there is no text to lose —
     // otherwise the files attach AND the text still lands in the composer.
@@ -8883,7 +8881,107 @@ const ChatAttachments = (() => {
     if (added && document.activeElement !== $("chat-input")) $("chat-input")?.focus();
   }
 
+  /** True when this conversation cannot take attachments at all, having said
+   *  so. A co-session runs in an ephemeral sandbox that links no personal
+   *  workspace, so ``uploads/<name>`` names nothing the agent can open. */
+  function _refusedForCoDrive() {
+    if (!_coDrive) return false;
+    showToast(
+      "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace.",
+      "error",
+      { durationMs: 6000 },
+    );
+    return true;
+  }
+
   document.addEventListener("paste", _onPaste);
+
+  // ── drag and drop ────────────────────────────────────────────────────────
+  // The same destination as paste, for the gesture people reach for when the
+  // file is already on disk rather than on the clipboard. It needs its own
+  // wiring for one reason: a file drop has a DEFAULT, and every default is
+  // destructive here. Dropped on the page, the browser navigates to
+  // ``file:///…`` and the conversation is gone; dropped on the textarea, some
+  // browsers insert the local path as text. So the page-level handler
+  // preventDefaults every file drag first and decides second — a drop the
+  // composer will not take is still a drop that must not leave the page.
+
+  /** Does this drag carry FILES?
+   *
+   *  A dragged text selection, a link, or an image dragged out of another page
+   *  is not an attachment and must keep its default behaviour (dropping text
+   *  into the composer is a real, useful gesture). ``types`` is the only thing
+   *  readable during ``dragover`` — the items' data stays protected until the
+   *  drop itself — which is why the test is written against it. */
+  function _dragHasFiles(dt) {
+    if (!dt) return false;
+    const types = dt.types ? Array.from(dt.types) : [];
+    if (types.length) return types.indexOf("Files") !== -1;
+    return !!(dt.items && Array.from(dt.items).some((i) => i.kind === "file"));
+  }
+
+  /** Should this drop become a composer attachment?
+   *
+   *  The same answer as ``_pasteTargetsComposer`` minus the text-field clause:
+   *  a file dropped on the composer textarea is still a file, and there is no
+   *  other field on /chat a file means anything to. What is excluded is the
+   *  upload dialogs, which are a deliberate flow with their own drop zone. */
+  function _dropTargetsComposer(target) {
+    if (document.querySelector(".cloud-chat-upload-overlay:not([hidden])")) return false;
+    const el = target && target.nodeType === 3 ? target.parentElement : target;
+    if (el && el.closest && el.closest(".cloud-chat-upload-overlay")) return false;
+    return true;
+  }
+
+  /** dragenter/dragleave fire once per element crossed, so a drag moving over
+   *  the composer's own children would flicker the highlight off and on. Count
+   *  the crossings and only drop the highlight when the count returns to 0. */
+  let _dragDepth = 0;
+
+  function _setDragging(on) {
+    $("chat-form")?.classList.toggle("is-dragover", !!on);
+  }
+
+  function _onDrop(e) {
+    const dt = e.dataTransfer;
+    if (!_dragHasFiles(dt)) return;
+    e.preventDefault();
+    _dragDepth = 0;
+    _setDragging(false);
+    if (!_dropTargetsComposer(e.target)) return;
+    const files = filesFromTransfer(dt);
+    if (!files.length) return;
+    if (_refusedForCoDrive()) return;
+    const now = new Date();
+    let added = 0;
+    for (const f of files) if (add(f, now)) added += 1;
+    if (added && document.activeElement !== $("chat-input")) $("chat-input")?.focus();
+  }
+
+  document.addEventListener("dragenter", (e) => {
+    if (!_dragHasFiles(e.dataTransfer)) return;
+    _dragDepth += 1;
+    if (_dropTargetsComposer(e.target)) _setDragging(true);
+  });
+  document.addEventListener("dragover", (e) => {
+    if (!_dragHasFiles(e.dataTransfer)) return;
+    // Without this the "drop" event never fires at all — the drag is refused
+    // and the browser keeps its own default.
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  });
+  document.addEventListener("dragleave", (e) => {
+    if (!_dragHasFiles(e.dataTransfer)) return;
+    _dragDepth = Math.max(0, _dragDepth - 1);
+    if (!_dragDepth) _setDragging(false);
+  });
+  document.addEventListener("drop", _onDrop);
+  // A drag abandoned outside the window (Esc, or released over another app)
+  // ends with dragend and no drop; the highlight has to go with it.
+  document.addEventListener("dragend", () => {
+    _dragDepth = 0;
+    _setDragging(false);
+  });
 
   /** Told by the ``session_participants`` frame whether this conversation is
    *  co-driven. Co-sessions run in an ephemeral sandbox that deliberately
@@ -8921,7 +9019,7 @@ const ChatAttachments = (() => {
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
     // under node against the shipped source).
-    _pure: { safeUploadName, kindFor, composeText, filesFromTransfer, stampFor },
+    _pure: { safeUploadName, kindFor, composeText, filesFromTransfer, stampFor, dragHasFiles: _dragHasFiles },
   };
 })();
 
