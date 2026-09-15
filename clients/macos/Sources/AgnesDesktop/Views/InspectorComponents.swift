@@ -93,7 +93,7 @@ struct CodeBlock: View {
   var body: some View {
     ScrollView([.horizontal, .vertical]) {
       Text(text)
-        .font(.system(size: 11, design: .monospaced))
+        .font(AgnesTheme.monoFont(size: 11, relativeTo: .caption))
         .foregroundStyle(Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255))
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)

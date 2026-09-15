@@ -21,7 +21,7 @@ struct DesktopSettingsView: View {
             .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
             .foregroundStyle(AgnesTheme.text)
           Text(Vocabulary.desktopSettingsLede)
-            .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
+            .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
             .foregroundStyle(AgnesTheme.textSecondary)
         }
 
@@ -62,7 +62,7 @@ struct DesktopSettingsView: View {
       HStack(spacing: 9) {
         TextField(Vocabulary.desktopCliPathPlaceholder, text: $app.preferredExecutablePath)
           .textFieldStyle(.plain)
-          .font(.system(size: 13, design: .monospaced))
+          .font(AgnesTheme.monoFont(size: 13, relativeTo: .body))
           .padding(.horizontal, 12)
           .frame(height: 40)
           .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 9))
@@ -113,7 +113,7 @@ struct DesktopSettingsView: View {
         .foregroundStyle(AgnesTheme.text)
 
       Text(Vocabulary.desktopAuthenticationBody)
-      .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
+      .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
       .foregroundStyle(AgnesTheme.textSecondary)
       .fixedSize(horizontal: false, vertical: true)
     }
@@ -135,14 +135,14 @@ struct DesktopSettingsView: View {
       if let identity = account.identity {
         VStack(alignment: .leading, spacing: 4) {
           Text(identity.name)
-            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
             .foregroundStyle(AgnesTheme.text)
           Text(identity.email)
             .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
             .foregroundStyle(AgnesTheme.textSecondary)
             .textSelection(.enabled)
           Text(identity.instance.webUrl)
-            .font(.system(size: 12, design: .monospaced))
+            .font(AgnesTheme.monoFont(size: 12, relativeTo: .footnote))
             .foregroundStyle(AgnesTheme.textMuted)
             .textSelection(.enabled)
         }
@@ -239,7 +239,7 @@ struct DesktopSettingsView: View {
 
   private func command(_ value: String) -> some View {
     Text(value)
-      .font(.system(size: 12, design: .monospaced))
+      .font(AgnesTheme.monoFont(size: 12, relativeTo: .footnote))
       .foregroundStyle(AgnesTheme.textSecondary)
       .textSelection(.enabled)
       .padding(.horizontal, 11)

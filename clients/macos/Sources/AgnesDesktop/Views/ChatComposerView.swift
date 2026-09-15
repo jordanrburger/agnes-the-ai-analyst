@@ -25,7 +25,10 @@ struct ChatComposerView: View {
         HStack(spacing: 8) {
           ForEach(model.currentState.attachments) { attachment in
             HStack(spacing: 5) {
+              // Fix round 1, Minor 4: decorative — the attachment's own
+              // summary text carries the meaning.
               Image(systemName: "paperclip")
+                .accessibilityHidden(true)
               Text(attachment.summary).font(.caption2).lineLimit(1)
               Button {
                 model.removeAttachment(id: attachment.id)
@@ -33,6 +36,7 @@ struct ChatComposerView: View {
                 Image(systemName: "xmark.circle.fill")
               }
               .buttonStyle(.plain)
+              .accessibilityLabel(Vocabulary.desktopAttachmentRemove)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)

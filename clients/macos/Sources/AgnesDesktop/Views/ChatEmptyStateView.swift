@@ -154,7 +154,7 @@ struct ChatEmptyStateView: View {
           .foregroundStyle(AgnesTheme.action)
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
-            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
             .foregroundStyle(AgnesTheme.text)
           Text(lede).font(.caption).foregroundStyle(AgnesTheme.textMuted)
         }

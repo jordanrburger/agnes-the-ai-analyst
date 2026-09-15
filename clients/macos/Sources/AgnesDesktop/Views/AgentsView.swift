@@ -43,7 +43,7 @@ struct AgentsView: View {
         .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.agentsLede)
-        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
         .foregroundStyle(AgnesTheme.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -88,7 +88,7 @@ struct AgentsView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -99,7 +99,7 @@ struct AgentsView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 8) {
       Text(Vocabulary.agentsLoadFailed)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -212,7 +212,7 @@ private struct NewAgentCardView: View {
         // agent" text (agents.html::newCard) — an SF Symbol here plays the
         // same purely-decorative role rather than a second text literal.
         Image(systemName: "plus").font(AgnesTheme.font(size: 15, weight: .semibold, relativeTo: .headline))
-        Text(Vocabulary.agentsNew).font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+        Text(Vocabulary.agentsNew).font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
         Image(systemName: "arrow.up.forward.square").font(.caption)
       }
       .foregroundStyle(AgnesTheme.textSecondary)
@@ -251,7 +251,7 @@ private struct AgentCardView: View {
           .foregroundStyle(AgnesTheme.textMuted)
         VStack(alignment: .leading, spacing: 2) {
           Text(card.name ?? Vocabulary.agentsUntitled)
-            .font(AgnesTheme.font(size: 14, weight: .medium, relativeTo: .subheadline))
+            .font(AgnesTheme.font(size: 14, weight: .medium, relativeTo: .body))
             .foregroundStyle(AgnesTheme.text)
           statusPill
         }

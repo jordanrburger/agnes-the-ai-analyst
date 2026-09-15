@@ -263,6 +263,10 @@ public enum Vocabulary {
   public static let desktopChatHistoryTruncatedNotice = "Only the most recent messages are shown — this conversation is longer than the protocol's history cap."
   public static let desktopChatReadOnlyNotice = "This conversation is read-only: it is archived, or it has no agent to resume with."
   public static let desktopChatSend = "Send"
+  public static let desktopFileDownload = "Download"
+  public static let desktopRowMoreActions = "More actions"
+  public static let desktopAttachmentRemove = "Remove attachment"
+  public static let desktopSheetClose = "Close"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -339,5 +343,9 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.chat_history_truncated_notice", text: "Only the most recent messages are shown — this conversation is longer than the protocol's history cap.", rationale: "Explains HELLO.limits.history_messages, a protocol-level cap with no web analogue."),
     VocabularyException(key: "desktop.chat_read_only_notice", text: "This conversation is read-only: it is archived, or it has no agent to resume with.", rationale: "The desktop's own read-only banner (carried from #2488) explaining why the composer is disabled for this conversation; no verified single web string covers both reasons at once."),
     VocabularyException(key: "desktop.chat_send", text: "Send", rationale: "The web's send button (app/web/templates/chat.html:764, .cloud-chat-send-btn) is SVG-only — the text lives only in aria-label, per its own comment (\"aria-label carries the 'Send' name the visible text used to provide\") — so it cannot be verified by the web-side rendered-text check (same precedent as desktop.library_view_table)."),
+    VocabularyException(key: "desktop.file_download", text: "Download", rationale: "Fix round 1 (C2): the Files drawer's per-file download control is icon-only (arrow.down.circle); this is its assistive name, same precedent as desktop.chat_send/desktop.library_view_table (a name carried only in aria-label, not rendered text, on the web equivalent)."),
+    VocabularyException(key: "desktop.row_more_actions", text: "More actions", rationale: "Fix round 1 (C2): the icon-only overflow menu (ellipsis.circle) on Library and Chats rows, which holds Remove / Rename / Delete / Delete permanently — the review found it announces as an unnamed \"pop up button\" otherwise, indistinguishable from any other row's overflow. One key shared by both rows: the control means the same thing in both places."),
+    VocabularyException(key: "desktop.attachment_remove", text: "Remove attachment", rationale: "Fix round 1 (C2): the composer's per-attachment remove control is icon-only (xmark.circle.fill); no web equivalent exists to be verbatim with, so this names the action directly."),
+    VocabularyException(key: "desktop.sheet_close", text: "Close", rationale: "Fix round 1 (C2): the Library detail sheet's dismiss control is icon-only (xmark.circle.fill); no web equivalent (the web page has no modal sheet for this content)."),
   ]
 }

@@ -154,17 +154,29 @@ struct RailView: View {
 
   /// Spec 3.2: "New chat" lands on the empty chat state (review round 1,
   /// Important 3) — it no longer raises a rail-level agent picker.
+  ///
+  /// Fix round 1, I4: `.chat` is one of the four `AppModel.Destination`
+  /// cases (it is what Cmd+1 selects, below), so it now reports selection
+  /// the same way its three `railRow` siblings do — both the announced
+  /// `.isSelected` trait and the same highlighted background — instead of
+  /// silently defaulting to unselected.
   private var newChatRow: some View {
-    Button {
+    let isSelected = app.selectedDestination == .chat
+    return Button {
       app.selectedDestination = .chat
       Task { await chat.beginNewConversation() }
     } label: {
-      railLabel(systemImage: AppModel.Destination.chat.systemImage, title: Vocabulary.railNewChat)
+      railLabel(
+        systemImage: AppModel.Destination.chat.systemImage, title: Vocabulary.railNewChat,
+        isSelected: isSelected)
     }
     .buttonStyle(.plain)
     // Accessibility baseline (spec 6): the four destinations are reachable
     // without a mouse, Cmd+1 first per `AppModel.Destination`'s own order.
     .keyboardShortcut("1", modifiers: .command)
+    .background(
+      isSelected ? AgnesTheme.actionTint : .clear,
+      in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
   }
 
   @ViewBuilder

@@ -116,7 +116,7 @@ struct ChatsView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -125,7 +125,7 @@ struct ChatsView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 12) {
       Text(Vocabulary.railConversationsError)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -279,6 +279,7 @@ struct ChatsView: View {
     .menuStyle(.borderlessButton)
     .frame(width: 20)
     .disabled(model.isMutating)
+    .accessibilityLabel(Vocabulary.desktopRowMoreActions)
   }
 
   private func commitRename(_ row: ConversationRow) {

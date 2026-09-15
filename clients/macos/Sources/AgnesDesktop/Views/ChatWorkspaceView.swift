@@ -200,7 +200,7 @@ struct ChatWorkspaceView: View {
 
         TextField("agent slug", text: $model.agentSlug)
           .textFieldStyle(.plain)
-          .font(.system(size: 12, design: .monospaced))
+          .font(AgnesTheme.monoFont(size: 12, relativeTo: .footnote))
           .padding(.horizontal, 9)
           .frame(height: 30)
           .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 7))
@@ -216,7 +216,7 @@ struct ChatWorkspaceView: View {
       }
 
       TextEditor(text: $model.prompt)
-        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
         .scrollContentBackground(.hidden)
         .frame(minHeight: 64, maxHeight: 112)
         .padding(9)
@@ -518,7 +518,7 @@ private struct AgentRunCard: View {
           .tracking(1)
           .foregroundStyle(AgnesTheme.textMuted)
         Text(run.prompt)
-          .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
+          .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
           .foregroundStyle(AgnesTheme.text)
           .textSelection(.enabled)
       }
@@ -549,7 +549,7 @@ private struct AgentRunCard: View {
             AgentMarkdownView(markdown: result.answer)
           }
         }
-        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
 
         if !result.toolNames.isEmpty {
           HStack(spacing: 7) {

@@ -23,7 +23,11 @@ enum AgnesTheme {
   static let primaryLight = Color(hex: primaryLightHex)
 
   static let action = primary
-  static let actionHover = Color(red: 3 / 255, green: 105 / 255, blue: 161 / 255)
+  // Fix round 1, Minor 1: named next to its verified source, like its two
+  // siblings, so a future review does not have to re-derive that this is
+  // paper's `--ds-primary-dark` (`#0369a1`) rather than an unverified guess.
+  static let actionHoverHex = "0369a1"
+  static let actionHover = Color(hex: actionHoverHex)
   static let actionTint = primaryLight
 
   static let cardRadius: CGFloat = 14
@@ -53,8 +57,29 @@ enum AgnesTheme {
   /// newer server's section still renders (spec 5, unknown values); the
   /// fallback hex is `--ds-text-muted`, also used verbatim elsewhere in
   /// this theme.
+  ///
+  /// Fix round 1 (I2): this is the ONE key set for `LibraryRow.kind` —
+  /// `kindColor(for:)` and `systemImage(forKind:)` below both switch on
+  /// exactly these eight strings, so the two can no longer recognise
+  /// disjoint kinds the way `AgnesTheme`'s colour switch (`"files"`) and
+  /// `LibraryView`'s old icon switch (`"file"`/`"artifact"`/`"collection"`)
+  /// did. Sourced from the strings actually asserted elsewhere in this
+  /// client (`LibraryBrowseModel.capabilitiesKinds`, `AgnesThemeTests`) —
+  /// the CLI's own wire vocabulary is a different track's deliverable and
+  /// cannot be settled here (review round 1, I2).
+  static let kindKeys = [
+    "data_package", "files", "data_app", "recipe", "memory_domain", "skill", "plugin",
+    "agent_template",
+  ]
   static let kindFallbackHex = "64748b"
-  static func kindColorHex(for kind: String) -> String? {
+
+  /// Non-optional (fix round 1, I3): the old `String?` never returned `nil`
+  /// (its `default:` produced the fallback), which made
+  /// `XCTAssertNotNil(kindColorHex(for:))` vacuous — it passed against a
+  /// switch body reduced to `default:` alone. The fallback is now the
+  /// function's own honest return value for an unrecognised kind, not an
+  /// unreachable `nil` case a caller has to unwrap around.
+  static func kindColorHex(for kind: String) -> String {
     switch kind {
     case "data_package": "0f5f5c"
     case "files": "92590a"
@@ -69,7 +94,25 @@ enum AgnesTheme {
   }
 
   static func kindColor(for kind: String) -> Color {
-    Color(hex: kindColorHex(for: kind) ?? kindFallbackHex)
+    Color(hex: kindColorHex(for: kind))
+  }
+
+  /// SF Symbol per Library kind (fix round 1, I2) — the sibling switch to
+  /// `kindColorHex(for:)`, sharing `kindKeys` so the two cannot drift onto
+  /// different kind vocabularies again. Moved here from `LibraryView` so
+  /// there is exactly one place that knows what a `LibraryRow.kind` is.
+  static func systemImage(forKind kind: String) -> String {
+    switch kind {
+    case "data_package": "cylinder.split.1x2"
+    case "files": "doc.text"
+    case "data_app": "app.badge"
+    case "recipe": "list.bullet.rectangle"
+    case "memory_domain": "brain"
+    case "skill": "wand.and.stars"
+    case "plugin": "puzzlepiece.extension"
+    case "agent_template": "cpu"
+    default: "questionmark.circle"
+    }
   }
 
   /// Inter when the system has it, the system face otherwise; always
@@ -78,13 +121,95 @@ enum AgnesTheme {
   static let preferredFontName = "Inter"
   static let usesRelativeFonts = true
 
+  /// Web-role → macOS text-style anchor table (fix round 1, I1). Every
+  /// literal point size this theme's call sites use maps to a
+  /// `Font.TextStyle` whose OS-reported base size is monotonically
+  /// non-decreasing as the literal size grows — verified against real
+  /// `NSFont.preferredFont(forTextStyle:)` metrics in
+  /// `AgnesThemeTests.testSizeStyleTableScalesMonotonically`, not assumed.
+  /// (Review round 1, I1: 14 pt had been anchored to `.subheadline`, whose
+  /// macOS base — 11 pt — sits BELOW the 13 pt `.body` anchor used for the
+  /// 13 pt copy it is supposed to outrank; 14 pt now shares `.body` with
+  /// 13 pt, which keeps both on the same growth curve and preserves their
+  /// order at every Dynamic Type step.)
+  static let sizeStyleTable: [(size: CGFloat, style: Font.TextStyle)] = [
+    (11, .caption),
+    (12, .footnote),
+    (13, .body),
+    (14, .body),
+    (15, .headline),
+    (16, .headline),
+    (18, .title3),
+    (20, .title2),
+    (22, .title2),
+    (24, .title),
+    (25, .title),
+    (27, .largeTitle),
+    (28, .largeTitle),
+  ]
+
+  /// The OS-measured base point size for a `Font.TextStyle`, bridging to
+  /// AppKit's `NSFont.TextStyle` (fix round 1, I1) — lets a test check
+  /// `sizeStyleTable`'s ordering against what the system actually reports
+  /// rather than an assumption about Apple's HIG sizes.
+  static func referenceSize(for style: Font.TextStyle) -> CGFloat {
+    let nsStyle: NSFont.TextStyle
+    switch style {
+    case .largeTitle: nsStyle = .largeTitle
+    case .title: nsStyle = .title1
+    case .title2: nsStyle = .title2
+    case .title3: nsStyle = .title3
+    case .headline: nsStyle = .headline
+    case .subheadline: nsStyle = .subheadline
+    case .body: nsStyle = .body
+    case .callout: nsStyle = .callout
+    case .footnote: nsStyle = .footnote
+    case .caption: nsStyle = .caption1
+    case .caption2: nsStyle = .caption2
+    default: nsStyle = .body
+    }
+    return NSFont.preferredFont(forTextStyle: nsStyle, options: [:]).pointSize
+  }
+
+  /// Fix round 1 (C1): the fallback branch used to be
+  /// `.system(size: size, weight: weight)` — exactly as fixed-size as the
+  /// `.font(.system(size:))` calls this theme replaced, and it is the
+  /// branch that actually runs on a stock Mac (Inter is not bundled — a
+  /// recorded product decision, not an oversight — and is not present on a
+  /// default macOS install). Per the coordinator's ruling, the fallback is
+  /// now `Font.system(style).weight(weight)`: relative on BOTH branches, so
+  /// Dynamic Type and the accessibility text sizes enlarge the whole
+  /// chrome regardless of whether Inter is installed. `size` still selects
+  /// which anchor a call site intends (via `sizeStyleTable`) but no longer
+  /// participates in the fallback's own rendering.
   static func font(size: CGFloat, weight: Font.Weight = .regular, relativeTo style: Font.TextStyle)
     -> Font
   {
     if NSFont(name: preferredFontName, size: size) != nil {
       return .custom(preferredFontName, size: size, relativeTo: style).weight(weight)
     }
-    return .system(size: size, weight: weight).leading(.standard)
+    return .system(style).weight(weight)
+  }
+
+  /// Fix round 1 (I5): the monospaced sibling to `font(size:weight:relativeTo:)`.
+  /// `Font.custom(_:size:relativeTo:)` has no `design:` parameter — a custom
+  /// face IS its design — so a `design:` argument on `font(...)` could only
+  /// apply on the system-font branch, reproducing C1's split-behaviour bug a
+  /// second time. Instead this is a dedicated function with its own named
+  /// mono face and its own two-branch fallback, style-anchored on every
+  /// branch: SF Mono (bundled with Xcode, common on developer Macs) → Menlo
+  /// (always present) → `.system(style, design: .monospaced)`.
+  static let preferredMonoFontName = "SF Mono"
+  static let fallbackMonoFontName = "Menlo"
+
+  static func monoFont(size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
+    if NSFont(name: preferredMonoFontName, size: size) != nil {
+      return .custom(preferredMonoFontName, size: size, relativeTo: style)
+    }
+    if NSFont(name: fallbackMonoFontName, size: size) != nil {
+      return .custom(fallbackMonoFontName, size: size, relativeTo: style)
+    }
+    return .system(style, design: .monospaced)
   }
 
   static let headerGradient = LinearGradient(
@@ -114,9 +239,20 @@ enum AgnesTheme {
 extension Color {
   /// A 6-digit RGB hex string, no `#` — matches how the web's design tokens
   /// are quoted (`design-tokens.css`), so a token can be copied verbatim.
+  ///
+  /// Fix round 1, Minor 3: every caller today is a compile-time string
+  /// literal already verified against `design-tokens.css`, so a malformed
+  /// value would be a typo in this file, not untrusted input — but
+  /// `Scanner` used to fail silently (a short or non-hex string left
+  /// `value` at 0, rendering opaque black with no signal). A malformed
+  /// literal now traps in a debug build rather than shipping a wrong
+  /// colour unnoticed; this initialiser is not meant for non-literal input.
   init(hex: String) {
     var value: UInt64 = 0
-    Scanner(string: hex).scanHexInt64(&value)
+    let scanned = Scanner(string: hex).scanHexInt64(&value)
+    assert(
+      scanned && hex.count == 6,
+      "Color(hex:) expects a 6-digit hex string with no '#', got \(hex.debugDescription)")
     let r = Double((value & 0xFF0000) >> 16) / 255
     let g = Double((value & 0x00FF00) >> 8) / 255
     let b = Double(value & 0x0000FF) / 255
@@ -150,7 +286,7 @@ struct AgnesPrimaryButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+      .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
       .foregroundStyle(.white)
       .padding(.horizontal, AgnesTheme.spacing)
       .padding(.vertical, 9)
@@ -165,7 +301,7 @@ struct AgnesSecondaryButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(AgnesTheme.font(size: 14, weight: .medium, relativeTo: .subheadline))
+      .font(AgnesTheme.font(size: 14, weight: .medium, relativeTo: .body))
       .foregroundStyle(AgnesTheme.text)
       .padding(.horizontal, AgnesTheme.spacing)
       .padding(.vertical, 9)

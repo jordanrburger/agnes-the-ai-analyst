@@ -62,7 +62,7 @@ struct ChatView: View {
   private var threadHeader: some View {
     HStack(spacing: 10) {
       Text(threadTitle)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
         .foregroundStyle(AgnesTheme.text)
         .lineLimit(1)
       if let agentName = model.agentForCurrentConversation?.name {

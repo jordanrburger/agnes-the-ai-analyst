@@ -50,6 +50,7 @@ struct LibraryDetailSheet: View {
         Image(systemName: "xmark.circle.fill")
       }
       .buttonStyle(.plain)
+      .accessibilityLabel(Vocabulary.desktopSheetClose)
     }
   }
 

@@ -73,8 +73,11 @@ struct ChatFilesDrawerView: View {
 
   private func fileRow(_ file: ConversationFile) -> some View {
     HStack(spacing: 8) {
+      // Fix round 1, Minor 4: decorative — the file's own name carries the
+      // meaning.
       Image(systemName: "doc")
         .foregroundStyle(AgnesTheme.textMuted)
+        .accessibilityHidden(true)
       Text(file.name)
         .font(.caption)
         .lineLimit(1)
@@ -86,6 +89,7 @@ struct ChatFilesDrawerView: View {
       }
       .buttonStyle(.plain)
       .disabled(executable == nil)
+      .accessibilityLabel(Vocabulary.desktopFileDownload)
     }
   }
 

@@ -86,9 +86,14 @@ struct SearchPopoverView: View {
         if case .nativeLibrary = action {
           // A native jump — no browser-jump glyph.
         } else {
+          // Fix round 1, Minor 4: purely decorative — its meaning is already
+          // carried by the `.help` tooltip and the row's own label, so a
+          // screen reader should skip it rather than announce an unnamed
+          // image alongside the real content.
           Image(systemName: "arrow.up.forward.app")
             .foregroundStyle(AgnesTheme.textMuted)
             .help(Vocabulary.opensInYourBrowser)
+            .accessibilityHidden(true)
         }
       }
       .padding(.horizontal, AgnesTheme.spacing)

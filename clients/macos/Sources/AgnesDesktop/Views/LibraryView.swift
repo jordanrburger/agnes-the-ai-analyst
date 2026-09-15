@@ -73,7 +73,7 @@ struct LibraryView: View {
         .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.libraryLede)
-        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
         .foregroundStyle(AgnesTheme.textSecondary)
     }
   }
@@ -305,7 +305,7 @@ struct LibraryView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -314,7 +314,7 @@ struct LibraryView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 12) {
       Text(Vocabulary.libraryLoadFailed)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -416,7 +416,7 @@ struct LibraryView: View {
         // Spec 3.3: "Name (kind icon, title, description)"; an unrecognized
         // kind still renders, with a neutral glyph (review fix round 1,
         // Minor 9).
-        Image(systemName: Self.systemImage(forKind: row.kind))
+        Image(systemName: AgnesTheme.systemImage(forKind: row.kind))
           .foregroundStyle(AgnesTheme.kindColor(for: row.kind))
           .frame(width: 16)
         VStack(alignment: .leading, spacing: 2) {
@@ -437,21 +437,6 @@ struct LibraryView: View {
           Task { await model.remove(row, executable: executable) }
         }
       }
-    }
-  }
-
-  private static func systemImage(forKind kind: String) -> String {
-    switch kind {
-    case "data_package": "cylinder.split.1x2"
-    case "memory_domain": "brain"
-    case "data_app": "app.badge"
-    case "recipe": "list.bullet.rectangle"
-    case "file", "artifact": "doc.text"
-    case "collection": "folder"
-    case "skill": "wand.and.stars"
-    case "plugin": "puzzlepiece.extension"
-    case "agent_template": "cpu"
-    default: "questionmark.circle"
     }
   }
 
@@ -491,6 +476,7 @@ struct LibraryView: View {
         .menuStyle(.borderlessButton)
         .frame(width: 20)
         .disabled(model.isMutating)
+        .accessibilityLabel(Vocabulary.desktopRowMoreActions)
       }
     }
   }
