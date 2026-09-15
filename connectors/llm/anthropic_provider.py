@@ -6,6 +6,7 @@ for reliable JSON extraction. Includes retry logic for transient errors.
 
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -72,28 +73,29 @@ def _strict_json_schema(schema):
 #: malformed request gets — so this is deliberately narrow: it must not
 #: swallow an ordinary bad request, and an unmatched quota wording stays
 #: `LLMUnsupportedError`, which is what it was before this split existed.
-_QUOTA_PHRASES = (
-    "usage limit",
-    "usage limits",
-    "credit balance is too low",
-    "exceeded your current quota",
-    # Deliberately NOT the bare word "billing". A provider names schema paths
-    # and field names in its 400s, so a request whose own schema has a
-    # property called `billing` ("output_config.format.schema.properties.
-    # billing") was read as an exhausted budget — sending the operator to the
-    # invoice instead of to the malformed request (Devin Review on #2436).
-    # These are phrases a provider only uses to refuse for money reasons.
-    "billing is disabled",
-    "billing account",
-    "billing to be enabled",
-    "billing has not been enabled",
+# A provider 400 can quote the CALLER's schema, property names and all, so a
+# quota matcher must key on wording only a refusal has — never on a noun a
+# schema might contain. `billing` alone matched
+# `…schema.properties.billing`; `billing account` alone still matched a
+# property called `billing account` (Devin Review on #2436, twice). Each
+# pattern below therefore carries the grammar around the noun: a verb, or the
+# imperative a provider uses when it wants money.
+_QUOTA_PATTERNS = (
+    r"usage limits?",
+    r"credit balance is too low",
+    r"exceeded your current quota",
+    r"billing (?:is|was|has|must be|needs to be)\b",
+    r"billing account (?:is|was|has|for)\b",
+    r"(?:enable|enabling|requires?) billing\b",
+    r"billing to be enabled",
 )
+_QUOTA_RE = re.compile("|".join(_QUOTA_PATTERNS), re.IGNORECASE)
+
 
 
 def _is_quota_exhausted(exc: Exception) -> bool:
     """True when a 400 is the provider saying the budget is spent."""
-    text = str(exc).lower()
-    return any(p in text for p in _QUOTA_PHRASES)
+    return bool(_QUOTA_RE.search(str(exc)))
 
 
 class AnthropicExtractor:

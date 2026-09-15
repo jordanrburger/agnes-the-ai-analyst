@@ -15,8 +15,11 @@
   The matcher tested for the bare word, and providers name schema paths in
   their 400s, so a malformed request mentioning
   `…schema.properties.billing` was typed as a quota failure and sent the
-  operator to the invoice rather than to the request. Matched on complete
-  refusal phrases instead, with tests on both sides of the line.
+  operator to the invoice rather than to the request. Narrowing it to noun
+  phrases was not enough — a property named `billing account` matched too —
+  so the matcher now keys on wording only a refusal has (the noun plus its
+  verb, or the imperative a provider uses when it wants money), with a
+  negative test per pattern and the real refusals covered on the other side.
 - The exception is now named in the `extract_json` contract and in the shared
   `StructuredExtractor` protocol, so a caller can discover it without reading
   the Anthropic implementation.

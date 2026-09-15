@@ -406,6 +406,21 @@ class TestExtractJsonFromText:
             _extract_json_from_text("This is definitely not JSON at all.")
 
 
+def test_schema_paths_never_read_as_an_exhausted_budget():
+    """Devin Review on #2436, twice. A provider 400 quotes the caller's schema,
+    so any billing-flavoured NOUN can appear as a property name. Only wording
+    that carries a refusal's grammar may match — one negative case per pattern
+    that was previously too loose."""
+    from connectors.llm.anthropic_provider import _is_quota_exhausted
+
+    for prop in ("billing", "billing account", "billing_account", "usage", "credit balance"):
+        msg = (
+            "400 invalid_request_error: output_config.format.schema.properties."
+            f"{prop}: unsupported constraint 'exclusiveMinimum'"
+        )
+        assert not _is_quota_exhausted(Exception(msg)), prop
+
+
 def test_a_schema_field_named_billing_is_not_an_exhausted_budget():
     """Devin Review on #2436. The provider names schema paths in its 400s, so
     matching the bare word `billing` turned a malformed request into a quota
@@ -430,5 +445,8 @@ def test_real_budget_refusals_are_still_recognised():
         "This workspace has reached its usage limit",
         "Billing is disabled for this project",
         "The billing account for this project is closed",
+        "This project requires billing to be enabled",
+        "Billing has not been enabled for this account",
+        "Please enable billing to continue",
     ):
         assert _is_quota_exhausted(Exception(msg)), msg
