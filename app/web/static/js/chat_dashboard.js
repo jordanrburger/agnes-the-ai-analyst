@@ -405,3 +405,18 @@ export function initChatDashboard({ submitPrompt, capabilities }) {
   fixGreeting();
   updateDashboardSuggestions(null);
 }
+
+// ---- capture-and-compare test hook (temporary) -----------------------------
+//
+// TEST-ONLY export consumed by scripts/dev/suggestions_capture.cjs to freeze
+// this module's task selection into tests/fixtures/suggestions/js_output.json
+// before the port to app/chat/suggestions.py replaces it (spec §5.4 step 3).
+// Deleted along with TASKS/ADMIN_TASKS/ADMIN_ZERO_TASKS/MEMBER_ZERO_TASKS
+// once the page is switched to fetch("/api/chat/suggestions").
+export const __TEST_ONLY__ = {
+  ICONS,
+  buildSuggestedActions: (capabilities) => {
+    _capabilities = capabilities;
+    return buildSuggestedActions(null);
+  },
+};
