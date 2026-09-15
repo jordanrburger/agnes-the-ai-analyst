@@ -555,7 +555,10 @@ that moment (midnight in New York under EST, 01:00 under EDT). Nothing
 changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
 (self-healing included) and sees a new `:standard` digest once a day. A
 `:stable` build that `rollback.yml` reverts before 05:00 UTC never reaches
-standard instances.
+standard instances. Because `:stable` is pushed before the smoke test, the
+workflow first waits (up to 120 min) until no `release.yml` run on `main` and
+no `rollback.yml` run is in flight, so it never snapshots a build that is
+about to be rolled back.
 
 **Promote now** (skip the wait):
 
