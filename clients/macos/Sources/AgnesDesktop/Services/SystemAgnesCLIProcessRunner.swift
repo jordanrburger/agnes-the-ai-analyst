@@ -29,10 +29,6 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
   private var pendingCancellationIDs: Set<UUID> = []
   private let standardOutputLimit: Int
   private let standardErrorLimit: Int
-  /// Extra environment merged into every child process, underneath the
-  /// per-call `environment` passed to `run(...)` — used by the integration
-  /// test to point the real CLI at a fake server without a shell (Task 12).
-  private let baseEnvironment: [String: String]
   /// Test seam: how many times `escalateIfStillRunning` has actually run,
   /// across all three call sites. A real end-to-end test cannot reliably
   /// force a freshly-`exec`'d child to survive a signal sent immediately
@@ -50,13 +46,11 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
 
   init(
     standardOutputLimit: Int = defaultStandardOutputLimit,
-    standardErrorLimit: Int = defaultStandardErrorLimit,
-    environment: [String: String] = [:]
+    standardErrorLimit: Int = defaultStandardErrorLimit
   ) {
     precondition(standardOutputLimit > 0 && standardErrorLimit > 0)
     self.standardOutputLimit = standardOutputLimit
     self.standardErrorLimit = standardErrorLimit
-    self.baseEnvironment = environment
   }
 
   func run(
@@ -74,9 +68,8 @@ final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Send
       process.arguments = arguments
       process.standardOutput = stdout
       process.standardError = stderr
-      process.environment = ProcessInfo.processInfo.environment
-        .merging(baseEnvironment) { _, new in new }
-        .merging(environment) { _, new in new }
+      process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new
+      }
 
       // Pipes must be consumed while the process is running. Waiting to read
       // until termination can deadlock once a pipe buffer fills.

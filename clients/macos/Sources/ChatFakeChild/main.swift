@@ -8,9 +8,263 @@ private func write(_ data: Data, to handle: FileHandle) {
   try? handle.write(contentsOf: data)
 }
 
+/// Prints one line of JSON to stdout for the one-shot `--json` command
+/// fixtures below.
+private func printLine(_ json: String) {
+  write(Data((json + "\n").utf8), to: FileHandle.standardOutput)
+}
+
+/// `chat sessions pin|unpin|rename|archive|unarchive` all return the updated
+/// row (`AgnesCLIOutputParser.parseConversationRow`, a flat object read
+/// field-by-field via `JSONValue`) — one builder covers every verb so each
+/// case above only supplies what it changed.
+private func conversationRowJSON(
+  id: String, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil
+) -> String {
+  """
+  {"id": "\(id)", "title": "\(title ?? "Weekly sync")", "agent_id": "a_1", "surface": "web",
+   "last_message_at": "2026-09-14T09:00:00Z", "message_count": 4,
+   "pinned": \(pinned ?? false), "archived": \(archived ?? false)}
+  """
+}
+
 private let out = FileHandle.standardOutput
 private let err = FileHandle.standardError
-private let mode = CommandLine.arguments.dropFirst().first ?? ""
+private let allArguments = Array(CommandLine.arguments.dropFirst())
+private let mode = allArguments.first ?? ""
+
+// MARK: - One-shot `--json` command fixtures (Task 12 fix round 1, C1)
+//
+// The coordinator's ruling: no test may spawn a real `agnes` binary. These
+// cases let `ChatFakeChildOneShotCommandTests` (ChatIntegrationTests.swift)
+// drive the REAL `AgnesCLIClient` over the REAL `SystemAgnesCLIProcessRunner`
+// — a genuine subprocess, real argument arrays, real stdout capture, real
+// JSON decode — against this binary standing in for `agnes` itself. Each
+// case recognizes the exact argument array `AgnesCLIProviding`'s command
+// builders send (see `Services/AgnesCLIProviding.swift`) and prints one JSON
+// body, then exits 0.
+//
+// Provenance (C2): every shape below that a companion CLI/server file could
+// confirm was checked, read-only, against `pd-desktop-web-ia-parity`
+// (`cli/commands/{library,chat,auth,search,agent}.py`) — the branch that
+// implements this desktop build's CLI dependency (spec 8,
+// `CLIRequirements.step1Release` 0.102.0). Each fixture below names its
+// source file; a fixture with no confirmed real source says so.
+if !allArguments.isEmpty {
+  switch allArguments {
+  case ["whoami", "--json"]:
+    // Verified against `cli/commands/auth.py:428-484` (`_whoami`, registered
+    // top-level via `cli/main.py:314`): prints `GET /api/me`'s body plus
+    // `"source": "server"`. This body matches
+    // `Tests/AgnesDesktopTests/Fixtures/handauthored_whoami.json` field for
+    // field.
+    printLine(#"""
+      {"account_id": "u_1", "name": "Petr Simecek", "first_name": "Petr", "email": "petr@example.com",
+       "is_admin": true, "admin_elevated": false, "credential": "stack_pat",
+       "features": {"can_chat": true, "can_agent_profiles": true, "can_news": false, "password_auth": false, "data_apps": true},
+       "brand": {"name": "Agnes"},
+       "instance": {"id": "i_1", "web_url": "https://agnes.example.com"},
+       "journey": {"started": true, "completed_steps": 5, "total_steps": 6},
+       "source": "server"}
+      """#)
+    exit(0)
+
+  case ["auth", "status", "--json"]:
+    // Verified against `cli/commands/auth.py:606-644` (`_auth_status_payload`
+    // / `auth_status`): the exact five-field shape, field names verbatim.
+    printLine(#"{"signed_in": true, "credential": "stack_pat", "account_id": "u_1", "instance_id": "i_1", "expires_at": null}"#)
+    exit(0)
+
+  case let args where args.first == "library" && args.count >= 2 && args[1] == "list":
+    // Verified against `cli/commands/library.py:102-167` (`library_list`):
+    // `typer.echo(json_lib.dumps(body))` where `body = api_get_json("/api/library", ...)`
+    // — the server body verbatim, matching
+    // `Fixtures/handauthored_library_list.json`.
+    printLine(#"""
+      {
+        "generated_for": {"account_id": "u_1", "instance_id": "i_1", "credential": "stack_pat"},
+        "definitions": {"semantic_models": 3, "metrics": 78, "glossary_terms": 18, "browse_path": "/semantic-layer?tab=all_metrics"},
+        "counts": {"knowledge": 13, "capabilities": 17, "in_stack": 5},
+        "tabs": [
+          {"key": "knowledge", "label": "Knowledge", "sections": [
+            {"key": "data_package", "label": "Data packages", "lede": "Governed data you can query.", "total": 5,
+             "rows": [
+               {"key": "data_package:crm", "kind": "data_package", "id": "crm",
+                "name": "CRM - Customers, Contracts & Sales",
+                "owner": {"kind": "workspace", "label": "Your workspace", "is_me": false},
+                "sharing": {"kind": "shared_with_me", "label": "Shared with you"},
+                "access": {"member": true, "requirement": "required", "label": "Your agents use this",
+                  "actions": {"add": {"available": false, "reason": "already_member"},
+                              "remove": {"available": false, "reason": "required_by_admin", "label": "Required by your admin"}}}}
+             ]}
+          ]},
+          {"key": "capabilities", "label": "Capabilities", "sections": []}
+        ],
+        "next_cursor": null
+      }
+      """#)
+    exit(0)
+
+  case let args where args.first == "library" && args.count >= 4 && args[1] == "show":
+    // Fix round 1 finding (discovered while implementing C1, not in the
+    // review): `cli/commands/library.py:170-201` (`library_show`) prints the
+    // NESTED `{"row": ..., "detail": ..., "access": ...}` shape, but the
+    // desktop's `LibraryDetail.init(from:)` (`Models/LibraryModels.swift:289`)
+    // decodes a FLAT object (kind/id/name/access at the top level) — the
+    // same class of drift C2 found in `search`. This fixture matches what
+    // `LibraryDetail` needs TODAY (so this test proves the argument-building
+    // + spawn + decode plumbing), not what `library show --json` on
+    // `pd-desktop-web-ia-parity` actually prints. Tracked separately — see
+    // the fix-round report's Concerns section.
+    printLine(#"""
+      {"kind": "data_package", "id": "crm", "name": "CRM - Customers, Contracts & Sales",
+       "description": "Accounts, contacts and closed revenue.",
+       "access": {"member": true, "requirement": "required", "label": "Your agents use this",
+         "actions": {"add": {"available": false, "reason": "already_member"},
+                     "remove": {"available": false, "reason": "required_by_admin", "label": "Required by your admin"}}}}
+      """#)
+    exit(0)
+
+  case let args where args.first == "library" && args.count >= 4 && (args[1] == "add" || args[1] == "remove"):
+    // Fix round 1 finding (same class as `library show` above):
+    // `cli/commands/library.py:203-238` (`_membership`) prints
+    // `{"row": {...}}`, but `AgnesCLIOutputParser.parseLibraryRow` decodes
+    // text directly as a bare `LibraryRow`. This fixture matches the
+    // desktop's current decoder so the plumbing test is green; the real
+    // shape mismatch is tracked separately, not silently fixed here.
+    let member = args[1] == "add"
+    printLine(#"""
+      {"key": "data_package:web", "kind": "data_package", "id": "web", "name": "Web sessions",
+       "owner": {"kind": "me", "label": "You", "is_me": true},
+       "sharing": {"kind": "private", "label": "Private"},
+       "access": {"member": \#(member), "requirement": "available",
+         "actions": {"add": {"available": \#(!member), "reason": "not_member"},
+                     "remove": {"available": \#(member), "reason": "not_member"}}}}
+      """#)
+    exit(0)
+
+  case ["agent", "list", "--json"]:
+    // Verified against `cli/commands/agent.py:188-199` (`list_agents`):
+    // `rows = resp.json().get("data", [])`, then `json.dumps(rows)` — a BARE
+    // array (the CLI already unwraps `data`), matching
+    // `AgnesCLIOutputParser.parseAgents`'s `value.arrayValue` expectation.
+    printLine(#"""
+      [{"id": "a_1", "slug": "revenue", "name": "Revenue analyst"},
+       {"id": "a_3", "slug": "insights", "name": "Insights"}]
+      """#)
+    exit(0)
+
+  case let args where args.first == "search":
+    // Fix round 1, C2 (coordinator ruling): the real `/api/knowledge/search`
+    // — `cli/commands/search.py:67-73` (`typer.echo(json_lib.dumps(body))`
+    // where `body = api_get_json("/api/knowledge/search", q=query, k=k)`)
+    // and `app/api/knowledge_search.py` — returns a FLAT
+    // `{"query": ..., "results": [...], "retrieval": ...}`, never `groups`.
+    // The desktop's `SearchResponse` (`Models/SearchModels.swift:85`)
+    // requires `groups`, matching neither today's real endpoint nor any
+    // grouped/native-open contract that endpoint implements anywhere in
+    // this tree (`grep` for `"open"`/`"native"`/`"destination"` under
+    // `app/api/knowledge_search.py` and `src/search/unified.py` finds none).
+    // This fixture keeps the grouped shape the CURRENT decoder needs — the
+    // same tracked, separate gap as `library show`/`library add|remove`
+    // above — so this test proves the Swift-side plumbing without silently
+    // claiming today's server already speaks this contract. See
+    // `tests/chat_jsonl_fake_server.py`'s `search` fixture for the real flat
+    // shape.
+    printLine(#"""
+      {"groups": [
+        {"key": "data", "label": "Data", "results": [
+          {"id": "data_package:crm", "title": "CRM", "subtitle": "Data package",
+           "open": {"native": {"destination": "library", "key": "data_package:crm"}}}]}
+      ]}
+      """#)
+    exit(0)
+
+  case ["chat", "suggestions", "--json"]:
+    // Verified against `cli/commands/chat.py:162-183` (`chat_suggestions`):
+    // server body verbatim, matching `Fixtures/handauthored_chat_suggestions.json`.
+    printLine(#"""
+      {"items": [
+        {"id": "who-has-access:data_package:crm", "label": "Who has access to which data?", "icon": "users",
+         "action": {"kind": "prompt", "text": "Show me who can reach the CRM package."},
+         "sources": [{"kind": "data_package", "id": "crm"}]}
+      ]}
+      """#)
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
+    && args.count >= 3 && args[2] == "pin":
+    printLine(conversationRowJSON(id: args[3], pinned: true))
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
+    && args.count >= 3 && args[2] == "unpin":
+    printLine(conversationRowJSON(id: args[3], pinned: false))
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
+    && args.count >= 3 && args[2] == "rename":
+    printLine(conversationRowJSON(id: args[3], title: args.count > 4 ? args[4] : nil))
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
+    && args.count >= 3 && args[2] == "archive":
+    printLine(conversationRowJSON(id: args[3], archived: true))
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
+    && args.count >= 3 && args[2] == "unarchive":
+    printLine(conversationRowJSON(id: args[3], archived: false))
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
+    && args.count >= 3 && args[2] == "delete":
+    printLine(#"{"id": "\#(args[3])", "deleted": true, "permanent": false}"#)
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
+    && args.count >= 3 && args[2] == "files":
+    // Verified against `cli/commands/chat.py:1132-1143`
+    // (`chat_sessions_files_list`): server body verbatim, matching
+    // `Fixtures/handauthored_session_files.json`.
+    printLine(#"""
+      {"items": [
+        {"id": "f_1", "name": "orders.csv", "group": "uploaded", "size_bytes": 20480, "created_at": "2026-09-14T10:00:00Z"},
+        {"id": "f_2", "name": "revenue.png", "group": "generated", "size_bytes": 88100, "created_at": "2026-09-14T10:04:00Z"}
+      ]}
+      """#)
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions":
+    // The bare list form (`chat sessions [--limit N] --json`, no verb),
+    // verified against `cli/commands/chat.py:918-951` (`chat_sessions`):
+    // server body verbatim — either a bare array or the paged
+    // `{"sessions": [...], "next_cursor": ...}` shape, both of which
+    // `AgnesCLIOutputParser.parseChatSessions` accepts.
+    printLine(#"""
+      [{"id": "s1", "title": "Weekly sync", "agent_id": "a_1", "surface": "web",
+        "last_message_at": "2026-09-14T09:00:00Z", "message_count": 4, "pinned": false, "archived": false},
+       {"id": "s2", "title": "Onboarding", "agent_id": "a_3", "surface": "cli",
+        "last_message_at": "2026-09-13T09:00:00Z", "message_count": 2, "pinned": true, "archived": false}]
+      """#)
+    exit(0)
+
+  case let args where args.first == "chat" && args.count >= 3 && args[1] == "transcript" && args.last == "--json":
+    // Verified against `cli/commands/chat.py:1345-...` (`chat_transcript`
+    // with `--json`): server body verbatim, matching
+    // `ChatTranscriptEnvelope`'s `{"messages": [...]}`.
+    printLine(#"""
+      {"messages": [
+        {"id": "m1", "role": "user", "content": "Who has access to the CRM package?", "created_at": "2026-09-14T09:00:00Z"},
+        {"id": "m2", "role": "assistant", "content": "Three people currently have access.", "created_at": "2026-09-14T09:00:05Z"}
+      ]}
+      """#)
+    exit(0)
+
+  default:
+    break
+  }
+}
 
 switch mode {
 case "split-unicode":

@@ -262,46 +262,131 @@ final class ChatIntegrationTests: XCTestCase {
     }
   }
 
-  /// Spec 7: the real-CLI integration test is extended with `whoami`,
-  /// `library list` and `search` against the fake server.
-  func testTheRealCLIAnswersWhoamiLibraryAndSearch() async throws {
-    try XCTSkipUnless(
-      ProcessInfo.processInfo.environment["AGNES_DESKTOP_INTEGRATION"] == "1",
-      "set AGNES_DESKTOP_INTEGRATION=1 to run the integration test")
+  // MARK: - One-shot `--json` command fixtures (Task 12 fix round 1, C1)
+  //
+  // Coordinator ruling: no test in this suite spawns a real `agnes` binary.
+  // These tests drive the REAL production adapter — `AgnesCLIClient` over
+  // the REAL `SystemAgnesCLIProcessRunner`, a genuine `Process` spawn, real
+  // argument arrays, real stdout capture and real JSON decode — against the
+  // `ChatFakeChild` product built by this same package, standing in for
+  // `agnes` itself. Unlike the `--jsonl` session coverage above, these
+  // commands are one-shot: the fake child recognizes the argument array and
+  // prints one JSON body, matching what `AgnesCLIProviding`'s command
+  // builders actually send. No env gate — these run in every `swift test`
+  // invocation, in CI and locally, because nothing here depends on a Python
+  // virtualenv or a real `agnes` install. (The `--jsonl` session test above
+  // stays env-gated: it is unrelated to this fix — it needs a real `agnes`
+  // binary plus a Python virtualenv to exercise the actual streaming
+  // protocol end to end, which no fake child can stand in for.)
 
-    let root = ChatFixture.repositoryRoot
-    let python = root.appendingPathComponent(".venv/bin/python")
-    let agnes = root.appendingPathComponent(".venv/bin/agnes")
-    try XCTSkipUnless(
-      FileManager.default.isExecutableFile(atPath: python.path)
-        && FileManager.default.isExecutableFile(atPath: agnes.path),
-      "the checkout has no .venv/bin/python + .venv/bin/agnes")
+  /// The `ChatFakeChild` executable SwiftPM built next to the test bundle —
+  /// same pattern as `AgnesCLIClientTests.fakeChild` /
+  /// `ChatSessionRunnerTests.fakeChild`.
+  private var oneShotFakeChild: URL {
+    Bundle(for: Self.self).bundleURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("ChatFakeChild")
+  }
 
-    let url = try await startFakeServer(python: python, root: root)
-    let configDir = URL(fileURLWithPath: NSTemporaryDirectory())
-      .appendingPathComponent("agnes-desktop-integration-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: configDir) }
+  private func oneShotClient() -> AgnesCLIClient {
+    AgnesCLIClient(runner: SystemAgnesCLIProcessRunner())
+  }
 
-    let runner = SystemAgnesCLIProcessRunner(
-      environment: [
-        "AGNES_SERVER": url,
-        "AGNES_TOKEN": "test",
-        "AGNES_CONFIG_DIR": configDir.path,
-        "AGNES_NO_UPDATE_CHECK": "1",
-        "NO_COLOR": "1",
-      ])
-    let client = AgnesCLIClient(runner: runner)
+  func testWhoami() async throws {
+    let identity = try await oneShotClient().whoami(executable: oneShotFakeChild)
+    XCTAssertEqual(identity.accountId, "u_1")
+    XCTAssertEqual(identity.instance.webUrl, "https://agnes.example.com")
+  }
 
-    let me = try await client.whoami(executable: agnes)
-    XCTAssertFalse(me.accountId.isEmpty)
-    XCTAssertFalse(me.instance.webUrl.isEmpty)
+  func testAuthStatus() async throws {
+    let status = try await oneShotClient().authStatus(executable: oneShotFakeChild)
+    XCTAssertTrue(status.signedIn)
+    XCTAssertEqual(status.accountId, "u_1")
+  }
 
-    let library = try await client.libraryList(executable: agnes, query: LibraryQuery())
-    XCTAssertFalse(library.tabs.isEmpty, "the fake server serves at least one tab")
+  func testLibraryList() async throws {
+    let model = try await oneShotClient().libraryList(executable: oneShotFakeChild, query: LibraryQuery())
+    XCTAssertFalse(model.tabs.isEmpty)
+    XCTAssertEqual(model.tabs.first?.sections.first?.rows.first?.key, "data_package:crm")
+  }
 
-    let results = try await client.search(executable: agnes, term: "crm", limit: 5)
-    XCTAssertFalse(results.groups.isEmpty)
+  func testLibraryShow() async throws {
+    let detail = try await oneShotClient().libraryShow(executable: oneShotFakeChild, kind: "data_package", id: "crm")
+    XCTAssertEqual(detail.kind, "data_package")
+    XCTAssertEqual(detail.detailId, "crm")
+  }
+
+  func testLibraryAdd() async throws {
+    let row = try await oneShotClient().libraryAdd(executable: oneShotFakeChild, kind: "data_package", id: "web")
+    XCTAssertTrue(row.access.member)
+  }
+
+  func testLibraryRemove() async throws {
+    let row = try await oneShotClient().libraryRemove(executable: oneShotFakeChild, kind: "data_package", id: "web")
+    XCTAssertFalse(row.access.member)
+  }
+
+  func testAgentList() async throws {
+    let agents = try await oneShotClient().listAgents(executable: oneShotFakeChild)
+    XCTAssertEqual(agents.map(\.slug), ["revenue", "insights"])
+  }
+
+  func testSearch() async throws {
+    let response = try await oneShotClient().search(executable: oneShotFakeChild, term: "crm", limit: 5)
+    XCTAssertFalse(response.groups.isEmpty)
+  }
+
+  func testChatSuggestions() async throws {
+    let suggestions = try await oneShotClient().chatSuggestions(executable: oneShotFakeChild)
+    XCTAssertFalse(suggestions.isEmpty)
+  }
+
+  func testChatSessionsList() async throws {
+    let rows = try await oneShotClient().listChatSessions(executable: oneShotFakeChild)
+    XCTAssertEqual(rows.map(\.id), ["s1", "s2"])
+  }
+
+  func testChatSessionsPin() async throws {
+    let row = try await oneShotClient().pinConversation(executable: oneShotFakeChild, conversationID: "s1", pinned: true)
+    XCTAssertEqual(row.id, "s1")
+    XCTAssertEqual(row.pinned, true)
+  }
+
+  func testChatSessionsUnpin() async throws {
+    let row = try await oneShotClient().pinConversation(executable: oneShotFakeChild, conversationID: "s1", pinned: false)
+    XCTAssertEqual(row.pinned, false)
+  }
+
+  func testChatSessionsRename() async throws {
+    let row = try await oneShotClient().renameConversation(
+      executable: oneShotFakeChild, conversationID: "s1", title: "Renamed")
+    XCTAssertEqual(row.title, "Renamed")
+  }
+
+  func testChatSessionsArchive() async throws {
+    let row = try await oneShotClient().setConversationArchived(
+      executable: oneShotFakeChild, conversationID: "s1", archived: true)
+    XCTAssertEqual(row.archived, true)
+  }
+
+  func testChatSessionsUnarchive() async throws {
+    let row = try await oneShotClient().setConversationArchived(
+      executable: oneShotFakeChild, conversationID: "s1", archived: false)
+    XCTAssertEqual(row.archived, false)
+  }
+
+  func testChatSessionsDelete() async throws {
+    try await oneShotClient().deleteConversation(executable: oneShotFakeChild, conversationID: "s1", permanent: false)
+  }
+
+  func testChatSessionsFiles() async throws {
+    let files = try await oneShotClient().conversationFiles(executable: oneShotFakeChild, conversationID: "s1")
+    XCTAssertEqual(files.map(\.id), ["f_1", "f_2"])
+  }
+
+  func testChatTranscript() async throws {
+    let messages = try await oneShotClient().chatTranscriptMessages(executable: oneShotFakeChild, conversationID: "s1")
+    XCTAssertFalse(messages.isEmpty)
   }
 }
 

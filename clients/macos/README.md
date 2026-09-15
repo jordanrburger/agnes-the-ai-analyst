@@ -108,16 +108,42 @@ files` hides only the Files drawer while the rest of Chat still works.
 ### Browser and deferred surfaces
 
 Some rows deliberately open the web instead of rendering natively, and some
-web surfaces have no desktop equivalent yet:
+web surfaces have no desktop equivalent yet. This is spec 3.7's surface
+matrix, browser and deferred rows only (every other row there is native);
+every "browser" row below opens through `WebLinkOpener`, never a raw
+`NSWorkspace` call elsewhere (`LinkOpeningGuardTests` enforces that in the
+test suite).
 
-- **Opens in your browser** (via `WebLinkOpener`, never a raw `NSWorkspace`
-  call elsewhere): "Manage agent" from an Agents card, a Library row whose
-  `detail_path` points at a web-only page, and the onboarding card's
-  "Continue setup".
-- **Deferred** (present on the web, absent here): multiple live conversations
-  at once, admin/settings screens beyond the CLI executable path and
-  Developer switch, and anything gated behind a capability the signed-in
-  account's `features` block does not report.
+**Opens in your browser:**
+
+- Library file and collection pages, peek, matching files (`/library/{slug}…`)
+  — a Library row's `detail_path` (`Views/LibraryView.swift`,
+  `Views/LibraryDetailSheet.swift`).
+- Semantic-layer browser (`/semantic-layer`) — reached the same way, when a
+  row's `detail_path` points there.
+- Build a skill / plugin / agent template (`/skills?type=…`) — Library's
+  "+ Add" menu (`Views/LibraryView.swift`'s `buildSkill` / `buildPlugin` /
+  `buildAgentTemplate` paths).
+- Agent builder, New agent, Delete, schedules, webhooks, memory (the server
+  refuses PATs for these) — an Agents card's Manage / New agent / Delete
+  actions (`Views/AgentsView.swift`).
+- Onboarding card: native as a card, but its individual steps open the
+  browser (5.5 `journey`) — the rail's onboarding card and Chat's empty-state
+  doors (`Views/RailView.swift`, `Views/ChatEmptyStateView.swift`,
+  `Vocabulary.Path.howItWorks` / `.howItWorksConnect`).
+- Profile, My connections, My activity, News, How Agnes works (plain web
+  routes) — the user menu (`Views/UserMenuView.swift`).
+- Change password, only when password auth is enabled (5.5) — also the user
+  menu.
+
+**Deferred** (present on the web, absent here):
+
+- The `/` skills menu (`GET /api/chat/skills`).
+- Library filters beyond kind / not-added / yours-or-shared
+  (`GET /library/facets/*`) — the toolbar's Filter menu stays the v1 subset;
+  the web's remaining facets are not offered at all, not even as a
+  "more filters on the web" link.
+- Start over onboarding (`PUT /api/chat/journey`).
 
 ## Chat
 
@@ -192,6 +218,11 @@ runs its own timer. A refresh fires for one of four reasons:
   remove, pin, rename, archive, upload, sign in/out);
 - **workspaceChanged** — the signed-in account or instance changes, which
   invalidates every browse model's cache before anything re-fetches.
+  `WorkspaceKey` (`Models/AccountModels.swift`) is `(accountId, instanceId)`
+  only — re-authenticating as the *same* account on the *same* instance
+  keeps the same key and is therefore NOT an invalidation on its own,
+  despite `AccountIdentity.credential` sitting right next to the
+  `workspaceKey` computed property in that file.
 
 The currently open Chat conversation is reconciled against every refresh
 regardless of which destination is on screen, so a rename or delete made on
@@ -205,13 +236,23 @@ for it to finish" the next time the desktop tries to send.
 Every user-facing string the desktop and the web share lives in
 [`clients/shared/vocabulary.json`](../shared/vocabulary.json), one entry per
 chrome string with the web location it is used at. `Generated/Vocabulary.swift`
-is generated from that file — do not hand-edit it. `VocabularyTests` fails the
-suite on any user-facing string literal found directly in a `View`, so a new
-piece of UI copy is added to the JSON (and regenerated) rather than typed
-inline; `Models/VocabularyAliases.swift` holds the small set of
-desktop-specific aliases (e.g. `desktopUpdateCLI` for the generator's
-`desktopUpdateCli`) that keep call sites readable without changing the JSON
-key.
+is generated from that file by
+[`scripts/gen-vocabulary.sh`](scripts/gen-vocabulary.sh) — do not hand-edit
+the generated file. Run it after any change to the JSON:
+
+```bash
+clients/macos/scripts/gen-vocabulary.sh
+```
+
+It validates the catalog before writing anything (no duplicate key, no empty
+`text`, every `{placeholder}` in `text` matches a declared `vars` entry) and
+exits non-zero with the offending key on stderr on any violation, writing
+nothing. `VocabularyTests` fails the suite on any user-facing string literal
+found directly in a `View`, so a new piece of UI copy is added to the JSON
+and regenerated rather than typed inline; `Models/VocabularyAliases.swift`
+holds the small set of desktop-specific aliases (e.g. `desktopUpdateCLI` for
+the generator's `desktopUpdateCli`) that keep call sites readable without
+changing the JSON key.
 
 ## Run locally
 

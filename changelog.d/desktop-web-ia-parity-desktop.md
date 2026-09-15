@@ -14,6 +14,12 @@
   chrome string the desktop and the web share, with the web location each is
   used at; the desktop's `Vocabulary.swift` is generated from it and a test
   fails on any user-facing literal in a view.
+- **The desktop now stays in sync with the web.** Every screen refreshes on
+  app foreground, on a 60-second timer while visible, and right after a local
+  mutation; a conversation renamed or deleted on the web shows up in the
+  desktop within one such refresh. Starting a turn on the web for a
+  conversation the desktop has open is now refused there too, with
+  "Agnes is answering this conversation elsewhere; wait for it to finish."
 
 ### Changed
 - **Developer surfaces are hidden by default.** The one-shot runner, the chat

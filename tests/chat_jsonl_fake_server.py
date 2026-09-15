@@ -138,9 +138,15 @@ class _Handler(BaseHTTPRequestHandler):
             )
         if self.path == "/api/me":
             return self._json(200, s.script["me"])
-        if self.path.startswith("/api/library"):
+        # Fix round 1, M1: `/api/library` only — NOT `startswith`, which used
+        # to also swallow `GET /api/library/{kind}/{id}` (`library show`) and
+        # `/api/library/{kind}/{id}/membership`, silently answering both with
+        # the list envelope instead of a 404 that would tell the next author
+        # to add a route. Nothing exercises those sub-paths yet, so they fall
+        # through to the generic 404 below.
+        if self.path == "/api/library" or self.path.startswith("/api/library?"):
             return self._json(200, s.script["library"])
-        if self.path.startswith("/api/knowledge/search"):
+        if self.path == "/api/knowledge/search" or self.path.startswith("/api/knowledge/search?"):
             return self._json(200, s.script["search"])
         self._json(404, {"detail": "no route"})
 
@@ -319,11 +325,19 @@ class FakeAgnes:
             "create_hold": None,
             "messages_hold": None,
             "upload_hold": None,
-            # `/api/me`, `/api/library`, `/api/knowledge/search` (Task 12):
-            # the shapes match the hand-authored Swift fixtures
-            # (`AccountModelTests`, `LibraryBrowseModelTests`,
-            # `SearchModels` tests) in snake_case, since the desktop's
-            # `AgnesCLIOutputParser` decodes with `.convertFromSnakeCase`.
+            # `/api/me`, `/api/library`, `/api/knowledge/search` (Task 12).
+            # Provenance (fix round 1, C2): each body below was checked,
+            # read-only, against the real server tree on
+            # `pd-desktop-web-ia-parity` — the branch that implements this
+            # desktop build's CLI/server dependency (spec 8,
+            # `CLIRequirements.step1Release` 0.102.0) — not invented from the
+            # desktop's own expectations. Field names are snake_case, since
+            # the desktop's `AgnesCLIOutputParser` decodes with
+            # `.convertFromSnakeCase`.
+            #
+            # `me`: matches `app/api/me.py` (the body `GET /api/me` returns,
+            # which `cli/commands/auth.py`'s `agnes whoami --json` echoes
+            # verbatim plus `"source": "server"`) field for field.
             "me": {
                 "account_id": "u_1",
                 "name": "Fake Agnes",
@@ -343,6 +357,10 @@ class FakeAgnes:
                 "instance": {"id": "i_1", "web_url": "https://example.com"},
                 "journey": None,
             },
+            # `library`: matches `app/api/library.py` (the body `GET
+            # /api/library` returns, which `cli/commands/library.py`'s
+            # `agnes library list --json` echoes verbatim) — `load_errors`
+            # (optional, additive) is the only field this fixture omits.
             "library": {
                 "generated_for": {
                     "account_id": "u_1",
@@ -398,24 +416,36 @@ class FakeAgnes:
                 ],
                 "next_cursor": None,
             },
+            # `search`: fix round 1, C2 — this used to be a `{"groups": [...]}`
+            # shape invented from the desktop's OWN hand-authored Swift
+            # fixture, not from the real endpoint; a green test against it
+            # proved nothing about the real contract. The real
+            # `GET /api/knowledge/search` (`app/api/knowledge_search.py`,
+            # echoed verbatim by `cli/commands/search.py`'s
+            # `agnes search --json`) returns a FLAT
+            # `{"query", "results", "retrieval"}` — no `groups` key anywhere
+            # in that server tree, and no per-result `open`/`native`/
+            # `destination` field either (checked with a source-tree grep).
+            # This fixture now matches that real shape. The desktop's
+            # `SearchResponse` model still requires the grouped shape it
+            # always has (`Models/SearchModels.swift`) — that mismatch is a
+            # separate, tracked gap (see the fix-round report's Concerns
+            # section and `ChatFakeChild/main.swift`'s `search` case, which
+            # documents the same finding on the Swift side) — nothing in
+            # this Python suite currently decodes this fixture through that
+            # model, so fixing the shape here does not need a matching
+            # Swift-side decoder change.
             "search": {
-                "groups": [
+                "query": "crm",
+                "results": [
                     {
-                        "key": "knowledge",
-                        "label": "Knowledge",
-                        "results": [
-                            {
-                                "id": "data_package:dp_1",
-                                "title": "CRM export",
-                                "subtitle": "Sample data package",
-                                "open": {
-                                    "native": {"destination": "library", "key": "data_package:dp_1"},
-                                    "path": None,
-                                },
-                            }
-                        ],
+                        "type": "table",
+                        "name": "data_package:dp_1",
+                        "pivot_hint": "SELECT * FROM data_package_dp_1",
+                        "score": 0.92,
                     }
-                ]
+                ],
+                "retrieval": {"mode": "lexical"},
             },
         }
         self._server: _Server | None = None
