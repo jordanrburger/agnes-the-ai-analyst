@@ -4293,6 +4293,148 @@ def test_confirmation_required_stays_quiet_when_a_web_client_is_watching(manager
     asyncio.run(_run())
 
 
+async def _pump_one_confirmation_required(mgr: ChatManager, live):
+    """Run the pump over a single confirmation_required frame and stop."""
+    pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+    live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+    await _wait_until(lambda: live.pending_confirmation is not None)
+    pump.cancel()
+    try:
+        await pump
+    except asyncio.CancelledError:
+        pass
+
+
+def test_a_dead_web_sink_does_not_suppress_the_confirmation_required_nudge(manager: ChatManager):
+    """Same dead-sink gap as approval/question cards (Devin Review on #1157),
+    now confirmed for the tool-call-budget stall (Devin Review on #2460): a
+    browser that dropped without a clean close is still in `live.sinks` at
+    stamp time, so the frame went out marked attended, the Slack bridge
+    stayed quiet, and the very same broadcast then pruned the dead sink."""
+
+    class DeadWeb:
+        supports_approvals = True
+
+        async def send_json(self, frame):
+            raise ConnectionError("socket went away without a close frame")
+
+    class RecordingSlack:
+        def __init__(self):
+            self.nudges = []
+
+        async def send_json(self, frame):
+            pass
+
+        async def _post_confirmation_required(self, data):
+            self.nudges.append(data)
+
+    async def _run():
+        slack = RecordingSlack()
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", DeadWeb(), surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
+        )
+        await _pump_one_confirmation_required(manager, live)
+
+        assert slack.nudges, "the dead web sink suppressed the nudge and nobody was told"
+        assert slack.nudges[0]["attended"] is False
+        assert live.pending_confirmation is not None
+        assert live.pending_confirmation["attended"] is False, "the stored frame still claims someone is holding it"
+
+    asyncio.run(_run())
+
+
+def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(manager: ChatManager):
+    """The post-broadcast correction only covers the pump iteration that
+    raised the frame. A browser that leaves LATER — while the turn is still
+    parked at its tool-call budget — would otherwise leave nobody holding it
+    and nobody told (Devin Review on #2460, same wider-window gap as
+    #1157's approval/question fix)."""
+
+    class RecordingSlack:
+        def __init__(self):
+            self.nudges = []
+
+        async def send_json(self, frame):
+            pass
+
+        async def _post_confirmation_required(self, data):
+            self.nudges.append(data)
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        web = FakeWS()
+        web.supports_approvals = True
+        slack = RecordingSlack()
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", web, surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
+        )
+        await _pump_one_confirmation_required(manager, live)
+        assert slack.nudges == [], "a browser was watching — no nudge expected yet"
+
+        # The browser goes away while the turn is still parked.
+        await manager.detach_sink(s.id, web)
+
+        assert slack.nudges, "nobody can see the stall any more and nobody was told"
+        assert slack.nudges[0]["attended"] is False
+        # Idempotent: a second detach must not re-post.
+        await manager.detach_sink(s.id, web)
+        assert len(slack.nudges) == 1
+
+    asyncio.run(_run())
+
+
+def test_a_late_attaching_sink_is_told_about_a_pending_confirmation_required(manager: ChatManager):
+    """A Slack bridge (or a fresh browser tab) attaching WHILE the turn is
+    parked at its budget must learn that on attach, not stay silent until
+    some later unrelated frame happens to reveal it (Devin Review on #2460,
+    same posture as the approval/question card replay from #1157)."""
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None
+
+        late = FakeWS()
+        await manager.add_sink(s.id, late, participant_email="u@x")
+        replayed = [f for f in late.sent if f.get("type") == "confirmation_required"]
+        assert replayed, "the newly attached sink was never told about the pending stall"
+
+    asyncio.run(_run())
+
+
+def test_a_resuming_user_message_clears_the_pending_confirmation(manager: ChatManager):
+    """Unlike an approval/question card, a tool-call-budget stall has no
+    decision frame to resolve it — the runner just un-parks on the user's
+    NEXT message, whatever it says. `pending_confirmation` must follow that
+    same rule rather than linger and cause a stale renotify later
+    (Devin Review on #2460)."""
+
+    async def _run():
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None
+
+        await manager._deliver_local_user_message(live, "continue")
+        assert live.pending_confirmation is None
+
+    asyncio.run(_run())
+
+
 def test_the_kill_switch_is_settable_again(manager: ChatManager):
     """`docs/cloud-chat.md` advertises `AGNES_APPROVALS=off` as the operator
     kill-switch and the runner still honours it, but the sandbox environment is

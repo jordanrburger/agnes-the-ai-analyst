@@ -444,6 +444,18 @@ class LiveSession:
     #: retirement and unattended-resolution must broadcast/deliver
     #: question-typed frames, not approval-typed ones.
     pending_questions: dict = field(default_factory=dict)
+    #: The most recent ``confirmation_required`` frame (tool-call-budget
+    #: stall) not yet cleared by a resuming user message, or ``None``. Same
+    #: replay/renotify treatment as ``pending_approvals`` — a sink that
+    #: attaches or loses its only capable peer while the turn is still
+    #: parked must see/hear about it — but unkeyed: the runner only ever
+    #: has one turn (and so one budget stall) in flight at a time, unlike
+    #: approval/question cards which can have several outstanding. No
+    #: "resolved" counterpart exists (Devin Review on #2460): the stall
+    #: ends when the user's next message reaches the runner, not through a
+    #: decision frame, so this is simply cleared rather than retired with a
+    #: broadcast.
+    pending_confirmation: dict | None = None
     #: ``chat.tool_call`` audit rows waiting for their ``tool_result``, keyed
     #: by ``tool_use_id`` → ``(perf_counter at the call frame's arrival, the
     #: producer's own ``emitted_at`` stamp or None, params)``.
@@ -616,10 +628,12 @@ def _approval_attended(live: LiveSession) -> bool:
 
 #: Push-only sinks (the Slack bridge) advertise a poster method per card
 #: kind; the fan-out looks the right one up by the request frame's type so an
-#: approval nudge and a question nudge each get their own copy.
+#: approval nudge, a question nudge and a tool-call-budget nudge each get
+#: their own copy.
 _CARD_POSTER_ATTR = {
     "approval_request": "_post_approval_request",
     "question_request": "_post_question_request",
+    "confirmation_required": "_post_confirmation_required",
 }
 
 
@@ -1721,9 +1735,20 @@ class ChatManager:
         Pending question cards ride along for the same reason: a browser
         attaching mid-question must get the card back or the AskUserQuestion
         call stalls until the gate's timeout with nothing on screen.
+
+        A pending ``confirmation_required`` rides too (#2460): a sink
+        attaching while the turn is parked at its tool-call budget must
+        learn that on attach — a web browser re-renders ``chat.js``'s
+        system note, a Slack bridge posts its nudge (its own
+        ``send_json`` already routes the frame type to
+        ``_post_confirmation_required``) — rather than staying silent
+        until the next unrelated frame happens to reveal it.
         """
         attended = _approval_attended(live)
-        for frame in list(live.pending_approvals.values()) + list(live.pending_questions.values()):
+        pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
+        if live.pending_confirmation is not None:
+            pending.append(live.pending_confirmation)
+        for frame in pending:
             with contextlib.suppress(Exception):
                 await sink.send_json({**frame, "attended": attended})
 
@@ -1737,10 +1762,19 @@ class ChatManager:
         same stall this branch exists to prevent, in a wider window
         (Devin Review on #1157). Idempotent: a card already marked unattended
         is not re-posted, and the Slack bridge dedupes by request_id anyway.
+
+        A pending ``confirmation_required`` rides along too (Devin Review on
+        #2460): the same "the pump iteration that raised it isn't the only
+        moment a sink can be lost" gap applies to the tool-call-budget stall,
+        which has no ``request_id`` to resolve — ``_resolve_if_unattended``
+        is skipped for it, same as the post-broadcast correction below.
         """
-        if (not live.pending_approvals and not live.pending_questions) or _approval_attended(live):
+        pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
+        if live.pending_confirmation is not None:
+            pending.append(live.pending_confirmation)
+        if not pending or _approval_attended(live):
             return
-        for frame in list(live.pending_approvals.values()) + list(live.pending_questions.values()):
+        for frame in pending:
             if frame.get("attended") is False:
                 continue
             frame["attended"] = False
@@ -1750,7 +1784,8 @@ class ChatManager:
                 if poster is not None:
                     with contextlib.suppress(Exception):
                         await poster(frame)
-            await self._resolve_if_unattended(live, frame)
+            if frame.get("type") != "confirmation_required":
+                await self._resolve_if_unattended(live, frame)
 
     async def detach_sink(self, chat_id: str, ws) -> None:
         """Remove ws from the session's sink list. When the last sink leaves,
@@ -2910,11 +2945,13 @@ class ChatManager:
                     live.pending_questions[rid] = frame
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
+            elif ftype == "confirmation_required":
+                live.pending_confirmation = frame
             elif ftype == "error":
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
-            if ftype in ("approval_request", "question_request"):
+            if ftype in ("approval_request", "question_request", "confirmation_required"):
                 # `attended` is stamped BEFORE the fan-out (the frame_seq
                 # contract wants one envelope for every sink), but _broadcast
                 # is also where a dead sink is discovered: a browser that
@@ -2924,7 +2961,11 @@ class ChatManager:
                 # quiet, and the very same fan-out then pruned the sink. The
                 # command stalled for the full timeout with nothing said
                 # anywhere. Re-derive afterwards and correct the record
-                # (Devin Review on #1157).
+                # (Devin Review on #1157; extended to the tool-call-budget
+                # stall, which has no request_id to key a pending dict by —
+                # `live.pending_confirmation` above already holds this same
+                # frame object, so mutating it here is enough — on Devin
+                # Review on #2460).
                 if frame.get("attended") and not _approval_attended(live):
                     frame["attended"] = False
                     rid = frame.get("request_id")
@@ -2936,7 +2977,7 @@ class ChatManager:
                         if poster is not None:
                             with contextlib.suppress(Exception):
                                 await poster(frame)
-                if not frame.get("attended"):
+                if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype == "assistant_message":
                 # Broker-observed usage: drain once per turn, hydrate a
@@ -3569,6 +3610,13 @@ class ChatManager:
             self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
+        # A pending tool-call-budget stall is what this message most likely
+        # resumes (the "continue" the Slack/web nudge asked for) — cleared
+        # unconditionally rather than only when the text says "continue":
+        # ANY next message reaches the same waiting runner and un-parks the
+        # turn, so an unrelated new message clears it too, same as the
+        # runner's own state.
+        live.pending_confirmation = None
         live.turn_in_flight = True
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
@@ -3698,6 +3746,14 @@ class ChatManager:
                     "reason": "the sandbox restarted before this was answered",
                 },
             )
+        # A pending tool-call-budget stall belongs to the process that
+        # raised it too, same as the two dicts above — but there is no
+        # "resolved" frame type for it to broadcast (#2460): the stall was
+        # never a request with a decision, just a park, and the fresh
+        # runner starts its own turn from zero rather than resuming the old
+        # one's budget count, so there is nothing left for a client to be
+        # told about.
+        live.pending_confirmation = None
 
     async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> None:
         """Answer an ``approval_request`` that nobody can ever answer.
