@@ -44,6 +44,11 @@
   .pub-title-cell small { color: var(--ds-text-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; max-width: 46ch; }
   .pub-count-cell { color: var(--ds-text-muted); }
   .pub-count-cell--has { color: var(--ds-text-primary); font-weight: var(--font-medium); }
+  /* The sharing badge is drawn for a RAIL, where it may wrap onto two
+     lines. In a table cell it owns a column, so it stays on one line and
+     the column sizes to it. */
+  #publications-table .detail-vis { white-space: nowrap; }
+  #publications-table td:last-child { white-space: nowrap; }
 
   /* ── New publication dialog ──────────────────────────────────────────
      Same `.modal-backdrop`/`.modal-card` shell every other dialog in the
@@ -123,8 +128,8 @@
           <th>Status</th>
           <th>Sharing</th>
           <th>Head</th>
-          <th>Open comments</th>
-          <th>Open proposals</th>
+          <th>Comments</th>
+          <th>Proposals</th>
           <th>Updated</th>
         </tr>
       </thead>
