@@ -1707,6 +1707,11 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A one-time handoff code was redeemed on the publications host.",
     ),
+    "publication.unlock": AuditEvent(
+        "publication.unlock",
+        "auth",
+        "A password-protected publication was unlocked on the publications host.",
+    ),
     "publication.read": AuditEvent(
         "publication.read", "read", "A publication's metadata or content was read through the main API."
     ),
@@ -1728,6 +1733,11 @@ CATALOG: dict[str, AuditEvent] = {
         "still references, but the object store no longer has.",
     ),
     "design_system.create": AuditEvent("design_system.create", "mutation", "A design system was created."),
+    "design_system.read": AuditEvent(
+        "design_system.read",
+        "read",
+        "A design system's bundle, tokens or starter were read.",
+    ),
     "design_system.version": AuditEvent(
         "design_system.version", "mutation", "A new version of a design system's token bundle was added."
     ),

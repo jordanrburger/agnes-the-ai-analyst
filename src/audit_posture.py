@@ -816,6 +816,28 @@ POSTURE: dict[str, str] = {
     "POST /api/collections/{collection_id}/files/{file_id}/publish": "publication.create",
     # -- app.api.publications_gc -------------------------------------------
     "POST /api/admin/publications/gc": "publication.gc",
+    # -- app.api.publications_reader (host) --------------------------------
+    # The publications host (spec 2026-09-15 §8). Paths carry the internal
+    # `/_pub` prefix the host middleware rewrites onto; they are unreachable
+    # on the main origin (every route depends on the host scope tag).
+    #
+    # The four comment mutations write their OWN row through `_audit_comment`,
+    # which says what the fallback middleware cannot: which thread, and
+    # whether the writer was a guest (a guest has no user id, so the fallback
+    # would attribute the row to nobody). Never both — the middleware only
+    # fires when the handler wrote nothing.
+    "POST /_pub/p/{share_id}/comments": "publication.comment.create",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "publication.comment.reply",
+    "POST /_pub/p/{share_id}/comments/{thread_id}/resolve": "publication.comment.resolve",
+    "DELETE /_pub/p/{share_id}/comments/{thread_id}": "publication.comment.delete",
+    # A successful unlock is a real, security-relevant effect (this browser
+    # proved it knows the password), so it is cataloged rather than exempt.
+    # FAILED attempts are deliberately not audited: the surface is anonymous
+    # by design, so a row per wrong guess is attributable to nobody and is
+    # exactly the flood spec §17 calls out -- the two rate limits (per IP,
+    # and the per-publication hourly counter) are what actually bound
+    # guessing, and they are counters, not log lines.
+    "POST /_pub/p/{share_id}/unlock": "publication.unlock",
 }
 
 
@@ -1654,6 +1676,58 @@ READ_POSTURE: dict[str, str] = {
     # listing, so these are UI-support reads rather than a new action.
     "GET /api/design-systems": "exempt:ui_support",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
+    # -- app.api.publications_reader (host) --------------------------------
+    # Spec §17 decides this whole surface: reader-host page views are
+    # `exempt:noise`, counted by statistics rather than by one audit row per
+    # anonymous view -- a published link is meant to be read by many people
+    # many times, and a row each would drown the trail that matters. That
+    # covers every representation of the document (the page, /raw, a specific
+    # version, the review frame, the Markdown export): they are all the same
+    # act of reading one link.
+    "GET /_pub/p/{share_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
+    "GET /_pub/p/{share_id}/source": "exempt:noise",
+    "GET /_pub/p/{share_id}/review": "exempt:noise",
+    "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
+    # Two exceptions to that blanket, and they are the repo-wide read
+    # policy's, not this spec's: a DOWNLOAD and a BUNDLE always get a real
+    # action (tests/test_audit_read_posture.py::test_sensitive_reads_are_
+    # not_exempt enforces it). An anonymous reader still produces no row --
+    # there is no identity to attribute one to -- so the flood spec §17
+    # worries about does not materialise from these two either.
+    "GET /_pub/p/{share_id}/export/markdown": "publication.read",
+    "GET /_pub/p/{share_id}/meta": "exempt:noise",
+    "GET /_pub/p/{share_id}/live": "exempt:noise",
+    "GET /_pub/p/{share_id}/versions": "exempt:noise",
+    "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
+    "GET /_pub/p/{share_id}/comments": "exempt:noise",
+    "GET /_pub/p/{share_id}/guest": "exempt:noise",
+    # The design-system gallery and its machine endpoints are brand
+    # presentation, public on the host by design (spec §12).
+    "GET /_pub/ds": "exempt:noise",
+    "GET /_pub/ds/{ref}": "exempt:noise",
+    "GET /_pub/ds/{ref}/versions": "exempt:noise",
+    "GET /_pub/ds/{ref}/bundle": "design_system.read",
+    "GET /_pub/ds/{ref}/tokens": "exempt:noise",
+    "GET /_pub/ds/{ref}/css": "exempt:noise",
+    "GET /_pub/ds/{ref}/starter": "exempt:noise",
+    "GET /_pub/ds/{ref}/guidance": "exempt:noise",
+    "GET /_pub/health": "exempt:health",
+    "GET /_pub/llms.txt": "exempt:static",
+    "GET /_pub/context": "exempt:static",
+    "GET /_pub/_static/{name}": "exempt:static",
+    # The one reader-host GET that is NOT a read: redeeming the handoff code
+    # mints a 12-hour viewer session, so it declares the auth action and the
+    # handler writes that row itself (with the host, never the code or the
+    # nonce).
+    "GET /_pub/_handoff": "publication.viewer_session",
+    # -- app.web.router (publications handoff, main origin) ----------------
+    # Step 2 of the handoff only MINTS a 60-second code. The row worth having
+    # is written where the outcome is known -- at redemption on the host,
+    # above -- because a code that is minted and never redeemed is not a
+    # session, and auditing both ends would put two rows on every sign-in.
+    "GET /publications/handoff": "exempt:noise",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 

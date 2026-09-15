@@ -13675,6 +13675,90 @@ async def ask_landing(user: dict = Depends(get_current_user)):
     return RedirectResponse(url="/", status_code=302)
 
 
+# ---------------------------------------------------------------------------
+# Publications: the main-origin half of the one-time session handoff (spec §8.2)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/publications/handoff")
+def publications_handoff(
+    request: Request,
+    share: str = "",
+    n: str = "",
+    user: dict | None = Depends(get_optional_user),
+):
+    """Step 2 of the reader-host handoff: mint a one-time code for ``share``.
+
+    The publications host cannot see the main origin's session — deliberately,
+    because it also runs author-controlled HTML (see
+    ``app/publications/reader_auth.py``). So an ``instance``-visibility
+    publication bounces the reader here, where the session DOES exist:
+
+    1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;
+    2. this route requires an ordinary session, re-checks that this user may
+       actually read that publication, and parks
+       ``{user_id, share_id, nonce_hash, host}`` in the coordination backend
+       under a key DERIVED from a fresh code, for 60 seconds;
+    3. it redirects to ``https://<publications host>/_handoff?c=<code>``,
+       which redeems the code (delete-on-read), checks the nonce and the host,
+       and mints the viewer cookie.
+
+    What each piece buys: the 60-second TTL and delete-on-read make a leaked
+    code worthless almost immediately and unusable twice; the nonce binds
+    redemption to the browser that started the flow, so a code lifted from a
+    log or a ``Referer`` cannot be spent elsewhere; the access re-check here
+    means the host never has to be told what a user may read.
+
+    A caller who may NOT read the publication gets ``404``, not ``403`` — the
+    same existence non-leak as the rest of the publications API. Neither the
+    code nor the nonce is ever logged, on any branch.
+    """
+    import json as _json
+
+    from app.coordination.factory import coordination
+    from app.instance_config import publications_config
+    from app.publications.access import effective_level
+    from app.publications.reader_auth import HANDOFF_CODE_TTL_SECONDS
+    from src.publications.secrets import handoff_key, new_handoff_code
+
+    config = publications_config()
+    host = (config.get("host") or "").strip().lower().rstrip(".")
+    if not config.get("enabled") or not host:
+        raise HTTPException(status_code=404, detail={"error": "publications_disabled"})
+    if not share or not n:
+        raise HTTPException(status_code=400, detail={"error": "handoff_invalid"})
+
+    if user is None:
+        # Land back here after sign-in so the reader continues into the
+        # publication instead of the dashboard. `n` travels along: it is the
+        # hash of a cookie the reader host already set, not a secret.
+        nxt = quote(f"/publications/handoff?share={quote(share, safe='')}&n={quote(n, safe='')}", safe="")
+        return RedirectResponse(url=f"/login?next={nxt}", status_code=302)
+
+    from src.repositories import publications_repo
+
+    publication = publications_repo().get_by_share_id(share)
+    if publication is None or publication.get("status") == "trashed":
+        raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+    if effective_level(user, publication) is None:
+        raise HTTPException(status_code=404, detail={"error": "publication_not_found"})
+
+    code = new_handoff_code()
+    coordination().kv_set(
+        handoff_key(code),
+        _json.dumps(
+            {
+                "user_id": str(user["id"]),
+                "share_id": str(publication["share_id"]),
+                "nonce_hash": n,
+                "host": host,
+            }
+        ),
+        ttl_s=HANDOFF_CODE_TTL_SECONDS,
+    )
+    return RedirectResponse(url=f"https://{host}/_handoff?c={quote(code, safe='')}", status_code=302)
+
+
 @router.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
 async def _catch_all_404(request: Request, full_path: str):
     """Catch-all 404 for unmatched routes.
