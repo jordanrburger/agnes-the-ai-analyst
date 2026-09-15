@@ -11,6 +11,11 @@
   `›` chevron. It opens on hover as well as click, so the nested items are
   demonstrated rather than advertised, and its menu opens beside the row at both
   rail widths.
+- **Your setup progress is an ordinary row that expands in place.** It was a
+  two-line tinted card whose checklist floated above the column, covering your
+  conversations; it is now a single-line row on the same ladder as Library and
+  Agents, and the steps open beneath it inside the sidebar. The conversation
+  list gives up the space, so the account block never moves.
 - **Your setup progress sits directly above the account block**, with the other
   thing in the column that is about you, instead of against Admin.
 - **Sidebar navigation is grouped instead of flat.** The rail now reads as three

@@ -1460,8 +1460,13 @@ class TestRailCollapseCss:
         ever differing between the two."""
         assert not re.search(r":is\([^)]*\)\s*\.rail-getstarted-ring\s*\{[^}]*(width|height):", RAIL_CSS)
         ring = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-getstarted-ring {', 1)[1].split("}", 1)[0]
-        assert "width: 28px" in ring
-        assert "height: 28px" in ring
+        # The ICON COLUMN's width, not a size of its own. It was a literal 28px
+        # while this row was a card whose leading graphic it was; as an ordinary
+        # row the ring is simply that row's icon, and taking the value from the
+        # grid is what keeps it from drifting off the column the other nine
+        # glyphs sit on.
+        assert "width: var(--rail-icon)" in ring
+        assert "height: var(--rail-icon)" in ring
 
     def test_completed_onboarding_retires_from_the_rail(self) -> None:
         """`.is-complete` hides the row: at 5/5 there is nothing left to
@@ -1495,17 +1500,31 @@ class TestRailCollapseCss:
         assert "stroke: var(--ds-primary)" in fill
         assert "--ds-kai" not in fill
 
-    def test_onboarding_row_height_is_pinned_in_icon_mode(self) -> None:
-        """The row's label is two lines and therefore taller than its 28px
-        ring, so letting the row size to its content made it 40px collapsed
-        and 46px peeked-open — and because the bottom zone is pinned to the
-        foot, those 6px slid Library/Agents/Admin upward on every hover. One
-        pinned height in both states is what stops that.
-        """
-        btn = RAIL_CSS.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-btn {', 1)[1].split(
-            "}", 1
-        )[0]
-        assert "min-height" in btn
+    def test_onboarding_row_height_cannot_differ_between_collapse_states(self) -> None:
+        """The invariant, not the mechanism.
+
+        The bottom zone is pinned to the foot, so if this row is a different
+        height collapsed than peeked-open, those pixels slide Library / Agents /
+        Admin up and down on every hover. That is what has to stay true.
+
+        It used to be held by a hardcoded `min-height: 46px` in icon mode, which
+        the row needed because its label was TWO lines and therefore taller than
+        its 28px ring. The label is one line now and the ring is the icon
+        column's width, so the row is `--rail-row-h` like every other row in the
+        column and there is nothing left to pin — the pin would in fact be the
+        bug, since a hardcoded height here is exactly what a changed row ladder
+        would silently stop matching.
+
+        So: no state-conditional height on this row at all, in either
+        direction."""
+        icon_mode = 'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-btn {'
+        if icon_mode in RAIL_CSS:
+            btn = RAIL_CSS.split(icon_mode, 1)[1].split("}", 1)[0]
+            for prop in ("min-height", "height", "padding-left"):
+                assert prop not in btn, f"{prop} on the collapsed onboarding row re-introduces the drift"
+        # …and the row takes the shared ladder like its neighbours.
+        base = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i {', 1)[1].split("}", 1)[0]
+        assert "min-height: var(--rail-row-h)" in base
 
     def test_reduced_motion_disables_the_width_and_toggle_transitions(self) -> None:
         assert "@media (min-width: 1025px) and (prefers-reduced-motion: reduce)" in RAIL_CSS

@@ -1457,15 +1457,23 @@ class TestRailHelpMenuAndAccountMenu:
         js/rail_menu.js flags the rail while any surface is open; the flag turns
         that one reveal off for the duration."""
         css = web_client.get("/static/css/rail.css").text
-        reveal = 'html[data-ui-layout="rail"] .rail:not(.rail-menu-open) .rail-getstarted:hover .rail-getstarted-panel'
-        assert reveal in css, "the onboarding hover reveal must be gated on an open menu"
-        assert ':not(.rail-menu-open) .rail-getstarted:focus-within' in css, "the focus reveal needs the same gate"
+        # The stronger form of the same guarantee: the onboarding steps have NO
+        # hover reveal left to leak. They expand in flow now, and a disclosure
+        # that pushes the layout must be asked for — opening it on hover would
+        # re-lay the sidebar out every time a pointer crossed the row on its way
+        # to the account block.
+        assert ".rail-getstarted:hover .rail-getstarted-panel" not in css, (
+            "an in-flow disclosure must not open on hover"
+        )
+        assert ".rail-getstarted:focus-within .rail-getstarted-panel" not in css
+        assert 'html[data-ui-layout="rail"] .rail-getstarted.is-open .rail-getstarted-panel' in css
 
+        # The flag stays, and so does its rule: it is what proves the overlap
+        # cannot come back if anything in this column ever floats again.
         js = Path("app/web/static/js/rail_menu.js").read_text()
         assert 'classList.toggle("rail-menu-open"' in js
-        # The flag is shared by every surface, so it may only come off when the
-        # LAST one closes — otherwise closing one menu lifts the suppression
-        # another still needs.
+        # Shared by every surface, so it may only come off when the LAST one
+        # closes — otherwise closing one menu lifts a suppression another needs.
         assert "anyOpen(surface)" in js
 
     def test_the_rail_has_one_stacking_scale(self, web_client):
@@ -1476,13 +1484,18 @@ class TestRailHelpMenuAndAccountMenu:
         value rather than racing for the top."""
         css = web_client.get("/static/css/rail.css").text
         assert "--rail-z-chip:" in css and "--rail-z-popover:" in css
+        # Only what still FLOATS carries a stacking order. The onboarding steps
+        # expand in flow now, so their panel has none at all — which is the
+        # point: a layer you do not have cannot be in the wrong order.
         for panel in (
             'html[data-ui-layout="rail"] .rail-search-panel {',
             'html[data-ui-layout="rail"] .rail-help-panel {',
-            'html[data-ui-layout="rail"] .rail-getstarted-panel {',
         ):
             body = css.split(panel, 1)[1].split("}", 1)[0]
             assert "z-index: var(--rail-z-popover)" in body, panel
+        inflow = css.split('html[data-ui-layout="rail"] .rail-getstarted-panel {', 1)[1].split("}", 1)[0]
+        assert "z-index" not in inflow, "the in-flow disclosure must not claim a layer"
+        assert "position: static" in inflow
 
     def test_report_a_problem_has_exactly_one_home(self, web_client, admin_cookie, monkeypatch):
         """It was a rail foot row and an account-menu item at once, both wired

@@ -1570,8 +1570,11 @@ html[data-ui-layout="rail"] .rail-getstarted.is-complete {
    plus the popover's own position:relative anchor above — kept as a class
    hook for the ring/body children's selectors and any future onboarding-
    specific tweak, not because the row needs its own chrome. */
+/* Nothing of its own: it is a `.rail-i`, and now that the ring is the icon
+   column's width and the label is one line, it is exactly one. The 11px gap
+   here was compensating for a 28px graphic. */
 html[data-ui-layout="rail"] .rail-getstarted-btn {
-    gap: 11px;
+    gap: var(--rail-icon-gap);
 }
 
 /* The row's icon — a circular progress meter, nothing inside it. Sized
@@ -1581,8 +1584,13 @@ html[data-ui-layout="rail"] .rail-getstarted-btn {
    the row's own height from changing between icon mode's two states. */
 html[data-ui-layout="rail"] .rail-getstarted-ring {
     position: relative;
-    width: 28px;
-    height: 28px;
+    /* The icon column's width, so this row is exactly a row. It was 28px —
+       sized as a card's leading graphic, which made the row 40px against a
+       34px ladder and left it standing 6px proud of every neighbour. An arc
+       reads perfectly well at 18px; what it needed diameter for was being a
+       card's centrepiece, and it is not one any more. */
+    width: var(--rail-icon);
+    height: var(--rail-icon);
     flex-shrink: 0;
     display: grid;
     place-items: center;
@@ -1630,10 +1638,16 @@ html[data-ui-layout="rail"] .rail-getstarted-ring-fill {
    by chat_onboarding.js and still meaningful to other consumers — it just
    doesn't need to swap a glyph any more, because there is no glyph. */
 
+/* ONE LINE, like every other row in this column.
+   It was two — a title over "3 of 6 steps complete" — inside a tinted block,
+   which made the single most transient thing in the sidebar (it deletes itself
+   at 6/6) the loudest. Everything else here is a flat single-line row; a card
+   among rows reads as something that landed rather than something that was
+   drawn. The count keeps its own element and simply sits at the trailing edge
+   now, muted, the way a counter does. */
 html[data-ui-layout="rail"] .rail-getstarted-body {
     display: flex;
-    flex-direction: column;
-    gap: 3px;
+    align-items: center;
     flex: 1 1 auto;
     min-width: 0;
 }
@@ -1641,8 +1655,11 @@ html[data-ui-layout="rail"] .rail-getstarted-body {
 /* "Set up Agnes" → "Continue setup" after the first step. Carries the weight of
    a heading against the row labels around it, without their size. */
 html[data-ui-layout="rail"] .rail-getstarted-title {
+    flex: 1 1 auto;
     font-size: 13.5px;
-    font-weight: 650;
+    /* 500, the row weight — not 650. The heading weight was carrying the card;
+       without the card it just makes one row shout. */
+    font-weight: 500;
     line-height: 1.2;
     color: var(--ds-text-primary);
     overflow: hidden;
@@ -1652,12 +1669,22 @@ html[data-ui-layout="rail"] .rail-getstarted-title {
 
 /* "N of 5 steps complete" — written whole by chat_onboarding.js, empty until
    the journey resolves (so the line simply isn't there rather than lying). */
+/* "3 of 6 steps complete" — kept in the DOM, not drawn in the row.
+   The RING beside the label already reports progress, and a progress meter with
+   the same fact spelled out next to it is one signal twice. Drawn, it also did
+   not fit: at 11px the sentence is ~110px, which in a 240px column left the
+   title truncating or the counter reading "0 of 6 ste…".
+   Screen-reader box rather than `display: none`, because the scripts keep
+   writing this string and it IS the accessible statement of progress — the
+   arc cannot be read aloud. (The row's own `aria-label` carries the same
+   sentence; this is what keeps the two from drifting, since one function
+   writes both.) */
 html[data-ui-layout="rail"] .rail-getstarted-sub {
-    font-size: 11.5px;
-    line-height: 1.25;
-    color: var(--ds-text-muted);
+    position: absolute;
+    width: 1px;
+    height: 1px;
     overflow: hidden;
-    text-overflow: ellipsis;
+    clip-path: inset(50%);
     white-space: nowrap;
 }
 
@@ -1677,8 +1704,16 @@ html[data-ui-layout="rail"] .rail-getstarted-sub:empty {
    js/rail_menu.js flags the rail while any surface is open, and the flag turns
    this reveal — and only this reveal — off for the duration. A menu that is
    open is the caller's focus; nothing behind it may open itself. */
-html[data-ui-layout="rail"] .rail:not(.rail-menu-open) .rail-getstarted:hover .rail-getstarted-panel,
-html[data-ui-layout="rail"] .rail:not(.rail-menu-open) .rail-getstarted:focus-within .rail-getstarted-panel,
+/* CLICK only — the hover reveal is retired along with the popover.
+   It made sense while this floated: hovering revealed something that cost the
+   column nothing. In flow the disclosure PUSHES, so opening on hover means the
+   sidebar re-lays itself out every time a pointer crosses one row on its way to
+   the account block. A thing that changes the layout has to be asked for.
+   (The `:not(.rail-menu-open)` gate that used to lead these selectors went with
+   them: with no hover reveal there is nothing behind an open menu left to open
+   itself. js/rail_menu.js still sets the flag — the Help panel's own overlap of
+   this row is gone, but the flag is what proves it stays gone.) */
+html[data-ui-layout="rail"] .rail-getstarted.is-open .rail-getstarted-panel,
 html[data-ui-layout="rail"] .rail-getstarted.is-open .rail-getstarted-panel {
     display: block;
 }
@@ -1694,24 +1729,43 @@ html[data-ui-layout="rail"] .rail-getstarted.is-open .rail-getstarted-panel {
 html[data-ui-layout="rail"] .rail-getstarted.is-closed .rail-getstarted-panel {
     display: none !important;
 }
+/* ── The steps, expanded IN PLACE ──────────────────────────────────────────
+   In flow beneath their own row, not floating above the column.
+
+   It was an absolutely-positioned popover, and that one decision was the source
+   of a whole class of problem: it covered the conversation list (so checking a
+   six-step list meant hiding your work), it needed a z-index and therefore a
+   place in a stacking order, and it sat over a hover target — which is how
+   moving the pointer into the Help menu opened this card underneath it.
+
+   In flow, none of those exist. The panel takes its space from the scroll
+   region above it, which is the one part of this column that is designed to
+   give space up, so the two fixed zones do not move and nothing overlaps
+   anything. A disclosure that pushes is also simply more honest than one that
+   floats: you can see what it cost you. */
 html[data-ui-layout="rail"] .rail-getstarted-panel {
     /* Hidden by default via CSS (the `hidden` attribute was dropped so the
-       hover / .is-open rules above can reveal it — a `[hidden]` reset was
-       winning otherwise). */
+       `.is-open` rule above can reveal it — a `[hidden]` reset was winning
+       otherwise). */
     display: none;
-    position: absolute;
-    bottom: 100%;
-    left: 0;
-    right: 0;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: 14px;
-    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.16);
-    padding: 6px;
-    z-index: var(--rail-z-popover);
-    /* Never taller than the viewport leaves room for — scroll if the steps
-       plus header overflow a short window. */
-    max-height: min(70vh, 460px);
+    position: static;
+    /* A sunken well, not a floating card: it is INSIDE the column now, so it
+       needs to read as a region of the sidebar rather than a surface on top of
+       one. No shadow and no stacking order at all — both only ever existed to
+       lift it off a column it no longer sits above. */
+    background: var(--ds-surface-sunken);
+    border-radius: 10px;
+    padding: 4px;
+    margin-top: 2px;
+    /* Bounded HARD, and the number is measured rather than chosen. The list is
+       the one flexible region in this column, so an in-flow disclosure is paid
+       for entirely out of it: uncapped, this panel is 342px and the
+       conversation list goes from 391px to 49px — a single row. You would be
+       trading your whole working set for a checklist.
+       At 240 the list keeps ~150px, which is four conversations, and the panel
+       scrolls for the rest. That is the honest split between "I can still see
+       my work" and "I can read the step I am on". */
+    max-height: min(32vh, 240px);
     overflow-y: auto;
 }
 
@@ -2448,13 +2502,13 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        the label never has to compress. The cost is 6px of extra breathing
        room around the ring while collapsed, which is invisible — the ring is
        centred in it and no border or fill marks the row's bounds. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-btn {
-        min-height: 46px;
-        /* 19.5px - 28/2: this row's icon is the 28px progress ring, not an 18px
-           glyph, so it centres on a different padding than the `.rail-i` value
-           above (see that rule for the formula). */
-        padding-left: 5.5px;
-    }
+    /* Both overrides are retired with the card. `min-height: 46px` pinned this
+       row to its two-line label's height so the bottom zone would not shift
+       between collapse states; the label is one line now, so the row is
+       `--rail-row-h` like every other and there is nothing to pin. And the ring
+       is the icon column's own width, so the `.rail-i` centring value above
+       already applies — a second value here would put this glyph 5px left of
+       the nine stacked above it. */
 
     /* Peek open — hover, or keyboard `:focus-within` (a caller tabbing into
        the rail needs the labels back). ~120ms delay on the way OPEN so an
@@ -2695,11 +2749,25 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
 
        Hover only (`:not(:focus-within)`), like the chip: a keyboard caller
        peeks the column open and gets the panel in its designed place. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-getstarted-panel {
-        left: calc(100% + 6px);
+    /* Collapsed there is no column to expand INTO — 56px cannot hold a step
+       list — so the panel goes back to being a flyout beside the strip, and
+       takes its floating chrome back with it. This is the one state where the
+       popover treatment is right, and it is right for the reason the expanded
+       state is not: here it overlays the page, not the sidebar's own content. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-panel {
+        position: absolute;
+        left: calc(100% + 14px);
         right: auto;
         bottom: 0;
         width: 248px;
+        margin-top: 0;
+        background: var(--ds-surface);
+        border: 1px solid var(--ds-border);
+        border-radius: 12px;
+        box-shadow: var(--ds-shadow-lg);
+        padding: 6px;
+        z-index: var(--rail-z-popover);
+        max-height: min(70vh, 460px);
     }
 
     /* ── The `?` menu, flown out beside the strip ───────────────────────────
