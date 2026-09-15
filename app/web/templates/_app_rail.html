@@ -251,6 +251,15 @@
        the foot. Declared here, before the first thing that touches it, so a
        future reader anywhere below is safe by construction. #}
     {% set _setup_chain = admin_setup_rail() if session.user.is_admin and dev_preview != 'member' else None %}
+{# "This admin still has instance setup to finish" — the one condition that
+   decides which occupant the bottom slot holds, and therefore also which of
+   the analyst checklist's satellites are live. Named once because three
+   places have to agree: the slot itself, the `?` menu's "Start over
+   onboarding" (which would otherwise reset journey state and reveal
+   nothing), and the module mount (which would fetch /api/chat/journey to
+   paint a ring that was never rendered). Three copies of an expression is
+   how two of them drift. #}
+{% set _setup_pending = _setup_chain and _setup_chain.remaining %}
 
     {% set _home = home_route or '/dashboard' %}
     {# The semantic layer counts as Library here: under the rail the Library's
@@ -893,7 +902,11 @@
 
                Still a <button> with no href: with the module absent it is
                inert rather than broken. #}
-            {% if can_chat and not _admin_page and onboarding_enabled() %}
+            {# `not _setup_pending` for the same reason as the other gates: while
+               setup holds the slot the analyst card is not rendered, so this
+               would reset journey state and reveal nothing — the dead control
+               the gates above exist to prevent. #}
+            {% if can_chat and not _admin_page and onboarding_enabled() and not _setup_pending %}
             <button type="button" class="rail-help-item" role="menuitem"
                     id="rail-restart-onboarding">Start over onboarding</button>
             {% endif %}
@@ -1012,7 +1025,7 @@
    It leads to /admin, which renders the chain in full: each step's state, its
    link, and what it unblocks. The rail carries the prompt, the destination
    carries the work. #}
-{% if _setup_chain and _setup_chain.remaining %}
+{% if _setup_pending %}
 <a class="rail-i rail-setup" href="/admin"
    aria-label="Finish setup — {{ _setup_chain.remaining }} step{{ 's' if _setup_chain.remaining != 1 else '' }} left">
     {# A checklist, not a second cog. The row sits directly under Admin, and
@@ -1025,14 +1038,34 @@
        sentence, so announcing the bare digit again would just say "3" twice. #}
     <span class="rail-i-count" aria-hidden="true">{{ _setup_chain.remaining }}</span>
 </a>
-{% endif %}
 
-    {# `onboarding_enabled()` (features.onboarding_enabled) is the operator's
+    {# …or Getting started. Never both — `elif`, and that is the whole point.
+
+       An admin used to get the analyst checklist AND a setup prompt, which
+       framed admin onboarding as "the member experience, plus an extra row".
+       It is not. They are two different jobs with two different definitions of
+       done: an admin makes the instance work for OTHER people (connect a
+       source, choose tables, invite them, check what they see), and a member
+       learns to get answers out of it. Stacking them says the second is the
+       real onboarding and the first is a supplement.
+
+       They are also a SEQUENCE, not a pair. "Ask your first question" is the
+       analyst journey's opening step, and on an instance with nothing
+       connected it is advice that cannot succeed — the worst thing to put in
+       front of someone. So while setup is unfinished the slot is the setup
+       prompt, and the moment the chain completes it becomes Getting started:
+       your instance is ready, here is how to use it. One surface, one
+       occupant, and the handover is a real moment rather than a reshuffle.
+
+       `onboarding_enabled()` (features.onboarding_enabled) is the operator's
        kill switch: off, this whole card goes — not hidden with a class, not
        left for the script to retire, simply not rendered. The rail foot's
        height positions every row above it, so an empty-but-present card would
-       reserve 62px for a surface the operator turned off. #}
-    {% if can_chat and not _admin_page and onboarding_enabled() %}
+       reserve 62px for a surface the operator turned off.
+
+       `not _admin_page` is load-bearing rather than tidy: chat_onboarding.js
+       is not loaded on admin pages, so the card would render inert there. #}
+    {% elif can_chat and not _admin_page and onboarding_enabled() %}
     {# Onboarding row — the last thing in the bottom zone, under Admin and
        directly above the profile; that zone's position/order is unchanged
        by icon mode. SAME anatomy as every other rail destination
@@ -1342,7 +1375,7 @@
    fetch /api/chat/journey to paint nothing. `mountJourneyPanel` refuses on its
    own too (the flag is stamped in _app_scripts.html) — this just saves the
    fetch. #}
-{% if can_chat and not _admin_page and onboarding_enabled() %}
+{% if can_chat and not _admin_page and onboarding_enabled() and not _setup_pending %}
 <script type="module">
   if (!document.body.classList.contains("chat-page-body")) {
     import("{{ static_url('js/chat_onboarding.js') }}")

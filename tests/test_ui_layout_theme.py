@@ -699,6 +699,16 @@ class TestRailChatHistory:
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        # The bottom slot holds ONE occupant. An admin whose instance still has
+        # setup pending gets the SETUP prompt, not the analyst checklist (see
+        # `_setup_pending` in _app_rail.html) — and a bare test instance has
+        # every step pending, which is how this used to render the analyst card
+        # by accident. These tests are about that card's own anatomy, so they
+        # render a settled instance where it is the occupant. The rule that
+        # picks between the two has its own tests.
+        import app.web.router as _router
+
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
     def test_rail_renders_history_section(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
@@ -1086,6 +1096,16 @@ class TestRailTwoZones:
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        # The bottom slot holds ONE occupant. An admin whose instance still has
+        # setup pending gets the SETUP prompt, not the analyst checklist (see
+        # `_setup_pending` in _app_rail.html) — and a bare test instance has
+        # every step pending, which is how this used to render the analyst card
+        # by accident. These tests are about that card's own anatomy, so they
+        # render a settled instance where it is the occupant. The rule that
+        # picks between the two has its own tests.
+        import app.web.router as _router
+
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
     def _rail(self, web_client, admin_cookie):
         text = web_client.get("/library", cookies=admin_cookie).text
@@ -1346,6 +1366,16 @@ class TestRailHelpMenuAndAccountMenu:
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        # The bottom slot holds ONE occupant. An admin whose instance still has
+        # setup pending gets the SETUP prompt, not the analyst checklist (see
+        # `_setup_pending` in _app_rail.html) — and a bare test instance has
+        # every step pending, which is how this used to render the analyst card
+        # by accident. These tests are about that card's own anatomy, so they
+        # render a settled instance where it is the occupant. The rule that
+        # picks between the two has its own tests.
+        import app.web.router as _router
+
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
     def _rail(self, web_client, admin_cookie, path="/library"):
         text = web_client.get(path, cookies=admin_cookie).text
@@ -1918,6 +1948,16 @@ class TestRailChatsDestination:
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        # The bottom slot holds ONE occupant. An admin whose instance still has
+        # setup pending gets the SETUP prompt, not the analyst checklist (see
+        # `_setup_pending` in _app_rail.html) — and a bare test instance has
+        # every step pending, which is how this used to render the analyst card
+        # by accident. These tests are about that card's own anatomy, so they
+        # render a settled instance where it is the occupant. The rule that
+        # picks between the two has its own tests.
+        import app.web.router as _router
+
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
     def _rail(self, web_client, admin_cookie, path: str = "/library") -> str:
         text = web_client.get(path, cookies=admin_cookie).text
@@ -2231,32 +2271,58 @@ class TestRailChatsDestination:
         for gone in ("railSetupChain", "rail-setupchain", "data-setupchain-skip", "rail-restart-setupchain"):
             assert gone not in rail, gone
 
-    def test_the_analyst_card_is_the_slot_s_only_occupant(self, web_client, admin_cookie, monkeypatch):
-        """The onboarding row must actually RENDER for an admin whose instance
-        is still being set up.
+    def test_the_slot_holds_one_occupant_and_setup_comes_first(self, web_client, admin_cookie, monkeypatch):
+        """Admin onboarding and member onboarding are different jobs, and the
+        slot shows whichever one is this reader's.
 
-        This is the regression the browser caught and the other tests in this
-        class did not. Removing the chain card left `data-chain-alternate` on
-        this row and its complementary CSS rule in place — machinery whose only
-        job was deciding which of TWO cards held the slot. With one card left,
-        the rule had nothing to switch to and simply hid it: the chain was gone,
-        the count was right, every assertion passed, and an admin saw no
-        onboarding at all.
+        An admin used to get the analyst checklist AND a setup prompt, which
+        frames admin onboarding as the member experience plus an extra row. It
+        is not: an admin makes the instance work for other people, a member
+        learns to get answers out of it. They are also a SEQUENCE — the analyst
+        journey opens with "ask your first question", which on an instance with
+        nothing connected is advice that cannot succeed.
 
-        Asserting a thing is ABSENT is not the same as asserting the thing that
-        replaced it is present."""
+        So while setup is pending the slot is the setup prompt, and when the
+        chain completes it becomes Getting started. Both halves are asserted
+        here: this is the test that would have caught the earlier regression
+        where the surviving card was hidden and NOTHING took the slot.
+        """
         self._enable_chat(web_client, monkeypatch)
         import app.web.router as _router
 
+        def _rail_now():
+            return web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split(
+                "</nav>", 1
+            )[0]
+
+        # Setup pending → the setup prompt holds the slot, alone.
         monkeypatch.setitem(
             _router.templates.env.globals,
             "admin_setup_rail",
             lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
         )
-        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        assert 'id="railGetStarted"' in rail
-        assert "data-chain-alternate" not in rail, "the retired two-card switch would hide this row"
+        rail = _rail_now()
+        assert 'class="rail-i rail-setup"' in rail
+        assert 'id="railGetStarted"' not in rail, "both occupants are on screen at once"
+        # The satellites follow the card they act on, or they are dead controls:
+        # "Start over onboarding" would reset journey state and reveal nothing.
+        assert 'id="rail-restart-onboarding"' not in rail
 
+        # Setup done → the analyst checklist takes the slot. It is not lost,
+        # which is the difference between sequencing the two and hiding one.
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {"done": 6, "total": 6, "remaining": 0, "complete": True, "steps": []},
+        )
+        rail = _rail_now()
+        assert 'id="railGetStarted"' in rail
+        assert "rail-setup" not in rail
+        assert 'id="rail-restart-onboarding"' in rail
+
+        # …and never again by the two-card switch, which had no second card to
+        # switch to and simply hid the one that was left.
+        assert "data-chain-alternate" not in rail
         css = web_client.get("/static/css/rail.css").text
         assert ".rail-getstarted[data-chain-alternate]" not in css
 
@@ -3207,33 +3273,39 @@ class TestRedesignedPageContracts:
         assert "chat_row_menu.js" in resp.text
         assert 'id="chat-copy-transcript"' in resp.text
 
-    def test_the_two_setup_surfaces_are_told_apart_by_NAME_not_by_hiding_one(self, web_client, admin_cookie, monkeypatch):
-        """Two setup surfaces can share a screen, so long as they say whose job
-        they are.
+    def test_the_two_setup_surfaces_never_share_the_rail_and_never_share_a_name(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        """One job per reader, and the words still have to tell them apart.
 
-        On /chat an admin mid-setup sees the hero's INSTANCE chain ("Set up
-        Agnes", the door to /admin) and the rail's PERSONAL checklist at once.
-        Both used to be called some variant of "setup" with different totals,
-        and nothing said which was which — so the product HID the analyst one
-        behind a `data-chain-alternate` switch. That cost an analyst-admin their
-        own onboarding entirely, and it was the wrong half to give up: the
-        collision was in the words, not in the number of cards.
+        The rail used to carry both at once — an admin got the analyst
+        checklist plus a setup prompt — and before that it hid the analyst one
+        behind a `data-chain-alternate` switch, which cost an analyst-admin
+        their onboarding outright. Neither is right. The two are a sequence:
+        the rail carries whichever job is this reader's now, and the analyst
+        checklist arrives when setup is done rather than never.
 
-        "Set up Agnes" is what an admin does to the instance. "Getting started"
-        is what anyone does with the product. Distinguishable at a glance, and
-        both allowed on screen.
+        The naming rule survives all of it, because /chat's hero can still show
+        the INSTANCE chain while the rail shows a personal one. "Set up Agnes"
+        is what an admin does to the instance; "Getting started" is what anyone
+        does with the product. Neither may borrow the other's words.
         """
+        import app.web.router as _router
+
+        # A settled instance: the analyst checklist is this admin's job now.
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
         resp = self._chat(web_client, admin_cookie)
         assert resp.status_code == 200
         rail = resp.text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
-        # The analyst row renders — no standby, no switch.
         assert 'id="railGetStarted"' in rail
         assert "data-chain-alternate" not in rail
         assert ">Getting started<" in rail
         # …and it does not borrow the instance chain's name.
         assert "Continue setup" not in rail
         assert "Set up Agnes" not in rail
+        # The rail never carries both jobs at once.
+        assert "rail-setup" not in rail
     def test_the_analyst_journey_is_untouched_for_a_non_admin(self):
         """The narrowing keys off `admin_setup`, which the chat route computes
         only for an admin — so a member's render is bit-for-bit unchanged.
