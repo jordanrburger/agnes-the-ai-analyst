@@ -32,7 +32,10 @@
   service. `GET /api/admin/session-analysis/status` reports the same state
   for the page. The manual run takes the same per-processor lock as the
   scheduled pass and honours the same batch caps, so it cannot double-spend
-  against a tick already in flight.
+  against a tick already in flight. The whole section is editable from
+  `/admin/server-config` — model, corpora, cadence, batch cap and
+  concurrency — so a small model can be pinned BEFORE the first charged
+  pass.
 - **A blank `session_analysis.model` inherits the instance's `ai.model`** —
   documented until now as "a cheap structured-extraction default", which it
   never was. Since the feature costs one call per conversation, pinning a

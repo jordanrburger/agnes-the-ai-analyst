@@ -2552,6 +2552,18 @@ def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
 #: Corpora the facet pipeline knows how to read.
 _SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
 
+#: Defaults and clamp bounds for the numeric `session_analysis` knobs, named
+#: once so the server-config panel cannot document a default the resolver
+#: below does not actually apply. `_flag_default`'s docstring records what
+#: hand-copying one costs: `chat.approvals_enabled` shipped documented as
+#: off-by-default while the registry and the runtime had it on.
+SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
+    # key: (default, lo, hi)
+    "max_conversations_per_run": (500, 1, 10000),
+    "interval_minutes": (60, 5, 1440),
+    "max_concurrent": (8, 1, 32),
+}
+
 
 def get_session_analysis_config() -> Optional[dict]:
     """Resolved ``session_analysis`` block, or ``None`` when the feature is off.
@@ -2580,24 +2592,15 @@ def get_session_analysis_config() -> Optional[dict]:
         # Empty, absent or fully-invalid = every corpus.
         corpora = _SESSION_ANALYSIS_CORPORA
 
-    max_per_run = _clamped_int(
-        get_value("session_analysis", "max_conversations_per_run", default=500),
-        default=500,
-        lo=1,
-        hi=10000,
-    )
-    interval_minutes = _clamped_int(
-        get_value("session_analysis", "interval_minutes", default=60),
-        default=60,
-        lo=5,
-        hi=1440,
-    )
-    max_concurrent = _clamped_int(
-        get_value("session_analysis", "max_concurrent", default=8),
-        default=8,
-        lo=1,
-        hi=32,
-    )
+    def _bounded(key: str) -> int:
+        default, lo, hi = SESSION_ANALYSIS_BOUNDS[key]
+        return _clamped_int(
+            get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi
+        )
+
+    max_per_run = _bounded("max_conversations_per_run")
+    interval_minutes = _bounded("interval_minutes")
+    max_concurrent = _bounded("max_concurrent")
 
     return {
         "model": model,

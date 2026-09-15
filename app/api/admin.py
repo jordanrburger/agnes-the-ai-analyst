@@ -1126,6 +1126,18 @@ def _flag_default_path(config_keys: tuple[str, ...], fallback: bool) -> bool:
     return fallback
 
 
+def _session_analysis_default(key: str) -> int:
+    """The default `get_session_analysis_config()` actually applies.
+
+    Same no-second-copy rationale as `_flag_default` above: read from the one
+    table the resolver clamps against, so the panel cannot advertise a default
+    the runtime does not use.
+    """
+    from app.instance_config import SESSION_ANALYSIS_BOUNDS
+
+    return SESSION_ANALYSIS_BOUNDS[key][0]
+
+
 def _switch_default_path(config_keys: tuple[str, ...], fallback: Any) -> Any:
     """`_flag_default_path` without the bool coercion — for `select`-kind
     switches (e.g. `auth.keboola.multi_project_mode`), whose registry default
@@ -1335,6 +1347,68 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Requires a process restart to (de)register the scheduler rows; "
                 "the page's \"Run now\" button processes a batch immediately "
                 "without one."
+            ),
+        },
+        # The four knobs below are declared for a reason beyond completeness:
+        # registering ANY known field for a section suppresses the generic
+        # JSON-bootstrap textarea the panel offers an all-unset section. With
+        # `enabled` alone declared, the toggle would have been the only thing
+        # an admin could reach — so the one field the help text calls the cost
+        # control would have had no UI at all, on exactly the fresh instance
+        # where pinning it before the first (charged) pass matters most.
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model for facet extraction. BLANK INHERITS `ai.model` above, "
+                "which may be a frontier model — it is not a cheap default. "
+                "This feature makes one call per conversation, so pinning a "
+                "small structured-extraction model here is the cost control. "
+                "Only applies when an `ai:` block exists; built from env "
+                "credentials alone the extractor keeps its own default and "
+                "logs that the pin could not be applied. "
+                "/admin/session-analysis shows the model that actually "
+                "resolved."
+            ),
+        },
+        "corpora": {
+            "kind": "array",
+            "item_kind": "string",
+            "hint": (
+                "Which conversation corpora to analyse: `chat` (web chat, "
+                "Slack, Telegram, the agent API) and/or `analyst` (uploaded "
+                "Claude Code session JSONL). Empty or absent means BOTH. Each "
+                "enabled corpus registers its own scheduler row."
+            ),
+        },
+        "interval_minutes": {
+            "kind": "int",
+            "default": _session_analysis_default("interval_minutes"),
+            "hint": (
+                "How often each enabled corpus is swept, in minutes. "
+                "Clamped 5-1440; the default is hourly. Read at scheduler "
+                "start, so a change needs a scheduler restart to take effect."
+            ),
+        },
+        "max_conversations_per_run": {
+            "kind": "int",
+            "default": _session_analysis_default("max_conversations_per_run"),
+            "hint": (
+                "Ceiling on conversations processed in ONE pass, per corpus — "
+                "the spend limit on a single tick, since each conversation is "
+                "one LLM call. Clamped 1-10000. The platform-wide "
+                "SESSION_PROCESSOR_MAX_PER_RUN still applies to the analyst "
+                "corpus; the tighter of the two wins."
+            ),
+        },
+        "max_concurrent": {
+            "kind": "int",
+            "default": _session_analysis_default("max_concurrent"),
+            "hint": (
+                "Extractions in flight at once within a pass. Clamped 1-32. "
+                "Raising it shortens a tick but concentrates load on the LLM "
+                "provider, where the rate limit is shared with every other "
+                "workload on this instance."
             ),
         },
     },
