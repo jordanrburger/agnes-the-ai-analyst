@@ -140,6 +140,7 @@ class StoreSubmissionsPgRepository:
         llm_findings: Optional[Dict[str, Any]] = None,
         reviewed_by_model: Optional[str] = None,
         allow_terminal_overwrite: bool = False,
+        expected_status: Optional[str] = None,
     ) -> bool:
         if status not in VALID_STATUSES:
             raise ValueError(f"invalid submission status: {status!r}")
@@ -157,6 +158,11 @@ class StoreSubmissionsPgRepository:
             params["rbm"] = reviewed_by_model
 
         where_clauses = ["id = :id"]
+        # See the DuckDB sibling's docstring: narrows the CAS to one prior
+        # value so a caller whose success triggers a side effect runs it once.
+        if expected_status is not None:
+            where_clauses.append("status = :expected_status")
+            params["expected_status"] = expected_status
         if not allow_terminal_overwrite:
             terminal_keys: List[str] = []
             for i, st in enumerate(self._TERMINAL_STATUSES):
