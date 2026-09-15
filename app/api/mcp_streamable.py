@@ -596,11 +596,11 @@ def _make_streamable_app() -> ASGIApp:
 
     auth = AuthSettings(
         issuer_url=AnyHttpUrl(mcp_url),
+        # The RFC 8707 audience check lives in load_access_token (which maps
+        # every indicator this server serves onto this canonical URL and refuses
+        # the rest), not in the SDK: the locked SDK has none, and a newer one's
+        # exact-match check then holds for DOMAIN_ALIAS and indicator-less tokens.
         resource_server_url=AnyHttpUrl(mcp_url),
-        # Exact-match audience check against resource_server_url; it holds for
-        # DOMAIN_ALIAS and indicator-less tokens because load_access_token maps
-        # every indicator this server serves onto the canonical URL.
-        validate_token_resource=True,
         client_registration_options=_oauth_client_registration_options(),
         revocation_options=_oauth_revocation_options(),
         required_scopes=["read"],

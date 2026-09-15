@@ -634,6 +634,13 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             return None
         from app.auth.public_url import canonical_mcp_resource
 
+        # RFC 8707 audience binding, enforced here rather than left to the SDK
+        # (the locked version has no check): the stored indicator — canonical,
+        # DOMAIN_ALIAS, a sub-path, or none at all — maps onto the canonical
+        # URL; a token issued for anything else is refused.
+        resource = canonical_mcp_resource(row.get("resource"))
+        if resource is None:
+            return None
         return AccessToken(
             # RAW token, not row["token"] (the stored digest): the SDK passes it
             # back into revoke_access_token() which hashes again (audit M4 /
@@ -643,10 +650,7 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             scopes=row["scopes"],
             expires_at=row.get("expires_at"),
             subject=row.get("subject"),
-            # The SDK compares this to resource_server_url exactly: the stored
-            # indicator (canonical, DOMAIN_ALIAS, a sub-path, or none at all)
-            # maps onto the canonical URL; anything else stays None and is refused.
-            resource=canonical_mcp_resource(row.get("resource")),
+            resource=resource,
         )
 
     # ------------------------------------------------------------------
