@@ -21,6 +21,7 @@ import pytest
 
 from app.chat import agent_profile
 from app.chat.profiles import ChatProfile
+from src.chat_upload_types import accepted_extensions
 
 # ---------------------------------------------------------------------------
 # build_profile
@@ -243,6 +244,26 @@ def test_build_profile_file_delivery_rails_are_not_feature_gated(monkeypatch):
     monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
     assert agent_profile.FILE_DELIVERY_RAILS in agent_profile.build_profile(row).claude_md
+
+
+def test_build_profile_file_delivery_rails_name_uploadable_document_types(monkeypatch):
+    """#2492: a persona'd agent has no OTHER text mentioning `uploads/` at
+    all — the default Workspace Prompt's "Directory Structure" section
+    (`config/claude_md_template.txt`) is part of what a persona replaces,
+    the same gap #1975 fixed for `outputs/` one section over. So its only
+    source for "what can the user hand me" was its own general knowledge,
+    which is how a user was told a `.pptx` was fine to attach while the
+    upload endpoint's allowlist did not yet accept it.
+
+    The list here is computed from `src/chat_upload_types.py` — the SAME
+    allowlist `POST /api/chat/uploads` validates against — so the prompt and
+    the endpoint cannot drift silently apart again."""
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    row = _agent_row(system_prompt="You write poems.")
+    md = agent_profile.build_profile(row).claude_md
+    assert "uploads/" in md
+    for ext in accepted_extensions("document"):
+        assert ext in md, f"accepted document extension {ext!r} missing from the agent prompt"
 
 
 def test_build_profile_appends_provenance_rails(monkeypatch):

@@ -8740,7 +8740,11 @@ const ChatAttachments = (() => {
       } else {
         let msg = "Upload failed.";
         if (res.status === 413) msg = "Too large — max 20 MB per attachment.";
-        else if (res.status === 415) msg = "That file type can't be attached to a chat.";
+        // 415 used to be a fixed "that file type can't be attached" with no
+        // reason and no accepted list — indistinguishable from every other
+        // refusal. The server's own detail already names the rejected
+        // content type and lists what IS accepted (#2492); requestErrorCopy
+        // surfaces it verbatim when it reads as prose.
         else msg = await requestErrorCopy(res, msg);
         item.status = "error";
         item.error = msg;
@@ -9533,9 +9537,11 @@ const ChatAttachments = (() => {
           let msg = "Upload failed.";
           if (res.status === 413) {
             msg = "File too large — max 20 MB per chat upload.";
-          } else if (res.status === 415) {
-            msg = "File type not allowed. Accepted: images (PNG, JPEG, WebP, SVG, GIF), PDF, plain text, Markdown.";
           } else {
+            // 415 used to be a fixed list here that had already gone stale
+            // (it never mentioned Word, and would have needed a manual edit
+            // for every future addition like pptx/rtf — #2492). The server's
+            // detail names the rejected type and the real accepted list.
             msg = await requestErrorCopy(res.clone(), msg);
           }
           showDialogError(mediaErrorEl, msg, await _responseTone(res));

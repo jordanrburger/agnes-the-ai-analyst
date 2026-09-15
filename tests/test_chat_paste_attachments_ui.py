@@ -64,7 +64,29 @@ const calls = [];        // every /api/chat/uploads request
 const toasts = [];
 const handlers = {};
 let _uploadStatus = 200;
+let _uploadDetail = "nope";
 let _overlayOpen = false;
+
+// Stand-ins for chat_errors.js's real requestErrorCopy/requestErrorTone
+// (covered on their own in tests/test_chat_upstream_rate_limit_copy.py).
+// chat.js imports the real ones as an ES module; the sliced IIFE under test
+// references them as free identifiers, so these globals are what a browser's
+// module resolution would supply. Faithful enough to prove _upload DELEGATES
+// to them for a 415 instead of hardcoding its own copy (#2492) — that they
+// echo the server's own detail() is the one behavior this test cares about.
+async function requestErrorCopy(res, fallback) {
+  const body = await res.json();
+  const d = body && body.detail;
+  return typeof d === "string" && d.includes(" ") ? d : fallback;
+}
+// Faithful to chat_errors.js's own decision for the branches this suite
+// exercises (a 4xx upload refusal is a caution, never the "something is
+// broken" red a 5xx gets) without re-importing its whole regex apparatus.
+function requestErrorTone(status, code) {
+  if (typeof status === "number" && status >= 500) return "error";
+  if (typeof status === "number" && status >= 400 && status < 500) return "warn";
+  return "error";
+}
 
 function _mkEl(tag) {
   const el = {
@@ -112,7 +134,7 @@ async function fetch(url, opts) {
     status: _uploadStatus,
     json: async () => (_uploadStatus === 200
       ? { workspace_path: "uploads/" + name, filename: name }
-      : { detail: "nope" }),
+      : { detail: _uploadDetail }),
   };
 }
 /** A clipboard payload: files, plus optional plain text. */
@@ -298,9 +320,42 @@ def test_failed_upload_is_reported_and_never_silently_named_in_the_message():
     """)
     assert out["ready"] == 0
     assert out["failed"] == 1
-    assert "error" in out["toasts"]
+    # An oversized file is a caution the reader can act on (pick a smaller
+    # file), never the "something is broken" red a genuine fault gets.
+    assert "warn" in out["toasts"]
     # The agent is never pointed at a file that is not there.
     assert out["text"] == "look"
+
+
+def test_rejected_content_type_shows_the_servers_real_reason():
+    """#2492: a 415 used to render a fixed "that file type can't be
+    attached" with no reason and no accepted list — indistinguishable from
+    every other refusal. The endpoint's own detail already names the
+    rejected content type and lists what IS accepted; the client must show
+    THAT, not a hardcoded stand-in that goes stale the moment the allowlist
+    changes (as the old one did the moment pptx/rtf were added)."""
+    out = _run("""
+      (async () => {
+        _uploadStatus = 415;
+        _uploadDetail = "Content type 'application/x-msdownload' is not allowed for "
+          + "kind='document'. Accepted for kind='document': doc, docx, md, pdf, pptx, "
+          + "rtf, txt. Rename the file or choose the correct kind.";
+        paste([png]);
+        const { ready, failed } = await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({
+          ready: ready.length,
+          failed: failed.length,
+          toasts: toasts.map((t) => t[0]),
+        }));
+      })();
+    """)
+    assert out["ready"] == 0
+    assert out["failed"] == 1
+    assert len(out["toasts"]) == 1
+    shown = out["toasts"][0]
+    assert "application/x-msdownload" in shown, f"reason missing from: {shown!r}"
+    assert "pptx" in shown, f"accepted list missing from: {shown!r}"
+    assert "can't be attached to a chat" not in shown, "stale hardcoded copy is back"
 
 
 def test_restore_puts_the_attachments_back_when_the_send_never_started():
