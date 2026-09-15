@@ -73,10 +73,29 @@ def _feedback_rating(feedback: Any) -> int | None:
 
     Any thumbs-down means the conversation did not fully land, even if
     something else in it did — the safe read for a quality signal.
+
+    Reads ``verdict`` — ``"up"`` / ``"down"`` — per
+    ``src/conversation_export.py::_feedback_entry`` (the exported
+    ``feedback_json`` entry shape is ``{"turn_id", "user_id", "verdict",
+    "comment", "created_at"}``) and the submission body's
+    ``verdict: Literal["up", "down"]`` at ``app/api/chat.py``. There is no
+    ``"rating"`` field anywhere in this codebase's feedback vocabulary. An
+    unrecognised or absent verdict contributes nothing rather than ``0`` —
+    ``0`` would read as an explicit neutral rating and could incorrectly
+    satisfy Rule 1's ``explicit_feedback_rating is not None`` gate for a
+    conversation nobody actually rated.
     """
     if not isinstance(feedback, list) or not feedback:
         return None
-    ratings = [f.get("rating") for f in feedback if isinstance(f, dict) and isinstance(f.get("rating"), int)]
+    ratings = []
+    for f in feedback:
+        if not isinstance(f, dict):
+            continue
+        verdict = f.get("verdict")
+        if verdict == "up":
+            ratings.append(1)
+        elif verdict == "down":
+            ratings.append(-1)
     if not ratings:
         return None
     return -1 if any(r < 0 for r in ratings) else 1
@@ -92,15 +111,37 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     )
     transcript = "\n".join(f"{m.role}: {m.content}" for m in messages if m.content)[:MAX_TRANSCRIPT_CHARS]
 
+    # ``tool_name``, not ``name`` — the exported ``tool_calls_json`` entry
+    # shape (``src/conversation_export.py::_tool_calls_from_parts``) is
+    # ``{"turn_id", "tool_name", "input", "output", "is_error",
+    # "started_at"}``. ``is_error`` genuinely is the real key on both sides.
     tool_calls = conv.get("tool_calls_json") or []
-    tool_names = tuple(str(t.get("name") or "unknown") for t in tool_calls if isinstance(t, dict))
+    tool_names = tuple(str(t.get("tool_name") or "unknown") for t in tool_calls if isinstance(t, dict))
     tool_errors = sum(1 for t in tool_calls if isinstance(t, dict) and t.get("is_error"))
 
     prompt_tokens = conv.get("total_prompt_tokens") or 0
     completion_tokens = conv.get("total_completion_tokens") or 0
     total_tokens = (prompt_tokens + completion_tokens) or None
 
-    error_types = conv.get("error_types") or []
+    last_run_status = conv.get("last_run_status")
+    error_types = tuple(str(e) for e in (conv.get("error_types") or []) if e)
+    if conv.get("has_error") and not error_types and last_run_status != "error":
+        # The platform's own recorded signal (``build_conversation_record``'s
+        # ``has_error``, folded from ``llm_calls.status <> 'ok'`` — see
+        # ``src/repositories/llm_calls_pg.py::statuses_for_sessions``) can be
+        # True for a ``status="incomplete"`` run whose ledger row never got
+        # an ``error_type`` (NULL — only rows that reach ``status='error'``
+        # reliably carry one). ``ConversationRecord.has_error`` is a
+        # computed property (``bool(error_types) or last_run_status ==
+        # "error"``) with no lever but these two fields — Task 1's dataclass
+        # is frozen and shared with the analyst driver, so no new field can
+        # be added — so the platform's signal is surfaced through
+        # ``error_types`` instead of being silently dropped. This never
+        # overwrites the real ``last_run_status`` value (still visible for
+        # diagnostics), and never fires when ``error_types`` already has
+        # something to say (e.g. the interrupted/cancelled markers already
+        # fold their own marker in upstream).
+        error_types = (f"recorded:{last_run_status}" if last_run_status else "recorded_error",)
 
     return ConversationRecord(
         # Always "chat", never the per-surface value: `source` is the CORPUS
@@ -117,8 +158,8 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         tool_call_count=int(conv.get("tool_call_count") or len(tool_names)),
         tool_names=tool_names,
         tool_error_count=tool_errors,
-        last_run_status=conv.get("last_run_status"),
-        error_types=tuple(str(e) for e in error_types if e),
+        last_run_status=last_run_status,
+        error_types=error_types,
         explicit_feedback_rating=_feedback_rating(conv.get("feedback_json")),
         total_tokens=total_tokens,
         total_cost=conv.get("total_cost"),
@@ -128,6 +169,38 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
 
 def _skipped(reason: str) -> dict:
     return {"status": "skipped", "reason": reason, "processed": 0}
+
+
+def _resolve_ai_config(model: str | None) -> dict | None:
+    """The ``ai:`` config to hand ``create_extractor_from_env_or_config``.
+
+    Mirrors ``services/session_processors/facets.py::build_facets_processor``
+    (Task 8) — the established, already-working pattern for this exact
+    problem. Passing a bare ``{"model": model}`` (no ``provider``/``api_key``)
+    takes ``create_extractor``'s config branch and raises ``ValueError``
+    unconditionally, which broke this driver whenever an operator pinned
+    ``session_analysis.model`` — the documented, intended cost control for
+    this feature, so the recommended configuration was exactly what broke
+    it. Loading the instance's real ``ai:`` block and overlaying the pinned
+    model onto it (only when both exist) keeps the operator's own
+    provider/api-key intact; returning ``None`` when there is no ``ai:``
+    block (or config loading itself fails for any reason) lets the caller's
+    own env-var fallback chain run instead of forcing the config branch with
+    an incomplete dict.
+    """
+    try:
+        from app.instance_config import load_instance_config
+
+        try:
+            instance_config = load_instance_config()
+        except (ValueError, FileNotFoundError):
+            instance_config = {}
+        ai_config = instance_config.get("ai") if instance_config else None
+        if model and ai_config:
+            ai_config = {**ai_config, "model": model}
+        return ai_config
+    except Exception:
+        return None
 
 
 def run_session_facets(payload: dict) -> dict:
@@ -151,8 +224,9 @@ def run_session_facets(payload: dict) -> dict:
 
     from connectors.llm import create_extractor_from_env_or_config
 
-    extractor = create_extractor_from_env_or_config({"model": cfg["model"]} if cfg["model"] else None)
-    model = cfg["model"] or "unknown"
+    ai_config = _resolve_ai_config(cfg["model"])
+    extractor = create_extractor_from_env_or_config(ai_config)
+    model = cfg["model"] or (ai_config or {}).get("model", "") or "unknown"
 
     cached = facets_repo.get_cache_keys("chat")
     cursor = watermarks.get(WATERMARK_NAME)

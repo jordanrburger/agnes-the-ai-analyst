@@ -21,7 +21,7 @@ _CONV = {
         {"role": "user", "content": "show me revenue"},
         {"role": "assistant", "content": "Here it is."},
     ],
-    "tool_calls_json": [{"name": "query"}, {"name": "query"}],
+    "tool_calls_json": [{"tool_name": "query"}, {"tool_name": "query"}],
     "feedback_json": [],
 }
 
@@ -37,15 +37,28 @@ def test_record_from_conversation_maps_the_contract():
 
 
 def test_positive_feedback_is_carried_through():
-    conv = dict(_CONV, feedback_json=[{"rating": 1}])
+    conv = dict(_CONV, feedback_json=[{"verdict": "up"}])
     assert record_from_conversation(conv).explicit_feedback_rating == 1
 
 
 def test_negative_feedback_wins_when_mixed():
     # A conversation with any thumbs-down is not a clean win; the pessimistic
     # read is the safe one for a quality signal.
-    conv = dict(_CONV, feedback_json=[{"rating": 1}, {"rating": -1}])
+    conv = dict(_CONV, feedback_json=[{"verdict": "up"}, {"verdict": "down"}])
     assert record_from_conversation(conv).explicit_feedback_rating == -1
+
+
+def test_negative_feedback_alone_maps_to_negative_one():
+    conv = dict(_CONV, feedback_json=[{"verdict": "down"}])
+    assert record_from_conversation(conv).explicit_feedback_rating == -1
+
+
+def test_unrecognised_or_absent_verdict_yields_no_rating():
+    # Neither entry carries a real "up"/"down" verdict -- must fall back to
+    # None, never 0 (which would look like an explicit neutral rating and
+    # could wrongly satisfy Rule 1's `is not None` gate).
+    conv = dict(_CONV, feedback_json=[{"verdict": "shrug"}, {"comment": "no verdict key at all"}])
+    assert record_from_conversation(conv).explicit_feedback_rating is None
 
 
 def test_error_signals_are_carried_through():
@@ -239,3 +252,66 @@ def test_an_empty_page_is_a_clean_no_op(monkeypatch):
     out = run_session_facets({})
     assert out["processed"] == 0
     assert marks.value is None
+
+
+def test_tool_names_use_the_real_tool_name_key():
+    # Real `tool_calls_json` entries key the tool name as `tool_name`, per
+    # `src/conversation_export.py::_tool_calls_from_parts`. A record built
+    # from the wrong key ("name") always falls back to "unknown" here.
+    conv = dict(
+        _CONV,
+        tool_calls_json=[
+            {"tool_name": "query_data", "is_error": False},
+            {"tool_name": "get_tables", "is_error": True},
+        ],
+    )
+    rec = record_from_conversation(conv)
+    assert rec.tool_names == ("query_data", "get_tables")
+    assert rec.tool_call_count == 2
+    assert rec.tool_error_count == 1
+
+
+def test_interrupted_conversation_without_an_error_type_still_reports_has_error():
+    # A real chat conversation can be `last_run_status="incomplete"` with an
+    # empty `error_types` list (the ledger row's `error_type` column can be
+    # NULL for a status other than "error" -- see
+    # `src/repositories/llm_calls_pg.py::statuses_for_sessions`), while the
+    # conversation-export record still carries the platform's own
+    # `has_error=True`. `ConversationRecord.has_error` is a computed
+    # property with no lever but `error_types`/`last_run_status`, so the
+    # driver must fold `conv["has_error"]` into one of those two fields for
+    # reconcile.py's Rule 2 to see it.
+    conv = dict(_CONV, last_run_status="incomplete", has_error=True, error_types=[])
+    rec = record_from_conversation(conv)
+    assert rec.has_error is True
+    assert rec.last_run_status == "incomplete"
+
+
+def test_has_error_false_from_source_does_not_synthesize_an_error_type():
+    conv = dict(_CONV, last_run_status="ok", has_error=False, error_types=[])
+    rec = record_from_conversation(conv)
+    assert rec.has_error is False
+    assert rec.error_types == ()
+
+
+def test_extractor_config_merges_pinned_model_onto_the_ai_block(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda **_kwargs: {"ai": {"provider": "anthropic", "api_key": "test-key", "model": "default-model"}},
+    )
+    ai_config = mod._resolve_ai_config("pinned-model")
+    assert ai_config == {"provider": "anthropic", "api_key": "test-key", "model": "pinned-model"}
+
+
+def test_extractor_config_is_none_without_an_ai_block(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+
+    # No `ai:` block in instance config -> `_resolve_ai_config` must return
+    # None (never a bare `{"model": ...}` dict), so
+    # `create_extractor_from_env_or_config` takes its env-var fallback path
+    # instead of `create_extractor`'s config branch, which raises
+    # unconditionally without a `provider`/`api_key`.
+    monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kwargs: {})
+    assert mod._resolve_ai_config("pinned-model") is None
