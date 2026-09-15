@@ -581,3 +581,54 @@ def spawn(fake: FakeAgnes, *argv: str, env_extra: dict[str, str] | None = None) 
     child = Child(proc)
     child.config_dir = config_dir  # `child_factory`'s teardown removes this
     return child
+
+
+def _serve_standalone() -> None:
+    """Run the fake server until stdin closes, for a non-pytest client.
+
+    Prints one line — the base URL — then blocks. The macOS client's
+    integration test starts this, points a real `agnes chat --jsonl` at the
+    printed URL, and closes stdin to stop it.
+
+    The script is seeded with a handful of identical successful turns
+    (`turns` is popped once per `POST /messages`), which is enough for a
+    client-side smoke test; a scenario needing more should use the pytest
+    fixtures instead.
+    """
+    fake = FakeAgnes()
+    fake.script["turns"] = [
+        {
+            "events": [
+                {"id": "s1:1", "data": {"type": "RUN_STARTED"}},
+                {"id": "s1:2", "data": {"type": "TEXT_MESSAGE_CONTENT", "delta": "po"}},
+                {"id": "s1:3", "data": {"type": "TEXT_MESSAGE_CONTENT", "delta": "ng"}},
+                {"id": "s1:4", "data": {"type": "TEXT_MESSAGE_END", "content": "pong"}},
+                {"id": "s1:5", "data": {"type": "RUN_FINISHED"}},
+            ]
+        }
+        for _ in range(8)
+    ]
+    fake.script["sessions_rows"] = [
+        {
+            "id": "s1",
+            "surface": "cli",
+            "title": "Integration conversation",
+            "started_at": "2026-09-15T08:00:00+00:00",
+            "last_message_at": "2026-09-15T08:00:01+00:00",
+            "message_count": 2,
+            "paused": False,
+            "agent_id": "a1",
+            "pinned": False,
+            "pinned_at": None,
+        }
+    ]
+    fake.start()
+    try:
+        print(fake.url, flush=True)
+        sys.stdin.read()
+    finally:
+        fake.stop()
+
+
+if __name__ == "__main__":
+    _serve_standalone()
