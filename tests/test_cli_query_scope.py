@@ -12,6 +12,7 @@ from cli.main import app
 from cli.query_hints import (
     column_not_found_hint,
     missing_table,
+    policied_table_snapshot_hint,
     remote_table_hint,
     unregistered_table_hint,
 )
@@ -53,6 +54,18 @@ class TestMissingTableHelper:
         hint = remote_table_hint("unit_economics", surface="mcp")
         assert "query" in hint
         assert "agnes query --remote" not in hint
+
+    def test_policied_table_snapshot_hint_cli_surface(self):
+        hint = policied_table_snapshot_hint("orders", surface="cli")
+        assert "orders" in hint
+        assert "server_only" in hint
+        assert "agnes snapshot create orders" in hint
+
+    def test_policied_table_snapshot_hint_mcp_surface(self):
+        hint = policied_table_snapshot_hint("orders", surface="mcp")
+        assert "orders" in hint
+        assert "server_only" in hint
+        assert "agnes snapshot create" not in hint
 
 
 class TestColumnAndUnregisteredTableHintsReExported:

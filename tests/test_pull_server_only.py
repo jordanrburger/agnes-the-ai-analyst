@@ -161,3 +161,118 @@ def test_pull_prunes_stale_parquet_when_table_flips_to_server_only(
     assert "so_tbl" not in get_sync_state(workspace=tmp_path).get("tables", {}), (
         "the pruned table's sync-state row must be dropped with the parquet"
     )
+
+
+def test_pull_reports_server_only_removed_when_a_table_flips(tmp_path, monkeypatch):
+    """`PullResult.server_only_removed` names a table pruned specifically
+    because it flipped to `server_only` while the caller remained authorized
+    -- the case where `agnes snapshot create` is the right next move."""
+
+    def _manifest(server_only: bool):
+        return {
+            # Typed section so `authorized_names` is computed and the table
+            # counts as "authorized" across both calls.
+            "direct_tables": [{"name": "so_tbl", "query_mode": "local"}],
+            "tables": {
+                "so_tbl": {
+                    "hash": "h_so",
+                    "rows": 0,
+                    "size_bytes": 0,
+                    "query_mode": "local",
+                    "server_only": server_only,
+                },
+            },
+        }
+
+    canned_memory = {"mandatory": [], "approved": []}
+    state = {"manifest": _manifest(server_only=False)}
+
+    def _api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        if path == "/api/sync/manifest":
+            resp.json.return_value = state["manifest"]
+        elif path == "/api/memory/bundle":
+            resp.json.return_value = canned_memory
+        resp.raise_for_status = lambda: None
+        return resp
+
+    def _stream_download(path, target_path, progress_callback=None):
+        from pathlib import Path as _P
+
+        _P(target_path).write_bytes(b"PAR1" + b"\x00" * 100 + b"PAR1")
+        return 108
+
+    monkeypatch.setattr("cli.lib.pull.api_get", _api_get, raising=False)
+    monkeypatch.setattr("cli.lib.pull.stream_download", _stream_download, raising=False)
+    monkeypatch.setattr("cli.lib.pull._is_valid_parquet", lambda p: True, raising=False)
+    monkeypatch.setattr("cli.lib.pull._file_md5", lambda p: "h_so", raising=False)
+
+    # Call 1: table is a normal local table -- downloads, nothing flagged.
+    result1 = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert result1.server_only_removed == []
+    parquet_dir = tmp_path / "server" / "parquet"
+    assert (parquet_dir / "so_tbl.parquet").exists()
+
+    # Call 2: the admin flips server_only=true -- caller is still authorized
+    # (still in direct_tables), so this is the "snapshot instead" case.
+    state["manifest"] = _manifest(server_only=True)
+    result2 = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert result2.server_only_removed == ["so_tbl"]
+    assert not (parquet_dir / "so_tbl.parquet").exists()
+
+
+def test_pull_full_deauth_is_not_reported_as_server_only_removed(tmp_path, monkeypatch):
+    """A table that leaves the manifest entirely (revoked grant / deleted
+    table) still gets its stale parquet pruned, but must NOT be named in
+    `server_only_removed` -- a snapshot fetch would 403 there too, so the
+    hint would be misleading."""
+
+    canned_memory = {"mandatory": [], "approved": []}
+    state = {
+        "manifest": {
+            "direct_tables": [{"name": "gone_tbl", "query_mode": "local"}],
+            "tables": {
+                "gone_tbl": {
+                    "hash": "h_gone",
+                    "rows": 0,
+                    "size_bytes": 0,
+                    "query_mode": "local",
+                    "server_only": False,
+                },
+            },
+        }
+    }
+
+    def _api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        if path == "/api/sync/manifest":
+            resp.json.return_value = state["manifest"]
+        elif path == "/api/memory/bundle":
+            resp.json.return_value = canned_memory
+        resp.raise_for_status = lambda: None
+        return resp
+
+    def _stream_download(path, target_path, progress_callback=None):
+        from pathlib import Path as _P
+
+        _P(target_path).write_bytes(b"PAR1" + b"\x00" * 100 + b"PAR1")
+        return 108
+
+    monkeypatch.setattr("cli.lib.pull.api_get", _api_get, raising=False)
+    monkeypatch.setattr("cli.lib.pull.stream_download", _stream_download, raising=False)
+    monkeypatch.setattr("cli.lib.pull._is_valid_parquet", lambda p: True, raising=False)
+    monkeypatch.setattr("cli.lib.pull._file_md5", lambda p: "h_gone", raising=False)
+
+    result1 = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert result1.server_only_removed == []
+    parquet_dir = tmp_path / "server" / "parquet"
+    assert (parquet_dir / "gone_tbl.parquet").exists()
+
+    # Table is fully removed from the manifest -- de-authorized, not merely
+    # server_only.
+    state["manifest"] = {"direct_tables": [], "tables": {}}
+    result2 = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert not (parquet_dir / "gone_tbl.parquet").exists(), "de-authorized table's stale parquet must still be pruned"
+    assert result2.server_only_removed == []

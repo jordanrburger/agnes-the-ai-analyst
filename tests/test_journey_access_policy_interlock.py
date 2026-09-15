@@ -142,6 +142,62 @@ class TestInterlockCaseB:
 
 
 @pytest.mark.journey
+class TestSingleWritePutBundlesServerOnly:
+    """The Access Policy modal's "Save policy" bundles `server_only: true`
+    into the SAME PUT as `access_policy_sql`/`access_policy_note` (#access-
+    policy-columns-server-only), so an admin no longer has to fire a
+    separate `apMakeServerOnly()` PUT first. §3.1 evaluates the interlock
+    against the MERGED record, so a single write carrying all three fields
+    must pass with no reordering of the existing checks."""
+
+    def test_single_put_bundles_server_only_with_the_policy(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        # query_mode='local', server_only defaults False -> distributed,
+        # exactly the shape that used to need a separate PUT first.
+        table_id = _register(c, token, name="bundle_tbl")
+
+        resp = c.put(
+            f"/api/admin/registry/{table_id}",
+            json={
+                "server_only": True,
+                "access_policy_sql": _policy_sql("bundle_tbl"),
+                "access_policy_note": "pii masking",
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+        from src.repositories import table_registry_repo
+
+        row = table_registry_repo().get(table_id)
+        assert row["server_only"] is True
+        assert row["access_policy_sql"] == _policy_sql("bundle_tbl")
+        assert row["access_policy_note"] == "pii masking"
+
+    def test_put_without_server_only_on_a_distributed_table_still_422s(self, seeded_app, monkeypatch):
+        """Backward compat: omitting `server_only` on a still-distributed
+        table must keep failing exactly as before -- the bundling in the
+        client is additive, not a relaxation of the server-side interlock."""
+        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        table_id = _register(c, token, name="no_bundle_tbl")
+
+        resp = c.put(
+            f"/api/admin/registry/{table_id}",
+            json={
+                "access_policy_sql": _policy_sql("no_bundle_tbl"),
+                "access_policy_note": "pii masking",
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert "access_policy_requires_undistributed" in resp.text
+
+
+@pytest.mark.journey
 class TestInterlockCaseC:
     """§3.2 — the physical-source twin: a different, distributable row
     resolving to the same physical source as a policied table."""

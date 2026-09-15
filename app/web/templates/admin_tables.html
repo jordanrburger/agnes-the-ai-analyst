@@ -6423,9 +6423,23 @@
     let _apSqlFromBuilder = true;
     let _apStoredSqlAtOpen = '';
 
+    // Bounded retry delays (ms) for the "profiling in progress" poll below —
+    // at most 2 extra fetches, never an unbounded loop.
+    var _AP_PROFILING_RETRY_DELAYS_MS = [3000, 6000];
+
     // Real schema + samples for the builder (Task 2's endpoint) — fetched
     // once per modal open, independent of which tab is showing.
-    async function _apLoadColumns(tableId) {
+    //
+    // `retriesLeft` drives the on-demand profiling poll: when the endpoint
+    // answers `profiling: true` (no saved profile yet, but a background
+    // profile was just fired — see `policy_builder_columns`), this re-calls
+    // itself after a short delay, at most twice (3s then 6s), after which it
+    // falls back to a manual "Try again" link rather than polling forever.
+    // Saving the policy never waits on this — samples are purely an
+    // authoring aid, so `apSavePolicy` works identically with an empty
+    // `_apColumns[].samples` the whole time.
+    async function _apLoadColumns(tableId, retriesLeft) {
+        if (retriesLeft === undefined) retriesLeft = _AP_PROFILING_RETRY_DELAYS_MS.length;
         var list = document.getElementById('apColList');
         _apColumns = [];
         _apMaskState = {};
@@ -6446,6 +6460,25 @@
             // compile is attempted.
             _apSchemaAvailable = body.schema_available !== false;
             _apRenderColList();
+            if (body.profiling) {
+                var retryIndex = _AP_PROFILING_RETRY_DELAYS_MS.length - retriesLeft;
+                if (retriesLeft > 0) {
+                    var delayMs = _AP_PROFILING_RETRY_DELAYS_MS[retryIndex];
+                    list.insertAdjacentHTML(
+                        'beforeend',
+                        '<div class="form-hint" style="margin:8px 0 0; padding:0 10px;">Profiling sample values…</div>'
+                    );
+                    setTimeout(function() { _apLoadColumns(tableId, retriesLeft - 1); }, delayMs);
+                } else {
+                    list.insertAdjacentHTML(
+                        'beforeend',
+                        '<div class="form-hint" style="margin:8px 0 0; padding:0 10px;">'
+                        + 'Still profiling sample values. '
+                        + '<a href="#" onclick="_apLoadColumns(' + escapeHtmlAttr(JSON.stringify(tableId)) + '); return false;">Try again</a>.'
+                        + '</div>'
+                    );
+                }
+            }
         } catch (err) {
             list.innerHTML = '<div class="form-hint form-hint--danger" style="margin:0;">Network error: '
                 + escapeHtml(err.message) + '</div>';
@@ -7150,17 +7183,28 @@
             if (!proceed) return;
         }
 
+        // #access-policy-columns-server-only: fold the "Set server_only=true"
+        // step (`apMakeServerOnly`) into this same write instead of requiring
+        // it as a separate PUT first — §3.1 evaluates the interlock against
+        // the MERGED record, so a single PUT carrying `server_only: true`
+        // alongside the policy fields passes in one step. Never applies to a
+        // `query_mode='remote'` table (already eligible without it) or a
+        // table already `server_only` (nothing to change).
+        var needsServerOnly = !!sql && !_apIsEligible(_apTable) && _apTable.query_mode !== 'remote';
+
         var btn = document.getElementById('apSaveBtn');
         btn.disabled = true;
         btn.textContent = 'Saving...';
         try {
+            var putBody = {
+                access_policy_sql: sql || null,
+                access_policy_note: sql ? note : null,
+            };
+            if (needsServerOnly) putBody.server_only = true;
             var r = await fetch('/api/admin/registry/' + encodeURIComponent(_apTable.id), {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    access_policy_sql: sql || null,
-                    access_policy_note: sql ? note : null,
-                }),
+                body: JSON.stringify(putBody),
             });
             if (!r.ok) {
                 var d = await r.json().catch(function() { return {}; });
@@ -7177,6 +7221,10 @@
             }
             _apTable.access_policy_sql = sql || null;
             _apTable.access_policy_note = sql ? note : null;
+            // Same state update `apMakeServerOnly()` makes on its own PUT —
+            // keeps the banner/column-list re-render consistent even though
+            // the modal is about to close.
+            if (needsServerOnly) _apTable.server_only = true;
             showToast(sql ? 'Access policy saved' : 'Access policy cleared', 'success');
             closeAccessPolicyModal();
             if (typeof loadAdminTablesLayout === 'function') loadAdminTablesLayout();

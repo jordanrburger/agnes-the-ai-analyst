@@ -24,6 +24,7 @@ __all__ = [
     "column_not_found_hint",
     "facts_not_found_hint",
     "missing_table",
+    "policied_table_snapshot_hint",
     "remote_table_hint",
     "row_scope_note",
     "row_scope_note_from_header",
@@ -65,6 +66,28 @@ def remote_table_hint(table: str, *, surface: str = "cli") -> str:
         "  - List all registered tables:    agnes catalog\n"
         "  - Inspect column schema:         agnes schema <name>\n"
         '  - Run it server-side:            agnes query --remote "<SQL>"'
+    )
+
+
+def policied_table_snapshot_hint(table: str, *, surface: str = "cli") -> str:
+    """Hint for a table that just flipped to `server_only` and dropped out of
+    `agnes pull`'s auto-sync -- printed by `agnes pull` (cli/commands/pull.py)
+    when `PullResult.server_only_removed` names it.
+
+    `agnes snapshot create` already runs the policy through `/api/v2/scan`
+    (app/api/v2_scan.py) for local/materialized AND remote tables alike --
+    this is not a new access path, only a nudge that it exists now that the
+    raw-parquet auto-sync is gone for this table.
+    """
+    if surface == "mcp":
+        return (
+            f"`{table}` is now server_only -- it will not auto-sync via pull. "
+            "Use the snapshot tool to fetch your own filtered, policy-applied copy."
+        )
+    return (
+        f"`{table}` is now server_only -- agnes pull will not download its raw "
+        "parquet anymore. Fetch your own filtered, policy-applied copy instead:\n"
+        f'  agnes snapshot create {table} --where "<predicate>" --ttl 4h'
     )
 
 

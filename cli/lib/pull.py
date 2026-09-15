@@ -134,6 +134,15 @@ class PullResult:
     # server_only). Empty on every ordinary pull; non-empty is the audit
     # trail for a name that would otherwise have resolved to stale rows.
     snapshot_views_blocked: list[str] = field(default_factory=list)
+    # Table ids pruned this run specifically because they flipped to
+    # `server_only` while the caller REMAINED authorized (still listed,
+    # RBAC grant intact) — the "your correct move is now `agnes snapshot
+    # create`" case, as opposed to a full de-authorization (revoked grant
+    # or deleted table), which prunes the same parquet but names nothing
+    # here since a snapshot fetch would 403 there too. Empty on every
+    # ordinary pull; always empty against a pre-this-feature server whose
+    # manifest carries no `server_only` marker at all.
+    server_only_removed: list[str] = field(default_factory=list)
     # v49 (Phase 7, Task 7.5) — per-type stack-sync result. Populated when
     # the manifest carries any of ``direct_tables`` / ``data_packages`` /
     # ``memory_domains``. Kept off the constructor signature (None default)
@@ -1429,6 +1438,8 @@ def run_pull(
                 authorized = authorized_names is None or stem in authorized_names
                 if authorized and stem not in server_only_names:
                     continue
+                if authorized and stem in server_only_names:
+                    result.server_only_removed.append(stem)
                 pq_file.unlink(missing_ok=True)
                 local_tables.pop(stem, None)
                 result.tables_removed += 1
@@ -1444,6 +1455,8 @@ def run_pull(
                 authorized = authorized_names is None or tid in authorized_names
                 if authorized and tid not in server_only_names:
                     continue
+                if authorized and tid in server_only_names:
+                    result.server_only_removed.append(tid)
                 shutil.rmtree(tdir, ignore_errors=True)
                 local_tables.pop(tid, None)
                 result.tables_removed += 1

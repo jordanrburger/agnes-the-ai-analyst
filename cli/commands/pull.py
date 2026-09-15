@@ -28,6 +28,7 @@ import typer
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.lib.pull import PullResult, run_pull
+from cli.query_hints import policied_table_snapshot_hint
 
 
 pull_app = typer.Typer(help="Refresh registered data from the server")
@@ -241,6 +242,7 @@ def pull(
                     "parquets_total": result.parquets_total,
                     "rules_count": result.rules_count,
                     "snapshot_views_blocked": list(getattr(result, "snapshot_views_blocked", []) or []),
+                    "server_only_removed": list(getattr(result, "server_only_removed", []) or []),
                     # WF-4 (wave 2H) — provenance counters. `getattr` with a
                     # 0 default keeps this endpoint tolerant of duck-typed
                     # `PullResult` stand-ins in tests that predate these
@@ -277,6 +279,18 @@ def pull(
             "Re-create them under a different name (`agnes snapshot create <table> --as <name>`).",
             err=True,
         )
+
+    newly_server_only = sorted(getattr(result, "server_only_removed", []) or [])
+    if newly_server_only:
+        shown, rest = newly_server_only[:3], newly_server_only[3:]
+        typer.echo(
+            f"{len(newly_server_only)} table(s) switched to server_only and stopped auto-syncing:",
+            err=True,
+        )
+        for t in shown:
+            typer.echo(policied_table_snapshot_hint(t), err=True)
+        if rest:
+            typer.echo(f"  (+{len(rest)} more -- see `agnes catalog` for the full list)", err=True)
 
     if quiet:
         # Quiet mode is for the SessionStart hook — silent on success so
