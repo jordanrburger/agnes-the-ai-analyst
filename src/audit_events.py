@@ -1631,6 +1631,104 @@ CATALOG: dict[str, AuditEvent] = {
         "A conversation-corpus export was delivered -- an admin's pull request or a "
         "scheduled push-sink batch -- under the content-export policy.",
     ),
+    # -- 2026-09-15 Publications (spec docs/superpowers/specs/2026-09-15-
+    # publications-design.md, #2502) -- self-contained HTML/Markdown documents
+    # published at a stable link, with versions, proposals, inline comments,
+    # guests, passwords and design systems. Every action below is explicit
+    # (no "publication."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
+    # the catalog stays a precise description of what Agnes can write for
+    # this feature, per Task 3 of the implementation plan.
+    "publication.create": AuditEvent(
+        "publication.create", "mutation", "A publication was created (version 1 submitted)."
+    ),
+    "publication.version.submit": AuditEvent(
+        "publication.version.submit", "mutation", "A version was submitted (live or proposed)."
+    ),
+    "publication.version.promote": AuditEvent(
+        "publication.version.promote", "mutation", "A proposed version was promoted to live."
+    ),
+    "publication.version.reject": AuditEvent(
+        "publication.version.reject", "mutation", "A proposed version was rejected."
+    ),
+    "publication.version.delete": AuditEvent("publication.version.delete", "mutation", "A version was deleted."),
+    "publication.head.pin": AuditEvent(
+        "publication.head.pin",
+        "mutation",
+        "The publication's head was pinned to a specific version (or unpinned back to latest).",
+    ),
+    "publication.settings.update": AuditEvent(
+        "publication.settings.update",
+        "mutation",
+        "A publication's settings changed (modes, reader menu, title, draft/final).",
+    ),
+    "publication.visibility.update": AuditEvent(
+        "publication.visibility.update", "mutation", "A publication's visibility changed (instance <-> public)."
+    ),
+    "publication.password.set": AuditEvent(
+        "publication.password.set", "mutation", "A password was set (or replaced) on a publication."
+    ),
+    "publication.password.clear": AuditEvent(
+        "publication.password.clear", "mutation", "A publication's password was removed."
+    ),
+    "publication.link.rotate": AuditEvent(
+        "publication.link.rotate", "mutation", "A publication's share_id was rotated, invalidating the old link."
+    ),
+    "publication.trash": AuditEvent("publication.trash", "mutation", "A publication was moved to trash."),
+    "publication.restore": AuditEvent("publication.restore", "mutation", "A trashed publication was restored."),
+    "publication.purge": AuditEvent(
+        "publication.purge", "mutation", "A publication was permanently deleted (blobs enqueued for deletion)."
+    ),
+    "publication.comment.create": AuditEvent(
+        "publication.comment.create", "mutation", "A comment thread was opened on a publication version."
+    ),
+    "publication.comment.reply": AuditEvent(
+        "publication.comment.reply", "mutation", "A reply was added to a comment thread."
+    ),
+    "publication.comment.resolve": AuditEvent(
+        "publication.comment.resolve", "mutation", "A comment thread was resolved (or reopened)."
+    ),
+    "publication.comment.delete": AuditEvent("publication.comment.delete", "mutation", "A comment thread was deleted."),
+    "publication.invitation.create": AuditEvent(
+        "publication.invitation.create", "mutation", "A guest invitation was created for a publication."
+    ),
+    "publication.invitation.revoke": AuditEvent(
+        "publication.invitation.revoke", "mutation", "A guest invitation was revoked."
+    ),
+    "publication.share.update": AuditEvent(
+        "publication.share.update",
+        "mutation",
+        "A publication's group grants and/or contribute/manage levels were changed.",
+    ),
+    "publication.ownership.transfer": AuditEvent(
+        "publication.ownership.transfer", "mutation", "A publication's ownership was transferred to another user."
+    ),
+    "publication.viewer_session": AuditEvent(
+        "publication.viewer_session",
+        "auth",
+        "A one-time handoff code was redeemed on the publications host.",
+    ),
+    "publication.read": AuditEvent(
+        "publication.read", "read", "A publication's metadata or content was read through the main API."
+    ),
+    "publication.usage": AuditEvent(
+        "publication.usage", "read", "An admin read publications storage/usage statistics."
+    ),
+    "publication.gc": AuditEvent(
+        "publication.gc",
+        "system",
+        "The publications garbage collector ran (outbox drain, reserved expiry, reconcile).",
+    ),
+    "design_system.create": AuditEvent("design_system.create", "mutation", "A design system was created."),
+    "design_system.version": AuditEvent(
+        "design_system.version", "mutation", "A new version of a design system's token bundle was added."
+    ),
+    "design_system.fork": AuditEvent(
+        "design_system.fork", "mutation", "A design system was forked into a new, independent one."
+    ),
+    "design_system.update": AuditEvent(
+        "design_system.update", "mutation", "A design system's name/description was updated."
+    ),
+    "design_system.delete": AuditEvent("design_system.delete", "mutation", "A design system was deleted."),
 }
 
 

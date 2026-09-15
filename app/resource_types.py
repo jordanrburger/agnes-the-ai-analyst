@@ -59,6 +59,8 @@ class ResourceType(StrEnum):
     CORPUS_FILE = "corpus_file"
     STORE_ENTITY = "store_entity"
     MCP_SOURCE = "mcp_source"
+    PUBLICATION = "publication"
+    DESIGN_SYSTEM = "design_system"
 
 
 class ResourceFamily(StrEnum):
@@ -1046,6 +1048,91 @@ def _mcp_source_blocks() -> list[Block]:
 
 
 # ---------------------------------------------------------------------------
+# Publication projection
+# ---------------------------------------------------------------------------
+
+
+def _publication_blocks() -> list[Block]:
+    """Project ``publications`` into the (block -> items) shape rendered by
+    the admin /access page.
+
+    One synthetic block ``"Publications"`` holds every non-trashed
+    publication; ``resource_id`` is ``publications.id``. Read (not
+    contribute/manage — those levels are set by the owner via Share, see
+    ``app/publications/access.py``) is what a grant here controls.
+
+    ``ImportError`` (the publications repositories module doesn't exist —
+    e.g. mid-build, before the PG-only repo module lands) degrades to no
+    blocks rather than a 500 on the whole /admin/access page; a real
+    backend error (``RequiresPostgresBackend`` on a DuckDB instance, a repo
+    exception) is NOT caught here and surfaces normally.
+    """
+    try:
+        from src.repositories import publications_repo
+    except ImportError:
+        return []
+
+    rows = publications_repo().list_all(limit=_GRANT_PROJECTION_LIMIT)
+    rows = [r for r in rows if r.get("status") != "trashed"]
+    if not rows:
+        return []
+    return [
+        {
+            "id": "publications",
+            "name": "Publications",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": r["title"],
+                    "category": "publication",
+                    "description": f"{r['visibility']} · v{r['head_version'] or 0}",
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Design system projection
+# ---------------------------------------------------------------------------
+
+
+def _design_system_blocks() -> list[Block]:
+    """Project ``design_systems`` into the (block -> items) shape rendered
+    by the admin /access page.
+
+    One synthetic block ``"Design systems"`` holds every registered design
+    system; ``resource_id`` is ``design_systems.id``.
+
+    ``ImportError`` degrades to no blocks — see ``_publication_blocks``.
+    """
+    try:
+        from src.repositories import design_systems_repo
+    except ImportError:
+        return []
+
+    rows = design_systems_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if not rows:
+        return []
+    return [
+        {
+            "id": "design_systems",
+            "name": "Design systems",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": r["name"],
+                    "category": "design_system",
+                    "description": r.get("description") or f"v{r.get('head_version') or 0}",
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Registry — the one place that gets edited when adding a new resource type
 # ---------------------------------------------------------------------------
 
@@ -1246,6 +1333,27 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<mcp_source_id>",
         list_blocks=_mcp_source_blocks,
+    ),
+    ResourceType.PUBLICATION: ResourceTypeSpec(
+        key=ResourceType.PUBLICATION,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Publications",
+        description=(
+            "A published HTML/Markdown document with versions and inline "
+            "comments (read access; contribute/manage levels are set by the "
+            "owner in Share)."
+        ),
+        id_format="<publication id>",
+        list_blocks=_publication_blocks,
+    ),
+    ResourceType.DESIGN_SYSTEM: ResourceTypeSpec(
+        key=ResourceType.DESIGN_SYSTEM,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Design systems",
+        description="A versioned design-token bundle publications are authored against.",
+        id_format="<ds_id>",
+        list_blocks=_design_system_blocks,
+        offered_on_access=False,
     ),
 }
 

@@ -11231,6 +11231,21 @@
             },
             "title": "Group Ids",
             "type": "array"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Publications only: group_id -> \"contribute\"|\"manage\". Ignored for every other resource type.",
+            "title": "Levels"
           }
         },
         "title": "SetSharesRequest",
@@ -11303,6 +11318,20 @@
             },
             "title": "Group Ids",
             "type": "array"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Levels"
           },
           "pending_group_ids": {
             "items": {
