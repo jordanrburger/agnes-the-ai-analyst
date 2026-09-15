@@ -554,7 +554,9 @@ the right tool:
 `agnes-connectors`, `agnes-release-process`; implementation playbooks —
 `agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page}.md`);
 verification — `verify-agnes-change` (the pre-merge loop); planning —
-`agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet).
+`agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
+triage — `agnes-feedback-triage` (turning a channel of user reports into
+tracked work; verify against `main` before filing anything).
 Read the relevant one before editing that part of the codebase.
 
 **Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`
