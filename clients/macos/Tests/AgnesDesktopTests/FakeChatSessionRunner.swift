@@ -189,6 +189,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _authLoginCallCount = 0
   private var _authLogoutCallCount = 0
   private var _authLogoutError: Error?
+  private var _searchResult: Result<SearchResponse, Error> = .success(SearchResponse(groups: []))
 
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
@@ -220,6 +221,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var authLogoutError: Error? {
     get { lock.withLock { _authLogoutError } }
     set { lock.withLock { _authLogoutError = newValue } }
+  }
+  var searchResult: Result<SearchResponse, Error> {
+    get { lock.withLock { _searchResult } }
+    set { lock.withLock { _searchResult = newValue } }
   }
 
   /// Arms the *next* `listChatSessions` call to suspend, after it has
@@ -310,6 +315,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
   func cancel(requestID: UUID) {}
   func cancelAll() {}
+  func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse {
+    try searchResult.get()
+  }
 
   // Every other `AgnesCLIProviding` surface (whoami through search) is
   // unused by chat tests and comes from the shared default in

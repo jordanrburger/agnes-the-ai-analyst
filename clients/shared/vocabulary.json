@@ -47,6 +47,14 @@
         "selector": ".rail-history-all"
       }
     },
+    "rail.chats": {
+      "text": "Chats",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": "#nav-chats .rail-i-label"
+      }
+    },
     "rail.no_conversations": {
       "text": "No conversations yet.",
       "vars": [],

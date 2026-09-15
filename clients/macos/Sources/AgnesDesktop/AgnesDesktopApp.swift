@@ -44,12 +44,14 @@ struct AgnesDesktopApp: App {
   @NSApplicationDelegateAdaptor(AgnesApplicationDelegate.self) private var appDelegate
   @StateObject private var model = AppModel()
   @StateObject private var chat = ChatModel()
+  @StateObject private var account = AccountModel()
+  @Environment(\.openSettings) private var openSettings
 
   var body: some Scene {
     // One `Window`, not a `WindowGroup`: a second window would mean a second
     // live chat process, which this revision deliberately does not support.
     Window("Agnes", id: AgnesWindowMetrics.mainWindowID) {
-      ContentView(model: model, chat: chat)
+      ContentView(model: model, chat: chat, account: account)
         .frame(minWidth: AgnesWindowMetrics.minWidth, minHeight: AgnesWindowMetrics.minHeight)
         .onAppear {
           // Round 1, Minor 8: `onAppear` is not one-shot (SwiftUI may fire it
@@ -60,8 +62,25 @@ struct AgnesDesktopApp: App {
             appDelegate.coordinator = TerminationCoordinator(chat: chat, runs: model)
           }
         }
+        // Task 3, spec 3.6: the user menu's "Desktop settings…" item opens
+        // the same Settings scene Cmd+, opens, through the one programmatic
+        // action SwiftUI exposes for it — `AppModel.isDesktopSettingsPresented`
+        // is reset immediately after so it always reads as an edge, never a
+        // sticky "settings are open" flag this view has no way to track.
+        .onChange(of: model.isDesktopSettingsPresented) { _, isPresented in
+          guard isPresented else { return }
+          openSettings()
+          model.isDesktopSettingsPresented = false
+        }
     }
     .defaultSize(
       width: AgnesWindowMetrics.defaultWidth, height: AgnesWindowMetrics.defaultHeight)
+
+    // Cmd+, (spec 3.6): the existing CLI-path settings screen, reachable
+    // before the CLI is even configured. Task 9 replaces this with
+    // DesktopSettingsView.
+    Settings {
+      SettingsView(model: model, chat: chat)
+    }
   }
 }

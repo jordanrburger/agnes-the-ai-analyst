@@ -28,6 +28,13 @@ enum AgnesTheme {
   static let inspectorWidth: CGFloat = 300
   static let controlRadius: CGFloat = 9
 
+  /// The rail's two widths (spec 3.1's "240 px expanded / 56 px collapsed")
+  /// and one row height shared by every rail row (New chat, a conversation,
+  /// Library, Agents, the foot rows).
+  static let railWidth: CGFloat = 240
+  static let railCollapsedWidth: CGFloat = 56
+  static let railRowHeight: CGFloat = 32
+
   static let headerGradient = LinearGradient(
     colors: [surface, Color(red: 247 / 255, green: 250 / 255, blue: 255 / 255)],
     startPoint: .top,

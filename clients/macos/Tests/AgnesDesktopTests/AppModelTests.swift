@@ -23,13 +23,20 @@ final class AppModelTests: XCTestCase {
   /// Round 1, Minor 11: the navigation wiring itself had no test — a future
   /// edit could silently drop `.chat` as the first case or change the
   /// default destination without any suite catching it.
+  ///
+  /// Task 3: the destination list is now the web's four (spec 3.1); the
+  /// fuller navigation coverage (gating, rail ordering) lives in
+  /// `NavigationTests.swift`. Marketplace, One-shot runs and Settings left
+  /// the destination list (spec 3.1's "Removed from the rail") but their
+  /// underlying AppModel state and views are untouched here — Task 4 owns
+  /// replacing Marketplace with Library, Task 9 owns replacing Settings and
+  /// adding the Developer menu that will make One-shot runs reachable again.
   func testChatIsTheFirstDestinationAndTheDefaultSelection() {
     let model = AppModel(cli: ChatTestCLI())
 
     XCTAssertEqual(model.selectedDestination, .chat)
     XCTAssertEqual(
-      AppModel.Destination.allCases, [.chat, .marketplace, .runs, .settings])
-    XCTAssertEqual(AppModel.Destination.runs.title, "One-shot runs")
+      AppModel.Destination.allCases.map(\.rawValue), ["chat", "chats", "library", "agents"])
   }
 
   func testBootstrapLoadsBrowseAndAuthoritativeStackWithoutAgentList() async throws {

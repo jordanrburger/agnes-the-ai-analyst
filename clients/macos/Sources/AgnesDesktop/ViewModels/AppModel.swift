@@ -2,29 +2,48 @@ import Foundation
 
 @MainActor
 final class AppModel: ObservableObject {
+  /// The web's four IA destinations (spec 3.1). Marketplace, One-shot runs
+  /// and Settings left this list — "Removed from the rail: Marketplace,
+  /// One-shot runs, Settings as a destination" — but their underlying
+  /// AppModel state and views are untouched here: Task 4 replaces
+  /// Marketplace with Library, Task 9 replaces Settings with Desktop
+  /// settings and adds the Developer menu that makes One-shot runs
+  /// reachable again.
   enum Destination: String, CaseIterable, Identifiable {
     case chat
-    case marketplace
-    case runs
-    case settings
+    case chats
+    case library
+    case agents
 
     var id: String { rawValue }
 
+    /// Titles come from the catalog, never from this enum (Task 10).
     var title: String {
       switch self {
-      case .chat: "Chat"
-      case .marketplace: "Marketplace"
-      case .runs: "One-shot runs"
-      case .settings: "Settings"
+      case .chat: Vocabulary.railNewChat
+      case .chats: Vocabulary.railViewAllChats
+      case .library: Vocabulary.railLibrary
+      case .agents: Vocabulary.railAgents
       }
     }
 
     var systemImage: String {
       switch self {
-      case .chat: "bubble.left.and.bubble.right"
-      case .marketplace: "storefront"
-      case .runs: "terminal"
-      case .settings: "gearshape"
+      case .chat: "plus"
+      case .chats: "bubble.left.and.bubble.right"
+      case .library: "doc.text"
+      case .agents: "cpu"
+      }
+    }
+
+    /// Spec 3.1: Agents only with `can_agent_profiles`; chat surfaces only
+    /// with `can_chat`. An unknown account shows everything but Agents, so a
+    /// pre-`whoami` window never flashes a surface the user may not have.
+    func isVisible(for identity: AccountIdentity?) -> Bool {
+      switch self {
+      case .agents: identity?.features.canAgentProfiles ?? false
+      case .chat, .chats: identity?.features.canChat ?? true
+      case .library: true
       }
     }
   }
@@ -147,17 +166,52 @@ final class AppModel: ObservableObject {
   @Published private(set) var agentUsageError: String?
   @Published private(set) var isLoadingAgentUsage = false
 
+  // MARK: - Navigation, rail and search (Task 3, spec 3.1/5.9)
+
+  @Published var isRailCollapsed: Bool {
+    didSet { UserDefaults.standard.set(isRailCollapsed, forKey: Self.railCollapsedKey) }
+  }
+  @Published var railSearchTerm = ""
+  @Published private(set) var searchResults: SearchResponse?
+  @Published private(set) var searchError: String?
+  @Published private(set) var isSearching = false
+  @Published var isDesktopSettingsPresented = false
+  /// Set when a native search result asks Library to reveal a row; Library
+  /// consumes and clears it (Task 4).
+  @Published var pendingLibraryRowKey: String?
+
+  private static let railCollapsedKey = "agnesRailCollapsed"
+  /// Spec 5.9's default page size for the rail's search popover.
+  static let searchResultLimit = 20
+
   private static let executablePathKey = "agnesExecutablePath"
   private static let agentSlugKey = "agnesAgentSlug"
   private let cli: any AgnesCLIProviding
-  private var executableURL: URL?
+  /// `internal(set)`: the rail, the user menu and every screen from Task 4
+  /// on need the resolved executable, and re-resolving it per view would let
+  /// two screens disagree about which CLI they are talking to.
+  private(set) var executableURL: URL?
   private var activeRequestID: UUID?
   private var runTask: Task<Void, Never>?
+  /// The one seam a test needs to keep `openSearchResult`'s browser path
+  /// from actually launching a browser — production default punches
+  /// through to `WebLinkOpener.open` (spec 5.6's own host/scheme/path
+  /// guard); a test injects a recording closure instead. See
+  /// `LinkOpeningGuardTests`, which fails the suite if any test file
+  /// references `NSWorkspace` directly rather than using this seam.
+  private let linkOpener: (String?, String) -> Void
 
-  init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
+  init(
+    cli: any AgnesCLIProviding = AgnesCLIClient(),
+    linkOpener: @escaping (String?, String) -> Void = { webUrl, path in
+      WebLinkOpener.open(webUrl: webUrl, path: path)
+    }
+  ) {
     self.cli = cli
+    self.linkOpener = linkOpener
     preferredExecutablePath = UserDefaults.standard.string(forKey: Self.executablePathKey) ?? ""
     agentSlug = UserDefaults.standard.string(forKey: Self.agentSlugKey) ?? ""
+    isRailCollapsed = UserDefaults.standard.bool(forKey: Self.railCollapsedKey)
   }
 
   var visibleMarketplaceItems: [MarketplaceItem] {
@@ -352,6 +406,40 @@ final class AppModel: ObservableObject {
 
   func clearMarketplaceNotice() {
     marketplaceActionOutcome = nil
+  }
+
+  // MARK: - Rail search (spec 5.9)
+
+  func runSearch(executable: URL) async {
+    let term = railSearchTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !term.isEmpty else {
+      searchResults = nil
+      searchError = nil
+      return
+    }
+    guard !isSearching else { return }
+    isSearching = true
+    defer { isSearching = false }
+    do {
+      searchResults = try await cli.search(
+        executable: executable, term: term, limit: Self.searchResultLimit)
+      searchError = nil
+    } catch {
+      searchResults = nil
+      searchError = error.localizedDescription
+    }
+  }
+
+  /// Native when the server said so, browser otherwise (spec 5.9).
+  func openSearchResult(_ result: SearchResult, webUrl: String?) {
+    if let native = result.open.native, native.destination == Destination.library.rawValue {
+      pendingLibraryRowKey = native.key
+      selectedDestination = .library
+      return
+    }
+    if let path = result.open.path {
+      linkOpener(webUrl, path)
+    }
   }
 
   func submitRun() {

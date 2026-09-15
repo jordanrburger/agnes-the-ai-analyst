@@ -13,9 +13,16 @@ public enum WebLinkOpener {
     return URL(string: path, relativeTo: base)?.absoluteURL
   }
 
+  /// `opener` is a seam, not a production knob: every caller uses the
+  /// default (`NSWorkspace.shared.open`), and a test that needs to observe
+  /// or suppress the actual launch passes its own recording closure instead
+  /// of calling this with the real `NSWorkspace` — see `LinkOpeningGuardTests`,
+  /// which fails the suite if any test file references `NSWorkspace` directly.
   @discardableResult
-  public static func open(webUrl: String?, path: String) -> Bool {
+  public static func open(
+    webUrl: String?, path: String, opener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+  ) -> Bool {
     guard let url = url(webUrl: webUrl, path: path) else { return false }
-    return NSWorkspace.shared.open(url)
+    return opener(url)
   }
 }

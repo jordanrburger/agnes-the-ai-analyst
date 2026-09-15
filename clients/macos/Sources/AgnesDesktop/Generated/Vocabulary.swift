@@ -30,6 +30,7 @@ public enum Vocabulary {
   public static let commonCancel = "Cancel"
   public static let railNewChat = "New chat"
   public static let railViewAllChats = "View all chats"
+  public static let railChats = "Chats"
   public static let railNoConversations = "No conversations yet."
   public static let railConversationsError = "Couldn't load your conversations"
   public static let railSearchPlaceholder = "Search data, knowledge, documents…"

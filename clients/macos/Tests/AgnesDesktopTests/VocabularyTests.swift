@@ -208,8 +208,6 @@ final class VocabularyTests: XCTestCase {
     "Views/ChatView.swift":
       "remove when Task 7 reworks it (spec 3.2 header/empty state); Task 9 also touches its "
         + "inspector gate",
-    "Views/ContentView.swift":
-      "remove when Task 3 migrates the rail integration (spec 3.1)",
     "Views/MarketplaceDetailView.swift":
       "deleted by Task 4 when LibraryView replaces it (spec 3.3/6)",
     "Views/MarketplaceView.swift":
@@ -222,7 +220,7 @@ final class VocabularyTests: XCTestCase {
   /// `Vocabulary` must delete its `exempt` row AND lower this number in the
   /// same diff — the guard cannot go quietly vacuous again (fix round 1,
   /// Important 5).
-  private static let exemptCount = 12
+  private static let exemptCount = 11
 
   /// Spec 4: "views use keys, never literals." Recursively walks the whole
   /// `Sources/AgnesDesktop` tree (not just `Views/`, and not just its top

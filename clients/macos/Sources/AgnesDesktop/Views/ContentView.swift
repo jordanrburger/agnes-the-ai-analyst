@@ -1,24 +1,24 @@
 import SwiftUI
 
+/// The app's top-level layout: the web's rail (spec 3.1) plus a detail pane
+/// switched over the four destinations, or the one signed-out state (spec
+/// 3.8) whenever the CLI credential is missing or expired.
 struct ContentView: View {
   @ObservedObject var model: AppModel
   @ObservedObject var chat: ChatModel
+  @ObservedObject var account: AccountModel
 
   var body: some View {
-    NavigationSplitView {
-      AgnesSidebar(model: model)
-        .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 260)
-    } detail: {
+    HStack(spacing: 0) {
+      RailView(app: model, chat: chat, account: account)
+      Divider().overlay(AgnesTheme.border)
+
       Group {
-        switch model.selectedDestination {
-        case .chat:
-          ChatView(model: chat)
-        case .marketplace:
-          MarketplaceView(model: model)
-        case .runs:
-          ChatWorkspaceView(model: model)
-        case .settings:
-          SettingsView(model: model, chat: chat)
+        if account.state == .signedOut {
+          SignedOutView(account: account, executable: model.executableURL)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+          detail
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -27,131 +27,21 @@ struct ContentView: View {
     .tint(AgnesTheme.action)
     .task {
       await model.bootstrap()
+      await account.bootstrap(executable: model.executableURL)
     }
   }
-}
 
-private struct AgnesSidebar: View {
-  @ObservedObject var model: AppModel
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 10) {
-        AgnesTheme.mark
-          .resizable()
-          .scaledToFit()
-          .frame(width: 32, height: 32)
-        Text("Agnes")
-          .font(.system(size: 18, weight: .bold))
-          .foregroundStyle(AgnesTheme.text)
-      }
-      .padding(.horizontal, 16)
-      .padding(.top, 14)
-      .padding(.bottom, 18)
-
-      VStack(spacing: 4) {
-        destinationButton(.chat)
-        destinationButton(.marketplace)
-        destinationButton(.runs)
-      }
-      .padding(.horizontal, 10)
-
-      Spacer()
-
-      Divider()
-        .overlay(AgnesTheme.border)
-        .padding(.horizontal, 12)
-
-      Button {
-        model.selectedDestination = .settings
-      } label: {
-        HStack(spacing: 11) {
-          Image(systemName: "gearshape")
-            .frame(width: 18)
-          VStack(alignment: .leading, spacing: 2) {
-            Text("Settings")
-              .font(.system(size: 14, weight: .medium))
-            CLICompactStatus(status: model.cliStatus)
-          }
-          Spacer(minLength: 0)
-        }
-        .foregroundStyle(AgnesTheme.text)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-          model.selectedDestination == .settings ? AgnesTheme.actionTint : .clear,
-          in: RoundedRectangle(cornerRadius: 9)
-        )
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Settings and Agnes CLI status")
-      .padding(10)
-    }
-    .background(AgnesTheme.surface)
-  }
-
-  private func destinationButton(_ destination: AppModel.Destination) -> some View {
-    Button {
-      model.selectedDestination = destination
-    } label: {
-      HStack(spacing: 11) {
-        Image(systemName: destination.systemImage)
-          .frame(width: 18)
-        Text(destination.title)
-          .font(.system(size: 14, weight: .medium))
-        Spacer()
-        if destination == .marketplace, model.marketplaceTotal > 0 {
-          Text("\(model.marketplaceTotal)")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(AgnesTheme.textMuted)
-        } else if destination == .runs, !model.runs.isEmpty {
-          Text("\(model.runs.count)")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(AgnesTheme.textMuted)
-        }
-      }
-      .foregroundStyle(AgnesTheme.text)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 10)
-      .background(
-        model.selectedDestination == destination ? AgnesTheme.actionTint : .clear,
-        in: RoundedRectangle(cornerRadius: 9)
-      )
-    }
-    .buttonStyle(.plain)
-  }
-}
-
-private struct CLICompactStatus: View {
-  let status: AppModel.CLIStatus
-
-  var body: some View {
-    HStack(spacing: 5) {
-      Circle()
-        .fill(indicatorColor)
-        .frame(width: 7, height: 7)
-      Text(label)
-        .font(.caption)
+  @ViewBuilder
+  private var detail: some View {
+    switch model.selectedDestination {
+    case .chat:
+      ChatView(model: chat)
+    case .chats, .library, .agents:
+      // Task 4 (Library), Task 6 (Chats) and a later task (Agents) replace
+      // this placeholder with the real screen.
+      Text(Vocabulary.commonLoading)
         .foregroundStyle(AgnesTheme.textMuted)
-        .lineLimit(1)
-    }
-  }
-
-  private var indicatorColor: Color {
-    switch status {
-    case .ready: .green
-    case .checking: AgnesTheme.action
-    case .unavailable: .orange
-    case .idle: AgnesTheme.textMuted
-    }
-  }
-
-  private var label: String {
-    switch status {
-    case .ready(let version): version
-    case .checking: "Checking CLI…"
-    case .unavailable: "CLI needs attention"
-    case .idle: "CLI not checked"
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
 }
