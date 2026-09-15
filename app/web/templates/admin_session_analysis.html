@@ -28,7 +28,10 @@
 /* Wide content scrolls inside its own container, never the page body. */
 .sa-scroll { overflow-x: auto; }
 .sa-bar-cell { width: 40%; }
-.sa-bar { height: 0.5rem; border-radius: var(--radius-sm, 4px); background: var(--ds-primary); min-width: 2px; }
+/* A literal radius, not a token: the design system defines only
+   --ds-radius-btn (9px, labelled buttons) and --ds-radius-pill, neither of
+   which fits a 0.5rem bar, and --radius-sm is not a --ds-* token. */
+.sa-bar { height: 0.5rem; border-radius: 4px; background: var(--ds-primary); min-width: 2px; }
 .sa-empty { text-align: center; color: var(--ds-text-muted); padding: var(--ds-space-6, 20px); }
 </style>
 {% endblock %}
@@ -163,7 +166,7 @@
         "<tr>" +
           "<td>" + esc(r[keyName] || "unclassified") + "</td>" +
           "<td class=\"num\">" + esc(r.total) + "</td>" +
-          "<td class=\"sa-bar-cell\"><div class=\"sa-bar\" style=\"width:" + ((r.total / max) * 100) + "%\"></div></td>" +
+          "<td class=\"sa-bar-cell\"><div class=\"sa-bar\" style=\"width:" + esc((r.total / max) * 100) + "%\"></div></td>" +
         "</tr>"
       )).join("") + "</tbody>";
   }
