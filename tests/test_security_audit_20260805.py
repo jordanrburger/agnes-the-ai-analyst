@@ -430,6 +430,14 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'"\{html\.escape\([^)]*quote=True\)\}"',
+        "HTML attribute value escaped for the attribute context (publications page chrome), not a SQL identifier",
+    ),
+    (
+        r'src="\{frame_src\}"',
+        "publications review page: the iframe src is built from an html-escaped share id and an int version, not a SQL identifier",
+    ),
+    (
         r'import mermaid from "\{',
         "publications designkit: a JavaScript ES-module import specifier inside the generated starter page, not a SQL identifier",
     ),
