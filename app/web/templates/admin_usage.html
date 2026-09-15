@@ -172,7 +172,11 @@
     <div class="obs-kpi obs-kpi--static">
       <span class="obs-kpi-label">Cost</span>
       <span class="obs-kpi-value" id="ukpi-cost">—</span>
-      <span class="obs-kpi-sub">LLM spend in window</span>
+      {# Says the scope out loud: the filters below narrow every other KPI in
+         this row, and this one is instance-wide for the window. Without it the
+         card reads as though a filter applied to it too (Devin Review on
+         #2375). #}
+      <span class="obs-kpi-sub">LLM spend in window · all usage, unfiltered</span>
     </div>
   </section>
 

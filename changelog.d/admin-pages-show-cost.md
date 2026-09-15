@@ -24,3 +24,8 @@
   `cost_unpriced_sessions` counted sessions, so a $0.001 legacy session and an
   expensive one produced the same sentence; `cost_unpriced_tokens` rides
   alongside it and the card shows both.
+- The telemetry Cost card says it is unfiltered. Every other KPI in that row
+  narrows with the filters below it; this one is instance-wide for the window,
+  and the label now says so instead of leaving the difference to be inferred.
+  A guard also pins the four pages' `fmtUsd` to one another, so the same spend
+  cannot start rendering two ways depending on which card you read.
