@@ -339,3 +339,31 @@
    opened the page — and an action you must hover to discover is one most
    people never find. It also keeps the column's width honest at every row. */
 
+
+/* ── "Nobody has seen this yet" ──────────────────────────────────────
+   The last step of the trail the rail badge starts: rail → the Activity tab's
+   count → these rows. Without it the count named a number and pointed at
+   nothing, and a reader arriving from the badge had to work out for themselves
+   which of twenty rows it meant.
+
+   A DOT, not a pill. The row already says "Failed" in its status column, so a
+   second word would only repeat it — what the dot adds is that nobody has
+   acknowledged it, which is precisely what the count counts. The same
+   affordance an unread marker uses, for the same reason, and it clears on
+   Dismiss while the run stays failed.
+
+   It occupies its slot on every row (transparent when there is nothing to
+   say), so a row gaining or losing one never shifts the name beside it. */
+.act-attn-dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: transparent;
+}
+.act-row--attn .act-attn-dot {
+    background: var(--ds-accent-danger-line, var(--ds-accent-danger-ink));
+}
+.act-row--attn .act-name {
+    font-weight: 700;
+}

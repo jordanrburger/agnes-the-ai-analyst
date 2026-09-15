@@ -73,7 +73,7 @@
     <p class="page-lede">What you have scheduled, when it next runs, and how it went last time. A schedule runs its agent unattended — nobody is watching, so this is where you find out what happened.</p>
   </div>
 </div>
-{{ agent_tabs.strip(active_tab) }}
+{{ agent_tabs.strip(active_tab, agent_attention_count) }}
 {% endblock %}
 
 {% block page_surface %}
@@ -140,8 +140,14 @@
       </thead>
       <tbody>
         {% for s in schedules %}
-        <tr class="act-row{% if not s.enabled %} act-row--paused{% endif %}"
+        {#- `needs_attention` is DERIVED (failed or asking, and not yet
+            acknowledged), so it clears when someone dismisses the run while
+            the run itself stays failed. That is the distinction the count
+            depends on: the tab's number and these dots are the same set. -#}
+        {% set _needs = s.last_run and s.last_run.needs_attention %}
+        <tr class="act-row{% if not s.enabled %} act-row--paused{% endif %}{% if _needs %} act-row--attn{% endif %}"
             data-schedule-id="{{ s.id }}"
+            {% if _needs %}data-needs-attention="1" data-run-id="{{ s.last_run.id }}"{% endif %}
             data-agent-slug="{{ s.agent_slug }}"
             data-agent-id="{{ s.agent_id }}">
           <td>
@@ -152,8 +158,14 @@
                        — for a hover and for a screen reader, which the mark is
                        hidden from. #}
                     title="{{ s.name }} — {{ s.agent_name }}"
-                    aria-label="{{ s.name }}, agent {{ s.agent_name }} — show recent runs"
+                    aria-label="{{ s.name }}, agent {{ s.agent_name }}{% if _needs %}, needs you{% endif %} — show recent runs"
                     {% if not runs_available %}disabled title="Run history isn’t available on this deployment"{% endif %}>
+              {#- The end of the trail the rail badge starts. A dot, not a
+                  pill: the row already says "Failed" in the status column, so
+                  a second word would repeat it — what this adds is that nobody
+                  has SEEN it yet, which is exactly what the count counts. Same
+                  affordance as an unread marker, for the same reason. -#}
+              <span class="act-attn-dot" aria-hidden="true"></span>
               <svg class="act-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               {# The agent mark that shipped with agent identity in chat — same
                  component and the same three registers, so an agent looks the

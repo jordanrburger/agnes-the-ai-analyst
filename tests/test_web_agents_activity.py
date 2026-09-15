@@ -348,23 +348,42 @@ class TestTheRailBadge:
         monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 3)
         assert rail_href(self._rail(web_client, admin_cookie)) == "/agents"
 
-    def test_the_builder_page_hands_the_reader_on(self, web_client, admin_cookie, monkeypatch):
-        """The rail row's destination is FIXED at /agents — a row whose target
-        moves with state cannot be learned — so /agents is where the badge's
-        promise is kept. This is also one of the two doors `DYNAMIC_CHROME_LINKS`
-        exempts from the textual link sweep, so it has to be proven here."""
+    def test_the_count_is_repeated_on_the_activity_tab(self, web_client, admin_cookie, monkeypatch):
+        """The trail: rail badge → the tab that answers it → the row itself.
+
+        The rail's badge says "1" beside the word Agents, which is a number
+        with no referent — 1 of what. Repeating it on the Activity TAB is what
+        makes it legible: the count sits against the word it counts, one step
+        from the rows it points at. This is also one of the two doors
+        `DYNAMIC_CHROME_LINKS` exempts from the textual link sweep, so the tab
+        has to be proven to render here.
+        """
         import app.web.router as wr
 
         monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
 
         html = self._rail(web_client, admin_cookie)
 
-        assert "2 runs need you" in html
-        assert "/agents/activity" in html, "the notice offers no way to the thing it is about"
+        assert "tab-strip__count" in html
+        assert "2 runs need you" in html, "the bare digit has no accessible name"
+        assert 'href="/agents/activity"' in html
 
-    def test_no_handoff_when_nothing_is_waiting(self, web_client, admin_cookie):
-        assert "runs need you" not in self._rail(web_client, admin_cookie)
-        assert "run needs you" not in self._rail(web_client, admin_cookie)
+    def test_no_count_on_the_tab_when_nothing_is_waiting(self, web_client, admin_cookie):
+        assert "tab-strip__count" not in self._rail(web_client, admin_cookie)
+
+    def test_the_builder_page_carries_no_alert_banner(self, web_client, admin_cookie, monkeypatch):
+        """A full-width notice used to say this in a sentence on /agents. Three
+        things wrong with it: it hijacked the BUILDER page with an operational
+        alert, it pushed the whole page down each time it appeared or cleared,
+        and it still left the reader to find the row it was about."""
+        import app.web.router as wr
+
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
+
+        html = self._rail(web_client, admin_cookie)
+
+        assert "ag-attn-note" not in html
+        assert "Nobody was watching when it happened" not in html
 
     def test_the_badge_is_named_for_a_screen_reader(self, web_client, admin_cookie, monkeypatch):
         """The badge itself is aria-hidden — a bare "3" read aloud is noise —
@@ -654,3 +673,82 @@ class TestTheOrderTheRowsArriveIn:
         assert order == ["sooner", "later", "no-estimate"], (
             "a schedule with no estimate must sort last of its band, not first"
         )
+
+
+class TestTheAttentionTrailEnds:
+    """…on the row, which is the only place the count can mean anything."""
+
+    def _with_run(self, monkeypatch, run):
+        import app.services.agent_activity as svc
+
+        def fake(owner_user_id, *, now=None):
+            base = {
+                "id": "s1", "agent_id": "a1", "agent_name": "Delivery Health",
+                "agent_slug": "dh", "agent_is_default": False,
+                "name": "revenue-reconciliation", "schedule": "daily 06:00",
+                "prompt": "p", "enabled": True, "last_run_at": None,
+            }
+            return svc.OwnerSchedules(rows=[svc._row(base, run, now=NOW)], runs_available=True)
+
+        monkeypatch.setattr(svc, "owner_schedules", fake)
+
+    def test_an_unacknowledged_failure_marks_its_row(self, web_client, admin_cookie, monkeypatch):
+        self._with_run(monkeypatch, {
+            "id": "run_1", "status": "failed", "acknowledged_at": None,
+            "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+        })
+
+        html = _get(web_client, admin_cookie)
+
+        assert "act-row--attn" in html, "the count points at no row"
+        assert 'data-needs-attention="1"' in html
+        assert 'data-run-id="run_1"' in html, "the row cannot be dismissed without its run id"
+
+    def test_an_acknowledged_failure_stays_failed_but_stops_asking(self, web_client, admin_cookie, monkeypatch):
+        """Acknowledging is about the reader, not about rewriting what the run
+        did — so the status is untouched and only the mark clears."""
+        self._with_run(monkeypatch, {
+            "id": "run_1", "status": "failed",
+            "acknowledged_at": datetime(2026, 3, 15, 9, 0, tzinfo=UTC),
+            "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+        })
+
+        html = _get(web_client, admin_cookie)
+
+        assert "Failed" in html
+        assert "act-row--attn" not in html
+
+
+class TestTheRowMenuFollowsTheRow:
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_activity.js"
+        ).read_text(encoding="utf-8")
+
+    def test_actions_are_read_at_open_time_not_build_time(self):
+        """Both of them follow the row's live state — Dismiss disappears once
+        dismissed, Pause becomes Resume — so a snapshot taken when the menu was
+        built goes on offering the action that was just taken. The shared
+        component reads a FUNCTION at open time for exactly this reason, which
+        is what its own note about `opts.session` says."""
+        js = self._js()
+        assert "actions: function ()" in js, (
+            "the row menu hands over a snapshot again — it will keep offering Dismiss "
+            "on a row that has just been dismissed"
+        )
+
+    def test_dismiss_is_on_the_row_not_only_inside_the_history(self):
+        """The reader came here because something needs them. On an instance
+        with no run history the disclosure is disabled, so a Dismiss living
+        only inside it could never be reached at all."""
+        js = self._js()
+        assert 'id: "dismiss"' in js
+
+    def test_dismissing_clears_the_tab_count_too(self):
+        """The count and the row dots are the same set. A number that outlives
+        what it counted sends the reader back to a page with nothing to find."""
+        js = self._js()
+        assert "tab-strip__count" in js

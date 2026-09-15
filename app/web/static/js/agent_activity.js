@@ -143,15 +143,12 @@
     return row;
   }
 
-  /** Mark a run seen. The run knows its schedule (`trigger_ref`) but not its
-   *  agent SLUG, which the acknowledge route needs — so it is read off the row
-   *  whose history this is. */
-  function acknowledge(run) {
-    var row = document.querySelector('[data-schedule-id="' + run.trigger_ref + '"][data-agent-slug]');
-    var slug = row ? row.dataset.agentSlug : null;
-    if (!slug) return Promise.resolve(false);
+  /** Mark a run seen. One implementation for both entry points — the row menu
+   *  and the button inside an opened history — so they cannot drift. */
+  function acknowledgeRun(slug, runId) {
+    if (!slug || !runId) return Promise.resolve(false);
     return fetch(
-      "/api/v1/agents/" + encodeURIComponent(slug) + "/runs/" + encodeURIComponent(run.id) + "/acknowledge",
+      "/api/v1/agents/" + encodeURIComponent(slug) + "/runs/" + encodeURIComponent(runId) + "/acknowledge",
       { method: "POST", credentials: "same-origin" }
     )
       .then(function (r) {
@@ -160,6 +157,19 @@
       .catch(function () {
         return false;
       });
+  }
+
+  /** The history list's own Dismiss. The run knows its schedule
+   *  (`trigger_ref`) but not its agent slug, so that is read off the row. */
+  function acknowledge(run) {
+    var row = document.querySelector('[data-schedule-id="' + run.trigger_ref + '"][data-agent-slug]');
+    if (!row) return Promise.resolve(false);
+    return acknowledgeRun(row.dataset.agentSlug, run.id).then(function (ok) {
+      // Keep the row's own mark and the tab's count in step — the DOM half
+      // only, since the call above is the same acknowledgement.
+      if (ok && row.dataset.needsAttention === "1") clearRowAttention(row);
+      return ok;
+    });
   }
 
   function render(body, runs) {
@@ -244,13 +254,61 @@
     });
   }
 
+  /** Clear a row's "nobody has seen this" mark, and the count that includes it.
+   *  Acknowledging says a person looked; it does not rewrite what the run did,
+   *  so the row stays Failed and simply stops asking. */
+  /** The DOM half, with no request of its own — the history list's Dismiss has
+   *  already made the call by the time it needs this, and calling again would
+   *  POST the same acknowledgement twice. */
+  function clearRowAttention(row) {
+    row.classList.remove("act-row--attn");
+    row.removeAttribute("data-needs-attention");
+    // The tab's count is the same set as these dots, so it has to follow —
+    // otherwise the number outlives the thing it counted and sends the reader
+    // back to a page with nothing left to find.
+    var count = document.querySelector(".tab-strip__count");
+    if (!count) return;
+    var left = document.querySelectorAll(".act-row--attn").length;
+    if (left) {
+      count.textContent = left < 10 ? String(left) : "9+";
+    } else {
+      count.remove();
+    }
+  }
+
+  function dismissRow(row) {
+    return acknowledgeRun(row.dataset.agentSlug, row.dataset.runId).then(function (ok) {
+      if (ok) clearRowAttention(row);
+      return ok;
+    });
+  }
+
   function menuFor(row) {
     if (!window.chatRowMenu) return null;
-    var paused = row.classList.contains("act-row--paused");
     var name = (row.querySelector(".act-name") || {}).textContent || "this schedule";
+    // A FUNCTION, not an array: both of these follow the row's live state —
+    // Dismiss disappears once dismissed, Pause becomes Resume — and a snapshot
+    // taken when the menu was built would go on offering the action that was
+    // just taken.
     return window.chatRowMenu.trigger({
       label: name,
-      actions: [
+      actions: function () {
+        var paused = row.classList.contains("act-row--paused");
+        var needs = row.dataset.needsAttention === "1";
+        return [
+        // Reachable from the ROW, not only from inside its opened history: the
+        // reader arrived here because something needs them, and the action that
+        // answers that must not be two clicks behind a disclosure — which on an
+        // instance with no run history was a disclosure they could not even open.
+        needs
+          ? {
+              id: "dismiss",
+              label: "Dismiss",
+              run: function () {
+                dismissRow(row);
+              },
+            }
+          : null,
         {
           id: "toggle",
           label: paused ? "Resume" : "Pause",
@@ -274,7 +332,8 @@
               : "/agents";
           },
         },
-      ],
+        ];
+      },
     });
   }
 

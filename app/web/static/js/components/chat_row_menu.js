@@ -17,6 +17,7 @@
  *       -> HTMLButtonElement to append to the row
  *
  *   window.chatRowMenu.trigger({ label, actions: [{id, label, run, danger?}] })
+ *   window.chatRowMenu.trigger({ label, actions: () => [ …the same… ] })
  *       -> the same button for a caller whose row is NOT a conversation and
  *          whose verbs are its own (/agents/activity's schedules). Supplying
  *          `actions` replaces the conversation vocabulary wholesale; the
@@ -228,6 +229,11 @@
       //
       // Each entry is `{id, label, run, danger?}` — the same shape the block
       // below builds, so the renderer is untouched.
+      // A FUNCTION is read at open time, an array once at build time — the
+      // same distinction `state()` above draws for `opts.session`, and for the
+      // same reason: a caller whose actions depend on row state (a Dismiss
+      // that should disappear once dismissed) must not hand over a snapshot.
+      if (typeof opts.actions === "function") return (opts.actions() || []).filter(Boolean);
       if (Array.isArray(opts.actions)) return opts.actions.filter(Boolean);
       const s = state();
       const actions = [];
