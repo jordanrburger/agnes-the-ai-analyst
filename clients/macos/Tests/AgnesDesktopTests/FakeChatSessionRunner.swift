@@ -185,6 +185,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _sessionsError: Error?
   private var _agentsError: Error?
   private var _listChatSessionsCallCount = 0
+  /// Fix round 2: how `RefreshCoordinatorTests` proves a `.mutation` sweep
+  /// never re-lists agents (the negative half of Important 3's narrowing).
+  private var _listAgentsCallCount = 0
   private var _blockNextListChatSessions = false
   private var _sessionsContinuation: CheckedContinuation<Void, Never>?
   /// Every `(scope, limit, cursor)` a `listChatSessions` call was made with,
@@ -287,6 +290,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     set { lock.withLock { _agentsError = newValue } }
   }
   var listChatSessionsCallCount: Int { lock.withLock { _listChatSessionsCallCount } }
+  var listAgentsCallCount: Int { lock.withLock { _listAgentsCallCount } }
   var listChatSessionsCalls: [(scope: ChatSessionScope, limit: Int?, cursor: String?)] {
     lock.withLock { _listChatSessionsCalls }
   }
@@ -493,6 +497,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   }
 
   func listAgents(executable: URL) async throws -> [AgentRow] {
+    lock.withLock { _listAgentsCallCount += 1 }
     if let agentsError { throw agentsError }
     return agents
   }

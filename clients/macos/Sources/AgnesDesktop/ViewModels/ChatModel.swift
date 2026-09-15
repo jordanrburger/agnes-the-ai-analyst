@@ -335,13 +335,39 @@ public final class ChatModel: ObservableObject {
   /// a different account/instance and must never be merged with the new
   /// one's. `agentCards` and every per-conversation `states` transcript
   /// cache are dropped for the same reason.
+  ///
+  /// Fix round 2, N1 (ruling): a workspace switch must also drop the LIVE
+  /// session, not just the cached lists — spec 3.9's "a CLI configuration
+  /// switch can never mix workspaces" covers the connection itself, not
+  /// only what the rail shows. Without this, the very same sweep that
+  /// invalidated these caches would go on to reconcile the still-selected
+  /// conversation against the NEW workspace's `--all` listing, find it
+  /// absent (it belongs to the OLD workspace), and mislabel a perfectly
+  /// live conversation "deleted on the web" — the precedent for tearing
+  /// down a live session on a configuration change is
+  /// `handleExecutablePathChanged()` below; this reuses the same
+  /// `disconnect(cancelRunningTurn:)`, only keyed explicitly (see that
+  /// method's `key` parameter) since `selectedConversationID` is cleared
+  /// right here, synchronously, before `disconnect`'s async body ever runs.
+  /// `directoryEpoch` is bumped too: `refreshConversations()` /
+  /// `refreshAgents()` treat it as a fence, discarding (and re-issuing once)
+  /// an in-flight listing from the OLD workspace that lands after this call
+  /// — otherwise `mergedByID` would repopulate the just-emptied rail with
+  /// workspace A's rows.
   public func invalidateWorkspace() {
+    let previousKey = conversationKey
+    let hadLiveController = controller != nil
     conversations = []
     agents = []
     agentCards = []
     agentCardsError = nil
     states = [:]
     lastRefreshSucceeded = false
+    directoryEpoch += 1
+    selectedConversationID = nil
+    if hadLiveController {
+      Task { _ = await self.disconnect(cancelRunningTurn: false, key: previousKey) }
+    }
   }
 
   /// Spec 3.9: a rename on the web updates the open conversation's title in
@@ -926,26 +952,38 @@ public final class ChatModel: ObservableObject {
   /// `isShuttingDown` guard (see below) stops the incoming one from ever
   /// starting, so there is always exactly one coherent outcome by the time
   /// this guard runs.
-  public func disconnect(cancelRunningTurn: Bool) async -> ShutdownOutcome {
+  ///
+  /// Fix round 2, N1: `key` lets a caller that has ALREADY cleared
+  /// `selectedConversationID` — `invalidateWorkspace()` below must do this
+  /// synchronously, before this async body even starts running — still
+  /// capture retention and post abandonment messages against the
+  /// conversation that was actually live, rather than the empty
+  /// `conversationKey` a cleared selection would otherwise resolve to. Every
+  /// existing caller omits it and keeps reading the live `conversationKey`,
+  /// unchanged.
+  public func disconnect(cancelRunningTurn: Bool, key explicitKey: String? = nil) async
+    -> ShutdownOutcome
+  {
     isShuttingDown = true
     defer { isShuttingDown = false }
     if let running = transitionTask {
       await running.value
     }
     guard let controller else { return .graceful }
+    let key = explicitKey ?? conversationKey
     let policy: ShutdownPolicy = .graceful(
       cancelRunningTurn: cancelRunningTurn ? turn.opID : nil)
     let outcome = await controller.shutdown(policy)
-    await captureRetention(from: controller, key: conversationKey)
+    await captureRetention(from: controller, key: key)
     self.controller = nil
     isConnected = false
     // Minor 16: `detach()` already reset the live-turn fields on its own
     // teardown path; `disconnect` must too, or the model keeps reporting a
     // running turn (and a live watchdog) against a controller that is
     // already `nil`.
-    clearLiveState(key: conversationKey)
+    clearLiveState(key: key)
     if outcome == .remoteExecutionUnknown {
-      mutate(conversationKey) { $0.executionMayContinue = true }
+      mutate(key) { $0.executionMayContinue = true }
     }
     return outcome
   }

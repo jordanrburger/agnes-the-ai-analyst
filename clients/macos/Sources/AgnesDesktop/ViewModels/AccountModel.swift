@@ -22,6 +22,15 @@ public final class AccountModel: ObservableObject {
   /// before anything refreshes, so caches can be dropped (spec 3.9).
   public var onWorkspaceChanged: (@MainActor (WorkspaceKey?) -> Void)?
 
+  /// Fired the instant `state` becomes `.signedOut`, however that happened
+  /// (a typed authentication failure via `handle(_:)`, or an explicit
+  /// `signOut(executable:)`). Fix round 2, N2: `RefreshCoordinator` stops
+  /// its visible-while-active timer here, tied to the signed-in state
+  /// itself — never only to a view's own appear/disappear lifecycle, which
+  /// on this app's single window never fires for the sign-out state (it is
+  /// swapped in inside `ContentView`'s own body, not a separate scene).
+  public var onSignedOut: (@MainActor () -> Void)?
+
   public var identity: AccountIdentity? {
     guard case .signedIn(let me) = state else { return nil }
     return me
@@ -99,7 +108,7 @@ public final class AccountModel: ObservableObject {
       return false
     }
     announceWorkspaceIfChanged(nil)
-    state = .signedOut
+    transitionToSignedOut()
     return true
   }
 
@@ -118,7 +127,7 @@ public final class AccountModel: ObservableObject {
       }
     }
     announceWorkspaceIfChanged(nil)
-    state = .signedOut
+    transitionToSignedOut()
   }
 
   public func signIn(executable: URL) async {
@@ -139,6 +148,14 @@ public final class AccountModel: ObservableObject {
     guard key != lastWorkspaceKey else { return }
     lastWorkspaceKey = key
     onWorkspaceChanged?(key)
+  }
+
+  /// The one place `state` is ever set to `.signedOut` — so `onSignedOut`
+  /// fires for every route into that state (Fix round 2, N2), never just
+  /// some of them.
+  private func transitionToSignedOut() {
+    state = .signedOut
+    onSignedOut?()
   }
 
   /// Test seam: fires `onWorkspaceChanged` exactly as a real `whoami`/`status`

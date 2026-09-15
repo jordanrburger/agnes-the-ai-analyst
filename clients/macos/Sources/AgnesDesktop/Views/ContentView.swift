@@ -13,6 +13,13 @@ struct ContentView: View {
   @StateObject private var chats: ChatsBrowseModel
   @StateObject private var chatDashboard: ChatDashboardModel
   @StateObject private var coordinator: RefreshCoordinator
+  /// Fix round 2, N3(c): the actual `NSWindow` hosting this view, captured
+  /// via `WindowAccessor` below — never assumed from the window's `id`/
+  /// title — so the miniaturize/deminiaturize handlers can tell THIS
+  /// window's notifications apart from the separate Settings window's.
+  /// Without this, minimizing Settings stopped (and restoring it started)
+  /// the main timer.
+  @State private var mainWindow: NSWindow?
 
   init(model: AppModel, chat: ChatModel, account: AccountModel) {
     self.model = model
@@ -52,6 +59,7 @@ struct ContentView: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(AgnesTheme.canvas)
     }
+    .background(WindowAccessor(window: $mainWindow))
     .tint(AgnesTheme.action)
     .task {
       library.onAuthenticationFailure = { error in account.handle(error) }
@@ -82,13 +90,24 @@ struct ContentView: View {
       _ in
       coordinator.stopTimer()
     }
-    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { _ in
+    // Fix round 2, N3(c): scoped to `mainWindow` — these notifications fire
+    // for ANY window, so without the check minimizing the separate Settings
+    // window stopped (and restoring it started) the main timer.
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) {
+      notification in
+      guard isMainWindow(notification) else { return }
       coordinator.stopTimer()
     }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) {
-      _ in
+      notification in
+      guard isMainWindow(notification) else { return }
       coordinator.startTimer(executableProvider: { model.executableURL })
     }
+  }
+
+  private func isMainWindow(_ notification: Notification) -> Bool {
+    guard let window = notification.object as? NSWindow else { return false }
+    return window === mainWindow
   }
 
   @ViewBuilder
@@ -103,5 +122,23 @@ struct ContentView: View {
     case .chats:
       ChatsView(model: chats, app: model, chat: chat, account: account)
     }
+  }
+}
+
+/// Captures the real `NSWindow` hosting a SwiftUI view — Fix round 2,
+/// N3(c) — without assuming anything about how SwiftUI names or identifies
+/// it, so `ContentView` can tell its own window's miniaturize/deminiaturize
+/// notifications apart from the separate Settings window's.
+private struct WindowAccessor: NSViewRepresentable {
+  @Binding var window: NSWindow?
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    DispatchQueue.main.async { window = view.window }
+    return view
+  }
+
+  func updateNSView(_ nsView: NSView, context: Context) {
+    DispatchQueue.main.async { window = nsView.window }
   }
 }

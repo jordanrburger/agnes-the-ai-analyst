@@ -102,6 +102,13 @@ public final class RefreshCoordinator: ObservableObject {
     account.onWorkspaceChanged = { [weak self] _ in
       self?.invalidateCaches()
     }
+    // Fix round 2, N2: sign-out is tied to the ACCOUNT's own state, not to
+    // any view's appear/disappear — `ContentView` never disappears for the
+    // signed-out state (it is swapped in inside the same body), so nothing
+    // else would ever stop this timer.
+    account.onSignedOut = { [weak self] in
+      self?.stopTimer()
+    }
     library.onMembershipChanged = { [weak self] in
       guard let self else { return }
       Task { await self.refreshAll(reason: .mutation, executable: self.lastExecutable) }
@@ -129,6 +136,13 @@ public final class RefreshCoordinator: ObservableObject {
   /// that is no longer the one selected.
   public func startTimer(executableProvider: @escaping @MainActor () -> URL?) {
     stopTimer()
+    // Fix round 2, N2: a signed-out app must never even START the loop —
+    // every sweep it would run fails authentication. `attach()`'s
+    // `onSignedOut` handler stops an ALREADY-running loop the moment sign-out
+    // happens; this guard is what also keeps `ContentView`'s own launch
+    // `.task` (which calls this unconditionally) from starting one in the
+    // first place when the credential is already missing at launch.
+    guard account.state != .signedOut else { return }
     timerTask = Task { [weak self] in
       while !Task.isCancelled {
         guard let self else { return }
@@ -140,7 +154,11 @@ public final class RefreshCoordinator: ObservableObject {
   }
 
   /// Stops the timer; called whenever the window is no longer visible
-  /// (backgrounded, minimized, or occluded — Fix round 1, Important 2).
+  /// (the app resigning active, or the main window minimizing — Fix round
+  /// 1, Important 2) or the user is signed out (Fix round 2, N2). No
+  /// `NSWindow.occlusionState` observer exists, so an occluded-but-not-
+  /// minimized window (fully covered by another app) does not stop this
+  /// timer today.
   public func stopTimer() {
     timerTask?.cancel()
     timerTask = nil
@@ -180,14 +198,24 @@ public final class RefreshCoordinator: ObservableObject {
   }
 
   private func runSweep(reason: Reason, executable: URL?) async {
-    onSweepForTesting?(reason)
     if reason == .workspaceChanged {
       // Idempotent with the immediate drop in `attach()`'s handler — this
       // covers a caller that invokes `refreshAll(reason: .workspaceChanged)`
       // directly (as this file's own tests do) without going through
-      // `AccountModel.onWorkspaceChanged` first.
+      // `AccountModel.onWorkspaceChanged` first. Runs even while signed
+      // out (the guard below is next): dropping a cache is harmless, and
+      // sign-out itself routes through this same reason via
+      // `announceWorkspaceIfChanged(nil)`.
       invalidateCaches()
     }
+    // Fix round 2, N2: a signed-out sweep would just run six commands that
+    // all fail authentication — never actually reached in practice since
+    // `attach()`'s `onSignedOut` handler stops the timer and `startTimer`
+    // itself refuses to start one, but this is the backstop for any other
+    // caller of `refreshAll` (a `didBecomeActiveNotification`, say, that
+    // fires between sign-out and the window closing).
+    guard account.state != .signedOut else { return }
+    onSweepForTesting?(reason)
     guard let executable else { return }
     lastExecutable = executable
 
