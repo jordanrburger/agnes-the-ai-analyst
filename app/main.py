@@ -2849,6 +2849,16 @@ def create_app() -> FastAPI:
 
     app.add_middleware(DataAppSubdomainMiddleware)
 
+    # Publications host (spec 2026-09-15 §8): a request whose `Host` is
+    # `publications.host` is tagged and rewritten onto the internal `/_pub`
+    # prefix that `app/api/publications_reader.py` owns. Same pure-ASGI shape
+    # and the same reason as the data-apps rewrite above — the reader streams
+    # author HTML, so nothing here may buffer a body. Inert when
+    # `publications.host` is unset (the default).
+    from app.publications.host_middleware import PublicationsHostMiddleware
+
+    app.add_middleware(PublicationsHostMiddleware)
+
     # Read-only "view this page as another user" (app/auth/view_as.py): stamp
     # the request-scoped ticket, and refuse every non-GET/HEAD request (and
     # every WebSocket handshake) while one is active. Pure ASGI, so it covers
@@ -3394,6 +3404,14 @@ def create_app() -> FastAPI:
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the
     # holding page. See app/api/data_apps_proxy.py.
     app.include_router(data_apps_proxy_router)
+
+    # The publications reader host. Registered unconditionally: every route
+    # depends on the scope tag PublicationsHostMiddleware sets, so on the main
+    # origin the whole `/_pub` prefix answers 404 (and does so by route
+    # dependency rather than by whether the feature happens to be enabled).
+    from app.api.publications_reader import router as publications_reader_router
+
+    app.include_router(publications_reader_router)
 
     # Authenticated Swagger / ReDoc / OpenAPI JSON — requires a valid session
     # so the full admin API surface is not visible to unauthenticated callers.
