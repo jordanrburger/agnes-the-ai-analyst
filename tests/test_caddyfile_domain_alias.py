@@ -186,6 +186,27 @@ def test_compose_defaults_domain_alias_so_an_empty_value_is_inert():
     )
 
 
+def test_compose_hands_domain_alias_to_the_app_service_too():
+    """Caddy and the app must read ONE source for the alias.
+
+    Compose interpolation accepts the shell or `--env-file` as well as `.env`,
+    so `DOMAIN_ALIAS=old.example.com docker compose up` reaches the caddy
+    service's `${DOMAIN_ALIAS:-…}` but not a service that only has
+    `env_file: .env`. Caddy would then proxy the MCP surface from the old host
+    while the app kept advertising the canonical `resource` — the exact
+    connector failure the passthrough exists to remove. The app service
+    therefore carries the same interpolated value explicitly; empty resolves
+    to "no alias" there, like unset.
+    """
+    import yaml
+
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text())
+    app_env = compose["services"]["app"]["environment"]
+    assert any(isinstance(entry, str) and entry.startswith("DOMAIN_ALIAS=${DOMAIN_ALIAS:-") for entry in app_env), (
+        "the app service must receive the interpolated DOMAIN_ALIAS, not rely on env_file alone"
+    )
+
+
 def test_startup_script_omits_the_env_line_when_unset():
     """The module must not write `DOMAIN_ALIAS=` for a VM without an alias."""
     tpl = (_ROOT / "infra" / "modules" / "customer-instance" / "startup-script.sh.tpl").read_text()
