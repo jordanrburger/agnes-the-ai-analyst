@@ -37,11 +37,15 @@ resolution so it can never be shadowed; called out in both the group's
 from __future__ import annotations
 
 import json
+import queue
 import re
 import sys
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import typer
 from typer.core import TyperGroup
@@ -451,6 +455,211 @@ class _NextActionsStreamGate:
             self._write(released)
 
 
+class _LineSource:
+    """The ONE thread allowed to read stdin for the whole REPL.
+
+    Two consumers want a line: the prompt loop, and a card's input owner
+    running while `_send_turn` keeps draining the SSE stream. Both calling
+    `input()` would race for the same descriptor, and — worse — an owner
+    abandoned at its deadline or by a resolution would still be parked inside
+    `input()` and would swallow the user's NEXT REPL command. One reader
+    publishes lines onto a queue and whoever is currently entitled to a line
+    takes it; an abandoned owner simply stops taking (spec Decision 12).
+
+    `stream` is injectable so tests drive it without a tty.
+    """
+
+    def __init__(self, stream: Any = None) -> None:
+        self._stream = stream if stream is not None else sys.stdin
+        self._q: queue.Queue[str | None] = queue.Queue()
+        self._eof = False
+        self._thread = threading.Thread(target=self._run, daemon=True, name="agnes-chat-stdin")
+        self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            try:
+                line = self._stream.readline()
+            except (OSError, ValueError):
+                line = ""
+            if line == "":
+                self._q.put(None)
+                return
+            self._q.put(line.rstrip("\n"))
+
+    def read(self, timeout: float | None = None) -> str | None:
+        """One line, or `None` at EOF (sticky). Raises `queue.Empty` on timeout.
+
+        EOF is re-served rather than consumed: both the prompt and a card
+        need to see it, and whichever reads second must not block forever.
+        """
+        if self._eof:
+            return None
+        item = self._q.get(timeout=timeout)
+        if item is None:
+            self._eof = True
+        return item
+
+    def unread(self, line: str | None) -> None:
+        """Put a line BACK at the front of the queue.
+
+        Used by `_CardOwner` when a line it just took turns out not to be a
+        valid answer to the open card (see its `_run`): the line might be
+        meant for something else entirely (e.g. the user's next REPL
+        command, typed before this card even opened), so once the card
+        gives up on it, the next reader must still see it, in its original
+        position. A no-op for `None` (EOF) — EOF is already sticky via
+        `self._eof` and does not need re-queuing.
+
+        `queue.Queue` has no public "put at the front" — this mirrors its
+        own `put()` under the same lock/condition it uses, just appending
+        to the other end, so a `read()` already blocked waiting is woken up
+        exactly as it would be for an ordinary `put()`.
+        """
+        if line is None:
+            return
+        with self._q.not_empty:
+            self._q.queue.appendleft(line)
+            self._q.unfinished_tasks += 1
+            self._q.not_empty.notify()
+
+
+def _question_answer_from_line(question: dict, line: str) -> str | None:
+    """Map one typed line to the answer string the WEB card would have sent.
+
+    Pinned to `app/web/static/js/chat.js::renderQuestionRequest`'s `answerOf`:
+    the answer is the chosen option LABELS joined with `", "` (the
+    AskUserQuestion "multi-select answers are comma-separated" contract), and
+    free text is used verbatim. A line of comma-separated option NUMBERS is
+    the terminal's stand-in for clicking those options; anything that is not
+    entirely valid option numbers is treated as free text rather than
+    partially matched, so a typo becomes a visible answer instead of a silent
+    subset. Returns `None` for an empty line — "no answer".
+    """
+    options = question.get("options") if isinstance(question.get("options"), list) else []
+    labels = [str(o.get("label") or "") for o in options if isinstance(o, dict) and o.get("label")]
+    picks = [p.strip() for p in line.split(",") if p.strip()]
+    chosen: list[str] = []
+    for pick in picks:
+        if pick.isdigit() and 1 <= int(pick) <= len(labels):
+            chosen.append(labels[int(pick) - 1])
+        else:
+            chosen = []
+            break
+    if chosen:
+        if not question.get("multiSelect"):
+            chosen = chosen[:1]
+        return ", ".join(chosen)
+    return line or None
+
+
+#: How often a card owner re-checks its stop flag while waiting for a line,
+#: and how long it pauses after rejecting a line before trying again (see
+#: `_ANSWER_RETRY`). Short enough that a resolution retires the card
+#: promptly, long enough to cost nothing.
+_CARD_POLL_S = 0.1
+
+#: Timeout for POSTing one card answer (allow / deny / answers / dismissed).
+_CARD_POST_TIMEOUT_S = 10.0
+
+#: Bound on `_CardOwner.close()` waiting for the owner thread to actually
+#: exit. The thread reacts to `stop` within one `_CARD_POLL_S` tick, so this
+#: is generous headroom, not an expected wait — but `close()` must not
+#: return before the thread does: it may still be mid-`unread` (putting an
+#: unanswered line back for the next reader — see `_LineSource.unread`), and
+#: a caller that reads the source right after `close()` returns (as
+#: `_send_turn` does at every exit) must see that line already restored.
+_CARD_CLOSE_JOIN_TIMEOUT_S = 2.0
+
+#: `_CardOwner`'s `answer` callback's three possible outcomes for one line:
+#:   - DONE: the card is fully answered (or dismissed); stop reading.
+#:   - CONTINUE: this line was a valid, consumed partial answer (a
+#:     multi-question card's earlier question) — keep reading for the next
+#:     question, no `unread`.
+#:   - RETRY: this line was NOT a valid answer to the open card at all (e.g.
+#:     an approval decision that isn't a/s/d) — it might be meant for
+#:     something else entirely, so it is put back via `_LineSource.unread`
+#:     before waiting `_CARD_POLL_S` and trying again. This is what keeps an
+#:     unrelated line (the user's next REPL command, typed early) intact
+#:     when the card is retired externally (a matching `*_RESOLVED`, or any
+#:     terminal event) before the retry ever happens.
+_ANSWER_DONE = "done"
+_ANSWER_CONTINUE = "continue"
+_ANSWER_RETRY = "retry"
+
+
+class _CardOwner:
+    """The one thread entitled to a line while a card is open.
+
+    Owns exactly one card. Closed by `_send_turn` on the card's matching
+    `*_RESOLVED` or on ANY terminal event (every terminal retires outstanding
+    cards), and gives up on its own at the card's `timeout_seconds` — the
+    server's gate resolves it at the same moment, so there is nothing left to
+    answer. An owner that gives up takes no further line, which is what keeps
+    the next REPL command out of a dead card — and a line it took but could
+    not use (`_ANSWER_RETRY`) is handed back via `_LineSource.unread` rather
+    than discarded, so an abandoned owner never permanently swallows input
+    that was never its to interpret.
+    """
+
+    def __init__(
+        self, *, session_id: str, request_id: str, deadline_s: float, source: _LineSource, answer: Any
+    ) -> None:
+        self._session_id = session_id
+        self._request_id = request_id
+        self._deadline_s = deadline_s
+        self._source = source
+        self._answer = answer
+        self.stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="agnes-chat-card")
+        self._thread.start()
+
+    def _run(self) -> None:
+        deadline = time.monotonic() + self._deadline_s
+        while not self.stop.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            try:
+                line = self._source.read(timeout=min(_CARD_POLL_S, remaining))
+            except queue.Empty:
+                continue
+            if self.stop.is_set():
+                # Retired while this line was in flight — it was never
+                # interpreted for this card; give it back.
+                self._source.unread(line)
+                return
+            try:
+                outcome = self._answer(line)
+            except Exception:
+                # A failed POST costs the card, never the REPL: the gate's own
+                # timeout resolves it and the turn still finishes.
+                return
+            if outcome == _ANSWER_DONE:
+                return
+            if outcome == _ANSWER_RETRY:
+                # Not a valid answer to THIS card — release it (see
+                # `_LineSource.unread`) and give the resolving side (a
+                # matching `*_RESOLVED`, or any terminal event) a fair
+                # chance to retire this card before asking again.
+                self._source.unread(line)
+                if self.stop.wait(timeout=_CARD_POLL_S):
+                    return
+            # _ANSWER_CONTINUE: line consumed as a valid partial answer
+            # (e.g. one question of a multi-question card) — loop straight
+            # back for the next line, no unread and no pause.
+
+    def close(self) -> None:
+        self.stop.set()
+        self._thread.join(timeout=_CARD_CLOSE_JOIN_TIMEOUT_S)
+
+
+def _post_card_answer(session_id: str, suffix: str, payload: dict) -> None:
+    """POST one card answer. `request_id` reaches us over the wire, so it is
+    percent-encoded into the path, never interpolated raw."""
+    api_post(f"/api/v1/sessions/{session_id}/{suffix}", json=payload, timeout=_CARD_POST_TIMEOUT_S)
+
+
 #: Message set on `.error` when the SSE stream ends (generator exhausted,
 #: connection closed cleanly by the server) without ever emitting a
 #: `RUN_FINISHED` or `RUN_ERROR` terminal event. The server's own
@@ -595,7 +804,14 @@ def _iter_turn_events(
     )
 
 
-def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
+def _send_turn(
+    session_id: str,
+    text: str,
+    *,
+    live_render: bool,
+    interactive: bool = False,
+    source: _LineSource | None = None,
+) -> TurnResult:
     """Send one turn and consume its AG-UI SSE stream to completion.
 
     Renders live (unless ``live_render=False``, the `--once --json` path,
@@ -648,12 +864,24 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
     doesn't unwind the interactive REPL's loop — see `_run_interactive`,
     which renders `.transport_error` and keeps the session and prompt,
     mirroring how it handles Ctrl-C.
+
+    Interactive cards (`interactive=True`, which `_run_interactive` sets only
+    for a real tty and never for `--once`): an `APPROVAL_REQUEST` or
+    `QUESTION_REQUEST` is rendered and a `_CardOwner` thread is started to
+    read the user's line — THIS loop keeps consuming the stream meanwhile, so
+    the matching resolution, a later card, and a cancellation all still
+    arrive. One owner at a time; it is closed on the card's own resolution and
+    on any terminal event, and it gives up at the card's `timeout_seconds`.
+    Ctrl-C keeps its whole-turn cancel semantics — the owner is closed in the
+    `finally` along with everything else.
     """
     events: list[dict] = []
     answer_parts: list[str] = []
     final_content: str | None = None
     error_message: str | None = None
     terminal_seen = False
+    owner: _CardOwner | None = None
+    owner_request_id: str | None = None
 
     def _stdout_write(s: str) -> None:
         sys.stdout.write(s)
@@ -676,7 +904,7 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
             return streamed
         return final_content or streamed
 
-    gen = _iter_turn_events(session_id, text)
+    gen = _iter_turn_events(session_id, text, interactive=interactive)
     try:
         for event in gen:
             events.append(event)
@@ -708,6 +936,112 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
                     name = event.get("name") or "tool"
                     sys.stdout.write(f"\n{_dim(f'⚙ {name}')}\n")
                     sys.stdout.flush()
+            elif etype == "APPROVAL_REQUEST" and interactive and source is not None:
+                if gate is not None:
+                    gate.flush()
+                if owner is not None:
+                    owner.close()
+                owner_request_id = event.get("request_id")
+                timeout_s = event.get("timeout_seconds")
+                timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else 300.0
+                tool = event.get("tool") or "a tool"
+                command = event.get("command") or ""
+                sys.stdout.write(f"\n⚠ {tool} wants to run:\n")
+                if command:
+                    sys.stdout.write(f"  {command}\n")
+                sys.stdout.write(f"  [a]llow / [s]ession / [d]eny (deny in {int(timeout_s)}s) > ")
+                sys.stdout.flush()
+
+                def _answer_approval(line: str | None, rid=owner_request_id) -> str:
+                    decision = {
+                        "a": "allow",
+                        "allow": "allow",
+                        "s": "allow_session",
+                        "session": "allow_session",
+                        "d": "deny",
+                        "deny": "deny",
+                    }.get((line or "").strip().lower())
+                    if line is None or (line or "").strip() == "":
+                        # EOF or a bare Enter: the safe answer is the one that
+                        # cannot run anything the user did not ask for.
+                        decision = "deny"
+                    if decision is None:
+                        # Not a/s/d at all — this line may not even be meant
+                        # for this card (see `_ANSWER_RETRY`).
+                        sys.stdout.write("  please type a, s or d > ")
+                        sys.stdout.flush()
+                        return _ANSWER_RETRY
+                    _post_card_answer(session_id, f"approvals/{quote(rid, safe='')}", {"decision": decision})
+                    return _ANSWER_DONE
+
+                owner = _CardOwner(
+                    session_id=session_id,
+                    request_id=owner_request_id or "",
+                    deadline_s=timeout_s,
+                    source=source,
+                    answer=_answer_approval,
+                )
+            elif etype == "QUESTION_REQUEST" and interactive and source is not None:
+                if gate is not None:
+                    gate.flush()
+                if owner is not None:
+                    owner.close()
+                owner_request_id = event.get("request_id")
+                questions = event.get("questions") if isinstance(event.get("questions"), list) else []
+                timeout_s = event.get("timeout_seconds")
+                timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else 300.0
+                sys.stdout.write("\n? Agnes needs an answer (empty line dismisses the card):\n")
+                for i, q in enumerate(questions, start=1):
+                    header = q.get("header")
+                    sys.stdout.write(f"  {i}. {('[' + str(header) + '] ') if header else ''}{q.get('question', '')}\n")
+                    for j, opt in enumerate(q.get("options") or [], start=1):
+                        desc = opt.get("description")
+                        sys.stdout.write(f"       {j}) {opt.get('label', '')}{(' — ' + desc) if desc else ''}\n")
+                    if q.get("multiSelect"):
+                        sys.stdout.write("       (several allowed, comma-separated)\n")
+                sys.stdout.write("  answer 1 > ")
+                sys.stdout.flush()
+
+                def _answer_question(
+                    line: str | None,
+                    rid=owner_request_id,
+                    qs=questions,
+                    collected: dict[str, str] = {},  # noqa: B006 — one fresh dict per card, bound at def-time
+                ) -> str:
+                    if line is None or line.strip() == "":
+                        # EOF or an empty line dismisses the WHOLE card — the
+                        # same "Dismiss" the web card offers.
+                        _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"dismissed": True})
+                        return _ANSWER_DONE
+                    index = len(collected)
+                    question = qs[index] if index < len(qs) else {}
+                    value = _question_answer_from_line(question, line.strip())
+                    if value is None:
+                        _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"dismissed": True})
+                        return _ANSWER_DONE
+                    collected[str(question.get("question", ""))] = value
+                    if len(collected) < len(qs):
+                        sys.stdout.write(f"  answer {len(collected) + 1} > ")
+                        sys.stdout.flush()
+                        return _ANSWER_CONTINUE
+                    _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"answers": collected})
+                    return _ANSWER_DONE
+
+                owner = _CardOwner(
+                    session_id=session_id,
+                    request_id=owner_request_id or "",
+                    deadline_s=timeout_s,
+                    source=source,
+                    answer=_answer_question,
+                )
+            elif etype in ("APPROVAL_RESOLVED", "QUESTION_RESOLVED"):
+                if live_render:
+                    decision = event.get("decision") or "resolved"
+                    sys.stdout.write(f"\n{_dim(f'· card {decision}')}\n")
+                    sys.stdout.flush()
+                if owner is not None and event.get("request_id") == owner_request_id:
+                    owner.close()
+                    owner, owner_request_id = None, None
             elif etype == "RUN_FINISHED":
                 terminal_seen = True
                 break
@@ -735,6 +1069,10 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
         # is dropped, anything else (an unterminated opener included) prints.
         if gate is not None:
             gate.end()
+        # Every terminal event — and every other exit, Ctrl-C included —
+        # retires an open card: the server has stopped listening for it.
+        if owner is not None:
+            owner.close()
         close = getattr(gen, "close", None)
         if callable(close):
             close()
@@ -812,25 +1150,42 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
     typer.echo("Type a message and press enter. /exit or Ctrl-D to quit; Ctrl-C cancels an in-flight turn.")
     if history:
         _print_resume_history(history)
+    # Interactive cards only on a real terminal: a piped/redirected stdin has
+    # nobody to answer them, and prompting would hang the turn until the
+    # card's own timeout for no gain (spec Decision 12).
+    interactive = sys.stdin.isatty()
+    source = _LineSource()
     try:
         while True:
+            sys.stdout.write("> ")
+            sys.stdout.flush()
             try:
-                line = input("> ")
-            except EOFError:
-                typer.echo("")
-                break
+                # Polled rather than a bare blocking get: a `queue.Queue.get()`
+                # with no timeout is not interruptible by SIGINT on CPython, so
+                # Ctrl-C at the bare prompt would be swallowed until the next
+                # line arrived.
+                line = None
+                while True:
+                    try:
+                        line = source.read(timeout=0.2)
+                        break
+                    except queue.Empty:
+                        continue
             except KeyboardInterrupt:
                 # Ctrl-C at the bare prompt (no turn in flight) — redraw
                 # the prompt rather than exiting the whole REPL, matching
                 # ordinary interactive-shell behavior.
                 typer.echo("")
                 continue
+            if line is None:
+                typer.echo("")
+                break
             stripped = line.strip()
             if not stripped:
                 continue
             if stripped in ("/exit", "/quit"):
                 break
-            result = _send_turn(session_id, stripped, live_render=True)
+            result = _send_turn(session_id, stripped, live_render=True, interactive=interactive, source=source)
             typer.echo("")  # newline after streamed text (or nothing, if none arrived)
             # M2: a transient transport error (`.transport_error`) is
             # rendered and swallowed right here — same as `.cancelled` —
