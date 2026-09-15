@@ -9817,9 +9817,15 @@ const ChatAttachments = (() => {
         .then((r) => (r.ok ? r.json() : { data: [] }))
         .then((body) => {
           (body.data || []).forEach((d) => {
+            // `design_system` is provenance and must pin a VERSION:
+            // `PublicationsService._require_design_system` only accepts
+            // `<ref>@<number>`, so a bare slug 422s. A system with no
+            // version yet has nothing to render against, so it is not
+            // offered at all.
+            if (!d.head_version) return;
             const opt = document.createElement("option");
-            opt.value = d.slug;
-            opt.textContent = d.name;
+            opt.value = `${d.id}@${d.head_version}`;
+            opt.textContent = `${d.name} (${d.slug}) \u00b7 v${d.head_version}`;
             dsSelect.appendChild(opt);
           });
         })
