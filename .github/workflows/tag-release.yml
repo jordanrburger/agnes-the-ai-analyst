@@ -222,12 +222,24 @@ jobs:
           fi
           git show "$SHA:server.json" > server.json
 
-          curl -fsSL -o mcp-publisher.tar.gz \
-            "https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
-          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
-          tar xzf mcp-publisher.tar.gz mcp-publisher
+          if ! curl -fsSL -o mcp-publisher.tar.gz \
+              "https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"; then
+            echo "::warning::mcp-publisher download failed; skipping registry publish for this release."
+            exit 0
+          fi
+          if ! echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -; then
+            echo "::warning::mcp-publisher checksum verification failed; skipping registry publish for this release."
+            exit 0
+          fi
+          if ! tar xzf mcp-publisher.tar.gz mcp-publisher; then
+            echo "::warning::mcp-publisher extraction failed; skipping registry publish for this release."
+            exit 0
+          fi
 
-          ./mcp-publisher login github-oidc
+          if ! ./mcp-publisher login github-oidc; then
+            echo "::warning::mcp-publisher login failed; skipping registry publish for this release."
+            exit 0
+          fi
           if ! ./mcp-publisher publish; then
             echo "::warning::mcp-publisher publish failed (or this version is already live — versions are immutable, see docs/mcp-registry-listing.md). Not failing the release for this."
           fi
