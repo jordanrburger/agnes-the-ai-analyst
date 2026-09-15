@@ -54,16 +54,30 @@ expiry.
 `init_extract()` detects the BQ entity type (`_detect_table_type`, cached in
 `bq_metadata_cache`) and picks the view body accordingly:
 
-- **`BASE TABLE` → Storage Read API.** The view is a direct catalog reference
-  (`SELECT * FROM bq."dataset"."table"`). The Storage Read API supports
-  **predicate pushdown**, so a `WHERE`/`COUNT` filters/aggregates in BigQuery
-  and only matching bytes are scanned — cheap for narrow queries.
-- **`VIEW` / `MATERIALIZED_VIEW` → jobs API.** The view wraps
-  `bigquery_query('<billing>', '<inner SQL>')`, which routes through the BQ
-  jobs API (the Storage Read API rejects non-base entities). The jobs API
-  **cannot push a `WHERE`/`COUNT` into the view body**, so the whole view is
-  materialized upstream — the query is billed for the full scan regardless of
-  the filter.
+- **`BASE TABLE` → a direct catalog reference** (`SELECT * FROM
+  bq."dataset"."table"`).
+- **`VIEW` / `MATERIALIZED_VIEW` → a `bigquery_query('<billing>', '<inner
+  SQL>')` wrapper**, because the Storage Read API rejects non-base entities.
+
+**That is the view body, not what a query actually runs through.** Reading a
+catalog-reference view through DuckDB does *not* push the caller's `WHERE` or
+projection into BigQuery — the BQ extension opens a Storage Read API session
+over the **whole table**, which `app/api/query.py::_bq_remote_execution_plan`
+measures at 50-100× slower than letting BQ run the statement. So server-side
+`agnes query --remote` rewrites the statement into `bigquery_query()` itself,
+for **both** entity kinds, and it is that rewrite — not the view body — that
+buys full predicate pushdown.
+
+The rewrite is the normal path; the un-pushed catalog read is the fallback the
+planner drops to, by its four documented skip rules: the statement names no
+registered `query_mode='remote'` BQ row, it already contains
+`bigquery_query(` (never double-wrapped), it also references a non-BQ master
+view (wrapping would lose those references, so the cross-source query falls
+through to ATTACH-catalog), or BigQuery is unconfigured and there is no
+project to wrap with. None of the four turns on the entity type.
+
+Consequence for cost: a narrow `WHERE`/`COUNT` is cheap on either entity kind
+once the rewrite applies, and expensive on either kind when it does not.
 
 Other entity types (`EXTERNAL`, `SNAPSHOT`, `CLONE`, …) are logged and
 skipped with no `_meta` row; use `agnes snapshot create` for those.
@@ -90,8 +104,14 @@ skipped with no `_meta` row; use `agnes snapshot create` for those.
 `instance.yaml` keys under `data_source.bigquery`: `project`, `location`,
 `billing_project`, `bq_max_scan_bytes`, `max_bytes_per_materialize`,
 `materialize_fetch_timeout_seconds`, `query_timeout_ms`, `session_pool_size`;
-plus `materialize.lock_ttl_seconds` for the stale-lock TTL. All are editable
-via `/admin/server-config`.
+plus `materialize.lock_ttl_seconds` for the stale-lock TTL.
+
+`/admin/server-config` renders the ones in its own field registry
+(`app/api/admin.py`): `project`, `location`, `billing_project`,
+`bq_max_scan_bytes`, `max_bytes_per_materialize`, `query_timeout_ms`, and
+`materialize.lock_ttl_seconds`. `materialize_fetch_timeout_seconds` and
+`session_pool_size` are **not** in it — they are read from `instance.yaml`
+only, so an operator has to edit the file for those two.
 
 Environment variables: `BIGQUERY_PROJECT`, `BIGQUERY_LOCATION`,
 `GOOGLE_APPLICATION_CREDENTIALS`, and the vault entry
