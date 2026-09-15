@@ -204,9 +204,12 @@
     $('sa-disabled').hidden = !!d.enabled;
 
     const failed = d.total - d.succeeded;
-    const tech = (d.by_failure_type || [])
-      .filter((f) => ['tool_error', 'context_overflow', 'rate_limit_error', 'technical_error', 'abrupt_termination'].includes(f.failure_type))
-      .reduce((a, f) => a + f.total, 0);
+    // Read the split the server stored. Re-deriving it here from a copy of
+    // the failure-type vocabulary would be a second definition of
+    // "technical", and it would diverge from reconcile.py's the first time
+    // that list changes.
+    const tech = d.technical_failures ?? 0;
+    const behav = d.behavioral_failures ?? 0;
 
     $('k-total').textContent    = fmtN(d.total);
     $('k-rate').textContent     = d.total ? pct(d.succeeded, d.total) + '%' : '—';
@@ -214,7 +217,7 @@
     $('k-failed').textContent   = fmtN(failed);
     $('k-failed-sub').textContent = d.total ? pct(failed, d.total) + '% of analysed' : '—';
     $('k-tech').textContent     = fmtN(tech);
-    $('k-behav').textContent    = fmtN(Math.max(failed - tech, 0));
+    $('k-behav').textContent    = fmtN(behav);
 
     $('sa-trend-hint').textContent = `last ${esc(d.days)} days · per day`;
     renderCharts(d.by_day);

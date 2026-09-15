@@ -56,7 +56,21 @@ logger = logging.getLogger(__name__)
 
 #: Sink name in ``export_watermarks``. Distinct from the push sink's own
 #: names so the two walk independently.
-WATERMARK_NAME = "session_facets"
+#:
+#: The PROMPT_VERSION suffix is load-bearing. The cache key includes the
+#: prompt version, so a bump marks every stored row stale — but this driver
+#: only ever LOOKS at conversations past its watermark, so a stale row
+#: behind that position is never re-fetched and never re-extracted. The
+#: analyst corpus does not have this problem: its framework re-offers every
+#: file when the processor's ``version`` rises.
+#:
+#: Versioning the sink name fixes it without a migration or a reset flag: a
+#: bump names a watermark that does not exist yet, so the walk restarts from
+#: the beginning of the corpus and the per-row version check then skips
+#: whatever the new generation has already covered. The previous
+#: generation's row is simply left behind, which is a few bytes and an
+#: audit trail of when each generation started.
+WATERMARK_NAME = f"session_facets:v{PROMPT_VERSION}"
 
 #: Failure classes worth holding the watermark for. A rate limit or a
 #: timeout is the provider saying "not now", so the conversation deserves

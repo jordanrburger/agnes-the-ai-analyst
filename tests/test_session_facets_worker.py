@@ -580,3 +580,17 @@ def test_the_watermark_is_not_rewound_by_an_older_page(monkeypatch):
 
     run_session_facets({})
     assert marks.value == (newer, "c999"), "an older page rewound the watermark"
+
+
+def test_the_watermark_name_is_scoped_to_the_prompt_version():
+    """A prompt bump must re-walk the chat corpus, not just future rows.
+
+    The cache key includes prompt_version, but this driver only ever looks
+    at conversations PAST its watermark — so a stale row behind that point
+    is never re-fetched. Versioning the sink name makes a bump name a
+    watermark that does not exist yet, restarting the walk.
+    """
+    import app.worker.kinds_session_facets as mod
+    from src.session_analysis.record import PROMPT_VERSION
+
+    assert mod.WATERMARK_NAME == f"session_facets:v{PROMPT_VERSION}"

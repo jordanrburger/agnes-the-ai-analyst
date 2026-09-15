@@ -219,3 +219,20 @@ def test_get_cache_key_reads_one_conversation(pg_engine, monkeypatch):
     assert repo.get_cache_key("chat", "missing") is None
     # Scoped by corpus: the same id in another corpus is a different row.
     assert repo.get_cache_key("analyst", "t1") is None
+
+
+def test_summary_counts_the_technical_split_from_the_stored_column(pg_engine, monkeypatch):
+    """The dashboard must not re-derive "technical" from its own copy of the
+    failure-type vocabulary — reconciliation already decided it per row."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("ok1", task_succeeded=True))
+    repo.upsert(_row("t1", task_succeeded=False, is_technical_failure=True,
+                     failure_category="technical", failure_type="tool_error"))
+    repo.upsert(_row("b1", task_succeeded=False, is_technical_failure=False,
+                     failure_category="behavioral", failure_type="capability_gap"))
+
+    out = repo.summary(since=None, source=None)
+    assert out["technical_failures"] == 1
+    assert out["behavioral_failures"] == 1
+    # A success is neither, however it was classified.
+    assert out["technical_failures"] + out["behavioral_failures"] == out["total"] - out["succeeded"]

@@ -172,6 +172,8 @@ class _FakeRepo:
         return {
             "total": 2,
             "succeeded": 1,
+            "technical_failures": 1,
+            "behavioral_failures": 0,
             "by_category": [{"task_category": "data-analysis", "total": 2, "succeeded": 1}],
             "by_failure_type": [{"failure_type": "tool_error", "total": 1}],
             "by_sentiment": [{"user_sentiment": "neutral", "total": 2}],

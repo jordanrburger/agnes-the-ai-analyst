@@ -111,7 +111,33 @@ class SessionFacetsPgRepository:
 
         succeeded_sum = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0))
 
-        totals_stmt = _filtered(sa.select(sa.func.count().label("total"), succeeded_sum.label("succeeded")))
+        # Count the technical/behavioral split from the STORED column, not
+        # from a second copy of the failure-type vocabulary. Reconciliation
+        # already decided this per row (`is_technical_failure`); anything
+        # that re-derives it — including the admin page's JavaScript — is a
+        # duplicate definition that silently diverges the first time the
+        # vocabulary changes.
+        technical_sum = sa.func.sum(sa.case((table.c.is_technical_failure.is_(True), 1), else_=0))
+        behavioral_sum = sa.func.sum(
+            sa.case(
+                (
+                    sa.and_(
+                        table.c.task_succeeded.is_(False),
+                        table.c.is_technical_failure.is_(False),
+                    ),
+                    1,
+                ),
+                else_=0,
+            )
+        )
+        totals_stmt = _filtered(
+            sa.select(
+                sa.func.count().label("total"),
+                succeeded_sum.label("succeeded"),
+                technical_sum.label("technical"),
+                behavioral_sum.label("behavioral"),
+            )
+        )
 
         by_category_stmt = (
             _filtered(
@@ -151,6 +177,8 @@ class SessionFacetsPgRepository:
             return {
                 "total": int(totals.total or 0),
                 "succeeded": int(totals.succeeded or 0),
+                "technical_failures": int(totals.technical or 0),
+                "behavioral_failures": int(totals.behavioral or 0),
                 "by_category": [
                     {
                         "task_category": r.task_category,
