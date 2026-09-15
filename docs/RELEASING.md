@@ -547,15 +547,14 @@ Two channels share one build pipeline:
 | Channel | Pin (`image_tag`) | Upgrades |
 |---|---|---|
 | rapid | `stable` (default) | every `main` merge, within ~5 min |
-| standard | `standard` | once a day, at midnight America/New_York |
+| standard | `standard` | once a day, at 05:00 UTC |
 
 `promote-standard.yml` runs daily and re-points `:standard` (GHCR, plus the
 Artifact Registry mirror when configured) at the digest `:stable` holds at
-that moment. GitHub cron is UTC-only, so it is scheduled at both 04:00 and
-05:00 UTC and only the entry matching the current New York offset promotes.
-Nothing changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
+that moment (midnight in New York under EST, 01:00 under EDT). Nothing
+changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
 (self-healing included) and sees a new `:standard` digest once a day. A
-`:stable` build that `rollback.yml` reverts before midnight never reaches
+`:stable` build that `rollback.yml` reverts before 05:00 UTC never reaches
 standard instances.
 
 **Promote now** (skip the wait):
