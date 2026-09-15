@@ -280,11 +280,15 @@ def test_interrupted_conversation_without_an_error_type_still_reports_has_error(
     # `has_error=True`. `ConversationRecord.has_error` is a computed
     # property with no lever but `error_types`/`last_run_status`, so the
     # driver must fold `conv["has_error"]` into one of those two fields for
-    # reconcile.py's Rule 2 to see it.
+    # reconcile.py's Rule 2 to see it. The synthesized token reuses
+    # `app/api/broker.py`'s own vocabulary for this exact situation (a
+    # stream that returned 200 but never reached a stop reason), not an
+    # invented string.
     conv = dict(_CONV, last_run_status="incomplete", has_error=True, error_types=[])
     rec = record_from_conversation(conv)
     assert rec.has_error is True
     assert rec.last_run_status == "incomplete"
+    assert rec.error_types == ("stream_incomplete",)
 
 
 def test_has_error_false_from_source_does_not_synthesize_an_error_type():
@@ -292,6 +296,46 @@ def test_has_error_false_from_source_does_not_synthesize_an_error_type():
     rec = record_from_conversation(conv)
     assert rec.has_error is False
     assert rec.error_types == ()
+
+
+def test_recovered_session_is_not_forced_into_a_technical_failure():
+    # `has_error` is `bool_or(status <> 'ok')` over the WHOLE session, while
+    # `last_run_status` is only the most recent call's status. A session
+    # that errored mid-way and then recovered has `has_error=True` but
+    # `last_run_status="ok"` -- the old (too broad) guard synthesized
+    # `error_types=("recorded:ok",)` for exactly this case, which forced
+    # `ConversationRecord.has_error` true and, downstream, forced
+    # `reconcile.py`'s Rule 2 to mark a successfully-completed conversation
+    # a technical failure. It must not.
+    conv = dict(_CONV, last_run_status="ok", has_error=True, error_types=[])
+    rec = record_from_conversation(conv)
+    assert rec.has_error is False
+    assert rec.error_types == ()
+
+    from src.session_analysis.deterministic import compute_deterministic
+    from src.session_analysis.reconcile import LlmFacets, reconcile
+
+    llm = LlmFacets(
+        task_summary="s",
+        task_label="l",
+        task_category="data-analysis",
+        outcome_type="query-result",
+        task_succeeded=True,
+        failure_type="",
+        failure_detail="",
+        improvement_suggestion="",
+        conversation_completed=True,
+        user_acknowledgment=False,
+        follow_up_question=False,
+        task_completed=True,
+        estimated_satisfaction=4,
+        user_sentiment="neutral",
+        task_success_confidence=0.8,
+        explicit_feedback="",
+    )
+    out = reconcile(rec, compute_deterministic(rec), llm)
+    assert out.task_succeeded is True
+    assert out.success_signal_source != "recorded_error"
 
 
 def test_extractor_config_merges_pinned_model_onto_the_ai_block(monkeypatch):

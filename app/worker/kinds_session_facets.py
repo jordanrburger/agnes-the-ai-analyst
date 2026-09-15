@@ -125,23 +125,39 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
 
     last_run_status = conv.get("last_run_status")
     error_types = tuple(str(e) for e in (conv.get("error_types") or []) if e)
-    if conv.get("has_error") and not error_types and last_run_status != "error":
-        # The platform's own recorded signal (``build_conversation_record``'s
-        # ``has_error``, folded from ``llm_calls.status <> 'ok'`` — see
-        # ``src/repositories/llm_calls_pg.py::statuses_for_sessions``) can be
-        # True for a ``status="incomplete"`` run whose ledger row never got
-        # an ``error_type`` (NULL — only rows that reach ``status='error'``
-        # reliably carry one). ``ConversationRecord.has_error`` is a
-        # computed property (``bool(error_types) or last_run_status ==
-        # "error"``) with no lever but these two fields — Task 1's dataclass
-        # is frozen and shared with the analyst driver, so no new field can
-        # be added — so the platform's signal is surfaced through
-        # ``error_types`` instead of being silently dropped. This never
-        # overwrites the real ``last_run_status`` value (still visible for
-        # diagnostics), and never fires when ``error_types`` already has
-        # something to say (e.g. the interrupted/cancelled markers already
-        # fold their own marker in upstream).
-        error_types = (f"recorded:{last_run_status}" if last_run_status else "recorded_error",)
+    if conv.get("has_error") and not error_types and last_run_status == "incomplete":
+        # ``has_error`` (``build_conversation_record``'s own field, folded
+        # from ``llm_calls.status <> 'ok'`` — see
+        # ``src/repositories/llm_calls_pg.py::statuses_for_sessions``) is a
+        # whole-session ``bool_or``: it is True the moment ANY call in the
+        # session was non-``'ok'``, even one that the session later
+        # recovered from. ``last_run_status`` is only the MOST RECENT call's
+        # status. So this must key on ``last_run_status`` itself, not merely
+        # "not error" — a session that errored mid-way and then recovered
+        # has ``has_error=True`` but ``last_run_status="ok"``, and must NOT
+        # be forced into a technical failure here (that is exactly what
+        # ``reconcile.py``'s Rule 2 would do to it).
+        #
+        # The one case this guard exists for is a genuinely incomplete
+        # session: ``last_run_status="incomplete"`` with a ``NULL``
+        # ``error_type`` on the ledger row (only rows that reach
+        # ``status='error'`` reliably carry one). ``ConversationRecord.
+        # has_error`` is a computed property (``bool(error_types) or
+        # last_run_status == "error"``) with no lever but these two fields —
+        # Task 1's dataclass is frozen and shared with the analyst driver,
+        # so no new field can be added — so this surfaces the incomplete
+        # run through ``error_types`` instead of silently dropping it.
+        # ``"stream_incomplete"`` is not invented here: it is the exact
+        # ``error_type`` ``app/api/broker.py`` writes for this same
+        # situation (a stream that returned HTTP 200 but never reached a
+        # stop reason — status ``"incomplete"``, error_type
+        # ``"stream_incomplete"``, confirmed at ``app/api/broker.py``
+        # around line 1044-1048), reused rather than a new ad hoc token.
+        # This never overwrites the real ``last_run_status`` value (still
+        # visible for diagnostics), and never fires when ``error_types``
+        # already has something to say (e.g. the interrupted/cancelled
+        # markers already fold their own marker in upstream).
+        error_types = ("stream_incomplete",)
 
     return ConversationRecord(
         # Always "chat", never the per-surface value: `source` is the CORPUS
