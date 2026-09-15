@@ -67,6 +67,29 @@ def _seed_rows(seeded_app: dict, member_user_id: str) -> None:
             assigned_by="admin1",
             requirement="required",
         )
+        # A SECOND package, granted at the "available" (not required) tier.
+        # Under auto-membership (the default) the grant IS the membership
+        # either way — StackResolver.stack returns required ∪ available
+        # regardless of subscription — so this row is ALSO `member=True`
+        # and ALSO not the caller's to drop, but for a different reason
+        # than the required package above (Finding 18's second, previously
+        # unpinned tier: granted-but-not-droppable, `requirement=
+        # "available"` rather than `"required"`).
+        available_pkg_id = data_packages_repo().create(
+            name="Model Test Available Package",
+            slug="model-test-available-package",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        ResourceGrantsRepository(conn).create(
+            group_id=grp["id"],
+            resource_type="data_package",
+            resource_id=available_pkg_id,
+            assigned_by="admin1",
+            requirement="available",
+        )
         DataAppsRepository(conn).create(
             slug="model-test-app",
             name="Model Test App",
@@ -105,8 +128,8 @@ def ctx(tmp_path, monkeypatch, seeded_app):
     return seeded_app
 
 
-def _model(query: LibraryQuery = LibraryQuery()) -> dict:
-    return build_library_model(build_auth_context(_MEMBER), query, conn=None)
+def _model(query: LibraryQuery | None = None) -> dict:
+    return build_library_model(build_auth_context(_MEMBER), query or LibraryQuery(), conn=None)
 
 
 def _by_wire_kind(model: dict) -> dict[str, list]:
@@ -154,6 +177,27 @@ def test_required_data_package_is_locked_not_removable(ctx):
     access = row.wire["access"]
     assert access["member"] is True
     assert access["requirement"] == "required"
+    assert access["actions"]["add"] == {"available": False, "reason": "already_member", "label": None}
+    assert access["actions"]["remove"]["available"] is False
+    assert access["actions"]["remove"]["reason"] == REASON_REQUIRED_BY_ADMIN
+    assert access["actions"]["remove"]["label"] == LOCKED_LABEL
+
+
+def test_available_tier_data_package_is_a_locked_member_too(ctx):
+    """Finding 18's second tier: granted but not droppable for a DIFFERENT
+    reason than the required package above. Under auto-membership the
+    grant already put the package in reach regardless of tier, so this row
+    is `member=True` like the required one — but its own `requirement`
+    reads `available`, not `required`, and the remove control is still
+    locked with the identical `required_by_admin`/`LOCKED_LABEL` pair: the
+    caller cannot drop either tier, only an admin can, and the tooltip
+    (not this structured block) is where the two tiers say why differently."""
+    model = _model()
+    rows = _by_wire_kind(model)["data_package"]
+    row = next(r for r in rows if r.wire["name"] == "Model Test Available Package")
+    access = row.wire["access"]
+    assert access["member"] is True
+    assert access["requirement"] == "available"
     assert access["actions"]["add"] == {"available": False, "reason": "already_member", "label": None}
     assert access["actions"]["remove"]["available"] is False
     assert access["actions"]["remove"]["reason"] == REASON_REQUIRED_BY_ADMIN
@@ -284,6 +328,22 @@ def test_unsupported_filter_raises(ctx):
         _model(LibraryQuery(filters=("not_a_real_filter",)))
 
 
+def test_unsupported_filter_raises_even_with_an_empty_library(ctx):
+    """N2 (fix round 2): validation must not depend on there being any rows
+    to check the filter against. Every approved skill/plugin/agent-template
+    is visible to every authenticated user regardless of grants, so no
+    seeded user's Library is EVER naturally empty here — a `query` that
+    matches nothing is what actually empties the candidate set. The OLD
+    per-row `all(_row_matches_filter(c, tok) for tok in query.filters)`
+    check never even evaluated `tok` for a row set this small (zero rows),
+    so the unsupported token silently returned an empty result instead of
+    raising."""
+    empty = LibraryQuery(query="zzz-matches-nothing-at-all")
+    assert _model(empty)["rows"] == []  # the precondition this pins
+    with pytest.raises(UnsupportedLibraryQueryError):
+        _model(LibraryQuery(query="zzz-matches-nothing-at-all", filters=("not_a_real_filter",)))
+
+
 def test_in_stack_filter_keeps_only_members(ctx):
     model = _model(LibraryQuery(in_stack=True))
     for row in model["rows"]:
@@ -311,6 +371,17 @@ def test_sort_name_desc_reverses_it(ctx):
 def test_unsupported_sort_raises(ctx):
     with pytest.raises(UnsupportedLibraryQueryError):
         _model(LibraryQuery(sort="not_a_real_sort"))
+
+
+def test_unsupported_sort_raises_even_with_an_empty_library(ctx):
+    """N2 (fix round 2): `_sort_rows` used to run only inside the per-section
+    loop, which iterates zero times when the query's `query` text matches no
+    row at all — so a bogus `sort` against an empty result silently never
+    raised."""
+    empty = LibraryQuery(query="zzz-matches-nothing-at-all")
+    assert _model(empty)["rows"] == []  # the precondition this pins
+    with pytest.raises(UnsupportedLibraryQueryError):
+        _model(LibraryQuery(query="zzz-matches-nothing-at-all", sort="not_a_real_sort"))
 
 
 def test_limit_and_cursor_page_the_flattened_rows_in_order(ctx):
@@ -353,6 +424,59 @@ def test_agent_pat_credential_cannot_mutate_the_library(ctx):
             continue  # a kind with no membership action at all (data_app)
         assert access["actions"]["add"]["reason"] == REASON_INTERACTIVE_SESSION_REQUIRED
         assert access["actions"]["remove"]["reason"] == REASON_INTERACTIVE_SESSION_REQUIRED
+
+
+def test_agent_principals_intersection_is_honoured_not_widened(ctx):
+    """N1 (fix round 2): an `AgentPrincipal` must never be downgraded to a
+    bare `{"id", "email"}` dict before a table/model visibility check —
+    `src/rbac.py` handles the real principal natively via its own
+    `intersection`, and downgrading it routes the call down the ORDINARY
+    dict branch, which re-derives admin status from the id and can hand
+    back the `None` "all tables" sentinel for an agent owned by an admin —
+    exactly the god-mode `AuthContext` otherwise withholds from it.
+
+    Pinned on the Definitions strip, the one place `build_library_model`
+    calls `get_accessible_tables`: a metric tied to a table the agent's
+    (empty) intersection does not cover must NOT appear, even though its
+    owner is `admin1` and, downgraded to a dict, `is_user_admin("admin1")`
+    would be True.
+    """
+    from src.db import get_system_db
+    from src.repositories import metric_repo, table_registry_repo
+
+    conn = get_system_db()
+    try:
+        table_registry_repo().register(
+            id="n1-fixture-table",
+            name="n1_fixture_table",
+            source_type="local",
+            registered_by="admin1",
+        )
+    finally:
+        conn.close()
+    metric_repo().create(
+        id="n1-fixture-metric",
+        name="n1_fixture_metric",
+        display_name="N1 Fixture Metric",
+        category="fixture",
+        sql="SELECT 1",
+        table_name="n1_fixture_table",
+    )
+
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="agent1",
+        owner_user_id="admin1",
+        owner_email="admin@test.com",
+        intersection={},
+    )
+    auth = build_auth_context(principal)
+    assert auth.credential == CREDENTIAL_AGENT_PAT
+    model = build_library_model(auth, LibraryQuery(), conn=None)
+    # An empty intersection reaches no table at all, so the metric tied to
+    # one must be invisible — the Definitions strip renders nothing rather
+    # than a metric count borrowed from its admin owner's own access.
+    assert model["definitions"] == {}
 
 
 def test_building_the_model_does_not_write_the_onboarding_journey(ctx, monkeypatch):

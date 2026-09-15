@@ -794,16 +794,34 @@ def _row_matches_text(c: dict, text: str) -> bool:
 #: `_wire_kind_for`), `not_added` (stack_state != in_stack), `yours`
 #: (the caller's own — mine or shared_by_me), `shared` (came from
 #: someone/something else — shared_with_me or admin_visible).
+_FIXED_FILTER_TOKENS = ("not_added", "yours", "shared")
+
+
+def _validate_filter_token(token: str) -> None:
+    """Raises for a `filters` token outside the closed vocabulary.
+
+    Called ONCE per token, up front (`_validate_query`), independent of any
+    row — never folded into a per-row predicate. A per-row check can be
+    short-circuited by `all()`/an empty candidate set, which is exactly the
+    failure mode that let an unsupported filter silently return an empty
+    result instead of raising (N2, fix round 2)."""
+    if token in _FIXED_FILTER_TOKENS:
+        return
+    if token.startswith("kind="):
+        return
+    raise UnsupportedLibraryQueryError(f"unsupported_filter:{token}")
+
+
 def _row_matches_filter(c: dict, token: str) -> bool:
+    """Assumes `token` already passed `_validate_filter_token` — this is
+    the per-row predicate, not the validity check."""
     if token == "not_added":
         return c.get("stack_state") != "in_stack"
     if token == "yours":
         return c.get("ownership") in ("mine", "shared_by_me")
     if token == "shared":
         return c.get("ownership") in ("shared_with_me", "admin_visible")
-    if token.startswith("kind="):
-        return c.get("_wire_kind") == token.split("=", 1)[1]
-    raise UnsupportedLibraryQueryError(f"unsupported_filter:{token}")
+    return c.get("_wire_kind") == token.split("=", 1)[1]
 
 
 #: `sort` closed vocabulary (spec 5.1 / the desktop-plan cross-plan
@@ -830,12 +848,32 @@ _SORT_REVERSE: dict[str, bool] = {
 }
 
 
+def _validate_sort(sort: str | None) -> None:
+    """Raises for a `sort` value outside the closed vocabulary. Called
+    ONCE, up front (`_validate_query`) — never only inside the per-section
+    loop, which runs zero times (and so never validates anything) for a
+    caller whose result set happens to be empty (N2, fix round 2)."""
+    if sort is not None and sort not in _SORT_KEY_FNS:
+        raise UnsupportedLibraryQueryError(f"unsupported_sort:{sort}")
+
+
 def _sort_rows(rows: list, sort: str | None) -> list:
+    """Assumes `sort` already passed `_validate_sort`."""
     if sort is None:
         return rows
-    if sort not in _SORT_KEY_FNS:
-        raise UnsupportedLibraryQueryError(f"unsupported_sort:{sort}")
     return sorted(rows, key=_SORT_KEY_FNS[sort], reverse=_SORT_REVERSE[sort])
+
+
+def _validate_query(query: LibraryQuery) -> None:
+    """Every `filters`/`sort` value checked against its closed vocabulary
+    ONCE, before any row is touched — independent of how many rows match
+    (or whether any do). The single call site `build_library_model` makes
+    at the top of its query-handling, so an unsupported value always
+    raises, never silently no-ops because the candidate set was empty or a
+    short-circuiting `all()` never evaluated it."""
+    for token in query.filters:
+        _validate_filter_token(token)
+    _validate_sort(query.sort)
 
 
 def _build_wire(c: dict) -> dict:
@@ -869,6 +907,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     template from — the template is untouched by this extraction, so it
     keeps reading those exact names.
     """
+    # Validate the closed `filters`/`sort` vocabularies FIRST, before any
+    # row is gathered — an unsupported value must always raise
+    # (`UnsupportedLibraryQueryError`), never silently no-op because the
+    # candidate set the per-row/per-section checks would have run against
+    # happened to be empty (N2, fix round 2).
+    _validate_query(query)
+
     # These stay defined in app.web.router (used by sibling routes there too —
     # see that module's own docstrings) rather than moving with this
     # function; imported locally, at call time, the same way the body below
@@ -908,11 +953,16 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     )
 
     uid = auth.account_id
-    # A restricted principal (`AgentPrincipal`, ...) has no `.get()` at
-    # all; the few reads below want SOME dict-shaped user for a
-    # downstream RBAC/visibility helper's own signature, and the
-    # caller's resolved id/email is the correct substitute either way.
-    _user_for_reads = auth.user if isinstance(auth.user, dict) else {"id": auth.account_id, "email": auth.email}
+    # `auth.user` is passed straight through to every RBAC/visibility helper
+    # below (`get_accessible_tables`, `readable_semantic_model_rows`,
+    # `count_visible_facts_for_collections`) rather than downgraded to a
+    # bare `{"id", "email"}` dict — `src/rbac.py` and its callers already
+    # handle a restricted `Principal` (`AgentPrincipal`, ...) natively via
+    # its own `intersection`, and downgrading it here would route an
+    # agent-scoped run down the ordinary-dict branch, which re-derives
+    # admin status from `owner_user_id`/`caller_user_id` and can hand back
+    # the `None` "all tables" sentinel for an agent owned by an admin —
+    # exactly the god-mode `build_auth_context` withholds from it.
     ct = ResourceType.COLLECTION.value
     # Artefacts get admin god-mode (see the handler docstring); the
     # grant-backed kinds below do not, so this is read ONCE here and reused
@@ -1048,7 +1098,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
                 _fact_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
-                _fact_counts = facts_repo_.count_visible_facts_for_collections(_user_for_reads, _visible_ids)
+                _fact_counts = facts_repo_.count_visible_facts_for_collections(auth.user, _visible_ids)
         except Exception as e:
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
@@ -2078,7 +2128,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _model_count = 0
 
         try:
-            _accessible = get_accessible_tables(_user_for_reads)
+            _accessible = get_accessible_tables(auth.user)
             _allowed = None if _accessible is None else set(_accessible)
             _visible_metrics = [m for m in metric_repo().list() if _first_inaccessible_table(m, _allowed) is None]
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
@@ -2133,8 +2183,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # docstring is explicit that a page paying for `_can_read_model`
         # twice is the #1707 bug.
         try:
-            _model_rows = readable_semantic_model_rows(_user_for_reads, conn, surface="/library")
-            _has_readable_model = _has_readable_semantic_model(_user_for_reads, conn, surface="/library", rows=_model_rows)
+            _model_rows = readable_semantic_model_rows(auth.user, conn, surface="/library")
+            _has_readable_model = _has_readable_semantic_model(auth.user, conn, surface="/library", rows=_model_rows)
             _model_count = len({str(r.get("slug") or "") for r in _model_rows})
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
             logger.warning("/library: could not resolve a readable semantic model: %s", e)

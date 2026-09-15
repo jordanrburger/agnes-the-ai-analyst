@@ -12,12 +12,15 @@ Two checks, per the fix-round ruling:
    (`bb9731017`, in a temporary `git worktree`, never a stash) for a fixed
    seed, then normalizing away the one genuinely random bit each row
    carries (its own generated id — `col_...`, `pkg_...` — replaced by a
-   stable, rank-based placeholder; see `normalize.py`'s own docstring for
-   why literal full-page bytes are not comparable across two separate
-   worktree checkouts regardless of the code's correctness). This test
-   re-seeds the identical fixture content under the CURRENT code and
-   asserts the normalized row content is unchanged, for all four seeded
-   roles.
+   stable, rank-based placeholder; see `lib_row_normalize.py`'s own
+   docstring for why literal full-page bytes are not comparable across two
+   separate worktree checkouts regardless of the code's correctness).
+   `tests/fixtures/library_page/render_fixture.py` is the recorder script
+   that produced them — committed, not prose-only, so re-recording after a
+   deliberate content change is a documented, repeatable command rather
+   than "read this docstring and reverse-engineer it". This test re-seeds
+   the identical fixture content under the CURRENT code and asserts the
+   normalized row content is unchanged, for all four seeded roles.
 2. `test_page_rows_equal_an_independently_built_model` — the row-id sets
    from the rendered page and from a SEPARATELY constructed
    `build_library_model(...)` call must agree, for all four roles. Built
@@ -30,17 +33,15 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
 from app.auth_context import build_auth_context
 from app.library_model import LibraryQuery, build_library_model
+from tests.fixtures.library_page.lib_row_normalize import normalized_rows
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "library_page"
-sys.path.insert(0, str(FIXTURE_DIR))
-from normalize import normalized_rows
 
 _ROW_ID_RE = re.compile(r'data-item-id="([^"\'+\s]+)"')
 

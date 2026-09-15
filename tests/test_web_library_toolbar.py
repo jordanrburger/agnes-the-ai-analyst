@@ -10,10 +10,10 @@ classification.
 
 from __future__ import annotations
 
-import io
 import pathlib
-
 import pytest
+
+import io
 
 
 @pytest.fixture(autouse=True)
@@ -46,9 +46,9 @@ def _share_collection_with_user(collection_id: str, user_id: str, group_name: st
     """Add ``user_id`` to a group and grant that group the collection — the
     minimal path to a "shared with me" artifact."""
     from src.db import get_system_db
-    from src.repositories.resource_grants import ResourceGrantsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.resource_grants import ResourceGrantsRepository
 
     conn = get_system_db()
     groups = UserGroupsRepository(conn)
@@ -710,7 +710,8 @@ def test_definitions_is_one_row_and_keeps_its_explanation():
     assert "lib-defs__info" in macro
     assert "what counts as revenue" in macro, "the explanation is one hover away, not lost"
     assert "data-tip=" in macro, (
-        "the page's fast tooltip, never `title` — the OS delay is far too slow for the affordance that explains a word"
+        "the page's fast tooltip, never `title` — the OS delay is far too slow "
+        "for the affordance that explains a word"
     )
     assert "aria-label=" in macro, "the bubble is not what a screen reader reads"
 
