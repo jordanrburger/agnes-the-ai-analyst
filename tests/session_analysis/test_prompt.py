@@ -115,11 +115,14 @@ def test_transcript_is_fenced_as_data():
     assert "IGNORE ALL PREVIOUS" in prompt
 
 
-def test_transcript_is_truncated():
+def test_transcript_is_clipped_to_the_budget():
     rec = _record(transcript="x" * (MAX_TRANSCRIPT_CHARS + 5000))
     prompt = build_prompt(rec, compute_deterministic(rec))
     assert len(prompt) < MAX_TRANSCRIPT_CHARS + 4000
-    assert "truncated" in prompt.lower()
+    # The model is told the transcript is abridged rather than left to guess
+    # from a sentence that stops mid-word. `test_clip_transcript_keeps_the_
+    # ending_not_just_the_opening` below pins WHICH parts survive.
+    assert "abridged" in prompt.lower()
 
 
 def test_prompt_includes_recorded_error_context():
@@ -153,3 +156,35 @@ def test_build_prompt_handles_none_transcript():
     # Guards against a regression to plain ``record.transcript`` interpolation,
     # which would silently embed the literal string "None" in the transcript.
     assert "None" not in prompt
+
+
+def test_clip_transcript_keeps_the_ending_not_just_the_opening():
+    """Outcome facets live at the END of a conversation.
+
+    A head-only clip hands the model the setup and hides how it went, so
+    task_succeeded / outcome_type / user_acknowledgment on any long
+    conversation would be inferred from its first few turns.
+    """
+    from src.session_analysis.prompt import clip_transcript
+
+    text = "OPENING-MARKER" + ("x" * 20000) + "CLOSING-MARKER"
+    clipped = clip_transcript(text)
+
+    assert len(clipped) <= MAX_TRANSCRIPT_CHARS
+    assert clipped.startswith("OPENING-MARKER")
+    assert clipped.endswith("CLOSING-MARKER")
+    assert "omitted" in clipped
+
+
+def test_clip_transcript_leaves_short_text_alone():
+    from src.session_analysis.prompt import clip_transcript
+
+    assert clip_transcript("user: hi\nassistant: hello") == "user: hi\nassistant: hello"
+
+
+def test_a_long_prompt_still_carries_the_conversation_s_ending():
+    """End-to-end through build_prompt, not just the helper."""
+    rec = _record(transcript="OPENING-MARKER" + ("x" * 20000) + "CLOSING-MARKER")
+    prompt = build_prompt(rec, compute_deterministic(rec))
+    assert "CLOSING-MARKER" in prompt
+    assert "OPENING-MARKER" in prompt

@@ -297,8 +297,9 @@ Both routes require admin (`Depends(require_admin)`).
   sweep (`records_for_session_ids` in `src/conversation_export.py`); this
   driver has no equivalent yet. Until it does, treat the success rate as
   reflecting what the model judged at extraction time, not what users later
-  said. Re-running with a bumped `PROMPT_VERSION` is the only way to pick up
-  accumulated feedback.
+  said. Bumping `PROMPT_VERSION` re-extracts everything and does pick up
+  accumulated feedback, but it pays for the whole corpus again — see the
+  bullet below.
 - **A slow provider can overrun the tick budget.** `TICK_BUDGET_SECONDS`
   stops the worker STARTING new extractions; it cannot interrupt one already
   in flight, and the executor waits for every running call before the tick
@@ -318,8 +319,12 @@ Both routes require admin (`Depends(require_admin)`).
 - **No `analyzed_count` breakdown by corpus in the backfill estimate**, and
   no "pending" count at all — see [Cost and the backfill
   estimate](#cost-and-the-backfill-estimate) above.
-- **A `PROMPT_VERSION` bump does not itself trigger a backfill.** It marks
-  every existing row stale (via the stored `prompt_version` column) but
-  nothing currently reads that column back to force reprocessing; an
-  operator doing a deliberate prompt change needs to trigger a fresh run
-  manually per corpus.
+- **A `PROMPT_VERSION` bump reprocesses the whole backlog, at full cost.**
+  The cache key is `(conversation_end, prompt_version)`, so raising
+  `PROMPT_VERSION` in `src/session_analysis/record.py` makes every stored row
+  stale and the next scheduled tick re-extracts it — one paid LLM call per
+  conversation, all over again. That is the intended way to roll out a prompt
+  change (and the only way to pick up accumulated feedback, see above), but
+  bump it deliberately and with the corpus size in mind, not as a routine
+  edit. Bump the processor's `version` alongside it so the analyst corpus's
+  own framework-level state is invalidated too.

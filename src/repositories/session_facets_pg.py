@@ -48,17 +48,27 @@ class SessionFacetsPgRepository:
 
     # -- reads ----------------------------------------------------------
 
-    def get_cache_keys(self, source: str) -> dict[str, datetime | None]:
-        """``{thread_id: conversation_end}`` for one corpus.
+    def get_cache_keys(self, source: str) -> dict[str, tuple[datetime | None, int | None]]:
+        """``{thread_id: (conversation_end, prompt_version)}`` for one corpus.
 
         Read once per driver tick rather than once per conversation — a
         per-conversation existence check is one round trip per candidate and
         was the obvious source of a slow tick.
+
+        ``prompt_version`` is part of the key, not decoration. Bumping the
+        processor's ``version`` makes the session-pipeline framework re-offer
+        every file, and the same bump raises ``PROMPT_VERSION`` — but if the
+        cache compared only ``conversation_end``, every re-offered session
+        would match its stored row and be skipped, so a deliberate prompt
+        change would silently rewrite nothing. Comparing the version too is
+        what makes a bump actually reprocess the backlog.
         """
         table = SessionFacet.__table__
-        stmt = sa.select(table.c.thread_id, table.c.conversation_end).where(table.c.source == source)
+        stmt = sa.select(table.c.thread_id, table.c.conversation_end, table.c.prompt_version).where(
+            table.c.source == source
+        )
         with self._engine.connect() as conn:
-            return {r.thread_id: r.conversation_end for r in conn.execute(stmt)}
+            return {r.thread_id: (r.conversation_end, r.prompt_version) for r in conn.execute(stmt)}
 
     def count_rows(self, source: str | None) -> int:
         table = SessionFacet.__table__

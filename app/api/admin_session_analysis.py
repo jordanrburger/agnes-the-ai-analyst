@@ -62,6 +62,15 @@ def summary(
     Answers with ``enabled: false`` and zeroed aggregates rather than an
     error when the feature is off — the page renders an explanatory empty
     state, which is more useful than a red box.
+
+    That promise is scoped to a Postgres instance. ``session_facets`` is
+    Postgres-only, and ``_repo()`` resolves before the config is consulted,
+    so on a DuckDB app-state backend this answers a typed
+    ``501 requires_postgres_backend`` whether the feature is on or off. That
+    is deliberate — the feature genuinely cannot run there, and a zeroed
+    200 would claim otherwise — but it does mean "disabled" and
+    "unsupported" are different responses, and the page treats only the
+    first as an empty state.
     """
     cfg = get_session_analysis_config()
     since = datetime.now(UTC) - timedelta(days=days)

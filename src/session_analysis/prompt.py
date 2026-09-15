@@ -24,6 +24,42 @@ from src.session_analysis.record import (
 #: formatting bug.
 MAX_TRANSCRIPT_CHARS = 6000
 
+#: How much of the budget goes to the conversation's OPENING. The rest goes to
+#: its ending. Weighted toward the end on purpose — see `clip_transcript`.
+_HEAD_FRACTION = 0.4
+
+_ELISION = "\n[... middle of the conversation omitted ...]\n"
+
+
+def clip_transcript(text: str, limit: int = MAX_TRANSCRIPT_CHARS) -> str:
+    """Fit a transcript into ``limit`` characters, keeping BOTH ends.
+
+    A plain ``text[:limit]`` is the obvious thing and it is wrong for this
+    prompt. Most of what the schema asks for lives at the END of a
+    conversation — ``task_succeeded``, ``outcome_type``, ``failure_type``,
+    ``user_acknowledgment``, ``conversation_completed``, ``user_sentiment``.
+    A head-only clip hands the model the setup and hides the outcome, so a
+    long conversation's verdict is inferred from its first few turns.
+
+    It also breaks the cache's economics. Appending turns moves
+    ``conversation_end``, which correctly invalidates the cached row — but
+    with a head clip the regenerated prompt is byte-identical to the last
+    one, so the instance pays for a second call that cannot return anything
+    new.
+
+    Keeping a head and a tail costs nothing extra and fixes both: the opening
+    still carries what the user came for (``task_summary``, ``task_label``),
+    and the ending carries how it went.
+    """
+    if limit <= 0 or len(text) <= limit:
+        return text
+    budget = max(0, limit - len(_ELISION))
+    if budget == 0:
+        return text[:limit]
+    head = int(budget * _HEAD_FRACTION)
+    tail = budget - head
+    return text[:head] + _ELISION + (text[-tail:] if tail else "")
+
 SYSTEM_PROMPT = """You classify conversations between a user and an AI data assistant.
 
 You will receive one conversation transcript between BEGIN TRANSCRIPT and END
@@ -87,7 +123,7 @@ def build_prompt(record: ConversationRecord, deterministic: DeterministicFacets)
     transcript = record.transcript or ""
     truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
     if truncated:
-        transcript = transcript[:MAX_TRANSCRIPT_CHARS]
+        transcript = clip_transcript(transcript)
 
     lines = [
         "Conversation metadata (recorded by the platform, not by the assistant):",
@@ -105,7 +141,10 @@ def build_prompt(record: ConversationRecord, deterministic: DeterministicFacets)
     if deterministic.last_message_role == "tool":
         lines.append("- the conversation ended on a tool result with no assistant reply after it")
     if truncated:
-        lines.append(f"- transcript truncated to the first {MAX_TRANSCRIPT_CHARS} characters")
+        lines.append(
+            "- transcript abridged to fit: its opening and its ending are both "
+            "present, the middle is elided and marked inline"
+        )
 
     context = "\n".join(lines)
     return f"{context}\n\nBEGIN TRANSCRIPT\n{transcript}\nEND TRANSCRIPT\n"

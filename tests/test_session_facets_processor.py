@@ -209,7 +209,7 @@ def test_skips_when_conversation_end_is_unchanged(tmp_path):
 
     # Second pass with the cache primed from the first — must not re-call.
     stored = repo.rows[("analyst", "s1")]
-    repo.cache = {"s1": stored["conversation_end"]}
+    repo.cache = {"s1": (stored["conversation_end"], stored["prompt_version"])}
     result = proc.process_session(path, "alice", "sess.jsonl", conn=None)
     assert extractor.calls == 1
     assert result.items_count == 0
@@ -217,7 +217,7 @@ def test_skips_when_conversation_end_is_unchanged(tmp_path):
 
 def test_reprocesses_when_conversation_end_moved(tmp_path):
     path = _write_session(tmp_path)
-    repo = FakeRepo(cache={"s1": None})
+    repo = FakeRepo(cache={"s1": (None, 1)})
     extractor = FakeExtractor()
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
     proc.process_session(path, "alice", "sess.jsonl", conn=None)
@@ -316,3 +316,33 @@ def test_process_session_matches_the_runner_s_call_signature():
         "process_session must accept **kwargs — the session-pipeline runner "
         "passes context keywords (user_id today) to every processor"
     )
+
+
+def test_a_prompt_version_bump_reprocesses_a_cached_session(tmp_path, monkeypatch):
+    """A cached row at an OLD prompt_version must not be skipped.
+
+    The framework re-offers every file when the processor's `version` rises,
+    but if the facet cache compared only `conversation_end` the driver would
+    skip every one of them and a deliberate prompt change would rewrite
+    nothing — the bump would look like it worked and silently do nothing.
+    """
+    import src.session_analysis.record as record_mod
+
+    path = _write_session(tmp_path)
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+
+    proc.process_session(path, "alice", "sess.jsonl", None, user_id="u1")
+    assert extractor.calls == 1
+    stored = repo.rows[("analyst", "s1")]
+
+    # Same conversation, same end, same version -> skipped.
+    repo.cache = {"s1": (stored["conversation_end"], stored["prompt_version"])}
+    assert proc.process_session(path, "alice", "sess.jsonl", None, user_id="u1").items_count == 0
+    assert extractor.calls == 1
+
+    # Same conversation, same end, OLDER version -> reprocessed.
+    repo.cache = {"s1": (stored["conversation_end"], record_mod.PROMPT_VERSION - 1)}
+    assert proc.process_session(path, "alice", "sess.jsonl", None, user_id="u1").items_count == 1
+    assert extractor.calls == 2

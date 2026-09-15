@@ -191,3 +191,25 @@ def test_to_row_keys_are_stable():
         "total_cost",
     }
     assert set(row) == expected
+
+
+def test_extractor_model_reads_the_resolved_model():
+    """Provenance must name the model that RAN, not the one requested.
+
+    Every shipped provider stores its resolved model as the private
+    ``_model``; the protocol exposes no public accessor. Reading the wrong
+    attribute silently yields "" and the callers then fall back to the
+    configured pin — which is exactly the lie this helper exists to prevent,
+    and it fails invisibly, so it gets a test.
+    """
+    from connectors.llm.anthropic_provider import AnthropicExtractor
+    from src.session_analysis.llm_model import extractor_model
+
+    assert extractor_model(AnthropicExtractor(api_key="k", model="claude-test")) == "claude-test"
+
+    class PublicAttr:
+        model = "public-wins"
+        _model = "private-loses"
+
+    assert extractor_model(PublicAttr()) == "public-wins"
+    assert extractor_model(object()) == ""

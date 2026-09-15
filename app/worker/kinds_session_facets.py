@@ -38,15 +38,18 @@ from __future__ import annotations
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields
 from datetime import UTC, datetime
 from typing import Any
 
 from app.instance_config import get_session_analysis_config
+from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import FacetExtractionError, extract_facets
-from src.session_analysis.prompt import MAX_TRANSCRIPT_CHARS
-from src.session_analysis.record import ConversationRecord, Message
+from src.session_analysis.llm_model import extractor_model
+from src.session_analysis.prompt import clip_transcript
+from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +125,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         for m in raw_messages
         if isinstance(m, dict)
     )
-    transcript = "\n".join(f"{m.role}: {m.content}" for m in messages if m.content)[:MAX_TRANSCRIPT_CHARS]
+    transcript = clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content))
 
     # ``tool_name``, not ``name`` — the exported ``tool_calls_json`` entry
     # shape (``src/conversation_export.py::_tool_calls_from_parts``) is
@@ -261,7 +264,7 @@ def run_session_facets(payload: dict) -> dict:
     # ignores `session_analysis.model` — trusting cfg here would stamp every
     # `session_facets` row (and the llm_calls provenance beside it) with a
     # model that never ran, which is worse than the pin not applying.
-    model = getattr(extractor, "model", "") or cfg["model"] or "unknown"
+    model = extractor_model(extractor) or cfg["model"] or "unknown"
     if cfg["model"] and model != cfg["model"]:
         logger.warning(
             "session_analysis.model=%r could not be applied: no `ai:` block in "
@@ -302,7 +305,13 @@ def run_session_facets(payload: dict) -> dict:
     page = [record_from_conversation(conv) for conv, _key in raw_page]
     page = [r for r in page if r.thread_id]
 
-    candidates = [r for r in page if not (r.thread_id in cached and cached[r.thread_id] == r.conversation_end)]
+    # Cached rows are keyed (conversation_end, prompt_version): a prompt
+    # change must reprocess the backlog, not be skipped by a matching end.
+    candidates = [
+        r
+        for r in page
+        if cached.get(r.thread_id) != (r.conversation_end, PROMPT_VERSION)
+    ]
 
     deadline = time.monotonic() + TICK_BUDGET_SECONDS
     processed = 0
@@ -334,8 +343,28 @@ def run_session_facets(payload: dict) -> dict:
         facets_repo.upsert(result.to_row())
         return True
 
+    # Carry the worker's LLM-call labels into the pool threads. The runtime
+    # binds `job_id` (and friends) before calling this handler, and
+    # `extract_facets` merges its own workload/purpose labels onto whatever
+    # context it finds — but a ThreadPoolExecutor thread starts with a FRESH
+    # context, so without this every ledger row would carry
+    # workload/purpose/subject_id and no originating job, silently breaking
+    # "what did job j-123 cost".
+    #
+    # Re-binding the captured FIELDS rather than replaying a
+    # `contextvars.copy_context()` is deliberate: one Context object cannot be
+    # entered by several threads at once (`RuntimeError: cannot enter context:
+    # ... is already entered`), and the pool runs `max_concurrent` of them.
+    parent_labels = {
+        f.name: getattr(current_llm_context(), f.name) for f in fields(current_llm_context())
+    }
+
+    def _one_in_context(record):
+        with llm_context(**parent_labels):
+            return _one(record)
+
     with ThreadPoolExecutor(max_workers=cfg["max_concurrent"]) as pool:
-        for outcome in pool.map(_one, candidates):
+        for outcome in pool.map(_one_in_context, candidates):
             if outcome is None:
                 exhausted = True
             elif outcome:

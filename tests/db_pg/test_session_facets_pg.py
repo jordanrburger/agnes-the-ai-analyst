@@ -83,7 +83,17 @@ def test_upsert_then_read_cache_keys(pg_engine, monkeypatch):
     repo.upsert(_row("t1"))
     keys = repo.get_cache_keys("chat")
     assert "t1" in keys
-    assert keys["t1"] == datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
+    # (conversation_end, prompt_version) — the version half is what makes a
+    # deliberate prompt-version bump reprocess instead of silently matching.
+    assert keys["t1"] == (datetime(2026, 9, 1, 10, 5, tzinfo=UTC), 1)
+
+
+def test_cache_key_carries_the_prompt_version_so_a_bump_reprocesses(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", prompt_version=1))
+    assert repo.get_cache_keys("chat")["t1"][1] == 1
+    repo.upsert(_row("t1", prompt_version=2))
+    assert repo.get_cache_keys("chat")["t1"][1] == 2
 
 
 def test_upsert_is_idempotent_on_source_and_thread(pg_engine, monkeypatch):

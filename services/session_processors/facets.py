@@ -27,8 +27,9 @@ from connectors.llm.base import StructuredExtractor
 from services.session_pipeline.contract import ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
 from src.session_analysis.extract import extract_facets
-from src.session_analysis.prompt import MAX_TRANSCRIPT_CHARS
-from src.session_analysis.record import ConversationRecord, Message
+from src.session_analysis.llm_model import extractor_model
+from src.session_analysis.prompt import clip_transcript
+from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +133,7 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
             if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
                 tool_errors += 1
 
-    transcript = "\n".join(f"{m.role}: {m.content}" for m in messages if m.content)[:MAX_TRANSCRIPT_CHARS]
+    transcript = clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content))
 
     return ConversationRecord(
         source="analyst",
@@ -219,8 +220,11 @@ class FacetsProcessor:
         record = record_from_turns(turns, thread_id=thread_id)
 
         repo = self._repo_factory()
-        cached_end = repo.get_cache_keys("analyst").get(thread_id, _MISSING)
-        if cached_end is not _MISSING and cached_end == record.conversation_end:
+        # (conversation_end, prompt_version) — the version half is what makes a
+        # deliberate prompt change actually reprocess. Without it a `version`
+        # bump re-offers every file and then skips every one of them.
+        cached = repo.get_cache_keys("analyst").get(thread_id, _MISSING)
+        if cached is not _MISSING and cached == (record.conversation_end, PROMPT_VERSION):
             logger.debug("facets: %s unchanged, skipping", thread_id)
             return ProcessorResult(items_count=0)
 
@@ -269,7 +273,7 @@ def build_facets_processor() -> FacetsProcessor:
     # ignores `session_analysis.model` — trusting cfg here would stamp every
     # `session_facets` row (and the llm_calls provenance beside it) with a
     # model that never ran, which is worse than the pin not applying.
-    model = getattr(extractor, "model", "") or cfg["model"] or "unknown"
+    model = extractor_model(extractor) or cfg["model"] or "unknown"
     if cfg["model"] and model != cfg["model"]:
         logger.warning(
             "session_analysis.model=%r could not be applied: no `ai:` block in "

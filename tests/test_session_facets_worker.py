@@ -210,7 +210,7 @@ def test_cached_conversations_are_skipped_not_re_extracted(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     facets, _marks = _enable(monkeypatch, mod)
-    facets.cache = {"c0": datetime.fromisoformat("2026-09-01T10:00:00+00:00")}
+    facets.cache = {"c0": (datetime.fromisoformat("2026-09-01T10:00:00+00:00"), 1)}
     monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
     out = run_session_facets({})
     assert out["processed"] == 2
@@ -459,3 +459,33 @@ def test_extractor_config_is_none_without_an_ai_block(monkeypatch):
     # unconditionally without a `provider`/`api_key`.
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kwargs: {})
     assert mod._resolve_ai_config("pinned-model") is None
+
+
+def test_pool_threads_inherit_the_worker_s_llm_context(monkeypatch):
+    """`job_id` must survive into the ledger rows the pool threads produce.
+
+    The worker runtime binds `job_id` before calling the handler; a
+    ThreadPoolExecutor thread otherwise starts with a fresh context, so
+    `extract_facets` would merge its workload labels onto an empty one and
+    every row would lose its originating job.
+    """
+    import app.worker.kinds_session_facets as mod
+    from src.observability.llm_context import current_llm_context, llm_context
+
+    _enable(monkeypatch, mod, max_concurrent=3)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
+
+    seen: list[str | None] = []
+    real_extract = mod.extract_facets
+
+    def _capture(record, extractor, *, model):
+        seen.append(current_llm_context().job_id)
+        return real_extract(record, extractor, model=model)
+
+    monkeypatch.setattr(mod, "extract_facets", _capture)
+
+    with llm_context(job_id="j-123"):
+        run_session_facets({})
+
+    assert seen, "no extractions ran"
+    assert set(seen) == {"j-123"}, f"job_id lost in pool threads: {seen}"
