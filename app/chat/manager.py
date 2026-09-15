@@ -12,7 +12,9 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
+from typing import NamedTuple
 from uuid import uuid4
 
 # `runner` is imported for the stdin-protocol constants it defines (the
@@ -513,6 +515,48 @@ class LiveSession:
 #: is not one: it means the turn ended before anyone answered, which the
 #: card's own retirement already says and the tool row has nothing to add to.
 _RECORDED_APPROVAL_DECISIONS = frozenset({"allow", "allow_session", "deny", "timeout", runner.UNATTENDED})
+
+#: Bound on one stdin delivery of an approval decision / question answer.
+#: These writes run on an HTTP route's own event loop; `await drain()` against
+#: a sandbox whose pipe is full blocks it for as long as the peer stays stuck,
+#: so a decision nobody can deliver must cost 5 seconds, not the request
+#: (spec Decision 3). `write()` fills the transport buffer synchronously and
+#: only `drain()` awaits, so a timeout here never leaves a HALF-WRITTEN line
+#: on the runner's stdin — the bytes are already whole in the buffer and flush
+#: when the peer recovers.
+_STDIN_DELIVERY_TIMEOUT_S = 5.0
+
+
+class DeliveryOutcome(StrEnum):
+    """What the manager OBSERVED while routing one human answer.
+
+    Never a claim that the decision was applied: the manager cannot prove a
+    runner is still parked on that request, and the answer routes say so
+    (`delivered` is acceptance, not application — spec Decision 4).
+    """
+
+    #: Written to the owning runner's stdin and drained.
+    ACCEPTED_LOCAL = "accepted_local"
+    #: Handed to the inbound control stream for the gateway that owns the session.
+    PUBLISHED = "published"
+    #: No live runner here and no other gateway owns the session — the pending
+    #: request died with it.
+    NO_DESTINATION = "no_destination"
+    #: A destination existed and the write/publish failed, or the destination
+    #: rejected the id outright (see `Delivery.reason`).
+    FAILED = "failed"
+
+
+class Delivery(NamedTuple):
+    """`DeliveryOutcome` plus the optional machine-readable reason a FAILED
+    outcome carries (`"unknown_request"` — spec Decision 5)."""
+
+    outcome: DeliveryOutcome
+    reason: str | None = None
+
+    @property
+    def delivered(self) -> bool:
+        return self.outcome in (DeliveryOutcome.ACCEPTED_LOCAL, DeliveryOutcome.PUBLISHED)
 
 
 def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
@@ -3180,7 +3224,7 @@ class ChatManager:
         decision: str,
         *,
         sender_email: str | None = None,
-    ) -> None:
+    ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
         Owner path: one ``approval_decision`` stdin frame (no turn-state
@@ -3189,6 +3233,15 @@ class ChatManager:
         stream (``command="approval"``) so the owning gateway's consumer
         delivers it — same mechanism as remote kill/cancel. Unknown or
         invalid decisions harden to "deny". Audited either way.
+
+        Returns a :class:`Delivery` describing what the manager OBSERVED —
+        ``accepted_local`` (written and drained), ``published`` (handed to
+        another gateway), ``no_destination`` (no live runner and nobody else
+        owns the session), or ``failed`` (a destination existed but the write/
+        publish failed, or — for a duck-typed ``knows_approval`` handle — the
+        id was already gone). This is acceptance, never proof of application:
+        the manager cannot see whether the runner is still parked on that
+        request (spec Decision 4).
         """
         if decision not in ("allow", "allow_session", "deny"):
             decision = "deny"
@@ -3199,8 +3252,18 @@ class ChatManager:
         )
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None:
-            await self._deliver_local_approval(live, request_id, decision)
-            return
+            # Ask the handle first, when it can answer: the engine provider
+            # drops an id it no longer holds (a duplicate, or a card this turn
+            # never raised) without posting anything upstream, so writing to
+            # stdin and reporting `accepted_local` would be a lie the route
+            # then repeats to its caller (spec Decision 5). The native runner
+            # handle has no such method, and there a duplicate is a harmless
+            # no-op at the gate — its `delivered: true` is honest.
+            knows = getattr(live.handle, "knows_approval", None)
+            if knows is not None and not knows(request_id):
+                return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+            ok = await self._deliver_local_approval(live, request_id, decision)
+            return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
         # + send_user_message owner check). Otherwise the session is dead or
@@ -3232,11 +3295,13 @@ class ChatManager:
                     chat_id,
                     owner,
                 )
-            return
+                return Delivery(DeliveryOutcome.FAILED)
+            return Delivery(DeliveryOutcome.PUBLISHED)
         logger.info(
             "approval decision for %s dropped — no live runner and no other gateway owns it",
             chat_id,
         )
+        return Delivery(DeliveryOutcome.NO_DESTINATION)
 
     async def _install_runner(self, live: LiveSession, handle) -> None:
         """Point the session at a new runner process (or at none).
@@ -3331,26 +3396,39 @@ class ChatManager:
         else:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
 
-    async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> None:
+    async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:
+        """Write one ``approval_decision`` frame to the runner's stdin.
+
+        Returns whether the write reached the pipe. It used to swallow the
+        failure and return ``None``, which is fine for the WebSocket caller
+        (the gate's own timeout is the backstop) but leaves an HTTP answer
+        route unable to tell a delivered decision from a lost one — so the
+        outcome is propagated and the callers decide what to do with it
+        (spec Decision 3).
+        """
         payload = json.dumps({"type": "approval_decision", "request_id": request_id, "decision": decision}) + "\n"
-        try:
+
+        async def _write() -> None:
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+
+        try:
+            await asyncio.wait_for(_write(), timeout=_STDIN_DELIVERY_TIMEOUT_S)
         except Exception:
-            # Same posture as the cross-gateway forward: this runs on the
-            # WebSocket reader path, so a sandbox that died or was paused
-            # between rendering the card and the click must cost the answer,
-            # not the user's chat window. The gate's own timeout resolves the
-            # pending request either way (review finding on #1145).
+            # Same posture as the cross-gateway forward: a sandbox that died
+            # or was paused between rendering the card and the click must cost
+            # the answer, not the caller's chat window. The gate's own timeout
+            # resolves the pending request either way.
             logger.warning(
                 "approval decision for %s could not be written to the sandbox; "
                 "the pending request will fall through to the gate's own timeout",
                 live.chat_id,
                 exc_info=True,
             )
-            return
+            return False
         live.last_activity = datetime.now(UTC)
+        return True
 
     @staticmethod
     def _harden_question_answers(answers) -> dict | None:
@@ -3380,7 +3458,7 @@ class ChatManager:
         answers: dict | None = None,
         dismissed: bool = False,
         sender_email: str | None = None,
-    ) -> None:
+    ) -> Delivery:
         """Route a user's answer to a pending AskUserQuestion card to
         ``chat_id``'s runner.
 
@@ -3392,6 +3470,12 @@ class ChatManager:
         here. Audited without the answer text (an "Other" answer is free
         text the user typed; the request_id ties the audit row to the
         question if needed).
+
+        Returns a :class:`Delivery`, same acceptance-not-application contract
+        as :meth:`deliver_approval_decision` (spec Decision 4). No
+        ``knows_*`` probe here: the engine's question path already claims
+        membership in ``_resolve_question``, and a question id sent to this
+        route is simply unknown to the handle either way.
         """
         clean = self._harden_question_answers(answers)
         if clean is None:
@@ -3407,10 +3491,10 @@ class ChatManager:
         )
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None:
-            await self._deliver_local_question(
+            ok = await self._deliver_local_question(
                 live, request_id, answers=None if dismissed else clean, dismissed=dismissed
             )
-            return
+            return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner — forward only when another gateway positively owns
         # the session (same posture as deliver_approval_decision).
         try:
@@ -3436,11 +3520,13 @@ class ChatManager:
                     chat_id,
                     owner,
                 )
-            return
+                return Delivery(DeliveryOutcome.FAILED)
+            return Delivery(DeliveryOutcome.PUBLISHED)
         logger.info(
             "question answer for %s dropped — no live runner and no other gateway owns it",
             chat_id,
         )
+        return Delivery(DeliveryOutcome.NO_DESTINATION)
 
     async def _deliver_local_question(
         self,
@@ -3450,10 +3536,15 @@ class ChatManager:
         answers: dict | None = None,
         dismissed: bool = False,
         unattended: bool = False,
-    ) -> None:
+    ) -> bool:
         """Write one ``question_answer`` frame to the runner's stdin.
+
         ``unattended`` is manager-originated only (see
-        :meth:`_resolve_if_unattended`) — client input can never set it."""
+        :meth:`_resolve_if_unattended`) — client input can never set it.
+        Returns whether the write reached the pipe (see
+        :meth:`_deliver_local_approval`'s docstring for why this is
+        propagated rather than swallowed — spec Decision 3).
+        """
         frame: dict = {"type": "question_answer", "request_id": request_id}
         if unattended:
             frame["unattended"] = True
@@ -3462,10 +3553,14 @@ class ChatManager:
         else:
             frame["answers"] = answers
         payload = json.dumps(frame) + "\n"
-        try:
+
+        async def _write() -> None:
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+
+        try:
+            await asyncio.wait_for(_write(), timeout=_STDIN_DELIVERY_TIMEOUT_S)
         except Exception:
             # Same posture as _deliver_local_approval: the QuestionGate's own
             # timeout resolves the pending request if the write is lost.
@@ -3475,8 +3570,9 @@ class ChatManager:
                 live.chat_id,
                 exc_info=True,
             )
-            return
+            return False
         live.last_activity = datetime.now(UTC)
+        return True
 
     async def handle_delegation(
         self,

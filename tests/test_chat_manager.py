@@ -4769,3 +4769,170 @@ def test_a_resolved_approval_is_recorded_on_the_tool_call_it_gated():
     # Denials and timeouts are recorded too — the row says what happened.
     _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "timeout"})
     assert buffer[1]["approval"] == "timeout"
+
+
+def test_local_approval_delivery_reports_accepted_local(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert result.delivered is True
+        assert result.reason is None
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
+        ]
+
+    asyncio.run(_run())
+
+
+def test_a_failed_stdin_write_reports_failed_not_accepted(manager: ChatManager):
+    """The local helper used to swallow the exception and return None, so the
+    caller could not tell a delivered decision from a lost one (spec
+    Decision 3)."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        class _DeadStdin:
+            def write(self, b):
+                raise BrokenPipeError("sandbox went away")
+
+            async def drain(self):
+                return None
+
+        class _DeadHandle:
+            stdin = _DeadStdin()
+
+        live.handle = _DeadHandle()
+        result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.delivered is False
+
+    asyncio.run(_run())
+
+
+def test_a_stalled_drain_is_bounded_and_reports_failed(manager: ChatManager, monkeypatch):
+    """`await drain()` against a sandbox whose pipe is full blocks the HTTP
+    route's own event loop for as long as the peer stays stuck. Bounded by
+    `_STDIN_DELIVERY_TIMEOUT_S` (spec Decision 3)."""
+
+    async def _run():
+        import app.chat.manager as manager_mod
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        monkeypatch.setattr(manager_mod, "_STDIN_DELIVERY_TIMEOUT_S", 0.05)
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        class _StalledStdin:
+            def write(self, b):
+                return None
+
+            async def drain(self):
+                await asyncio.sleep(30)
+
+        class _StalledHandle:
+            stdin = _StalledStdin()
+
+        live.handle = _StalledHandle()
+        started = asyncio.get_running_loop().time()
+        result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert asyncio.get_running_loop().time() - started < 5.0
+
+    asyncio.run(_run())
+
+
+def test_no_live_runner_and_no_owner_reports_no_destination(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        result = await manager.deliver_approval_decision("no-such-session", "appr-1", "deny", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.NO_DESTINATION
+        assert result.delivered is False
+
+    asyncio.run(_run())
+
+
+def test_an_engine_id_the_handle_no_longer_holds_reports_unknown_request(manager: ChatManager):
+    """Decision 5: the engine provider drops an unknown/duplicate id locally.
+    The manager asks the handle first (duck-typed `knows_approval`) so the
+    route reports the drop instead of an `accepted_local` for a decision that
+    goes nowhere."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        real_handle = live.handle
+
+        class _EngineHandle:
+            stdin = real_handle.stdin
+
+            def knows_approval(self, request_id: str) -> bool:
+                return request_id == "call-live"
+
+        live.handle = _EngineHandle()
+        result = await manager.deliver_approval_decision(s.id, "call-gone", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.reason == "unknown_request"
+        assert _approval_decisions_written(real_handle) == [], "a dropped decision must not reach stdin"
+
+        ok = await manager.deliver_approval_decision(s.id, "call-live", "allow", sender_email="u@x")
+        assert ok.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
+def test_question_answer_delivery_reports_accepted_local(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        result = await manager.deliver_question_answer(
+            s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        written = [
+            json.loads(line)
+            for line in b"".join(live.handle._stdin_buf).decode().splitlines()
+            if line.strip()
+        ]
+        assert written == [
+            {"type": "question_answer", "request_id": "ques-1", "answers": {"Which environment?": "staging"}}
+        ]
+
+    asyncio.run(_run())
+
+
+def test_unattended_resolution_still_works_when_delivery_reports(manager: ChatManager):
+    """`_resolve_if_unattended` ignores the new return value — the API-origin
+    fast deny must be unchanged."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", StreamingSink(), surface=Surface.API.value
+        )
+        await _pump_one_approval_request(manager, live)
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}
+        ]
+
+    asyncio.run(_run())
