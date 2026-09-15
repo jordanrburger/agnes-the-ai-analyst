@@ -154,35 +154,20 @@
          what the JS below reads/listens on (fResource.value / 'change'),
          plus the resource-detail-panel "Filter to this resource type"
          button (openPanel()). #}
+      {# Built at runtime from the facets endpoint's `resource_prefixes`
+         bucket, exactly like #f-user / #f-action / #f-source above. It was a
+         hand-written list, in TWO copies (the native select and the paired
+         dropdown, kept in step by hand), and it carried neither `grant:` nor
+         `group:` — the prefixes every RBAC write is logged under
+         (app/api/access.py) — on a page whose own copy advertises that it
+         records them. An observed-prefix list cannot go stale that way. #}
       <select id="f-resource" class="obs-select ds-dropdown-native" aria-label="Filter by resource type">
         <option value="">Any</option>
-        <option value="table:">Tables</option>
-        <option value="knowledge_item:">Knowledge items</option>
-        <option value="marketplace:">Marketplaces</option>
-        <option value="store_submission:">Store submissions</option>
-        <option value="store_entity:">Store entities</option>
-        <option value="store_upload:">Store uploads</option>
-        <option value="user:">Users</option>
-        <option value="token:">Tokens</option>
-        <option value="job:">Scheduled jobs</option>
-        <option value="memory_domain_suggestion:">Memory domain suggestions</option>
       </select>
       {{ ds.dropdown(
         id='f-resource-dd', target='f-resource',
         aria_label='Filter by resource type', selected='',
-        options=[
-          {'value': '', 'label': 'Any'},
-          {'value': 'table:', 'label': 'Tables'},
-          {'value': 'knowledge_item:', 'label': 'Knowledge items'},
-          {'value': 'marketplace:', 'label': 'Marketplaces'},
-          {'value': 'store_submission:', 'label': 'Store submissions'},
-          {'value': 'store_entity:', 'label': 'Store entities'},
-          {'value': 'store_upload:', 'label': 'Store uploads'},
-          {'value': 'user:', 'label': 'Users'},
-          {'value': 'token:', 'label': 'Tokens'},
-          {'value': 'job:', 'label': 'Scheduled jobs'},
-          {'value': 'memory_domain_suggestion:', 'label': 'Memory domain suggestions'},
-        ],
+        options=[{'value': '', 'label': 'Any'}],
       ) }}
     </div>
     <div class="obs-filter obs-filter-grow">
@@ -369,7 +354,15 @@
   }
   function buildTimelineUrl(cursor) {
     const p = filterParams();
-    if (cursor) { p.set('cursor_ts', cursor.ts); p.set('cursor_id', cursor.id); }
+    if (cursor) {
+      p.set('cursor_ts', cursor.ts);
+      p.set('cursor_id', cursor.id);
+      // Pin the window to the floor the FIRST page computed. since_minutes
+      // above is recomputed fresh on every request, so without this a page
+      // fetched minutes after the first can silently drop a row that sat
+      // near the edge of the original window.
+      if (cursor.since_ts) p.set('since_ts', cursor.since_ts);
+    }
     p.set('limit', '50');
     return '/api/admin/activity?' + p.toString();
   }
@@ -389,8 +382,17 @@
     fillSelect(fSrc, (d.sources || []).map(s => s.value), state.source, v => ({
       value: v, label: v + ' (' + (d.sources.find(s => s.value === v) || {}).count + ')',
     }));
+    // The prefix is the filter's own unit (`grant:`), so the option VALUE
+    // keeps its colon; the label drops it and unpicks the underscores,
+    // because "grant (12)" is what a reader is looking for in a list. No
+    // display-name map: one would be a hand-written list again, one rename
+    // away from the drift this replaced.
+    fillSelect(fResource, d.resource_prefixes || [], state.resource_prefix, p => ({
+      value: p.value,
+      label: p.value.replace(/:$/, '').replace(/_/g, ' ') + ' (' + p.count + ')',
+    }), v => v.replace(/:$/, '').replace(/_/g, ' '));
   }
-  function fillSelect(sel, items, current, mk) {
+  function fillSelect(sel, items, current, mk, missingLabel) {
     while (sel.options.length > 1) sel.remove(1);
     items.forEach(it => {
       const m = typeof it === 'string' ? mk(it) : mk(it);
@@ -398,7 +400,23 @@
       o.value = m.value; o.textContent = m.label;
       sel.appendChild(o);
     });
-    if (current) sel.value = current;
+    if (current) {
+      // Every facet bucket honours the OTHER active filters, so the value
+      // this select is currently ON can be missing from the rebuilt list —
+      // pick `grant:`, then a user with no grant events. Assigning an absent
+      // value is a silent no-op: the <select> stays on "Any" while `state`
+      // keeps sending the filter on every request, so the control says a
+      // filter is off while it is on. Re-add it as a zero-count option
+      // instead. Clearing `state` here would be the other way out, but that
+      // changes results the reader never asked to change.
+      if (!Array.prototype.some.call(sel.options, o => o.value === current)) {
+        const o = document.createElement('option');
+        o.value = current;
+        o.textContent = (missingLabel ? missingLabel(current) : current) + ' (0)';
+        sel.appendChild(o);
+      }
+      sel.value = current;
+    }
     syncObsFacetDropdown(sel);
   }
 
@@ -406,7 +424,7 @@
   // select's own freshly-set <option>s, then re-runs ds_dropdown.js's init
   // via the exported `dsDropdownInit` hook — needed because fillSelect()
   // above rebuilds the whole option list (not just its selection), unlike
-  // f-result/f-resource's static lists which syncDropdownFromSelect handles
+  // f-result's static list, which syncDropdownFromSelect handles
   // by mutating the EXISTING items in place. The button is rebuilt too, not
   // just the menu: init() isn't idempotent for its per-element listeners, so
   // leaving the same persisting <button> node across two init() calls (one
@@ -726,25 +744,37 @@
       panel.hidden = true; writeUrl(); refreshAll();
     };
     // "Filter to this resource type": derives the prefix (everything before
-    // the first ":") and only shows when the row's resource has that shape.
-    // Singleton resources like "manifest" or "auth" don't carry a prefix,
-    // so the button stays hidden — pivoting on them isn't useful.
+    // the first ":"). Singleton resources like "manifest" or "auth" don't
+    // carry a prefix, so the button stays hidden — pivoting on them isn't
+    // useful.
+    //
+    // It used to ALSO hide itself when the dropdown held no matching option,
+    // which made the pivot disappear on exactly the rows somebody came for:
+    // the option list was hand-written and had no `grant:`/`group:` entry, so
+    // clicking an RBAC write offered no way to see the rest of them. The
+    // dropdown is built from observed prefixes now, so the miss should not
+    // happen — and when it does (a window whose facets have not landed yet,
+    // or a prefix past the facet cap), the option is created rather than the
+    // control withdrawn. A <select> cannot hold a value it has no option
+    // for, so this is what makes the click actually take.
     const resourceBtn = $('obs-panel-filter-resource');
     const colonIdx = (r.resource || '').indexOf(':');
     if (colonIdx > 0) {
       const prefix = r.resource.slice(0, colonIdx + 1);
-      const opt = fResource.querySelector('option[value="' + prefix + '"]');
-      if (opt) {
-        resourceBtn.hidden = false;
-        resourceBtn.onclick = () => {
-          state.resource_prefix = prefix;
-          fResource.value = prefix;
-          syncDropdownFromSelect(fResource);
-          panel.hidden = true; writeUrl(); refreshAll();
-        };
-      } else {
-        resourceBtn.hidden = true;
-      }
+      resourceBtn.hidden = false;
+      resourceBtn.onclick = () => {
+        if (!fResource.querySelector('option[value="' + prefix + '"]')) {
+          const o = document.createElement('option');
+          o.value = prefix;
+          o.textContent = prefix.replace(/:$/, '').replace(/_/g, ' ');
+          fResource.appendChild(o);
+          syncObsFacetDropdown(fResource);
+        }
+        state.resource_prefix = prefix;
+        fResource.value = prefix;
+        syncDropdownFromSelect(fResource);
+        panel.hidden = true; writeUrl(); refreshAll();
+      };
     } else {
       resourceBtn.hidden = true;
     }

@@ -541,7 +541,15 @@ function _sharepointIdentityLine(config) {
   bits.push(tenantId ? `<code>${_esc(tenantId.slice(0, 8))}…</code>` : "(no tenant configured)");
   const scopes = Array.isArray(config.scopes) ? config.scopes : [];
   if (scopes.length) {
-    const sites = new Set(scopes.map((s) => String((s && s.display_path) || "").split(" / ")[0]));
+    // `display_path` has two producers with DIFFERENT separators: Graph
+    // search joins with " / " (connectors/sharepoint/graph_client.py), while
+    // a child scope is built as `parent/child` with a bare "/"
+    // (acl_sync.py). Splitting on " / " alone therefore left the bare-"/"
+    // paths whole, so every path counted as its own site and a connection
+    // with ONE site could read "388 scopes · 388 sites" on the card.
+    // Splitting on "/" and trimming handles both, and is exactly what the
+    // server's own `scope_rel_root` does with the same field.
+    const sites = new Set(scopes.map((s) => String((s && s.display_path) || "").split("/")[0].trim()).filter(Boolean));
     const siteLabel = sites.size === 1 ? [...sites][0] : `${sites.size} sites`;
     bits.push(`${scopes.length} scope${scopes.length === 1 ? "" : "s"} · ${_esc(siteLabel)}`);
   } else {
@@ -784,16 +792,160 @@ async function _spLoadScopesAndAccess(connId) {
   }
 }
 
+/* Per-connection view state for the scopes table: which parent folders are
+   expanded, and the current filter text. Kept out of the DOM so a re-render
+   (a filter keystroke, a group toggle) rebuilds from `_spScopesCache`
+   instead of hiding hundreds of rows that were built anyway. */
+const _spScopesView = {};
+
+function _spScopesViewState(connId) {
+  if (!_spScopesView[connId]) _spScopesView[connId] = { open: new Set(), q: "" };
+  return _spScopesView[connId];
+}
+
+/* The parent folder a scope hangs under — its path minus the last segment.
+   "Clients/Region One/Acme Corp" groups under "Clients/_Private
+   Equity"; "Clients/Region Two" under "Clients". */
+function _spScopeGroupKey(s) {
+  const parts = String((s && s.display_path) || "").split("/").filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+}
+
+function _spScopeLeafName(s) {
+  const parts = String((s && s.display_path) || "").split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : s.source_scope_id || "";
+}
+
+/* Columns whose value is the SAME on every scope say nothing per row — they
+   are a property of the connection wearing a table column. On a real
+   instance this is most of the table: 388 folders, and all 388 identical on
+   Since / Access / Anonymize, so 1 164 cells repeated one fact three times.
+   Report each such fact ONCE above the table and drop its column; a column
+   whose rows actually differ stays, so a mixed connection loses nothing. */
+function _spScopeUniformColumns(scopes) {
+  const cols = [
+    { key: "since", label: "Crawl filter", render: _spScopeMinModifiedBadge,
+      blank: "none — the whole folder" },
+    { key: "access", label: "Access", render: _spAccessBadge, blank: "unset" },
+    { key: "anonymize", label: "Anonymize", render: _spAnonymizeBadge, blank: "none" },
+  ];
+  const uniform = {};
+  if (scopes.length < 2) return uniform;
+  for (const col of cols) {
+    const rendered = new Set(scopes.map((s) => col.render(s)));
+    if (rendered.size === 1) {
+      const only = [...rendered][0];
+      // An em dash or an empty badge is "nothing set" — say that in words
+      // rather than hoisting a dash nobody can read as a fact.
+      // A dropped column must still SAY what it dropped: every row being
+      // "not anonymized" is a fact about the connection, and hiding both
+      // the column and the words leaves the reader unable to tell the
+      // feature is even off rather than missing.
+      const isBlank = !only || only === "&mdash;";
+      uniform[col.key] = { label: col.label, html: isBlank ? _esc(col.blank) : only, blank: isBlank };
+    }
+  }
+  return uniform;
+}
+
 function _spScopesTableHtml(connId, scopes) {
   if (!scopes.length) return `<div class="ds-empty">No confirmed scopes yet.</div>`;
-  const rows = scopes.map((s) => _spScopeTableRowHtml(connId, s)).join("");
+  const uniform = _spScopeUniformColumns(scopes);
+  const facts = Object.keys(uniform)
+    .map((k) => `<span class="sp-scopes__fact"><span class="sp-scopes__fact-k">${_esc(uniform[k].label)}</span> ${uniform[k].html}</span>`)
+    .join("");
+  const summary = facts
+    ? `<p class="sp-scopes__uniform">Same on all ${scopes.length} folders: ${facts}</p>`
+    : "";
+  // A handful of folders reads fine as one flat list; the filter and the
+  // grouping only start paying for themselves when the list stops fitting
+  // on screen.
+  const filter = scopes.length > 12
+    ? `<div class="sp-scopes__filterbar">
+         <input type="search" class="sp-scopes__filter" id="sp-scopes-filter-${_esc(connId)}"
+                placeholder="Filter folders…" aria-label="Filter folders"
+                value="${_esc(_spScopesViewState(connId).q)}"
+                oninput="spScopesFilterChanged('${_esc(connId)}')">
+       </div>`
+    : "";
+  return `${summary}${filter}<div id="sp-scopes-list-${_esc(connId)}">${_spScopesListHtml(connId, scopes, uniform)}</div>`;
+}
+
+/* The list itself — rebuilt on every filter keystroke and group toggle. */
+function _spScopesListHtml(connId, scopes, uniform) {
+  const st = _spScopesViewState(connId);
+  const q = st.q.trim().toLowerCase();
+  const matched = q
+    ? scopes.filter((s) => String(s.display_path || "").toLowerCase().includes(q))
+    : scopes;
+  if (!matched.length) {
+    return `<div class="ds-empty">No folder matches “${_esc(st.q)}”.</div>`;
+  }
+  // Flat for a short list, and flat while filtering — a search result is
+  // already the answer, and hiding it behind a group the reader then has to
+  // open would undo the search.
+  if (matched.length <= 12 || q) {
+    return _spScopesTableShellHtml(connId, matched, uniform, { showFullPath: true });
+  }
+  const groups = new Map();
+  for (const s of matched) {
+    const key = _spScopeGroupKey(s);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  const keys = [...groups.keys()].sort((a, b) => a.localeCompare(b));
+  return keys
+    .map((key) => {
+      const rows = groups.get(key);
+      const open = st.open.has(key);
+      const label = key || "(top level)";
+      return `
+      <div class="sp-scopes__group">
+        <button type="button" class="sp-scopes__group-head" aria-expanded="${open}"
+                onclick="spScopesToggleGroup('${_esc(connId)}', '${_esc(key)}')">
+          <span class="sp-scopes__group-caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
+          <span class="sp-scopes__group-name">${_esc(label)}</span>
+          <span class="sp-scopes__group-count">${rows.length}</span>
+        </button>
+        ${open ? _spScopesTableShellHtml(connId, rows, uniform, { showFullPath: false }) : ""}
+      </div>`;
+    })
+    .join("");
+}
+
+function _spScopesTableShellHtml(connId, scopes, uniform, opts) {
+  const heads = ["<th>Folder</th>"];
+  if (!uniform.since) heads.push("<th>Since</th>");
+  heads.push("<th>Collection</th>");
+  if (!uniform.access) heads.push("<th>Access</th>");
+  if (!uniform.anonymize) heads.push("<th>Anonymize</th>");
+  heads.push("<th></th>");
+  const rows = scopes.map((s) => _spScopeTableRowHtml(connId, s, uniform, opts)).join("");
   return `
   <table class="sp-scopes">
-    <thead>
-      <tr><th>Folder</th><th>Since</th><th>Collection</th><th>Access</th><th>Anonymize</th><th></th></tr>
-    </thead>
+    <thead><tr>${heads.join("")}</tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
+}
+
+function spScopesToggleGroup(connId, key) {
+  const st = _spScopesViewState(connId);
+  if (st.open.has(key)) st.open.delete(key);
+  else st.open.add(key);
+  _spScopesRerender(connId);
+}
+
+function spScopesFilterChanged(connId) {
+  const el = document.getElementById(`sp-scopes-filter-${connId}`);
+  _spScopesViewState(connId).q = el ? el.value : "";
+  _spScopesRerender(connId);
+}
+
+function _spScopesRerender(connId) {
+  const host = document.getElementById(`sp-scopes-list-${connId}`);
+  const scopes = _spScopesCache[connId] || [];
+  if (!host) return;
+  host.innerHTML = _spScopesListHtml(connId, scopes, _spScopeUniformColumns(scopes));
 }
 
 function _spAccessBadge(s) {
@@ -815,12 +967,17 @@ function _spAnonymizeBadge(s) {
     : `<span class="ds-badge badge-warn">Requested</span>`;
 }
 
-function _spScopeTableRowHtml(connId, s) {
+function _spScopeTableRowHtml(connId, s, uniform, opts) {
   const id = s.source_scope_id || "";
   const rowKey = `${connId}::${id}`;
-  return `
-  <tr>
-    <td><button type="button" class="ds-sp-scope-row" onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">${_esc(s.display_path || id)}</button></td>
+  uniform = uniform || {};
+  // Inside a group the parent folder is already the heading above the table,
+  // so repeating it on every row buries the one part that differs. Filtered
+  // and flat lists keep the full path — there is no heading to read it from.
+  const showFull = !opts || opts.showFullPath !== false;
+  const name = showFull ? (s.display_path || id) : _spScopeLeafName(s);
+  const nameTitle = showFull ? "" : ` title="${_esc(s.display_path || id)}"`;
+  const sinceCell = uniform.since ? "" : `
     <td>
       <span class="sp-scope-since-view" id="sp-scope-since-view-${_esc(rowKey)}">
         ${_spScopeMinModifiedBadge(s)}
@@ -837,10 +994,14 @@ function _spScopeTableRowHtml(connId, s) {
         <button type="button" class="btn btn-sm btn-primary" onclick="saveSpScopeSince('${_esc(connId)}', '${_esc(id)}')">Save</button>
         <button type="button" class="btn btn-sm btn-secondary" onclick="toggleSpScopeSinceEdit('${_esc(connId)}', '${_esc(id)}')">Cancel</button>
       </span>
-    </td>
+    </td>`;
+  return `
+  <tr>
+    <td><button type="button" class="ds-sp-scope-row"${nameTitle} onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">${_esc(name)}</button></td>
+    ${sinceCell}
     <td>${s.collection ? `<a href="/library/${_esc(s.collection.slug)}">${_esc(s.collection.name)}</a>` : `<span class="ds-badge badge-unset">no collection yet</span>`}</td>
-    <td>${_spAccessBadge(s)}</td>
-    <td>${_spAnonymizeBadge(s)}</td>
+    ${uniform.access ? "" : `<td>${_spAccessBadge(s)}</td>`}
+    ${uniform.anonymize ? "" : `<td>${_spAnonymizeBadge(s)}</td>`}
     <td><button type="button" class="btn btn-sm btn-secondary" onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">Edit folder&hellip;</button></td>
   </tr>`;
 }
@@ -3710,8 +3871,16 @@ async function registerSelected(connId, errElId) {
         }),
       });
       if (r.ok || r.status === 201) {
-        statusEl.textContent = "✓ registered";
-        statusEl.className = "ds-table-status ok";
+        // TCRD-277 item 2: the ticket's own defect is Keboola-shaped — a
+        // fresh instance registering a keboola table with no keboola
+        // connection configured answers `registered_unverified`, not
+        // `registered`. This picker is the surface an admin actually hits
+        // that scenario on, so it gets the distinct badge, not a silent
+        // fallthrough to the verified "✓ registered" style.
+        const rb = await r.json().catch(() => ({}));
+        const unverified = rb && rb.status === "registered_unverified";
+        statusEl.textContent = unverified ? "✓ registered (unverified)" : "✓ registered";
+        statusEl.className = "ds-table-status " + (unverified ? "warn" : "ok");
         cb.disabled = true;
         if (modeSel) modeSel.disabled = true;
         if (nameInput) nameInput.disabled = true;
@@ -3917,6 +4086,12 @@ function _updateSfAuthUI() {
    2026-08-26-derived-connection-model.md). */
 let _sfConnId = null;
 
+/* The `auth_type` the loaded row actually carries, or null when there is no
+   row yet (a new connection, where no credential is stored under either
+   mode). Compared against the dropdown at save time — see the guard in
+   `_saveSnowflakeAndContinue`. */
+let _sfStoredAuthType = null;
+
 /* The connection's own vault slot (`kind="storage"`) holds ONE secret at a
    time — whichever auth_type is active. Both the password and key-pair
    badges below read the SAME status: there is nothing to tell apart, unlike
@@ -3936,12 +4111,39 @@ async function _loadSfConfigAndStatus() {
       document.getElementById("ds-sf-database").value = sf.database || "";
       document.getElementById("ds-sf-warehouse").value = sf.warehouse || "";
       document.getElementById("ds-sf-role").value = sf.role || "";
-      document.getElementById("ds-sf-auth-type").value = sf.auth_type || "password";
+      /* An EXISTING row keeps whatever it actually says, and an absent
+         `auth_type` on one IS password — that is how every resolver reads it
+         (connectors/snowflake/settings.py, src/connection_specs.py), so
+         defaulting it to key_pair here would misreport a live password
+         connection and rotate its credential into the wrong slot. With no row
+         at all this is a NEW connection, which defaults to key_pair with the
+         template (#2438). */
+      document.getElementById("ds-sf-auth-type").value = row ? sf.auth_type || "password" : "key_pair";
       _updateSfAuthUI();
+      /* The STORED mode, remembered so the save can tell a mode SWITCH from
+         an edit within one mode. The connection's single storage slot holds
+         whichever credential the stored mode uses, so after a switch the
+         stored secret is the OTHER mode's — see `_sfStoredAuthType`'s use in
+         the save guard. */
+      _sfStoredAuthType = row ? sf.auth_type || "password" : null;
       const hasSecret = !!(row && row.has_secret);
+      /* Both modes read the SAME `has_secret`, because the row has one
+         storage slot and the API cannot say which kind of credential is in
+         it. That is fine for rendering a badge and NOT fine as a
+         save-time guard on its own — hence the mode-switch check below. */
       _sfCredStatus = {
         password: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
         key: { source: hasSecret ? "vault" : "unset", has_value: hasSecret },
+        /* The passphrase has its OWN slot, so unlike the two above this is
+           not a guess from a shared flag. It carries THREE states, not two:
+           the slot exists-and-is-EMPTY to mean "this key is not encrypted",
+           which is what suppresses the instance-wide fallback. Reading mere
+           row existence showed a stored passphrase for an unencrypted key
+           and warned that rotating would clear one that does not exist
+           (Devin Review on #2438's PR, twice: first that the field was
+           never read at all, then that reading it as a boolean lost the
+           third state). */
+        passphrase: { state: (row && row.passphrase_state) || "absent" },
       };
       _sfConfigLoaded = true;
     } catch (e) {
@@ -3950,6 +4152,43 @@ async function _loadSfConfigAndStatus() {
   }
   _renderSfCredStatus(hostPassword, "password");
   _renderSfCredStatus(hostKey, "key");
+  _renderSfPassphraseStatus();
+}
+
+/* The passphrase gets its own renderer rather than a third `kind` in
+   `_renderSfCredStatus`: that one's empty state is a warning ("nothing can
+   query until it's stored"), which is wrong for a field that is optional by
+   design — an unencrypted key legitimately has none. The states this has to
+   tell apart are "this connection stores one", "one is typed and will
+   replace it", and "none stored", and only the last is ordinary. */
+function _renderSfPassphraseStatus() {
+  const host = document.getElementById("ds-sfcred-passphrase");
+  if (!host) return;
+  const state = (_sfCredStatus && _sfCredStatus.passphrase && _sfCredStatus.passphrase.state) || "absent";
+  const stored = state === "set";
+  const typed = document.getElementById("ds-sf-key-passphrase").value.length > 0;
+  const newKey = document.getElementById("ds-sf-private-key").value.trim().length > 0;
+  if (typed) {
+    host.innerHTML = `<span class="ds-badge badge-vault">passphrase · ready to save</span>`;
+  } else if (state === "unencrypted") {
+    /* The slot exists and is empty: this connection has RECORDED that its
+       key is not encrypted, which is a different thing from having said
+       nothing (that would let the instance-wide passphrase apply). Saying
+       "none stored" here would invite the operator to fix a non-problem. */
+    host.innerHTML = `<span class="ds-badge badge-vault">key recorded as not encrypted</span>`;
+  } else if (stored && newKey) {
+    /* The case the operator most needs told: the stored passphrase belongs
+       to the OLD key, and saving the new one with this box empty records
+       the new key as unencrypted. */
+    host.innerHTML = `<span class="ds-badge badge-unset">passphrase · stored</span>
+       <span style="font-size:12px; color:var(--ds-accent-warn-ink);">Saving the new key with this box empty
+       will clear it — re-enter the passphrase if the new key is encrypted.</span>`;
+  } else if (stored) {
+    host.innerHTML = `<span class="ds-badge badge-vault">passphrase · vault</span>`;
+  } else {
+    host.innerHTML = `<span class="ds-badge badge-unset">none stored</span>
+       <span style="font-size:12px; color:var(--ds-text-muted);">Leave empty if the key is not encrypted.</span>`;
+  }
 }
 
 function _renderSfCredStatus(host, kind) {
@@ -3969,13 +4208,26 @@ function _renderSfCredStatus(host, kind) {
   }
 }
 
-/* D2.3: the passphrase (key-pair auth only) has no slot on the connection
-   row's own vault — that slot holds ONE secret (the password OR the private
-   key, whichever `auth_type` is active) — so it keeps going through the
-   generic named-secret vault under its well-known default name, the same
-   fallback `connectors.snowflake.settings._resolve_secret` reads when the
-   row's `config` does not carry a custom `private_key_passphrase_env`. */
-const _SF_PASSPHRASE_ENV_DEFAULT = "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE";
+/* The passphrase (key-pair auth only) goes to this connection's OWN
+   `kind="passphrase"` vault slot — a third slot alongside `storage` (which
+   holds ONE secret: the password OR the private key, whichever `auth_type`
+   is active) and `master`, keyed `"{id}:passphrase"` the same way
+   `kind="master"` is.
+
+   It used to go to the single instance-global
+   `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` datasource secret. That is the bug
+   #2438 names: the private key was already per-connection, so adding a
+   second key-pair connection with a differently-encrypted key overwrote the
+   first one's passphrase, and the first connection then failed to decrypt
+   its key at attach time with nothing warning anyone — the symptom arrived
+   later as a sync/query PEM error. A per-connection ENV NAME could not fix
+   it (the name would have to clear three separate exact-membership
+   allowlists); a per-connection vault slot needs none of them.
+
+   `connectors.snowflake.settings._resolve_row_passphrase` reads the slot
+   first and still falls back to that named secret, so a connection saved
+   before this slot existed — or an instance that sets the passphrase in the
+   environment — keeps resolving unchanged. */
 
 /* Shared by the Snowflake and Databricks "also sync semantic views" opt-ins
    — the same shape as Keboola's own opt-in above, generalized to any
@@ -4051,6 +4303,45 @@ async function _connectSemanticSource(adapter, label, connectionId) {
   }
 }
 
+/* Put `auth_type` back after a credential write failed on a mode switch.
+   Best-effort and never throws: the caller is already reporting a failure,
+   and a rollback that fails must not replace that message with its own —
+   it appends instead, because "the mode is still switched and the
+   credential is the old one" is the state an operator has to be told about
+   explicitly. Sends `confirm_connection_change` because the repoint guard
+   would otherwise 409 on exactly the leaf being restored. */
+async function _rollbackSfAuthType(rollbackTo, config) {
+  if (!rollbackTo || !_sfConnId) return;
+  try {
+    const r = await fetch(`${API_CONNECTIONS}/${_sfConnId}`, {
+      method: "PUT", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        config: { ...config, auth_type: rollbackTo },
+        // A BODY field on this route (the query-param spelling is the
+        // DELETE's), and required: the repoint guard would otherwise 409 on
+        // exactly the leaf being restored.
+        confirm_connection_change: true,
+      }),
+    });
+    if (r.ok) {
+      document.getElementById("ds-sf-auth-type").value = rollbackTo;
+      _updateSfAuthUI();
+      return;
+    }
+  } catch (e) {
+    // fall through to the banner below
+  }
+  const err = document.getElementById("ds-wizard-error");
+  if (err) {
+    err.textContent =
+      `Could not restore auth_type=${rollbackTo} after the failed credential save — this connection now ` +
+      "says it uses the other authentication method than the credential it holds, and will fail every " +
+      "query until you re-save it.";
+    err.style.display = "block";
+  }
+}
+
 async function _saveSnowflakeAndContinue() {
   const err = document.getElementById("ds-wizard-error");
   const account = document.getElementById("ds-sf-account").value.trim();
@@ -4067,15 +4358,31 @@ async function _saveSnowflakeAndContinue() {
     err.style.display = "block";
     return;
   }
+  /* A stored credential only counts for the mode it was stored UNDER.
+     `has_secret` is one flag for one slot and both modes read it, so
+     switching the dropdown on a connection that already has a credential
+     used to satisfy the guard with no new one typed: the save then wrote
+     `auth_type=key_pair` while the slot still held the PASSWORD, and the
+     resolver handed that password to the key-pair path as a private key
+     (and symmetrically the other way). Requiring the new credential on a
+     switch is what keeps `auth_type` and the slot's contents describing the
+     same thing (Copilot on #2438's PR). */
+  const modeSwitched = _sfStoredAuthType !== null && _sfStoredAuthType !== authType;
   if (authType === "password") {
-    if ((!_sfCredStatus || !_sfCredStatus.password || !_sfCredStatus.password.has_value) && !password) {
-      err.textContent = "Snowflake password is required.";
+    const stored = !modeSwitched && _sfCredStatus && _sfCredStatus.password && _sfCredStatus.password.has_value;
+    if (!stored && !password) {
+      err.textContent = modeSwitched
+        ? "Switching to password authentication needs the password — the stored credential is the private key."
+        : "Snowflake password is required.";
       err.style.display = "block";
       return;
     }
   } else {
-    if ((!_sfCredStatus || !_sfCredStatus.key || !_sfCredStatus.key.has_value) && !privateKey) {
-      err.textContent = "Snowflake private key is required.";
+    const stored = !modeSwitched && _sfCredStatus && _sfCredStatus.key && _sfCredStatus.key.has_value;
+    if (!stored && !privateKey) {
+      err.textContent = modeSwitched
+        ? "Switching to key-pair authentication needs the private key — the stored credential is the password."
+        : "Snowflake private key is required.";
       err.style.display = "block";
       return;
     }
@@ -4099,13 +4406,38 @@ async function _saveSnowflakeAndContinue() {
     if (!saved.ok) throw new Error(window.apiDetailText(saved.data.detail, `connection save failed (${saved.status})`));
     _sfConnId = saved.data.id;
     if (!_sfCredStatus) _sfCredStatus = { password: { source: "unset", has_value: false }, key: { source: "unset", has_value: false } };
+
+    /* On a MODE SWITCH the config PUT above has already committed the new
+       `auth_type`, while the storage slot still holds the OTHER mode's
+       credential — so any failure between here and the credential write
+       leaves the two disagreeing, and the resolver then parses a password
+       as a PEM (or the reverse) (Devin Review on #2438's PR).
+       `_rollbackSfAuthType` puts `auth_type` back so the connection keeps
+       working on what it already had.
+
+       Reordering cannot fix this, which is why it is a compensating write
+       rather than a swap: credential-first would make a credential failure
+       safe but move the breakage onto the config PUT — including the
+       operator CANCELLING its 409 blast-radius confirmation, which would
+       then strand a PEM in a slot the row still calls a password. The only
+       complete fix is one endpoint that writes config and credential
+       together; that is a design change, not this PR. */
+    const rollbackTo = modeSwitched ? _sfStoredAuthType : null;
     if (authType === "password" && password) {
       const rp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: password, kind: "storage" }),
       });
-      if (!rp.ok) throw new Error("password secret save failed");
+      if (!rp.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          "password save failed" +
+          (rollbackTo
+            ? " — the authentication mode was put back to key-pair, so the connection keeps working on its stored key."
+            : ".")
+        );
+      }
       _sfCredStatus.password = { source: "vault", has_value: true };
       // Clear before redrawing: the badge reads "ready to save" off a
       // non-empty input, so rendering first shows a stored credential as
@@ -4114,24 +4446,98 @@ async function _saveSnowflakeAndContinue() {
       _renderSfCredStatus(null, "password");
     }
     if (authType === "key_pair" && privateKey) {
+      /* Key rotation is two writes — the passphrase and the key itself —
+         and the vault has no transaction spanning them, so the ORDER is
+         what decides how a half-done rotation looks.
+
+         Passphrase FIRST, and abort before touching the key if it fails
+         (Devin Review on #2438's PR). Key-first left the new key in the
+         storage slot beside the OLD passphrase whenever the second write
+         failed, which cannot decrypt and needs a repair the wizard never
+         reported. Passphrase-first leaves both CREDENTIAL slots untouched
+         instead, so the connection still authenticates with the key and
+         passphrase it already had.
+
+         Note what that does NOT cover: the config PUT above has already
+         landed, so a coordinate the operator changed in the same submit is
+         saved. The message says exactly that rather than "nothing was
+         changed", which was wrong for that case (Devin Review, later round
+         — an error message that overstates the rollback is worse than
+         none).
+
+         The remaining exposure — the KEY write failing after the passphrase
+         landed — is the pre-existing one, and the catch below names the
+         state instead of leaving the operator to infer it.
+
+         The passphrase belongs to THIS key, which is why it is written
+         whenever a new key is: an admin who re-opens the wizard to fix a
+         coordinate types neither field, and must not lose the passphrase of
+         the key still in place. A blank writes an EMPTY passphrase rather
+         than DELETEing the slot — empty says "this key is not encrypted",
+         absent says "this connection has no opinion" and lets the legacy
+         instance-wide SNOWFLAKE_PRIVATE_KEY_PASSPHRASE apply, which on an
+         instance that has one set would hand the stale global value to the
+         new unencrypted key (Copilot + Devin Review on the PR). */
+      const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
+        method: "PUT", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
+      });
+      if (!rpp.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          "passphrase save failed — the credential was not touched, so the connection still " +
+          "authenticates with its previous credential." +
+          (rollbackTo
+            ? " The authentication mode was put back to password."
+            : " Any coordinate you changed in this submit was already saved.")
+        );
+      }
+      document.getElementById("ds-sf-key-passphrase").value = "";
       const rk = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: privateKey, kind: "storage" }),
       });
-      if (!rk.ok) throw new Error("private key secret save failed");
+      if (!rk.ok) {
+        await _rollbackSfAuthType(rollbackTo, config);
+        throw new Error(
+          rollbackTo
+            ? "private key save failed — the authentication mode was put back to password, so the " +
+              "connection keeps working on its stored password. Re-try the switch with the key to hand."
+            : "private key save failed AFTER its passphrase was stored — the connection now holds " +
+              "the previous key with the new passphrase and cannot decrypt it. Re-save the key, " +
+              "or re-enter the previous key with its own passphrase."
+        );
+      }
       _sfCredStatus.key = { source: "vault", has_value: true };
       document.getElementById("ds-sf-private-key").value = "";
       _renderSfCredStatus(null, "key");
-    }
-    if (authType === "key_pair" && passphrase) {
-      const rpp = await fetch(`/api/admin/datasource-secrets/${encodeURIComponent(_SF_PASSPHRASE_ENV_DEFAULT)}`, {
+    } else if (authType === "key_pair" && passphrase) {
+      /* No new key, but a passphrase typed on its own — the admin is fixing
+         a wrong passphrase for the key already stored. Guarded on a typed
+         value, unlike the branch above: with no new key AND no passphrase
+         there is nothing to say, and writing an empty one here would clear
+         the passphrase of a key that is still in place. */
+      const rpp = await fetch(`${API_CONNECTIONS}/${_sfConnId}/secret`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value: passphrase }),
+        body: JSON.stringify({ value: passphrase, kind: "passphrase" }),
       });
       if (!rpp.ok) throw new Error("passphrase secret save failed");
       document.getElementById("ds-sf-key-passphrase").value = "";
+    }
+    /* The save succeeded, so the slot now holds THIS mode's credential —
+       record it, or a second save in the same wizard session would still
+       read as a switch and demand a credential that is already stored. */
+    _sfStoredAuthType = authType;
+    if (authType === "key_pair" && (privateKey || passphrase)) {
+      /* Whatever the two branches above wrote, the slot now reflects the
+         passphrase box as it was submitted — and an empty box submitted
+         WITH a new key wrote the empty slot, i.e. "not encrypted", not
+         "nothing stored". */
+      _sfCredStatus.passphrase = { state: passphrase.length > 0 ? "set" : privateKey ? "unencrypted" : "absent" };
+      _renderSfPassphraseStatus();
     }
     _sfConfigLoaded = true;
     _setWizStep(2);
@@ -4280,17 +4686,34 @@ async function _saveDatabricksAndContinue() {
       _renderDbxCredStatus();
     }
     _dbxConfigLoaded = true;
-    // Unlike Snowflake/Keboola, this flow closes the wizard and navigates
-    // away immediately — there is no banner left to append to, and a
-    // fire-and-forget call here would be cancelled by the navigation before
-    // it completes. Awaited so it actually runs; still non-fatal for the
-    // connection itself (no `throw` — host/warehouse/token are saved either
-    // way), but NOT silent: a failure here used to be discarded and the
-    // navigation ran regardless, so a checked box, no error and no semantic
-    // layer was an indistinguishable outcome from success. This is the only
-    // moment the message has somewhere to land, so on failure the wizard
-    // stays put and says so, with the onward link the navigation would have
-    // taken.
+    // TCRD-277 item 1/3: the connection row and credential are saved at this
+    // point, but neither proves the workspace is actually reachable — a
+    // typo'd host, a deleted warehouse or a revoked token were previously
+    // indistinguishable from success at the only moment the admin is still
+    // looking at the form (they used to find out later, as an unexplained
+    // failed sync). Probe before declaring victory — the same warehouse-
+    // state-then-`SELECT 1` check `POST .../test` runs server-side
+    // (connectors/databricks/discovery.py) — and stay on step 1 with the
+    // reason on a failure: advancing to a table-browse step for a
+    // connection that cannot be reached would just move the same failure
+    // one click later.
+    let probe;
+    try {
+      const pr = await fetch(`${API_CONNECTIONS}/${_dbxConnId}/test`, { method: "POST", credentials: "include" });
+      probe = await pr.json().catch(() => ({}));
+    } catch (e) {
+      probe = { ok: false, error: "connection test request failed" };
+    }
+    if (!probe.ok) {
+      err.textContent = "Connection saved, but the test failed: " + (probe.error || probe.detail || "unknown error");
+      err.style.display = "block";
+      return;
+    }
+    // The semantic-layer opt-in still blocks the step advance on failure
+    // (unlike Snowflake's non-blocking append below) — preserved from
+    // before this fix: a failed semantic-layer connect is worth stopping
+    // for, with the onward link, since it means the connection itself is
+    // fine but one more piece of setup did not complete.
     if (document.getElementById("ds-new-semantic-databricks").checked) {
       const result = await _connectSemanticSource("databricks_metric_views", "Databricks semantics", _dbxConnId);
       if (!result.ok) {
@@ -4300,12 +4723,180 @@ async function _saveDatabricksAndContinue() {
         return;
       }
     }
-    closeWizard();
-    window.location.href = "/admin/tables";
+    // Databricks admins used to never reach steps 2-4 (table browse, bundle,
+    // share) — this closed the wizard and navigated to /admin/tables
+    // instead. Matches the Snowflake branch: advance on a passing probe.
+    _setWizStep(2);
+    _renderDbxRowsEditor(probe);
   } catch (e) {
     err.textContent = "Could not save Databricks settings: " + (e.message || e);
     err.style.display = "block";
   }
+}
+
+/* ── Step 2 (Databricks): manual rows editor ──────────────────────────────
+   Databricks has no catalog/schema browser wired up yet (unlike Keboola's
+   bucket picker or Snowflake's information_schema listing) — each filled
+   row registers as a MATERIALIZED table (schema/catalog.schema + table
+   name), server-generating the full-table-dump SQL, the same contract
+   `_validate_databricks_register_payload` (app/api/admin.py) enforces;
+   custom SQL / semantic views keep their full editor on /admin/tables. */
+
+function _renderDbxRowsEditor(probe) {
+  const body = document.getElementById("ds-wizard-tables-body");
+  const waitNote = probe && probe.wait
+    ? ` <span style="color:var(--ds-accent-warn-ink)">${_esc(
+        probe.detail || `warehouse is ${(probe.state || "starting").toLowerCase()} — the first query will wait for it.`
+      )}</span>`
+    : "";
+  document.getElementById("ds-wizard-connected-banner").innerHTML =
+    "Name the Databricks tables to register — schema (or catalog.schema) and table, one per row." + waitNote;
+  body.innerHTML = `
+    <div id="ds-dbxrows">
+      ${_dbxRowHtml()}${_dbxRowHtml()}${_dbxRowHtml()}
+    </div>
+    <button type="button" class="btn btn-secondary" id="ds-dbxrow-add">＋ Add another table</button>
+    <div class="ds-browse-error" id="ds-dbx-rows-error" style="display:block; margin-top:8px;"></div>`;
+  body.querySelector("#ds-dbxrow-add").addEventListener("click", () => {
+    body.querySelector("#ds-dbxrows").insertAdjacentHTML("beforeend", _dbxRowHtml());
+  });
+}
+
+function _dbxRowHtml() {
+  return `
+  <div class="ds-dbxrow">
+    <input type="text" data-dbx-schema placeholder="schema (e.g. sales, or catalog.schema)" autocomplete="off" spellcheck="false">
+    <input type="text" data-dbx-table placeholder="table (e.g. orders)" autocomplete="off" spellcheck="false">
+    <span class="ds-table-status"></span>
+  </div>`;
+}
+
+async function _registerDbxRows() {
+  const filled = [...document.querySelectorAll("#ds-dbxrows .ds-dbxrow")]
+    .map((row) => ({
+      row,
+      schema: row.querySelector("[data-dbx-schema]").value.trim(),
+      table: row.querySelector("[data-dbx-table]").value.trim(),
+      statusEl: row.querySelector(".ds-table-status"),
+    }))
+    .filter((r) => r.schema || r.table);
+  // Same seen-set the Snowflake editor uses. Two rows naming the same
+  // schema + table derive the same registry id: the first POST registers,
+  // the second comes back 409, and a matching 409 counts as registered —
+  // so the same table id was handed to the bundle board twice. Keyed on the
+  // normalized coordinates, so "orders" in two DIFFERENT schemas (or
+  // catalogs) stays two distinct tables.
+  const seen = new Set();
+  const rows = filled.filter((r) => {
+    const key = `${r.schema.toLowerCase()}.${r.table.toLowerCase()}`;
+    if (seen.has(key)) {
+      // Say so on the row rather than leaving it blank — a silently
+      // skipped row reads as one the wizard forgot.
+      r.statusEl.textContent = "· same table as an earlier row";
+      r.statusEl.className = "ds-table-status";
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+  const errEl = document.getElementById("ds-dbx-rows-error");
+  errEl.textContent = "";
+  if (!rows.length) {
+    errEl.textContent = "Fill in at least one schema + table row.";
+    return { ok: [], failed: 0 };
+  }
+  const registered = [];
+  let failed = 0;
+  // Lazily fetched (once) the first time a 409 needs it — the common case
+  // (no collision) never pays for it.
+  let existingRegistry = null;
+  for (const r of rows) {
+    if (!r.schema || !r.table) {
+      r.statusEl.textContent = "✗ needs both schema and table";
+      r.statusEl.className = "ds-table-status fail";
+      failed++;
+      continue;
+    }
+    r.statusEl.textContent = "registering…";
+    r.statusEl.className = "ds-table-status";
+    // Same derivation as the Snowflake row editor (`_registerSfRows`):
+    // schema + table, not table alone. `r.table` alone let "orders" in two
+    // different schemas collide on the same registry id — the second POST
+    // came back 409, and (before this fix) 409 was treated as unconditional
+    // success, silently re-bundling the FIRST schema's table under the
+    // second row's status.
+    let name = (r.schema + "_" + r.table).toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!name) name = "dbx_" + Math.random().toString(36).slice(2, 7);
+    if (/^\d/.test(name)) name = "_" + name;
+    try {
+      const resp = await fetch(API_REGISTER_TABLE, {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          source_type: "databricks",
+          bucket: r.schema,
+          source_table: r.table,
+          query_mode: "materialized",
+          connection_id: _dbxConnId,
+          description: "Added via the Add-data wizard",
+        }),
+      });
+      if (resp.status === 409) {
+        // A 409 on the derived id is not by itself proof this row is
+        // covered — a stale or hand-typed row can collide on the same id
+        // while pointing at a different schema/table/connection. Only
+        // count the row as "already registered" when the EXISTING
+        // registry row's own source coordinates match this row's;
+        // otherwise it's a genuine conflict and must surface as an error,
+        // never a silent success.
+        if (existingRegistry === null) {
+          existingRegistry = await fetch("/api/admin/registry", { credentials: "include" })
+            .then((rr) => (rr.ok ? rr.json() : []))
+            .then((body) => (Array.isArray(body) ? body : Array.isArray(body && body.tables) ? body.tables : []))
+            .catch(() => []);
+        }
+        const existing = (existingRegistry || []).find((t) => t.id === name);
+        const matches =
+          existing &&
+          (existing.bucket || "") === r.schema &&
+          (existing.source_table || "") === r.table &&
+          (existing.connection_id || "") === (_dbxConnId || "");
+        if (matches) {
+          r.statusEl.textContent = "already registered";
+          r.statusEl.className = "ds-table-status ok";
+          registered.push({ id: name, name: r.table, bucket: r.schema });
+        } else {
+          r.statusEl.textContent = "✗ id '" + name + "' is already registered to a different table";
+          r.statusEl.className = "ds-table-status fail";
+          failed++;
+        }
+      } else if (resp.ok || resp.status === 201 || resp.status === 202) {
+        const b = await resp.json().catch(() => ({}));
+        // TCRD-277 item 2: `register-table` answers `registered_unverified`
+        // instead of a plain `registered` when no `source_connections` row
+        // of this source_type exists at all — read it through rather than
+        // silently falling through to the verified style, in case this
+        // wizard's own connection was removed between the probe above and
+        // this call.
+        const unverified = b && b.status === "registered_unverified";
+        r.statusEl.textContent = unverified ? "✓ registered (unverified)" : "✓ registered";
+        r.statusEl.className = "ds-table-status " + (unverified ? "warn" : "ok");
+        registered.push({ id: name, name: r.table, bucket: r.schema });
+      } else {
+        const b = await resp.json().catch(() => ({}));
+        r.statusEl.textContent = "✗ " + _registerErrorText(b);
+        r.statusEl.className = "ds-table-status fail";
+        failed++;
+      }
+    } catch (e) {
+      r.statusEl.textContent = "✗ request failed";
+      r.statusEl.className = "ds-table-status fail";
+      failed++;
+    }
+  }
+  await refreshSourcePipelines();
+  return { ok: registered, failed };
 }
 
 /* `connector` preselects step 1's picker. A card's "Add tables…" knows which
@@ -4322,6 +4913,7 @@ function openWizard(connector) {
   _bqCredStatus = null;
   _sfCredStatus = null;
   _sfConnId = null;
+  _sfStoredAuthType = null;
   _sfConfigLoaded = false;
   _dbxCredStatus = null;
   _dbxConnId = null;
@@ -4337,7 +4929,8 @@ function openWizard(connector) {
   document.getElementById("ds-new-semantic-databricks").checked = false;
   document.getElementById("ds-sf-account").value = "";
   document.getElementById("ds-sf-user").value = "";
-  document.getElementById("ds-sf-auth-type").value = "password";
+  // New-connection default, same as the template's own `selected` (#2438).
+  document.getElementById("ds-sf-auth-type").value = "key_pair";
   _updateSfAuthUI();
   document.getElementById("ds-sf-password").value = "";
   document.getElementById("ds-sf-private-key").value = "";
@@ -5126,6 +5719,7 @@ async function _registerSfRows() {
 async function _registerStepTwo() {
   if (_wizardSource === "bigquery") return _registerBqRows();
   if (_wizardSource === "snowflake") return _registerSfRows();
+  if (_wizardSource === "databricks") return _registerDbxRows();
   if (!_wizardConnId) return { ok: [], failed: 0 };
   // Step 2's own error line — the browse panel's sits on the page behind the
   // drawer, and `#ds-wizard-error` belongs to the connect step's pane.
@@ -5672,7 +6266,11 @@ document.getElementById("ds-wizard-connect-btn").addEventListener("click", () =>
 });
 
 // Update the Snowflake credential status badges as the admin types.
-document.getElementById("ds-sf-auth-type").addEventListener("change", () => { _updateSfAuthUI(); _renderSfCredStatus(null, "password"); _renderSfCredStatus(null, "key"); });
+document.getElementById("ds-sf-auth-type").addEventListener("change", () => { _updateSfAuthUI(); _renderSfCredStatus(null, "password"); _renderSfCredStatus(null, "key"); _renderSfPassphraseStatus(); });
+/* The passphrase badge depends on BOTH boxes — typing a new key is what
+   turns "stored" into "about to be cleared" — so both drive it. */
+document.getElementById("ds-sf-key-passphrase").addEventListener("input", _renderSfPassphraseStatus);
+document.getElementById("ds-sf-private-key").addEventListener("input", _renderSfPassphraseStatus);
 document.getElementById("ds-sf-password").addEventListener("input", () => _renderSfCredStatus(null, "password"));
 document.getElementById("ds-sf-private-key").addEventListener("input", () => _renderSfCredStatus(null, "key"));
 

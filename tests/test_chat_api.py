@@ -287,6 +287,50 @@ def test_reissue_ticket_404_for_other_users_session(api_client: TestClient, logg
         app.dependency_overrides[get_current_user] = lambda: TEST_USER
 
 
+def test_prepare_session_starts_a_prewarm(api_client: TestClient, logged_in_user):
+    """``POST /sessions/{id}/prepare`` is what the composer calls on focus, so
+    the engine can build the sandbox while the user types instead of after
+    they hit send."""
+    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+
+    r = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
+    assert r.status_code == 202
+    assert r.json() == {"started": True}
+
+    # The manager owns the dedupe: a second focus inside the cooldown spends
+    # nothing, and still answers 202 rather than an error the composer would
+    # have to handle.
+    again = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
+    assert again.status_code == 202
+    assert again.json() == {"started": False}
+
+
+def test_prepare_session_404_for_unknown_session(api_client: TestClient, logged_in_user):
+    r = api_client.post("/api/chat/sessions/chat_nonexistent/prepare")
+    assert r.status_code == 404
+
+
+def test_prepare_session_404_for_other_users_session(api_client: TestClient, logged_in_user):
+    """Pre-warming spends real resources against a session, so it is scoped the
+    same way ticket re-issue is — and 404s rather than 403s, so it discloses no
+    more about Bob's chats than the messages endpoint does."""
+    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+
+    app = api_client.app
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": "user2",
+        "email": "bob@test.com",
+        "is_admin": False,
+    }
+    try:
+        r = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
+        assert r.status_code == 404
+    finally:
+        app.dependency_overrides[get_current_user] = lambda: TEST_USER
+
+
 # ---------------------------------------------------------------------------
 # RBAC gate — chat is default-deny
 # ---------------------------------------------------------------------------

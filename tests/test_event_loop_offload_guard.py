@@ -75,7 +75,13 @@ from app.marketplace_server.router import (
     marketplace_zip,
 )
 from app.resource_types import ResourceType
-from app.web.router import admin_data_sources_page, library_facet_search, library_folder_peek_rows
+from app.web.router import (
+    admin_data_sources_page,
+    library_detail,
+    library_facet_search,
+    library_facts_section,
+    library_folder_peek_rows,
+)
 
 
 def test_get_current_user_is_not_a_coroutine_function():
@@ -178,6 +184,15 @@ _OFFLOADED_API_HANDLERS = [
     extraction_run_detail,
     extraction_config,
     preview_anonymization,
+    # The collection detail page and the Facts fragment it now defers to.
+    # `library_detail` was `async def` with zero awaits, so its ~6s render on
+    # a large collection ran ON the event loop and froze every other request
+    # behind it: measured 2026-09-08, six concurrent loads took 35s each
+    # (6 x 5.85s, perfectly serialized) where six loads of a small collection
+    # stayed under 0.7s. `library_facts_section` carries the expensive half
+    # and must never drift back either.
+    library_detail,
+    library_facts_section,
 ]
 
 

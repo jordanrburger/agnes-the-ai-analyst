@@ -174,6 +174,15 @@ class TestMasterTokenCardTooltip:
 class TestDataSourcesPageVaultBanner:
     def test_banner_shown_when_vault_key_unset(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
+        # The banner keys on `can_store_secrets()`, which is
+        # `vault_key_configured() or LOCAL_DEV_MODE` — so with LOCAL_DEV_MODE
+        # set the page correctly renders NO banner and this test's premise is
+        # gone. That env var is process-global state this test does not set,
+        # and something in the same xdist worker can leave it behind (the
+        # "LOCAL_DEV_MODE is ON" boot warning shows up mid-lane), which made
+        # this flake on any change to the test distribution and point at the
+        # wrong diff. Pinning it keeps the test about the vault key.
+        monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
         _reset_ephemeral_key_for_tests()
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -300,8 +309,29 @@ class TestWizardRegisterPayloadContract:
         assert '<option value="remote">' in picker_row
         # …and the payload reads it, keeping the old behavior as fallback.
         assert 'query_mode: modeSel ? modeSel.value : "materialized"' in tpl
-        # The regression: the mode hardcoded in the register payload.
-        assert 'query_mode: "materialized",' not in tpl
+        # The regression: the mode hardcoded in the KEBOOLA register payload
+        # specifically — scoped to that one `fetch` body (not the whole
+        # template) since TCRD-277 gave Databricks' OWN manual-rows payload
+        # a legitimately hardcoded `query_mode: "materialized"` (that source
+        # type has no live/materialized picker at all yet, unlike Keboola's
+        # per-row select asserted above).
+        kb_start = tpl.index("source_table: cb.dataset.tableBare || cb.dataset.tableName")
+        keboola_payload = tpl[kb_start : kb_start + 400]
+        assert 'query_mode: "materialized",' not in keboola_payload
+
+    def test_keboola_picker_reads_registered_unverified_off_the_response(self):
+        """TCRD-277 item 2: this bucket picker is the surface an admin
+        actually hits the ticket's own Keboola-shaped defect on (a fresh
+        instance registering a keboola table with no keboola connection
+        configured) — it must read the response body's `status` and render
+        a distinct badge, not silently fall through to the verified
+        "✓ registered" style for every 2xx."""
+        tpl = self._template_text()
+        success = tpl[tpl.index("if (r.ok || r.status === 201) {") :]
+        success = success[: success.index("} else if (r.status === 409)")]
+        assert "r.json()" in success
+        assert 'rb.status === "registered_unverified"' in success
+        assert "ds-table-status warn" in success or '"warn"' in success
 
     def test_scoped_token_note_wired(self):
         """Bucket-scoped tokens get a partial listing — the picker must say so."""
@@ -1349,18 +1379,22 @@ class TestSnowflakeWizardCredentialNames:
         assert 'method: "PUT"' in save or "method: 'PUT'" in save
 
     def test_the_credential_is_stored_on_the_connection_not_a_named_env_var(self):
-        """The password / private key both go through the connection's own
-        vault slot by id. The key-pair passphrase is the one exception —
-        the row has no second vault slot for it, so it keeps going through
-        the generic named-secret vault under its well-known default name
-        (`_SF_PASSPHRASE_ENV_DEFAULT`), the same fallback
-        `connectors.snowflake.settings._resolve_secret` reads."""
+        """Every secret this form writes goes to a slot on the connection
+        itself, by id — the password / private key to `kind="storage"`, and
+        (since #2438) the key-pair passphrase to its own `kind="passphrase"`
+        slot.
+
+        The passphrase used to be the exception: it went to the ONE
+        instance-global `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` named secret, so a
+        second key-pair connection overwrote the first one's. Nothing on this
+        form reaches the named-secret vault now, which is what the
+        `datasource-secrets` assertion below holds."""
         src = self._template()
         save = src[src.index("async function _saveSnowflakeAndContinue") : src.index("function openWizard")]
         assert "/secret" in save
         assert 'kind: "storage"' in save or "kind: 'storage'" in save
-        assert save.count("datasource-secrets") == 1, "only the passphrase should use the named-secret vault"
-        assert "_SF_PASSPHRASE_ENV_DEFAULT" in save
+        assert 'kind: "passphrase"' in save or "kind: 'passphrase'" in save
+        assert save.count("datasource-secrets") == 0, "every secret on this form is per-connection now"
 
     def test_role_is_always_sent_since_put_replaces_the_whole_config(self):
         """Unlike the old yaml-overlay POST (which deep-merged per leaf, so a
@@ -1397,8 +1431,14 @@ class TestDatabricksWizardCredentialAndRestartNotice:
     row, not the `data_source.databricks` server-config yaml overlay, and
     stores the token in the row's own vault slot by connection id — a row is
     read live by every process, so the old `restart_required` notice (and
-    the two-click "hold the wizard open" flow it justified) is gone: the
-    wizard is a straight line to /admin/tables again.
+    the two-click "hold the wizard open" flow it justified) is gone.
+
+    TCRD-277 item 3: the save used to close the wizard and navigate to
+    /admin/tables the moment host/warehouse_id/token were saved, WITHOUT
+    ever confirming the workspace was reachable, and without ever letting a
+    Databricks admin reach steps 2-4 (table browse, bundle, share) every
+    other source gets. A passing `POST .../test` probe now gates the
+    advance to step 2 instead.
 
     Source-level assertions: this is inline template JS with no module
     boundary to import."""
@@ -1435,14 +1475,45 @@ class TestDatabricksWizardCredentialAndRestartNotice:
         assert 'kind: "storage"' in save or "kind: 'storage'" in save
         assert "datasource-secrets" not in save
 
-    def test_no_restart_notice_and_the_wizard_is_a_straight_line(self):
-        """D2.3's headline: a row is read live by every process, so the save
-        navigates straight to /admin/tables — no held-open second click."""
+    def test_no_restart_notice(self):
+        """D2.3's headline: a row is read live by every process, so no
+        `restart_required` notice is needed — held-open two-click flows are
+        gone for good, independent of item 3's navigation fix below."""
         src = self._template()
         assert "_dbxSaveDone" not in src
         assert "restart_required" not in src
-        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function openWizard")]
-        assert save.count('window.location.href = "/admin/tables"') == 1
+
+    def test_a_passing_probe_advances_to_step_two_instead_of_navigating_away(self):
+        """TCRD-277 item 3: the save function itself, on a passing `/test`,
+        must render the table-entry step rather than close the wizard and
+        navigate to /admin/tables — sabotage this (restore the old
+        `closeWizard(); window.location.href = "/admin/tables";` tail) and
+        this is the test that catches it."""
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        assert 'window.location.href = "/admin/tables"' not in save
+        assert "closeWizard()" not in save
+        assert "_setWizStep(2)" in save
+        assert "_renderDbxRowsEditor(probe)" in save
+
+    def test_a_passing_probe_is_the_gate_not_the_client_side_url_check_alone(self):
+        """Item 1's whole point: the client-side host-string validation was
+        never a substitute for actually contacting the workspace. The save
+        function must call the connection's own `/test` endpoint and act on
+        its `ok` field before advancing."""
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        assert "/test`" in save
+        assert "probe.ok" in save
+
+    def test_a_failing_probe_keeps_the_wizard_on_step_one_with_the_reason(self):
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        gate = save[save.index("if (!probe.ok)") :]
+        gate = gate[: gate.index("\n    }")]
+        assert "err.textContent" in gate
+        assert "return;" in gate
+        assert "_setWizStep" not in gate
 
     def test_the_databricks_branch_of_the_connect_button_just_saves(self):
         src = self._template()
@@ -1450,6 +1521,209 @@ class TestDatabricksWizardCredentialAndRestartNotice:
         handler = handler[: handler.index("connectAndValidate();")]
         assert "_saveDatabricksAndContinue();" in handler
         assert "_dbxSaveDone" not in handler
+
+
+class TestRegisterDbxRowsSchemaScopedNaming:
+    """`_registerDbxRows` used to derive the registry id from the table name
+    alone (`r.table`), so two rows with the same table name in different
+    schemas collided on the second POST's derived id — and a 409 there was
+    treated as unconditional success, silently re-bundling the FIRST
+    schema's table under the second row's status. Fix mirrors
+    `_registerSfRows`'s schema+table id derivation, and only counts a 409
+    as "already registered" when the EXISTING registry row's own
+    bucket/source_table/connection_id agree with this row's.
+
+    Executed for real via `node` (idiom: `tests/test_admin_data_sources_
+    sharepoint_wizard.py`), not just string-matched, so a future edit that
+    keeps the comparison's literal field names while breaking the actual
+    logic still fails this.
+    """
+
+    @staticmethod
+    def _extract_function(tpl: str, signature: str) -> str:
+        return TestSharePointSourceCardRendering._extract_function(tpl, signature)
+
+    def _run(self, rows, *, registry=None, post_status=None, conn_id="conn-1") -> dict:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fn = self._extract_function(tpl, "async function _registerDbxRows() {")
+        script = f"""
+const API_REGISTER_TABLE = "/api/admin/register-table";
+let _dbxConnId = {json.dumps(conn_id)};
+global.refreshSourcePipelines = async () => {{}};
+
+function elFactory(id) {{
+  return {{ id, textContent: "", className: "" }};
+}}
+
+const ROWS = {json.dumps(rows)};
+const rowEls = ROWS.map((r, i) => {{
+  const schemaInput = {{ value: r.schema }};
+  const tableInput = {{ value: r.table }};
+  const statusEl = elFactory("status-" + i);
+  return {{
+    querySelector(sel) {{
+      if (sel === "[data-dbx-schema]") return schemaInput;
+      if (sel === "[data-dbx-table]") return tableInput;
+      if (sel === ".ds-table-status") return statusEl;
+      return null;
+    }},
+    _statusEl: statusEl,
+  }};
+}});
+const errEl = elFactory("ds-dbx-rows-error");
+const document = {{
+  querySelectorAll(sel) {{ return sel === "#ds-dbxrows .ds-dbxrow" ? rowEls : []; }},
+  getElementById(id) {{ return id === "ds-dbx-rows-error" ? errEl : elFactory(id); }},
+}};
+
+const REGISTRY = {json.dumps(registry or [])};
+const POST_STATUS = {json.dumps(post_status or {})};
+const fetchCalls = [];
+global.fetch = async (url, opts) => {{
+  fetchCalls.push({{ url, opts }});
+  if (url === "/api/admin/registry") return {{ ok: true, json: async () => ({{ tables: REGISTRY, count: REGISTRY.length }}) }};
+  if (url === API_REGISTER_TABLE) {{
+    const body = JSON.parse(opts.body);
+    const status = Object.prototype.hasOwnProperty.call(POST_STATUS, body.name) ? POST_STATUS[body.name] : 201;
+    return {{ ok: status < 300, status, json: async () => ({{}}) }};
+  }}
+  return {{ ok: false, status: 500, json: async () => ({{}}) }};
+}};
+
+function _registerErrorText(b) {{ return (b && b.detail) || "error"; }}
+
+{fn}
+
+(async () => {{
+  const result = await _registerDbxRows();
+  console.log(JSON.stringify({{
+    result,
+    postCalls: fetchCalls
+      .filter((c) => c.url === API_REGISTER_TABLE)
+      .map((c) => JSON.parse(c.opts.body)),
+    registryCalls: fetchCalls.filter((c) => c.url === "/api/admin/registry").length,
+    statuses: rowEls.map((r) => ({{ text: r._statusEl.textContent, cls: r._statusEl.className }})),
+  }}));
+}})();
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    def test_same_table_name_two_schemas_registers_both_without_a_collision(self):
+        """The direct regression case: "orders" exists in two schemas — the
+        old table-only id would collide on the second POST; the schema-
+        scoped id must not, so no 409/registry lookup happens at all."""
+        out = self._run(
+            [
+                {"schema": "sales", "table": "orders"},
+                {"schema": "marketing", "table": "orders"},
+            ]
+        )
+        names = [c["name"] for c in out["postCalls"]]
+        assert names == ["sales_orders", "marketing_orders"]
+        assert out["result"]["failed"] == 0
+        assert len(out["result"]["ok"]) == 2
+        assert out["registryCalls"] == 0, "no id collision should occur, so no registry lookup is needed"
+        for s in out["statuses"]:
+            assert s["text"] == "✓ registered"
+
+    def test_two_rows_naming_the_same_table_register_it_once(self):
+        """Duplicate rows derive the same registry id: the first POST
+        registers, the second comes back 409, and a MATCHING 409 counts as
+        already-registered — so the same table id went to the bundle board
+        twice. Deduplicated before posting, like the Snowflake editor."""
+        out = self._run(
+            [
+                {"schema": "sales", "table": "orders"},
+                {"schema": "sales", "table": "orders"},
+                {"schema": "marketing", "table": "orders"},
+            ]
+        )
+        names = [c["name"] for c in out["postCalls"]]
+        assert names == ["sales_orders", "marketing_orders"], names
+        ids = [entry["id"] for entry in out["result"]["ok"]]
+        assert ids == ["sales_orders", "marketing_orders"], ids
+        assert len(set(ids)) == len(ids), f"the bundle board received a duplicate table id: {ids}"
+        assert out["result"]["failed"] == 0
+        assert out["registryCalls"] == 0, "a deduplicated row never collides, so no 409 lookup is needed"
+        # The dropped row says why instead of sitting blank.
+        assert "same table as an earlier row" in out["statuses"][1]["text"], out["statuses"]
+
+    def test_case_and_spacing_differences_still_count_as_the_same_table(self):
+        out = self._run(
+            [
+                {"schema": "Sales", "table": "Orders"},
+                {"schema": "sales", "table": "orders"},
+            ]
+        )
+        assert len(out["postCalls"]) == 1, out["postCalls"]
+        assert len(out["result"]["ok"]) == 1
+
+    def test_409_with_matching_existing_row_is_treated_as_already_registered(self):
+        out = self._run(
+            [{"schema": "sales", "table": "orders"}],
+            registry=[{"id": "sales_orders", "bucket": "sales", "source_table": "orders", "connection_id": "conn-1"}],
+            post_status={"sales_orders": 409},
+        )
+        assert out["registryCalls"] == 1
+        assert out["result"]["failed"] == 0
+        assert len(out["result"]["ok"]) == 1
+        assert out["statuses"][0]["text"] == "already registered"
+        assert out["statuses"][0]["cls"] == "ds-table-status ok"
+
+    def test_409_with_mismatched_existing_row_surfaces_as_a_row_error(self):
+        """The existing registry row under the same derived id points at a
+        DIFFERENT schema/table/connection — a genuine conflict, not this
+        row already being registered. Must fail the row, not silently
+        succeed."""
+        out = self._run(
+            [{"schema": "sales", "table": "orders"}],
+            registry=[
+                {
+                    "id": "sales_orders",
+                    "bucket": "some_other_schema",
+                    "source_table": "some_other_table",
+                    "connection_id": "conn-2",
+                }
+            ],
+            post_status={"sales_orders": 409},
+        )
+        assert out["result"]["failed"] == 1
+        assert out["result"]["ok"] == []
+        assert out["statuses"][0]["text"].startswith("✗")
+        assert out["statuses"][0]["cls"] == "ds-table-status fail"
+
+    def test_409_lookup_is_cached_across_rows(self):
+        """Two colliding rows in the same batch must not double the
+        registry fetch — it's looked up once and reused."""
+        out = self._run(
+            [
+                {"schema": "sales", "table": "orders"},
+                {"schema": "sales", "table": "orders2"},
+            ],
+            registry=[
+                {"id": "sales_orders", "bucket": "sales", "source_table": "orders", "connection_id": "conn-1"},
+                {"id": "sales_orders2", "bucket": "sales", "source_table": "orders2", "connection_id": "conn-1"},
+            ],
+            post_status={"sales_orders": 409, "sales_orders2": 409},
+        )
+        assert out["registryCalls"] == 1
+        assert out["result"]["failed"] == 0
+        assert len(out["result"]["ok"]) == 2
 
 
 class TestSharePointSourceCard:
@@ -1962,10 +2236,17 @@ class TestSharePointSourceCardRendering:
                 "function _spStateChip(fs, status) {",
                 "function _spPanelHtml(title, toolbarHtml, bodyHtml) {",
                 "function _spScopesPanelHtml(row) {",
+                "const _spScopesView = {",
+                "function _spScopesViewState(connId) {",
+                "function _spScopeGroupKey(s) {",
+                "function _spScopeLeafName(s) {",
+                "function _spScopeUniformColumns(scopes) {",
                 "function _spScopesTableHtml(connId, scopes) {",
+                "function _spScopesListHtml(connId, scopes, uniform) {",
+                "function _spScopesTableShellHtml(connId, scopes, uniform, opts) {",
                 "function _spAccessBadge(s) {",
                 "function _spAnonymizeBadge(s) {",
-                "function _spScopeTableRowHtml(connId, s) {",
+                "function _spScopeTableRowHtml(connId, s, uniform, opts) {",
                 "function _spScopeMinModifiedBadge(s) {",
                 "function _spRunsPanelHtml(row) {",
                 "function _spNotIndexedPanelHtml(row) {",
@@ -2416,12 +2697,16 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
                 "function _spScopeMinModifiedBadge(s) {",
                 "function _spAccessBadge(s) {",
                 "function _spAnonymizeBadge(s) {",
-                "function _spScopeTableRowHtml(connId, s) {",
+                "function _spScopeLeafName(s) {",
+                "function _spScopeTableRowHtml(connId, s, uniform, opts) {",
             )
         )
+        # No hoisted columns and the full path: this harness renders ONE row
+        # in isolation, which is what `_spScopeUniformColumns` declines to
+        # collapse anyway (a single scope shares nothing with anything).
         script = f"""
 {fns}
-console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dumps(scope)}) }}));
+console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dumps(scope)}, {{}}, {{}}) }}));
 """
         with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
             f.write(script)
@@ -2463,6 +2748,103 @@ console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dump
         )
         assert "No group yet" in html
         assert "badge-warn" in html
+
+    # ── The scopes list at scale ──────────────────────────────────────────
+    # A live connection carries 388 confirmed scopes, and the table rendered
+    # one six-column row for each — 2 716 controls, five of the six columns
+    # holding the SAME value on every row. These pin the collapse.
+
+    @staticmethod
+    def _scopes(n, *, prefix="Clients/Region One", **over):
+        base = {
+            "collection": {"id": "c", "slug": "s", "name": "Coll"},
+            "no_group_warning": False,
+            "access_mode": "manual",
+            "min_modified": {"value": "2023-12-31", "source": "connection", "own_value": None},
+            "anonymize": False,
+        }
+        return [
+            {**base, "source_scope_id": f"s{i}", "display_path": f"{prefix}/Customer {i}", **over}
+            for i in range(n)
+        ]
+
+    def _scopes_table(self, scopes, body_extra=""):
+        import json
+        return self._run(
+            f"const scopes = {json.dumps(scopes)};\n{body_extra}"
+            'console.log(JSON.stringify({ html: _spScopesTableHtml("sp-conn-1", scopes) }));'
+        )["html"]
+
+    def test_columns_identical_on_every_scope_are_stated_once_and_dropped(self):
+        """The readability fix: 8 folders that share Since / Access /
+        Anonymize repeat one fact 24 times. Report each once above the
+        table and drop its column, leaving what actually differs.
+
+        Deliberately a SHORT list, so this asserts the column collapse on
+        its own rather than through a collapsed group with no table in it
+        at all."""
+        html = self._scopes_table(self._scopes(8))
+        assert "Same on all 8 folders" in html
+        assert "since 2023-12-31 (default)" in html
+        assert "You manage" in html
+        # A shared value of "nothing set" is still a fact, and saying it in
+        # words is what keeps a dropped column from looking like a missing
+        # feature.
+        assert "none" in html
+        # The collapsed columns are gone from the header; Folder and
+        # Collection — the ones that differ per row — stay.
+        assert "<th>Since</th>" not in html
+        assert "<th>Access</th>" not in html
+        assert "<th>Anonymize</th>" not in html
+        assert "<th>Folder</th>" in html
+        assert "<th>Collection</th>" in html
+
+    def test_a_column_whose_rows_differ_keeps_its_place(self):
+        """Data-driven, not hardcoded: the moment one scope disagrees, its
+        column has something to say and must survive."""
+        scopes = self._scopes(8)
+        scopes[3]["no_group_warning"] = True  # one row now differs on Access
+        html = self._scopes_table(scopes)
+        assert "<th>Access</th>" in html
+        assert "No group yet" in html
+        # The columns that ARE still uniform collapse regardless.
+        assert "<th>Anonymize</th>" not in html
+
+    def test_a_long_list_groups_under_its_parent_folder_collapsed(self):
+        """388 rows in one flat table is the complaint. Group under the
+        parent folder, collapsed, with a count — so the first paint is a
+        handful of headings, not the whole estate."""
+        scopes = self._scopes(30) + self._scopes(12, prefix="Clients")
+        html = self._scopes_table(scopes)
+        assert "Clients/Region One" in html
+        assert ">30<" in html and ">12<" in html          # the counts
+        assert "<tr>" not in html                          # collapsed: no rows yet
+        assert 'aria-expanded="false"' in html
+
+    def test_a_short_list_stays_one_flat_table(self):
+        """Grouping a handful of folders buys nothing and costs a click."""
+        html = self._scopes_table(self._scopes(5))
+        assert "sp-scopes__group-head" not in html
+        # One button per folder — `<tr>` would also count the header row.
+        assert html.count('class="ds-sp-scope-row"') == 5
+
+    def test_filtering_renders_flat_with_full_paths(self):
+        """A search result is already the answer — hiding it inside a group
+        the reader must then open would undo the search, and the full path
+        is what tells two same-named folders apart."""
+        scopes = self._scopes(30)
+        html = self._scopes_table(
+            scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n'
+        )
+        assert "sp-scopes__group-head" not in html
+        assert "Clients/Region One/Customer 7" in html
+        assert html.count('class="ds-sp-scope-row"') == 1
+
+    def test_a_filter_matching_nothing_says_so(self):
+        html = self._scopes_table(
+            self._scopes(30), body_extra='_spScopesViewState("sp-conn-1").q = "zzzz";\n'
+        )
+        assert "No folder matches" in html
 
     def test_scopes_table_renders_since_with_default_marker(self):
         """The `Since` column (§2.2, #2282's per-scope `min_modified`

@@ -591,7 +591,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         js = self._js()
         block = js[js.index("async function _releaseEmptyCurrentSession()") :]
         block = block[: block.index("\n}")]
-        assert "if (!currentChatId || _sessionHasTurns) return;" in block, (
+        assert "if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;" in block, (
             "a conversation with turns in it is somebody's work; never archive it"
         )
         assert "/archived" in block and "archived: true" in block, (
@@ -600,6 +600,61 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         # Every door into a new session goes through newChat, so releasing there
         # covers the selector, the deep link and "+ New chat" at once.
         assert "await _releaseEmptyCurrentSession();" in js[js.index("async function newChat(") :][:200]
+
+    def test_releasing_a_session_needs_proof_that_it_is_empty(self):
+        """`!_sessionHasTurns` means "empty, unknown, or unreadable", and this
+        function may only act on the first.
+
+        A history fetch that failed (offline, a 500) or was superseded leaves
+        exactly the same absence of turns as an empty conversation — so the
+        release archived REAL conversations, which then left the history rail
+        while their transcript kept growing, recoverable only through /chats →
+        Archived → Restore if you knew to look. The flag it now also requires
+        is set in one place only: the branch where a successful fetch came back
+        with zero messages.
+        """
+        js = self._js()
+        assert "let _sessionEmptyConfirmed = false;" in js, "the confirmed-empty flag is gone"
+
+        # Set on proof, and only there.
+        history = js[js.index("async function loadAndRenderHistory(") :]
+        history = history[: history.index("\n}\n")]
+        assert history.index("_sessionEmptyConfirmed = true;") > history.index("if (history.length === 0) {"), (
+            "the flag is raised outside the successful-and-empty branch"
+        )
+        error_branch = history[: history.index("if (history.length === 0) {")]
+        assert "_sessionEmptyConfirmed = true" not in error_branch, (
+            "a failed or superseded history fetch must never count as proof of emptiness"
+        )
+
+        # Cleared on every open, so a stale `true` from the previous
+        # conversation cannot authorize archiving the next one.
+        opener = js[js.index("async function openSession(") :]
+        opener = opener[: opener.index("await loadAndRenderHistory(")]
+        assert "_sessionEmptyConfirmed = false;" in opener, "the flag survives into the next conversation"
+
+    def test_a_turn_this_tab_did_not_start_also_clears_the_verdict(self):
+        """Turns start without this tab sending anything: in a co-drive session
+        the peer's first message begins a shared turn and its frames stream in
+        here.
+
+        While the verdict stayed true through such a turn, this tab's next
+        "+ New chat" archived — and killed — a conversation somebody else was
+        in the middle of (Devin review on this PR). Every frame that proves a
+        turn exists has to say so.
+        """
+        js = self._js()
+        assert "function _noteIncomingActivity()" in js, "nothing clears the verdict for incoming turns"
+
+        handler = js[js.index("function handleFrame(") :]
+        handler = handler[: handler.index('case "full_refresh"')]
+        for kind in ("token", "assistant_message", "tool_call"):
+            case_at = handler.index(f'case "{kind}":')
+            # The call must be the first thing the case does — a frame that
+            # proves activity must not be able to return early past it.
+            assert "_noteIncomingActivity();" in handler[case_at : case_at + 220], (
+                f"an incoming {kind} frame leaves the conversation looking empty"
+            )
 
     def test_the_cap_failure_says_whose_problem_it_is(self):
         """"Could not start a chat with that agent" blamed the agent for a slot

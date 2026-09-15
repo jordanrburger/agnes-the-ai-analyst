@@ -274,7 +274,12 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from src.repositories import oauth_clients_repo
         from app.secrets import encrypt_client_secret
 
-        meta = client_info.model_dump(exclude={"client_id", "client_secret"})
+        # mode="json" is load-bearing: pydantic keeps client_uri/logo_uri/
+        # policy_uri/tos_uri/jwks_uri as AnyHttpUrl in python mode, which the
+        # repositories cannot json.dumps — registration then 500s before the
+        # client ever reaches sign-in (clients that send URL metadata, e.g.
+        # Claude Desktop, could not connect at all).
+        meta = client_info.model_dump(mode="json", exclude={"client_id", "client_secret"})
         # redirect_uris is stored separately for fast lookup; remove from meta
         meta.pop("redirect_uris", None)
         meta.pop("client_id_issued_at", None)

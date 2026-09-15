@@ -333,9 +333,31 @@ function runStep(key) {
   if (step.href) window.location.href = step.href;
 }
 
+// The operator's kill switch: `features.onboarding_enabled`, stamped on every
+// page by `_app_scripts.html`. Mirrors `_onboardingEnabled` in tour.js,
+// including the rule that UNDEFINED MEANS ON — only an explicit `false`
+// disables, so a page or test that never rendered the flag keeps the
+// pre-switch behaviour.
+//
+// Scope is deliberate: the checklist and the guided tour go, the chat's own
+// greeting and the empty-Stack package recommendation stay. Those answer the
+// user's question rather than narrating over it, so an operator who silences
+// the walkthrough is not asking to lose them.
+function onboardingEnabled() {
+  return window._agOnboardingEnabled !== false;
+}
+
 function renderJourneyPanel() {
   const el = document.getElementById("chat-journey");
   if (!el) return;
+  // Onboarding off: hide rather than merely skip. The container ships `hidden`
+  // and the rail does not render it at all when the switch is off, but a
+  // repaint triggered after the panel was already filled (a step landing, a
+  // refresh event) must not leave the last painted checklist on screen.
+  if (!onboardingEnabled()) {
+    el.hidden = true;
+    return;
+  }
   if (!ready || dismissed) {
     el.hidden = true;
     return;
@@ -718,6 +740,10 @@ function tourModule() {
 }
 
 function maybeAutoLaunchTour() {
+  // tour.js refuses every launch on its own when the switch is off — this is
+  // the cheap half of the same gate: it keeps the module fetch itself off the
+  // first-visit path an operator has turned off.
+  if (!onboardingEnabled()) return;
   if (!chatMode) return; // the first step anchors on /chat's composer
   if (!isNewcomer()) return;
   // An admin whose instance is not set up yet is not the audience for this.
@@ -1002,7 +1028,17 @@ function reasonFor(item) {
 // Show the in-chat gap-resolver card. Returns true if it took over the turn
 // (caller must NOT send the message to the model yet — the card's "Add &
 // continue" button resubmits once the Stack is ready).
-async function maybeShowGapResolver(text) {
+//
+// `composedText` (defaults to `text` when the caller has nothing more to add)
+// is what the CTA actually resubmits: `text` here is the raw prompt the user
+// typed, used only to phrase the card's intent — the composer may have
+// already merged an attachment reference into a SETTLED, uploaded message
+// before onboarding ever saw it, and that reference lives only in
+// `composedText`. Resubmitting the raw prompt instead re-consumed nothing
+// (the files were already taken off the composer on the first pass) and, for
+// an attachment-only prompt, resubmitted an empty string that the send guard
+// silently dropped.
+async function maybeShowGapResolver(text, composedText = text) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1071,7 +1107,7 @@ async function maybeShowGapResolver(text) {
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(text);
+    hooks.resubmit(composedText);
   });
 
   return true;
@@ -1219,6 +1255,10 @@ export async function initChatOnboarding(h) {
 // the "?" replay is omitted (chatMode stays false). Safe to call when there is
 // no #chat-journey (no-op via renderJourneyPanel's guard).
 export async function mountJourneyPanel() {
+  // Before any wiring or fetch: with onboarding off there is no card to mount
+  // into and no menu entry to wire, so this is a no-op rather than two DOM
+  // lookups and a /api/chat/journey round trip on every rail page.
+  if (!onboardingEnabled()) return;
   wireRestartOnboardingMenuItem();
   wireRefreshListener();
   if (ready) {
@@ -1237,7 +1277,14 @@ export async function mountJourneyPanel() {
 // Called from submitUserMessage right after the user bubble is rendered and
 // before the message is sent to the model. Returns true when onboarding has
 // taken over the turn (the model send must be skipped).
-export async function onUserMessage(text, { synced } = {}) {
+//
+// `text` is always the RAW prompt the user typed — command matching
+// (maybeHandleAddCommand) and the gap-resolver's phrasing both work off what
+// was actually said. `composedText`, when the caller has it, is the SETTLED
+// message actually due to be sent — attachments merged in, uploads already
+// awaited — and is only ever needed for the gap-resolver's resubmit, which
+// must not re-consume the composer's (already-taken) attachments.
+export async function onUserMessage(text, { synced, composedText } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1245,7 +1292,7 @@ export async function onUserMessage(text, { synced } = {}) {
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text);
+  return maybeShowGapResolver(text, composedText);
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the
