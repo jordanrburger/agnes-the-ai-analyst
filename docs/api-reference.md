@@ -3197,9 +3197,18 @@ in a test harness that skips startup validation.
 **Postgres-only** (A3 ratchet): every route resolves `publications_repo()`
 (or `design_systems_repo()`) before doing anything else, so a DuckDB-backed
 instance answers `501 requires_postgres_backend` before the request body is
-even parsed. CLI (`agnes publish ...`) and MCP (`publication_*` foundation
-tools) land in a later task of the same plan; today the REST surface above
-is complete and reachable directly.
+even parsed.
+
+**CLI** (`cli/commands/publish.py`, plan Task 9) — one subcommand per route
+above: `agnes publish create|update|propose|promote|reject|head|list|show|
+versions|diff|comments|comment|resolve|share|visibility|password|
+rotate-link|trash|restore|purge|invite|invitations|revoke-invite`. `create`/
+`update`/`propose` take `--html FILE | --markdown FILE` (+
+`--markdown-source FILE`) and print the reader `url` on success; `purge`
+needs `--yes`; `password` prompts hidden; `share` reads the current
+`/api/sharing/publication/{id}` state and reapplies it with the one group
+added/removed (`--group ID --level read|contribute|manage` or `--remove
+ID`). MCP (`publication_*` foundation tools) lands in Task 10.
 
 ### `/api/design-systems` — Design systems (spec §12)
 
@@ -3230,6 +3239,14 @@ versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 `max_versions` answers `429 quota_exceeded` / `409 retention_full`.
 
 **Postgres-only** (A3 ratchet), same posture as `/api/publications` above.
+
+**CLI** (`cli/commands/design_system.py`, plan Task 9): `agnes design-system
+list [--mine] | show REF | register FILE.json | version REF FILE.json |
+fork REF --slug S --name N | delete REF [--version N] --yes | update REF
+[--name] [--description]`. `register`/`version` accept the starter-file
+shape that ships under `docs/examples/design-systems/*.json`
+(`{slug, name, description?, bundle}`) — `version` also accepts a bare
+bundle document with no wrapper.
 
 ### `/api/admin/semantic-models` and `/api/semantic-models` — Open semantic-layer contract
 
@@ -4904,4 +4921,4 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 
 Full `§ Publications` section lands with Task 6's REST surface (`app/api/publications_admin.py` and friends); this row documents Task 8's GC trigger ahead of it, appended rather than folded into a section that does not exist yet.
 
-- /api/admin/publications/gc — admin-only: enqueue the three publications GC job kinds (`publications-blob-delete`, `publications-reserved-expire`, `publications-reconcile` — `src/publications/gc.py`). Self-gates on `publications.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `publications-gc` tuple).
+- /api/admin/publications/gc — admin-only: enqueue the three publications GC job kinds (`publications-blob-delete`, `publications-reserved-expire`, `publications-reconcile` — `src/publications/gc.py`). Self-gates on `publications.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `publications-gc` tuple). Also `agnes admin publications gc` (plan Task 9) — same route; the CLI group also covers `agnes admin publications usage` and `agnes admin publications transfer ID --to USER`.

@@ -24,6 +24,7 @@ __all__ = [
     "column_not_found_hint",
     "facts_not_found_hint",
     "missing_table",
+    "publication_not_found_hint",
     "remote_table_hint",
     "row_scope_note",
     "row_scope_note_from_header",
@@ -76,6 +77,21 @@ def issue_not_found_hint() -> str:
     `_owned_or_admin`) — so a hint can never be used to probe for an id's
     existence."""
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
+
+
+def publication_not_found_hint(ref: str) -> str:
+    """Hint for a `404 not_found` from `agnes publish ...` (Task 9 CLI).
+
+    `require_publication_level` answers `404`, never `403`, for a
+    publication the caller cannot see at all (existence non-leak, same rule
+    as `app/api/sharing.py`) — so this hint deliberately never claims the id
+    itself is wrong; it names both plausible causes in one sentence, same
+    pattern as `facts_not_found_hint` above.
+    """
+    return (
+        f"No publication {ref}. List yours with `agnes publish list`; a share id "
+        "from a link is not the API id — ask the owner for the publication id."
+    )
 
 
 def sharepoint_connection_not_found_hint(connection_id: str) -> str:
