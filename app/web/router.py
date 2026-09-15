@@ -13553,6 +13553,14 @@ async def chat_page(
     # carry the existing ownership guards. A bad id fails those calls and
     # surfaces an error status in the UI; the page itself still renders.
     ctx["initial_session_id"] = request.query_params.get("session")
+    # The media dialog's `accept` list and its visible hint come from the SAME
+    # allowlist the upload endpoint validates against. Hand-written copies are
+    # what let the browse picker hide a format the server had started
+    # accepting (Devin Review on #2505).
+    from src.chat_upload_types import picker_accept, picker_hint
+
+    ctx["upload_accept"] = picker_accept("image", "document")
+    ctx["upload_hint"] = picker_hint("image", "document")
     return templates.TemplateResponse(request, "chat.html", ctx)
 
 
