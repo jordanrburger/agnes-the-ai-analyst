@@ -597,6 +597,10 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/responses + `agnes agent list`/`ask`.
             "agent_list",
             "agent_ask",
+            # Non-admin owner-scoped read of a background `agent_response`
+            # job's status/result — the counterpart to `admin_job_get` for a
+            # caller who is not an admin. Mirrors GET /api/v1/jobs/{job_id}.
+            "agent_job_get",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.

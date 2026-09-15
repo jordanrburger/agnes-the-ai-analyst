@@ -30,13 +30,23 @@
 // when a package is actually subscribed) ahead of the one the tour completes
 // for you — so finishing the tour ticked step 3 and left step 2 pending.
 
+// Per-browser dismissal of the analyst card. Deliberately NOT a journey flag:
+// see the note on the skip handler for why "I do not want to see this" must not
+// be recorded as "I did all of this".
+const SKIP_KEY = "agnes.journey.skipped";
+
 const STEP_KEYS = [
+  // THREE, mirroring JOURNEY_STEP_KEYS in app/services/journey.py (pinned equal
+  // by tests/test_rail_onboarding_first_paint.py). See that file for why the
+  // list was cut from six: the old last step was one most analysts never take,
+  // and three of the six shared /library so following one ticked another.
+  //
+  // STEP_META below still carries entries for the retired keys. They are kept
+  // deliberately — the flags are still written and still readable, so restoring
+  // a step is adding its key back here and nowhere else.
   "first_asked",
-  "explored_stack",
   "stack_setup_done",
-  "catalog_discovered",
   "use_anywhere",
-  "agent_created",
 ];
 
 const DEFAULT_JOURNEY = {
@@ -505,29 +515,38 @@ function renderJourneyPanel() {
 
   const finishAllBtn = el.querySelector("[data-journey-finish-all]");
   if (finishAllBtn) {
-    finishAllBtn.addEventListener("click", async () => {
-      await patchJourney({
-        first_asked: true,
-        stack_setup_done: true,
-        explored_stack: true,
-        catalog_discovered: true,
-        use_anywhere: true,
-        agent_created: true,
-      });
-      // Say where it went, not just that it happened: this click retires the
-      // whole card, and the only route back is a profile-menu entry the reader
-      // has no reason to have noticed yet.
+    finishAllBtn.addEventListener("click", () => {
+      // HIDES the card. It does NOT write milestones.
+      //
+      // It used to PUT all six steps `true`, which made skipping and finishing
+      // literally the same record: `user_journey_state` is the instrument every
+      // adoption figure is read from (/admin/adoption among them), so a funnel
+      // built on it counted giving up as success and nobody could tell the two
+      // apart afterwards. A checklist you dismissed is not a checklist you
+      // completed, and the data has to be able to say so.
+      //
+      // Dismissal is therefore a per-browser display preference, exactly as the
+      // admin setup chain's own "Skip setup" already works — same shelf, same
+      // key shape, same honest failure direction (storage unavailable means the
+      // card comes back, never that progress is invented).
+      try {
+        localStorage.setItem(SKIP_KEY, "1");
+      } catch (e) {
+        /* private mode — the card simply returns next load */
+      }
+      document.documentElement.setAttribute("data-journey-skipped", "1");
       if (window.showToast) {
-        // "the ? menu", not "your profile menu". The entry moved there in the
-        // sidebar IA pass, and a toast that names the wrong menu is worse than
-        // one that names none: it sends the reader to open the account dropdown
-        // and find nothing.
-        window.showToast("Onboarding skipped — restart it any time from the ? menu", {
-          type: "success",
-        });
+        // Two things this sentence has to get right, one from each side of the
+        // merge that produced it. "Hidden", not "skipped": the click no longer
+        // writes milestones, so claiming it skipped the work would be the same
+        // lie in words that the old behaviour told in data. And "the ? menu",
+        // not "your profile menu": the restart entry moved in the sidebar IA
+        // pass, and a toast naming the wrong menu is worse than one naming
+        // none — it sends the reader to open the account dropdown and find
+        // nothing there.
+        window.showToast("Onboarding hidden — bring it back from the ? menu", { type: "success" });
       } else {
-        // Soft fallback — non-blocking status message in the panel.
-        finishAllBtn.textContent = "Skipped ✓";
+        finishAllBtn.textContent = "Hidden ✓";
         finishAllBtn.disabled = true;
       }
     });
@@ -558,6 +577,18 @@ function renderJourneyPanel() {
 // "Start over onboarding" (the rail's only route back once the row is gone).
 function restartJourney() {
   dismissed = false;
+  // Clears the DISMISSAL as well as the progress, so this single entry is the
+  // way back from both states the card can be gone in: retired because it was
+  // finished, and hidden because it was dismissed. A second menu item for "just
+  // un-hide it" was considered and dropped — with a checklist short enough to
+  // finish, dismissing part-way is the rare case, and another row in a menu
+  // that was already four jobs deep is the worse trade.
+  try {
+    localStorage.removeItem(SKIP_KEY);
+  } catch (e) {
+    /* private mode — nothing was stored to clear */
+  }
+  document.documentElement.removeAttribute("data-journey-skipped");
   patchJourney({
     onboarded: false, // re-arm the "Hi, I'm Agnes 👋" greeting too
     first_asked: false,

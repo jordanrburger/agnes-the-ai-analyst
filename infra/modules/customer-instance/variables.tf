@@ -53,8 +53,9 @@ variable "prod_instance" {
     # apply: the provider's own default is false, and a module that never
     # declares the attribute hands the provider that default every time.
     deletion_protection = optional(bool, false)
-    image_tag           = optional(string, "stable")
-    upgrade_mode        = optional(string, "auto")
+    # "stable" = rapid channel; "standard" = promoted once a day (docs/RELEASING.md).
+    image_tag    = optional(string, "stable")
+    upgrade_mode = optional(string, "auto")
     # Standard 5-field cron expression consumed by startup-script.sh.tpl's
     # crontab install line. Default matches the historical fixed cadence —
     # override to reduce upgrade-triggered blips on a customer-facing

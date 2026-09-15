@@ -3546,6 +3546,25 @@ html[data-ui-layout="rail"] .rail-setupchain-note {
    that line. It costs nothing here and buys the specificity the second rule
    needs anyway, to beat `.app-user-menu-item`'s own `display: block` in
    style-custom.css. */
+/* ── The analyst card, dismissed ──────────────────────────────────────────
+   Mirrors the admin chain's own dismissal directly below, and for the reason
+   that pattern was right in the first place: "I do not want to see this" is a
+   display preference, not a claim about what the caller has done.
+
+   This card used to be dismissed by writing all six milestones `true`, which
+   made a dismissal indistinguishable from a completion in
+   `user_journey_state` — the table every adoption figure is read from. The flag
+   moved here so the data can tell the difference.
+
+   Per browser, like the chain's, and failing toward SHOWING the card if
+   storage throws: a checklist that reappears is a smaller harm than progress
+   that was never made. `js/chat_onboarding.js` owns the write; the inline
+   script in `_app_rail.html` stamps it before first paint so a dismissed card
+   never flashes. */
+html[data-ui-layout="rail"][data-journey-skipped="1"] .rail-getstarted:not(.rail-setupchain) {
+    display: none;
+}
+
 html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-setupchain {
     display: none;
 }

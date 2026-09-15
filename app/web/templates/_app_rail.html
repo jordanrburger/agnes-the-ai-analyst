@@ -1163,6 +1163,25 @@
        the step list here and in the script are one list. #}
     {% set _journey = journey_rail(session.user.id) %}
     {% set _jpct = (_journey.done / _journey.total * 94.248) if _journey and _journey.total else 0 %}
+    {# Pre-paint dismissal, exactly as the admin chain does it directly above.
+       Synchronous and inline immediately before the card: a `defer`red script
+       would hide it only AFTER first paint, so every load would flash the card
+       the caller has already put away — and this one sits in the foot, whose
+       height positions every row above it, so the flash would drag the whole
+       bottom zone with it.
+
+       The key is a per-BROWSER display preference and nothing more. Dismissing
+       used to write all six milestones `true`, which recorded "I do not want to
+       see this" as "I did all of this" in the one table every adoption figure
+       is read from. Storage throwing means the card renders, which is the
+       honest failure direction. rail.css hides it off this attribute. #}
+    <script>
+      try {
+        if (localStorage.getItem("agnes.journey.skipped") === "1") {
+          document.documentElement.setAttribute("data-journey-skipped", "1");
+        }
+      } catch (e) { /* private mode — render the card, which is the default */ }
+    </script>
     <div class="rail-getstarted{% if _journey and _journey.complete %} is-complete{% endif %}" id="railGetStarted"
          {% if _chain_alternate %}data-chain-alternate{% endif %}
          data-brand-short="{{ instance_brand_short or 'Agnes' }}">
