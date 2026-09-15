@@ -254,6 +254,14 @@ def _fetch_external_identity():
     return None
 
 
+#: Shared short timeout for the best-effort local reads in this module
+#: (`agnes whoami`, `agnes status --json`'s `_identity_for_status`) — a
+#: command that is otherwise pure local inspection must not block on a
+#: hung/overloaded server for the library default of 30s (task-7-review
+#: I-4). Mirrors `_fetch_external_identity`'s own 5.0 below.
+BEST_EFFORT_TIMEOUT = 5.0
+
+
 def _fetch_me() -> dict:
     """The caller's identity + this instance's offering, from ``GET /api/me``
     (spec §5.5). Raises ``V2ClientError`` (the CLI's typed-error shape) on
@@ -262,7 +270,7 @@ def _fetch_me() -> dict:
     failure rather than silently degrading."""
     from cli.v2_client import api_get_json
 
-    return api_get_json("/api/me")
+    return api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
 
 
 def _whoami_sandbox() -> None:
@@ -309,18 +317,52 @@ def _whoami_sandbox() -> None:
         typer.echo("Admin: no")
 
 
+def _classify_401(exc) -> tuple[str, str]:
+    """Map a `GET /api/me` 401/403 to one of the two CLI-wide typed codes
+    (spec §5.2 vocabulary: `not_signed_in` / `credential_expired`) so a
+    caller (the desktop, a script) reacts to one code instead of parsing
+    prose. `not_signed_in` only when the server itself says no credential
+    arrived at all (`"Missing or invalid Authorization header"` —
+    `app/auth/dependencies.py`); a token WAS sent here (the `get_token()`
+    gate above already refused an empty one), so every other rejection —
+    revoked, expired, wrong account/instance, unrecognized — is
+    `credential_expired`: the caller had a credential and it no longer
+    works, fixed the same way either way (sign in again)."""
+    detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
+    if detail == "Missing or invalid Authorization header":
+        return "not_signed_in", "Not signed in. Run: agnes login"
+    return "credential_expired", "Your Agnes credential is no longer valid. Run: agnes login"
+
+
+def _emit_typed_error(code: str, message: str, *, as_json: bool) -> None:
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps({"error": code, "message": message}))
+    else:
+        typer.echo(message, err=True)
+
+
 @auth_app.command()
 def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
     """Show current user info (spec §5.5).
 
-    Primary source is `GET /api/me` — the caller's identity plus what this
-    instance offers them (features, brand, journey). Falls back to decoding
-    the stored JWT locally when that call fails (offline, an older server
-    with no `/api/me`, or a token the server outright rejects), so
-    `agnes whoami` stays useful without a live connection — the same
-    best-effort posture `_fetch_external_identity` already uses.
+    The CLI's identity answer IS the server's answer: `GET /api/me` is
+    consulted first, and a REACHABLE server's refusal (401/403 — a revoked,
+    expired, or wrong-instance credential) is reported as-is via the typed
+    `not_signed_in` / `credential_expired` codes (spec §5.2) and exits
+    non-zero — never papered over with a stale local decode (task-7-review
+    C-1). The stored JWT is decoded locally ONLY when the server could not
+    be reached at all (a connection error or timeout) — labelled
+    "offline (from the cached token)" so nothing mistakes it for a live
+    answer, and carrying `"source": "cached_token"` under `--json` where the
+    primary path carries `"source": "server"`.
     """
     import os
+
+    import httpx
+
+    from cli.v2_client import V2ClientError
 
     token = get_token()
     if not token:
@@ -330,26 +372,48 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo("Not logged in. Run: agnes login")
         raise typer.Exit(1)
 
+    body: dict | None = None
     try:
         body = _fetch_me()
-    except Exception:
+    except V2ClientError as exc:
+        # A REACHABLE server rejected the credential — report its verdict,
+        # never the stale local decode below.
+        if exc.status_code in (401, 403):
+            code, message = _classify_401(exc)
+            _emit_typed_error(code, message, as_json=as_json)
+            raise typer.Exit(1)
+        _emit_typed_error("request_failed", str(exc), as_json=as_json)
+        raise typer.Exit(1)
+    except httpx.TransportError:
+        # Genuinely unreachable (connection refused, DNS failure, timeout) —
+        # the only case the offline fallback below is for.
         body = None
 
     if body is not None:
         from cli.token_status import format_status_line
 
+        payload = dict(body)
+        payload["source"] = "server"
         if as_json:
             import json as _json
 
-            typer.echo(_json.dumps(body, indent=2, default=str))
+            typer.echo(_json.dumps(payload, indent=2, default=str))
             return
         typer.echo(f"Name: {body.get('name') or 'unknown'}")
-        typer.echo(f"Email: {body.get('email', 'unknown')}")
+        typer.echo(f"Email: {body.get('email') or 'unknown'}")
         web_url = (body.get("instance") or {}).get("web_url") or get_server_url()
         typer.echo(f"Instance: {web_url}")
         typer.echo(f"Token: {format_status_line(token)}")
+        identity = body.get("external_identity")
+        if identity is not None:
+            if identity.get("linked"):
+                typer.echo(f"Linked identity: {identity['subject']} (Entra tenant {identity['tenant_id']})")
+            else:
+                typer.echo("Linked identity: none")
         return
 
+    # Offline fallback: decode the stored JWT locally so `whoami` stays
+    # useful without a live connection, clearly labelled as such.
     import jwt
 
     try:
@@ -367,13 +431,15 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
                         "server": get_server_url(),
                         "token": format_status_line(token),
                         "external_identity": identity,
+                        "source": "cached_token",
                     },
                     indent=2,
                     default=str,
                 )
             )
             return
-        typer.echo(f"Email: {payload.get('email', 'unknown')}")
+        typer.echo("Offline (from the cached token):")
+        typer.echo(f"Email: {payload.get('email') or 'unknown'}")
         typer.echo(f"Server: {get_server_url()}")
         typer.echo(f"Token: {format_status_line(token)}")
         if identity is not None:
@@ -381,7 +447,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
                 typer.echo(f"Linked identity: {identity['subject']} (Entra tenant {identity['tenant_id']})")
             else:
                 typer.echo("Linked identity: none")
-    except Exception:
+    except (jwt.exceptions.PyJWTError, ValueError):
         typer.echo("Invalid token. Run: agnes login")
         raise typer.Exit(1)
 

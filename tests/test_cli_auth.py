@@ -1,10 +1,12 @@
 """Tests for agnes auth login/logout/whoami commands."""
 
 import json
-import pytest
-from unittest.mock import patch, MagicMock
+from datetime import UTC
+from unittest.mock import MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
+
 from cli.main import app
 
 runner = CliRunner()
@@ -189,13 +191,12 @@ class TestAuthLogin:
         """The --password path persists too — one behavior on both doors."""
         monkeypatch.delenv("AGNES_SERVER", raising=False)
         resp = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
-        with patch("cli.commands.auth.api_post", return_value=resp):
-            with patch("cli.commands.auth.save_token"):
-                result = runner.invoke(
-                    app,
-                    ["auth", "login", "--password", "--server", "https://pw.example.com"],
-                    input="bob@example.com\nhunter2\n",
-                )
+        with patch("cli.commands.auth.api_post", return_value=resp), patch("cli.commands.auth.save_token"):
+            result = runner.invoke(
+                app,
+                ["auth", "login", "--password", "--server", "https://pw.example.com"],
+                input="bob@example.com\nhunter2\n",
+            )
         assert result.exit_code == 0, result.output
 
         import yaml
@@ -466,6 +467,17 @@ class TestAuthWhoami:
         assert "Not logged in" not in result.output
         assert "brokered session identity" in result.output
 
+    @staticmethod
+    def _mock_unreachable_server():
+        """task-7-review I-6: these legacy-decode tests exercise the
+        OFFLINE fallback (`GET /api/me` never answers), so `_fetch_me` must
+        be mocked to fail deterministically — never left to make a real,
+        unmocked HTTP call to `http://localhost:8000` that only "worked" by
+        luck (nothing listening there on the reviewer's/CI's machine)."""
+        import httpx
+
+        return patch("cli.commands.auth._fetch_me", side_effect=httpx.ConnectError("connection refused"))
+
     def test_whoami_valid_token(self):
         """Whoami decodes JWT and shows user info. v19: no role claim."""
         import jwt as pyjwt
@@ -477,23 +489,27 @@ class TestAuthWhoami:
         )
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "alice@example.com" in result.output
 
     def test_whoami_invalid_token(self):
         """Whoami with garbled token exits with error."""
-        with patch("cli.commands.auth.get_token", return_value="not.a.jwt"):
-            result = runner.invoke(app, ["auth", "whoami"])
+        with patch("cli.commands.auth.get_token", return_value="not.a.jwt"), self._mock_unreachable_server():
+            with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                result = runner.invoke(app, ["auth", "whoami"])
         # May succeed or fail depending on jwt decode — either way no traceback
         assert result.exit_code in (0, 1)
 
     def test_whoami_shows_token_expiry(self):
         """Whoami surfaces the token's `exp` claim (#477)."""
-        import jwt as pyjwt
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        exp = datetime.now(timezone.utc) + timedelta(days=10)
+        import jwt as pyjwt
+
+        exp = datetime.now(UTC) + timedelta(days=10)
         token = pyjwt.encode(
             {"email": "alice@example.com", "exp": int(exp.timestamp())},
             "secret",
@@ -501,7 +517,9 @@ class TestAuthWhoami:
         )
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "Token:" in result.output
         assert "valid until" in result.output
@@ -513,7 +531,9 @@ class TestAuthWhoami:
         token = pyjwt.encode({"email": "alice@example.com"}, "secret", algorithm="HS256")
         with patch("cli.commands.auth.get_token", return_value=token):
             with patch("cli.commands.auth.get_server_url", return_value="http://localhost:8000"):
-                result = runner.invoke(app, ["auth", "whoami"])
+                with self._mock_unreachable_server():
+                    with patch("cli.commands.auth._fetch_external_identity", return_value=None):
+                        result = runner.invoke(app, ["auth", "whoami"])
         assert result.exit_code == 0
         assert "expiry unknown" in result.output
 
@@ -521,6 +541,7 @@ class TestAuthWhoami:
 def test_da_login_sends_password(monkeypatch):
     import httpx
     from typer.testing import CliRunner
+
     from cli.commands import auth as auth_mod
 
     captured = {}
@@ -554,8 +575,9 @@ def test_da_login_sends_password(monkeypatch):
 def test_da_auth_token_create_calls_api(monkeypatch):
     import httpx
     from typer.testing import CliRunner
-    from cli.commands.auth import auth_app
+
     from cli.commands import tokens as tok_mod
+    from cli.commands.auth import auth_app
 
     captured = {}
 

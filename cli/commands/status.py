@@ -44,12 +44,17 @@ def _identity_for_status() -> dict:
     account_id = ""
     instance_id = ""
     try:
+        from cli.commands.auth import BEST_EFFORT_TIMEOUT
         from cli.v2_client import api_get_json
 
-        body = api_get_json("/api/me")
+        body = api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
         account_id = str(body.get("account_id") or "")
         instance_id = str((body.get("instance") or {}).get("id") or "")
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort by design (spec §5.5): any
+        # failure (offline, 401, 5xx, an older server with no /api/me) must
+        # degrade to the documented empty strings, never propagate — a wrong
+        # value here would mix one workspace's cache with another's, so
+        # there is no narrower exception type worth reporting differently.
         pass
     return {"api_url": api_url, "account_id": account_id, "instance_id": instance_id}
 
