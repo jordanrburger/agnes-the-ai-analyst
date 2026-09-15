@@ -399,3 +399,148 @@ class TestPrivateItemKeepsItsPublisher:
         )
         assert r.status_code == 200, r.text
         assert r.json()["publisher_kind"] == "user"
+
+
+class TestSharingReleasesTheDeferredReview:
+    """A Private upload defers its guardrail review because nobody but the
+    owner can reach it. "These groups" is a private row PLUS grants, so the
+    moment those grants land the premise is gone and the review has to run
+    before the group can install anything (Devin Review on #2434).
+
+    Driven directly rather than through a real upload: whether anything
+    defers at all depends on the instance's guardrail settings, and a test
+    that quietly skips when they are off would assert nothing exactly where
+    this matters.
+    """
+
+    def test_a_deferred_submission_is_released_and_queued(self, monkeypatch, tmp_path):
+        from app.api import store as store_api
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        scheduled: list = []
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+
+        class _Subs:
+            def __init__(self):
+                self.status = UNPUBLISHED_SUBMISSION_STATUS
+
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": self.status}
+
+            def update_status(self, sub_id, *, status):
+                assert sub_id == "sub-1"
+                self.status = status
+
+        subs = _Subs()
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
+        monkeypatch.setattr(store_api, "_plugin_dir", lambda _eid: bundle)
+        monkeypatch.setattr(store_api, "_schedule_llm_review", lambda bg, sid, d: scheduled.append((sid, d)))
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
+
+        assert store_api.release_deferred_review("e1", object()) is True
+        assert subs.status == "pending_llm", "it must not stay on the deferred status"
+        assert scheduled == [("sub-1", bundle)], "the review itself must be queued, not just the status moved"
+
+    def test_a_submission_that_never_deferred_is_left_alone(self, monkeypatch):
+        """The ordinary case: sharing anything else must not re-review it."""
+        from app.api import store as store_api
+
+        touched: list = []
+
+        class _Subs:
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": "approved"}
+
+            def update_status(self, *a, **k):
+                touched.append(a)
+
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: _Subs())
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        assert store_api.release_deferred_review("e1", object()) is False
+        assert touched == []
+
+    def test_an_unready_provider_parks_it_rather_than_approving_it(self, monkeypatch, tmp_path):
+        """Guardrails on but no provider: the row moves off the deferred status
+        to `pending_llm` for an admin to retry — never to approved, which would
+        be a silent auto-approval of an unreviewed bundle."""
+        from app.api import store as store_api
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        scheduled: list = []
+        bundle = tmp_path / "bundle"
+        bundle.mkdir()
+
+        class _Subs:
+            def __init__(self):
+                self.status = UNPUBLISHED_SUBMISSION_STATUS
+
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": self.status}
+
+            def update_status(self, _sid, *, status):
+                self.status = status
+
+        subs = _Subs()
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
+        monkeypatch.setattr(store_api, "_plugin_dir", lambda _eid: bundle)
+        monkeypatch.setattr(store_api, "_schedule_llm_review", lambda *a: scheduled.append(a))
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+
+        assert store_api.release_deferred_review("e1", object()) is False
+        assert subs.status == "pending_llm"
+        assert scheduled == []
+
+    def test_a_missing_bundle_does_not_silently_clear_the_deferral(self, monkeypatch, tmp_path):
+        """If the bundle is gone the review cannot run, so the status must NOT
+        move — clearing it would look reviewed while nothing had been."""
+        from app.api import store as store_api
+        from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+        class _Subs:
+            def __init__(self):
+                self.status = UNPUBLISHED_SUBMISSION_STATUS
+
+            def latest_for_entity(self, _eid):
+                return {"id": "sub-1", "status": self.status}
+
+            def update_status(self, _sid, *, status):
+                self.status = status
+
+        subs = _Subs()
+        monkeypatch.setattr(store_api, "store_submissions_repo", lambda: subs)
+        monkeypatch.setattr(store_api, "_plugin_dir", lambda _eid: tmp_path / "gone")
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+
+        assert store_api.release_deferred_review("e1", object()) is False
+        assert subs.status == UNPUBLISHED_SUBMISSION_STATUS
+
+    def test_the_sharing_route_calls_it_when_an_item_stops_being_private(self, client, monkeypatch):
+        """The wiring, end to end: the release must be reached from the real
+        route, not merely exist."""
+        import app.api.store as store_api
+
+        called: list = []
+        monkeypatch.setattr(store_api, "release_deferred_review", lambda eid, bg: called.append(eid))
+
+        _, admin = _user(client, "defer-wire@x.com", admin=True)
+        eid = _private_entity(client, admin)
+        _user(client, "defer-wire-member@x.com")
+        gid = _group_with(client, admin, "defer-wire-member@x.com", name="defer-wire-readers")
+        r = client.put(f"/api/sharing/store_entity/{eid}", cookies=admin, json={"group_ids": [gid]})
+        assert r.status_code in (200, 202), r.text
+        assert called == [eid], "sharing a store entity must release its deferred review"
+
+    def test_it_is_not_called_when_sharing_is_turned_off(self, client, monkeypatch):
+        import app.api.store as store_api
+
+        called: list = []
+        monkeypatch.setattr(store_api, "release_deferred_review", lambda eid, bg: called.append(eid))
+
+        _, admin = _user(client, "defer-off@x.com", admin=True)
+        eid = _private_entity(client, admin)
+        r = client.put(f"/api/sharing/store_entity/{eid}", cookies=admin, json={"group_ids": []})
+        assert r.status_code in (200, 202), r.text
+        assert called == [], "going back to private must not queue a review"

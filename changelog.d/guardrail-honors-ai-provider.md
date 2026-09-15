@@ -22,3 +22,17 @@
   already accepted that status — a Private item defers its review until it is
   published — but the admin page hid the button for it, leaving the only path
   through the API.
+- **A bundle shared with groups no longer keeps the review deferral it stopped
+  qualifying for.** A Private upload parks its guardrail review, because review
+  decides who OTHER than the owner may reach a bundle and nobody else can reach
+  that one. But "These groups" is not a third `access` value — the builder
+  creates the item as `access='private'` and attaches the grants a moment later
+  — so a group-shared bundle inherited the deferral and its grantees could
+  reach something nothing had reviewed. The deferral cannot be decided at
+  upload time (a group-shared item and an owner-only one are identical at that
+  instant), so it is released at the one point where an item stops being
+  owner-only: `PUT /api/sharing/{resource_type}/{resource_id}`. Turning sharing
+  back off does not re-defer, an unready LLM provider parks the row at
+  `pending_llm` for an admin rather than approving it, and a missing bundle
+  leaves the deferral in place instead of clearing it into a state that looks
+  reviewed.
