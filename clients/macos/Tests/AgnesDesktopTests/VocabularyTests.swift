@@ -141,10 +141,11 @@ final class VocabularyTests: XCTestCase {
       ["agents.delete", "chats.delete"],
       ["chat.attach_file", "library.upload_file"],
       // The Library detail sheet's "Agents" field label (the agents bundled
-      // inside a plugin) is the same plain word as the Agents screen title
-      // and the rail's Agents entry — three different referents, one
-      // correct English word for each.
-      ["agents.title", "desktop_only:desktop.library_detail_agents", "rail.agents"],
+      // inside a plugin, verbatim from marketplace_plugin_detail.html's
+      // `buildCardSection('Agents', …)`) is the same plain word as the
+      // Agents screen title and the rail's Agents entry — three different
+      // referents, one correct English word for each.
+      ["agents.title", "library.detail_agents", "rail.agents"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {

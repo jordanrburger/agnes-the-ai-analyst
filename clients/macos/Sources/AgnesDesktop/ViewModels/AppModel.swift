@@ -211,12 +211,11 @@ final class AppModel: ObservableObject {
   }
 
   /// Re-runs the same resolve-and-verify pass `bootstrap()` does — the
-  /// Desktop settings "Check again" action (`SettingsView`).
+  /// Desktop settings "Check again" action (`SettingsView`). A distinct name
+  /// for the same call, kept as a thin forward rather than a duplicated body
+  /// (review fix round 1, Minor 12).
   func verifyCLI() async {
-    guard !isVerifyingCLI else { return }
-    isVerifyingCLI = true
-    defer { isVerifyingCLI = false }
-    _ = await resolveAndVerifyExecutable()
+    await bootstrap()
   }
 
   // MARK: - Rail search (spec 5.9)

@@ -12,6 +12,17 @@ public final class LibraryBrowseModel: ObservableObject {
     case locked(String)
   }
 
+  /// One entry in the fixed, catalog-driven tab picker (review fix round 1,
+  /// Critical 1). Independent of whatever `tabs` a `--tab`-restricted
+  /// response returns, so a response holding only one tab's data can never
+  /// strand the reader on it.
+  public struct TabOption: Identifiable, Equatable {
+    public let key: String
+    public let label: String
+    public let count: Int
+    public var id: String { key }
+  }
+
   @Published public private(set) var model: LibraryModel?
   @Published public private(set) var errorMessage: String?
   @Published public private(set) var needsCLIUpdate = false
@@ -45,13 +56,51 @@ public final class LibraryBrowseModel: ObservableObject {
   public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
 
   private let cli: any AgnesCLIProviding
+  /// Review fix round 1, Important 4: each `refresh` claims the next
+  /// sequence number; a result is applied only when it is still the latest
+  /// one requested, so an overlapping refresh's stale answer is discarded
+  /// instead of racing the newer one for the last write.
+  private var latestRefreshSequence = 0
+  /// Review fix round 1, Important 6: the section list last seen from a
+  /// response with no `kind` filter applied, per tab — what the Filter
+  /// menu's kind toggles render from, so applying one kind filter cannot
+  /// erase the other kinds' entries (and the way back to "all kinds").
+  private var lastUnfilteredSections: [String: [LibrarySection]] = [:]
+
+  /// Kinds grouped under each tab (spec 3.3's own grouping), used to route
+  /// `reveal(rowKey:)` to the right tab from the row key's kind alone —
+  /// never from whatever tab the currently loaded (possibly restricted)
+  /// page happens to contain (review fix round 1, Critical 1).
+  private static let capabilitiesKinds: Set<String> = ["skill", "plugin", "agent_template"]
 
   public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
     self.cli = cli
   }
 
+  /// The fixed two-segment tab picker (review fix round 1, Critical 1):
+  /// "Knowledge" and "Capabilities" always both appear, with counts from
+  /// `counts.knowledge` / `counts.capabilities` — never derived from the
+  /// (possibly `--tab`-restricted) `tabs` array in the current response.
+  public var tabOptions: [TabOption] {
+    [
+      TabOption(
+        key: Self.knowledgeTabKey, label: Vocabulary.libraryTabKnowledge,
+        count: model?.counts.knowledge ?? 0),
+      TabOption(
+        key: Self.capabilitiesTabKey, label: Vocabulary.libraryTabCapabilities,
+        count: model?.counts.capabilities ?? 0),
+    ]
+  }
+
   public var currentTab: LibraryTab? {
     model?.tabs.first { $0.key == selectedTabKey } ?? model?.tabs.first
+  }
+
+  /// The stable kind list the Filter menu's toggles render from (review fix
+  /// round 1, Important 6) — falls back to the current tab's own sections
+  /// only before any unfiltered response has ever been seen.
+  public var filterableSections: [LibrarySection] {
+    lastUnfilteredSections[selectedTabKey] ?? currentTab?.sections ?? []
   }
 
   public var isEmpty: Bool {
@@ -89,15 +138,31 @@ public final class LibraryBrowseModel: ObservableObject {
       limit: Self.pageSize)
   }
 
+  /// Review fix round 1, Important 4: every call actually runs (no
+  /// `guard !isLoading else { return }` dropping a request that arrived
+  /// while another was in flight); a result is applied only if no later
+  /// `refresh` has since been requested, so the latest query always wins and
+  /// a superseded one is silently discarded rather than raced against it.
   public func refresh(executable: URL) async {
-    guard !isLoading else { return }
+    latestRefreshSequence += 1
+    let sequence = latestRefreshSequence
+    let requestedFilters = filters
+    let requestedTab = selectedTabKey
     isLoading = true
-    defer { isLoading = false }
+    defer { if sequence == latestRefreshSequence { isLoading = false } }
     do {
-      model = try await cli.libraryList(executable: executable, query: query())
+      let result = try await cli.libraryList(executable: executable, query: query())
+      guard sequence == latestRefreshSequence else { return }
+      model = result
       errorMessage = nil
       needsCLIUpdate = false
+      if !requestedFilters.contains(where: { if case .kind = $0 { return true }; return false }),
+        let sections = result.tabs.first(where: { $0.key == requestedTab })?.sections
+      {
+        lastUnfilteredSections[requestedTab] = sections
+      }
     } catch {
+      guard sequence == latestRefreshSequence else { return }
       apply(error)
     }
   }
@@ -158,30 +223,40 @@ public final class LibraryBrowseModel: ObservableObject {
   }
 
   /// Library upload is not the chat upload: it stores the file as the user's
-  /// artifact (spec 5.10). The new row is spliced in the same way a
-  /// membership mutation's row is.
+  /// artifact (spec 5.10). Review fix round 1, Important 2: the returned row
+  /// is a brand-new key by definition, so it is inserted into its kind's
+  /// section rather than run through a replace-only splice that would
+  /// silently drop it.
   public func upload(file: URL, executable: URL) async {
     guard !isMutating else { return }
     isMutating = true
     defer { isMutating = false }
     do {
       let row = try await cli.libraryUpload(executable: executable, file: file)
-      replace(row)
+      upsert(row)
       onMembershipChanged?()
     } catch {
       apply(error)
     }
   }
 
-  /// Selects the tab containing `key` (if any) and presents its detail
-  /// sheet — the landing spot for a native search-result open (spec 5.9,
-  /// `AppModel.pendingLibraryRowKey`).
+  /// Selects the tab owning `key`'s kind and presents its detail sheet — the
+  /// landing spot for a native search-result open (spec 5.9, `AppModel.
+  /// pendingLibraryRowKey`). Review fix round 1, Critical 1: the target tab
+  /// is decided from the row key's kind, never from which tab the currently
+  /// loaded (possibly `--tab`-restricted) page happens to contain, so a
+  /// reveal for a row outside today's loaded tab still lands correctly.
   public func reveal(rowKey key: String, executable: URL) async {
+    let kind = String(key.prefix(while: { $0 != ":" }))
+    let targetTab = Self.capabilitiesKinds.contains(kind) ? Self.capabilitiesTabKey : Self.knowledgeTabKey
+    if selectedTabKey != targetTab {
+      selectedTabKey = targetTab
+      await refresh(executable: executable)
+    }
     guard let model else { return }
     for tab in model.tabs {
       for section in tab.sections {
         guard let row = section.rows.first(where: { $0.key == key }) else { continue }
-        selectedTabKey = tab.key
         await present(row, executable: executable)
         return
       }
@@ -195,6 +270,7 @@ public final class LibraryBrowseModel: ObservableObject {
     detailError = nil
     errorMessage = nil
     needsCLIUpdate = false
+    lastUnfilteredSections = [:]
   }
 
   private func mutate(
@@ -204,7 +280,7 @@ public final class LibraryBrowseModel: ObservableObject {
     isMutating = true
     defer { isMutating = false }
     do {
-      replace(try await body())
+      upsert(try await body())
       if detail != nil, presentedRow?.key == row.key {
         await present(row, executable: executable)
       }
@@ -214,10 +290,12 @@ public final class LibraryBrowseModel: ObservableObject {
     }
   }
 
-  /// Splices the server's authoritative row back into the loaded page in
-  /// place, so a mutation never needs a whole re-fetch to be visible and can
-  /// never invent a state the server did not report.
-  private func replace(_ row: LibraryRow) {
+  /// Splices the server's authoritative row back into the loaded page:
+  /// replaces it in place if its key is already there, otherwise inserts it
+  /// at the head of the section matching its `kind` (review fix round 1,
+  /// Important 2) so a mutation or upload never needs a whole re-fetch to be
+  /// visible and can never invent a state the server did not report.
+  private func upsert(_ row: LibraryRow) {
     guard let current = model else { return }
     var tabs = current.tabs
     for (tabIndex, tab) in tabs.enumerated() {
@@ -225,12 +303,24 @@ public final class LibraryBrowseModel: ObservableObject {
         guard let rowIndex = section.rows.firstIndex(where: { $0.key == row.key }) else {
           continue
         }
-        var rows = section.rows
+        var rows = tabs[tabIndex].sections[sectionIndex].rows
         rows[rowIndex] = row
-        tabs[tabIndex] = tab.replacingSection(at: sectionIndex, rows: rows)
+        tabs[tabIndex] = tabs[tabIndex].replacingSection(at: sectionIndex, rows: rows)
+        model = current.replacingTabs(tabs)
+        return
       }
     }
-    model = current.replacingTabs(tabs)
+    for (tabIndex, tab) in tabs.enumerated() {
+      guard let sectionIndex = tab.sections.firstIndex(where: { $0.key == row.kind }) else {
+        continue
+      }
+      var rows = tabs[tabIndex].sections[sectionIndex].rows
+      rows.insert(row, at: 0)
+      tabs[tabIndex] = tabs[tabIndex].replacingSection(
+        at: sectionIndex, rows: rows, addingToTotal: 1)
+      model = current.replacingTabs(tabs)
+      return
+    }
   }
 
   private func apply(_ error: Error) {

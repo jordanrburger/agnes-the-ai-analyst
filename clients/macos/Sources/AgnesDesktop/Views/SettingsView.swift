@@ -138,11 +138,11 @@ struct SettingsView: View {
         .foregroundStyle(AgnesTheme.textMuted)
 
       VStack(alignment: .leading, spacing: 8) {
-        command("agnes marketplace search --limit 48 --json")
-        command("agnes marketplace detail --json <item-id>")
-        command("agnes my-stack show --json")
-        command("agnes marketplace add <item-id>")
-        command("agnes marketplace remove <item-id>")
+        command("agnes library list --json")
+        command("agnes library show <kind> <id> --json")
+        command("agnes library add <kind> <id> --json")
+        command("agnes library remove <kind> <id> --json")
+        command("agnes library upload <path> --json")
         command("agnes agent list --json")
         command("agnes agent usage <slug> --json")
         command("agnes chat --agent <slug> --once <prompt> --json")

@@ -194,6 +194,13 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _libraryDetailResult: Result<LibraryDetail, Error>?
   private var _libraryMutateResult: Result<LibraryRow, Error>?
   private var _libraryQueries: [LibraryQuery] = []
+  /// FIFO results consumed one per `libraryList` call before falling back to
+  /// `libraryListResult` — lets a coalescing test give two overlapping
+  /// refreshes two distinguishable answers.
+  private var _libraryListResultsQueue: [Result<LibraryModel, Error>] = []
+  private var _blockNextLibraryList = false
+  private var _libraryListContinuation: CheckedContinuation<Void, Never>?
+  private var _libraryAddRemoveCalls: [(kind: String, id: String)] = []
 
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
@@ -246,6 +253,39 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// how `LibraryBrowseModelTests` proves the toolbar's controls reach the
   /// server rather than filtering an already-fetched page.
   var libraryQueries: [LibraryQuery] { lock.withLock { _libraryQueries } }
+  var libraryListResultsQueue: [Result<LibraryModel, Error>] {
+    get { lock.withLock { _libraryListResultsQueue } }
+    set { lock.withLock { _libraryListResultsQueue = newValue } }
+  }
+  /// Every `(kind, id)` a `libraryAdd`/`libraryRemove` call targeted, in
+  /// order — proves a mutation reaches the clicked row, not an arbitrary one.
+  var libraryAddRemoveCalls: [(kind: String, id: String)] {
+    lock.withLock { _libraryAddRemoveCalls }
+  }
+
+  /// Arms the *next* `libraryList` call to suspend, after it has already
+  /// recorded its query and consumed its queued/default result marker, until
+  /// `resumeLibraryList()` releases it (review fix round 1, Important 4's
+  /// overlapping-refresh coverage).
+  func blockNextLibraryList() {
+    lock.withLock { _blockNextLibraryList = true }
+  }
+
+  func waitUntilLibraryListIsBlocked(maxAttempts: Int = 10_000) async {
+    var attempts = 0
+    while lock.withLock({ _libraryListContinuation == nil }), attempts < maxAttempts {
+      await Task.yield()
+      attempts += 1
+    }
+  }
+
+  func resumeLibraryList() {
+    let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+      defer { _libraryListContinuation = nil }
+      return _libraryListContinuation
+    }
+    continuation?.resume()
+  }
 
   /// Arms the *next* `listChatSessions` call to suspend, after it has
   /// already snapshotted `sessions`/`sessionsError`, until
@@ -314,7 +354,19 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
       "{\"server_token_revoked\": false}")
   }
   func libraryList(executable: URL, query: LibraryQuery) async throws -> LibraryModel {
-    lock.withLock { _libraryQueries.append(query) }
+    let (shouldBlock, queued) = lock.withLock { () -> (Bool, Result<LibraryModel, Error>?) in
+      _libraryQueries.append(query)
+      let block = _blockNextLibraryList
+      _blockNextLibraryList = false
+      let next = _libraryListResultsQueue.isEmpty ? nil : _libraryListResultsQueue.removeFirst()
+      return (block, next)
+    }
+    if shouldBlock {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        lock.withLock { _libraryListContinuation = continuation }
+      }
+    }
+    if let queued { return try queued.get() }
     guard let result = libraryListResult else {
       throw AgnesCLIError.invalidJSON("not used")
     }
@@ -327,12 +379,14 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return try result.get()
   }
   func libraryAdd(executable: URL, kind: String, id: String) async throws -> LibraryRow {
+    lock.withLock { _libraryAddRemoveCalls.append((kind: kind, id: id)) }
     guard let result = libraryMutateResult else {
       throw AgnesCLIError.invalidJSON("not used")
     }
     return try result.get()
   }
   func libraryRemove(executable: URL, kind: String, id: String) async throws -> LibraryRow {
+    lock.withLock { _libraryAddRemoveCalls.append((kind: kind, id: id)) }
     guard let result = libraryMutateResult else {
       throw AgnesCLIError.invalidJSON("not used")
     }

@@ -160,8 +160,14 @@ public enum Vocabulary {
   public static let librarySortOwnerDesc = "Owner Z–A"
   public static let librarySortSharingAsc = "Sharing A–Z"
   public static let librarySortSharingDesc = "Sharing Z–A"
-  public static let libraryViewTable = "Table view"
-  public static let libraryViewGrid = "Grid view"
+  public static let libraryTabKnowledge = "Knowledge"
+  public static let libraryTabCapabilities = "Capabilities"
+  public static let libraryDetailSkills = "Skills"
+  public static let libraryDetailAgents = "Agents"
+  public static let libraryDetailCommands = "Commands"
+  public static let libraryDetailMcpServers = "MCP servers"
+  public static let libraryDetailUseCases = "When to use it"
+  public static let libraryDetailTables = "Tables in this package"
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopDeveloper = "Developer"
@@ -204,17 +210,15 @@ public enum Vocabulary {
   public static let desktopLibraryAccessLocked = "Locked"
   public static let desktopLibraryDetailVersion = "Version"
   public static let desktopLibraryDetailTagline = "Tagline"
-  public static let desktopLibraryDetailUseCases = "Use cases"
-  public static let desktopLibraryDetailSkills = "Skills"
-  public static let desktopLibraryDetailAgents = "Agents"
-  public static let desktopLibraryDetailCommands = "Commands"
-  public static let desktopLibraryDetailMcpServers = "MCP servers"
-  public static let desktopLibraryDetailTables = "Tables"
   public static let desktopLibraryDetailState = "State"
   public static let desktopLibraryDetailUrl = "URL"
   public static func desktopLibraryAgentsUseItWithCount(count: CustomStringConvertible) -> String {
     "Agents use it (\(count))"
   }
+  public static let desktopLibraryViewTable = "Table view"
+  public static let desktopLibraryViewGrid = "Grid view"
+  public static let desktopLibraryLoadFailed = "Couldn't load your library."
+  public static let desktopRetry = "Try again"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -257,14 +261,12 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.library_access_locked", text: "Locked", rationale: "Last-resort Access-cell label when a locked row carries no server label at all (spec 3.3 access model) — the server is expected to always send one, so this only guards a malformed response."),
     VocabularyException(key: "desktop.library_detail_version", text: "Version", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
     VocabularyException(key: "desktop.library_detail_tagline", text: "Tagline", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
-    VocabularyException(key: "desktop.library_detail_use_cases", text: "Use cases", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
-    VocabularyException(key: "desktop.library_detail_skills", text: "Skills", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
-    VocabularyException(key: "desktop.library_detail_agents", text: "Agents", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
-    VocabularyException(key: "desktop.library_detail_commands", text: "Commands", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
-    VocabularyException(key: "desktop.library_detail_mcp_servers", text: "MCP servers", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
-    VocabularyException(key: "desktop.library_detail_tables", text: "Tables", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
     VocabularyException(key: "desktop.library_detail_state", text: "State", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
     VocabularyException(key: "desktop.library_detail_url", text: "URL", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
     VocabularyException(key: "desktop.library_agents_use_it_with_count", text: "Agents use it ({count})", rationale: "Composes the web label with the server-provided count into one toggle label (spec 3.3: \"Agents use it toggle with the server-provided count\") — the web renders the count as a separate badge next to the static label, which a single native toggle control cannot reproduce."),
+    VocabularyException(key: "desktop.library_view_table", text: "Table view", rationale: "The web's table/grid toggle (library.html:2516-2519) carries this text only in aria-label/title on an SVG-only button, never as rendered text content; the desktop renders it as a visible segment label instead, so it cannot be verified by the web-side rendered-text check."),
+    VocabularyException(key: "desktop.library_view_grid", text: "Grid view", rationale: "Same as desktop.library_view_table: the web's grid-view button carries this text only in aria-label/title on an SVG-only button."),
+    VocabularyException(key: "desktop.library_load_failed", text: "Couldn't load your library.", rationale: "The per-surface load-failure state (spec 3.3 principle: a failed fetch is never the empty state, mirrored from desktop.suggestions_failed's same rule for Chat). No single verified web string covers this desktop-only error surface."),
+    VocabularyException(key: "desktop.retry", text: "Try again", rationale: "Generic retry-button label matching the web's own retry-button convention (e.g. admin_access.js:1901's \"Try again\" button), not claimed as this exact surface's verbatim web copy."),
   ]
 }

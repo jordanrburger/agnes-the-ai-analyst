@@ -415,12 +415,15 @@ extension LibraryTab {
     self.sections = sections
   }
 
-  func replacingSection(at index: Int, rows: [LibraryRow]) -> LibraryTab {
+  /// `addingToTotal` lets an in-place insert (a fresh upload or add whose
+  /// key was not already on the page) keep the section's displayed count
+  /// honest without a full re-fetch; a plain replace passes 0.
+  func replacingSection(at index: Int, rows: [LibraryRow], addingToTotal: Int = 0) -> LibraryTab {
     var updated = sections
     let section = updated[index]
     updated[index] = LibrarySection(
-      key: section.key, label: section.label, lede: section.lede, total: section.total,
-      rows: rows)
+      key: section.key, label: section.label, lede: section.lede,
+      total: section.total + addingToTotal, rows: rows)
     return LibraryTab(key: key, label: label, sections: updated)
   }
 }

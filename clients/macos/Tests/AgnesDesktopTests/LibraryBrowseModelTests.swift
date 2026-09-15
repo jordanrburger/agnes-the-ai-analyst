@@ -76,6 +76,8 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertTrue(last.filters.contains(.notAdded))
     XCTAssertTrue(last.inStack)
     XCTAssertEqual(last.sort, .nameAsc)
+    XCTAssertEqual(last.tab, LibraryBrowseModel.knowledgeTabKey)
+    XCTAssertEqual(last.limit, LibraryBrowseModel.pageSize)
     XCTAssertGreaterThan(cli.libraryQueries.count, 1)
   }
 
@@ -143,5 +145,218 @@ final class LibraryBrowseModelTests: XCTestCase {
 
     XCTAssertEqual(model.selectedTabKey, LibraryBrowseModel.knowledgeTabKey)
     XCTAssertEqual(model.presentedRow?.key, "data_package:crm")
+  }
+
+  /// Review fix round 1, Critical 1 (ruling): the tab picker is a fixed
+  /// two-segment control built from the catalog and `counts.knowledge`/
+  /// `counts.capabilities`, independent of whatever `tabs` the response
+  /// happens to carry. Spec 5.1: "`--tab` restricts the response to that
+  /// tab" — a response holding only Knowledge's data must not strand the
+  /// reader with no way to reach Capabilities.
+  func testTabPickerStaysFixedEvenWhenTheResponseIsRestrictedToOneTab() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResult = .success(
+      try AgnesCLIOutputParser.parseLibraryList(
+        #"""
+        {"generated_for": {"account_id": "u_1", "instance_id": "i_1", "credential": "stack_pat"},
+         "definitions": {"semantic_models": 0, "metrics": 0, "glossary_terms": 0},
+         "counts": {"knowledge": 5, "capabilities": 3, "in_stack": 1},
+         "tabs": [{"key": "knowledge", "label": "Knowledge", "sections": []}],
+         "next_cursor": null}
+        """#))
+    let model = LibraryBrowseModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    XCTAssertEqual(
+      model.tabOptions.map(\.key),
+      [LibraryBrowseModel.knowledgeTabKey, LibraryBrowseModel.capabilitiesTabKey])
+    XCTAssertEqual(model.tabOptions.first?.count, 5)
+    XCTAssertEqual(model.tabOptions.last?.count, 3)
+
+    // The other tab is still selectable even though the loaded response
+    // never mentioned it.
+    await model.setTab(LibraryBrowseModel.capabilitiesTabKey, executable: executable)
+    XCTAssertEqual(model.selectedTabKey, LibraryBrowseModel.capabilitiesTabKey)
+  }
+
+  /// Review fix round 1, Important 2: the brief says upload "inserts the
+  /// returned row" — a freshly uploaded artifact by definition is not
+  /// already on the page, so it must land in its kind's section rather than
+  /// silently vanish behind a replace-only splice. A second upload with the
+  /// same key must replace it in place, not duplicate the row.
+  func testUploadInsertsANewRowAndReplacesAnExistingOne() async throws {
+    let (model, cli) = try await loadedModel()
+    let sectionKey = "data_package"
+    let originalSection = try XCTUnwrap(
+      model.model?.tabs.first?.sections.first { $0.key == sectionKey })
+    let originalCount = originalSection.rows.count
+    let originalTotal = originalSection.total
+
+    cli.libraryMutateResult = .success(
+      try AgnesCLIOutputParser.parseLibraryRow(
+        #"""
+        {"key":"data_package:report","kind":"data_package","id":"report","name":"Q3 report",
+         "owner":{"kind":"me","label":"You","is_me":true},
+         "sharing":{"kind":"private","label":"Private"},
+         "access":{"member":true,"requirement":"none",
+           "actions":{"add":{"available":false,"reason":"already_member"},
+                      "remove":{"available":true,"reason":"not_required","label":"Remove"}}}}
+        """#))
+
+    await model.upload(file: URL(fileURLWithPath: "/tmp/report.csv"), executable: executable)
+
+    let afterInsert = try XCTUnwrap(
+      model.model?.tabs.first?.sections.first { $0.key == sectionKey })
+    XCTAssertEqual(afterInsert.rows.first?.key, "data_package:report")
+    XCTAssertEqual(afterInsert.rows.count, originalCount + 1)
+    XCTAssertEqual(afterInsert.total, originalTotal + 1)
+
+    cli.libraryMutateResult = .success(
+      try AgnesCLIOutputParser.parseLibraryRow(
+        #"""
+        {"key":"data_package:report","kind":"data_package","id":"report","name":"Q3 report (v2)",
+         "owner":{"kind":"me","label":"You","is_me":true},
+         "sharing":{"kind":"private","label":"Private"},
+         "access":{"member":true,"requirement":"none",
+           "actions":{"add":{"available":false,"reason":"already_member"},
+                      "remove":{"available":true,"reason":"not_required","label":"Remove"}}}}
+        """#))
+
+    await model.upload(file: URL(fileURLWithPath: "/tmp/report.csv"), executable: executable)
+
+    let afterReplace = try XCTUnwrap(
+      model.model?.tabs.first?.sections.first { $0.key == sectionKey })
+    XCTAssertEqual(afterReplace.rows.count, originalCount + 1, "a re-upload must replace, not duplicate")
+    XCTAssertEqual(
+      afterReplace.rows.first { $0.key == "data_package:report" }?.name, "Q3 report (v2)")
+  }
+
+  /// Review fix round 1, Important 4 (ruling): refreshes are coalesced —
+  /// every call actually runs, but a result is applied only while it is
+  /// still the latest one requested, so an overlapping refresh's answer
+  /// that lands late can never overwrite a fresher one, and no refresh is
+  /// simply dropped.
+  func testOverlappingRefreshesDiscardTheSupersededResult() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [
+      .success(try Self.markerModel(credential: "first")),
+      .success(try Self.markerModel(credential: "second")),
+    ]
+    let model = LibraryBrowseModel(cli: cli)
+
+    cli.blockNextLibraryList()
+    let firstTask = Task { await model.refresh(executable: executable) }
+    await cli.waitUntilLibraryListIsBlocked()
+
+    model.searchTerm = "second"
+    await model.refresh(executable: executable)
+
+    XCTAssertEqual(model.model?.generatedFor.credential, "second")
+
+    // Release the superseded first call; its stale answer must not undo the
+    // later one that already landed.
+    cli.resumeLibraryList()
+    await firstTask.value
+
+    XCTAssertEqual(model.model?.generatedFor.credential, "second")
+    XCTAssertEqual(cli.libraryQueries.count, 2)
+    XCTAssertEqual(cli.libraryQueries.last?.query, "second")
+    XCTAssertFalse(model.isLoading)
+  }
+
+  /// Review fix round 1, Important 5: a load failure (signed-out, network,
+  /// server error — anything besides the missing-command state) must never
+  /// be indistinguishable from a genuinely empty library.
+  func testLoadFailureIsDistinguishableFromAnEmptyLibrary() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResult = .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: "offline"))
+    let model = LibraryBrowseModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    XCTAssertNil(model.model)
+    XCTAssertNotNil(model.errorMessage)
+    XCTAssertFalse(model.needsCLIUpdate)
+  }
+
+  /// Review fix round 1, Important 6: applying a kind filter must not erase
+  /// the other kinds from the Filter menu itself — the menu renders from the
+  /// last unfiltered response's section list, not from the (possibly
+  /// server-restricted) currently loaded one.
+  func testFilterableSectionsSurviveAKindFilterEvenWhenTheServerRestrictsSections() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [.success(try Self.twoSectionModel())]
+    cli.libraryListResult = .success(try Self.oneSectionModel())
+    let model = LibraryBrowseModel(cli: cli)
+
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.filterableSections.map(\.key).sorted(), ["data_package", "memory_domain"])
+
+    await model.toggle(.kind("data_package"), executable: executable)
+
+    // The loaded page is now restricted to one section (a real server's
+    // answer to `--filter kind=data_package`) …
+    XCTAssertEqual(model.currentTab?.sections.map(\.key), ["data_package"])
+    // … but the Filter menu's own list must still offer the way back.
+    XCTAssertEqual(model.filterableSections.map(\.key).sorted(), ["data_package", "memory_domain"])
+  }
+
+  private static func markerModel(credential: String) throws -> LibraryModel {
+    try AgnesCLIOutputParser.parseLibraryList(
+      """
+      {"generated_for": {"account_id": "u_1", "instance_id": "i_1", "credential": "\(credential)"},
+       "definitions": {"semantic_models": 0, "metrics": 0, "glossary_terms": 0},
+       "counts": {"knowledge": 0, "capabilities": 0, "in_stack": 0},
+       "tabs": [], "next_cursor": null}
+      """)
+  }
+
+  private static func twoSectionModel() throws -> LibraryModel {
+    try AgnesCLIOutputParser.parseLibraryList(
+      #"""
+      {"generated_for": {"account_id": "u_1", "instance_id": "i_1", "credential": "stack_pat"},
+       "definitions": {"semantic_models": 0, "metrics": 0, "glossary_terms": 0},
+       "counts": {"knowledge": 2, "capabilities": 0, "in_stack": 0},
+       "tabs": [{"key": "knowledge", "label": "Knowledge", "sections": [
+         {"key": "data_package", "label": "Data packages", "total": 1, "rows": [
+           {"key": "data_package:crm", "kind": "data_package", "id": "crm", "name": "CRM",
+            "owner": {"kind": "me", "label": "You", "is_me": true},
+            "sharing": {"kind": "private", "label": "Private"},
+            "access": {"member": false, "requirement": "none",
+              "actions": {"add": {"available": true, "reason": "not_member", "label": "Add to my agents"},
+                          "remove": {"available": false, "reason": "not_member"}}}}
+         ]},
+         {"key": "memory_domain", "label": "Memory", "total": 1, "rows": [
+           {"key": "memory_domain:notes", "kind": "memory_domain", "id": "notes", "name": "Notes",
+            "owner": {"kind": "me", "label": "You", "is_me": true},
+            "sharing": {"kind": "private", "label": "Private"},
+            "access": {"member": false, "requirement": "none",
+              "actions": {"add": {"available": true, "reason": "not_member", "label": "Add to my agents"},
+                          "remove": {"available": false, "reason": "not_member"}}}}
+         ]}
+       ]}],
+       "next_cursor": null}
+      """#)
+  }
+
+  private static func oneSectionModel() throws -> LibraryModel {
+    try AgnesCLIOutputParser.parseLibraryList(
+      #"""
+      {"generated_for": {"account_id": "u_1", "instance_id": "i_1", "credential": "stack_pat"},
+       "definitions": {"semantic_models": 0, "metrics": 0, "glossary_terms": 0},
+       "counts": {"knowledge": 1, "capabilities": 0, "in_stack": 0},
+       "tabs": [{"key": "knowledge", "label": "Knowledge", "sections": [
+         {"key": "data_package", "label": "Data packages", "total": 1, "rows": [
+           {"key": "data_package:crm", "kind": "data_package", "id": "crm", "name": "CRM",
+            "owner": {"kind": "me", "label": "You", "is_me": true},
+            "sharing": {"kind": "private", "label": "Private"},
+            "access": {"member": false, "requirement": "none",
+              "actions": {"add": {"available": true, "reason": "not_member", "label": "Add to my agents"},
+                          "remove": {"available": false, "reason": "not_member"}}}}
+         ]}
+       ]}],
+       "next_cursor": null}
+      """#)
   }
 }

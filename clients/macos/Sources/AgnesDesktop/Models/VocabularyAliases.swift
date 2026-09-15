@@ -22,14 +22,16 @@ extension Vocabulary {
   public static let libraryAccessLocked = desktopLibraryAccessLocked
   public static let libraryDetailVersion = desktopLibraryDetailVersion
   public static let libraryDetailTagline = desktopLibraryDetailTagline
-  public static let libraryDetailUseCases = desktopLibraryDetailUseCases
-  public static let libraryDetailSkills = desktopLibraryDetailSkills
-  public static let libraryDetailAgents = desktopLibraryDetailAgents
-  public static let libraryDetailCommands = desktopLibraryDetailCommands
-  public static let libraryDetailMcpServers = desktopLibraryDetailMcpServers
-  public static let libraryDetailTables = desktopLibraryDetailTables
+  // libraryDetailUseCases/Skills/Agents/Commands/McpServers/Tables need no
+  // alias: review fix round 1 Important 8 moved them from `desktop_only` to
+  // `keys` (verified web literals), so the generator already emits those
+  // exact names without a "desktop" prefix.
   public static let libraryDetailState = desktopLibraryDetailState
   public static let libraryDetailUrl = desktopLibraryDetailUrl
+  public static let libraryViewTable = desktopLibraryViewTable
+  public static let libraryViewGrid = desktopLibraryViewGrid
+  public static let libraryLoadFailed = desktopLibraryLoadFailed
+  public static let retryButton = desktopRetry
 
   /// A `let` alias would drop the generated function's argument label
   /// (assigning a function value erases labels), so this one stays a thin

@@ -35,15 +35,24 @@ struct LibraryView: View {
       .frame(maxWidth: .infinity)
     }
     .background(AgnesTheme.canvas)
-    .task {
+    // Review fix round 1, Minor 15: keyed on the executable so a Library
+    // appearance that beats `ContentView`'s bootstrap (executable still nil)
+    // re-runs once it resolves, instead of loading nothing forever.
+    .task(id: executable) {
       model.onAuthenticationFailure = { error in account.handle(error) }
       guard let executable else { return }
       await model.refresh(executable: executable)
-      if let key = app.pendingLibraryRowKey {
-        app.pendingLibraryRowKey = nil
-        await model.reveal(rowKey: key, executable: executable)
-      }
+      await consumePendingReveal(executable: executable)
     }
+    // Review fix round 1, Important 3: a search result naming a Library row
+    // while Library is already the open destination only changes this
+    // value — the view itself is not re-created, so `.task` alone would
+    // never see it land.
+    .onChange(of: app.pendingLibraryRowKey) { _, newValue in
+      guard newValue != nil, let executable else { return }
+      Task { await consumePendingReveal(executable: executable) }
+    }
+    .onDisappear { searchTask?.cancel() }
     .sheet(
       isPresented: Binding(
         get: { model.presentedRow != nil },
@@ -118,7 +127,7 @@ struct LibraryView: View {
 
   private var filterMenu: some View {
     Menu {
-      ForEach(kindSections, id: \.key) { section in
+      ForEach(model.filterableSections, id: \.key) { section in
         Toggle(
           section.label,
           isOn: Binding(
@@ -152,10 +161,6 @@ struct LibraryView: View {
     } label: {
       Label(Vocabulary.libraryFilter, systemImage: "line.3.horizontal.decrease.circle")
     }
-  }
-
-  private var kindSections: [LibrarySection] {
-    model.currentTab?.sections ?? []
   }
 
   private var agentsUseItToggle: some View {
@@ -213,6 +218,12 @@ struct LibraryView: View {
     }
   }
 
+  /// Review fix round 1, Critical 1: a fixed two-segment control from
+  /// `model.tabOptions` (the catalog's "Knowledge"/"Capabilities" with
+  /// `counts.knowledge`/`counts.capabilities`), never rebuilt from whichever
+  /// tabs a `--tab`-restricted response happened to return — a restricted
+  /// first load must not strand the reader with no way to reach the other
+  /// tab.
   private var tabPicker: some View {
     Picker(Self.hiddenPickerLabel, selection: Binding(
       get: { model.selectedTabKey },
@@ -221,13 +232,17 @@ struct LibraryView: View {
         Task { await model.setTab(key, executable: executable) }
       }
     )) {
-      ForEach(model.model?.tabs ?? []) { tab in
-        Text(tab.label).tag(tab.key)
+      ForEach(model.tabOptions) { tab in
+        Text(tabOptionTitle(tab)).tag(tab.key)
       }
     }
     .pickerStyle(.segmented)
     .labelsHidden()
     .frame(maxWidth: 360)
+  }
+
+  private func tabOptionTitle(_ tab: LibraryBrowseModel.TabOption) -> String {
+    "\(tab.label) (\(tab.count))"
   }
 
   @ViewBuilder
@@ -239,13 +254,16 @@ struct LibraryView: View {
         ProgressView().controlSize(.large)
       }
       .frame(maxWidth: .infinity, minHeight: 220)
+    } else if let error = model.errorMessage, model.model == nil {
+      // Review fix round 1, Important 5: a load failure (signed-out,
+      // network, server error — anything that is not the missing-command
+      // state above) must never read as "you own nothing".
+      errorState(error)
     } else if model.isEmpty {
-      ContentUnavailableView(
-        model.emptyStateText, systemImage: "tray",
-        description: model.errorMessage.map(Text.init))
-      .frame(maxWidth: .infinity, minHeight: 220)
+      ContentUnavailableView(model.emptyStateText, systemImage: "tray")
+        .frame(maxWidth: .infinity, minHeight: 220)
     } else {
-      ForEach(kindSections) { section in
+      ForEach(model.currentTab?.sections ?? []) { section in
         sectionView(section)
       }
     }
@@ -258,6 +276,24 @@ struct LibraryView: View {
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
+  }
+
+  private func errorState(_ message: String) -> some View {
+    VStack(spacing: 12) {
+      Text(Vocabulary.libraryLoadFailed)
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(AgnesTheme.text)
+      Text(message)
+        .font(.caption)
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .multilineTextAlignment(.center)
+      Button(Vocabulary.retryButton) {
+        guard let executable else { return }
+        Task { await model.refresh(executable: executable) }
+      }
+      .buttonStyle(AgnesPrimaryButtonStyle())
+    }
+    .frame(maxWidth: .infinity, minHeight: 220)
   }
 
   private func sectionView(_ section: LibrarySection) -> some View {
@@ -340,10 +376,18 @@ struct LibraryView: View {
       guard let executable else { return }
       Task { await model.present(row, executable: executable) }
     } label: {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(row.name).font(.system(size: 13, weight: .medium)).foregroundStyle(AgnesTheme.text)
-        if let description = row.description {
-          Text(description).font(.caption).foregroundStyle(AgnesTheme.textMuted).lineLimit(1)
+      HStack(alignment: .top, spacing: AgnesTheme.compactSpacing) {
+        // Spec 3.3: "Name (kind icon, title, description)"; an unrecognized
+        // kind still renders, with a neutral glyph (review fix round 1,
+        // Minor 9).
+        Image(systemName: Self.systemImage(forKind: row.kind))
+          .foregroundStyle(AgnesTheme.textMuted)
+          .frame(width: 16)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(row.name).font(.system(size: 13, weight: .medium)).foregroundStyle(AgnesTheme.text)
+          if let description = row.description {
+            Text(description).font(.caption).foregroundStyle(AgnesTheme.textMuted).lineLimit(1)
+          }
         }
       }
     }
@@ -358,24 +402,58 @@ struct LibraryView: View {
     }
   }
 
+  private static func systemImage(forKind kind: String) -> String {
+    switch kind {
+    case "data_package": "cylinder.split.1x2"
+    case "memory_domain": "brain"
+    case "data_app": "app.badge"
+    case "recipe": "list.bullet.rectangle"
+    case "file", "artifact": "doc.text"
+    case "collection": "folder"
+    case "skill": "wand.and.stars"
+    case "plugin": "puzzlepiece.extension"
+    case "agent_template": "cpu"
+    default: "questionmark.circle"
+    }
+  }
+
   @ViewBuilder
   private func accessCell(_ row: LibraryRow) -> some View {
-    switch LibraryBrowseModel.cell(for: row.access) {
-    case .memberPill(let text):
-      Label(text, systemImage: "lock.fill")
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textSecondary)
-    case .addButton(let text):
-      Button(text) {
-        guard let executable else { return }
-        Task { await model.add(row, executable: executable) }
+    HStack(spacing: AgnesTheme.compactSpacing) {
+      switch LibraryBrowseModel.cell(for: row.access) {
+      case .memberPill(let text):
+        Label(text, systemImage: "lock.fill")
+          .font(.caption)
+          .foregroundStyle(AgnesTheme.textSecondary)
+      case .addButton(let text):
+        Button(text) {
+          guard let executable else { return }
+          Task { await model.add(row, executable: executable) }
+        }
+        .buttonStyle(AgnesSecondaryButtonStyle())
+        .disabled(model.isMutating)
+      case .locked(let text):
+        Label(text, systemImage: "lock.fill")
+          .font(.caption)
+          .foregroundStyle(AgnesTheme.textMuted)
       }
-      .buttonStyle(AgnesSecondaryButtonStyle())
-      .disabled(model.isMutating)
-    case .locked(let text):
-      Label(text, systemImage: "lock.fill")
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textMuted)
+
+      // Review fix round 1, Important 7: a visible overflow affordance —
+      // the context menu above stays as a duplicate, but Remove must not be
+      // discoverable only by right-click.
+      if row.access.actions.remove.available {
+        Menu {
+          Button(row.access.actions.remove.label ?? Vocabulary.libraryAccessRemove, role: .destructive) {
+            guard let executable else { return }
+            Task { await model.remove(row, executable: executable) }
+          }
+        } label: {
+          Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .frame(width: 20)
+        .disabled(model.isMutating)
+      }
     }
   }
 
@@ -388,6 +466,14 @@ struct LibraryView: View {
       guard !Task.isCancelled else { return }
       await model.refresh(executable: executable)
     }
+  }
+
+  /// Consumes `app.pendingLibraryRowKey` exactly once, from whichever of
+  /// `.task`/`.onChange` observes it first.
+  private func consumePendingReveal(executable: URL) async {
+    guard let key = app.pendingLibraryRowKey else { return }
+    app.pendingLibraryRowKey = nil
+    await model.reveal(rowKey: key, executable: executable)
   }
 
   private func chooseUpload() {

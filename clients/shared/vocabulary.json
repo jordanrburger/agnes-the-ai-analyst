@@ -865,20 +865,68 @@
         "selector": "#lib-sort option[value=\"sharing_desc\"]"
       }
     },
-    "library.view_table": {
-      "text": "Table view",
+    "library.tab_knowledge": {
+      "text": "Knowledge",
       "vars": [],
       "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".fbar-view__btn[data-view=\"table\"]"
+        "file": "app/web/router.py",
+        "selector": null
       }
     },
-    "library.view_grid": {
-      "text": "Grid view",
+    "library.tab_capabilities": {
+      "text": "Capabilities",
       "vars": [],
       "web": {
-        "file": "app/web/templates/library.html",
-        "selector": ".fbar-view__btn[data-view=\"grid\"]"
+        "file": "app/web/router.py",
+        "selector": null
+      }
+    },
+    "library.detail_skills": {
+      "text": "Skills",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "selector": "#struct-skills h3"
+      }
+    },
+    "library.detail_agents": {
+      "text": "Agents",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "selector": "#struct-agents h3"
+      }
+    },
+    "library.detail_commands": {
+      "text": "Commands",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "selector": "#struct-commands h3"
+      }
+    },
+    "library.detail_mcp_servers": {
+      "text": "MCP servers",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "selector": "#struct-mcps h3"
+      }
+    },
+    "library.detail_use_cases": {
+      "text": "When to use it",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/marketplace_plugin_detail.html",
+        "selector": "#panel-use-cases h2.detail-section__title"
+      }
+    },
+    "library.detail_tables": {
+      "text": "Tables in this package",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/catalog_package_detail.html",
+        "selector": null
       }
     }
   },
@@ -1082,36 +1130,6 @@
       "vars": [],
       "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
     },
-    "desktop.library_detail_use_cases": {
-      "text": "Use cases",
-      "vars": [],
-      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
-    },
-    "desktop.library_detail_skills": {
-      "text": "Skills",
-      "vars": [],
-      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
-    },
-    "desktop.library_detail_agents": {
-      "text": "Agents",
-      "vars": [],
-      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
-    },
-    "desktop.library_detail_commands": {
-      "text": "Commands",
-      "vars": [],
-      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
-    },
-    "desktop.library_detail_mcp_servers": {
-      "text": "MCP servers",
-      "vars": [],
-      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
-    },
-    "desktop.library_detail_tables": {
-      "text": "Tables",
-      "vars": [],
-      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
-    },
     "desktop.library_detail_state": {
       "text": "State",
       "vars": [],
@@ -1128,6 +1146,26 @@
         "count"
       ],
       "rationale": "Composes the web label with the server-provided count into one toggle label (spec 3.3: \"Agents use it toggle with the server-provided count\") — the web renders the count as a separate badge next to the static label, which a single native toggle control cannot reproduce."
+    },
+    "desktop.library_view_table": {
+      "text": "Table view",
+      "vars": [],
+      "rationale": "The web's table/grid toggle (library.html:2516-2519) carries this text only in aria-label/title on an SVG-only button, never as rendered text content; the desktop renders it as a visible segment label instead, so it cannot be verified by the web-side rendered-text check."
+    },
+    "desktop.library_view_grid": {
+      "text": "Grid view",
+      "vars": [],
+      "rationale": "Same as desktop.library_view_table: the web's grid-view button carries this text only in aria-label/title on an SVG-only button."
+    },
+    "desktop.library_load_failed": {
+      "text": "Couldn't load your library.",
+      "vars": [],
+      "rationale": "The per-surface load-failure state (spec 3.3 principle: a failed fetch is never the empty state, mirrored from desktop.suggestions_failed's same rule for Chat). No single verified web string covers this desktop-only error surface."
+    },
+    "desktop.retry": {
+      "text": "Try again",
+      "vars": [],
+      "rationale": "Generic retry-button label matching the web's own retry-button convention (e.g. admin_access.js:1901's \"Try again\" button), not claimed as this exact surface's verbatim web copy."
     }
   }
 }
