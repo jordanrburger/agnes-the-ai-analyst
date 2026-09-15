@@ -14,6 +14,7 @@ partial unique indexes created in migration 0015 (not by application code).
 from __future__ import annotations
 
 import secrets
+from collections.abc import Collection
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -193,6 +194,18 @@ class ChatSessionPgRepository:
             ).all()
         return {r[0]: r[1] for r in rows}
 
+    def restore_session_if_archived(self, chat_id: str) -> bool:
+        """Un-archive ``chat_id`` only if it IS archived — mirrors
+        ``ChatRepository.restore_session_if_archived`` (see it for why the
+        conditional matters). One statement here; ``rowcount`` is the verdict.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE chat_sessions SET archived = FALSE WHERE id = :id AND archived = TRUE"),
+                {"id": chat_id},
+            )
+        return bool(result.rowcount)
+
     def hard_delete_session(self, chat_id: str) -> bool:
         """Permanently delete ONE session; returns whether a row existed.
 
@@ -264,10 +277,10 @@ class ChatSessionPgRepository:
         user_email: str,
         *,
         surface: Optional[Surface] = None,
-        exclude_id: Optional[str] = None,
+        exclude_ids: Optional[Collection[str]] = None,
     ) -> int:
         """Soft-archive every empty (zero-message) session owned by
-        ``user_email``. Returns the number of rows archived.
+        ``user_email``, except ``exclude_ids``. Returns the number archived.
 
         Empty = no rows in chat_messages. ``message_count`` is kept current
         on PG, but we filter on the actual child count via NOT EXISTS so the
@@ -284,9 +297,11 @@ class ChatSessionPgRepository:
         if surface is not None:
             sql += " AND s.surface = :surface"
             params["surface"] = surface.value
-        if exclude_id is not None:
-            sql += " AND s.id != :exclude_id"
-            params["exclude_id"] = exclude_id
+        keep = list(dict.fromkeys(exclude_ids or ()))
+        if keep:
+            names = [f"keep_{i}" for i in range(len(keep))]
+            sql += " AND s.id NOT IN (" + ", ".join(f":{n}" for n in names) + ")"
+            params.update(dict(zip(names, keep)))
         with self._engine.begin() as conn:
             result = conn.execute(sa.text(sql), params)
         return result.rowcount if result.rowcount is not None else 0

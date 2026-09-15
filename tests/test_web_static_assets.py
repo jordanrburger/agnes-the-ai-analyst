@@ -24,6 +24,7 @@ from app.auth.dependencies import get_current_user
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _VENDOR = _REPO_ROOT / "app" / "web" / "static" / "vendor"
 _CSS = _REPO_ROOT / "app" / "web" / "static" / "css"
+_JS = _REPO_ROOT / "app" / "web" / "static" / "js"
 
 
 TEST_USER = {"id": "user1", "email": "alice@test.com", "is_admin": False}
@@ -144,3 +145,16 @@ def test_chat_html_references_resolve(api_client: TestClient, logged_in_user):
         # the bare href.  Map ``/static/...`` → ``app/web/static/...``.
         on_disk = web_root / href.lstrip("/")
         assert on_disk.exists(), f"{href} referenced but not on disk at {on_disk}"
+
+
+def test_library_facts_section_js_present():
+    """The collection page's Facts section is fetched by this script after
+    paint (`GET /library/{slug}/facts`). If the file goes missing — a
+    "clean the static dir" sweep, a renamed path in the template — nothing
+    throws: the placeholder simply sits there saying "Loading facts…"
+    forever, and the section looks broken rather than absent. Pin it."""
+    p = _JS / "library_facts_section.js"
+    assert p.exists(), "library_facts_section.js missing — the Facts section would never load"
+    body = p.read_text()
+    assert "facts-lazy" in body, "script no longer targets the placeholder container"
+    assert "data-facts-url" in body, "script no longer reads the fragment URL off the placeholder"

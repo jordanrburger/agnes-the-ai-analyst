@@ -53,8 +53,9 @@ variable "prod_instance" {
     # apply: the provider's own default is false, and a module that never
     # declares the attribute hands the provider that default every time.
     deletion_protection = optional(bool, false)
-    image_tag           = optional(string, "stable")
-    upgrade_mode        = optional(string, "auto")
+    # "stable" = rapid channel; "standard" = promoted once a day (docs/RELEASING.md).
+    image_tag    = optional(string, "stable")
+    upgrade_mode = optional(string, "auto")
     # Standard 5-field cron expression consumed by startup-script.sh.tpl's
     # crontab install line. Default matches the historical fixed cadence —
     # override to reduce upgrade-triggered blips on a customer-facing
@@ -180,6 +181,20 @@ variable "prod_instance" {
     # drop the gateway only once those chats are gone. "docker" with an
     # explicit false is refused at plan time.
     kai_sandbox_gateway_enabled = optional(bool)
+    # How many pre-started sandbox containers the gateway keeps ready, so a
+    # chat's first turn adopts one (a rename) instead of paying for a container
+    # start plus envd's TLS boot — measured on a dev VM at 592 ms -> 45 ms.
+    # 0 (default) = off, the same default the Kubernetes operator's pool has.
+    # Each spare holds its full per-sandbox memory ceiling whether or not
+    # anyone chats, so this is a sizing decision: N spares reserve N times that
+    # ceiling on top of the live sandboxes. Inert without the gateway.
+    #
+    # Lands on VM RECREATE only, like every other startup-script-owned value:
+    # it reaches the VM through metadata_startup_script, which the lifecycle
+    # block below excludes from updates, and nothing rewrites /opt/agnes/.env
+    # between boots. Changing it on a running VM does nothing until an apply
+    # with -replace on that instance.
+    kai_sandbox_warm_pool = optional(number, 0)
     # Per-VM engine image override (full ref, immutable tag); "" = the
     # module-level kai_agent_image. Lets one VM run a newer engine build than
     # the rest — e.g. a build that has the sandbox-backend selector — without
@@ -566,6 +581,7 @@ variable "dev_instances" {
     # type" rule.
     kai_sandbox_backend         = optional(string, "e2b")
     kai_sandbox_gateway_enabled = optional(bool)
+    kai_sandbox_warm_pool       = optional(number, 0)
     kai_agent_image             = optional(string, "")
     # Engine resource ceilings — see prod_instance; same defaults, same
     # "must be on the type" rule.

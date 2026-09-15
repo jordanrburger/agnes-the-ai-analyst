@@ -265,6 +265,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Agent-as-API monthly usage (agent-api V1b, Task 8). CLI
     # `agnes agent usage` + MCP `agent_usage` both map to this GET.
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
+    # Agent run history (agent-operations-surface design, wave 1).
+    "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
+    "/api/v1/agents/{slug}/runs/{run_id}": ("agent run", "agent_run_get"),
+    "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
     # list/get are any-authenticated-user (RBAC-filtered by view access);
     # deploy/logs are owner-or-Admin. CLI landed in Task 10 (`agnes app …`),
@@ -634,6 +638,20 @@ _AGENT_SCHEDULES_REASON = (
     "self-service-authority-widening class _AGENT_TOKENS_REASON and "
     "_AGENT_SCOPE_REASON already exempt."
 )
+_AGENT_RUN_ACK_REASON = (
+    "marking an agent run's question or failure as SEEN (agent-operations-"
+    "surface design, wave 1). The run READS are triple-surface — "
+    "`agnes agent runs`/`agent runs --attention`/`agent run`, and the "
+    "`agent_runs`/`agent_run_get`/`agent_attention` MCP tools — so this is "
+    "not a landed-later gap; only the acknowledge write is exempt, and "
+    "permanently. Acknowledging is a READER's gesture ('I have seen this'), "
+    "which makes it a UI affordance rather than an operation: its whole "
+    "value is that a human looked. Handing an agent a tool to clear its own "
+    "failure notice would let it silence the signal that it needs "
+    "attention — the same self-service-authority-widening class "
+    "_AGENT_SCHEDULES_REASON and _AGENT_TOKENS_REASON already exempt, and "
+    "here the thing widened is the owner's own visibility."
+)
 _AGENT_SCHEDULES_RUN_DUE_REASON = (
     "scheduled agent runs — the admin/scheduler-driven sweep (agent-schedules "
     "design). Mirrors the grandfathered `/api/scripts/run-due`: an internal "
@@ -915,6 +933,25 @@ _EXEMPT: dict[str, str] = {
         "is an admin-console action; there is no analyst/agent workflow "
         "that browses individual file grant candidates by name"
     ),
+    "/api/chat/citation": (
+        "one browser-shaped read behind the chat's citation panel (#2258) — "
+        "'what should the panel beside this answer show for this chip'. It "
+        "composes an eyebrow, a title, facts, code blocks, a column list and "
+        "one door out of FOUR different registries, chosen by the chip's kind, "
+        "because those four answer to four different access rules and none of "
+        "them is a rule a browser should hold a copy of. Every FACT it returns "
+        "is already reachable on both other surfaces, by a better route than "
+        "this one: `agnes catalog` / `catalog_tables` and `agnes schema` for a "
+        "table, the metric lookup for a metric, `agnes glossary show|search` "
+        "and the glossary tools for a term, `agnes collections cat` / "
+        "`collection_file_read` for a document's text. What this adds is the "
+        "COMPOSITION and the panel's own vocabulary, which is layout — an "
+        "analyst at a terminal wants the thing, not a description of a panel, "
+        "and an agent that called this would be asking for a UI payload it "
+        "cannot render. Same reasoning as /api/admin/groups/member-search "
+        "above: the durable form of every question here is already served "
+        "elsewhere; this is the shape one page needs"
+    ),
     "/api/knowledge/digests": (
         "enumerating maintained digests for a WEB surface (TCRD-250). Both "
         "other surfaces already RECEIVE digests by a better route than a "
@@ -1132,6 +1169,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -1944,6 +1982,18 @@ _EXEMPT: dict[str, str] = {
     # mirror them onto — `agnes chat <slug>` streams a session, it does not
     # render the panel — and the auto-title already writes the same column
     # server-side. Self-scoped to the caller's own session (404, never 403).
+    # A pure performance hint from the browser, fired when the message box
+    # takes focus so the engine can build the sandbox while the user types. It
+    # returns nothing to read and changes no state a caller could observe —
+    # the same turn happens either way, just sooner. There is nothing for an
+    # analyst to invoke: `agnes chat <slug>` sends a message, which already
+    # builds the sandbox, and a pre-warm an MCP client could call would warm a
+    # conversation it is not about to have.
+    "/api/chat/sessions/{chat_id}/prepare": (
+        "web composer performance hint — asks the engine to build this "
+        "conversation's sandbox while the user types; no analyst CLI/MCP "
+        "analogue, and nothing observable to mirror"
+    ),
     "/api/chat/sessions/{chat_id}/pin": (
         "web chat history-panel affordance — hoists one of the caller's own "
         "conversations into the Pinned group in the rendered list; no analyst "

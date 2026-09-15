@@ -743,6 +743,48 @@ async def reissue_ticket(
     }
 
 
+@router.post("/sessions/{chat_id}/prepare", status_code=202)
+async def prepare_session(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Pre-warm this session's sandbox, on the bet that a message is coming.
+
+    The browser calls this when the composer takes focus. On the kai-agent
+    provider the engine's pre-model envelope — the container, the workspace
+    materialization, the agent process and the MCP connects it blocks on — is
+    most of the wait before a first answer, and none of it depends on what the
+    user is about to type. Doing it while they type is the whole feature.
+
+    Always 202, never a failure the composer has to handle: a provider that
+    cannot pre-warm, an engine build without the route and a pre-warm that
+    simply errors all answer ``{"started": false}`` and leave the next message
+    to pay what it would have paid anyway. The only refusals are the ones that
+    are really about access — an unknown session, or someone else's.
+    """
+    # Before anything subscripts `user`: a restricted principal arrives as a
+    # frozen dataclass, so the ownership check below would raise TypeError and
+    # answer 500 where 403 is the answer. Same guard, same reason, as
+    # `create_session` — and an agent-API caller has no composer to focus.
+    _reject_restricted_principal(user, "pre-warm a conversation")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    mgr = getattr(request.app.state, "chat_manager", None)
+    if mgr is None:
+        # An api-role replica hosts no sessions, so it has nothing to warm.
+        return {"started": False}
+    started = await mgr.prepare_session(chat_id, user["email"])
+    if started:
+        # Only the branch that actually spends something is audited: the
+        # deduped calls are the common case (one per focus) and would bury the
+        # log in rows describing work nobody did.
+        log_safe(user_id=user["id"], action="chat.session.prepare", resource=f"session:{chat_id}")
+    return {"started": started}
+
+
 def _message_sources(m, user: dict) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the

@@ -179,7 +179,27 @@
    to go, not the way back. Mark it with `'back': True`; the FIRST crumb takes
    it when none is marked, which is the common case and the original
    behaviour. A page that passes no crumbs at all is unchanged. #}
-{% if crumbs %}
+{# Arrived here from the chat's citation panel? Then the place the reader
+   actually came from is the conversation, and it outranks both shapes below —
+   the rule this whole block already encodes ("exactly ONE crumb carries the
+   arrow and is the back action — the place the reader actually came from"),
+   applied to the one origin no page can know about itself. Landing in the
+   Library after opening a citation is #2141 item 3's bug in a new place:
+   "back" to somewhere the reader has never been.
+
+   `chat_return` is chrome (`router._chat_return`), built server-side from a
+   session id and nothing else, so no URL from the query string reaches this
+   href. Crumbs stay visible as crumbs — they are places to go; only the
+   ARROW moves. #}
+{% if chat_return %}
+<nav class="detail-back detail-crumbs" aria-label="Breadcrumb">
+  <a class="detail-crumbs__here" href="{{ chat_return.href }}"{% if back_id %} id="{{ back_id }}"{% endif %}>{{ ico('back') }}{{ chat_return.label }}</a>
+  {%- for cr in (crumbs or [{'href': back_href, 'label': back_label}]) %}
+  <span class="detail-crumbs__sep" aria-hidden="true">/</span>
+  <a class="detail-crumbs__up" href="{{ cr.href }}">{{ cr.label }}</a>
+  {%- endfor %}
+</nav>
+{% elif crumbs %}
 {# Which crumb is the back action: the one marked `back`, else the first. #}
 {% set _ns = namespace(back_i=0) %}
 {% for cr in crumbs %}{% if cr.back %}{% set _ns.back_i = loop.index0 %}{% endif %}{% endfor %}
