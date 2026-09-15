@@ -50,7 +50,7 @@ from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import FacetExtractionError, extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import clip_transcript
-from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message
+from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message, already_extracted
 
 logger = logging.getLogger(__name__)
 
@@ -351,12 +351,12 @@ def run_session_facets(payload: dict) -> dict:
     page = [r for r in page if r.thread_id]
 
     # Cached rows are keyed (conversation_end, prompt_version): a prompt
-    # change must reprocess the backlog, not be skipped by a matching end.
-    candidates = [
-        r
-        for r in page
-        if cached.get(r.thread_id) != (r.conversation_end, PROMPT_VERSION)
-    ]
+    # change must reprocess the backlog, not be skipped by a matching end —
+    # but a row at a NEWER generation is ahead of this worker, not stale, so
+    # `already_extracted` compares the version with >= rather than ==. See
+    # its docstring: exact-tuple equality made an old worker re-extract (and
+    # pay for) conversations a newer one had already done, every tick.
+    candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end)]
 
     deadline = time.monotonic() + TICK_BUDGET_SECONDS
     processed = 0

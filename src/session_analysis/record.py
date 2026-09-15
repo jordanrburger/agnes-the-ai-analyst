@@ -68,6 +68,31 @@ SUCCESS_SIGNAL_SOURCES = (
 #: facet row and reprocesses the whole backlog at real LLM cost.
 PROMPT_VERSION = 1
 
+
+def already_extracted(cached: tuple | None, conversation_end) -> bool:
+    """Does a stored facet row already cover this conversation state?
+
+    A row has TWO freshness dimensions and both matter. ``conversation_end``
+    orders the states of a conversation; ``prompt_version`` orders extraction
+    generations OF one state. This is the shared answer for both corpora —
+    the drivers differ in how they find conversations, never in what counts
+    as already done.
+
+    "Already covered" means the stored row is at this generation **or a newer
+    one**. Comparing the pair for exact equality (what both drivers did
+    before) treats a NEWER stored generation as stale and re-extracts it: an
+    old worker still running during a prompt rollout would pay for a call,
+    find its write refused by the repository's freshness guard, and repeat
+    that every tick. A row extracted by a newer prompt than mine is not
+    stale — it is ahead of me.
+    """
+    if cached is None:
+        return False
+    stored_end, stored_version = cached
+    if stored_end != conversation_end:
+        return False
+    return stored_version is not None and stored_version >= PROMPT_VERSION
+
 #: Error categories that mean the run could not continue, as opposed to a
 #: recoverable hiccup. Kept narrow on purpose.
 TERMINAL_ERROR_TYPES = frozenset({"rate_limited", "context_overflow", "auth_error"})

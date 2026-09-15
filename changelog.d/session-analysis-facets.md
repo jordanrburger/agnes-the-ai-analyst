@@ -48,9 +48,13 @@
   overwrite a newer one.** Two facet jobs can be in flight over one corpus —
   the queue dedupes a pending key, not a running one — and each reads and
   extracts independently, so completion order is not read order. The upsert
-  is now guarded on `conversation_end`, so the stale writer is refused
-  instead of leaving permanently wrong facets behind a watermark that has
-  already moved past the conversation.
+  is now guarded on the pair `(conversation_end, prompt_version)`, compared
+  lexicographically, so the stale writer is refused instead of leaving
+  permanently wrong facets behind a watermark that has already moved past
+  the conversation. Both dimensions are load-bearing: `conversation_end`
+  orders the states of a conversation, `prompt_version` orders extraction
+  generations of one state, and during a prompt rollout two workers reach
+  the same conversation state running different prompts.
 
 - **Session-facet extraction over the chat corpus advances a real keyset
   watermark.** It was persisting the record's own `conversation_end`, which

@@ -301,3 +301,43 @@ def test_null_conversation_end_policy(pg_engine, monkeypatch):
     }
     assert rows["stored_null"]["task_label"] == "a real timestamp"
     assert rows["stored_real"]["task_label"] == "a real timestamp"
+
+
+def test_an_older_prompt_generation_cannot_replace_a_newer_one_at_the_same_end(pg_engine, monkeypatch):
+    """A facet row has TWO freshness dimensions, and `conversation_end` alone
+    does not order them.
+
+    Across a prompt rollout two writers at the SAME `conversation_end` are
+    running DIFFERENT prompts. Worker A (v1) and worker B (v2) both read the
+    10:05 state; B stores v2 and advances the version-scoped
+    `session_facets:v2` watermark; A lands last. Guarding on
+    `conversation_end` alone accepts A's v1 write and it stays permanently,
+    because nothing at v2 revisits that conversation.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    end = datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
+
+    assert repo.upsert(_row("t1", conversation_end=end, prompt_version=2, task_label="v2")) is True
+    assert repo.upsert(_row("t1", conversation_end=end, prompt_version=1, task_label="v1")) is False
+
+    rows = repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    assert rows[0]["task_label"] == "v2"
+    assert repo.get_cache_keys("chat")["t1"][1] == 2
+
+
+def test_a_newer_conversation_state_wins_over_a_newer_prompt_version(pg_engine, monkeypatch):
+    """The pair is compared LEXICOGRAPHICALLY: `conversation_end` first.
+
+    A v1 extraction of the 10:10 state is more current than a v2 extraction of
+    the 10:05 state — the conversation itself moved on, and the stored facets
+    would otherwise describe a conversation that no longer exists.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    older = datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
+    newer = datetime(2026, 9, 1, 10, 10, tzinfo=UTC)
+
+    repo.upsert(_row("t1", conversation_end=older, prompt_version=2, task_label="v2 of 10:05"))
+    assert repo.upsert(_row("t1", conversation_end=newer, prompt_version=1, task_label="v1 of 10:10")) is True
+
+    rows = repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    assert rows[0]["task_label"] == "v1 of 10:10"

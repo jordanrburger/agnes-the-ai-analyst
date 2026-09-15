@@ -29,7 +29,7 @@ from services.session_pipeline.lib import parse_jsonl
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import clip_transcript
-from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message
+from src.session_analysis.record import ConversationRecord, Message, already_extracted
 
 logger = logging.getLogger(__name__)
 
@@ -274,7 +274,7 @@ class FacetsProcessor:
         # session, so `get_cache_keys` here would re-read every stored
         # analyst key per candidate.
         cached = repo.get_cache_key("analyst", thread_id)
-        if cached is not None and cached == (record.conversation_end, PROMPT_VERSION):
+        if already_extracted(cached, record.conversation_end):
             logger.debug("facets: %s unchanged, skipping", thread_id)
             return ProcessorResult(items_count=0)
 

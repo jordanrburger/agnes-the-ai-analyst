@@ -48,10 +48,22 @@ class SessionFacetsPgRepository:
         would leave A's stale facets stored permanently, because B has already
         advanced the watermark past that conversation and nothing revisits it.
 
-        The comparison is ``>=``, never ``>``: a prompt-version bump re-extracts
-        at the SAME ``conversation_end``, and that rewrite is the entire point
-        of the bump. Two writers at equal ``conversation_end`` read the same
-        state, so whichever lands second is not stale.
+        Freshness is the PAIR ``(conversation_end, prompt_version)``, compared
+        lexicographically — not ``conversation_end`` alone. The two dimensions
+        are independent: ``conversation_end`` orders the states of a
+        conversation, ``prompt_version`` orders extraction generations OF one
+        state. Accepting every equal-``conversation_end`` write (the obvious
+        reading of "equal state, so not stale") is wrong across a prompt
+        rollout, where two writers at the same ``conversation_end`` are
+        running DIFFERENT prompts: worker A at v1 and worker B at v2 both read
+        the 10:05 state, B stores v2 and advances the version-scoped
+        ``session_facets:v2`` watermark, then A lands last and replaces it
+        with v1 — permanently, since nothing at v2 revisits it.
+
+        Within one generation the version comparison is ``>=``, never ``>``: a
+        re-extraction at the same version is an equivalent result, and a
+        prompt-version BUMP must rewrite at the same ``conversation_end`` —
+        that rewrite is the entire point of the bump.
 
         Null policy — ``conversation_end`` is genuinely absent for a chat
         session whose last records carry no timestamp. A stored NULL is
@@ -73,7 +85,14 @@ class SessionFacetsPgRepository:
                 table.c.conversation_end.is_(None),
                 sa.and_(
                     insert.excluded.conversation_end.isnot(None),
-                    insert.excluded.conversation_end >= table.c.conversation_end,
+                    sa.or_(
+                        insert.excluded.conversation_end > table.c.conversation_end,
+                        # Same state: the newer EXTRACTION GENERATION wins.
+                        sa.and_(
+                            insert.excluded.conversation_end == table.c.conversation_end,
+                            insert.excluded.prompt_version >= table.c.prompt_version,
+                        ),
+                    ),
                 ),
             ),
         )

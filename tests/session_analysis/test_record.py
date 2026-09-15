@@ -58,3 +58,53 @@ def test_vocabularies_are_closed_sets():
     assert "data-analysis" in TASK_CATEGORIES
     assert "other" in TASK_CATEGORIES
     assert set(SOURCES) == {"chat", "analyst"}
+
+
+class TestAlreadyExtracted:
+    """The shared "is this conversation state already done" decision.
+
+    It is what stops the repository's freshness guard from becoming a paid
+    loop: if a driver re-offers a conversation whose stored row is AHEAD of
+    it, every tick pays for an extraction whose write is then refused.
+    """
+
+    END = datetime(2026, 9, 1, 10, 5, tzinfo=UTC)
+
+    def test_nothing_stored_is_not_extracted(self):
+        from src.session_analysis.record import already_extracted
+
+        assert already_extracted(None, self.END) is False
+
+    def test_same_state_same_generation_is_done(self):
+        from src.session_analysis.record import PROMPT_VERSION, already_extracted
+
+        assert already_extracted((self.END, PROMPT_VERSION), self.END) is True
+
+    def test_a_newer_stored_generation_is_ahead_of_us_not_stale(self):
+        """The case exact-tuple equality got wrong.
+
+        An old worker still running during a prompt rollout would re-extract
+        every conversation the new generation had already done — paying for a
+        call each time, and having each write refused by the repository guard.
+        """
+        from src.session_analysis.record import PROMPT_VERSION, already_extracted
+
+        assert already_extracted((self.END, PROMPT_VERSION + 1), self.END) is True
+
+    def test_an_older_stored_generation_must_be_reprocessed(self):
+        """A PROMPT_VERSION bump reprocessing the backlog is the whole point
+        of the bump; this is the case that must NOT be skipped."""
+        from src.session_analysis.record import PROMPT_VERSION, already_extracted
+
+        assert already_extracted((self.END, PROMPT_VERSION - 1), self.END) is False
+
+    def test_a_different_conversation_state_is_never_done(self):
+        from src.session_analysis.record import PROMPT_VERSION, already_extracted
+
+        moved_on = datetime(2026, 9, 1, 10, 10, tzinfo=UTC)
+        assert already_extracted((self.END, PROMPT_VERSION + 1), moved_on) is False
+
+    def test_a_null_stored_version_is_older_than_anything(self):
+        from src.session_analysis.record import already_extracted
+
+        assert already_extracted((self.END, None), self.END) is False
