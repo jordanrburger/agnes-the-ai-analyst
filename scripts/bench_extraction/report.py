@@ -34,12 +34,22 @@ def score_per_document(
     `doc_id`. Scoring every document against the whole corpus's truth would
     make each one look like it missed almost everything it was never asked
     to find.
+
+    `prepared_false_claims` is carried over the same way, filtered on its
+    own `doc_id` field (these rows are claim-rows, not evidence-bearing
+    facts -- `doc_id` sits directly on the row, not nested under an
+    `evidence` list). Dropping this bucket here -- as opposed to just
+    `nodes`/`edges` -- would starve `score()`'s `_fabrication_trap_passed`
+    of the one document it's supposed to trap on, making
+    `fabrication_trap_passed` silently and unconditionally `True` for every
+    per-document board even when that document's model result actually
+    emitted the fabricated quote.
     """
     out: dict[str, dict[str, Scoreboard]] = {}
     for model, per_doc_results in results.items():
         out[model] = {}
         for doc, result in zip(docs, per_doc_results, strict=True):
-            doc_truth = {
+            doc_truth: dict[str, Any] = {
                 bucket: [
                     fact
                     for fact in truth.get(bucket) or []
@@ -47,6 +57,9 @@ def score_per_document(
                 ]
                 for bucket in ("nodes", "edges")
             }
+            doc_truth["prepared_false_claims"] = [
+                claim for claim in truth.get("prepared_false_claims") or [] if claim.get("doc_id") == doc.doc_id
+            ]
             out[model][doc.doc_id] = score(result, doc_truth, [doc])
     return out
 

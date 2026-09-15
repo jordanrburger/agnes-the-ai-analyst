@@ -52,3 +52,83 @@ def test_report_renders_a_per_document_section(tmp_path):
     path = write_report(boards, {"tier": "real"}, tmp_path, per_document=per_doc)
     text = path.read_text()
     assert "document:aa" in text and "document:bb" in text
+
+
+def test_fabrication_trap_still_fires_per_document():
+    """`prepared_false_claims` must carry into the per-document truth.
+
+    Without it, `score()`'s `_fabrication_trap_passed` always sees an empty
+    trap set for a per-document board, so it reports `True` even for a
+    document whose model result emitted exactly the fabricated quote it was
+    supposed to be caught fabricating.
+    """
+    truth = {
+        "nodes": _TRUTH["nodes"],
+        "edges": [],
+        "prepared_false_claims": [
+            {
+                "claim_key": "trap-fabrication-1",
+                "doc_id": "document:aa",
+                "quote": "Acme Corp secretly reported $999 million in revenue.",
+            }
+        ],
+    }
+    fabricating = ArmResult(
+        nodes=[
+            {
+                "id": "client:acme",
+                "type": "client",
+                "attrs": {"name": "Acme Corp"},
+                "evidence": [
+                    {
+                        "doc_id": "document:aa",
+                        "quote": "Acme Corp secretly reported $999 million in revenue.",
+                    }
+                ],
+            }
+        ]
+    )
+    boards = score_per_document({"haiku": [fabricating, ArmResult()]}, truth, _DOCS)
+    assert boards["haiku"]["document:aa"].fabrication_trap_passed is False
+    # The other document carries no trap for it, so it should stay passed.
+    assert boards["haiku"]["document:bb"].fabrication_trap_passed is True
+
+
+def test_edge_bucket_is_filtered_by_document_too():
+    """The `nodes`/`edges` filter loop must actually cover edges, not just nodes."""
+    truth = {
+        "nodes": [],
+        "edges": [
+            {
+                "src": "client:acme",
+                "type": "employs",
+                "dst": "person:mo-diaz",
+                "evidence": [{"doc_id": "document:bb", "quote": "Mo Diaz led delivery."}],
+            }
+        ],
+    }
+    matching_edge = ArmResult(edges=[dict(truth["edges"][0])])
+    boards = score_per_document({"haiku": [ArmResult(), matching_edge]}, truth, _DOCS)
+    assert boards["haiku"]["document:aa"].edge_f1 == 1.0  # no truth edges for aa -> vacuously perfect
+    assert boards["haiku"]["document:bb"].edge_f1 == 1.0
+
+
+def test_fact_with_evidence_in_two_documents_appears_in_both():
+    truth = {
+        "nodes": [
+            {
+                "id": "client:acme",
+                "type": "client",
+                "attrs": {"name": "Acme Corp"},
+                "evidence": [
+                    {"doc_id": "document:aa", "quote": "Acme Corp is the client."},
+                    {"doc_id": "document:bb", "quote": "Mo Diaz led delivery."},
+                ],
+            }
+        ],
+        "edges": [],
+    }
+    perfect = ArmResult(nodes=[dict(truth["nodes"][0])])
+    boards = score_per_document({"haiku": [perfect, perfect]}, truth, _DOCS)
+    assert boards["haiku"]["document:aa"].node_f1_exact == 1.0
+    assert boards["haiku"]["document:bb"].node_f1_exact == 1.0
