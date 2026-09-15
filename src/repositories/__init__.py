@@ -224,6 +224,10 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
+    # Publications (port of the KBC Artifact Hub, issue #2502) — Postgres-only
+    "publications_repo",
+    "publication_comments_repo",
+    "design_systems_repo",
 ]
 
 
@@ -813,6 +817,19 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
     },
+    # Publications — the publication row, its versions, above-read grants,
+    # guest invitations, quota counters and the blob-deletion outbox
+    # (migration 0122_publications) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # app-state tables, no DuckDB backend.
+    "publications": {
+        PG: ("src.repositories.publications_pg", "PublicationsPgRepository"),
+    },
+    "publication_comments": {
+        PG: ("src.repositories.publication_comments_pg", "PublicationCommentsPgRepository"),
+    },
+    "design_systems": {
+        PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
+    },
 }
 
 
@@ -1367,3 +1384,22 @@ def export_watermarks_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+# Publications (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.
+# Raises RequiresPostgresBackend on a DuckDB-backed instance; the
+# publications REST/reader/CLI/MCP surface lets that propagate to the
+# app-wide typed 501 handler.
+def publications_repo() -> Any:
+    """Publications metadata (PG-only)."""
+    return _build("publications")
+
+
+def publication_comments_repo() -> Any:
+    """Publication comment threads + replies (PG-only)."""
+    return _build("publication_comments")
+
+
+def design_systems_repo() -> Any:
+    """Design systems + versions (PG-only)."""
+    return _build("design_systems")

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import os
 
-
 # Public-by-design /api/* endpoints. Each entry documents WHY it carries no
 # FastAPI Depends()-chain auth dependency (webhook HMAC signature verified
 # in the handler body, a liveness/build-info probe, or a manual
@@ -116,6 +115,7 @@ def _live_api_routes():
     for var in ("LOCAL_DEV_MODE", "DEBUG", "AGNES_E2E"):
         os.environ.pop(var, None)
     from fastapi.routing import APIRoute
+
     from app.main import create_app
 
     app = create_app()
@@ -140,6 +140,8 @@ def _is_authenticated(dependant, recognized_calls, seen=None) -> bool:
         if call in recognized_calls:
             return True
         if getattr(call, "__qualname__", "").startswith("require_resource_access.<locals>"):
+            return True
+        if getattr(call, "__qualname__", "").startswith("require_publication_level.<locals>"):
             return True
         if _is_authenticated(sub, recognized_calls, seen):
             return True
