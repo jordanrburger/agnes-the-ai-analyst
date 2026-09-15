@@ -42,6 +42,7 @@ import re
 import sys
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -463,16 +464,37 @@ class _LineSource:
     `input()` would race for the same descriptor, and — worse — an owner
     abandoned at its deadline or by a resolution would still be parked inside
     `input()` and would swallow the user's NEXT REPL command. One reader
-    publishes lines onto a queue and whoever is currently entitled to a line
-    takes it; an abandoned owner simply stops taking (spec Decision 12).
+    publishes lines onto an internal FIFO and whoever is currently entitled
+    to a line takes it; an abandoned owner simply stops taking (spec
+    Decision 12).
+
+    Backed by an owned `collections.deque` + `threading.Condition` rather
+    than `queue.Queue` (review round 1, finding 5): a card-open drain (see
+    `_drain_pending_lines`) needs to inspect the head without removing it,
+    which `queue.Queue` has no public API for — reaching into its private
+    `mutex`/`queue`/`unfinished_tasks` attributes to fake one is exactly the
+    unversioned-internals dependency this avoids.
 
     `stream` is injectable so tests drive it without a tty.
     """
 
     def __init__(self, stream: Any = None) -> None:
         self._stream = stream if stream is not None else sys.stdin
-        self._q: queue.Queue[str | None] = queue.Queue()
+        self._cond = threading.Condition()
+        self._lines: deque[str | None] = deque()
+        # A single line a card-open drain rejected (see `_drain_pending_
+        # lines` / `reserve_for_others`): visible to `read()`/`peek_nowait`/
+        # `take_nowait` (the REPL prompt, or a LATER card's own drain), but
+        # never to `read_for_owner` — the CURRENT card's `_CardOwner` must
+        # not be able to re-grab the exact line its own drain just decided
+        # was not meant for it (review round 1, findings 1 and 2: without
+        # this split, a background owner starting right after the drain can
+        # win the race for that same line before a matching `*_RESOLVED`
+        # retires it).
+        self._reserved: str | None = None
+        self._has_reserved = False
         self._eof = False
+        self._closed = False
         self._thread = threading.Thread(target=self._run, daemon=True, name="agnes-chat-stdin")
         self._thread.start()
 
@@ -482,46 +504,148 @@ class _LineSource:
                 line = self._stream.readline()
             except (OSError, ValueError):
                 line = ""
-            if line == "":
-                self._q.put(None)
-                return
-            self._q.put(line.rstrip("\n"))
+            with self._cond:
+                if self._closed:
+                    return
+                self._lines.append(None if line == "" else line.rstrip("\n"))
+                self._cond.notify_all()
+                if line == "":
+                    return
+
+    def _take_reserved_or_none(self) -> tuple[bool, str | None]:
+        """Must be called with `self._cond` held. Pops the reserved line, if
+        any, else reports none available."""
+        if self._has_reserved:
+            item = self._reserved
+            self._has_reserved = False
+            self._reserved = None
+            return True, item
+        return False, None
 
     def read(self, timeout: float | None = None) -> str | None:
         """One line, or `None` at EOF (sticky). Raises `queue.Empty` on timeout.
 
+        The ordinary read path: the REPL prompt, and a card-open drain's
+        `peek_nowait`/`take_nowait` below. Sees a reserved line (see
+        `reserve_for_others`) before anything newer — `read_for_owner` is
+        the one path that does not.
+
         EOF is re-served rather than consumed: both the prompt and a card
         need to see it, and whichever reads second must not block forever.
+        `close()` also produces EOF from this point on (see its docstring).
         """
         if self._eof:
             return None
-        item = self._q.get(timeout=timeout)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._cond:
+            got, item = self._take_reserved_or_none()
+            if not got:
+                while not self._lines:
+                    if self._closed:
+                        break
+                    remaining = None if deadline is None else deadline - time.monotonic()
+                    if remaining is not None and remaining <= 0:
+                        raise queue.Empty
+                    self._cond.wait(timeout=remaining)
+                if not self._lines:
+                    # Closed with nothing left to serve.
+                    self._eof = True
+                    return None
+                item = self._lines.popleft()
         if item is None:
             self._eof = True
         return item
 
-    def unread(self, line: str | None) -> None:
-        """Put a line BACK at the front of the queue.
+    def read_for_owner(self, timeout: float | None = None) -> str | None:
+        """Like `read`, but for a `_CardOwner` only: never sees a line
+        reserved via `reserve_for_others` — that line was typed BEFORE this
+        card opened and was already judged not an answer to it by the
+        card-open drain; the owner only services lines typed strictly
+        AFTER. Raises `queue.Empty` on timeout, same as `read`."""
+        if self._eof:
+            return None
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._cond:
+            while not self._lines:
+                if self._closed:
+                    break
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise queue.Empty
+                self._cond.wait(timeout=remaining)
+            if not self._lines:
+                self._eof = True
+                return None
+            item = self._lines.popleft()
+        if item is None:
+            self._eof = True
+        return item
 
-        Used by `_CardOwner` when a line it just took turns out not to be a
-        valid answer to the open card (see its `_run`): the line might be
-        meant for something else entirely (e.g. the user's next REPL
-        command, typed before this card even opened), so once the card
-        gives up on it, the next reader must still see it, in its original
-        position. A no-op for `None` (EOF) — EOF is already sticky via
-        `self._eof` and does not need re-queuing.
+    def peek_nowait(self) -> tuple[bool, str | None]:
+        """`(True, head)` if a line is already available right now (the
+        reserved line first, if any, then the ordinary queue), else
+        `(False, None)` — never blocks. Used by the card-open drain (see
+        `_drain_pending_lines`) to decide eligibility for an ALREADY-typed
+        line without waiting for a new one, and without removing it until
+        the caller decides it should be consumed (`take_nowait`)."""
+        with self._cond:
+            if self._has_reserved:
+                return True, self._reserved
+            if self._lines:
+                return True, self._lines[0]
+            return False, None
 
-        `queue.Queue` has no public "put at the front" — this mirrors its
-        own `put()` under the same lock/condition it uses, just appending
-        to the other end, so a `read()` already blocked waiting is woken up
-        exactly as it would be for an ordinary `put()`.
+    def take_nowait(self) -> str | None:
+        """Remove and return the head line (reserved first, if any).
+        Caller must already know one is there (via `peek_nowait`) — raises
+        `queue.Empty` otherwise, matching `read()`'s timeout exception so
+        callers handle one type."""
+        with self._cond:
+            got, item = self._take_reserved_or_none()
+            if not got:
+                if not self._lines:
+                    raise queue.Empty
+                item = self._lines.popleft()
+        if item is None:
+            self._eof = True
+        return item
+
+    def reserve_for_others(self, line: str) -> None:
+        """Set aside ONE already-taken line for anyone but the current
+        `_CardOwner` (see `read_for_owner`). Used by `_drain_pending_lines`
+        when `answer` rejects an already-queued line: it was typed before
+        the card existed, so it is not this card's to interpret, but it
+        must still reach the REPL prompt or a later card's own drain."""
+        with self._cond:
+            self._reserved = line
+            self._has_reserved = True
+
+    def close(self) -> None:
+        """Stop serving lines once the REPL is exiting.
+
+        `read()` returns EOF (`None`, sticky) from this point on — a card
+        or prompt still waiting gets the same "nothing more is coming"
+        signal as a real stdin EOF. The reader thread is deliberately never
+        joined here: it may be blocked inside a real `readline()` on an
+        interactive tty with no input pending, and joining that would be
+        the exact deadlock this design exists to avoid. It stays a daemon
+        thread, reclaimed at process exit, which is safe because nothing
+        else depends on it running past this point. Best-effort: closing
+        the underlying stream unblocks a `readline()` parked on a pipe or
+        socket; a real tty typically does not react to this from another
+        thread, which is the one case the reader thread outlives `close()`
+        — acceptable since the process is on its way out regardless.
         """
-        if line is None:
-            return
-        with self._q.not_empty:
-            self._q.queue.appendleft(line)
-            self._q.unfinished_tasks += 1
-            self._q.not_empty.notify()
+        with self._cond:
+            self._closed = True
+            self._eof = True
+            self._cond.notify_all()
+        close_fn = getattr(self._stream, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                pass
 
 
 def _question_answer_from_line(question: dict, line: str) -> str | None:
@@ -553,10 +677,9 @@ def _question_answer_from_line(question: dict, line: str) -> str | None:
     return line or None
 
 
-#: How often a card owner re-checks its stop flag while waiting for a line,
-#: and how long it pauses after rejecting a line before trying again (see
-#: `_ANSWER_RETRY`). Short enough that a resolution retires the card
-#: promptly, long enough to cost nothing.
+#: How often a card owner re-checks its stop flag while waiting for a line.
+#: Short enough that a resolution retires the card promptly, long enough to
+#: cost nothing.
 _CARD_POLL_S = 0.1
 
 #: Timeout for POSTing one card answer (allow / deny / answers / dismissed).
@@ -565,41 +688,99 @@ _CARD_POST_TIMEOUT_S = 10.0
 #: Bound on `_CardOwner.close()` waiting for the owner thread to actually
 #: exit. The thread reacts to `stop` within one `_CARD_POLL_S` tick, so this
 #: is generous headroom, not an expected wait — but `close()` must not
-#: return before the thread does: it may still be mid-`unread` (putting an
-#: unanswered line back for the next reader — see `_LineSource.unread`), and
-#: a caller that reads the source right after `close()` returns (as
-#: `_send_turn` does at every exit) must see that line already restored.
+#: return before the thread does, or a caller that reads the source right
+#: after `close()` returns (as `_send_turn` does at every exit) could race
+#: whatever the owner's last iteration was still doing.
 _CARD_CLOSE_JOIN_TIMEOUT_S = 2.0
+
+#: Brief pause before a freshly-started `_CardOwner` makes its first read.
+#: By the time an owner is started, `_drain_pending_lines` has already
+#: given any ALREADY-queued line to the card synchronously (see that
+#: function) — so the owner exists only to wait for something typed AFTER
+#: the card opened. The very next thing `_send_turn`'s event loop does is
+#: keep consuming the stream, and that next frame can be this card's own
+#: `*_RESOLVED` (answered elsewhere) or a terminal event — both of which
+#: call `close()`. Checking `stop` here first, via `Event.wait` (instantly
+#: interruptible by `close()`, unlike the source's own condition variable),
+#: gives that a fair chance to retire the card before the owner starts
+#: competing for a line at all — imperceptible to a human still reading the
+#: prompt, but enough to keep an owner that will be closed immediately from
+#: reading anything in the meantime.
+_CARD_OWNER_START_GRACE_S = 0.05
+
+#: The wire always sends `timeout_seconds` on an `APPROVAL_REQUEST` /
+#: `QUESTION_REQUEST`; this is a defensive floor for a malformed event only
+#: (never a silent substitute for a value the server chose), so a card
+#: never waits forever if that field is ever missing or the wrong type.
+_CARD_DEADLINE_FALLBACK_S = 300.0
 
 #: `_CardOwner`'s `answer` callback's three possible outcomes for one line:
 #:   - DONE: the card is fully answered (or dismissed); stop reading.
 #:   - CONTINUE: this line was a valid, consumed partial answer (a
 #:     multi-question card's earlier question) — keep reading for the next
-#:     question, no `unread`.
-#:   - RETRY: this line was NOT a valid answer to the open card at all (e.g.
-#:     an approval decision that isn't a/s/d) — it might be meant for
-#:     something else entirely, so it is put back via `_LineSource.unread`
-#:     before waiting `_CARD_POLL_S` and trying again. This is what keeps an
-#:     unrelated line (the user's next REPL command, typed early) intact
-#:     when the card is retired externally (a matching `*_RESOLVED`, or any
-#:     terminal event) before the retry ever happens.
+#:     question.
+#:   - RETRY: this line was NOT a valid answer to the open card (e.g. an
+#:     approval decision that isn't a/s/d). Once the owner is reading (i.e.
+#:     the line was typed AFTER the card opened — see `_drain_pending_lines`
+#:     for anything typed before), RETRY just means "consume it, re-prompt
+#:     once, keep waiting for another line" — the same line is never seen
+#:     twice, so there is nothing to release back to anyone else.
 _ANSWER_DONE = "done"
 _ANSWER_CONTINUE = "continue"
 _ANSWER_RETRY = "retry"
 
 
+def _drain_pending_lines(source: _LineSource, answer: Any) -> bool:
+    """Feed lines ALREADY queued before this card opened to `answer`,
+    synchronously, on the caller's thread — before any `_CardOwner` exists.
+
+    A line typed before the card opened is not necessarily an answer to it
+    (the REPL's next command, typed early, looks identical to a mistyped
+    approval decision once it is sitting in the queue). Deciding this here,
+    with no owner thread in the picture yet, removes the race a background
+    owner would otherwise have against a `*_RESOLVED` that arrives for this
+    same request right after it opens (review round 1, findings 1 and 2):
+    there is nothing racing `_send_turn`'s own event loop for this line.
+
+    Consumes and keeps going on `_ANSWER_CONTINUE`/`_ANSWER_DONE`; on the
+    FIRST `_ANSWER_RETRY` the line is moved into `source`'s reservation
+    (`_LineSource.reserve_for_others`) — visible to the REPL prompt or a
+    later card's own drain, but never to the `_CardOwner` this card is
+    about to start (`read_for_owner` skips it) — rather than consumed and
+    discarded, or retried in a loop against itself. Returns True if the
+    card was fully answered during the drain (`_ANSWER_DONE`): the caller
+    does not need a `_CardOwner` at all.
+    """
+    while True:
+        has_line, line = source.peek_nowait()
+        if not has_line:
+            return False
+        outcome = answer(line)
+        if outcome == _ANSWER_DONE:
+            source.take_nowait()
+            return True
+        if outcome == _ANSWER_CONTINUE:
+            source.take_nowait()
+            continue
+        # _ANSWER_RETRY: not an answer to this card — reserve it for anyone
+        # else and stop draining here.
+        source.reserve_for_others(source.take_nowait())
+        return False
+
+
 class _CardOwner:
     """The one thread entitled to a line while a card is open.
 
-    Owns exactly one card. Closed by `_send_turn` on the card's matching
-    `*_RESOLVED` or on ANY terminal event (every terminal retires outstanding
-    cards), and gives up on its own at the card's `timeout_seconds` — the
-    server's gate resolves it at the same moment, so there is nothing left to
-    answer. An owner that gives up takes no further line, which is what keeps
-    the next REPL command out of a dead card — and a line it took but could
-    not use (`_ANSWER_RETRY`) is handed back via `_LineSource.unread` rather
-    than discarded, so an abandoned owner never permanently swallows input
-    that was never its to interpret.
+    Only started for lines typed AFTER the card opened — anything already
+    queued at that moment is handled by `_drain_pending_lines` first, on the
+    main thread, with no owner in the picture (see that function's
+    docstring for why). Closed by `_send_turn` on the card's matching
+    `*_RESOLVED` or on ANY terminal event (every terminal retires
+    outstanding cards), and gives up on its own at the card's
+    `timeout_seconds` — the server's gate resolves it at the same moment,
+    so there is nothing left to answer. An owner that gives up takes no
+    further line, which is what keeps the next REPL command out of a dead
+    card.
     """
 
     def __init__(
@@ -615,19 +796,19 @@ class _CardOwner:
         self._thread.start()
 
     def _run(self) -> None:
+        # See `_CARD_OWNER_START_GRACE_S`.
+        if self.stop.wait(timeout=_CARD_OWNER_START_GRACE_S):
+            return
         deadline = time.monotonic() + self._deadline_s
         while not self.stop.is_set():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return
             try:
-                line = self._source.read(timeout=min(_CARD_POLL_S, remaining))
+                line = self._source.read_for_owner(timeout=min(_CARD_POLL_S, remaining))
             except queue.Empty:
                 continue
             if self.stop.is_set():
-                # Retired while this line was in flight — it was never
-                # interpreted for this card; give it back.
-                self._source.unread(line)
                 return
             try:
                 outcome = self._answer(line)
@@ -637,27 +818,70 @@ class _CardOwner:
                 return
             if outcome == _ANSWER_DONE:
                 return
-            if outcome == _ANSWER_RETRY:
-                # Not a valid answer to THIS card — release it (see
-                # `_LineSource.unread`) and give the resolving side (a
-                # matching `*_RESOLVED`, or any terminal event) a fair
-                # chance to retire this card before asking again.
-                self._source.unread(line)
-                if self.stop.wait(timeout=_CARD_POLL_S):
-                    return
-            # _ANSWER_CONTINUE: line consumed as a valid partial answer
-            # (e.g. one question of a multi-question card) — loop straight
-            # back for the next line, no unread and no pause.
+            # CONTINUE or RETRY: this line was typed after the card opened,
+            # so — unlike the pre-card drain — it is fair game either way;
+            # an unrecognised line is simply consumed (the `answer` callback
+            # already re-prompted) and we loop for the next one.
 
     def close(self) -> None:
         self.stop.set()
         self._thread.join(timeout=_CARD_CLOSE_JOIN_TIMEOUT_S)
 
 
+#: `outcome` values counted as a clean, confirmed answer (`Delivery.delivered`
+#: in `app/chat/manager.py`). Anything else — most importantly `"failed"`,
+#: which means NOT CONFIRMED and never "nothing happened" — must be shown,
+#: never silently treated as success.
+_CARD_OUTCOME_OK = ("accepted_local", "published")
+
+
 def _post_card_answer(session_id: str, suffix: str, payload: dict) -> None:
-    """POST one card answer. `request_id` reaches us over the wire, so it is
-    percent-encoded into the path, never interpolated raw."""
-    api_post(f"/api/v1/sessions/{session_id}/{suffix}", json=payload, timeout=_CARD_POST_TIMEOUT_S)
+    """POST one card answer and print a notice for anything short of a
+    clean, confirmed success.
+
+    `api_post` never raises for a 4xx/5xx response (`cli/client.py`) — only
+    a genuine transport failure raises `AgnesTransportError` — so both must
+    be checked explicitly rather than assumed away: a non-2xx status (400
+    `invalid_decision`, 404 `session_not_found`, ...) is rendered the same
+    way the rest of the CLI renders an HTTP error, and a 2xx body whose
+    `outcome` is not in `_CARD_OUTCOME_OK` is printed with its `reason` when
+    present. `outcome: "failed"` specifically means "not confirmed — the
+    write may already be applied, never re-POST it, wait for the matching
+    `*_RESOLVED`" (`app/api/agent_sessions.py`, `DeliveryOutcome.FAILED`),
+    which is the exact wording used here so a user reading it does not try
+    typing the same decision again. `request_id` reaches us over the wire,
+    so it is percent-encoded into the path, never interpolated raw.
+    """
+    try:
+        resp = api_post(f"/api/v1/sessions/{session_id}/{suffix}", json=payload, timeout=_CARD_POST_TIMEOUT_S)
+    except AgnesTransportError as exc:
+        sys.stdout.write(f"\n{_dim(f'· answer not sent: {exc.user_message}')}\n")
+        sys.stdout.flush()
+        return
+    if resp.status_code // 100 != 2:
+        try:
+            body: Any = resp.json()
+        except Exception:
+            body = resp.text
+        sys.stdout.write(f"\n{_dim(f'· answer rejected: {render_error(resp.status_code, body)}')}\n")
+        sys.stdout.flush()
+        return
+    try:
+        body = resp.json()
+    except Exception:
+        body = {}
+    outcome = body.get("outcome") if isinstance(body, dict) else None
+    if outcome in _CARD_OUTCOME_OK:
+        return
+    reason = body.get("reason") if isinstance(body, dict) else None
+    if outcome == "failed":
+        note = "answer not confirmed; do not re-answer; waiting for the resolution"
+    else:
+        note = f"answer not confirmed (outcome={outcome})"
+    if reason:
+        note += f" (reason={reason})"
+    sys.stdout.write(f"\n{_dim(f'· {note}')}\n")
+    sys.stdout.flush()
 
 
 #: Message set on `.error` when the SSE stream ends (generator exhausted,
@@ -875,6 +1099,13 @@ def _send_turn(
     Ctrl-C keeps its whole-turn cancel semantics — the owner is closed in the
     `finally` along with everything else.
     """
+    # A card the server was never told to raise, and a card this call has no
+    # way to answer, are the same bug from the user's side — a prompt for
+    # something that can never arrive. Collapsing both checks into the one
+    # flag used everywhere below (the request body included) means there is
+    # only one place that can get this wrong (review round 1, finding 9).
+    interactive = interactive and source is not None
+
     events: list[dict] = []
     answer_parts: list[str] = []
     final_content: str | None = None
@@ -936,14 +1167,15 @@ def _send_turn(
                     name = event.get("name") or "tool"
                     sys.stdout.write(f"\n{_dim(f'⚙ {name}')}\n")
                     sys.stdout.flush()
-            elif etype == "APPROVAL_REQUEST" and interactive and source is not None:
+            elif etype == "APPROVAL_REQUEST" and interactive:
                 if gate is not None:
                     gate.flush()
                 if owner is not None:
                     owner.close()
+                    owner, owner_request_id = None, None
                 owner_request_id = event.get("request_id")
                 timeout_s = event.get("timeout_seconds")
-                timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else 300.0
+                timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else _CARD_DEADLINE_FALLBACK_S
                 tool = event.get("tool") or "a tool"
                 command = event.get("command") or ""
                 sys.stdout.write(f"\n⚠ {tool} wants to run:\n")
@@ -966,30 +1198,36 @@ def _send_turn(
                         # cannot run anything the user did not ask for.
                         decision = "deny"
                     if decision is None:
-                        # Not a/s/d at all — this line may not even be meant
-                        # for this card (see `_ANSWER_RETRY`).
+                        # Not a/s/d at all.
                         sys.stdout.write("  please type a, s or d > ")
                         sys.stdout.flush()
                         return _ANSWER_RETRY
                     _post_card_answer(session_id, f"approvals/{quote(rid, safe='')}", {"decision": decision})
                     return _ANSWER_DONE
 
-                owner = _CardOwner(
-                    session_id=session_id,
-                    request_id=owner_request_id or "",
-                    deadline_s=timeout_s,
-                    source=source,
-                    answer=_answer_approval,
-                )
-            elif etype == "QUESTION_REQUEST" and interactive and source is not None:
+                if not _drain_pending_lines(source, _answer_approval):
+                    owner = _CardOwner(
+                        session_id=session_id,
+                        request_id=owner_request_id or "",
+                        deadline_s=timeout_s,
+                        source=source,
+                        answer=_answer_approval,
+                    )
+            elif etype == "QUESTION_REQUEST" and interactive:
                 if gate is not None:
                     gate.flush()
                 if owner is not None:
                     owner.close()
-                owner_request_id = event.get("request_id")
+                    owner, owner_request_id = None, None
                 questions = event.get("questions") if isinstance(event.get("questions"), list) else []
+                if not questions:
+                    # Mirrors the web composer's `renderQuestionRequest`:
+                    # `if (!questions.length) return;` — no questions means
+                    # no card to render or answer at all.
+                    continue
+                owner_request_id = event.get("request_id")
                 timeout_s = event.get("timeout_seconds")
-                timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else 300.0
+                timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else _CARD_DEADLINE_FALLBACK_S
                 sys.stdout.write("\n? Agnes needs an answer (empty line dismisses the card):\n")
                 for i, q in enumerate(questions, start=1):
                     header = q.get("header")
@@ -1027,17 +1265,27 @@ def _send_turn(
                     _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"answers": collected})
                     return _ANSWER_DONE
 
-                owner = _CardOwner(
-                    session_id=session_id,
-                    request_id=owner_request_id or "",
-                    deadline_s=timeout_s,
-                    source=source,
-                    answer=_answer_question,
-                )
+                if not _drain_pending_lines(source, _answer_question):
+                    owner = _CardOwner(
+                        session_id=session_id,
+                        request_id=owner_request_id or "",
+                        deadline_s=timeout_s,
+                        source=source,
+                        answer=_answer_question,
+                    )
             elif etype in ("APPROVAL_RESOLVED", "QUESTION_RESOLVED"):
                 if live_render:
+                    if gate is not None:
+                        # A tool line or held-back trailer text must never
+                        # land AFTER this notice — same rule as every other
+                        # stdout-writing branch above.
+                        gate.flush()
                     decision = event.get("decision") or "resolved"
-                    sys.stdout.write(f"\n{_dim(f'· card {decision}')}\n")
+                    reason = event.get("reason")
+                    note = f"card {decision}"
+                    if reason:
+                        note += f" ({reason})"
+                    sys.stdout.write(f"\n{_dim(f'· {note}')}\n")
                     sys.stdout.flush()
                 if owner is not None and event.get("request_id") == owner_request_id:
                     owner.close()
@@ -1145,6 +1393,13 @@ def _print_resume_history(messages: list[dict]) -> None:
     typer.echo("")
 
 
+#: Poll interval for the bare prompt's wait on the shared `_LineSource`.
+#: Short enough that Ctrl-C is picked up promptly, long enough to cost
+#: nothing — see the comment at the call site for why this is polled at
+#: all rather than a single blocking `read()`.
+_PROMPT_POLL_S = 0.2
+
+
 def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[dict] | None = None) -> None:
     typer.echo(f"Chatting with '{label}' — session {session_id}.")
     typer.echo("Type a message and press enter. /exit or Ctrl-D to quit; Ctrl-C cancels an in-flight turn.")
@@ -1167,7 +1422,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
                 line = None
                 while True:
                     try:
-                        line = source.read(timeout=0.2)
+                        line = source.read(timeout=_PROMPT_POLL_S)
                         break
                     except queue.Empty:
                         continue
@@ -1214,6 +1469,10 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
         # reclaims an owned session later.
         if owned:
             _best_effort_delete_session(session_id)
+        # The stdin reader must not outlive the REPL (review round 1,
+        # finding 4) — `close()` retires the shared `_LineSource` for both
+        # the prompt above and any card owner still referencing it.
+        source.close()
 
 
 @chat_app.command("_repl", hidden=True)

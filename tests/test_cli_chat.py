@@ -1074,8 +1074,10 @@ class TestApprovalCardPrompt:
     def test_an_interactive_turn_asks_the_server_for_interactivity(self, monkeypatch):
         """Rendering a card the server was never told to raise is a REPL that
         prompts for something that can no longer arrive."""
+        import io
+
         import cli.commands.chat as chat_mod
-        from cli.commands.chat import _send_turn
+        from cli.commands.chat import _LineSource, _send_turn
 
         seen: list[dict] = []
 
@@ -1084,8 +1086,16 @@ class TestApprovalCardPrompt:
             return iter([{"type": "RUN_FINISHED"}])
 
         monkeypatch.setattr(chat_mod, "api_post_sse", _capture)
-        _send_turn("s1", "go", live_render=False, interactive=True)
+        # `interactive=True` with no `source` cannot render or answer a
+        # single card, so the request itself must not claim interactivity
+        # either (review round 1, finding 9) — a real caller always pairs
+        # the two, as `_run_interactive` does.
+        _send_turn("s1", "go", live_render=False, interactive=True, source=_LineSource(stream=io.StringIO("")))
         assert seen == [{"input": "go", "interactive": True}]
+
+        seen.clear()
+        _send_turn("s1", "go", live_render=False, interactive=True)
+        assert seen == [{"input": "go"}], "interactive=True with no source to answer cards must not claim it either"
 
         seen.clear()
         _send_turn("s1", "go", live_render=False)
@@ -1278,3 +1288,439 @@ class TestQuestionCardPrompt:
         ]
         out = capsys.readouterr().out
         assert "Which environment?" in out and "1) staging" in out
+
+
+class TestUnparsableLineDoesNotFloodOrBlock:
+    """Review round 1, finding 1: a line that is not a valid answer to an
+    open card must be judged exactly once — never re-read in a spin loop —
+    and must remain available for whoever reads next."""
+
+    def test_a_bad_line_is_rejected_once_and_left_in_place(self, monkeypatch, capsys):
+        import io
+        import time as _time
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "x",
+                "reason": "r",
+                "timeout_seconds": 3,
+            },
+            {"type": "APPROVAL_RESOLVED", "request_id": "appr-1", "decision": "allow"},
+            {"type": "RUN_FINISHED"},
+        ]
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        source = _LineSource(stream=io.StringIO("hello there\n"))
+        started = _time.monotonic()
+        _send_turn("s1", "go", live_render=True, interactive=True, source=source)
+        elapsed = _time.monotonic() - started
+
+        assert elapsed < 1, "a rejected line must not be retried in a spin loop against itself"
+        out = capsys.readouterr().out
+        assert out.count("please type a, s or d") == 1, "one rejection prints the retry prompt exactly once"
+        assert posted == [], "the bad line was never a valid decision — nothing should be posted for it"
+        # "hello there" was never an answer to this card; it must still be
+        # there for whoever reads next (the REPL prompt, or a later card).
+        assert source.read(timeout=1) == "hello there"
+
+
+class TestCardDeterminismUnderAdverseScheduling:
+    """Review round 1, finding 2: the card-open drain (see
+    `_drain_pending_lines`) must make these two outcomes deterministic by
+    construction, not by luck of the default GIL switch interval. Forcing
+    `sys.setswitchinterval` far below default and repeating each test many
+    times is the reproduction the review used to catch the original flake.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _adverse_switch_interval(self):
+        import sys as _sys
+
+        original = _sys.getswitchinterval()
+        _sys.setswitchinterval(1e-6)
+        try:
+            yield
+        finally:
+            _sys.setswitchinterval(original)
+
+    def test_typed_allow_is_deterministic(self, monkeypatch):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "rm -rf /work/tmp",
+                "reason": "destructive",
+                "timeout_seconds": 5,
+            },
+            {"type": "APPROVAL_RESOLVED", "request_id": "appr-1", "decision": "allow"},
+            {"type": "TEXT_MESSAGE_END", "content": "done"},
+            {"type": "RUN_FINISHED"},
+        ]
+        for _ in range(20):
+            posted: list[tuple[str, dict]] = []
+            monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+            monkeypatch.setattr(
+                chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
+            )
+            result = _send_turn(
+                "s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n"))
+            )
+            assert result.error is None
+            assert posted == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})]
+
+    def test_multi_question_answers_are_deterministic(self, monkeypatch):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "QUESTION_REQUEST",
+                "request_id": "ques-1",
+                "questions": [
+                    {
+                        "question": "Which environment?",
+                        "options": [{"label": "staging"}, {"label": "prod"}],
+                        "multiSelect": False,
+                    },
+                    {"question": "Anything else?", "options": [], "multiSelect": False},
+                ],
+                "timeout_seconds": 5,
+            },
+            {"type": "QUESTION_RESOLVED", "request_id": "ques-1", "decision": "answered"},
+            {"type": "RUN_FINISHED"},
+        ]
+        for _ in range(20):
+            posted: list[tuple[str, dict]] = []
+            monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+            monkeypatch.setattr(
+                chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
+            )
+            _send_turn(
+                "s1",
+                "go",
+                live_render=True,
+                interactive=True,
+                source=_LineSource(stream=io.StringIO("1\nno\n")),
+            )
+            assert posted == [
+                (
+                    "/api/v1/sessions/s1/questions/ques-1",
+                    {"answers": {"Which environment?": "staging", "Anything else?": "no"}},
+                )
+            ]
+
+
+class TestCardAnswerConfirmation:
+    """Review round 1, finding 3: a card answer's HTTP status and
+    `{delivered, outcome, reason}` must never be silently treated as
+    success."""
+
+    def _events(self):
+        return [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "x",
+                "reason": "r",
+                "timeout_seconds": 5,
+            },
+            {"type": "RUN_FINISHED"},
+        ]
+
+    def test_non_2xx_status_is_rendered_not_swallowed(self, monkeypatch, capsys):
+        import io
+
+        import httpx
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(
+            chat_mod, "api_post", lambda path, **kw: httpx.Response(403, json={"detail": "chat_access_denied"})
+        )
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+        out = capsys.readouterr().out
+        assert "answer rejected" in out
+        assert "chat_access_denied" in out
+
+    def test_outcome_failed_prints_the_do_not_reanswer_wording(self, monkeypatch, capsys):
+        import io
+
+        import httpx
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(
+            chat_mod,
+            "api_post",
+            lambda path, **kw: httpx.Response(
+                202, json={"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+            ),
+        )
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+        out = capsys.readouterr().out
+        assert "not confirmed; do not re-answer; waiting for the resolution" in out
+        assert "unknown_request" in out
+
+    def test_other_non_ok_outcome_is_still_reported(self, monkeypatch, capsys):
+        import io
+
+        import httpx
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(
+            chat_mod,
+            "api_post",
+            lambda path, **kw: httpx.Response(202, json={"delivered": False, "outcome": "no_destination"}),
+        )
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+        out = capsys.readouterr().out
+        assert "not confirmed" in out
+        assert "no_destination" in out
+
+    def test_transport_error_is_reported_not_swallowed(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import AgnesTransportError, _LineSource, _send_turn
+
+        def _raise(path, **kw):
+            raise AgnesTransportError("Can't reach the agnes server.")
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(chat_mod, "api_post", _raise)
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+        out = capsys.readouterr().out
+        assert "answer not sent" in out
+        assert "Can't reach the agnes server." in out
+
+    def test_a_clean_outcome_prints_no_extra_notice(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+        out = capsys.readouterr().out
+        assert "not confirmed" not in out
+        assert "rejected" not in out
+        assert "not sent" not in out
+
+
+class TestLineSourceClose:
+    """Review round 1, finding 4: `_LineSource` must implement `close()`
+    and the REPL must call it on the way out."""
+
+    def test_read_after_close_returns_eof(self):
+        import io
+
+        from cli.commands.chat import _LineSource
+
+        src = _LineSource(stream=io.StringIO(""))
+        src.close()
+        assert src.read(timeout=1) is None
+
+    def test_close_returns_promptly_even_with_a_reader_parked_on_input(self):
+        import time as _time
+
+        from cli.commands.chat import _LineSource
+
+        src = _LineSource(stream=_BlockingStream())
+        started = _time.monotonic()
+        src.close()
+        assert _time.monotonic() - started < 1, "close() must not join a reader thread parked on input"
+        assert src.read(timeout=1) is None
+
+    def test_run_interactive_closes_the_shared_line_source_on_exit(self):
+        import cli.commands.chat as chat_mod
+
+        closed = []
+        original_close = chat_mod._LineSource.close
+
+        def _tracking_close(self):
+            closed.append(True)
+            return original_close(self)
+
+        with (
+            patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch.object(chat_mod._LineSource, "close", _tracking_close),
+        ):
+            result = runner.invoke(app, ["chat", "myagent"], input="hello\n/exit\n")
+
+        assert result.exit_code == 0
+        assert closed == [True], "the REPL's shared _LineSource must be closed exactly once on exit"
+
+
+class TestEmptyQuestionsGuard:
+    """Review round 1, finding 6: mirrors the web composer's
+    `renderQuestionRequest`, which bails out entirely on an empty
+    `questions` list."""
+
+    def test_no_questions_renders_no_card_and_posts_nothing(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        events = [
+            {"type": "RUN_STARTED"},
+            {"type": "QUESTION_REQUEST", "request_id": "ques-1", "questions": [], "timeout_seconds": 5},
+            {"type": "TEXT_MESSAGE_END", "content": "done"},
+            {"type": "RUN_FINISHED"},
+        ]
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append(path) or _ok202())
+
+        result = _send_turn(
+            "s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("whatever\n"))
+        )
+        assert result.error is None
+        assert posted == [], "no questions means no card at all — nothing should ever be posted"
+        out = capsys.readouterr().out
+        assert "needs an answer" not in out
+
+
+class TestResolutionNotice:
+    """Review round 1, finding 8: the resolution notice must surface
+    `reason` when present, and must flush any text the trailer gate is
+    still holding first."""
+
+    def test_reason_is_appended_when_present(self, monkeypatch, capsys):
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "x",
+                "reason": "r",
+                "timeout_seconds": 5,
+            },
+            {
+                "type": "APPROVAL_RESOLVED",
+                "request_id": "appr-1",
+                "decision": "timeout",
+                "reason": "no answer within 5s",
+            },
+            {"type": "RUN_FINISHED"},
+        ]
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=_BlockingStream()))
+        out = capsys.readouterr().out
+        assert "card timeout (no answer within 5s)" in out
+
+    def test_held_trailer_text_is_flushed_before_the_notice(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "x",
+                "reason": "r",
+                "timeout_seconds": 5,
+            },
+            # A lone backtick could still grow into a ```next_actions
+            # opener — the gate holds it rather than printing immediately.
+            {"type": "TEXT_MESSAGE_CONTENT", "delta": "`"},
+            {"type": "APPROVAL_RESOLVED", "request_id": "appr-1", "decision": "allow"},
+            {"type": "RUN_FINISHED"},
+        ]
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+        out = capsys.readouterr().out
+        assert "`" in out and "· card allow" in out
+        assert out.index("`") < out.index("· card allow"), "held text must be flushed before the resolution notice"
+
+
+class _FakeStdin:
+    """Minimal stdin stand-in for `TestInteractiveWiring`: controls
+    `isatty()` independently of what lines it serves, which a plain
+    `io.StringIO` cannot (it is never a tty either way)."""
+
+    def __init__(self, isatty_value: bool, lines: list[str]) -> None:
+        self._isatty_value = isatty_value
+        self._lines = list(lines)
+
+    def isatty(self) -> bool:
+        return self._isatty_value
+
+    def readline(self) -> str:
+        return self._lines.pop(0) if self._lines else ""
+
+
+class TestInteractiveWiring:
+    """Review round 1, finding 10: `_run_interactive`'s `sys.stdin.isatty()`
+    wiring into `_send_turn`'s `interactive` had no direct test."""
+
+    def _run_and_capture(self, isatty_value: bool) -> list[bool]:
+        import cli.commands.chat as chat_mod
+
+        captured: list[bool] = []
+
+        def _fake_send_turn(session_id, text, *, live_render, interactive=False, source=None):
+            captured.append(interactive)
+            return chat_mod.TurnResult(answer="ok")
+
+        with (
+            patch.object(chat_mod.sys, "stdin", _FakeStdin(isatty_value, ["hello\n", "/exit\n"])),
+            patch.object(chat_mod, "_send_turn", _fake_send_turn),
+            patch.object(chat_mod, "_best_effort_delete_session", lambda sid: None),
+        ):
+            chat_mod._run_interactive("sess-1", "label", owned=True)
+        return captured
+
+    def test_isatty_true_reaches_send_turn(self):
+        assert self._run_and_capture(True) == [True]
+
+    def test_isatty_false_reaches_send_turn(self):
+        assert self._run_and_capture(False) == [False]
