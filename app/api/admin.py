@@ -1320,6 +1320,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "session_analysis": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "enabled", False),
+            "hint": (
+                "Conversation facet extraction — distills every conversation, chat "
+                "and uploaded analyst session alike, into PII-free facets (task "
+                "category, outcome, success verdict) aggregated at "
+                "/admin/session-analysis. OFF by default because it COSTS ONE LLM "
+                "CALL PER CONVERSATION: turning it on starts a pass over existing "
+                "history, so price it first at POST "
+                "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
+                "Requires a process restart to (de)register the scheduler rows; "
+                "the page's \"Run now\" button processes a batch immediately "
+                "without one."
+            ),
+        },
+    },
     "facts": {
         "enabled": {
             "kind": "bool",
