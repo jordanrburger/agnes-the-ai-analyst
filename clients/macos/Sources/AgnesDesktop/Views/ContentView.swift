@@ -129,16 +129,45 @@ struct ContentView: View {
 /// N3(c) — without assuming anything about how SwiftUI names or identifies
 /// it, so `ContentView` can tell its own window's miniaturize/deminiaturize
 /// notifications apart from the separate Settings window's.
+///
+/// Fix round 3, R2-D4: reports the window via `viewDidMoveToWindow()` on a
+/// small `NSView` subclass rather than relying only on a
+/// `DispatchQueue.main.async` hop in `makeNSView`/`updateNSView` — that
+/// hop can still observe `view.window == nil` on the very first pass (the
+/// view has not been inserted into a window yet when it runs), and if no
+/// later `updateNSView` call ever happens, `window` would stay nil
+/// forever, silently disabling the miniaturize/deminiaturize scoping (the
+/// opposite regression from the one this accessor was built to fix).
+/// `viewDidMoveToWindow()` fires exactly when AppKit actually attaches the
+/// view to a window — on the first pass and any later re-hosting alike —
+/// so there is no async gap to lose. Both write paths also guard with
+/// `!==` before touching `@State`: an unconditional write on every
+/// `updateNSView` call would invalidate the view, which calls
+/// `updateNSView` again — a self-sustaining update loop.
 private struct WindowAccessor: NSViewRepresentable {
   @Binding var window: NSWindow?
 
-  func makeNSView(context: Context) -> NSView {
-    let view = NSView()
-    DispatchQueue.main.async { window = view.window }
+  final class ReportingView: NSView {
+    var onWindowChange: ((NSWindow?) -> Void)?
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      onWindowChange?(window)
+    }
+  }
+
+  func makeNSView(context: Context) -> ReportingView {
+    let view = ReportingView()
+    view.onWindowChange = { [self] newWindow in
+      if window !== newWindow {
+        window = newWindow
+      }
+    }
     return view
   }
 
-  func updateNSView(_ nsView: NSView, context: Context) {
-    DispatchQueue.main.async { window = nsView.window }
+  func updateNSView(_ nsView: ReportingView, context: Context) {
+    if window !== nsView.window {
+      window = nsView.window
+    }
   }
 }

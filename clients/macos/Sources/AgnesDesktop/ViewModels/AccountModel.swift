@@ -31,9 +31,24 @@ public final class AccountModel: ObservableObject {
   /// swapped in inside `ContentView`'s own body, not a separate scene).
   public var onSignedOut: (@MainActor () -> Void)?
 
+  /// Fired the instant `state` transitions INTO `.signedIn` FROM some other
+  /// state (never on a refresh that was already signed in — that would
+  /// fire on every successful sweep). Fix round 3, R2-D2: the counterpart
+  /// to `onSignedOut` — nothing previously restarted `RefreshCoordinator`'s
+  /// timer after an in-app sign-in that never cost the window focus (no
+  /// `didBecomeActiveNotification` ever fires), so the 60 s cadence could
+  /// stay off for the rest of the session after a token expired and the
+  /// user signed back in from `SignedOutView`.
+  public var onSignedIn: (@MainActor () -> Void)?
+
   public var identity: AccountIdentity? {
     guard case .signedIn(let me) = state else { return nil }
     return me
+  }
+
+  private var isSignedIn: Bool {
+    if case .signedIn = state { return true }
+    return false
   }
 
   public var workspaceKey: WorkspaceKey? { lastWorkspaceKey }
@@ -80,7 +95,11 @@ public final class AccountModel: ObservableObject {
     do {
       let me = try await cli.whoami(executable: executable)
       announceWorkspaceIfChanged(me.workspaceKey)
+      let wasSignedIn = isSignedIn
       state = .signedIn(me)
+      if !wasSignedIn {
+        onSignedIn?()
+      }
     } catch {
       if handle(error) { return }
       if (error as? AgnesCLIError)?.isCommandUnavailable == true {

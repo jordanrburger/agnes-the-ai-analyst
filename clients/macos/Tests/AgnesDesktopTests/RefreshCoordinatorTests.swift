@@ -478,6 +478,68 @@ final class RefreshCoordinatorTests: XCTestCase {
       "the controller must actually be torn down, not just cosmetically disconnected")
   }
 
+  /// Fix round 3, R2-D1: a workspace switch landing WHILE another
+  /// transition is already in flight must still end up disconnected from
+  /// whatever that transition ultimately connects — `invalidateWorkspace()`
+  /// no longer snapshots `controller != nil` before deciding whether to
+  /// tear anything down (a snapshot that can read `nil` for a sliver of
+  /// time mid-`transition()`, between `detach()` clearing it and `launch()`
+  /// reassigning it); it always fires the teardown, and
+  /// `disconnect(cancelRunningTurn:key:)` awaits `transitionTask` before
+  /// its own controller check, so it resolves against whatever the
+  /// transition settles on regardless of timing.
+  func testWorkspaceChangeDuringAnInFlightTransitionStillDisconnectsTheEventualSession() async {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    await connectChat(chat, runner: runner, sessionID: "wsA-1")
+    XCTAssertTrue(chat.isConnected)
+
+    let account = AccountModel(cli: cli)
+    let realCoordinator = RefreshCoordinator(
+      account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
+      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli), chat: chat)
+    realCoordinator.attach()
+
+    // Selecting a different conversation starts a transition: `detach()`
+    // tears down "wsA-1" first, then `launch()` connects "wsA-2" — the
+    // same runner instance handles both (`start()` hands back a fresh
+    // stream each call), so `waitUntilStartCount(atLeast: 2)` below waits
+    // for the SECOND connection specifically.
+    async let switched: Void = chat.select(conversationID: "wsA-2")
+    await waitUntil { chat.isTransitioning }
+
+    // The workspace switch lands while the transition above is still
+    // running (`transitionTask` non-nil throughout detach()+launch()).
+    cli.setSessions([ConversationRow(id: "wsB-1")], forScope: .active)
+    cli.setSessions([ConversationRow(id: "wsB-1")], forScope: .all)
+    account.onWorkspaceChangedForTesting(WorkspaceKey(accountId: "b", instanceId: "b"))
+
+    // Let the in-flight transition settle: "wsA-2" connects, wrongly, under
+    // workspace B.
+    await runner.waitUntilStartCount(atLeast: 2)
+    runner.emitLine(
+      """
+      {"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.102.0",\
+      "capabilities":["send","cancel","upload","history","delete","exit"],\
+      "limits":{"stdin_line_bytes":1048576,"history_messages":200,\
+      "message_content_bytes":262144,"event_payload_bytes":4194304}}
+      """)
+    runner.emitLine(
+      """
+      {"type":"SESSION","op_id":null,"session_id":"wsA-2","agent_id":"a1",\
+      "agent_slug":"bot","state":"active","resumed":false,"messages":[],\
+      "history_truncated":false}
+      """)
+    await switched
+
+    await waitUntil { !chat.isConnected }
+    XCTAssertNil(
+      chat.deletedElsewhereNotice,
+      "wsA-2 was never deleted -- it belonged to the previous workspace's in-flight transition")
+  }
+
   // MARK: - N2: sign-out stops the refresh timer
 
   /// Fix round 2, N2: the timer must stop the instant the user signs out —
@@ -514,6 +576,17 @@ final class RefreshCoordinatorTests: XCTestCase {
     try? await Task.sleep(nanoseconds: 50_000_000)
     XCTAssertEqual(
       sweepReasons, [.timer], "signing out must stop the loop, not merely no-op its sweeps")
+    // Fix round 3, R2-D3: the assertion above alone cannot tell `stopTimer`
+    // apart from `runSweep`'s own signed-out guard swallowing every
+    // sweep — a build that deleted the `onSignedOut -> stopTimer` wiring
+    // but kept the guard would still pass it, since the loop would keep
+    // ticking and every sweep would just record nothing. A live loop would
+    // have called `sleep` a third time (after this tick's guarded, no-op
+    // sweep) to wait for the next one; `stopTimer` ending the loop instead
+    // means the count stops at the two calls already made — the same
+    // discriminating check `testStopTimerEndsTheLoop` uses.
+    XCTAssertEqual(
+      scheduler.sleepCallCount, 2, "sign-out must end the loop, not merely no-op its sweeps")
   }
 
   /// Fix round 2, N2: `startTimer` itself must refuse to start a loop while
@@ -535,6 +608,90 @@ final class RefreshCoordinatorTests: XCTestCase {
 
     try? await Task.sleep(nanoseconds: 50_000_000)
     XCTAssertEqual(scheduler.sleepCallCount, 0, "no loop must ever have started")
+  }
+
+  private func signedInIdentity(accountId: String = "u_1", instanceId: String = "i_1") throws
+    -> AccountIdentity
+  {
+    var text = try CLIFixture.text("handauthored_whoami")
+    text = text.replacingOccurrences(of: "\"u_1\"", with: "\"\(accountId)\"")
+    text = text.replacingOccurrences(of: "\"i_1\"", with: "\"\(instanceId)\"")
+    return try AgnesCLIOutputParser.parseWhoami(text)
+  }
+
+  /// Fix round 3, R2-D2: nothing previously restarted the timer after an
+  /// in-app sign-in that never cost the window focus (no
+  /// `didBecomeActiveNotification` follows it) — a token expiring
+  /// mid-session, then the user signing back in from `SignedOutView`
+  /// without ever switching apps, silently left the 60 s cadence off for
+  /// the rest of the session. `account.onSignedIn` (wired in `attach()`)
+  /// now restarts it directly, reusing the `executableProvider` from the
+  /// earlier (guarded, no-op) `startTimer` call.
+  func testSignInAfterExpiryResumesTheRefreshTimerWithNoFocusChange() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    cli.versionResult = "agnes, version 0.102.0"
+    let scheduler = TestRefreshScheduler()
+    let account = AccountModel(cli: cli)
+    let coordinator = RefreshCoordinator(
+      account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
+      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
+      chat: ChatModel(cli: cli, executableLocator: { .success(self.executable) }),
+      scheduler: scheduler)
+    coordinator.attach()
+
+    // The app launches already signed out (an expired token): `whoami`
+    // fails authentication, and `ContentView`'s launch `.task` calls
+    // `startTimer` unconditionally — its own signed-out guard turns this
+    // into a no-op, so no loop runs yet.
+    await account.refresh(executable: executable)
+    coordinator.startTimer(executableProvider: { self.executable })
+    XCTAssertEqual(scheduler.sleepCallCount, 0, "signed out at launch: no loop yet")
+
+    // The user signs back in from `SignedOutView` — without the app ever
+    // losing or regaining focus (no `didBecomeActiveNotification` fires
+    // anywhere in this scenario).
+    cli.whoamiResult = .success(try signedInIdentity())
+    await account.refresh(executable: executable)
+
+    await scheduler.waitUntilSleeping()
+    XCTAssertEqual(
+      scheduler.sleepCallCount, 1,
+      "signing back in must resume the 60s cadence on its own, with no focus change")
+  }
+
+  /// Fix round 3, R2-D2 (negative half): a refresh that was ALREADY signed
+  /// in must never restart the timer — `onSignedIn` only fires on a
+  /// transition INTO `.signedIn`, not on every successful sweep (which
+  /// re-asserts `.signedIn(me)` every time `account.refresh` succeeds).
+  func testARefreshThatWasAlreadySignedInDoesNotRestartTheTimer() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try signedInIdentity())
+    cli.versionResult = "agnes, version 0.102.0"
+    let scheduler = TestRefreshScheduler()
+    let account = AccountModel(cli: cli)
+    let coordinator = RefreshCoordinator(
+      account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
+      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
+      chat: ChatModel(cli: cli, executableLocator: { .success(self.executable) }),
+      scheduler: scheduler)
+    coordinator.attach()
+
+    await account.refresh(executable: executable)
+    coordinator.startTimer(executableProvider: { self.executable })
+    await scheduler.waitUntilSleeping()
+    XCTAssertEqual(scheduler.sleepCallCount, 1)
+
+    // A second, still-signed-in refresh (e.g. the timer's own sweep) must
+    // not call `startTimer` again — restarting would cancel and
+    // immediately re-create the loop, which would still be observable as
+    // a fresh `sleep` call before the original one's tick ever fires.
+    await account.refresh(executable: executable)
+
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertEqual(
+      scheduler.sleepCallCount, 1, "an already-signed-in refresh must not restart the timer")
   }
 
   // MARK: - Important 4: the 409 also refreshes

@@ -356,7 +356,6 @@ public final class ChatModel: ObservableObject {
   /// workspace A's rows.
   public func invalidateWorkspace() {
     let previousKey = conversationKey
-    let hadLiveController = controller != nil
     conversations = []
     agents = []
     agentCards = []
@@ -365,9 +364,23 @@ public final class ChatModel: ObservableObject {
     lastRefreshSucceeded = false
     directoryEpoch += 1
     selectedConversationID = nil
-    if hadLiveController {
-      Task { _ = await self.disconnect(cancelRunningTurn: false, key: previousKey) }
-    }
+    // Fix round 3, R2-D1: always fire the teardown rather than gating on
+    // `controller != nil` — `transition(_:)` runs `detach()` then
+    // `launch(_:)` with a real suspension point between them
+    // (`ChatModel.swift` around `transition(_:)`/`launch(_:)`), and in that
+    // window `controller` is momentarily nil while a child for the
+    // PREVIOUS workspace is still about to be connected. A snapshot check
+    // taken exactly then would miss it, leaving that child connected under
+    // the NEW workspace and reopening N1's "deleted on the web" mislabel
+    // through another door once the next sweep's reconcile runs.
+    // `disconnect(cancelRunningTurn:key:)` already awaits any in-flight
+    // `transitionTask` before its own controller check (see that method),
+    // so it always resolves against whatever the transition ultimately
+    // produces; it is also a cheap no-op when there is nothing at all to
+    // tear down (`guard let controller else { return .graceful }`), so
+    // firing it unconditionally is simpler than a widened boolean gate and
+    // cannot miss a future third state the same way a snapshot could.
+    Task { _ = await self.disconnect(cancelRunningTurn: false, key: previousKey) }
   }
 
   /// Spec 3.9: a rename on the web updates the open conversation's title in

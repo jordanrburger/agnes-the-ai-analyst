@@ -45,6 +45,14 @@ public final class RefreshCoordinator: ObservableObject {
   /// from a screen's own callback (which knows nothing about the current
   /// executable) refreshes against.
   private var lastExecutable: URL?
+  /// The `executableProvider` from the most recent `startTimer` call,
+  /// stored even when that call's own signed-out guard turned it into a
+  /// no-op — `ContentView`'s launch `.task` calls `startTimer`
+  /// unconditionally, so this is populated from app launch onward. Fix
+  /// round 3, R2-D2: what `onSignedIn` (below) restarts the timer with, so
+  /// an in-app sign-in resumes the same cadence a later app-activation
+  /// would have used, without needing its own copy of that closure.
+  private var lastExecutableProvider: (@MainActor () -> URL?)?
 
   /// Fix round 1, Important 3: `refreshAll` no longer runs unboundedly
   /// concurrently with itself. One sweep in flight, at most one more
@@ -109,6 +117,20 @@ public final class RefreshCoordinator: ObservableObject {
     account.onSignedOut = { [weak self] in
       self?.stopTimer()
     }
+    // Fix round 3, R2-D2: the counterpart — nothing else restarts the timer
+    // after an in-app sign-in that never cost the window focus (no
+    // `didBecomeActiveNotification` follows a sign-in completed without
+    // ever leaving the app), so the 60 s cadence could stay off for the
+    // rest of the session. Reuses whichever `executableProvider` the most
+    // recent `startTimer` call was given (populated from app launch
+    // onward — `ContentView`'s launch `.task` calls `startTimer`
+    // unconditionally), falling back to `lastExecutable` for the
+    // vanishingly unlikely case `startTimer` was never called at all.
+    account.onSignedIn = { [weak self] in
+      guard let self else { return }
+      self.startTimer(
+        executableProvider: self.lastExecutableProvider ?? { [weak self] in self?.lastExecutable })
+    }
     library.onMembershipChanged = { [weak self] in
       guard let self else { return }
       Task { await self.refreshAll(reason: .mutation, executable: self.lastExecutable) }
@@ -135,6 +157,7 @@ public final class RefreshCoordinator: ObservableObject {
   /// the timer is running must not leave it refreshing against a binary
   /// that is no longer the one selected.
   public func startTimer(executableProvider: @escaping @MainActor () -> URL?) {
+    lastExecutableProvider = executableProvider
     stopTimer()
     // Fix round 2, N2: a signed-out app must never even START the loop —
     // every sweep it would run fails authentication. `attach()`'s
