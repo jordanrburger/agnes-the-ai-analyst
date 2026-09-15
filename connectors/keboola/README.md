@@ -49,7 +49,8 @@ Created by `_create_meta_table()` (whole-pass rebuild) / `_ensure_meta_table()`
   server-side by `materialize_query()`, run in the sync trigger's materialized
   pass (not in `run()`, which skips these rows). Use it when the admin registers
   a table with a JSON Storage-API filter spec (or none, for a full-table export)
-  rather than a DuckDB-SQL `local` pull. `_persist_materialized_inner_view()` in
+  rather than leaving it a plain registered-table pull.
+`_persist_materialized_inner_view()` in
   [`extractor.py`](extractor.py) registers the `_meta` row + inner view.
 - **`remote`** — the exception; supported only on the extension path. `run()`
   creates a view over `kbc.<bucket>.<source_table>` and writes the `_meta` row
@@ -78,9 +79,16 @@ also force the legacy path, since the extension does not expose them.
 Storage-API side. `KeboolaStorageClient.download_file_slices()` in
 [`storage_api.py`](storage_api.py) signs each per-cloud scheme (`_gs_to_https`,
 `_s3_to_https`), downloads the manifest's slices, and DuckDB consolidates them
-into one parquet (single-file exports use `download_file()`). The `kbcstorage`
-SDK in [`client.py`](client.py) is used only for schema metadata
-(`get_pyarrow_schema`, which retypes all-VARCHAR to real types), not extraction.
+into one parquet (single-file exports use `download_file()`).
+
+The `kbcstorage` SDK in [`client.py`](client.py) is **not** metadata-only. It
+retypes schemas (`get_pyarrow_schema`, all-VARCHAR to real types), and it also
+extracts: `KeboolaClient.export_table()` calls the SDK's
+`client.tables.export_to_file()`, and that is the export used by the
+incremental path ([`incremental.py`](incremental.py)) and the partitioned path
+([`partitioned.py`](partitioned.py)), as well as the extension path's
+fallback. The slice-download route above is the extension path's own export,
+not the only one.
 
 ## How `bucket` / `source_table` map to Storage API objects
 
@@ -107,10 +115,19 @@ Names only — set values in `.env` / `config/instance.yaml`, never in this repo
 | `AGNES_KEBOOLA_EXPORT_TIMEOUT_SEC`, `..._POLL_INTERVAL_SEC`, `..._SLICE_TIMEOUT_SEC` | Export-job and slice-download timing bounds. |
 
 **`instance.yaml` keys** (`config/instance.yaml.example`): `data_source.type:
-keboola`, plus `data_source.keboola.{storage_token,stack_url,project_id}`. The
-`__main__` block also reads top-level `keboola.url` / `keboola.token_env` as a
-fallback when the env vars are unset. (The `auth.keboola.*` keys are for Keboola
-OAuth sign-in, not this extractor.)
+keboola` selects this connector, and `data_source.keboola.*` documents the
+connection for an operator reading the file.
+
+What the extraction path actually reads is narrower, so do not assume the YAML
+block is the source of truth for credentials. `KeboolaClient.__init__`
+([`client.py`](client.py)) resolves the token through
+`datasource_secret("KEBOOLA_STORAGE_TOKEN")` — the vault/env secret, not
+`data_source.keboola.storage_token` — and the stack URL from the
+`KEBOOLA_STACK_URL` environment variable, raising if the token is unset.
+`project_id` is not read anywhere on this path. The `__main__` block also
+reads top-level `keboola.url` / `keboola.token_env` as a fallback when the env
+vars are unset. (The `auth.keboola.*` keys are for Keboola OAuth sign-in, not
+this extractor.)
 
 ## Reference
 
