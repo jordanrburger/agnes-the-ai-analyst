@@ -128,3 +128,35 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
     }
   }
 }
+
+/// A CLI double that answers nothing. Task 6 extends it with the two chat
+/// discovery methods; until then every call is unreachable from these tests.
+///
+/// `@unchecked Sendable`: the class holds no stored state at all — every
+/// method is a fixed constant or an immediate throw — so there is nothing for
+/// concurrent access to race on.
+final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
+  func version(executable: URL) async throws -> String { "agnes test" }
+  func searchMarketplace(
+    executable: URL, query: String?, type: MarketplaceItemType?, source: MarketplaceSource?,
+    sort: MarketplaceSort, limit: Int
+  ) async throws -> MarketplaceSearchResult { MarketplaceSearchResult(items: [], total: 0) }
+  func myStack(executable: URL) async throws -> MarketplaceStackResult {
+    MarketplaceStackResult(items: [])
+  }
+  func marketplaceDetail(executable: URL, itemID: String) async throws -> MarketplaceDetail {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func addMarketplaceItem(executable: URL, itemID: String) async throws -> String { "" }
+  func removeMarketplaceItem(executable: URL, itemID: String) async throws -> String { "" }
+  func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func runAgent(executable: URL, requestID: UUID, agentSlug: String, prompt: String) async throws
+    -> AgentRunResult
+  {
+    throw AgnesCLIError.invalidJSON("not used")
+  }
+  func cancel(requestID: UUID) {}
+  func cancelAll() {}
+}

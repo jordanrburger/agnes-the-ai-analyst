@@ -1,0 +1,658 @@
+import Foundation
+
+/// Lets a plain human-readable message serve as `Result`'s `Failure` for the
+/// executable-locator outcome (`Result<URL, String>`) without a dedicated
+/// wrapper type: every failure here is already a final, user-facing string
+/// with nothing else to carry, so a bespoke `Error` type would only add
+/// ceremony around an unwrap that immediately reads the message back out.
+extension String: @retroactive Error {}
+
+/// The chat screen's whole state.
+///
+/// Everything here outlives the CLI process it came from: a conversation's
+/// transcript, its draft, its uncertainty marker, its last fatal and the tail
+/// of its stderr are the evidence a user needs precisely when the process is
+/// gone. The transport is replaceable; this is not.
+@MainActor
+public final class ChatModel: ObservableObject {
+  // Retained, process-independent state.
+  @Published public var conversations: [ConversationRow] = []
+  @Published public var agents: [AgentRow] = []
+  @Published public private(set) var selectedConversationID: String?
+  @Published public private(set) var states: [String: ConversationState] = [:]
+
+  // Live-connection state.
+  @Published public private(set) var turn: TurnState = .idle
+  // `internal(set)`, not `private(set)`: `ChatModelDirectory.swift` (Task 6)
+  // reserves the upload/history slots, and `private` means file scope.
+  @Published public internal(set) var pending = PendingCommands()
+  @Published public private(set) var isConnected = false
+  @Published public private(set) var isTransitioning = false
+  @Published public private(set) var connectionError: String?
+  @Published public private(set) var sessionInfo: ChatSessionInfo?
+
+  public private(set) var connectionGeneration = 0
+  public private(set) var appliedRecordCount = 0
+  public private(set) var lastLaunch: ChatLaunch?
+
+  /// Overridable so the watchdog test does not wait 30 s.
+  public var malformedWatchdogSeconds: TimeInterval = 30
+
+  let cli: any AgnesCLIProviding
+  let executableLocator: () -> Result<URL, String>
+  private let runnerFactory: @Sendable () -> any ChatSessionRunning
+  private let opIDs = ChatOpIDGenerator()
+
+  var controller: ChatSessionController?
+  private var openAgentItemID: String?
+  private var isShuttingDown = false
+  private var pendingTransition: Transition?
+  private var watchdog: Task<Void, Never>?
+  private var sendTexts: [String: String] = [:]
+
+  private enum Transition: Equatable {
+    case new(agentSlug: String)
+    case resume(conversationID: String)
+  }
+
+  public init(
+    runnerFactory: @escaping @Sendable () -> any ChatSessionRunning = { ChatSessionRunner() },
+    cli: any AgnesCLIProviding = AgnesCLIClient(),
+    executableLocator: @escaping () -> Result<URL, String> = ChatModel.defaultExecutableLocator
+  ) {
+    self.runnerFactory = runnerFactory
+    self.cli = cli
+    self.executableLocator = executableLocator
+  }
+
+  /// Ruling 7: a non-empty invalid override is an error, never a silent
+  /// fallthrough to whatever else happens to be on `PATH`.
+  ///
+  /// `nonisolated`: it touches no actor-isolated state, and the stored
+  /// `executableLocator` closure type is deliberately not `@MainActor` (the
+  /// coordinator calls it synchronously mid-transition), so the default
+  /// value must match that isolation rather than inherit the class's own.
+  public nonisolated static func defaultExecutableLocator() -> Result<URL, String> {
+    let raw = (UserDefaults.standard.string(forKey: "agnesExecutablePath") ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if !raw.isEmpty {
+      guard FileManager.default.isExecutableFile(atPath: raw) else {
+        return .failure("The Agnes CLI path in Settings is not an executable file: \(raw)")
+      }
+      return .success(URL(fileURLWithPath: raw))
+    }
+    guard let located = ExecutableLocator.locate(preferredPath: nil) else {
+      return .failure("Agnes CLI was not found. Choose its executable in Settings.")
+    }
+    return .success(located)
+  }
+
+  // MARK: - Derived state
+
+  public var conversationKey: String { selectedConversationID ?? "" }
+
+  public var currentState: ConversationState { state(for: conversationKey) }
+
+  public func state(for key: String) -> ConversationState {
+    states[key] ?? ConversationState()
+  }
+
+  /// Evaluated inside `send()` after the turn is reserved, so a keyboard
+  /// shortcut, a suggestion chip and a direct call cannot each pass it.
+  public var canSend: Bool {
+    guard controller != nil, isConnected, !isShuttingDown else { return false }
+    guard let session = sessionInfo, session.state == "active" else { return false }
+    let state = currentState
+    guard !state.isReadOnly, !state.executionMayContinue, state.lastFatal == nil else { return false }
+    guard turn == .idle, pending.cancel == nil, pending.upload == nil else { return false }
+    return !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  /// The malformed-record watchdog offers a restart rather than a silent hang.
+  public var canOfferRestart: Bool {
+    currentState.executionMayContinue && controller != nil
+  }
+
+  public func setDraft(_ text: String) {
+    mutate(conversationKey) { $0.draft = text }
+  }
+
+  // MARK: - Transitions
+
+  public func openNew(agentSlug: String) async {
+    await transition(.new(agentSlug: agentSlug))
+  }
+
+  public func select(conversationID: String) async {
+    guard conversationID != selectedConversationID || controller == nil else { return }
+    await transition(.resume(conversationID: conversationID))
+  }
+
+  /// The coordinator. Requests coalesce — the latest wins — and the previous
+  /// connection is shut down to real process exit before the next launch.
+  private func transition(_ request: Transition) async {
+    pendingTransition = request
+    guard !isTransitioning else { return }
+    isTransitioning = true
+    defer { isTransitioning = false }
+
+    while let next = pendingTransition {
+      pendingTransition = nil
+      await detach()
+      await launch(next)
+    }
+  }
+
+  private func detach() async {
+    guard let controller else { return }
+    // Detaching keeps the session and does not cancel the run: a REPL
+    // disconnect does the same today.
+    if turn.isActive {
+      mutate(conversationKey) {
+        $0.executionMayContinue = true
+        $0.uncertainOpID = self.turn.opID
+      }
+    }
+    _ = await controller.shutdown(.graceful(cancelRunningTurn: nil))
+    self.controller = nil
+    isConnected = false
+    turn = .idle
+    pending = PendingCommands()
+    openAgentItemID = nil
+    watchdog?.cancel()
+    watchdog = nil
+  }
+
+  private func launch(_ request: Transition) async {
+    connectionGeneration += 1
+    let generation = connectionGeneration
+    connectionError = nil
+    sessionInfo = nil
+
+    let key: String
+    let arguments: [String]
+    switch request {
+    case .new(let slug):
+      key = "new:\(UUID().uuidString)"
+      // `--agent` never a positional slug: a slug equal to a subcommand name
+      // (`sessions`, `skills`, `upload`) would be dispatched as the subcommand.
+      arguments = ["chat", "--agent", slug, "--jsonl"]
+    case .resume(let conversationID):
+      key = conversationID
+      // `--session` must be the LEADING option for the dispatcher's early
+      // resolution to fire.
+      arguments = ["chat", "--session", conversationID, "--jsonl"]
+    }
+    selectedConversationID = key
+    if states[key] == nil { states[key] = ConversationState() }
+    if case .resume(let id) = request,
+      let row = conversations.first(where: { $0.id == id }), !row.isResumable
+    {
+      mutate(key) { $0.isReadOnly = true }
+      connectionError =
+        "This conversation has no agent and cannot be resumed from the desktop yet."
+      return
+    }
+
+    let executable: URL
+    switch executableLocator() {
+    case .success(let url): executable = url
+    case .failure(let message):
+      connectionError = message
+      return
+    }
+
+    let launch = ChatLaunch(
+      executable: executable,
+      arguments: arguments,
+      environment: [
+        "NO_COLOR": "1",
+        // Rules out the once-per-24h update probe that can precede HELLO.
+        "AGNES_NO_UPDATE_CHECK": "1",
+      ]
+    )
+    lastLaunch = launch
+
+    let controller = ChatSessionController(
+      generation: generation,
+      runner: runnerFactory(),
+      launch: launch
+    ) { [weak self] recordGeneration, record in
+      self?.apply(generation: recordGeneration, record: record)
+    }
+    self.controller = controller
+
+    switch await controller.start() {
+    case .ready(let info):
+      guard generation == connectionGeneration else { return }
+      isConnected = true
+      sessionInfo = info
+      adopt(info, key: key)
+    case .failed(let message):
+      // Binding ruling: the controller's own reap after a failed startup is
+      // fire-and-forget (see `ChatSessionController`'s doc comment), so it
+      // proves a shutdown was requested but not that the child has actually
+      // exited. The transition coordinator is exactly the caller the spec
+      // means by "await the previous connection to real process exit before
+      // the next launch" — an unawaited reap here could let the next launch
+      // race a still-live previous child. `shutdown` is idempotent, so this
+      // is a no-op beyond waiting when the controller's own reap already won.
+      _ = await controller.shutdown(.forced)
+      guard generation == connectionGeneration else { return }
+      connectionError = message
+      isConnected = false
+      self.controller = nil
+    }
+  }
+
+  private func adopt(_ info: ChatSessionInfo, key: String) {
+    // A brand-new conversation is keyed locally until SESSION names it.
+    if key != info.sessionID {
+      let carried = states[key] ?? ConversationState()
+      states[key] = nil
+      states[info.sessionID] = carried
+      selectedConversationID = info.sessionID
+    }
+    mutate(info.sessionID) {
+      $0.isReadOnly = info.isArchived
+      $0.historyTruncated = info.historyTruncated
+    }
+    if !conversations.contains(where: { $0.id == info.sessionID }) {
+      conversations.insert(
+        ConversationRow(id: info.sessionID, agentID: info.agentID), at: 0)
+    }
+    applyHistory(info.messages, key: info.sessionID)
+  }
+
+  /// Task 6 replaces this with the full reconciliation; Task 5 needs only the
+  /// empty-history case the recorded goldens carry.
+  func applyHistory(_ messages: [ChatHistoryMessage], key: String) {
+    guard !messages.isEmpty else { return }
+    mutate(key) { state in
+      state.items = messages.map(Self.historyItem) + state.items.filter { !$0.isPersisted }
+    }
+  }
+
+  static func historyItem(_ message: ChatHistoryMessage) -> TranscriptItem {
+    let parsed = message.role == "assistant"
+      ? NextActionsTrailer.parse(message.content)
+      : NextActionsTrailer.Result(text: message.content, actions: [])
+    let kind: TranscriptItem.Kind
+    switch message.role {
+    case "user": kind = .user
+    case "assistant": kind = .agent
+    default: kind = .note
+    }
+    return TranscriptItem(
+      id: message.id,
+      kind: kind,
+      role: message.role,
+      text: parsed.text,
+      actions: parsed.actions,
+      isOpen: false,
+      isPersisted: true,
+      contentTruncated: message.contentTruncated
+    )
+  }
+
+  // MARK: - Commands
+
+  public func send() async {
+    // Reserve before the first suspension: `canSend` alone cannot serialize
+    // two callers that both read it before either wrote.
+    guard canSend, let controller else { return }
+    let text = currentState.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let opID = opIDs.next()
+    let key = conversationKey
+    turn = .starting(opID: opID)
+    sendTexts[opID] = text
+    mutate(key) { $0.draft = "" }
+    appendItem(
+      TranscriptItem(id: opID, kind: .user, role: "user", text: text), key: key)
+
+    do {
+      try await controller.send(.send(opID: opID, input: text))
+    } catch {
+      // Never auto-retry a send.
+      failSend(opID: opID, key: key, code: "not sent: \(error.localizedDescription)")
+    }
+  }
+
+  public func sendSuggestion(_ text: String) async {
+    setDraft(text)
+    await send()
+  }
+
+  public func stop() async {
+    guard let controller, let target = turn.opID, pending.cancel == nil else { return }
+    let opID = opIDs.next()
+    pending.cancel = PendingCancel(opID: opID, target: target)
+    do {
+      try await controller.send(.cancel(opID: opID, targetOpID: target))
+    } catch {
+      pending.cancel = nil
+      appendActivity("Cancel could not be sent: \(error.localizedDescription)", raw: nil)
+    }
+  }
+
+  /// Bounded disconnect used by the termination coordinator and by Settings.
+  public func disconnect(cancelRunningTurn: Bool) async -> ShutdownOutcome {
+    guard let controller else { return .graceful }
+    isShuttingDown = true
+    defer { isShuttingDown = false }
+    let policy: ShutdownPolicy = .graceful(
+      cancelRunningTurn: cancelRunningTurn ? turn.opID : nil)
+    let outcome = await controller.shutdown(policy)
+    self.controller = nil
+    isConnected = false
+    if outcome == .remoteExecutionUnknown {
+      mutate(conversationKey) { $0.executionMayContinue = true }
+    }
+    return outcome
+  }
+
+  // MARK: - Record application
+
+  /// Test seam for a deliberately stale generation.
+  func applyForTesting(generation: Int, record: ChatRecord) {
+    apply(generation: generation, record: record)
+  }
+
+  private func apply(generation: Int, record: ChatRecord) {
+    guard generation == connectionGeneration else { return }
+    appliedRecordCount += 1
+    let key = conversationKey
+
+    switch record {
+    case .hello:
+      break
+
+    case .session(let info):
+      sessionInfo = info
+      adopt(info, key: key)
+
+    case .event(let opID, _, let event, let raw):
+      applyEvent(opID: opID, event: event, raw: raw, key: key)
+
+    case .turnEnd(let end):
+      applyTurnEnd(end, key: key)
+
+    case .opResult(let opID, let op, let result):
+      applyOpResult(opID: opID, op: op, result: result, key: key)
+
+    case .cliError(let error):
+      applyCLIError(error, key: key)
+
+    case .fatal(let fatal):
+      mutate(key) { $0.lastFatal = "\(fatal.code): \(fatal.message)" }
+      appendActivity("Fatal: \(fatal.code) — \(fatal.message)", raw: fatal.body, key: key)
+      if let sessionID = fatal.sessionID, !conversations.contains(where: { $0.id == sessionID }) {
+        conversations.insert(ConversationRow(id: sessionID), at: 0)
+      }
+
+    case .cliExit(let reason, let exitCode, let sessionID):
+      if let sessionID, !conversations.contains(where: { $0.id == sessionID }) {
+        conversations.insert(ConversationRow(id: sessionID), at: 0)
+      }
+      reconcileDisconnection(
+        summary: "The CLI exited (\(reason), status \(exitCode)).",
+        sawCLIExit: true,
+        key: key)
+
+    case .unknownRecord(let type, let raw):
+      appendActivity("Record: \(type)", raw: raw, key: key)
+
+    case .malformedLine(let text):
+      appendActivity("Malformed record discarded", raw: .string(text), key: key)
+      armMalformedWatchdog(key: key)
+
+    case .processExited(let status):
+      reconcileDisconnection(
+        summary: "The CLI process exited with status \(status).",
+        sawCLIExit: false,
+        key: key)
+      controller = nil
+      isConnected = false
+    }
+  }
+
+  private func applyEvent(opID: String?, event: AGUIEvent, raw: JSONValue, key: String) {
+    if let opID, case .starting(let current) = turn, current == opID {
+      turn = .running(opID: opID)
+    }
+    switch event {
+    case .runStarted:
+      if let opID, turn.opID == opID { turn = .running(opID: opID) }
+    case .textDelta(let delta):
+      appendDelta(delta, key: key)
+    case .textEnd(let content):
+      // `content` replaces the accumulated text — never appends.
+      closeOpenItem(replacingWith: content.isEmpty ? nil : content, tags: [], key: key)
+    case .toolCallStart(let name, let args):
+      appendActivity(name, raw: args ?? raw, key: key)
+    case .toolCallEnd(let result):
+      appendActivity("Tool result", raw: result ?? raw, key: key)
+    case .runFinished:
+      break
+    case .runError(let message, let code):
+      // Not proof of stopping — TURN_END.remote_state decides.
+      appendActivity("Run error: \(message)\(code.map { " (\($0))" } ?? "")", raw: raw, key: key)
+    case .truncated(let type, let bytes):
+      appendActivity("\(type) payload dropped (\(bytes) bytes)", raw: raw, key: key)
+    case .other(let type, _):
+      appendActivity("Event: \(type)", raw: raw, key: key)
+    }
+  }
+
+  private func applyTurnEnd(_ end: ChatTurnEnd, key: String) {
+    var tags: [String] = []
+    if !end.streamComplete { tags.append("possibly incomplete") }
+    if end.droppedRecords > 0 { tags.append("\(end.droppedRecords) records dropped") }
+    if end.outcome != .finished { tags.append(end.outcome.wireValue) }
+
+    if turn.opID == end.opID {
+      closeOpenItem(replacingWith: nil, tags: tags, key: key)
+      turn = .idle
+      watchdog?.cancel()
+      watchdog = nil
+      sendTexts[end.opID] = nil
+    } else {
+      appendActivity(
+        "Turn \(end.opID) ended: \(end.outcome.wireValue)", raw: end.error, key: key)
+    }
+
+    if end.marksSessionUncertain {
+      mutate(key) {
+        $0.executionMayContinue = true
+        $0.uncertainOpID = end.opID
+      }
+    }
+  }
+
+  private func applyOpResult(opID: String?, op: String, result: JSONValue, key: String) {
+    if let opID, pending.cancel?.opID == opID {
+      pending.cancel = nil
+      let applied = result["applied"]
+      appendActivity(
+        applied?.isNull == true
+          ? "Cancel delivered; whether it applied is unknown."
+          : "Cancel delivered (applied: \(applied?.boolValue.map(String.init) ?? "unknown")).",
+        raw: result, key: key)
+      return
+    }
+    if let opID, pending.history == opID {
+      pending.history = nil
+      applyHistoryResult(result, key: key)
+      return
+    }
+    if let opID, pending.upload == opID {
+      pending.upload = nil
+      applyUploadResult(result, opID: opID, key: key)
+      return
+    }
+    appendActivity("Result: \(op)", raw: result, key: key)
+  }
+
+  private func applyCLIError(_ error: ChatCLIError, key: String) {
+    let label = "\(error.code)\(error.reason.map { " (\($0))" } ?? "")"
+
+    if let opID = error.opID, turn.opID == opID {
+      // A rejected send has exactly one CLI_ERROR and no lifecycle.
+      failSend(opID: opID, key: key, code: "not sent: \(label)")
+    }
+    if let opID = error.opID, pending.cancel?.opID == opID { pending.cancel = nil }
+    if let opID = error.opID, pending.upload == opID { pending.upload = nil }
+    if let opID = error.opID, pending.history == opID { pending.history = nil }
+
+    if error.code == "session_uncertain" {
+      mutate(key) {
+        $0.executionMayContinue = true
+        $0.uncertainOpID = error.uncertainOpID ?? $0.uncertainOpID
+      }
+    }
+    appendActivity("Command refused: \(label) — \(error.message)", raw: error.body, key: key)
+  }
+
+  private func failSend(opID: String, key: String, code: String) {
+    let text = sendTexts.removeValue(forKey: opID)
+    turn = .idle
+    watchdog?.cancel()
+    watchdog = nil
+    mutate(key) { state in
+      if let index = state.items.firstIndex(where: { $0.id == opID }) {
+        state.items[index].tags.append(code)
+      }
+      // The composer gets the text back; nothing is lost to a refusal.
+      if let text, state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        state.draft = text
+      }
+    }
+  }
+
+  private func reconcileDisconnection(summary: String, sawCLIExit: Bool, key: String) {
+    let hadTurn = turn.isActive
+    if hadTurn {
+      var tags = ["cancelled_locally", "unknown"]
+      if !sawCLIExit { tags.append("interrupted (no CLI_EXIT)") }
+      closeOpenItem(replacingWith: nil, tags: tags, key: key)
+      if let opID = turn.opID {
+        mutate(key) { state in
+          if let index = state.items.firstIndex(where: { $0.id == opID }) {
+            state.items[index].tags.append(contentsOf: tags)
+          }
+        }
+      }
+      mutate(key) {
+        $0.executionMayContinue = true
+        $0.uncertainOpID = self.turn.opID
+      }
+    }
+    turn = .idle
+    pending = PendingCommands()
+    watchdog?.cancel()
+    watchdog = nil
+    mutate(key) { $0.lastDisconnection = summary }
+    if sawCLIExit { isConnected = false }
+    Task { await self.refreshConversations() }
+  }
+
+  private func armMalformedWatchdog(key: String) {
+    guard let opID = turn.opID else { return }
+    watchdog?.cancel()
+    let seconds = malformedWatchdogSeconds
+    watchdog = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      guard !Task.isCancelled, let self, self.turn.opID == opID else { return }
+      self.closeOpenItem(
+        replacingWith: nil, tags: ["interrupted (malformed record)"], key: key)
+      self.mutate(key) { state in
+        if let index = state.items.firstIndex(where: { $0.id == opID }) {
+          state.items[index].tags.append("interrupted (malformed record)")
+        }
+        state.executionMayContinue = true
+        state.uncertainOpID = opID
+      }
+      self.turn = .idle
+    }
+  }
+
+  // MARK: - Transcript helpers
+
+  private func appendDelta(_ delta: String, key: String) {
+    guard !delta.isEmpty else { return }
+    if let openID = openAgentItemID {
+      mutate(key) { state in
+        guard let index = state.items.firstIndex(where: { $0.id == openID }) else { return }
+        state.items[index].text += delta
+        state.items[index].revision += 1
+      }
+    } else {
+      let id = "agent-\(UUID().uuidString)"
+      openAgentItemID = id
+      appendItem(
+        TranscriptItem(id: id, kind: .agent, role: "assistant", text: delta, isOpen: true),
+        key: key)
+    }
+  }
+
+  private func closeOpenItem(replacingWith content: String?, tags: [String], key: String) {
+    guard let openID = openAgentItemID else {
+      if let content, !content.isEmpty {
+        let id = "agent-\(UUID().uuidString)"
+        let parsed = NextActionsTrailer.parse(content)
+        appendItem(
+          TranscriptItem(
+            id: id, kind: .agent, role: "assistant", text: parsed.text,
+            actions: parsed.actions, isOpen: false, tags: tags),
+          key: key)
+      }
+      return
+    }
+    mutate(key) { state in
+      guard let index = state.items.firstIndex(where: { $0.id == openID }) else { return }
+      if let content { state.items[index].text = content }
+      let parsed = NextActionsTrailer.parse(state.items[index].text)
+      state.items[index].text = parsed.text
+      state.items[index].actions = parsed.actions
+      state.items[index].tags.append(contentsOf: tags)
+      state.items[index].isOpen = false
+      state.items[index].revision += 1
+    }
+    openAgentItemID = nil
+  }
+
+  private func appendActivity(_ text: String, raw: JSONValue?, key: String? = nil) {
+    appendItem(
+      TranscriptItem(
+        id: "activity-\(UUID().uuidString)",
+        kind: .activity,
+        role: "system",
+        text: text,
+        rawJSON: raw?.prettyPrinted
+      ),
+      key: key ?? conversationKey)
+  }
+
+  private func appendItem(_ item: TranscriptItem, key: String) {
+    mutate(key) { $0.items.append(item) }
+  }
+
+  func mutate(_ key: String, _ body: (inout ConversationState) -> Void) {
+    var state = states[key] ?? ConversationState()
+    body(&state)
+    states[key] = state
+  }
+
+  /// Test seam used by `testCanSendRequiresEveryGateAtOnce`.
+  func setUncertainForTesting() {
+    mutate(conversationKey) { $0.executionMayContinue = true }
+  }
+}
+
+// Implemented in Task 6 (ChatModelDirectory.swift); these three land there and
+// are removed from this file in that task.
+extension ChatModel {
+  func refreshConversations() async {}
+  func applyHistoryResult(_ result: JSONValue, key: String) {}
+  func applyUploadResult(_ result: JSONValue, opID: String, key: String) {}
+}

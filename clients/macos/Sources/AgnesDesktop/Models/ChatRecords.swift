@@ -360,7 +360,10 @@ public enum ChatRecordDecoder {
           outcome: TurnOutcome(object["outcome"]?.stringValue ?? ""),
           requestState: RequestState(object["request_state"]?.stringValue ?? ""),
           remoteState: RemoteState(object["remote_state"]?.stringValue ?? ""),
-          streamComplete: object["stream_complete"]?.boolValue ?? true,
+          // Missing `stream_complete` must be read as "something may be
+          // lost", never silently "complete" — the guardrail direction that
+          // stops sooner.
+          streamComplete: object["stream_complete"]?.boolValue ?? false,
           droppedRecords: object["dropped_records"]?.intValue ?? 0,
           error: object["error"].flatMap { $0.isNull ? nil : $0 }
         ))
@@ -425,14 +428,20 @@ public enum ChatRecordDecoder {
       agentSlug: object["agent_slug"]?.stringValue,
       state: object["state"]?.stringValue ?? "active",
       resumed: object["resumed"]?.boolValue ?? false,
-      messages: (object["messages"]?.arrayValue ?? []).map(decodeHistoryMessage),
+      messages: (object["messages"]?.arrayValue ?? []).enumerated()
+        .map { decodeHistoryMessage(index: $0.offset, value: $0.element) },
       historyTruncated: object["history_truncated"]?.boolValue ?? false
     )
   }
 
-  private static func decodeHistoryMessage(_ value: JSONValue) -> ChatHistoryMessage {
+  private static func decodeHistoryMessage(index: Int, value: JSONValue) -> ChatHistoryMessage {
     ChatHistoryMessage(
-      id: value["id"]?.stringValue ?? UUID().uuidString,
+      // A random UUID fallback would churn row identity on every re-decode
+      // of the same history (a new resume, a fresh `history` command). The
+      // position within the message array is stable across those, unlike a
+      // random id, so a message missing `id` still keeps one place in the
+      // transcript rather than a new bubble every time.
+      id: value["id"]?.stringValue ?? "hist-\(index)",
       role: value["role"]?.stringValue ?? "unknown",
       content: value["content"]?.stringValue ?? "",
       toolCalls: value["tool_calls"].flatMap { $0.isNull ? nil : $0 },

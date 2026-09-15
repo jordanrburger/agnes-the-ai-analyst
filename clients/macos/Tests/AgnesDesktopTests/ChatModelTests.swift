@@ -1,0 +1,612 @@
+import Foundation
+import XCTest
+
+@testable import AgnesDesktop
+
+@MainActor
+final class ChatModelTests: XCTestCase {
+  private var runner: FakeChatSessionRunner!
+  private var model: ChatModel!
+
+  private let hello = """
+    {"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.89.1",\
+    "capabilities":["send","cancel","upload","history","delete","exit"],\
+    "limits":{"stdin_line_bytes":1048576,"history_messages":200,\
+    "message_content_bytes":262144,"event_payload_bytes":4194304}}
+    """
+
+  override func setUp() async throws {
+    runner = FakeChatSessionRunner()
+    let runnerBox = runner!
+    model = ChatModel(
+      runnerFactory: { runnerBox },
+      cli: ChatTestCLI(),
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) }
+    )
+    model.malformedWatchdogSeconds = 0.05
+  }
+
+  // MARK: helpers
+
+  private func sessionLine(
+    id: String = "s1", agent: String? = "bot", state: String = "active", resumed: Bool = false
+  ) -> String {
+    let slug = agent.map { "\"\($0)\"" } ?? "null"
+    return """
+      {"type":"SESSION","op_id":null,"session_id":"\(id)","agent_id":"a1","agent_slug":\(slug),\
+      "state":"\(state)","resumed":\(resumed),"messages":[],"history_truncated":false}
+      """
+  }
+
+  private func connect(_ sessionLine: String? = nil) async {
+    async let opened: Void = model.openNew(agentSlug: "bot")
+    await Task.yield()
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine ?? self.sessionLine())
+    await opened
+  }
+
+  /// Waits until the model has applied at least `count` records.
+  private func waitForRecords(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+    let deadline = Date().addingTimeInterval(2)
+    while model.appliedRecordCount < count {
+      if Date() > deadline {
+        return XCTFail(
+          "timed out waiting for \(count) records, saw \(model.appliedRecordCount)",
+          file: file, line: line)
+      }
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+  }
+
+  private func startTurn(opID: String = "t1") async {
+    model.setDraft("ping")
+    await model.send()
+    XCTAssertTrue(model.turn.isActive, "send must reserve the turn before suspending")
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(model.turn.opID!)","sse_id":"s1:1","event":{"type":"RUN_STARTED"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+  }
+
+  private var agentText: String {
+    model.currentState.items.last(where: { $0.kind == .agent })?.text ?? ""
+  }
+
+  // MARK: connection
+
+  func testOpenNewLaunchesWithTheAgentFlagNeverAPositionalSlug() async {
+    await connect()
+    XCTAssertEqual(
+      model.lastLaunch?.arguments, ["chat", "--agent", "bot", "--jsonl"],
+      "a slug equal to a subcommand name would be dispatched as the subcommand")
+    XCTAssertEqual(model.lastLaunch?.environment["AGNES_NO_UPDATE_CHECK"], "1")
+    XCTAssertTrue(model.isConnected)
+    XCTAssertNil(model.connectionError)
+  }
+
+  func testResumeLaunchesWithTheLeadingSessionOption() async {
+    model.conversations = [ConversationRow(id: "s5", agentID: "a1")]
+    async let selected: Void = model.select(conversationID: "s5")
+    await Task.yield()
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "s5", agent: nil, resumed: true))
+    await selected
+
+    XCTAssertEqual(model.lastLaunch?.arguments, ["chat", "--session", "s5", "--jsonl"])
+  }
+
+  func testANonEmptyInvalidExecutableOverrideIsAnErrorNotASilentFallthrough() async {
+    let failing = ChatModel(
+      runnerFactory: { FakeChatSessionRunner() },
+      cli: ChatTestCLI(),
+      executableLocator: { .failure("The Agnes CLI path in Settings is not an executable file.") }
+    )
+    await failing.openNew(agentSlug: "bot")
+
+    XCTAssertFalse(failing.isConnected)
+    XCTAssertEqual(
+      failing.connectionError, "The Agnes CLI path in Settings is not an executable file.")
+  }
+
+  func testCanSendIsFalseWhileArchivedAndWhileTheRowHasNoAgent() async {
+    await connect(sessionLine(state: "archived"))
+    model.setDraft("ping")
+    XCTAssertFalse(model.canSend)
+    XCTAssertTrue(model.currentState.isReadOnly)
+  }
+
+  // MARK: text accumulation
+
+  func testDeltasAccumulateAndTextEndReplacesRatherThanAppends() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"po"}}"#)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:3","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"ng"}}"#)
+    await waitForRecords(model.appliedRecordCount + 2)
+    XCTAssertEqual(agentText, "pong")
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:4","event":{"type":"TEXT_MESSAGE_END","content":"pong"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertEqual(agentText, "pong", "textEnd replaces; it must not double-append")
+    XCTAssertFalse(model.currentState.items.last(where: { $0.kind == .agent })!.isOpen)
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:5","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"more"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertEqual(
+      model.currentState.items.filter(\.isAgentBubble).count, 2,
+      "a delta after a closed item opens a new one")
+  }
+
+  func testAnEmptyTextEndKeepsTheAccumulatedDeltas() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"kept"}}"#)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:3","event":{"type":"TEXT_MESSAGE_END","content":""}}"#)
+    await waitForRecords(model.appliedRecordCount + 2)
+    XCTAssertEqual(agentText, "kept")
+  }
+
+  func testToolCallsBecomeOrderedActivityRowsWithoutPairingByID() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TOOL_CALL_START","name":"agnes_query"}}"#)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:3","event":{"type":"TOOL_CALL_END","result":{"rows":3}}}"#)
+    await waitForRecords(model.appliedRecordCount + 2)
+
+    let activity = model.currentState.items.filter { $0.kind == .activity }
+    XCTAssertEqual(activity.map(\.text), ["agnes_query", "Tool result"])
+    XCTAssertNotNil(activity.last?.rawJSON)
+  }
+
+  func testUnknownAndTruncatedEventsBecomeGenericActivityRowsWithRawJSON() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":null,"event":{"type":"APPROVAL_REQUEST","id":"r1"}}"#)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":null,"event":{"type":"TOOL_CALL_END","truncated":true,"bytes":5242880}}"#)
+    await waitForRecords(model.appliedRecordCount + 2)
+
+    let activity = model.currentState.items.filter { $0.kind == .activity }
+    XCTAssertEqual(activity.count, 2)
+    XCTAssertTrue(activity[0].text.contains("APPROVAL_REQUEST"))
+    XCTAssertTrue(activity[1].text.contains("5242880") || activity[1].text.contains("truncated"))
+    XCTAssertNotNil(activity[0].rawJSON)
+  }
+
+  func testAnUnknownTopLevelRecordIsKeptAsAnInspectableRow() async {
+    await connect()
+    runner.emitLine(#"{"type":"NOTICE","op_id":null,"text":"server maintenance"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    let row = model.currentState.items.last
+    XCTAssertEqual(row?.kind, .activity)
+    XCTAssertTrue(row!.text.contains("NOTICE"))
+    XCTAssertNotNil(row?.rawJSON)
+  }
+
+  func testTheTrailerBecomesSuggestionChipsWhenTheTurnEnds() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+    let answer = "Revenue grew 12%.\\n\\n```next_actions\\n- Show top accounts\\n- Chart by month\\n```"
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_END","content":"\#(answer)"}}"#)
+    runner.emitLine(turnEndLine(opID: opID))
+    await waitForRecords(model.appliedRecordCount + 2)
+
+    let item = model.currentState.items.last(where: \.isAgentBubble)!
+    XCTAssertEqual(item.text, "Revenue grew 12%.")
+    XCTAssertEqual(item.actions, ["Show top accounts", "Chart by month"])
+  }
+
+  // MARK: the TURN_END table
+
+  private func turnEndLine(
+    opID: String,
+    outcome: String = "finished",
+    requestState: String = "admitted",
+    remoteState: String = "stopped",
+    streamComplete: Bool = true,
+    dropped: Int = 0
+  ) -> String {
+    """
+    {"type":"TURN_END","op_id":"\(opID)","outcome":"\(outcome)",\
+    "request_state":"\(requestState)","remote_state":"\(remoteState)",\
+    "stream_complete":\(streamComplete),"dropped_records":\(dropped),"error":null}
+    """
+  }
+
+  func testEveryTurnEndRowSetsTheUncertaintyMarkerExactlyWhenTheProtocolSaysItShould() async {
+    // (outcome, request_state, remote_state, expect executionMayContinue)
+    let rows: [(String, String, String, Bool)] = [
+      ("finished", "admitted", "stopped", false),
+      ("run_error", "admitted", "unknown", true),
+      ("http_error", "rejected", "not_started", false),
+      ("http_error", "unknown", "unknown", true),
+      ("transport_error", "unknown", "unknown", true),
+      ("transport_error", "admitted", "unknown", true),
+      ("truncated", "admitted", "unknown", true),
+      ("cancelled_locally", "admitted", "unknown", true),
+      ("cancelled_locally", "unknown", "unknown", true),
+    ]
+
+    for (outcome, requestState, remoteState, expected) in rows {
+      runner = FakeChatSessionRunner()
+      let runnerBox = runner!
+      model = ChatModel(
+        runnerFactory: { runnerBox },
+        cli: ChatTestCLI(),
+        executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+      await connect()
+      await startTurn()
+      let opID = model.turn.opID!
+
+      runner.emitLine(
+        turnEndLine(
+          opID: opID, outcome: outcome, requestState: requestState, remoteState: remoteState))
+      await waitForRecords(model.appliedRecordCount + 1)
+
+      XCTAssertEqual(model.turn, .idle, "\(outcome)/\(requestState)/\(remoteState)")
+      XCTAssertEqual(
+        model.currentState.executionMayContinue, expected,
+        "\(outcome)/\(requestState)/\(remoteState) uncertainty")
+      XCTAssertEqual(
+        model.canSend, false,
+        "the draft was consumed, so canSend is false on empty text regardless")
+    }
+  }
+
+  func testAnIncompleteStreamTagsTheAnswerEvenWhenTheOutcomeIsFinished() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_END","content":"partial"}}"#)
+    runner.emitLine(turnEndLine(opID: opID, streamComplete: false, dropped: 2))
+    await waitForRecords(model.appliedRecordCount + 2)
+
+    let item = model.currentState.items.last(where: \.isAgentBubble)!
+    XCTAssertTrue(item.tags.contains("possibly incomplete"), "\(item.tags)")
+    XCTAssertTrue(item.tags.contains { $0.contains("2") }, "\(item.tags)")
+  }
+
+  func testANonFinishedOutcomeTagsTheAnswerWithThatOutcome() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+    runner.emitLine(
+      turnEndLine(opID: opID, outcome: "truncated", remoteState: "unknown"))
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertTrue(model.currentState.items.contains { $0.tags.contains("truncated") })
+  }
+
+  // MARK: cancel
+
+  func testStopSendsACancelForTheRunningTurnAndKeepsSendDisabledUntilItsResult() async {
+    await connect()
+    await startTurn()
+    let turnOpID = model.turn.opID!
+
+    await model.stop()
+    let cancelOpID = model.pending.cancel!.opID
+    XCTAssertEqual(model.pending.cancel?.target, turnOpID)
+    XCTAssertEqual(
+      runner.sentCommands().last, .cancel(opID: cancelOpID, targetOpID: turnOpID))
+
+    // cancel_turn_end_first: TURN_END lands before the ack.
+    runner.emitLine(turnEndLine(opID: turnOpID, outcome: "run_error", remoteState: "unknown"))
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertEqual(model.turn, .idle)
+    model.setDraft("next")
+    XCTAssertFalse(model.canSend, "an unresolved cancel keeps Send disabled")
+
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(cancelOpID)","op":"cancel","ok":true,"result":{"request_sent":true,"applied":null}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertNil(model.pending.cancel)
+    XCTAssertFalse(model.canSend, "the turn went uncertain, so Send stays disabled")
+    XCTAssertTrue(model.currentState.executionMayContinue)
+  }
+
+  func testCancelAckBeforeTurnEndIsAlsoHandled() async {
+    await connect()
+    await startTurn()
+    let turnOpID = model.turn.opID!
+    await model.stop()
+    let cancelOpID = model.pending.cancel!.opID
+
+    // cancel_ack_first: the ack lands while the turn is still streaming.
+    runner.emitLine(
+      #"{"type":"OP_RESULT","op_id":"\#(cancelOpID)","op":"cancel","ok":true,"result":{"request_sent":true,"applied":null}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertNil(model.pending.cancel)
+    XCTAssertEqual(model.turn.opID, turnOpID, "the turn is still running")
+
+    runner.emitLine(turnEndLine(opID: turnOpID))
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertEqual(model.turn, .idle)
+    XCTAssertFalse(model.currentState.executionMayContinue, "RUN_FINISHED proves it stopped")
+  }
+
+  func testAStaleTargetCancelErrorClearsThePendingCancelWithoutTouchingTheTurn() async {
+    await connect()
+    await startTurn()
+    await model.stop()
+    let cancelOpID = model.pending.cancel!.opID
+
+    runner.emitLine(
+      #"{"type":"CLI_ERROR","op_id":"\#(cancelOpID)","op":"cancel","code":"stale_target","message":"target_op_id does not refer to a cancellable turn"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertNil(model.pending.cancel)
+    XCTAssertTrue(model.turn.isActive)
+  }
+
+  func testRunErrorCancelledIsNotTreatedAsProofThatTheRunStopped() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:9","event":{"type":"RUN_ERROR","message":"cancelled","code":"cancelled"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertFalse(
+      model.currentState.executionMayContinue,
+      "only TURN_END.remote_state decides; the event alone changes nothing")
+
+    runner.emitLine(turnEndLine(opID: opID, outcome: "run_error", remoteState: "unknown"))
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertTrue(model.currentState.executionMayContinue)
+  }
+
+  // MARK: rejection
+
+  func testACorrelatedRejectionMarksTheUserItemAndRestoresTheDraft() async {
+    await connect()
+    model.setDraft("ping")
+    await model.send()
+    let opID = model.turn.opID!
+    XCTAssertEqual(model.currentState.draft, "")
+
+    runner.emitLine(
+      #"{"type":"CLI_ERROR","op_id":"\#(opID)","op":"send","code":"session_uncertain","message":"the previous request may still be running","uncertain_op_id":"t0"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertEqual(model.turn, .idle)
+    XCTAssertEqual(model.currentState.draft, "ping", "a rejected send returns its text to the composer")
+    let userItem = model.currentState.items.last(where: { $0.kind == .user })!
+    XCTAssertTrue(userItem.tags.contains { $0.contains("not sent") }, "\(userItem.tags)")
+    XCTAssertTrue(userItem.tags.contains { $0.contains("session_uncertain") }, "\(userItem.tags)")
+    XCTAssertTrue(model.currentState.executionMayContinue)
+  }
+
+  func testAnUncorrelatedValidationErrorDoesNotDisturbTheTurnState() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+
+    runner.emitLine(
+      #"{"type":"CLI_ERROR","op_id":null,"op":null,"code":"bad_request","message":"stdin line is not a JSON object","reason":"not_json_object"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertEqual(model.turn.opID, opID)
+    XCTAssertTrue(model.currentState.items.contains { $0.text.contains("not_json_object") })
+  }
+
+  func testABadRequestCorrelatedToASendIsAlsoShownInline() async {
+    await connect()
+    model.setDraft(String(repeating: "x", count: 64))
+    await model.send()
+    let opID = model.turn.opID!
+
+    runner.emitLine(
+      #"{"type":"CLI_ERROR","op_id":"\#(opID)","op":"send","code":"bad_request","message":"stdin line is longer than 1048576 bytes","reason":"line_too_long"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertEqual(model.turn, .idle)
+    XCTAssertTrue(model.currentState.items.contains { $0.tags.contains { $0.contains("bad_request") } })
+    XCTAssertEqual(model.currentState.draft.count, 64)
+  }
+
+  // MARK: FATAL, CLI_EXIT, death
+
+  func testFatalDisablesCommandsButConsumptionContinues() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+
+    runner.emitLine(
+      #"{"type":"FATAL","op_id":null,"code":"version_floor","message":"the server enforced a hard version floor for this CLI version"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertNotNil(model.currentState.lastFatal)
+    model.setDraft("blocked")
+    XCTAssertFalse(model.canSend)
+
+    // The fatal golden has a TURN_END after the FATAL — it must still be applied.
+    runner.emitLine(
+      turnEndLine(opID: opID, outcome: "cancelled_locally", requestState: "unknown", remoteState: "unknown"))
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertEqual(model.turn, .idle)
+    XCTAssertTrue(model.currentState.executionMayContinue)
+  }
+
+  func testCLIExitReconcilesAnUnresolvedSendAsCancelledLocallyAndUncertain() async {
+    await connect()
+    await startTurn()
+
+    runner.emitLine(
+      #"{"type":"CLI_EXIT","op_id":null,"reason":"exit","exit_code":0,"session_id":"s1"}"#)
+    runner.emit(.processExited(0))
+    runner.finish()
+    await waitForRecords(model.appliedRecordCount + 2)
+
+    XCTAssertEqual(model.turn, .idle)
+    XCTAssertFalse(model.isConnected)
+    XCTAssertTrue(model.currentState.executionMayContinue)
+    XCTAssertTrue(
+      model.currentState.items.contains { $0.tags.contains("cancelled_locally") },
+      "\(model.currentState.items.map(\.tags))")
+    XCTAssertNotNil(model.currentState.lastDisconnection)
+    // Evidence is retained across the process boundary.
+    XCTAssertFalse(model.currentState.items.isEmpty)
+  }
+
+  func testDeathWithoutCLIExitTagsTheInFlightItemAsInterrupted() async {
+    await connect()
+    await startTurn()
+
+    runner.emit(.processExited(9))
+    runner.finish()
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertEqual(model.turn, .idle)
+    XCTAssertTrue(model.currentState.executionMayContinue)
+    XCTAssertTrue(
+      model.currentState.items.contains { $0.tags.contains("interrupted (no CLI_EXIT)") },
+      "\(model.currentState.items.map(\.tags))")
+  }
+
+  func testAnIdleDeathShowsDisconnectedAndNeverAnUncertainTurn() async {
+    await connect()
+
+    runner.emit(.processExited(0))
+    runner.finish()
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    XCTAssertFalse(model.currentState.executionMayContinue)
+    XCTAssertNotNil(model.currentState.lastDisconnection)
+  }
+
+  // MARK: malformed-record watchdog
+
+  func testAMalformedRecordDoesNotChangeTurnStateButArmsTheWatchdog() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+
+    runner.emit(.malformedLine("{\"type\":\"EVEN"))
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertEqual(model.turn.opID, opID, "a malformed line alone does not end the turn")
+
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    XCTAssertEqual(model.turn, .idle)
+    XCTAssertTrue(model.currentState.executionMayContinue)
+    XCTAssertTrue(
+      model.currentState.items.contains { $0.tags.contains("interrupted (malformed record)") },
+      "\(model.currentState.items.map(\.tags))")
+    XCTAssertTrue(model.canOfferRestart)
+  }
+
+  func testTheWatchdogIsDisarmedByARealTurnEnd() async {
+    await connect()
+    await startTurn()
+    let opID = model.turn.opID!
+
+    runner.emit(.malformedLine("junk"))
+    runner.emitLine(turnEndLine(opID: opID))
+    await waitForRecords(model.appliedRecordCount + 2)
+    try? await Task.sleep(nanoseconds: 300_000_000)
+
+    XCTAssertFalse(model.currentState.executionMayContinue)
+    XCTAssertFalse(
+      model.currentState.items.contains { $0.tags.contains("interrupted (malformed record)") })
+  }
+
+  // MARK: switching
+
+  func testRapidSwitchingCoalescesToTheLastRequestAndDiscardsStaleRecords() async {
+    model.conversations = [
+      ConversationRow(id: "A", agentID: "a1"),
+      ConversationRow(id: "B", agentID: "a1"),
+      ConversationRow(id: "C", agentID: "a1"),
+    ]
+
+    async let first: Void = model.select(conversationID: "A")
+    async let second: Void = model.select(conversationID: "B")
+    async let third: Void = model.select(conversationID: "C")
+    await Task.yield()
+    await Task.yield()
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "C", agent: nil, resumed: true))
+    _ = await (first, second, third)
+
+    XCTAssertEqual(model.selectedConversationID, "C")
+
+    // A record stamped with an older generation must be ignored.
+    let staleGeneration = model.connectionGeneration - 1
+    model.applyForTesting(
+      generation: staleGeneration,
+      record: .cliExit(reason: "exit", exitCode: 0, sessionID: "A"))
+    XCTAssertTrue(model.isConnected, "a stale CLI_EXIT must not tear down the live connection")
+  }
+
+  func testDetachingFromAConversationWithARunningTurnMarksItUncertain() async {
+    model.conversations = [ConversationRow(id: "s1", agentID: "a1"), ConversationRow(id: "s2", agentID: "a1")]
+    await connect()
+    await startTurn()
+
+    async let switched: Void = model.select(conversationID: "s2")
+    await Task.yield()
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "s2", agent: nil, resumed: true))
+    await switched
+
+    XCTAssertTrue(model.state(for: "s1").executionMayContinue)
+    XCTAssertFalse(model.state(for: "s2").executionMayContinue)
+    XCTAssertEqual(
+      runner.shutdownCalls().first, .graceful(cancelRunningTurn: nil),
+      "detaching keeps the session and does not cancel the run")
+  }
+
+  // MARK: canSend
+
+  func testCanSendRequiresEveryGateAtOnce() async {
+    await connect()
+    XCTAssertFalse(model.canSend, "an empty draft")
+    model.setDraft("ping")
+    XCTAssertTrue(model.canSend)
+
+    await model.send()
+    XCTAssertFalse(model.canSend, "a turn is in flight")
+
+    let opID = model.turn.opID!
+    runner.emitLine(turnEndLine(opID: opID))
+    await waitForRecords(model.appliedRecordCount + 1)
+    model.setDraft("again")
+    XCTAssertTrue(model.canSend)
+
+    model.setUncertainForTesting()
+    XCTAssertFalse(model.canSend, "uncertainty blocks sending until it is resolved")
+  }
+
+  func testSendIsReservedBeforeTheFirstSuspensionSoTwoRapidSendsCannotBothPass() async {
+    await connect()
+    model.setDraft("ping")
+
+    async let a: Void = model.send()
+    async let b: Void = model.send()
+    _ = await (a, b)
+
+    XCTAssertEqual(
+      runner.sentCommands().filter { if case .send = $0 { return true } else { return false } }.count,
+      1)
+  }
+}
+
+extension TranscriptItem {
+  var isAgentBubble: Bool { kind == .agent }
+}

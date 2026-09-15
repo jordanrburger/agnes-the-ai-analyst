@@ -20,9 +20,15 @@ import Foundation
 /// twice launches the child once. And a `.failed` `StartupResult` — from a
 /// protocol/capability mismatch, `FATAL`, an unexpected first record, or the
 /// startup timeout — always means the controller has already asked the child
-/// to shut down (`shutdown(.forced)`, fire-and-forget). A caller does not need
-/// to shut down again after `.failed` for cleanliness, though doing so is
-/// harmless: `ChatConnection.shutdown` is idempotent. `stderrTail()` and
+/// to shut down (`shutdown(.forced)`, fire-and-forget internally, so `.failed`
+/// itself does not wait for the child to actually exit). A caller that is
+/// about to launch a replacement connection — the transition coordinator in
+/// `ChatModel` is the one that matters — MUST still `await controller.
+/// shutdown(...)` itself after `.failed` before starting the next child: that
+/// is the only way to observe real process exit rather than merely that a
+/// reap was requested. Calling it again is not merely harmless cleanup, it is
+/// required for that ordering guarantee; `ChatConnection.shutdown` is
+/// idempotent, so the redundant call costs nothing. `stderrTail()` and
 /// `retainedBytes()` remain readable afterwards.
 @MainActor
 public final class ChatSessionController {
