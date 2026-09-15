@@ -11,3 +11,6 @@
   `0` never defers, and a positive value recreates once the pending drift
   has been held back that long. Every override is logged with how long the
   upgrade actually waited, so an interrupted sync is never silent.
+  `upgrade_max_defer_seconds` now also rejects a non-numeric value at
+  `terraform plan` time instead of silently falling back to an unbounded
+  defer on the VM.

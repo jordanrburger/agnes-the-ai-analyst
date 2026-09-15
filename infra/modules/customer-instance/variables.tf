@@ -506,6 +506,16 @@ variable "prod_instance" {
     error_message = "prod_instance.extraction_worker_replicas must be between 1 and 32."
   }
 
+  # The host script writes whatever string is given straight into an env line
+  # (see startup-script.sh.tpl) and treats anything that doesn't parse as a
+  # non-negative integer as "unbounded defer" — the opposite of what a typo
+  # here usually means to convey. Catch it at plan time instead (Devin Review
+  # on #2453).
+  validation {
+    condition     = var.prod_instance.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", var.prod_instance.upgrade_max_defer_seconds))
+    error_message = "prod_instance.upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
+  }
+
   validation {
     condition     = !var.prod_instance.kai_agent_broker_otlp_enabled || (var.prod_instance.kai_agent_enabled && var.prod_instance.otlp_endpoint != "")
     error_message = "prod_instance.kai_agent_broker_otlp_enabled requires kai_agent_enabled = true and a non-empty otlp_endpoint on the same VM — the engine would arm an otlp relay scope against a broker route with no collector to forward to."
@@ -733,6 +743,15 @@ variable "dev_instances" {
       for i in var.dev_instances : i.extraction_worker_replicas >= 1 && i.extraction_worker_replicas <= 32
     ])
     error_message = "each dev_instances[].extraction_worker_replicas must be between 1 and 32."
+  }
+
+  # Same plan-time guard as prod_instance.upgrade_max_defer_seconds — see
+  # there.
+  validation {
+    condition = alltrue([
+      for i in var.dev_instances : i.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", i.upgrade_max_defer_seconds))
+    ])
+    error_message = "each dev_instances[].upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
   }
 
   validation {
