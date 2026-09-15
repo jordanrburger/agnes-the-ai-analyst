@@ -52,10 +52,29 @@ def resolve_document_url(ref: str, user: Any) -> str | None:
     """`/library/{slug}/f/{file_id}` for the one accessible file ``ref``
     names, or ``None`` when nothing resolves unambiguously.
 
+    The link half of :func:`resolve_document_file`, kept as its own name
+    because that is what every chip needs and what the callers already say.
+    """
+    hit = resolve_document_file(ref, user)
+    return hit["url"] if hit else None
+
+
+def resolve_document_file(ref: str, user: Any) -> dict[str, Any] | None:
+    """The one accessible corpus file ``ref`` names, with its collection, or
+    ``None`` when nothing resolves unambiguously.
+
+    Returns ``{"file": <corpus_files row>, "corpus": <file_corpora row>,
+    "url": "/library/{slug}/f/{file_id}"}``.
+
     ``user`` is whatever `app.auth.access.accessible_collection_ids` accepts
     (a plain user dict, at minimum carrying ``id`` — a restricted
     ``SessionPrincipal``/``AgentPrincipal`` works too, since that function
     already handles both). ``None``/falsy ``ref`` short-circuits.
+
+    The chip only ever needed the URL; the chat's citation panel needs to SAY
+    what the file is (#2258), and re-running this match from a second place to
+    get the row back would be two resolvers that can disagree about which file
+    a citation means.
     """
     if not ref:
         return None
@@ -111,7 +130,11 @@ def resolve_document_url(ref: str, user: Any) -> str | None:
     corpus = file_corpora_repo().get(matched_row["corpus_id"])
     if not corpus or not corpus.get("slug"):
         return None
-    return f"/library/{corpus['slug']}/f/{matched_row['id']}"
+    return {
+        "file": matched_row,
+        "corpus": corpus,
+        "url": f"/library/{corpus['slug']}/f/{matched_row['id']}",
+    }
 
 
 def attach_document_urls(sources: dict[str, Any], user: Any) -> dict[str, Any]:
@@ -136,4 +159,4 @@ def attach_document_urls(sources: dict[str, Any], user: Any) -> dict[str, Any]:
     return sources
 
 
-__all__ = ["SourceClaim", "attach_document_urls", "resolve_document_url"]
+__all__ = ["SourceClaim", "attach_document_urls", "resolve_document_file", "resolve_document_url"]

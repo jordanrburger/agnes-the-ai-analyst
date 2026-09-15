@@ -10,6 +10,12 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { chatErrorCopy, chatErrorTone, requestErrorCopy, requestErrorTone, SAY } from "./chat_errors.js";
+import {
+  CITATION_PANEL_KINDS,
+  closeCitationPanel,
+  openCitationPanel,
+  setCitationReturn,
+} from "./chat_citation_panel.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -1589,8 +1595,18 @@ function renderSourcesChips(bubble, verdict) {
 
   const chips = provenance.map((c) => {
     const href = _claimHref(c);
-    const chip = document.createElement(href ? "a" : "span");
+    // Three shapes, and the third one is new with the citation panel (#2258).
+    // A chip with a destination is an <a>, as it always was. A chip WITHOUT
+    // one used to be a dead label — which in practice meant every `document:`
+    // whose ref the server could not resolve to exactly one accessible file,
+    // and the reader got a chip that did nothing and no reason why. The panel
+    // can answer that now ("either nothing here is named that, or the name
+    // matches more than one file"), so it is a button: something to press,
+    // with no href to pretend it is a link to somewhere.
+    const opensPanel = CITATION_PANEL_KINDS.has(c.kind);
+    const chip = document.createElement(href ? "a" : opensPanel ? "button" : "span");
     if (href) chip.href = href;
+    if (!href && opensPanel) chip.type = "button";
     // Three states, and the middle one is the point of the whole feature:
     // verified (a tool call supports it), unverified (the answer named
     // something nothing ran touched), and neutral (nothing to check against).
@@ -1605,6 +1621,23 @@ function renderSourcesChips(bubble, verdict) {
       chip.appendChild(icon);
     }
     chip.appendChild(document.createTextNode(c.ref));
+    // Every citation opens BESIDE the answer instead of taking the reader to
+    // the page it names (#2258). Checking what counts as revenue — or what is
+    // actually in the table the figure came from — used to cost them their
+    // place in the conversation, which is the exact cost the provenance row
+    // was built to avoid.
+    //
+    // The href stays, and is not a formality: cmd-click, middle-click and
+    // "open in new tab" keep working, and if this module ever fails to load
+    // the chip is still a link to the page it always went to. Only a plain
+    // left click is taken, and only when the panel actually accepted the
+    // claim.
+    if (opensPanel) {
+      chip.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (e.button != null && e.button !== 0)) return;
+        if (openCitationPanel({ kind: c.kind, ref: c.ref, verified: c.verified }, chip)) e.preventDefault();
+      });
+    }
     // The category and the verdict left the chip's FACE; they must not leave
     // the chip. Both ride the accessible name, and the verdict keeps the
     // tooltip it always had.
@@ -2523,6 +2556,14 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    // The citation panel is pinned beside ONE answer in this conversation,
+    // and the wipe below removes every answer in it. `openSession` closes it
+    // on a switch; deletion is the OTHER way an active session ends, and it
+    // used to leave the panel standing next to a new-chat empty state with
+    // every door still carrying the deleted chat's id — a Back link to a
+    // conversation that no longer exists. (Devin Review.)
+    closeCitationPanel(false);
+    setCitationReturn(null);
     _syncSessionUrl(null);
     markActiveSidebar(null);
     if (ws) { ws.close(); ws = null; }
@@ -4015,16 +4056,31 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // open as a fresh conversation re-showed the empty-state hero one tick
   // after the first message replaced it.
   const _switchingSession = currentChatId !== chatId;
+  // Which conversation a page opened from the citation panel's foot comes
+  // Back to. Set here rather than read at click time so it follows the
+  // session, including on the reconnects below that are NOT a switch.
+  setCitationReturn(chatId);
+  // An open citation panel belongs to the conversation being left. It is
+  // pinned beside ONE answer, and the reload below wipes that answer — so a
+  // definition from the previous conversation would sit next to a new one,
+  // with the chip it came from gone.
+  //
+  // Gated on `_switchingSession` for exactly the reason the flag exists:
+  // `ensureWsReady` re-enters this function for the CURRENT conversation
+  // every time the socket drops, and closing on those took the panel away
+  // mid-read on a reconnect the reader never saw.
+  if (_switchingSession) closeCitationPanel(false);
   // The retry budget belongs to a conversation, the way kai-chat's lives in
   // one chat instance's hook state: a different conversation starts fresh,
   // and a reconnect of THIS one (currentChatId already equals chatId) keeps
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
-  // Spent or superseded either way — see `_clearPendingAgent`. (Kept short:
-  // `test_open_session_is_the_one_place_that_announces_a_conversation_change`
-  // windows 1200 characters from this assignment to the event below.)
-  _clearPendingAgent();
+  _clearPendingAgent();   // spent or superseded — see `_clearPendingAgent`
+  // The earliest point this page knows WHICH conversation a message would go
+  // to — and for a brand-new chat the only one, since the composer was focused
+  // before the session existed.
+  prewarmSession(chatId);
   markActiveSidebar(chatId);
   // The session-files drawer keeps per-conversation state — the count badge,
   // the rendered rows (whose download links carry a chat id), and the
@@ -8094,6 +8150,43 @@ export function fillComposer(text, opts) {
   } catch (_) { /* a browser that dislikes setSelectionRange still gets focus */ }
 }
 
+/** Ask the server to build this conversation's sandbox before a message needs it.
+ *
+ *  On the engine-backed provider the wait before a first answer is mostly work
+ *  that does not depend on the question: a container start, the workspace
+ *  materialization, the agent process booting and connecting its MCP servers.
+ *  Doing it while the user reads or types is the whole feature.
+ *
+ *  Called from the two honest signals a message is coming: a conversation
+ *  becoming the current one (``openSession``, which covers a brand-new chat —
+ *  the composer is already focused at page load, long before a session id
+ *  exists, so focus alone would never fire for one), and the composer taking
+ *  focus afterwards.
+ *
+ *  Unawaited, and never surfaced: a conversation that is not pre-warmed is
+ *  exactly today's behaviour.
+ *
+ *  The dedupe is the server's — one pre-warm per session per cooldown. The
+ *  browser-side guard below only suppresses the burst a single gesture can
+ *  produce (a reconnect re-enters ``openSession``, and clicking in and out of
+ *  the box fires focus repeatedly). It is deliberately SHORTER than the
+ *  server's cooldown, so it can never be the thing that stops a conversation
+ *  re-warming after the engine has parked its sandbox. */
+const _PREWARM_MIN_GAP_MS = 20000;
+const _prewarmLastAskedAt = new Map();
+function prewarmSession(chatId) {
+  if (!chatId) return;
+  const now = Date.now();
+  const last = _prewarmLastAskedAt.get(chatId);
+  if (last !== undefined && now - last < _PREWARM_MIN_GAP_MS) return;
+  _prewarmLastAskedAt.set(chatId, now);
+  api(`/api/chat/sessions/${chatId}/prepare`, { method: "POST" }).catch(() => {
+    // A request lost to a momentary disconnect must not hold the next attempt
+    // off for the rest of the gap.
+    if (_prewarmLastAskedAt.get(chatId) === now) _prewarmLastAskedAt.delete(chatId);
+  });
+}
+
 async function ensureWsReady(swapAgent = false) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
@@ -8530,6 +8623,8 @@ $("chat-form").onsubmit = async (e) => {
 // retains its native newline behavior for Shift+Enter so multi-line
 // prompts stay possible. When the slash menu (see below) is open, arrow
 // keys / Enter / Tab / Escape are claimed by it first.
+$("chat-input").addEventListener("focus", () => prewarmSession(currentChatId));
+
 $("chat-input").addEventListener("keydown", (e) => {
   if (_slashMenu.open) {
     if (e.key === "ArrowDown") {
@@ -10450,8 +10545,18 @@ const ChatAttachments = (() => {
     drawer.hidden = false;
     document.body.classList.add("chat-files-open");
     if (filesBtn) filesBtn.setAttribute("aria-expanded", "true");
+    // One right-hand slot, two tenants. This drawer and the definition panel
+    // are both fixed to the same edge and both push the thread at desktop
+    // width, so two open at once is two panels in one place. Each announces
+    // itself; each closes on hearing the other. Neither imports the other —
+    // the handshake is the whole contract.
+    document.dispatchEvent(new CustomEvent("chat:side-panel-open", { detail: "files" }));
     loadSessionFiles();
   }
+
+  document.addEventListener("chat:side-panel-open", (e) => {
+    if (e.detail !== "files" && drawerOpen()) closeFilesDrawer();
+  });
 
   function closeFilesDrawer() {
     if (!drawer) return;

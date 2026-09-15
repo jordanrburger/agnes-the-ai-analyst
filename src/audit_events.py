@@ -457,6 +457,9 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
     "chat.session.delete": AuditEvent("chat.session.delete", "mutation", "A chat session was permanently deleted."),
     "chat.session.archive": AuditEvent("chat.session.archive", "mutation", "A chat session was archived or restored."),
+    "chat.session.prepare": AuditEvent(
+        "chat.session.prepare", "mutation", "A chat session's sandbox was pre-warmed before a turn."
+    ),
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
     ),

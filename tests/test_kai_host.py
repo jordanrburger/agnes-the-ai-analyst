@@ -2184,3 +2184,27 @@ def test_otlp_ticket_follows_the_broker_route_not_the_process_exporter(seeded_ap
     credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
     assert "otlp" not in payload
+
+
+def test_workspace_prompt_is_rendered_without_the_cli(seeded_app, kai_env, monkeypatch):
+    """This provider's sandbox image ships no `agnes` binary — the docker
+    provider's does, because its Dockerfile stages the wheel. The route must
+    therefore ask for the no-CLI rendering, or the agent opens a data question
+    by running `agnes catalog`, gets exit 127, and burns a round trip finding
+    out (seen in real transcripts on a dev instance).
+    """
+    import app.chat.workspace_prompt as wp
+
+    seen: dict = {}
+
+    def _spy(user_email, **kwargs):
+        seen.update(kwargs)
+        return "# rendered\n"
+
+    monkeypatch.setattr(wp, "render_sandbox_workspace_prompt", _spy)
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    headers = {"Authorization": f"Bearer {credential}"}
+    seeded_app["client"].get("/api/kai/workspace", headers=headers)
+
+    assert seen.get("has_cli") is False
