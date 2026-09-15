@@ -702,6 +702,59 @@ class TestCatalogSmoke:
 
 
 # ---------------------------------------------------------------------------
+# Chat citation panel — one read behind a `sources` chip, composed out of four
+# registries chosen by the chip's kind. Smoked on both backends because every
+# one of those four is an app-state read: the table registry and its sync
+# state, metric_definitions, glossary_terms, and corpus_files.
+# ---------------------------------------------------------------------------
+
+
+class TestChatCitationSmoke:
+    COVERED_ROUTES = {
+        "GET /api/chat/citation",
+    }
+
+    def test_citation_for_an_unknown_metric_is_a_shaped_miss(self, seeded_app_both):
+        """A ref that resolves to nothing is a 200 with `status="missing"`, not
+        an error — the panel always has something to render, and "the answer
+        cited something that is not here" is what the reader needs told."""
+        r = seeded_app_both["client"].get(
+            "/api/chat/citation",
+            params={"kind": "metric", "ref": "nope/nope"},
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "missing"
+        assert body["kind"] == "metric"
+        assert body["href"], "the page stays reachable even when the ref resolves to nothing"
+
+    def test_citation_for_a_glossary_term_serves_any_authenticated_caller(self, seeded_app_both):
+        """The glossary is deliberately not narrowed per caller, on either
+        backend — business vocabulary, not data."""
+        from src.repositories import glossary_repo
+
+        glossary_repo().create(id="smoke_term", term="Smoke term", definition="A term for the smoke test.")
+        r = seeded_app_both["client"].get(
+            "/api/chat/citation",
+            params={"kind": "glossary", "ref": "Smoke term"},
+            headers=_analyst_headers(seeded_app_both),
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ok"
+        assert body["title"] == "Smoke term"
+
+    def test_citation_rejects_a_kind_outside_the_vocabulary(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/chat/citation",
+            params={"kind": "assumption", "ref": "contractors excluded"},
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 400
+
+
+# ---------------------------------------------------------------------------
 # Connectors — on-demand connector setup prompt (seed-backed, no DB reads;
 # smoked on both backends anyway so the auth dependency chain is exercised)
 # ---------------------------------------------------------------------------
@@ -3496,6 +3549,15 @@ KNOWN_UNTESTED = {
     "GET /api/chat/skills",  # tested in tests/test_chat_skills_endpoint.py
     "GET /api/chat/journey",  # tested in tests/test_chat_api.py
     "PUT /api/chat/journey",  # tested in tests/test_chat_api.py
+    # Composer pre-warm — asks the provider to build this conversation's
+    # sandbox before a turn needs one. Self-scoped to the caller's own session
+    # (404, never 403, same as ticket re-issue), reads through
+    # chat_repo.get_session and writes nothing: no repo method of its own, no
+    # migration, and nothing a backend could answer differently. Behaviour
+    # (202 both ways, the manager's dedupe, both 404s) covered in
+    # tests/test_chat_api.py, and the provider/manager halves in
+    # tests/test_kai_engine_provider.py.
+    "POST /api/chat/sessions/{chat_id}/prepare",
     # History row menu — pin/unpin and rename. Both are self-scoped writes on
     # the caller's own session; tested in tests/test_chat_pin_conversations.py.
     "PUT /api/chat/sessions/{chat_id}/pin",

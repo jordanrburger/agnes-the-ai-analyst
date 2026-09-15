@@ -893,19 +893,67 @@ FACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+#: The agent-profile tools. Every ``/api/v1/agents*`` router mounts
+#: ``require_agent_profiles_enabled`` at router level, so with
+#: ``agent_profiles.enabled`` off all six 403 with ``agent_profiles_disabled``
+#: — the same shape as the fact tools above, found by the issue-#2475 audit of
+#: which groups still describe a surface their instance does not have.
+AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
+    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention"}
+)
+
+
+#: Every ``admin_*`` foundation tool — derived from the canonical list rather
+#: than written out again, so a NEW admin tool is hidden from non-admins the
+#: day it lands instead of leaking until someone remembers a second constant.
+#: Deriving from ``FOUNDATION_TOOL_NAMES`` (not from the live ``tools/list``
+#: by prefix) is also what keeps a passthrough tool an admin happens to expose
+#: as ``admin_something`` out of the hide-set: it is not a foundation tool, and
+#: its visibility is the passthrough grant filter's business.
+#:
+#: Scope note: this is the ``admin_*`` PREFIX family, not every admin-gated
+#: foundation tool. Some admin-gated tools deliberately branch on the caller's
+#: authority rather than refusing (``apply_semantic_model`` queues a non-admin's
+#: change for moderation), so "admin-gated" is not by itself a reason to hide.
+ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
+
+
+#: Foundation tool families whose whole surface depends on one instance feature
+#: switch: ``(tool names, config section, config key, env var, DEFAULT when
+#: unset)``. Same shape — and the same lesson — as
+#: ``app/chat/workdir.py::_FEATURE_GATED_SKILLS``: the default is PER ENTRY,
+#: because ``agent_profiles.enabled`` is grandfathered ON while ``facts`` and
+#: ``data_apps`` are off until an operator opts in. A shared ``default=False``
+#: would have hidden the agent tools from every instance that simply never
+#: mentions the flag — the common case.
+_FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
+    (FACT_TOOL_NAMES, "facts", "enabled", "AGNES_FACTS_ENABLED", False),
+    (frozenset(DATA_APP_TOOL_NAMES), "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+)
+
+
 def feature_hidden_tool_names() -> frozenset[str]:
     """Foundation tools ``tools/list`` must hide on THIS instance right now.
 
     Evaluated per listing, not at registration — the switches live in the
     ``/admin/server-config`` overlay and can flip without a restart. Hidden
     only, never unregistered: a call to a hidden tool still runs its own
-    gate (``require_facts_enabled``), so the two cannot disagree.
+    gate (``require_facts_enabled``, the data-apps 404, the agent routers'
+    ``require_agent_profiles_enabled``), so the two cannot disagree.
+
+    The data-app family is here for a softer reason than the other two: its
+    tools answer a disabled instance with a friendly ``data_apps_disabled``
+    payload rather than an error, so nothing broke — ~1.7k tokens per turn
+    just described a surface the instance does not have (issue #2475).
     """
     from app.instance_config import feature_enabled
 
-    if feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
-        return frozenset()
-    return FACT_TOOL_NAMES
+    hidden: set[str] = set()
+    for names, section, key, env_var, default in _FEATURE_GATED_TOOL_GROUPS:
+        if not feature_enabled(section, key, env_var=env_var, default=default):
+            hidden |= names
+    return frozenset(hidden)
 
 
 def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
@@ -3190,11 +3238,12 @@ def register_foundation_tools(
         Mirrors ``GET /api/admin/source-connections`` and
         ``agnes admin connection list``.
 
-        Requires an admin PAT — but this tool is registered for every caller
-        (the static MCP tool list has no per-caller filtering), so a
-        non-admin caller gets a clean ``{"connections": [], "admin_required":
-        true, "reason", "note"}`` answer instead of a raised 403 (two
-        different non-admin callers hit the raw error live on 2026-09-09).
+        Requires an admin PAT. ``tools/list`` no longer offers it to a
+        non-admin (issue #2475), but the tool stays REGISTERED for every
+        caller — hiding is never unregistering — so a non-admin that calls it
+        anyway gets a clean ``{"connections": [], "admin_required": true,
+        "reason", "note"}`` answer instead of a raised 403 (two different
+        non-admin callers hit the raw error live on 2026-09-09).
         """
         async with httpx.AsyncClient() as c:
             params = {"source_type": source_type} if source_type else {}

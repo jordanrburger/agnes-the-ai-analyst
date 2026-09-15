@@ -933,6 +933,25 @@ _EXEMPT: dict[str, str] = {
         "is an admin-console action; there is no analyst/agent workflow "
         "that browses individual file grant candidates by name"
     ),
+    "/api/chat/citation": (
+        "one browser-shaped read behind the chat's citation panel (#2258) — "
+        "'what should the panel beside this answer show for this chip'. It "
+        "composes an eyebrow, a title, facts, code blocks, a column list and "
+        "one door out of FOUR different registries, chosen by the chip's kind, "
+        "because those four answer to four different access rules and none of "
+        "them is a rule a browser should hold a copy of. Every FACT it returns "
+        "is already reachable on both other surfaces, by a better route than "
+        "this one: `agnes catalog` / `catalog_tables` and `agnes schema` for a "
+        "table, the metric lookup for a metric, `agnes glossary show|search` "
+        "and the glossary tools for a term, `agnes collections cat` / "
+        "`collection_file_read` for a document's text. What this adds is the "
+        "COMPOSITION and the panel's own vocabulary, which is layout — an "
+        "analyst at a terminal wants the thing, not a description of a panel, "
+        "and an agent that called this would be asking for a UI payload it "
+        "cannot render. Same reasoning as /api/admin/groups/member-search "
+        "above: the durable form of every question here is already served "
+        "elsewhere; this is the shape one page needs"
+    ),
     "/api/knowledge/digests": (
         "enumerating maintained digests for a WEB surface (TCRD-250). Both "
         "other surfaces already RECEIVE digests by a better route than a "
@@ -1963,6 +1982,18 @@ _EXEMPT: dict[str, str] = {
     # mirror them onto — `agnes chat <slug>` streams a session, it does not
     # render the panel — and the auto-title already writes the same column
     # server-side. Self-scoped to the caller's own session (404, never 403).
+    # A pure performance hint from the browser, fired when the message box
+    # takes focus so the engine can build the sandbox while the user types. It
+    # returns nothing to read and changes no state a caller could observe —
+    # the same turn happens either way, just sooner. There is nothing for an
+    # analyst to invoke: `agnes chat <slug>` sends a message, which already
+    # builds the sandbox, and a pre-warm an MCP client could call would warm a
+    # conversation it is not about to have.
+    "/api/chat/sessions/{chat_id}/prepare": (
+        "web composer performance hint — asks the engine to build this "
+        "conversation's sandbox while the user types; no analyst CLI/MCP "
+        "analogue, and nothing observable to mirror"
+    ),
     "/api/chat/sessions/{chat_id}/pin": (
         "web chat history-panel affordance — hoists one of the caller's own "
         "conversations into the Pinned group in the rendered list; no analyst "

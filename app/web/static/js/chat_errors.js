@@ -197,6 +197,18 @@ export function chatErrorCopy(raw, kind) {
       "a chat already open will not see one saved since it started, so start a " +
       "new chat after adding it.";
   }
+  /* Nobody answered a question card, so the turn was stopped on purpose
+     (app/chat/runner.py: TURN_STOPPED_NO_ANSWER). Keyed on the KIND and
+     placed ahead of every other branch that reads the word "timeout",
+     because the generic one below blames the reader's question for being
+     too broad — here the question was fine and the person was simply away,
+     which is the whole point of not guessing. The server's own sentence is
+     authored copy, not engine output or user text, so it is shown verbatim
+     and lives in exactly one place. */
+  if (/human_input_timeout/i.test(k)) {
+    return msg || "No answer provided, so Agnes stopped here. " +
+      "Reply and it will pick up from this point.";
+  }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return "Agnes needs a chat engine to answer, and none is configured on this " +
       "instance yet. An admin sets that up — your message was not lost.";

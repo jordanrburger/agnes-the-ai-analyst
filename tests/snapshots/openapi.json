@@ -43437,6 +43437,83 @@
         ]
       }
     },
+    "/api/chat/citation": {
+      "get": {
+        "description": "What the chat's citation panel should show for one `sources` claim.\n\nSee the module docstring for why the four kinds are resolved here rather\nthan by four fetches from the browser.",
+        "operationId": "get_citation_api_chat_citation_get",
+        "parameters": [
+          {
+            "description": "One of table / metric / glossary / document",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "One of table / metric / glossary / document",
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The claim's ref, exactly as the answer wrote it",
+            "in": "query",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "description": "The claim's ref, exactly as the answer wrote it",
+              "minLength": 1,
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Citation",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/journey": {
       "get": {
         "description": "Return the caller's own onboarding journey state (self-scoped \u2014\nthe RBAC gate is the chat-access resource; there is no cross-user\nread/write here since the repo call is always keyed off the caller's\nown ``user[\"id\"]``).",
@@ -44438,6 +44515,69 @@
           }
         },
         "summary": "Set Session Pinned",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/prepare": {
+      "post": {
+        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. On the kai-agent\nprovider the engine's pre-model envelope \u2014 the container, the workspace\nmaterialization, the agent process and the MCP connects it blocks on \u2014 is\nmost of the wait before a first answer, and none of it depends on what the\nuser is about to type. Doing it while they type is the whole feature.\n\nAlways 202, never a failure the composer has to handle: a provider that\ncannot pre-warm, an engine build without the route and a pre-warm that\nsimply errors all answer ``{\"started\": false}`` and leave the next message\nto pay what it would have paid anyway. The only refusals are the ones that\nare really about access \u2014 an unknown session, or someone else's.",
+        "operationId": "prepare_session_api_chat_sessions__chat_id__prepare_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare Session",
         "tags": [
           "chat"
         ]
