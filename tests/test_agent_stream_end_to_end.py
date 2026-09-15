@@ -35,6 +35,18 @@ def tmp_config(tmp_path, monkeypatch):
 #: the bug this file exists for.
 RUNNER_FRAMES = [
     {"type": "ready"},
+    # An approval round-trip the way the runner's ApprovalGate emits it — the
+    # request, then its resolution — so the seam is crossed by a human-input
+    # card too, not only by text and tool frames.
+    {
+        "type": "approval_request",
+        "request_id": "appr-1",
+        "tool": "Bash",
+        "command": "echo hi",
+        "reason": "shell command",
+        "timeout_seconds": 300,
+    },
+    {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow"},
     {"type": "token", "text": "Monthly "},
     {"type": "token", "text": "Recurring "},
     {"type": "token", "text": "Revenue."},

@@ -285,3 +285,166 @@ def test_single_ready_frame_per_sink_yields_single_run_started():
 
     records = asyncio.run(_run())
     assert _event_types(records) == ["RUN_STARTED", "RUN_FINISHED"]
+
+
+# ---------------------------------------------------------------------------
+# Goldens through the REAL generator
+#
+# `_drain_sse` above mirrors `_event_stream`'s loop rather than importing it,
+# which is what keeps the sink+mapper+serializer trio testable on its own —
+# and also what makes it blind to an ordering bug inside the real generator.
+# The human-input goldens below therefore run the shipped `_event_stream`.
+# ---------------------------------------------------------------------------
+
+
+class _NoopManager:
+    """The only thing `_event_stream` asks of a manager on the way out."""
+
+    def __init__(self):
+        self.detached = 0
+
+    async def detach_sink(self, chat_id, sink) -> None:
+        self.detached += 1
+
+
+async def _drain_through_event_stream(chat_id: str, frames: list[dict]) -> list[bytes]:
+    from app.api.agent_sessions import _event_stream
+    from app.chat.streaming_sink import StreamingSink
+
+    sink = StreamingSink(supports_approvals=True)
+    for seq, frame in enumerate(frames, start=1):
+        await sink.send_json(_stamp(chat_id, seq, frame))
+    await sink.close()
+    manager = _NoopManager()
+    out: list[bytes] = []
+    async for chunk in _event_stream(manager, chat_id, sink, f"agent-session-turn:{chat_id}", "holder-1"):
+        out.append(chunk)
+    assert manager.detached == 1, "the generator must always detach its sink"
+    # Keepalive comments carry no `event:` line and are filtered by
+    # `_event_types` — drop them here so the goldens read as event sequences.
+    return [c for c in out if not c.startswith(b":")]
+
+
+def test_golden_approval_allowed_turn():
+    records = asyncio.run(
+        _drain_through_event_stream(
+            "sess-appr",
+            [
+                {"type": "ready"},
+                {
+                    "type": "approval_request",
+                    "request_id": "appr-1",
+                    "tool": "Bash",
+                    "command": "ls /work",
+                    "reason": "shell command",
+                    "timeout_seconds": 300,
+                    "attended": True,
+                },
+                {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow"},
+                {"type": "tool_call", "tool": "Bash", "args": {"command": "ls /work"}},
+                {"type": "tool_result", "result": "outputs\n"},
+                {"type": "assistant_message", "content": "One directory."},
+                {"type": "done"},
+            ],
+        )
+    )
+    assert _event_types(records) == [
+        "RUN_STARTED",
+        "APPROVAL_REQUEST",
+        "APPROVAL_RESOLVED",
+        "TOOL_CALL_START",
+        "TOOL_CALL_END",
+        "TEXT_MESSAGE_END",
+        "RUN_FINISHED",
+    ]
+    assert _seq_ints(_ids(records)) == list(range(1, 8))
+    card = json.loads([ln for ln in records[1].decode().splitlines() if ln.startswith("data: ")][0][len("data: ") :])
+    assert card == {
+        "type": "APPROVAL_REQUEST",
+        "request_id": "appr-1",
+        "tool": "Bash",
+        "command": "ls /work",
+        "reason": "shell command",
+        "timeout_seconds": 300,
+    }
+    assert "attended" not in records[1].decode()
+
+
+def test_golden_question_dismissed_turn():
+    questions = [
+        {
+            "question": "Which environment?",
+            "header": "Target",
+            "options": [{"label": "staging", "description": "safe"}, {"label": "prod"}],
+            "multiSelect": False,
+        }
+    ]
+    records = asyncio.run(
+        _drain_through_event_stream(
+            "sess-ques",
+            [
+                {"type": "ready"},
+                {"type": "question_request", "request_id": "ques-1", "questions": questions, "timeout_seconds": 300},
+                {"type": "question_resolved", "request_id": "ques-1", "decision": "dismissed"},
+                {"type": "assistant_message", "content": "No problem."},
+                {"type": "done"},
+            ],
+        )
+    )
+    assert _event_types(records) == [
+        "RUN_STARTED",
+        "QUESTION_REQUEST",
+        "QUESTION_RESOLVED",
+        "TEXT_MESSAGE_END",
+        "RUN_FINISHED",
+    ]
+    asked = json.loads([ln for ln in records[1].decode().splitlines() if ln.startswith("data: ")][0][len("data: ") :])
+    assert asked["questions"] == questions, "the question items must be forwarded verbatim"
+
+
+def test_golden_confirmation_required_is_followed_by_the_runs_own_done():
+    records = asyncio.run(
+        _drain_through_event_stream(
+            "sess-conf",
+            [
+                {"type": "ready"},
+                {"type": "confirmation_required", "reason": "tool_call_budget", "budget": 25},
+                {"type": "done"},
+            ],
+        )
+    )
+    assert _event_types(records) == ["RUN_STARTED", "CONFIRMATION_REQUIRED", "RUN_FINISHED"]
+    payload = json.loads([ln for ln in records[1].decode().splitlines() if ln.startswith("data: ")][0][len("data: ") :])
+    assert payload == {"type": "CONFIRMATION_REQUIRED", "reason": "tool_call_budget", "budget": 25}
+    assert isinstance(payload["budget"], int)
+
+
+def test_golden_engine_answer_failure_resolves_the_card_before_it_errors():
+    """The exact ordering `app/chat/kai_engine_provider.py::_resolve_question`
+    emits on its failure path. The generator stops at the first RUN_ERROR, so
+    a resolution behind it would never reach a client (spec Decision 8)."""
+    records = asyncio.run(
+        _drain_through_event_stream(
+            "sess-fail",
+            [
+                {"type": "ready"},
+                {
+                    "type": "question_request",
+                    "request_id": "call-q",
+                    "questions": [{"question": "?"}],
+                    "timeout_seconds": 300,
+                },
+                {
+                    "type": "question_resolved",
+                    "request_id": "call-q",
+                    "decision": "cancelled",
+                    "reason": "the answer could not be delivered to the engine",
+                },
+                {"type": "error", "kind": "engine_question_failed", "message": "The answer could not be delivered."},
+                {"type": "done"},  # never reaches the client: RUN_ERROR is terminal
+            ],
+        )
+    )
+    assert _event_types(records) == ["RUN_STARTED", "QUESTION_REQUEST", "QUESTION_RESOLVED", "RUN_ERROR"]
+    err = json.loads([ln for ln in records[-1].decode().splitlines() if ln.startswith("data: ")][0][len("data: ") :])
+    assert err["code"] == "engine_question_failed"
