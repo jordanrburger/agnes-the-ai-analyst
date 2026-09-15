@@ -96,18 +96,17 @@ label to the existing issue instead.
 The lane is not a category, it is an answer to "who finishes this". Get it
 wrong and the item sits with someone who cannot act on it.
 
-| Lane | What it is | Who closes it | Tracker |
-|---|---|---|---|
-| **Fix** | code change in this repo | engineering | GitHub **and** Linear if a client waits |
-| **Config** | instance setting, grant, connection, env | whoever has instance access | Linear only |
-| **Content** | semantic layer, ontology, context, templates | an owner on the **client's** side | Linear only |
-| **Deploy** | getting merged work onto one instance | whoever ships | Linear only |
-| **Decide** | an open question, not a task | a named decider, with a date | Linear only |
-| **Enablement** | it works; they did not know how | whoever writes it down | Linear only |
+| Lane | What it is | Who closes it |
+|---|---|---|
+| **Fix** | code change in this repo | engineering, or a delegated agent |
+| **Config** | instance setting, grant, connection, env | whoever has instance access |
+| **Content** | semantic layer, ontology, context, templates | an owner on the **client's** side |
+| **Deploy** | getting merged work onto one instance | whoever ships |
+| **Decide** | an open question, not a task | a named decider, with a date |
+| **Enablement** | it works; they did not know how | whoever writes it down |
 
-Roughly half of any batch is not code. Filing a GitHub issue for a config
-change is noise, and it puts the item where the person who can fix it will
-never look.
+Roughly half of any batch is not code. The lane is what routes it to someone
+who can actually act; get it wrong and the item sits with someone who cannot.
 
 **Decide is not a task.** An item whose real content is "we have not chosen
 yet" gets a decider and a date, never an assignee who will "look into it".
@@ -116,26 +115,28 @@ yet" gets a decider and a date, never an assignee who will "look into it".
 
 ## Step 5 — File it so it survives being read later
 
-**GitHub issue** — the engineering problem. Repro, what you verified and how,
-the failing path with file and line, and what you deliberately left out.
+**Every issue goes in Linear. GitHub holds code, not issues** — including
+`Lane: Fix`. One tracker means there is no second copy to drift.
 
-- This repo is source-available: **no customer names, no user names, no
-  customer URLs, no internal hostnames** — not in the title, body, tests,
-  commits or PR. Describe the reporter as "a user on a pilot deployment".
-  Attribution stays in the internal channel.
-- Label it with the feedback batch (`feedback-<mon><yy>`), following the
-  existing `feedback-jun26` / `feedback-jul24` convention.
-
-**Linear issue** — the commitment to a client. Who asked, which lane, priority,
-and whether it was **delivered**.
+Write the issue with:
 
 - `Client: <name>` — one per client that hit it. Several allowed; that is what
   keeps one problem as one issue.
-- `Lane: <kind>` — single-select.
-- Write GitHub references as **full links**, never a bare `#1234`. Linear
-  resolves a bare number against the wrong repository and does it silently.
+- `Lane: <kind>` — single-select, per the table above.
+- The repro, what you verified and how, and the failing path with file and
+  line. Say what you deliberately left out.
+- GitHub references as **full links**, never a bare `#1234`. Linear resolves a
+  bare number against the wrong repository and does it silently.
 
-One link, one direction: Linear points at GitHub. Never a two-way sync.
+**Vendor-neutrality still binds everything that reaches the repo.** The branch
+name, commits, code comments, tests and PR body carry **no customer names, no
+user names, no customer URLs, no internal hostnames** — the repo is
+source-available. Attribution lives in the Linear issue and the internal
+channel, not in the diff.
+
+**The branch must carry the Linear issue ID.** Copy it from the issue; Linear
+generates one. A PR on a branch without it never links back, and the issue sits
+in In Progress forever while the work is actually merged.
 
 ---
 
@@ -162,6 +163,7 @@ A batch is well triaged when:
 - every item names the build it was observed on;
 - duplicates are collapsed and carry a count of who hit them;
 - items that no longer reproduce are **closed with evidence**, not filed;
+- every `Fix` issue's branch name carries its Linear ID;
 - every open item has a lane, and the lane names someone who can actually
   close it;
 - nothing that merged is described as delivered.
@@ -172,7 +174,7 @@ A batch is well triaged when:
 |---|---|
 | file 10 issues from one channel sweep | you have not checked `main` yet |
 | write "seems to still be broken" | run it, then write what you saw |
-| file a GitHub issue for a grant or a setting | it will sit where nobody can fix it |
+| give a branch a name without the Linear issue ID | the PR will never link back to the issue |
 | open a second issue for a known problem | add a client label to the first |
 | report a count you did not recount | the count drifts upward every time |
 | call something delivered because it merged | those are different things — that is the whole point |
