@@ -752,11 +752,21 @@
 {% macro drawer_select(id, options=[], selected=None, label=None, hint=None, klass='', attrs='') -%}
 <div class="ds-drawer__field ds-drawer__select {{ klass }}">
   {%- if label %}<label for="{{ id }}">{{ label }}</label>{% endif %}
-  <select id="{{ id }}" name="{{ id }}" {%- if attrs %} {{ attrs | safe }}{% endif %}>
-    {%- for opt in options %}
-    <option value="{{ opt.value }}"{% if opt.value == selected %} selected{% endif %}>{{ opt.label }}</option>
-    {%- endfor %}
-  </select>
+  {#- `.fbar-select` is the design system's ONE styled select (chevron,
+     38px, --ds-* chrome; css/filter_toolbar.css). drawer.css deliberately
+     leaves a bare `<select>` native — "a caller who forgets the wrapper
+     should see a native select rather than a chevron-less box pretending
+     to be ours" — so the wrapper belongs here, in the macro every caller
+     goes through, rather than in each page. A page that does not load
+     filter_toolbar.css still degrades to exactly that documented native
+     fallback. -#}
+  <span class="fbar-select">
+    <select id="{{ id }}" name="{{ id }}" {%- if attrs %} {{ attrs | safe }}{% endif %}>
+      {%- for opt in options %}
+      <option value="{{ opt.value }}"{% if opt.value == selected %} selected{% endif %}>{{ opt.label }}</option>
+      {%- endfor %}
+    </select>
+  </span>
   {%- if hint %}
   <p class="ds-drawer__hint">{{ hint | safe }}</p>
   {%- endif %}

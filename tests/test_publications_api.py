@@ -66,6 +66,7 @@ class FakePublicationsRepo:
         self._versions: dict[tuple[str, int], dict] = {}
         self._invitations: dict[str, dict] = {}
         self._counters: dict[tuple[str, str, str], int] = {}
+        self._grants: dict[tuple[str, str], str] = {}
         self._next_id = 0
 
     def _new_id(self, prefix: str) -> str:
@@ -284,6 +285,20 @@ class FakePublicationsRepo:
         k = (scope, key, bucket)
         self._counters[k] = self._counters.get(k, 0) + 1
         return self._counters[k]
+
+    # -- group grants (the contribute/manage level, spec §7) -------------
+    def grants_for(self, publication_id: str) -> list[dict]:
+        return [
+            {"publication_id": pid, "group_id": gid, "level": level}
+            for (pid, gid), level in self._grants.items()
+            if pid == publication_id
+        ]
+
+    def set_grant(self, publication_id: str, group_id: str, level: str, *, assigned_by=None) -> None:
+        self._grants[(publication_id, group_id)] = level
+
+    def remove_grant(self, publication_id: str, group_id: str) -> None:
+        self._grants.pop((publication_id, group_id), None)
 
     # -- blob-deletion outbox -------------------------------------------
     def enqueue_blob_deletions(self, conn, publication_id, keys) -> None:

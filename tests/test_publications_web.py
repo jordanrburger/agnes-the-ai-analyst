@@ -250,6 +250,102 @@ def test_publication_detail_page_shows_versions_table(web_client, owner_headers,
 
 
 # ---------------------------------------------------------------------------
+# Design-system parity with the Library (PO review, 2026-09-16)
+# ---------------------------------------------------------------------------
+def _make_pub(fake_service, title="A doc", actor_id="analyst1"):
+    return fake_service.create(
+        actor={"id": actor_id},
+        title=title,
+        content={"markdown": "# Hi"},
+        visibility="instance",
+        instance_audience="everyone",
+        accept_versions_mode="off",
+        comments_mode="anyone",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+
+
+def test_detail_page_renders_through_the_shared_detail_scaffold(web_client, owner_headers, fake_service, monkeypatch):
+    """The reason /library and /publications did not look like one product:
+    this page hand-built its own header and sections. It goes through
+    `macros/_detail.html` now, and the tells are the type badge, the
+    two-column shell and the rail — none of which a hand-built header emits.
+    """
+    monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
+    pub = _make_pub(fake_service, "Scaffolded doc")
+    text = web_client.get(f"/publications/{pub['id']}", headers=owner_headers).text
+    assert 'class="detail-type"' in text and ">Publication<" in text
+    assert "detail--panels" in text, "not on the shared container language"
+    assert "detail-cols" in text and "detail-aside" in text, "missing the two-column shell/rail"
+    assert '<details class="detail-menu">' in text, "secondary actions belong in the overflow menu"
+
+
+def test_detail_page_gives_the_owner_a_share_control_and_a_shared_with_block(
+    web_client, owner_headers, fake_service, monkeypatch
+):
+    """#2502 decision 2 — the owner sets read/contribute/manage per group
+    through the SAME dialog the Library uses, and the page says who has it."""
+    monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
+    pub = _make_pub(fake_service, "Shareable doc")
+    text = web_client.get(f"/publications/{pub['id']}", headers=owner_headers).text
+    # The header button and the rail badge both open the shared dialog.
+    assert 'data-share-open' in text and 'data-share-type="publication"' in text
+    assert ">Share<" in text
+    # The dialog's own assets ride along, so the control can never be drawn
+    # without the thing behind it.
+    assert "js/components/share_dialog.js" in text
+    # The "who has it" read-out, even when the answer is "nobody yet".
+    assert "Not shared with any group yet" in text
+
+
+def test_detail_page_hides_the_share_control_from_a_plain_reader(web_client, viewer_headers, fake_service):
+    """A control that cannot act is worse than no control — same rule the
+    Library table's read-only visibility badge follows."""
+    pub = _make_pub(fake_service, "Read-only doc")
+    text = web_client.get(f"/publications/{pub['id']}", headers=viewer_headers).text
+    assert "data-share-open" not in text
+    assert "js/components/share_dialog.js" not in text
+
+
+def test_list_rows_carry_the_shared_sharing_badge(web_client, owner_headers, fake_service):
+    """Mirrors the Library table: the row's sharing badge IS the control."""
+    _make_pub(fake_service, "Listed doc")
+    text = web_client.get("/publications", headers=owner_headers).text
+    assert "detail-vis" in text, "the row is missing the shared sharing badge"
+    assert 'data-share-type="publication"' in text
+    assert "js/components/share_dialog.js" in text
+
+
+def test_new_publication_dialog_uses_design_system_components(web_client, owner_headers):
+    """The three things the PO named: a raw file input, an unstyled mode
+    toggle, and native selects."""
+    text = web_client.get("/publications", headers=owner_headers).text
+    # The mode switch is the design system's tab strip, not two loose buttons.
+    assert 'class="tab-strip"' in text
+    assert 'id="pub-new-mode-upload"' in text and 'role="tab"' in text
+    # The file field is a drop zone, and the raw input is visually replaced.
+    assert 'class="pub-drop"' in text
+    # Selects wear `.fbar-select`, the design system's one styled select.
+    assert "fbar-select" in text and "css/filter_toolbar.css" in text
+
+
+def test_design_systems_page_is_a_card_gallery_with_the_admin_import(web_client, seeded_app, fake_service):
+    """Cards, not a five-column table of ids and dates; plus the Admin
+    one-shot while any shipped starter system is missing."""
+    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    text = web_client.get("/publications/design-systems", headers=admin).text
+    assert 'class="dsg-grid"' in text or "Starter design systems" in text
+    assert 'id="ds-import-examples"' in text, "an Admin with no starter systems gets no way to install them"
+
+
+def test_design_systems_import_button_is_admin_only(web_client, owner_headers):
+    text = web_client.get("/publications/design-systems", headers=owner_headers).text
+    assert 'id="ds-import-examples"' not in text
+
+
+# ---------------------------------------------------------------------------
 # Rail entry
 # ---------------------------------------------------------------------------
 def test_rail_publications_entry_visible_when_enabled(web_client, owner_headers):

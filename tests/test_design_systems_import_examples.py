@@ -71,3 +71,28 @@ def test_example_files_carry_no_customer_specific_hostnames():
         blob = json.dumps(example["bundle"])
         for token in (".internal/", "://localhost", "://127.0.0.1", "://10.", "://192.168."):
             assert token not in blob, f"{example['slug']} bundle contains {token!r}"
+
+
+def test_both_dockerignore_files_ship_the_example_bundles():
+    """The image reads these files at runtime, so an ignore rule that keeps
+    them out of the build context turns the Import button into a 503 that no
+    unit test would catch.
+
+    There are TWO ignore lists — the root one for the production image and
+    `tests/e2e/Dockerfile.e2e.dockerignore`, which BuildKit uses INSTEAD of
+    the root list for the E2E image — and the second is a hand-maintained
+    copy of the first. They drifted the moment this exception was added to
+    only one of them; this is the guard for the next time.
+    """
+    from pathlib import Path
+
+    root = Path(".dockerignore").read_text(encoding="utf-8").splitlines()
+    e2e = Path("tests/e2e/Dockerfile.e2e.dockerignore").read_text(encoding="utf-8").splitlines()
+    for name, lines in (("root", root), ("e2e", e2e)):
+        assert "docs/" in lines, f"{name} .dockerignore no longer excludes docs/ — this guard is stale"
+        assert "!docs/examples/design-systems" in lines, (
+            f"{name} .dockerignore drops the starter design-system bundles from the build context"
+        )
+        assert lines.index("!docs/examples/design-systems") > lines.index("docs/"), (
+            f"{name} .dockerignore: the exception must come AFTER `docs/`, or the later rule wins"
+        )

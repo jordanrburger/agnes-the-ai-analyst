@@ -115,7 +115,8 @@
     const errEl = $("pub-new-err");
     const uploadModeBtn = $("pub-new-mode-upload");
     const pasteModeBtn = $("pub-new-mode-paste");
-    const uploadField = $("pub-new-upload-field");
+    const dropEl = $("pub-new-drop");
+    const fileNameEl = $("pub-new-file-name");
     const pasteField = $("pub-new-paste-field");
     const fileInput = $("pub-new-file");
     const markdownInput = $("pub-new-markdown");
@@ -123,12 +124,24 @@
     const visibilitySelect = $("pub-new-visibility");
     const designSystemSelect = $("pub-new-design-system");
 
+    // The mode switch is `ds.tabs(kind='button')` — the design system's own
+    // tab strip, so "which half of this form am I filling in" looks the same
+    // as every other tab in the app. `.is-active` + aria-selected is that
+    // component's state contract; nothing here invents a second one.
     function setMode(mode) {
       const upload = mode === "upload";
-      uploadModeBtn.setAttribute("aria-pressed", String(upload));
-      pasteModeBtn.setAttribute("aria-pressed", String(!upload));
-      uploadField.hidden = !upload;
+      [[uploadModeBtn, upload], [pasteModeBtn, !upload]].forEach(function (pair) {
+        if (!pair[0]) return;
+        pair[0].classList.toggle("is-active", pair[1]);
+        pair[0].setAttribute("aria-selected", String(pair[1]));
+      });
+      if (dropEl) dropEl.hidden = !upload;
       pasteField.hidden = upload;
+    }
+
+    function showChosenFile() {
+      const file = fileInput.files && fileInput.files[0];
+      if (fileNameEl) fileNameEl.textContent = file ? file.name : "";
     }
 
     function reset() {
@@ -136,6 +149,7 @@
       fileInput.value = "";
       markdownInput.value = "";
       titleInput.value = "";
+      showChosenFile();
       setMode("upload");
       setBusy(submitBtn, false, "Publish");
     }
@@ -145,6 +159,23 @@
     modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
     if (uploadModeBtn) uploadModeBtn.addEventListener("click", function () { setMode("upload"); });
     if (pasteModeBtn) pasteModeBtn.addEventListener("click", function () { setMode("paste"); });
+    fileInput.addEventListener("change", showChosenFile);
+
+    // Drag-and-drop onto the zone, the same affordance the Library's upload
+    // zone offers — the <label> already forwards a click to the input.
+    if (dropEl) {
+      ["dragenter", "dragover"].forEach(function (evt) {
+        dropEl.addEventListener(evt, function (e) { e.preventDefault(); dropEl.classList.add("is-drag"); });
+      });
+      ["dragleave", "drop"].forEach(function (evt) {
+        dropEl.addEventListener(evt, function () { dropEl.classList.remove("is-drag"); });
+      });
+      dropEl.addEventListener("drop", function (e) {
+        e.preventDefault();
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) { fileInput.files = files; showChosenFile(); }
+      });
+    }
 
     if (submitBtn) submitBtn.addEventListener("click", async function () {
       clearErr(errEl);
@@ -154,7 +185,7 @@
         design_system: designSystemSelect.value || null,
       };
       try {
-        const uploading = uploadModeBtn.getAttribute("aria-pressed") === "true";
+        const uploading = uploadModeBtn.getAttribute("aria-selected") === "true";
         if (uploading) {
           const file = fileInput.files && fileInput.files[0];
           if (!file) { showErr(errEl, "Choose a file to upload."); return; }
@@ -228,6 +259,36 @@
         showErr(errEl, "Could not create the design system: " + (e && e.message ? e.message : e));
       } finally {
         setBusy(submitBtn, false, "Create");
+      }
+    });
+  })();
+
+  // ── /publications/design-systems — "Import the starter design systems" ──
+  // Admin-only one-shot (`POST /api/admin/design-systems/import-examples`);
+  // the button is rendered only while some of the shipped systems are
+  // missing, and the endpoint is idempotent anyway, so a double click can
+  // never duplicate anything.
+  (function importExampleDesignSystems() {
+    const btn = $("ds-import-examples");
+    if (!btn) return;
+    btn.addEventListener("click", async function () {
+      setBusy(btn, true, "Importing…");
+      try {
+        const res = await postJSON("/api/admin/design-systems/import-examples", {});
+        if (!res.ok) {
+          await window.alertModal(await errorMessage(res, "Could not import the starter design systems"));
+          return;
+        }
+        const body = await res.json();
+        const added = (body.imported || []).length;
+        toast("success", added
+          ? "Imported " + added + " design system" + (added === 1 ? "" : "s")
+          : "Every starter design system was already here");
+        window.location.reload();
+      } catch (e) {
+        await window.alertModal("Could not import the starter design systems: " + (e && e.message ? e.message : e));
+      } finally {
+        setBusy(btn, false, "Import the starter design systems");
       }
     });
   })();
@@ -342,26 +403,21 @@
       );
     });
 
-    // Visibility.
-    const saveVisBtn = $("pd-save-visibility");
-    if (saveVisBtn) saveVisBtn.addEventListener("click", async function () {
-      const visibility = $("pd-visibility").value;
-      setBusy(saveVisBtn, true, "Saving…");
-      try {
-        const res = await putJSON(base + "/visibility", { visibility: visibility });
-        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not update visibility")); return; }
-        toast("success", "Visibility updated");
-        await reload();
-      } finally {
-        setBusy(saveVisBtn, false, "Save");
-      }
-    });
-
-    // Settings (status / accept-versions / comments / reader menu).
+    // Settings — one Save for the whole section. Link reach ("who can open
+    // the link") is a SEPARATE endpoint from the rest (`PUT .../visibility`
+    // vs `PATCH …`) and is owner-only, so the select is simply absent for a
+    // manager; when it is there and unchanged, it is not sent at all.
     const saveSettingsBtn = $("pd-save-settings");
     if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", async function () {
+      const visSelect = $("pd-visibility");
+      const visibility = visSelect ? visSelect.value : null;
+      const visibilityChanged = !!visSelect && visibility !== visSelect.dataset.initial;
       setBusy(saveSettingsBtn, true, "Saving…");
       try {
+        if (visibilityChanged) {
+          const visRes = await putJSON(base + "/visibility", { visibility: visibility });
+          if (!visRes.ok) { await window.alertModal(await errorMessage(visRes, "Could not update who can open the link")); return; }
+        }
         const res = await patchJSON(base, {
           status: $("pd-status").value,
           accept_versions_mode: $("pd-accept-versions").value,
@@ -372,7 +428,7 @@
         toast("success", "Settings saved");
         await reload();
       } finally {
-        setBusy(saveSettingsBtn, false, "Save");
+        setBusy(saveSettingsBtn, false, "Save settings");
       }
     });
 

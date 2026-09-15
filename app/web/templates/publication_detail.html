@@ -1,146 +1,176 @@
-{% extends "base_page.html" %}
+{% extends "base_ds.html" %}
 {# One Publication's own page (plan Task 11, spec §7, §19).
 
-   Server-rendered from `PublicationsService`/the PG-only repos directly
+   Rendered on the SHARED entity-detail scaffold (`macros/_detail.html`),
+   like every other resource detail page — data package, plugin, table,
+   collection, file: one editorial header, one container language, one rail
+   with the facts in the canonical order. The page used to hand-build its
+   own header + a stack of `<h2>` sections, which is exactly the "family of
+   lookalikes" the scaffold exists to prevent (design-system reference,
+   rule 6b), and the reason /library and /publications did not look like the
+   same product.
+
+   Data comes from `PublicationsService`/the PG-only repos directly
    (`app.web.router.publication_detail_page`) — `level` is resolved ONCE,
-   through the exact same `require_publication_level("read")` dependency
-   the REST API uses (`app.api.publications._require_read`), so this page
-   and the API can never disagree about who sees what. Every action below
-   is a `fetch` against the Task 6 REST API (`credentials: "same-origin"`,
-   no CSRF token needed — see `js/publications.js`); the page itself is a
-   plain server render, so a reload after any action always shows the
-   current, authoritative state.
+   through the exact same `require_publication_level("read")` dependency the
+   REST API uses (`app.api.publications._require_read`), so this page and
+   the API can never disagree about who sees what. Every action below is a
+   `fetch` against the Task 6 REST API (`credentials: "same-origin"`, no
+   CSRF token needed — see `js/publications.js`); the page itself is a plain
+   server render, so a reload after any action always shows the current,
+   authoritative state.
 
    `level` gates which sections/buttons render, mirroring spec §7's table
    (`can_manage` = manage/owner/admin, `can_owner` = owner/admin). #}
 {% block title %}{{ pub.title }} — Publications — {{ config.INSTANCE_NAME }}{% endblock %}
 
+{% block body_attrs %}class="detail-page"{% endblock %}
+
 {% set can_manage = level in ('manage', 'owner', 'admin') %}
 {% set can_owner = level in ('owner', 'admin') %}
 
 {% block head_extra %}
-{% import "macros/_detail.html" as detail %}
+{% import "macros/_detail.html" as detail with context %}
+{{ detail.styles() }}
+{# The Sharing badge in the rail IS this publication's share control, so the
+   page ships the dialog behind it — only for a caller who may re-share. #}
 {% if can_owner %}{{ detail.share_assets() }}{% endif %}
+{# `.fbar-select` — the design system's one styled select, which
+   `ds.drawer_select` wraps its control in. See publications.html. #}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
-  /* Matched to `.apg-back` (admin_page.css, not loaded on a base_page.html
-     leaf) — same page-local-copy convention `semantic_layer_detail.html`'s
-     `.slb-back` uses, rather than a class name that would render unstyled. */
-  .pd-back { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
-  .pd-back:hover { color: var(--ds-primary); }
-  .pd-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
-  .pd-toolbar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .pd-badges { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 0; }
-  .pub-muted { color: var(--ds-text-muted); }
-  .pd-section { margin-bottom: 28px; }
-  .pd-section h2 { font-size: 16px; margin: 0 0 10px; }
-  .pd-link-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
-  .pd-link-row code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--ds-surface-sunken); padding: 4px 8px; border-radius: 6px; }
-  .pd-link-actions { margin-top: 10px; }
-  .pd-form-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
-  .pd-form-row .ds-drawer__field { margin: 0; min-width: 180px; }
-  .pd-empty { color: var(--ds-text-muted); font-size: 13px; }
-  .pd-danger { border: 1px solid var(--ds-accent-danger-ink); border-radius: 10px; padding: 14px 16px; }
-  .pd-danger .btn { margin-right: 8px; margin-bottom: 8px; }
+  /* Link block — the three reader URLs, each copyable. Page-local because
+     no shared "copyable URL row" component exists yet: `ds.code_chip` is a
+     dark terminal block for shell commands, which is the wrong register for
+     a link somebody is about to paste into an email. */
+  .pd-links { display: flex; flex-direction: column; gap: 8px; }
+  .pd-link { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .pd-link__label { flex: 0 0 auto; width: 74px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-link__url {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px;
+    color: var(--ds-text-primary); background: var(--ds-surface-sunken);
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 6px 10px;
+  }
+  .pd-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  /* A settings strip: every control labelled above itself and the same
+     width, so the row reads as one form rather than as loose widgets of
+     assorted sizes. */
+  .pd-form-row { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+  .pd-form-row .ds-drawer__field { margin: 0; flex: 0 1 240px; min-width: 190px; }
+  .pd-form-row .ds-drawer__select { display: block; }
+  .pd-form-row .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+  .pd-form-row .ds-drawer__select > .fbar-select { display: flex; }
+  .pd-form-row .ds-drawer__checkbox-field { flex: 0 0 auto; align-self: center; }
+  .pd-form-row .btn { flex: 0 0 auto; }
+  .pd-note { margin: 0 0 12px; font-size: 13px; color: var(--ds-text-muted); }
+  .pd-danger-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  /* "Shared with" — the rail's list of groups and their levels, under the
+     Sharing badge that changes them. */
+  .pd-shared { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .pd-shared li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+  .pd-shared__name { color: var(--ds-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pd-shared__level { flex: 0 0 auto; }
 </style>
 {% endblock %}
 
-{% block page_prehead %}
-<a class="pd-back" href="/publications">&larr; Publications</a>
-{% endblock %}
+{% block content %}
+{% import "macros/_detail.html" as detail with context %}
 
-{% set page_hero_title = pub.title %}
-{% set page_hero_plain = True %}
+{% set _status_tone = {'final': 'ok', 'trashed': 'danger'}.get(pub.status, '') %}
+{% set _status_label = {'final': 'Final', 'trashed': 'In trash'}.get(pub.status, 'Draft') %}
+{% set _reach_label = 'Public link' if pub.visibility == 'public' else 'Signed-in only' %}
 
-{% block toolbar %}
-{% import "_components.html" as ds %}
-<div class="pd-toolbar">
-  <div class="pd-badges">
-    <span class="badge">{{ pub.visibility }}</span>
-    {% if pub.status == 'final' %}<span class="badge badge--success">final</span>
-    {% elif pub.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
-    {% else %}<span class="badge">draft</span>{% endif %}
-    <span class="badge">{{ level }}</span>
-    {% if pub.head_version %}<span class="badge">head v{{ pub.head_version }}</span>{% endif %}
-  </div>
-  <div class="pd-toolbar__actions">
-    {% if pub.url %}{{ ds.button('Open ↗', variant='secondary', href=pub.url, attrs='target="_blank" rel="noopener"') }}{% endif %}
-    {% if can_owner %}
-    {# A plain element (not ds.button's `attrs=` string) so `pub.title` goes
-       through ordinary Jinja `{{ }}` interpolation — autoescaped, unlike
-       `attrs`, which the macro renders `| safe`. A title containing `"`
-       would otherwise break out of the attribute. #}
-    <button type="button" class="btn btn-secondary" data-share-open
-            data-share-type="publication" data-share-id="{{ pub.id }}"
-            data-share-title="{{ pub.title }}">Sharing</button>
-    {% endif %}
-  </div>
-</div>
-{% endblock %}
+{# What the Share dialog changes: this publication's group grants AND the
+   contribute/manage level on top of them (the dialog grows a level select
+   for `resourceType === "publication"`). Only for a caller who may re-share
+   — a badge whose save would 403 is worse than a read-out. #}
+{% set _share = {'type': 'publication', 'id': pub.id, 'title': pub.title,
+                 'note': 'Groups here can read this Publication. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.'} if can_owner else None %}
 
-{% block page %}
-{% import "_components.html" as ds %}
+{% set _meta = [{'icon': 'key', 'text': _reach_label}] %}
+{% if pub.head_version %}{% set _ = _meta.append({'icon': 'history', 'text': 'Head v' ~ pub.head_version}) %}{% endif %}
+{% if threads_open %}{% set _ = _meta.append({'icon': 'chat', 'text': threads_open ~ ' open comment' ~ ('s' if threads_open != 1 else '')}) %}{% endif %}
+
+{# Secondary actions live in the overflow menu, so the header carries ONE
+   prominent action (Open) plus Share — the ladder every other detail page
+   uses. Owner-only entries are simply absent for anybody else rather than
+   rendered disabled: they are not "temporarily unavailable", they are not
+   this caller's to reach. #}
+{% set _menu_items = [] %}
+{% if can_owner and pub.url %}
+  {% set _ = _menu_items.append({'label': 'Rotate link', 'icon': 'link', 'attrs': 'id="pd-rotate-link"'}) %}
+  {% if pub.has_password %}
+    {% set _ = _menu_items.append({'label': 'Change password', 'icon': 'key', 'attrs': 'id="pd-set-password"'}) %}
+    {% set _ = _menu_items.append({'label': 'Clear password', 'icon': 'key', 'attrs': 'id="pd-clear-password"'}) %}
+  {% else %}
+    {% set _ = _menu_items.append({'label': 'Set password', 'icon': 'key', 'attrs': 'id="pd-set-password"'}) %}
+  {% endif %}
+{% endif %}
+{% if can_manage %}
+  {% if _menu_items %}{% set _ = _menu_items.append({'sep': True}) %}{% endif %}
+  {% if pub.status == 'trashed' %}
+    {% set _ = _menu_items.append({'label': 'Restore', 'icon': 'history', 'attrs': 'id="pd-restore"'}) %}
+    {% if can_owner %}{% set _ = _menu_items.append({'label': 'Purge permanently', 'icon': 'trash', 'danger': True, 'attrs': 'id="pd-purge"'}) %}{% endif %}
+  {% else %}
+    {% set _ = _menu_items.append({'label': 'Move to trash', 'icon': 'trash', 'danger': True, 'attrs': 'id="pd-trash"'}) %}
+  {% endif %}
+{% endif %}
+{% set _menu %}{% if _menu_items %}{{ detail.menu(_menu_items) }}{% endif %}{% endset %}
+
+{% call detail.hero(
+     kind='file', glyph='doc', name=pub.title, compact=True,
+     type_label='Publication', menu=_menu|trim,
+     description='A self-contained document at a stable link, with numbered versions, proposals and inline comments.',
+     meta=_meta, owner_name=owner_label,
+     crumbs=[{'href': '/publications', 'label': 'Publications', 'back': True}]) %}
+  {% if pub.url %}{{ ds.button('Open ↗', variant='primary', href=pub.url, attrs='target="_blank" rel="noopener"') }}{% endif %}
+  {% if can_owner %}
+  {# A plain element (not `ds.button`'s `attrs=` string) so `pub.title` goes
+     through ordinary Jinja `{{ }}` interpolation — autoescaped, unlike
+     `attrs`, which the macro renders `| safe`. A title containing `"` would
+     otherwise break out of the attribute. #}
+  <button type="button" class="btn btn-secondary" data-share-open
+          data-share-type="publication" data-share-id="{{ pub.id }}"
+          data-share-title="{{ pub.title }}"
+          data-share-note="Groups here can read this Publication. Give one Contribute to let it propose versions, or Manage to let it promote and moderate.">Share</button>
+  {% endif %}
+{% endcall %}
+
 <div class="publication-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}">
+{{ detail.cols_open() }}
 
 {% if pub.url %}
-<div class="pd-section">
-  <h2>Link</h2>
-  <div class="pd-link-row"><code>{{ pub.url }}</code>{{ ds.button('Copy', variant='secondary', size='sm', klass='pd-copy', attrs='data-copy="' ~ pub.url ~ '"') }}</div>
-  <div class="pd-link-row"><code>{{ pub.raw_url }}</code><span class="pub-muted">raw</span></div>
-  <div class="pd-link-row"><code>{{ pub.review_url }}</code><span class="pub-muted">review / comment</span></div>
-  {% if can_owner %}
-  <div class="pd-link-actions">
-    {{ ds.button('Rotate link', variant='secondary', size='sm', id='pd-rotate-link') }}
-    {% if pub.has_password %}
-    {{ ds.button('Change password', variant='secondary', size='sm', id='pd-set-password') }}
-    {{ ds.button('Clear password', variant='secondary', size='sm', id='pd-clear-password') }}
-    {% else %}
-    {{ ds.button('Set password', variant='secondary', size='sm', id='pd-set-password') }}
-    {% endif %}
+{{ detail.section_open('Links', icon='link') }}
+  <div class="pd-links">
+    <div class="pd-link">
+      <span class="pd-link__label">Read</span>
+      <span class="pd-link__url">{{ pub.url }}</span>
+      {{ ds.button('Copy', variant='secondary', size='sm', klass='pd-copy', attrs='data-copy="' ~ pub.url ~ '"') }}
+    </div>
+    <div class="pd-link">
+      <span class="pd-link__label">Raw</span>
+      <span class="pd-link__url">{{ pub.raw_url }}</span>
+      {{ ds.button('Copy', variant='secondary', size='sm', klass='pd-copy', attrs='data-copy="' ~ pub.raw_url ~ '"') }}
+    </div>
+    <div class="pd-link">
+      <span class="pd-link__label">Review</span>
+      <span class="pd-link__url">{{ pub.review_url }}</span>
+      {{ ds.button('Copy', variant='secondary', size='sm', klass='pd-copy', attrs='data-copy="' ~ pub.review_url ~ '"') }}
+    </div>
   </div>
-  {% endif %}
-</div>
+{{ detail.section_close() }}
 {% endif %}
 
-{% if can_owner and pub.status != 'trashed' %}
-<div class="pd-section">
-  <h2>Visibility</h2>
-  <div class="pd-form-row">
-    {{ ds.drawer_select(id='pd-visibility', selected=pub.visibility, options=[
-         {'value': 'instance', 'label': 'Instance'}, {'value': 'public', 'label': 'Public'}]) }}
-    {{ ds.button('Save', variant='secondary', size='sm', id='pd-save-visibility') }}
-  </div>
-</div>
-{% endif %}
-
-{% if can_manage and pub.status != 'trashed' %}
-<div class="pd-section">
-  <h2>Settings</h2>
-  <div class="pd-form-row">
-    {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
-         {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
-    {{ ds.drawer_select(id='pd-accept-versions', label='Accept versions', selected=pub.accept_versions_mode, options=[
-         {'value': 'off', 'label': 'Off'}, {'value': 'anyone', 'label': 'Anyone (as proposals)'},
-         {'value': 'shared', 'label': 'Contributors (as proposals)'}]) }}
-    {{ ds.drawer_select(id='pd-comments-mode', label='Comments', selected=pub.comments_mode, options=[
-         {'value': 'off', 'label': 'Off'}, {'value': 'anyone', 'label': 'Anyone signed in'},
-         {'value': 'shared', 'label': 'Contributors+'}]) }}
-    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu) }}
-    {{ ds.button('Save', variant='secondary', size='sm', id='pd-save-settings') }}
-  </div>
-</div>
-{% endif %}
-
-<div class="pd-section">
-  <h2>Versions{% if threads_open %} &middot; {{ threads_open }} open comment{{ 's' if threads_open != 1 }}{% endif %}</h2>
+{{ detail.section_open('Versions', icon='history') }}
   {% if not versions %}
-  <p class="pd-empty">No versions yet.</p>
+  {{ detail.empty('No versions yet.', icon='file') }}
   {% else %}
   <div class="data-table-wrap">
     <table class="data-table" id="pd-versions-table">
       <thead>
-        <tr>
-          <th>#</th><th>State</th><th>Note</th><th>Base</th><th>Created</th><th></th>
-        </tr>
+        <tr><th>#</th><th>State</th><th>Note</th><th>Base</th><th>Created</th><th></th></tr>
       </thead>
       <tbody>
         {% for v in versions %}
@@ -153,7 +183,7 @@
           </td>
           <td>{{ v.note or '—' }}</td>
           <td class="num">{{ 'v' ~ v.base_version if v.base_version else '—' }}</td>
-          <td>{% if v.reserved_at %}{{ v.reserved_at.isoformat()[:10] }}{% else %}—{% endif %}</td>
+          <td>{% if v.reserved_at %}<time datetime="{{ v.reserved_at.isoformat() }}">{{ v.reserved_at.isoformat()[:10] }}</time>{% else %}—{% endif %}</td>
           <td>
             {% if pub.head_version and v.number != pub.head_version %}
             <a href="/api/publications/{{ pub.id }}/diff/{{ [v.number, pub.head_version] | min }}..{{ [v.number, pub.head_version] | max }}" target="_blank" rel="noopener">Diff vs head</a>
@@ -175,18 +205,17 @@
     </table>
   </div>
   {% endif %}
-</div>
+{{ detail.section_close() }}
 
 {% if can_manage %}
-<div class="pd-section">
-  <h2>Invitations</h2>
-  <p class="pd-empty">A guest link is shown once, at creation — copy it before closing that dialog.</p>
+{{ detail.section_open('Guest invitations', icon='user') }}
+  <p class="pd-note">A guest link is shown once, at creation — copy it before closing that dialog.</p>
   <div class="pd-form-row">
     {{ ds.drawer_field(id='pd-invite-name', label='Guest name', placeholder='Acme reviewer') }}
     {{ ds.button('Create invitation', variant='secondary', size='sm', id='pd-invite-create') }}
   </div>
   {% if not invitations %}
-  <p class="pd-empty">No invitations yet.</p>
+  {{ detail.empty('No invitations yet.', icon='user') }}
   {% else %}
   <div class="data-table-wrap">
     <table class="data-table" id="pd-invitations-table">
@@ -205,31 +234,109 @@
     </table>
   </div>
   {% endif %}
-</div>
+{{ detail.section_close() }}
 {% endif %}
 
-{% if can_manage %}
-<div class="pd-section pd-danger">
-  <h2>Danger zone</h2>
-  {% if pub.status == 'trashed' %}
-  <button type="button" class="btn btn-secondary" id="pd-restore">Restore</button>
-  {% if can_owner %}<button type="button" class="btn btn-danger" id="pd-purge">Purge permanently</button>{% endif %}
-  {% else %}
-  <button type="button" class="btn btn-secondary" id="pd-trash">Move to trash</button>
-  {% endif %}
-</div>
+{% if can_manage and pub.status != 'trashed' %}
+{{ detail.section_open('Settings', icon='edit') }}
+  <div class="pd-form-row">
+    {% if can_owner %}
+    {# `data-initial` is what lets one Save serve two endpoints: the reach
+       select is only PUT when it actually changed (js/publications.js). #}
+    {{ ds.drawer_select(id='pd-visibility', label='Who can open the link', selected=pub.visibility,
+         attrs='data-initial="' ~ pub.visibility ~ '"', options=[
+         {'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'},
+         {'value': 'public', 'label': 'Public — anyone with the link'}]) }}
+    {% endif %}
+    {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
+         {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
+    {{ ds.drawer_select(id='pd-accept-versions', label='Accept versions', selected=pub.accept_versions_mode, options=[
+         {'value': 'off', 'label': 'Off'}, {'value': 'anyone', 'label': 'Anyone (as proposals)'},
+         {'value': 'shared', 'label': 'Contributors (as proposals)'}]) }}
+    {{ ds.drawer_select(id='pd-comments-mode', label='Comments', selected=pub.comments_mode, options=[
+         {'value': 'off', 'label': 'Off'}, {'value': 'anyone', 'label': 'Anyone signed in'},
+         {'value': 'shared', 'label': 'Contributors+'}]) }}
+    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu) }}
+    {{ ds.button('Save settings', variant='primary', size='sm', id='pd-save-settings') }}
+  </div>
+{{ detail.section_close() }}
 {% endif %}
 
 {% if is_page_admin %}
-<div class="pd-section pd-danger">
-  <h2>Transfer ownership (Admin)</h2>
+{{ detail.section_open('Transfer ownership (Admin)', icon='user') }}
+  <p class="pd-note">The new owner gets full control; you keep your current level.</p>
   <div class="pd-form-row">
     {{ ds.drawer_field(id='pd-new-owner', label='New owner user ID', placeholder='usr_…') }}
     {{ ds.button('Transfer', variant='danger', size='sm', id='pd-transfer-owner') }}
   </div>
-</div>
+{{ detail.section_close() }}
 {% endif %}
 
+{# Sharing and the facts live in the rail under the editorial layout. On a
+   non-paper instance there IS no rail (`cols_open`/`aside_open` emit
+   nothing), so the same content renders as ordinary main-column sections
+   below rather than disappearing. #}
+{% if not detail.redesign %}
+{{ detail.section_open('Sharing', icon='share') }}
+  {{ detail.visibility_chip(share_visibility, id='pd-vis-chip', share=_share) }}
+  {% if shared_with %}
+  <ul class="pd-shared">
+    {% for g in shared_with %}
+    <li>
+      <span class="pd-shared__name">{{ g.name }}</span>
+      <span class="pd-shared__level">{{ detail.status(g.level|capitalize, 'info' if g.level != 'read' else '') }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="pd-note">Not shared with any group yet.</p>
+  {% endif %}
+{{ detail.section_close() }}
+{% endif %}
+
+{{ detail.aside_open() }}
+{% if detail.redesign %}
+
+{# Unlabelled, like every other facts block in the system: each row names
+   its own value. #}
+{{ detail.side_open('') }}
+  {{ detail.side_rows([
+       {'key': 'Status', 'html': True, 'val': detail.status(_status_label, _status_tone)|trim},
+       {'key': 'Reach', 'val': _reach_label},
+       {'key': 'Password', 'val': 'Set' if pub.has_password else 'None'},
+       {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
+       {'key': 'Your level', 'val': level|capitalize},
+       {'key': 'Comments', 'val': {'off': 'Off', 'anyone': 'Anyone signed in', 'shared': 'Contributors+'}.get(pub.comments_mode, '')},
+       {'key': 'Updated', 'html': True,
+        'val': ('<time datetime="' ~ pub.updated_at.isoformat() ~ '">' ~ pub.updated_at.isoformat()[:10] ~ '</time>') if pub.updated_at else ''},
+     ]) }}
+{{ detail.side_close() }}
+
+{{ detail.side_open('Owner', icon='user') }}
+  {{ detail.owner(owner_label) }}
+{{ detail.side_close() }}
+
+{# Sharing in its canonical rail position: the badge IS the control (it
+   opens the same dialog the header's Share button does), and the list
+   underneath answers "who, and with what level" without opening anything. #}
+{{ detail.side_open('Sharing', icon='share') }}
+  {{ detail.visibility_chip(share_visibility, id='pd-vis-chip', share=_share) }}
+  {% if shared_with %}
+  <ul class="pd-shared">
+    {% for g in shared_with %}
+    <li>
+      <span class="pd-shared__name">{{ g.name }}</span>
+      <span class="pd-shared__level">{{ detail.status(g.level|capitalize, 'info' if g.level != 'read' else '') }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="detail-side__note">Not shared with any group yet.{% if can_owner %} Use Share to give a group read, contribute or manage.{% endif %}</p>
+  {% endif %}
+{{ detail.side_close() }}
+
+{% endif %}
+{{ detail.cols_close() }}
 </div>
 {% endblock %}
 

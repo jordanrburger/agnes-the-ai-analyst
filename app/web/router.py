@@ -13817,6 +13817,50 @@ def publications_handoff(
 # each route below picks up at call time.
 
 
+def _publication_shared_with(repo, publication_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
+    """The groups one publication is shared with, each with its level.
+
+    Two independent tables meet here, exactly as `/api/sharing` composes them
+    (`app/api/sharing.py`): the READ grant lives in `resource_grants` and is
+    what `current_share_group_ids` reports (with the everyone sentinel
+    collapsed), while `publication_grants` carries the finer
+    contribute/manage level a publication owner may hand a group on top of
+    it. A group with a read grant and no row in the second table is plain
+    `read` — the level map is a refinement, never the membership.
+
+    `granted_group_ids` lets a list page pass an already-batched read in;
+    omitted, this does the single-resource lookup itself.
+    """
+    from app.services.library_sharing import current_share_group_ids
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import user_groups_repo
+
+    granted = current_share_group_ids("publication", publication_id) if granted_group_ids is None else granted_group_ids
+    if not granted:
+        return []
+    try:
+        levels = {g["group_id"]: g["level"] for g in repo.grants_for(publication_id)}
+    except Exception:
+        levels = {}
+    try:
+        names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+    except Exception:
+        names = {}
+    rows = [
+        {
+            "id": gid,
+            "name": "Everyone" if gid == EVERYONE_TARGET_ID else names.get(gid, gid),
+            "level": levels.get(gid, "read"),
+            "is_everyone": gid == EVERYONE_TARGET_ID,
+        }
+        for gid in granted
+    ]
+    # Everyone first, then alphabetical — the widest audience is the one a
+    # reader checking "who can see this" most needs to see without scanning.
+    rows.sort(key=lambda r: (not r["is_everyone"], r["name"].lower()))
+    return rows
+
+
 @router.get("/publications", response_class=HTMLResponse)
 async def publications_list_page(request: Request, user: dict = Depends(get_current_user)):
     """`/publications` — mine + shared with me, plus the "New publication"
@@ -13831,15 +13875,27 @@ async def publications_list_page(request: Request, user: dict = Depends(get_curr
 
     from app.api.publications import _service
 
+    from app.auth.access import is_user_admin
+    from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
+
     svc = _service()
     uid = human_id(user)
+    is_admin = is_user_admin(uid)
     rows = svc.repo.list_for_user(uid, group_ids=_group_ids(uid), limit=100)
+    # ONE read of the grants table for the whole page — see
+    # `share_group_ids_by_resource`; the per-row helper would repeat it.
+    granted_by_id = share_group_ids_by_resource("publication")
     publications = []
     for row in rows:
         decorated = svc._decorated(row)
         threads = svc.comments.list_threads(row["id"])
         decorated["open_comments"] = sum(1 for t in threads if not t.get("resolved"))
         decorated["open_proposals"] = len(svc.repo.list_versions(row["id"], states=("proposed",)))
+        # The sharing badge is the row's share CONTROL for an owner/Admin and
+        # a read-out for everyone else, exactly as the Library table's is.
+        granted = granted_by_id.get(row["id"], set())
+        decorated["share_visibility"] = visibility_from_group_ids(granted)
+        decorated["can_share"] = row["owner_user_id"] == uid or is_admin
         publications.append(decorated)
 
     design_systems = svc.design_systems.list()
@@ -13871,14 +13927,33 @@ async def publications_design_systems_page(request: Request, user: dict = Depend
     from app.api.publications import _service
     from src.repositories import users_repo
 
+    from app.api.design_systems import load_example_design_systems
+    from app.auth.access import is_user_admin
+    from app.publications.access import human_id
+
     svc = _service()
     rows = svc.design_systems.list()
     u_repo = users_repo()
     for row in rows:
         owner = u_repo.get_by_id(row["owner_user_id"])
         row["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
+        # The reader host is where a design system's style guide actually
+        # renders; without a configured host there is nothing to link to.
+        row["guide_url"] = f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") else None
+    # "Some of the systems we ship are missing" is what earns the Import
+    # button — an admin who already has all ten is not offered a no-op.
+    have = {r["slug"] for r in rows}
+    missing_examples = sorted(e["slug"] for e in load_example_design_systems() if e["slug"] not in have)
     return templates.TemplateResponse(
-        request, "publications_design_systems.html", {**_chrome_ctx(request, user), "design_systems": rows}
+        request,
+        "publications_design_systems.html",
+        {
+            **_chrome_ctx(request, user),
+            "design_systems": rows,
+            "host": cfg.get("host"),
+            "is_page_admin": is_user_admin(human_id(user)),
+            "missing_examples": missing_examples,
+        },
     )
 
 
@@ -13916,6 +13991,10 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
         [svc._public_invitation(i) for i in svc.repo.invitations_for(pub["id"])] if at_least(level, "manage") else []
     )
 
+    from app.services.library_sharing import visibility_for
+    from src.repositories import users_repo
+
+    owner = users_repo().get_by_id(pub["owner_user_id"])
     return templates.TemplateResponse(
         request,
         "publication_detail.html",
@@ -13927,6 +14006,12 @@ async def publication_detail_page(publication_id: str, request: Request, user: d
             "threads_open": sum(1 for t in threads if not t.get("resolved")),
             "invitations": invitations,
             "is_page_admin": is_user_admin(human_id(user)),
+            "owner_label": (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"],
+            # Who can see it, and with what level — the rail's Sharing block.
+            # Read for everybody, not just the owner: a contributor arriving
+            # from a link is exactly who wonders "who else has this?".
+            "share_visibility": visibility_for("publication", pub["id"]),
+            "shared_with": _publication_shared_with(svc.repo, pub["id"]),
         },
     )
 

@@ -10,7 +10,13 @@
 
    Tab strip: real navigation between this page and
    `/publications/design-systems` (`ds.tabs`, `kind='link'`), not a
-   client-side toggle — each is its own route with its own context. #}
+   client-side toggle — each is its own route with its own context.
+
+   The table is the LIBRARY's table, component for component: `.data-table`
+   inside `.data-table-wrap`, `ds.*` badges, and the sharing badge
+   (`detail.visibility_chip`) as the row's share control rather than a
+   separate button — the same affordance, drawn by the same macro, so the
+   two sections cannot drift apart again. #}
 {% block title %}Publications — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% set page_hero_eyebrow = "Publications" %}
@@ -19,26 +25,77 @@
 {% set page_hero_subtitle = "Self-contained HTML or Markdown documents published at a stable link" ~ (" on " ~ host if host else "") ~ ". Versions, proposals, comments, guests and design systems live on each Publication's own page." %}
 
 {% block head_extra %}
-{# drawer.css (ds.drawer_field/select) is loaded globally by base_ds.html. #}
+{% import "macros/_detail.html" as detail with context %}
+{# The sharing badge is a shared component; it brings its own chrome
+   (`.detail-vis`) and the dialog behind it. One import, so this page can
+   never ship the badge without the dialog. #}
+{{ detail.styles() }}
+{{ detail.share_assets() }}
+{# drawer.css (ds.drawer_field/select) is loaded globally by base_ds.html;
+   filter_toolbar.css carries `.fbar-select`, the design system's ONE styled
+   select — `ds.drawer_select` renders that wrapper, and without this sheet
+   it falls back to a native control (drawer.css says so in as many words). #}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
   .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
   .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
   .pub-title-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .pub-title-cell a { font-weight: 500; }
-  .pub-title-cell small { color: var(--ds-text-muted); font-size: 12px; }
-  .pub-new-modal .modal-card { width: min(520px, 92vw); }
-  .pub-new-modal__err { color: var(--ds-accent-danger-ink); margin: 0 0 8px; }
-  .pub-new-modal .ds-drawer__field:not(:last-of-type) { margin-bottom: 12px; }
-  .pub-content-toggle { display: flex; gap: 6px; margin-bottom: 12px; }
-  .pub-content-toggle button { flex: 1 1 0; }
-  .pub-content-toggle button[aria-pressed="true"] { background: var(--ds-primary-light); border-color: var(--ds-primary); color: var(--ds-primary); }
+  .pub-title-cell a { font-weight: var(--font-medium); }
+  .pub-title-cell small { color: var(--ds-text-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; max-width: 46ch; }
+  .pub-count-cell { color: var(--ds-text-muted); }
+  .pub-count-cell--has { color: var(--ds-text-primary); font-weight: var(--font-medium); }
+
+  /* ── New publication dialog ──────────────────────────────────────────
+     Same `.modal-backdrop`/`.modal-card` shell every other dialog in the
+     app uses; the fields inside are the `ds.drawer_*` vocabulary, stacked
+     one per row (the select macro's default is a label/control ROW, which
+     is right inside a settings strip and wrong in a form). */
+  .pub-dialog .modal-card { width: min(540px, 94vw); }
+  .pub-dialog__err { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: var(--ds-radius-btn); padding: 8px 10px; margin: 0 0 12px; font-size: 13px; }
+  .pub-dialog .ds-drawer__field { margin-bottom: 14px; }
+  /* Label ABOVE the control in a form (the component's own default is a
+     label/control row, which is right in a settings strip and wrong here). */
+  .pub-dialog .ds-drawer__select { display: block; }
+  .pub-dialog .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+  .pub-dialog .ds-drawer__select > .fbar-select { display: flex; }
+
+  /* Mode switch — the design system's own tab strip (`ds.tabs`,
+     `kind='button'`), the SAME control the page header uses for
+     Publications / Design systems, rather than two loose buttons wearing a
+     hand-rolled pressed state. (`ds.segmented_strip`'s two variants are
+     dark-surface only and have no light-surface CSS.) */
+  .pub-dialog .tab-strip { margin-bottom: 14px; }
+
+  /* File field — the Library collection page's drop zone (`.drop` in
+     library_detail.html), so "choose a file" looks the same in both
+     sections instead of falling back to the browser's grey button. */
+  /* `.modal-card label` (style-custom.css) sets `display: block` and its own
+     margins on every label inside a dialog, so the drop zone — which IS a
+     label, that is what makes the whole box clickable — has to out-specify
+     it rather than losing its flex column to the shared rule. */
+  .modal-card label.pub-drop {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    padding: 22px 16px; margin-bottom: 14px; text-align: center; cursor: pointer;
+    background: color-mix(in srgb, var(--ds-primary) 4%, var(--ds-surface));
+    border: 1.5px dashed color-mix(in srgb, var(--ds-primary) 35%, var(--ds-border));
+    border-radius: var(--radius-xl);
+    transition: background var(--ds-motion-fast) var(--ds-ease-standard), border-color var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .modal-card label.pub-drop:hover, .modal-card label.pub-drop.is-drag { background: color-mix(in srgb, var(--ds-primary) 10%, var(--ds-surface)); border-color: var(--ds-primary); }
+  .modal-card label.pub-drop:focus-within { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+  .modal-card label.pub-drop svg { width: 26px; height: 26px; color: var(--ds-primary); }
+  .pub-drop__hint { font-size: 13px; color: var(--ds-text-secondary); }
+  .pub-drop__hint strong { color: var(--ds-text-primary); font-weight: var(--font-semibold); }
+  .pub-drop__sub { font-size: 12px; color: var(--ds-text-muted); }
+  .pub-drop__chosen { font-size: 12px; color: var(--ds-primary); font-weight: var(--font-semibold); }
+  .modal-card label.pub-drop input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { .modal-card label.pub-drop { transition: none; } }
 </style>
 {% endblock %}
 
 {% block toolbar %}
 <div class="pub-toolbar">
   <div class="pub-toolbar__tabs">
-    {% import "_components.html" as ds %}
     {{ ds.tabs(items=[
          {'label': 'Publications', 'href': '/publications', 'active': True},
          {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/publications/design-systems', 'active': False},
@@ -49,7 +106,7 @@
 {% endblock %}
 
 {% block page %}
-{% import "_components.html" as ds %}
+{% import "macros/_detail.html" as detail with context %}
 <div class="publications-page">
   {% if not publications %}
   <div class="empty-state">
@@ -62,8 +119,9 @@
       <thead>
         <tr>
           <th>Title</th>
-          <th>Visibility</th>
+          <th>Reach</th>
           <th>Status</th>
+          <th>Sharing</th>
           <th>Head</th>
           <th>Open comments</th>
           <th>Open proposals</th>
@@ -79,15 +137,32 @@
               {% if p.url %}<small>{{ p.url }}</small>{% endif %}
             </div>
           </td>
-          <td><span class="badge">{{ p.visibility }}</span></td>
+          {# "Reach" is the publication's own axis — who can open the LINK —
+             and is deliberately a different column from "Sharing", which is
+             which groups hold a grant. Two different questions; one column
+             called "Visibility" answered neither. #}
+          <td>
+            {% if p.visibility == 'public' %}<span class="badge badge--info">public link</span>
+            {% else %}<span class="badge">instance</span>{% endif %}
+          </td>
           <td>
             {% if p.status == 'final' %}<span class="badge badge--success">final</span>
             {% elif p.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
             {% else %}<span class="badge">draft</span>{% endif %}
           </td>
+          <td>
+            {# The badge IS the control for an owner/Admin (chevron + hover
+               say so) and a plain read-out for anybody else — a control that
+               cannot act is worse than no control. Identical rule to the
+               Library table's `.lib-vis`. #}
+            {{ detail.visibility_chip(p.share_visibility,
+                 share={'type': 'publication', 'id': p.id, 'title': p.title,
+                        'note': 'Groups here can read this Publication; give one Contribute or Manage for more.'}
+                        if p.can_share else None) }}
+          </td>
           <td class="num">{{ 'v' ~ p.head_version if p.head_version else '—' }}</td>
-          <td class="num">{{ p.open_comments }}</td>
-          <td class="num">{{ p.open_proposals }}</td>
+          <td class="num pub-count-cell{{ ' pub-count-cell--has' if p.open_comments }}">{{ p.open_comments }}</td>
+          <td class="num pub-count-cell{{ ' pub-count-cell--has' if p.open_proposals }}">{{ p.open_proposals }}</td>
           <td>{% if p.updated_at %}<time datetime="{{ p.updated_at.isoformat() }}">{{ p.updated_at.isoformat()[:10] }}</time>{% else %}—{% endif %}</td>
         </tr>
         {% endfor %}
@@ -97,24 +172,26 @@
   {% endif %}
 </div>
 
-{# ── New publication ─────────────────────────────────────────────────────
-   Same `.modal-backdrop`/`.modal-card` building blocks modal.js's own
-   confirm/alert/prompt dialogs render (see `_issue_dialog.html`), so this
-   looks and sizes like every other modal in the app. #}
-<div id="pub-new-modal" class="modal-backdrop modal-overlay pub-new-modal" role="dialog" aria-modal="true" aria-labelledby="pub-new-title">
+{# ── New publication ───────────────────────────────────────────────────── #}
+<div id="pub-new-modal" class="modal-backdrop modal-overlay pub-dialog" role="dialog" aria-modal="true" aria-labelledby="pub-new-title">
   <div class="modal-card" data-preserve-newlines="1">
     <h3 id="pub-new-title">New publication</h3>
     <p class="sub">Upload an HTML or Markdown file, or paste Markdown directly.</p>
-    <p class="pub-new-modal__err" id="pub-new-err" hidden></p>
+    <p class="pub-dialog__err" id="pub-new-err" hidden></p>
 
-    <div class="pub-content-toggle" role="tablist" aria-label="Content source">
-      <button type="button" id="pub-new-mode-upload" aria-pressed="true">Upload file</button>
-      <button type="button" id="pub-new-mode-paste" aria-pressed="false">Paste Markdown</button>
-    </div>
+    {{ ds.tabs(kind='button', aria_label='Content source', items=[
+         {'label': 'Upload file', 'data_tab': 'upload', 'id': 'pub-new-mode-upload', 'active': True},
+         {'label': 'Paste Markdown', 'data_tab': 'paste', 'id': 'pub-new-mode-paste', 'active': False},
+       ]) }}
 
-    <div id="pub-new-upload-field">
-      {{ ds.drawer_field(id='pub-new-file', label='File', type='file', attrs='accept=".html,.htm,.md,.markdown"') }}
-    </div>
+    <label class="pub-drop" id="pub-new-drop">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V6M8 10l4-4 4 4"/><path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2"/></svg>
+      <span class="pub-drop__hint"><strong>Drop a file here</strong> or click to choose</span>
+      <span class="pub-drop__sub">.html, .htm, .md or .markdown</span>
+      <span class="pub-drop__chosen" id="pub-new-file-name"></span>
+      <input type="file" id="pub-new-file" accept=".html,.htm,.md,.markdown" aria-label="File to publish">
+    </label>
+
     <div id="pub-new-paste-field" hidden>
       {{ ds.drawer_field(id='pub-new-markdown', label='Markdown', type='textarea',
                           placeholder='# Title\n\nContent…', attrs='rows="8"') }}
@@ -122,13 +199,22 @@
 
     {{ ds.drawer_field(id='pub-new-title-input', label='Title', optional=True,
                         placeholder='Derived from the content when left blank') }}
-    {{ ds.drawer_select(id='pub-new-visibility', label='Visibility', selected=default_visibility, options=[
+    {{ ds.drawer_select(id='pub-new-visibility', label='Who can open the link', selected=default_visibility, options=[
          {'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'},
          {'value': 'public', 'label': 'Public — anyone with the link'},
        ]) }}
-    {% set _ds_options = [{'value': '', 'label': 'None'}] %}
-    {% for d in design_systems %}{% set _ = _ds_options.append({'value': d.slug, 'label': d.name}) %}{% endfor %}
-    {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options) }}
+    {# Design system: the id@head reference the API stores, so a publication
+       pins the version it was created against rather than drifting when the
+       system gets a new one. A system with no version yet has nothing to
+       render, so it is offered as unavailable rather than silently broken. #}
+    {% set _ds_options = [{'value': '', 'label': 'None — Agnes default styling'}] %}
+    {% for d in design_systems %}
+      {% if d.head_version %}
+        {% set _ = _ds_options.append({'value': d.id ~ '@' ~ d.head_version, 'label': d.name ~ ' (' ~ d.slug ~ ') · v' ~ d.head_version}) %}
+      {% endif %}
+    {% endfor %}
+    {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options,
+                         hint='Manage them under <a href="/publications/design-systems">Design systems</a>.') }}
 
     <div class="modal-actions">
       {{ ds.button('Cancel', variant='secondary', id='pub-new-cancel') }}
