@@ -300,6 +300,65 @@ enum AgnesCLIOutputParser {
     try decode(LibraryRow.self, from: text)
   }
 
+  static func parseWhoami(_ text: String) throws -> AccountIdentity {
+    try decode(AccountIdentity.self, from: text)
+  }
+
+  static func parseStatus(_ text: String) throws -> CLIStatusReport {
+    try decode(CLIStatusReport.self, from: text)
+  }
+
+  static func parseAuthStatus(_ text: String) throws -> AuthStatus {
+    try decode(AuthStatus.self, from: text)
+  }
+
+  static func parseAuthLogout(_ text: String) throws -> AuthLogoutResult {
+    try decode(AuthLogoutResult.self, from: text)
+  }
+
+  static func parseAgentCards(_ text: String) throws -> [AgentCard] {
+    try decode(AgentCardEnvelope.self, from: text).data
+  }
+
+  static func parseChatSuggestions(_ text: String) throws -> [ChatSuggestion] {
+    try decode(ChatSuggestionEnvelope.self, from: text).items
+  }
+
+  static func parseSearch(_ text: String) throws -> SearchResponse {
+    try decode(SearchResponse.self, from: text)
+  }
+
+  static func parseConversationFiles(_ text: String) throws -> [ConversationFile] {
+    try decode(ConversationFileEnvelope.self, from: text).items
+  }
+
+  static func parseTranscriptMessages(_ text: String) throws -> [ChatTranscriptMessage] {
+    try decode(ChatTranscriptEnvelope.self, from: text).messages
+  }
+
+  /// `agnes chat sessions pin|rename|… --json` returns the updated row.
+  static func parseConversationRow(_ text: String) throws -> ConversationRow {
+    let value: JSONValue
+    do {
+      value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    } catch {
+      throw AgnesCLIError.invalidJSON(error.localizedDescription)
+    }
+    guard let id = value["id"]?.stringValue else {
+      throw AgnesCLIError.invalidJSON("conversation row has no id")
+    }
+    return ConversationRow(
+      id: id,
+      title: value["title"]?.stringValue,
+      agentID: value["agent_id"]?.stringValue,
+      surface: value["surface"]?.stringValue,
+      lastMessageAt: value["last_message_at"]?.stringValue,
+      messageCount: value["message_count"]?.intValue,
+      pinned: value["pinned"]?.boolValue,
+      archived: value["archived"]?.boolValue
+    )
+  }
+
   static func parseMarketplaceSearch(_ text: String) throws -> MarketplaceSearchResult {
     do {
       return try JSONDecoder().decode(MarketplaceSearchResult.self, from: Data(text.utf8))
@@ -483,7 +542,8 @@ enum AgnesCLIOutputParser {
         surface: row["surface"]?.stringValue,
         lastMessageAt: row["last_message_at"]?.stringValue,
         messageCount: row["message_count"]?.intValue,
-        pinned: row["pinned"]?.boolValue
+        pinned: row["pinned"]?.boolValue,
+        archived: row["archived"]?.boolValue
       )
     }
   }

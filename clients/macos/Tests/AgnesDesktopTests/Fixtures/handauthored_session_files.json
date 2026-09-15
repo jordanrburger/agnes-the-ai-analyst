@@ -1,0 +1,4 @@
+{"items": [
+  {"id": "f_1", "name": "orders.csv", "group": "uploaded", "size_bytes": 20480, "created_at": "2026-09-14T10:00:00Z"},
+  {"id": "f_2", "name": "revenue.png", "group": "generated", "size_bytes": 88100, "created_at": "2026-09-14T10:04:00Z"}
+]}

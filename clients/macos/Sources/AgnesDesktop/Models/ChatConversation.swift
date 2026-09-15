@@ -11,6 +11,9 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
   /// `0`/`false`, which would read as a real, known value (Task 6 Finding 10).
   public var messageCount: Int?
   public var pinned: Bool?
+  /// `nil` when the listing row did not carry this field — same convention
+  /// as `pinned`.
+  public var archived: Bool?
 
   public init(
     id: String,
@@ -19,7 +22,8 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
     surface: String? = nil,
     lastMessageAt: String? = nil,
     messageCount: Int? = nil,
-    pinned: Bool? = nil
+    pinned: Bool? = nil,
+    archived: Bool? = nil
   ) {
     self.id = id
     self.title = title
@@ -28,6 +32,7 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
     self.lastMessageAt = lastMessageAt
     self.messageCount = messageCount
     self.pinned = pinned
+    self.archived = archived
   }
 
   /// A web conversation without an agent cannot be resumed through `--jsonl`.

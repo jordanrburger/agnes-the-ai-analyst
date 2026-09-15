@@ -1,0 +1,140 @@
+import Foundation
+
+public enum AgentStatus: String, Decodable, Equatable, Sendable {
+  case ready
+  case draft
+}
+
+public struct AgentCounts: Decodable, Equatable, Sendable {
+  public let knowledge: Int
+  public let tools: Int
+  public let surfaces: Int
+
+  public init(knowledge: Int, tools: Int, surfaces: Int) {
+    self.knowledge = knowledge
+    self.tools = tools
+    self.surfaces = surfaces
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    knowledge = c.value(.knowledge, default: 0)
+    tools = c.value(.tools, default: 0)
+    surfaces = c.value(.surfaces, default: 0)
+  }
+
+  enum CodingKeys: String, CodingKey { case knowledge, tools, surfaces }
+
+  public static let empty = AgentCounts(knowledge: 0, tools: 0, surfaces: 0)
+}
+
+public struct AgentOwnership: Decodable, Equatable, Sendable {
+  /// `mine` | `shared` | `default`; kept as a String so an unknown value
+  /// degrades to "no trailing control" rather than failing the whole list.
+  public let kind: String
+  public let ownerName: String?
+
+  public init(kind: String, ownerName: String?) {
+    self.kind = kind
+    self.ownerName = ownerName
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    kind = c.value(.kind, default: "mine")
+    ownerName = try? c.decodeIfPresent(String.self, forKey: .ownerName)
+  }
+
+  enum CodingKeys: String, CodingKey { case kind, ownerName }
+
+  public static let empty = AgentOwnership(kind: "mine", ownerName: nil)
+}
+
+public struct AgentManagementAction: Decodable, Equatable, Sendable {
+  public let available: Bool
+  public let location: String?
+  public let reason: String?
+  public let path: String?
+
+  public init(available: Bool, location: String?, reason: String?, path: String?) {
+    self.available = available
+    self.location = location
+    self.reason = reason
+    self.path = path
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    available = c.value(.available, default: false)
+    location = try? c.decodeIfPresent(String.self, forKey: .location)
+    reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+    path = try? c.decodeIfPresent(String.self, forKey: .path)
+  }
+
+  /// The desktop never mutates an agent in v1: a browser-located action is
+  /// the only one it offers, and only when the server gave it a path.
+  public var opensInBrowser: Bool { location == "browser" && path != nil }
+
+  enum CodingKeys: String, CodingKey { case available, location, reason, path }
+
+  public static let none = AgentManagementAction(available: false, location: nil, reason: nil, path: nil)
+}
+
+public struct AgentManagement: Decodable, Equatable, Sendable {
+  public let edit: AgentManagementAction
+  public let delete: AgentManagementAction
+
+  public init(edit: AgentManagementAction, delete: AgentManagementAction) {
+    self.edit = edit
+    self.delete = delete
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    edit = c.value(.edit, default: .none)
+    delete = c.value(.delete, default: .none)
+  }
+
+  enum CodingKeys: String, CodingKey { case edit, delete }
+
+  public static let empty = AgentManagement(edit: .none, delete: .none)
+}
+
+/// One card on the Agents page. Distinct from `AgentRow` (the chat picker's
+/// minimal row), which stays as it is.
+public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
+  public let id: String
+  public let slug: String?
+  public let name: String?
+  public let status: AgentStatus
+  public let role: String?
+  public let counts: AgentCounts
+  public let ownership: AgentOwnership
+  public let management: AgentManagement
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = c.value(.id, default: "")
+    slug = try? c.decodeIfPresent(String.self, forKey: .slug)
+    name = try? c.decodeIfPresent(String.self, forKey: .name)
+    status = (try? c.decodeIfPresent(AgentStatus.self, forKey: .status)).flatMap { $0 } ?? .draft
+    role = try? c.decodeIfPresent(String.self, forKey: .role)
+    counts = c.value(.counts, default: .empty)
+    ownership = c.value(.ownership, default: .empty)
+    management = c.value(.management, default: .empty)
+  }
+
+  /// Chat is offered only when the agent has a usable slug (spec 3.4).
+  public var canChat: Bool {
+    guard let slug, !slug.isEmpty else { return false }
+    return true
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case id, slug, name, status, role, counts, ownership, management
+  }
+}
+
+struct AgentCardEnvelope: Decodable {
+  let data: [AgentCard]
+}

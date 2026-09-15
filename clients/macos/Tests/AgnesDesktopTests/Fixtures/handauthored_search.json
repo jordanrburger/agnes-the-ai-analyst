@@ -1,0 +1,8 @@
+{"groups": [
+  {"key": "data", "label": "Data", "results": [
+    {"id": "data_package:crm", "title": "CRM", "subtitle": "Data package",
+     "open": {"native": {"destination": "library", "key": "data_package:crm"}}}]},
+  {"key": "documents", "label": "Documents", "results": [
+    {"id": "file:9", "title": "Q3 board deck", "subtitle": "PDF",
+     "open": {"path": "/library/board/f/9"}}]}
+]}

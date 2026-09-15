@@ -1,0 +1,5 @@
+{"items": [
+  {"id": "who-has-access:data_package:crm", "label": "Who has access to which data?", "icon": "users",
+   "action": {"kind": "prompt", "text": "Show me who can reach the CRM package."},
+   "sources": [{"kind": "data_package", "id": "crm"}]}
+]}
