@@ -156,11 +156,11 @@ def test_agent_job_get_does_not_require_admin(env):
 
 
 def test_reading_a_job_writes_a_disclosure_audit_row(env):
-    """Devin review finding on this PR: a completed job's `result` is the
-    agent's actual answer — the owner's own content, not ops noise — so the
-    underlying `GET /api/v1/jobs/{job_id}` route (which `agent_job_get`
-    proxies) must be a real, cataloged read action rather than
-    `exempt:noise`, and the fallback middleware must actually emit it."""
+    """A completed job's `result` is the agent's actual answer — the owner's
+    own content, not ops noise — so the underlying `GET /api/v1/jobs/{job_id}`
+    route (which `agent_job_get` proxies) must be a real, cataloged read
+    action rather than `exempt:noise`, and the fallback middleware must
+    actually emit it."""
     job_id = _enqueue_background_job(env)
 
     env["call_tool"]("agent_job_get", as_token=env["owner_token"], job_id=job_id)
@@ -174,12 +174,12 @@ def test_reading_a_job_writes_a_disclosure_audit_row(env):
 
 
 def test_job_read_audited_even_when_a_pat_token_event_fires_first(env):
-    """Devin review follow-up: a PAT's own `token.first_use_new_ip` row (MCP
-    transport auth records no client IP, so this route's localhost self-call
-    always looks like a new IP to a token used over MCP before) must not
-    silently swallow `agent.job_read` via AuditFallbackMiddleware's
-    zero-counter check. The route now writes its own row instead of relying
-    on the fallback, so both actions must land."""
+    """A PAT's own `token.first_use_new_ip` row (MCP transport auth records
+    no client IP, so this route's localhost self-call always looks like a
+    new IP to a token used over MCP before) must not silently swallow
+    `agent.job_read` via AuditFallbackMiddleware's zero-counter check. The
+    route now writes its own row instead of relying on the fallback, so both
+    actions must land."""
     import hashlib
     import uuid
     from datetime import datetime, timedelta

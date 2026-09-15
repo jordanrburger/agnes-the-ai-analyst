@@ -1068,8 +1068,9 @@ async def get_agent_job(
     if pat_agent_id is not None and pat_agent_id != _job_payload_agent_id(job):
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
-    # Self-audited (Devin review, PR #2473): PAT resolution can independently
-    # write its own `token.first_use_new_ip` row earlier in this same request
+    # Self-audited rather than left to AuditFallbackMiddleware: PAT
+    # resolution can independently write its own `token.first_use_new_ip`
+    # row earlier in this same request
     # (MCP transport auth records no client IP, so the localhost self-call
     # `agent_job_get` makes looks like a new IP to the token) -- relying on
     # AuditFallbackMiddleware alone would then see a nonzero counter and
