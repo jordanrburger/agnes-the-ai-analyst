@@ -92,6 +92,21 @@ async def _lane_task_names(coro, duration_s: float) -> set[str]:
     return names
 
 
+class _PerCallJobsRepo:
+    """Base for fakes patched over ``runtime._jobs_repo``: builds its own
+    ``jobs_repo()`` per instance, as the real factory does per call, so each
+    worker thread gets its own DuckDB cursor — one cursor shared between
+    threads segfaults or wedges DuckDB. Everything not overridden delegates."""
+
+    def __init__(self) -> None:
+        from src.repositories import jobs_repo
+
+        self.repo = jobs_repo()
+
+    def __getattr__(self, name):
+        return getattr(self.repo, name)
+
+
 # ---------------------------------------------------------------------------
 # registry
 # ---------------------------------------------------------------------------
@@ -619,15 +634,12 @@ def test_lane_slot_survives_transient_claim_next_failure(worker_db, monkeypatch)
     real_repo = jobs_repo()
     calls = {"n": 0}
 
-    class FlakyRepo:
-        def __getattr__(self, name):
-            return getattr(real_repo, name)
-
+    class FlakyRepo(_PerCallJobsRepo):
         def claim_next(self, **kwargs):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise RuntimeError("transient db hiccup")
-            return real_repo.claim_next(**kwargs)
+            return self.repo.claim_next(**kwargs)
 
     monkeypatch.setattr(runtime_mod, "_jobs_repo", lambda: FlakyRepo())
 
@@ -671,12 +683,9 @@ def test_unregistered_kind_is_terminally_failed_without_retry(worker_db, monkeyp
     real_repo = jobs_repo()
     job = real_repo.enqueue("ephemeral_kind", {}, max_attempts=5)
 
-    class DriftingRepo:
-        def __getattr__(self, name):
-            return getattr(real_repo, name)
-
+    class DriftingRepo(_PerCallJobsRepo):
         def claim_next(self, **kwargs):
-            claimed = real_repo.claim_next(**kwargs)
+            claimed = self.repo.claim_next(**kwargs)
             if claimed is not None:
                 # Simulate registry drift between claim and dispatch.
                 JOB_KINDS.pop("ephemeral_kind", None)
@@ -1271,21 +1280,18 @@ def test_stale_lease_complete_does_not_notify_webhooks(worker_db, monkeypatch):
     real_repo = jobs_repo()
     calls = _patch_webhook_notify(monkeypatch)
 
-    class StaleOnCompleteRepo:
-        def __getattr__(self, name):
-            return getattr(real_repo, name)
-
+    class StaleOnCompleteRepo(_PerCallJobsRepo):
         def complete(self, job_id, worker_id, lease_token, result=None):
             # Simulate a reclaim landing between the handler finishing and
             # this finalize call: another (fake) claimant now owns the
             # row under a different lease_token, so this call's token is
             # stale — exactly the no-op path `complete()`'s docstring
             # describes.
-            real_repo.conn.execute(
+            self.repo.conn.execute(
                 "UPDATE jobs SET lease_token = 'someone-elses-token' WHERE id = ?",
                 [job_id],
             )
-            return real_repo.complete(job_id, worker_id, lease_token, result)
+            return self.repo.complete(job_id, worker_id, lease_token, result)
 
     monkeypatch.setattr(runtime_mod, "_jobs_repo", lambda: StaleOnCompleteRepo())
 
@@ -1767,12 +1773,9 @@ def test_worker_loop_no_handler_records_failure_metric(worker_db, monkeypatch):
     real_repo = jobs_repo()
     real_repo.enqueue("metrics_drift_kind", {}, max_attempts=5)
 
-    class DriftingRepo:
-        def __getattr__(self, name):
-            return getattr(real_repo, name)
-
+    class DriftingRepo(_PerCallJobsRepo):
         def claim_next(self, **kwargs):
-            claimed = real_repo.claim_next(**kwargs)
+            claimed = self.repo.claim_next(**kwargs)
             if claimed is not None:
                 JOB_KINDS.pop("metrics_drift_kind", None)
             return claimed
