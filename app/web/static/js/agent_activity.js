@@ -102,16 +102,61 @@
     // A run that failed never got far enough to write a conversation, so
     // there is nothing to open. Said in words rather than offered as a link
     // that goes nowhere — which is also why the error is on the row above.
+    var tail = document.createElement("span");
+    tail.className = "act-run-tail";
+    // A run WAITING on someone gets the way to stop waiting, right next to the
+    // thing it is waiting about. Acknowledging does not change what the run
+    // did — a failed run stays failed — it records that a person has seen it,
+    // so the rail badge stops asking.
+    if (run.needs_attention) {
+      var ack = document.createElement("button");
+      ack.type = "button";
+      ack.className = "act-run-ack";
+      ack.textContent = "Dismiss";
+      ack.title = "Stop this run asking for attention. It stays failed.";
+      ack.addEventListener("click", function () {
+        ack.disabled = true;
+        acknowledge(run).then(function (ok) {
+          if (ok) {
+            ack.replaceWith(cell("act-run-nolink", "Dismissed"));
+          } else {
+            ack.disabled = false;
+            ack.textContent = "Couldn’t dismiss";
+          }
+        });
+      });
+      tail.appendChild(ack);
+    }
     if (run.session_id) {
       var a = document.createElement("a");
       a.className = "act-run-link";
       a.href = "/chat?session=" + encodeURIComponent(run.session_id);
       a.textContent = "Open transcript →";
-      row.appendChild(a);
+      tail.appendChild(a);
     } else {
-      row.appendChild(cell("act-run-nolink", "No transcript"));
+      tail.appendChild(cell("act-run-nolink", "No transcript"));
     }
+    row.appendChild(tail);
     return row;
+  }
+
+  /** Mark a run seen. The run knows its schedule (`trigger_ref`) but not its
+   *  agent SLUG, which the acknowledge route needs — so it is read off the row
+   *  whose history this is. */
+  function acknowledge(run) {
+    var row = document.querySelector('[data-schedule-id="' + run.trigger_ref + '"][data-agent-slug]');
+    var slug = row ? row.dataset.agentSlug : null;
+    if (!slug) return Promise.resolve(false);
+    return fetch(
+      "/api/v1/agents/" + encodeURIComponent(slug) + "/runs/" + encodeURIComponent(run.id) + "/acknowledge",
+      { method: "POST", credentials: "same-origin" }
+    )
+      .then(function (r) {
+        return r.ok;
+      })
+      .catch(function () {
+        return false;
+      });
   }
 
   function render(body, runs) {

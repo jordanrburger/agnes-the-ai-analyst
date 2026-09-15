@@ -52,6 +52,11 @@
      identity (avatar chip, preview greeting) uses the --ds-agnes assistant
      accent; actions stay on --ds-primary; entity-kind tags keep the
      categorical --ds-kind-* palette. */
+  /* The rail badge's landing spot: the notice states what is waiting, the
+     button is the way to it. Side by side so the action is not a sentence the
+     reader has to finish before finding it. */
+  .ag-attn-note { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 18px; }
+  .ag-attn-note > .pnote { flex: 1 1 320px; margin: 0; }
   .ag-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; padding-bottom: 24px; }
   .ag-head h1 { display: flex; align-items: center; gap: 10px; }
 
@@ -154,6 +159,19 @@
                  'Agents can be built and shared, but nobody can talk to one here until an admin turns web chat on and it starts cleanly.',
                  label='Chat access') }}
   {% endif %}
+{% endif %}
+{# The rail badge's destination. The rail row stays pointed at /agents — a
+   row whose target changes with state cannot be learned — so this is where the
+   promise it makes is kept: whatever the badge counted is one click away, named
+   and explained, rather than left for the reader to go hunting through tabs. #}
+{% if agent_attention_count %}
+<div class="ag-attn-note">
+  {{ page_notice(
+       (agent_attention_count | string) + (' run needs you' if agent_attention_count == 1 else ' runs need you'),
+       'A scheduled run failed, or is waiting on an answer. Nobody was watching when it happened — Activity shows which, and what it said.',
+       label='Agents') }}
+  {{ ds.button('Open Activity', variant='secondary', size='sm', href='/agents/activity') }}
+</div>
 {% endif %}
 {# Build | Activity. The builder answers "what should this agent be"; Activity
    answers "what has been happening", which spans every agent at once. #}

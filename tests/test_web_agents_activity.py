@@ -293,3 +293,105 @@ def test_the_page_and_the_api_serve_the_same_assembly():
 def test_the_route_is_registered(shared_app):
     paths = {r.path for r in shared_app.routes if isinstance(getattr(r, "path", None), str)}
     assert "/agents/activity" in paths
+
+
+class TestTheRailBadge:
+    """"A failure has to find you."
+
+    Nobody was watching when a nightly run failed, and nothing else on the
+    screen would ever mention it. The badge is the only thing that does.
+    """
+
+    def _rail(self, web_client, admin_cookie) -> str:
+        return web_client.get("/agents", cookies=admin_cookie).text
+
+    def test_no_badge_when_nothing_needs_you(self, web_client, admin_cookie):
+        assert "rail-i-attn" not in self._rail(web_client, admin_cookie)
+
+    def test_the_count_is_shown_not_a_dot(self, web_client, admin_cookie, monkeypatch):
+        """"Three things broke" and "one thing broke" are different mornings,
+        and a dot makes them look the same."""
+        import app.web.router as wr
+
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 3)
+
+        html = self._rail(web_client, admin_cookie)
+
+        assert "rail-i-attn" in html
+        assert ">3<" in html
+
+    def test_a_big_count_does_not_stretch_the_row(self, web_client, admin_cookie, monkeypatch):
+        import app.web.router as wr
+
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 42)
+
+        assert ">9+<" in self._rail(web_client, admin_cookie)
+
+    def test_the_row_leads_to_activity_only_when_something_waits(self, web_client, admin_cookie, monkeypatch):
+        """The badge is the reason anyone is clicking, and the builder cannot
+        explain it. With nothing waiting the row means what it always meant."""
+        import app.web.router as wr
+
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 0)
+        assert 'href="/agents"' in self._rail(web_client, admin_cookie)
+
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 1)
+        html = self._rail(web_client, admin_cookie)
+        assert 'class="rail-i on" href="/agents/activity"' in html or 'href="/agents/activity"' in html
+
+    def test_the_builder_page_hands_the_reader_on(self, web_client, admin_cookie, monkeypatch):
+        """The rail row's destination is FIXED at /agents — a row whose target
+        moves with state cannot be learned — so /agents is where the badge's
+        promise is kept. This is also one of the two doors `DYNAMIC_CHROME_LINKS`
+        exempts from the textual link sweep, so it has to be proven here."""
+        import app.web.router as wr
+
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
+
+        html = self._rail(web_client, admin_cookie)
+
+        assert "2 runs need you" in html
+        assert "/agents/activity" in html, "the notice offers no way to the thing it is about"
+
+    def test_no_handoff_when_nothing_is_waiting(self, web_client, admin_cookie):
+        assert "runs need you" not in self._rail(web_client, admin_cookie)
+        assert "run needs you" not in self._rail(web_client, admin_cookie)
+
+    def test_the_badge_is_named_for_a_screen_reader(self, web_client, admin_cookie, monkeypatch):
+        """The badge itself is aria-hidden — a bare "3" read aloud is noise —
+        so the row's own label has to carry it."""
+        import app.web.router as wr
+
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 1)
+
+        html = self._rail(web_client, admin_cookie)
+
+        assert "1 run needs you" in html
+
+
+class TestTheAttentionCount:
+    def test_it_is_zero_rather_than_wrong_when_it_cannot_be_read(self, web_client, monkeypatch):
+        """A badge is a claim that something needs you. One that might be wrong
+        is worse than none — it teaches the reader to ignore the real one. So
+        every failure mode answers 0, including the ordinary
+        `RequiresPostgresBackend` on a DuckDB-backed instance."""
+        import app.web.router as wr
+
+        def boom():
+            raise RuntimeError("no runs backend")
+
+        monkeypatch.setattr("src.repositories.agent_runs_repo", boom)
+
+        assert wr._agent_attention_count({"id": "admin1"}) == 0
+
+    def test_no_badge_for_a_signed_out_caller(self, web_client):
+        import app.web.router as wr
+
+        assert wr._agent_attention_count(None) == 0
+
+    def test_no_badge_when_agent_profiles_are_off(self, web_client, monkeypatch):
+        import app.web.router as wr
+
+        monkeypatch.setattr(wr, "get_agent_profiles_enabled", lambda: False)
+
+        assert wr._agent_attention_count({"id": "admin1"}) == 0

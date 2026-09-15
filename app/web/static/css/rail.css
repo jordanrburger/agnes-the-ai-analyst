@@ -2951,3 +2951,52 @@ html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-restart-setupchai
 html[data-ui-layout="rail"]:not([data-setupchain-skipped="1"]) .rail-getstarted[data-chain-alternate] {
     display: none;
 }
+
+/* ── Agents: "something needs you" ──────────────────────────────────────
+   A count, not a dot: "three things broke" and "one thing broke" are
+   different mornings, and a dot makes them look the same. Server-rendered
+   (_app_rail.html) so it is right in the first paint — a badge whose whole
+   job is to catch you on the way past cannot afford to appear a beat late.
+
+   Danger, not warn. A run that failed did not half-work, and the reader is
+   being asked to go and look at something that is already broken. Tokens
+   only, so it follows the instance's theme like everything else. */
+html[data-ui-layout="rail"] .rail-i-attn {
+    margin-left: auto;
+    flex: 0 0 auto;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-accent-danger-bg);
+    color: var(--ds-accent-danger-ink);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Collapsed to the 56px glyph strip the label is hidden and this is NOT —
+   it is the only thing left that can carry the signal, so it moves onto the
+   icon's corner rather than sitting in a row that no longer has room for it.
+   `margin-left: auto` would push it off the strip, hence the reset. */
+@media (min-width: 1025px) {
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-attn {
+        position: absolute;
+        top: 4px;
+        left: 26px;
+        margin-left: 0;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        font-size: 10px;
+        line-height: 16px;
+        /* A ring in the rail's own surface so the badge reads as ON the glyph
+           rather than beside it, whatever the icon underneath is doing. */
+        box-shadow: 0 0 0 2px var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i {
+        position: relative;
+    }
+}
