@@ -248,22 +248,6 @@ def _session_totals(user_id: str, since_days: Optional[int]) -> Dict[str, Any]:
     return out
 
 
-def _instance_summary_token_total(since_days: Optional[int]) -> Optional[int]:
-    """Instance-wide token total straight from the session summaries, for
-    reconciling against the `usage_turns` ledger. ``None`` when there is
-    nothing to compare against (a lifetime read has no windowed aggregate) or
-    when the read fails — reconciliation must never cost a caller its numbers.
-    """
-    if since_days is None:
-        return None
-    try:
-        k = usage_repo().adoption_kpis(datetime.now(timezone.utc) - timedelta(days=since_days))
-    except Exception:  # pragma: no cover - defensive
-        logger.exception("instance-wide summary total unavailable; skipping reconciliation")
-        return None
-    return int(k.get("tokens") or 0)
-
-
 def token_totals(user_id: Optional[str], since_days: Optional[int] = None) -> Dict[str, Any]:
     """Token totals, their per-model split, and what they cost.
 
@@ -301,20 +285,16 @@ def token_totals(user_id: Optional[str], since_days: Optional[int] = None) -> Di
                 "tokens_source": "unavailable",
             }
         rows, totals = turns
-        # Reconcile before pricing, the way the user-scoped branch below does.
-        # `usage_turns` can legitimately cover only a SUBSET of the session
-        # summaries while a backfill is running, and this branch used to price
-        # whatever rows existed — so an instance mid-backfill showed all of its
-        # summary tokens beside a fraction of their cost, on both the adoption
-        # and telemetry cards, with nothing saying the figure was partial
-        # (Devin Review on #2375). An understated bill is worse than no bill:
-        # the tokens are still reported, the cost is withheld.
-        summary_total = _instance_summary_token_total(since_days)
-        assembled = _assemble(rows, totals, sessions=0, source="turns")
-        if summary_total is not None and summary_total != int(assembled.get("total") or 0):
-            assembled["cost_usd"] = None
-            assembled["cost_partial_reason"] = "turn_ledger_behind_summaries"
-        return assembled
+        # NOT reconciled against the summaries, and that is a known gap rather
+        # than an oversight: this branch can only read `usage_turns`, and the
+        # two aggregates define a window DIFFERENTLY — summaries by a session's
+        # `started_at`, the ledger by each turn's `occurred_at`. A session that
+        # began before the window and took a turn inside it makes them differ
+        # legitimately, so equality is not a completeness test (Devin Review on
+        # #2375). A sound check needs an instance-wide per-category aggregate
+        # with turn-time semantics; that is a new repository read and belongs
+        # with the rest of that work in the follow-up.
+        return _assemble(rows, totals, sessions=0, source="turns")
 
     totals = _session_totals(user_id, since_days)
     summary_rows, summary_totals = _summary_by_model(user_id, since_days)
