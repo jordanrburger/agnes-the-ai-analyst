@@ -138,6 +138,81 @@ final class TerminationCoordinatorTests: XCTestCase {
       "the child launched while termination was already pending must still be shut down")
   }
 
+  /// Fix round 1, Critical 1: a switch REQUESTED after termination has
+  /// already begun — not merely one already under way when termination
+  /// starts — must never spawn a child. Before the fix, `beginTermination`
+  /// only enqueued a `Task { await chat.disconnect(...) }`; it did not touch
+  /// any state synchronously. `disconnect()` in turn only waited for a
+  /// switch that had already assigned `self.transitionTask`
+  /// (`ChatModel.transition(_:)`, which is only reached once `select`'s own
+  /// task has been scheduled onto the MainActor). So a switch requested
+  /// right after `beginTermination` — before its `Task` had run, or before
+  /// `select`'s child task had made its first actor hop — could reach
+  /// `transition()` and `launch()` in a window where `disconnect()` had
+  /// already completed and reset `isShuttingDown`, and spawn an orphaned
+  /// child for the destination conversation after the coordinator had
+  /// already replied `true` to `applicationShouldTerminate`.
+  ///
+  /// `chat.select(conversationID:)` is called here strictly AFTER
+  /// `coordinator.beginTermination` returns, so this exercises exactly that
+  /// ordering rather than "switch already in flight, termination interrupts
+  /// it" (a different, already-covered scenario). The fix
+  /// (`ChatModel.isTerminating`, latched synchronously in
+  /// `TerminationCoordinator.beginTermination` before its `Task` is even
+  /// created) makes the outcome order-independent, so this assertion no
+  /// longer depends on scheduling luck.
+  func testASwitchRequestedAfterTerminationBeginsNeverSpawnsAnOrphanedChild() async {
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner },
+      cli: ChatTestCLI(),
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    chat.conversations = [
+      ConversationRow(id: "s1", agentID: "a1"),
+      ConversationRow(id: "s2", agentID: "a1"),
+    ]
+
+    async let opened: Void = chat.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    runner.emitLine(hello)
+    runner.emitLine(sessionLine(id: "s1", resumed: false))
+    await opened
+
+    let startsBeforeSwitch = runner.startCount
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    var replies: [Bool] = []
+    coordinator.beginTermination { replies.append($0) }
+
+    // Requested strictly AFTER `beginTermination` returns — the case the
+    // fix targets, distinct from the "already selecting" test above.
+    async let switched: Void = chat.select(conversationID: "s2")
+
+    let deadline = Date().addingTimeInterval(3)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+    XCTAssertEqual(replies, [true])
+    XCTAssertEqual(coordinator.replyCount, 1)
+
+    // Give the switch's own task every remaining scheduling opportunity to
+    // spawn a child for "s2" before asserting it never did. If it does,
+    // satisfy the switch so the test does not leave a dangling `async let`.
+    var attempts = 0
+    while runner.startCount == startsBeforeSwitch, attempts < 200 {
+      await Task.yield()
+      attempts += 1
+    }
+    XCTAssertEqual(
+      runner.startCount, startsBeforeSwitch,
+      "a conversation switch requested after termination began must never spawn a new child")
+    if runner.startCount > startsBeforeSwitch {
+      runner.emitLine(hello)
+      runner.emitLine(sessionLine(id: "s2", resumed: true))
+    }
+    await switched
+  }
+
   /// Round 1, Important 1: termination requested while a conversation switch
   /// is already under way must not let that switch's own `launch()` spawn a
   /// brand new child after shutdown has begun. Before the fix, `disconnect()`

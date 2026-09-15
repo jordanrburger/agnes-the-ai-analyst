@@ -80,6 +80,16 @@ public final class ChatModel: ObservableObject {
   /// (`applyTurnEnd`), so it never survives into an unrelated later turn.
   private var turnAgentItemID: String?
   private var isShuttingDown = false
+  /// Fix round 1, Critical 1: unlike `isShuttingDown` (reset by `disconnect`'s
+  /// `defer` so `handleExecutablePathChanged()` can keep using the model
+  /// afterward), this never resets once set. `beginTerminating()` latches it
+  /// synchronously, before `TerminationCoordinator.beginTermination` does
+  /// anything else, so a switch REQUESTED after termination began — but not
+  /// yet far enough along to have assigned `transitionTask` — cannot slip
+  /// past `disconnect()`'s wait (which only waits for an already-assigned
+  /// `transitionTask`) and spawn a child after termination has already
+  /// replied. See `transition(_:)` and `launch(_:)`.
+  private var isTerminating = false
   private var pendingTransition: Transition?
   /// The in-flight coordinator loop, so a coalesced caller can `await` it
   /// directly instead of returning the instant it has merely recorded its
@@ -224,7 +234,18 @@ public final class ChatModel: ObservableObject {
   /// a burst now awaits the same `Task`, so no `await` returns before the
   /// whole coalesced loop (every `detach()`/`launch()` pair it ran) has
   /// finished. `isTransitioning` remains published for the UI.
+  /// Fix round 1, Critical 1: latched synchronously by
+  /// `TerminationCoordinator.beginTermination` before it does anything else
+  /// (including creating the `Task` that calls `disconnect`). Once set, no
+  /// later switch request may start a new child — checked here so a switch
+  /// requested after termination began does not even run `detach()`, and
+  /// again in `launch(_:)` as a second, independent guard.
+  public func beginTerminating() {
+    isTerminating = true
+  }
+
   private func transition(_ request: Transition) async {
+    guard !isTerminating else { return }
     pendingTransition = request
     if let running = transitionTask {
       await running.value
@@ -340,7 +361,15 @@ public final class ChatModel: ObservableObject {
     // after shutdown has begun — `disconnect()` sets `isShuttingDown` before
     // awaiting this task, so a `launch(_:)` that has not yet reached this
     // line has nothing else guaranteeing it won't spawn an orphan.
-    guard !isShuttingDown else { return }
+    //
+    // Fix round 1, Critical 1: `isShuttingDown` alone is not enough —
+    // `disconnect()` resets it in a `defer` on return, and it can finish
+    // (and the coordinator can already have replied `true`) before a switch
+    // requested just beforehand ever reaches this guard. `isTerminating`
+    // never resets, so it still catches that case even though
+    // `transition(_:)`'s own guard above should already have stopped a
+    // fresh request from getting this far.
+    guard !isShuttingDown, !isTerminating else { return }
     connectionGeneration += 1
     directoryEpoch += 1
     let generation = connectionGeneration

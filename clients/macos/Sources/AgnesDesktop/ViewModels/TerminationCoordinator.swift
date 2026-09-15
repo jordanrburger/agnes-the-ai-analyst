@@ -25,6 +25,13 @@ final class TerminationCoordinator {
     guard !started else { return }
     started = true
 
+    // Fix round 1, Critical 1: latch `chat`'s terminal flag synchronously,
+    // before anything below suspends — including before the `Task {}` is
+    // even created. A conversation switch requested any time after this
+    // line, however that request is scheduled relative to the `Task` below,
+    // is guaranteed to observe the latch and refuse to spawn a child.
+    chat.beginTerminating()
+
     runs.cancelForTermination()
     let cancelRunningTurn = chat.turn.isActive
 
