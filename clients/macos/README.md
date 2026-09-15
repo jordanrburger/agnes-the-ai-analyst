@@ -224,10 +224,10 @@ From this directory:
 
 ```bash
 swift test --disable-sandbox
-swift run
+swift run AgnesDesktop
 ```
 
-`swift run` launches the development executable. Ensure the same shell can
+`swift run AgnesDesktop` launches the development executable (the package also builds `ChatFakeChild`, a test-only helper, so the product name is required). Ensure the same shell can
 find `agnes` on `PATH`; the app also checks common Homebrew locations and lets
 you enter an absolute executable path.
 
