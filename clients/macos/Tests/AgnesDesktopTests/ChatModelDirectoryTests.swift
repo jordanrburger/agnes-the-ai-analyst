@@ -100,6 +100,41 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertFalse(model.conversations[1].isResumable, "agent_id null is not resumable here")
   }
 
+  /// Final review, finding 3: a `CLI_EXIT` landing while termination has
+  /// already begun must not spawn `agnes chat sessions` — that child could
+  /// outlive `TerminationCoordinator`'s `reply(true)`.
+  func testACLIExitDuringTerminationSpawnsNoListingRefresh() async {
+    await connect(emptySession)
+    let callsBefore = cli.listChatSessionsCallCount
+
+    model.beginTerminating()
+    runner.emitLine(
+      #"{"type":"CLI_EXIT","op_id":null,"reason":"exit","exit_code":0,"session_id":"s1"}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    // Give any (wrongly) scheduled refresh Task every remaining scheduling
+    // opportunity to run before asserting it never did.
+    for _ in 0..<50 { await Task.yield() }
+
+    XCTAssertEqual(
+      cli.listChatSessionsCallCount, callsBefore,
+      "a CLI_EXIT during termination must never spawn a listing refresh")
+  }
+
+  /// Same guard, exercised directly against the entry points themselves
+  /// rather than through `reconcileDisconnection`'s `Task {}`.
+  func testRefreshConversationsAndRefreshAgentsAreNoOpsAfterTerminationBegins() async {
+    cli.sessions = [ConversationRow(id: "s1", agentID: "a1")]
+    cli.agents = [AgentRow(id: "a1", slug: "bot", name: "Analyst bot")]
+
+    model.beginTerminating()
+    await model.refreshConversations()
+    await model.refreshAgents()
+
+    XCTAssertEqual(cli.listChatSessionsCallCount, 0)
+    XCTAssertTrue(model.conversations.isEmpty)
+    XCTAssertTrue(model.agents.isEmpty)
+  }
+
   func testAgentRowsComeFromTheAgentListingAndResolveTheResumedAgentByID() async {
     cli.agents = [AgentRow(id: "a1", slug: "bot", name: "Analyst bot")]
     await model.refreshAgents()

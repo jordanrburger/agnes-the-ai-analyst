@@ -189,7 +189,13 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   public func listChatSessions(executable: URL, limit: Int? = nil) async throws -> [ConversationRow]
   {
     var arguments = ["chat", "sessions"]
-    if let limit { arguments.append(contentsOf: ["--limit", String(max(1, limit))]) }
+    if let limit {
+      // Task 6, Finding 12: a non-positive limit is a caller bug, not a
+      // value to silently rewrite into something else the caller never
+      // asked for.
+      precondition(limit > 0, "listChatSessions(limit:) must be positive, got \(limit)")
+      arguments.append(contentsOf: ["--limit", String(limit)])
+    }
     arguments.append("--json")
     let output = try await run(executable: executable, arguments: arguments)
     return try AgnesCLIOutputParser.parseChatSessions(output.standardOutput)

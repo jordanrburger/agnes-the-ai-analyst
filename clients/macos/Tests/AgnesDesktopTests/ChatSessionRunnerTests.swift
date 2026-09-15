@@ -146,6 +146,32 @@ final class ChatSessionRunnerTests: XCTestCase {
     }
   }
 
+  /// Final review, finding 2: a descendant of the direct child can inherit
+  /// fd 1/2 and keep them open after the direct child itself has exited —
+  /// `.processExited` must still be delivered, bounded by
+  /// `ChatRunnerState.postExitDrainTimeout`, rather than the stream hanging
+  /// forever waiting for a double EOF that will never come from this alone.
+  func testADescendantHoldingThePipeDoesNotStallProcessExitedForever() async throws {
+    let runner = ChatSessionRunner()
+    let connection = try await runner.start(
+      launch: ChatLaunch(
+        executable: fakeChild, arguments: ["descendant-holds-pipe"], environment: [:]))
+
+    let records = await collect(connection, upToTimeout: 10)
+
+    // Both complete lines this fake wrote before forking are drained
+    // normally by the ordinary readability path — only EOF (never coming
+    // from this pipe alone) is what the drain timer stands in for.
+    XCTAssertEqual(
+      records.count, 3, "expected HELLO + CLI_EXIT + processExited, got \(records)")
+    guard case .hello = records[0] else { return XCTFail("record 0 is not HELLO") }
+    XCTAssertEqual(records[1], .cliExit(reason: "exit", exitCode: 0, sessionID: "s1"))
+    guard case .processExited(let status) = records.last else {
+      return XCTFail("stream must still end with processExited, got \(String(describing: records.last))")
+    }
+    XCTAssertEqual(status, 0)
+  }
+
   func testMultiByteCharacterSplitAcrossWritesArrivesIntact() async throws {
     let runner = ChatSessionRunner()
     let connection = try await runner.start(

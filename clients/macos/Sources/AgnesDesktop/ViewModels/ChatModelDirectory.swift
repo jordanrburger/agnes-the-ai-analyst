@@ -14,6 +14,10 @@ extension ChatModel {
   /// `adopt()` (or the `FATAL`/`CLI_EXIT` paths) inserted locally survives a
   /// server listing that has not caught up to it yet.
   public func refreshConversations() async {
+    // Final review, finding 3: a listing refused mid-shutdown must never
+    // spawn `agnes chat sessions` — that child can outlive
+    // `TerminationCoordinator`'s `reply(true)`.
+    guard !isTerminating else { return }
     guard case .success(let executable) = executableLocator() else { return }
     var attempt = 0
     while attempt < 2 {
@@ -41,6 +45,8 @@ extension ChatModel {
 
   /// Same epoch/merge rationale as `refreshConversations()`.
   public func refreshAgents() async {
+    // Same guard as `refreshConversations()` above, same reason.
+    guard !isTerminating else { return }
     guard case .success(let executable) = executableLocator() else { return }
     var attempt = 0
     while attempt < 2 {

@@ -296,6 +296,51 @@ final class AppModelTests: XCTestCase {
     XCTAssertNotNil(model.marketplaceDetail)
   }
 
+  /// Task 9 deferred Important: the same latch pattern `ChatModel.
+  /// beginTerminating()` uses, applied to `AppModel` — a one-shot run
+  /// requested after termination has begun must never spawn.
+  func testSubmitRunIsRefusedAfterTerminationBegins() async throws {
+    let executable = try makeExecutable()
+    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
+    let cli = ModelTestCLI()
+    let model = AppModel(cli: cli)
+    model.preferredExecutablePath = executable.path
+    await model.bootstrap()
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    XCTAssertTrue(model.canRun)
+
+    model.beginTerminating()
+    model.submitRun()
+
+    XCTAssertFalse(model.isRunningAgent)
+    XCTAssertNil(cli.capturedRunInvocation(), "a run requested after termination began must never spawn")
+  }
+
+  /// Task 8 Minor 12 (paired with the latch above): cancelling a one-shot
+  /// run for termination must await the run task's own completion rather
+  /// than firing the cancel and returning immediately.
+  func testCancelForTerminationAwaitsTheRunTaskRatherThanFiringAndForgetting() async throws {
+    let executable = try makeExecutable()
+    defer { try? FileManager.default.removeItem(at: executable.deletingLastPathComponent()) }
+    let cli = ModelTestCLI(blockRun: true)
+    let model = AppModel(cli: cli)
+    model.preferredExecutablePath = executable.path
+    await model.bootstrap()
+    model.agentSlug = "manual-analyst"
+    model.prompt = "Keep working"
+    model.submitRun()
+    await cli.waitUntilRunStarted()
+
+    await model.cancelForTermination()
+
+    // If this merely fired the cancel and returned, this would be racy —
+    // awaiting it must guarantee the run task has already finished by the
+    // time control returns here.
+    XCTAssertFalse(model.isRunningAgent)
+    XCTAssertEqual(model.runs.first?.state, .stopped)
+  }
+
   private func waitForAgentRunToFinish(in model: AppModel) async {
     for _ in 0..<50 where model.isRunningAgent {
       await Task.yield()

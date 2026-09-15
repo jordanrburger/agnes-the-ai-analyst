@@ -65,6 +65,14 @@ public final class ChatModel: ObservableObject {
   /// Overridable so the watchdog test does not wait 30 s.
   public var malformedWatchdogSeconds: TimeInterval = 30
 
+  /// One instance for the model's whole life, shared by every `ChatView` that
+  /// observes it. `ChatView` used to allocate its own `ChatMarkdownCache()` in
+  /// a stored property, which SwiftUI's `View` struct re-runs on every body
+  /// evaluation — so the cap, the eviction and the whole point of the cache
+  /// were dead in production (final review, finding 1). `ChatModel` already
+  /// owns transcript identity for the screen's life, so it owns this too.
+  let markdownCache = ChatMarkdownCache()
+
   let cli: any AgnesCLIProviding
   let executableLocator: () -> Result<URL, ExecutableLocationError>
   private let runnerFactory: @Sendable () -> any ChatSessionRunning
@@ -89,7 +97,14 @@ public final class ChatModel: ObservableObject {
   /// past `disconnect()`'s wait (which only waits for an already-assigned
   /// `transitionTask`) and spawn a child after termination has already
   /// replied. See `transition(_:)` and `launch(_:)`.
-  private var isTerminating = false
+  ///
+  /// Not `private` (final review, finding 3): `ChatModelDirectory.swift`, in
+  /// another file, must refuse `refreshConversations()`/`refreshAgents()` —
+  /// and the `Task {}` `reconcileDisconnection` spawns to call the former —
+  /// once termination has begun, or a `CLI_EXIT` arriving in the shutdown
+  /// gate's own wait window still spawns an `agnes chat sessions` child that
+  /// can outlive `reply(true)`.
+  var isTerminating = false
   private var pendingTransition: Transition?
   /// The in-flight coordinator loop, so a coalesced caller can `await` it
   /// directly instead of returning the instant it has merely recorded its
@@ -898,6 +913,13 @@ public final class ChatModel: ObservableObject {
     clearLiveState(key: key)
     mutate(key) { $0.lastDisconnection = summary }
     if sawCLIExit { isConnected = false }
+    // Final review, finding 3: a `CLI_EXIT` landing while
+    // `TerminationCoordinator` is already inside its bounded shutdown wait
+    // must not spawn `agnes chat sessions` — that child can outlive
+    // `reply(true)`. `refreshConversations()` guards this itself too, but
+    // refusing to even schedule the `Task` here is one fewer place a future
+    // caller could reintroduce the same window.
+    guard !isTerminating else { return }
     Task { await self.refreshConversations() }
   }
 
@@ -1026,13 +1048,20 @@ public final class ChatModel: ObservableObject {
   /// `TranscriptItem(kind: .activity, …)` shape — the same reasoning already
   /// applied to `pending` and `conversationsError`/`agentsError` above.
   func appendActivity(_ text: String, raw: JSONValue?, key: String? = nil) {
+    // Round 1 (final review, finding 4): the raw payload is stored as-is,
+    // never pretty-printed here. `JSONValue.prettyPrinted`'s own doc comment
+    // says this is never done on arrival; formatting a `HELLO.limits.
+    // event_payload_bytes`-sized (up to 4 MiB) payload synchronously, on the
+    // main actor, for every tool call/result/unknown event/refusal was
+    // exactly that violation. The inspector views format lazily, off the
+    // main actor, only for the item the user actually expands.
     appendItem(
       TranscriptItem(
         id: Self.activityID(),
         kind: .activity,
         role: "system",
         text: text,
-        rawJSON: raw?.prettyPrinted
+        raw: raw
       ),
       key: key ?? conversationKey)
   }

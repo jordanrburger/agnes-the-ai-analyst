@@ -270,6 +270,68 @@ final class TerminationCoordinatorTests: XCTestCase {
     await switched
   }
 
+  /// Task 8 Minor 6: `lastOutcome` must carry `.forced` through, unmodified,
+  /// when the shutdown gate itself reports it.
+  func testLastOutcomeIsForcedWhenTheGateEscalated() async {
+    let runner = FakeChatSessionRunner()
+    runner.shutdownOutcome = .forced
+    let chat = await makeConnectedModel(runner)
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    coordinator.beginTermination { _ in }
+
+    let deadline = Date().addingTimeInterval(3)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+
+    XCTAssertEqual(coordinator.lastOutcome, .forced)
+  }
+
+  /// Task 8 Minor 6: same, for `.remoteExecutionUnknown` — the outcome a
+  /// turn left unresolved through the escalation reports.
+  func testLastOutcomeIsRemoteExecutionUnknownWhenTheGateReportsIt() async {
+    let runner = FakeChatSessionRunner()
+    runner.shutdownOutcome = .remoteExecutionUnknown
+    let chat = await makeConnectedModel(runner)
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()))
+    coordinator.beginTermination { _ in }
+
+    let deadline = Date().addingTimeInterval(3)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+
+    XCTAssertEqual(coordinator.lastOutcome, .remoteExecutionUnknown)
+  }
+
+  /// Final review, finding 5: the coordinator's own deadline must bound the
+  /// whole quit even when the shutdown gate itself never returns in time —
+  /// replying exactly once, with `.forced` recorded, rather than hanging
+  /// past its bound (an 8s literal equal to the spec's per-step sum would
+  /// have replied before the gate's own SIGKILL step could ever complete).
+  /// A short, explicit `deadline` here stands in for the real
+  /// `~14.5s`-plus-margin bound so the test does not have to wait for it.
+  func testCoordinatorDeadlineFiresBeforeAWedgedShutdownAndRecordsForced() async {
+    let runner = FakeChatSessionRunner()
+    runner.shutdownDelay = 5
+    let chat = await makeConnectedModel(runner)
+
+    let coordinator = TerminationCoordinator(chat: chat, runs: AppModel(cli: ChatTestCLI()), deadline: 0.2)
+    var replies: [Bool] = []
+    coordinator.beginTermination { replies.append($0) }
+
+    let deadline = Date().addingTimeInterval(3)
+    while coordinator.replyCount == 0, Date() < deadline {
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+
+    XCTAssertEqual(replies, [true])
+    XCTAssertEqual(coordinator.replyCount, 1)
+    XCTAssertEqual(coordinator.lastOutcome, .forced)
+  }
+
   func testTerminationWithNoLiveConnectionStillReplies() async {
     let chat = ChatModel(
       runnerFactory: { FakeChatSessionRunner() },

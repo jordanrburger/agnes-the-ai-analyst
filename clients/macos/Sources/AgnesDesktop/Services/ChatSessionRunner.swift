@@ -1,5 +1,36 @@
 import Foundation
 
+/// Named bounds for the bounded shutdown escalation `ChatShutdownGate` runs.
+/// Kept at module scope, not nested inside the `private actor` that uses
+/// them, so a caller that must reason about the whole wall-clock envelope
+/// (`TerminationCoordinator`) can derive its own deadline from these same
+/// numbers instead of an independently-chosen literal that can silently
+/// drift out of sync with the real escalation (final review, finding 5: an
+/// 8 s coordinator deadline — the spec's literal step sum — would reply
+/// `true` before the gate's own SIGKILL step is even reached).
+enum ChatShutdownEnvelope {
+  /// Bound on each shutdown-path `send` (the cancel, and the closing `exit`).
+  static let sendTimeout: TimeInterval = 2
+  /// Bound on waiting for the cancelled turn's `TURN_END` before `exit` is sent.
+  static let turnEndWait: TimeInterval = 3
+  /// Bound on waiting for the child to exit after a graceful `exit` was sent.
+  static let gracefulExitWait: TimeInterval = 3
+  /// Bound on waiting, before the first signal, for evidence the child is
+  /// past its own `exec()` start-up (`ChatRunnerState.markActivity`).
+  static let settleBeforeSignal: TimeInterval = 0.5
+  /// Bound on waiting for the child to exit after `SIGTERM`.
+  static let terminateWait: TimeInterval = 2
+  /// Bound on waiting for the child to exit after `SIGKILL`.
+  static let killWait: TimeInterval = 2
+
+  /// The worst-case wall-clock time `ChatShutdownGate.shutdown(_:)` can take:
+  /// a graceful cancel+exit attempt that gets no reply at all, escalating all
+  /// the way through SIGTERM to SIGKILL. ~14.5s with the constants above.
+  static let worstCase: TimeInterval =
+    sendTimeout + turnEndWait + sendTimeout + gracefulExitWait
+    + settleBeforeSignal + terminateWait + killWait
+}
+
 /// The stdin writer: serialized, bounded, and validating.
 ///
 /// One serial queue does every write, so commands reach the child in the order
@@ -149,8 +180,29 @@ private final class ChatRunnerState: @unchecked Sendable {
   private var exitWaiters: [@Sendable (Int32) -> Void] = []
   private var sawActivity = false
   private var activityWaiters: [@Sendable () -> Void] = []
+  private var drainDeadlineArmed = false
+  private var forceDropHandler: (@Sendable () -> Void)?
 
   static let stderrRingBytes = 64 * 1_024
+
+  /// Bound on the EOF contract's second half, once the process itself has
+  /// exited: a descendant it spawned can still hold fd 1/2 open, so
+  /// `availableData` on the read end never returns empty and
+  /// `finishIfDone()`'s two EOF flags never both become true on their own.
+  /// Past this bound the stream is force-completed anyway — the descendant
+  /// itself is never signalled (SIGKILL still lands only on the direct
+  /// child), but the `AsyncStream`, the controller's lifetime consumer task
+  /// and both `readabilityHandler`s must not live for the app's whole
+  /// lifetime just because a grandchild is still breathing on the pipe
+  /// (final review, finding 2).
+  static let postExitDrainTimeout: TimeInterval = 2
+
+  /// Registered once by `ChatSessionRunner.start()`: drops both
+  /// `readabilityHandler`s and closes the read ends, run only when
+  /// `forceFinish()` completes the stream ahead of a natural double-EOF.
+  func setForceDropHandler(_ handler: @escaping @Sendable () -> Void) {
+    queue.async { [self] in forceDropHandler = handler }
+  }
 
   func attach(_ continuation: AsyncStream<ChatRecord>.Continuation) {
     queue.sync { self.continuation = continuation }
@@ -200,6 +252,22 @@ private final class ChatRunnerState: @unchecked Sendable {
       exitWaiters = []
       for waiter in waiters { waiter(status) }
       finishIfDone()
+      armDrainDeadlineIfNeeded()
+    }
+  }
+
+  /// Arms `postExitDrainTimeout` once the process has exited but the stream
+  /// has not yet finished (the ordinary case, when both pipes were already
+  /// drained by `finishIfDone()` above, never arms anything — `finished` is
+  /// already `true`). Must be called only from `queue`, after `exitStatus`
+  /// is set.
+  private func armDrainDeadlineIfNeeded() {
+    guard !finished, !drainDeadlineArmed else { return }
+    drainDeadlineArmed = true
+    let queue = self.queue
+    Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(Self.postExitDrainTimeout * 1_000_000_000))
+      queue.async { [weak self] in self?.forceFinish() }
     }
   }
 
@@ -285,6 +353,19 @@ private final class ChatRunnerState: @unchecked Sendable {
   /// exactly one `.processExited` is yielded and the stream ends.
   private func finishIfDone() {
     guard !finished, stdoutAtEOF, stderrAtEOF, let exitStatus else { return }
+    completeStream(exitStatus: exitStatus, forced: false)
+  }
+
+  /// The bounded escape hatch from `finishIfDone()`'s own contract: the
+  /// process has exited, but a descendant is still holding a pipe open, so
+  /// the EOF flags will never both become true. Called only from `queue`,
+  /// after `postExitDrainTimeout` has elapsed since `processTerminated`.
+  private func forceFinish() {
+    guard !finished, let exitStatus else { return }
+    completeStream(exitStatus: exitStatus, forced: true)
+  }
+
+  private func completeStream(exitStatus: Int32, forced: Bool) {
     finished = true
     framer.discardPartial()
     continuation?.yield(.processExited(exitStatus))
@@ -293,6 +374,10 @@ private final class ChatRunnerState: @unchecked Sendable {
     let waiters = turnEndWaiters.values.flatMap { $0 }
     turnEndWaiters = [:]
     for waiter in waiters { waiter(nil) }
+    // Only the forced path needs to actively tear the pipes down: the
+    // natural double-EOF path already got there — each `readabilityHandler`
+    // drops and closes itself the moment it sees an empty read.
+    if forced { forceDropHandler?() }
   }
 }
 
@@ -334,6 +419,18 @@ public actor ChatSessionRunner: ChatSessionRunning {
         handle.readabilityHandler = nil
         try? handle.close()
       }
+    }
+    // Final review, finding 2: the natural per-handler drop above only runs
+    // when THIS process's own write end closes; a descendant holding a
+    // duplicated fd keeps the read end from ever seeing that empty read.
+    // `forceFinish()` (bounded by `postExitDrainTimeout`) calls this
+    // regardless, so both handlers and the read ends are torn down even
+    // when a grandchild is still alive.
+    state.setForceDropHandler { [stdoutPipe, stderrPipe] in
+      stdoutPipe.fileHandleForReading.readabilityHandler = nil
+      stderrPipe.fileHandleForReading.readabilityHandler = nil
+      try? stdoutPipe.fileHandleForReading.close()
+      try? stderrPipe.fileHandleForReading.close()
     }
     process.terminationHandler = { finished in
       state.processTerminated(status: Self.exitStatus(of: finished))
@@ -402,8 +499,9 @@ private actor ChatShutdownGate {
   /// simply not draining stdin (a full pipe buffer), the underlying write
   /// blocks the writer's serial queue indefinitely, and without this bound
   /// `run` would never reach `settleBeforeSignal` → `terminate()` →
-  /// `SIGKILL` at all.
-  private static let sendTimeout: TimeInterval = 2
+  /// `SIGKILL` at all. Sourced from `ChatShutdownEnvelope` (single source of
+  /// truth, final review finding 5) rather than a private literal here.
+  private static let sendTimeout = ChatShutdownEnvelope.sendTimeout
 
   private func run(_ policy: ShutdownPolicy) async -> ShutdownOutcome {
     var remoteUnknown = false
@@ -412,24 +510,26 @@ private actor ChatShutdownGate {
       if let cancelTarget {
         // Client obligation: cancel, wait for that turn's TURN_END, then exit.
         try? await writer.send(.cancel(opID: opIDs.next(), targetOpID: cancelTarget), timeout: Self.sendTimeout)
-        let end = await waitForTurnEnd(cancelTarget, seconds: 3)
+        let end = await waitForTurnEnd(cancelTarget, seconds: ChatShutdownEnvelope.turnEndWait)
         remoteUnknown = end.map(\.marksSessionUncertain) ?? true
       }
       try? await writer.send(.exit(opID: opIDs.next()), timeout: Self.sendTimeout)
       writer.close()
-      if await waitForExit(seconds: 3) {
+      if await waitForExit(seconds: ChatShutdownEnvelope.gracefulExitWait) {
         return remoteUnknown ? .remoteExecutionUnknown : .graceful
       }
     } else {
       writer.close()
     }
 
-    await settleBeforeSignal(seconds: 0.5)
+    await settleBeforeSignal(seconds: ChatShutdownEnvelope.settleBeforeSignal)
     if process.isRunning { process.terminate() }
-    if await waitForExit(seconds: 2) { return remoteUnknown ? .remoteExecutionUnknown : .forced }
+    if await waitForExit(seconds: ChatShutdownEnvelope.terminateWait) {
+      return remoteUnknown ? .remoteExecutionUnknown : .forced
+    }
 
     if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-    _ = await waitForExit(seconds: 2)
+    _ = await waitForExit(seconds: ChatShutdownEnvelope.killWait)
     return remoteUnknown ? .remoteExecutionUnknown : .forced
   }
 

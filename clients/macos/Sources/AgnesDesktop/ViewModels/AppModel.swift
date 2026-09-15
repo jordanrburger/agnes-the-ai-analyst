@@ -353,7 +353,7 @@ final class AppModel: ObservableObject {
   }
 
   func submitRun() {
-    guard canRun, let executable = executableURL else { return }
+    guard !isTerminating, canRun, let executable = executableURL else { return }
 
     let slug = agentSlug.trimmingCharacters(in: .whitespacesAndNewlines)
     let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -458,12 +458,29 @@ final class AppModel: ObservableObject {
     await refreshAgentUsage(for: slug, executable: executable)
   }
 
-  func cancelForTermination() {
+  /// Latched synchronously by `TerminationCoordinator.beginTermination`,
+  /// mirroring `ChatModel.beginTerminating()` — a one-shot run requested
+  /// after termination has begun must never spawn (Task 9 deferred
+  /// Important), regardless of how `submitRun()`'s caller is scheduled
+  /// relative to the coordinator's own `Task`.
+  private var isTerminating = false
+
+  func beginTerminating() {
+    isTerminating = true
+  }
+
+  /// Cancels an in-flight one-shot run and awaits its own task's completion
+  /// rather than firing the cancel and moving on (Task 8 Minor 12, paired
+  /// with `beginTerminating()` above): without the `await`, `runTask` could
+  /// still be talking to the CLI process after `applicationShouldTerminate`
+  /// has already replied `true`.
+  func cancelForTermination() async {
     if let activeRequestID {
       isStoppingAgent = true
       cli.cancel(requestID: activeRequestID)
     }
     cli.cancelAll()
+    await runTask?.value
   }
 
   private var normalizedMarketplaceQuery: String? {

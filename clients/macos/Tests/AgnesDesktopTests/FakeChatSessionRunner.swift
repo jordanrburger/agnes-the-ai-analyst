@@ -25,6 +25,7 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   private var _retainedBytes = 0
   private var _shutdownOutcome: ShutdownOutcome = .graceful
   private var _sendError: ChatCommandError?
+  private var _shutdownDelay: TimeInterval = 0
 
   var stderrText: String {
     get { lock.withLock { _stderrText } }
@@ -41,6 +42,13 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   var sendError: ChatCommandError? {
     get { lock.withLock { _sendError } }
     set { lock.withLock { _sendError = newValue } }
+  }
+  /// Delays the `shutdown` closure's return — simulates a `ChatShutdownGate`
+  /// escalation that takes longer than a caller's own bounding deadline
+  /// (`TerminationCoordinatorTests`).
+  var shutdownDelay: TimeInterval {
+    get { lock.withLock { _shutdownDelay } }
+    set { lock.withLock { _shutdownDelay = newValue } }
   }
 
   init(startError: ChatStartupError? = nil) {
@@ -69,6 +77,8 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
         guard let self else { return .graceful }
         self.lock.withLock { self.shutdowns.append(policy) }
         self.finish()
+        let delay = self.shutdownDelay
+        if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
         return self.shutdownOutcome
       },
       stderrTail: { [weak self] in self?.stderrText ?? "" },

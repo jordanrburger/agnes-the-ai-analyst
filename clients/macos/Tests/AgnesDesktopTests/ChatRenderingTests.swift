@@ -28,6 +28,26 @@ final class ChatRenderingTests: XCTestCase {
     XCTAssertEqual(count, 2)
   }
 
+  /// Final review, finding 1: `ChatView` used to hold `private let cache =
+  /// ChatMarkdownCache()` — a stored property re-initialized every time the
+  /// value-type `View` is constructed, which SwiftUI does on every body
+  /// re-evaluation of the parent. Two `ChatView`s built over the same model
+  /// must resolve to the identical cache actor, not two fresh ones, or the
+  /// cap and `retainOnly` eviction Task 7 introduced are dead code.
+  @MainActor
+  func testTwoChatViewsOverTheSameModelShareOneMarkdownCache() {
+    let model = ChatModel(
+      runnerFactory: { FakeChatSessionRunner() },
+      cli: ChatTestCLI(),
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    let first = ChatView(model: model).cache
+    let second = ChatView(model: model).cache
+
+    XCTAssertTrue(first === second, "every ChatView over one model must share one markdown cache")
+    XCTAssertTrue(first === model.markdownCache)
+  }
+
   func testALargeStreamingMessageRendersAsPlainTextUntilItCloses() {
     let big = ChatRenderPolicy.plainTextThresholdBytes + 1
     XCTAssertTrue(ChatRenderPolicy.rendersAsPlainText(isStreaming: true, byteCount: big))

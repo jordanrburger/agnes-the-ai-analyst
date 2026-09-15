@@ -44,6 +44,28 @@ case "ignore-sigterm":
   write(Data("{\"type\":\"HELLO\",\"op_id\":null,\"protocol\":1,\"cli_version\":\"x\",\"capabilities\":[\"send\",\"cancel\",\"exit\"],\"limits\":{}}\n".utf8), to: out)
   while true { Thread.sleep(forTimeInterval: 0.25) }
 
+case "descendant-holds-pipe":
+  // This process exits normally, but a descendant it spawns inherits fd 1/2
+  // and keeps them open — the runner's read end must never see EOF from
+  // this alone. Exercises the spec's "a descendant holding the pipe" case
+  // (final review, finding 2): `.processExited` must still arrive, bounded
+  // by the runner's own post-exit drain timer, not by this descendant ever
+  // closing anything. `fork()` is unavailable when Foundation is linked (the
+  // runtime is not fork-safe past that point) — spawning `/bin/sleep`
+  // through `Process`, with `standardOutput`/`standardError` left unset so
+  // it inherits this process's own (the runner's pipes), is the supported
+  // equivalent.
+  write(Data("{\"type\":\"HELLO\",\"op_id\":null,\"protocol\":1,\"cli_version\":\"x\",\"capabilities\":[\"send\",\"cancel\",\"exit\"],\"limits\":{}}\n".utf8), to: out)
+  write(Data("{\"type\":\"CLI_EXIT\",\"op_id\":null,\"reason\":\"exit\",\"exit_code\":0,\"session_id\":\"s1\"}\n".utf8), to: out)
+  let holder = Process()
+  holder.executableURL = URL(fileURLWithPath: "/bin/sleep")
+  // A safety net so a test failure never leaks a permanently-sleeping
+  // process — it self-terminates well past any bound the test asserts on.
+  holder.arguments = ["10"]
+  try? holder.run()
+  // This process exits normally right here; `holder` survives it, reparented
+  // to launchd, still holding the pipe's write end open.
+
 case "flood-stderr":
   // Far more than the 64 KiB ring; the runner must keep draining.
   let chunk = Data(String(repeating: "E", count: 4_096).utf8)

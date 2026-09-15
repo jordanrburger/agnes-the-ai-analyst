@@ -107,7 +107,7 @@ struct ChatTranscriptView: View {
 
   private func activityRow(_ item: TranscriptItem) -> some View {
     DisclosureGroup {
-      if let raw = item.rawJSON { CodeBlock(text: raw).frame(minHeight: 120) }
+      if let raw = item.raw { LazyRawJSONView(raw: raw).frame(minHeight: 120) }
     } label: {
       Label(item.text, systemImage: "gearshape.2")
         .font(.caption)

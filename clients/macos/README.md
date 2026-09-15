@@ -1,8 +1,9 @@
 # Agnes for macOS
 
-Agnes for macOS is a native, CLI-backed Marketplace and Agent Runs cockpit. It
-uses an already configured Agnes CLI on the same Mac; it does not manage
-accounts, tokens, or server configuration itself.
+Agnes for macOS is a native, CLI-backed cockpit whose default screen is Chat
+(see [Chat](#chat) below), alongside Marketplace browsing and a One-shot runs
+screen. It uses an already configured Agnes CLI on the same Mac; it does not
+manage accounts, tokens, or server configuration itself.
 
 ## What it demonstrates
 
@@ -139,7 +140,14 @@ What the app guarantees, per `docs/cli-chat-jsonl.md`'s client obligations:
   inspector;
 - closing the window or quitting cancels an in-flight turn, waits for its
   `TURN_END`, sends `exit`, and waits for the process to exit, escalating to
-  SIGTERM and SIGKILL only on a bounded timer;
+  SIGTERM and SIGKILL only on a bounded timer. The real worst case of that
+  escalation is ~14.5s (2s cancel send + 3s TURN_END wait + 2s exit send + 3s
+  exit wait + 0.5s settle + 2s SIGTERM wait + 2s SIGKILL wait), and
+  `TerminationCoordinator` bounds the whole quit at that figure plus a 2s
+  margin (~16.5s, `TerminationCoordinator.defaultDeadline`, derived from
+  `ChatShutdownEnvelope`'s named constants rather than a separately-chosen
+  literal) so `applicationShouldTerminate` always replies, worst case with
+  the escalation outcome recorded as forced;
 - an uncertain session offers "start a new conversation" as the safe recovery,
   and sending stays disabled until the marker is explicitly resolved.
 
@@ -151,9 +159,13 @@ them.
 The conversation list and agent picker refresh together, keyed by a directory
 epoch; a refresh crossed by a conversation switch is re-issued once rather
 than applied stale. A conversation row shows message count and pinned state
-when the CLI reports them, and "unknown" when it omits them. Commands (Send,
-Stop, Switch) are disabled during startup, shutdown, and after a fatal record,
-with the disabled Send control naming the reason. Changing the CLI executable
+when the CLI reports them, and shows neither indicator at all when the CLI
+omits the field — a missing value never renders as a false "0 messages" or
+"not pinned". Send and Stop are disabled during startup, shutdown, and after
+a fatal record, with the disabled Send control naming the reason; a
+conversation row in the sidebar (Switch) is never disabled by connection
+state — the one control gated on it is "New chat", which is disabled only
+while a conversation switch is already in flight. Changing the CLI executable
 path in Settings disconnects the active chat and shows a reconnect notice
 rather than silently switching processes underneath it. Uploads offer a kind
 picker (data, image, or document, inferred by default) and an optional table
@@ -187,8 +199,9 @@ Run against a real instance with `agnes auth login` already done.
 7. **Disconnection** — `kill -9` the `agnes chat --jsonl` child. The transcript
    survives, the in-flight message is tagged "interrupted (no CLI_EXIT)", and
    the stderr tail is still readable in the inspector.
-8. **Quit with a turn running** — press ⌘Q mid-turn. The app waits, then quits;
-   `ps` shows no orphaned `agnes` process.
+8. **Quit with a turn running** — press ⌘Q mid-turn. The app waits (worst case
+   ~16.5s, see the client obligations above), then quits; `ps` shows no
+   orphaned `agnes` process.
 9. **Bad executable path** — put a non-executable path in Settings. Chat shows
    a clear error and does **not** silently fall back to another `agnes`.
 
@@ -204,6 +217,24 @@ swift run
 `swift run` launches the development executable. Ensure the same shell can
 find `agnes` on `PATH`; the app also checks common Homebrew locations and lets
 you enter an absolute executable path.
+
+Two environment variables gate slower or environment-dependent tests:
+
+- `AGNES_DESKTOP_INTEGRATION=1` runs `ChatIntegrationTests`, which drives a
+  real `agnes chat --jsonl` child against `tests/chat_jsonl_fake_server.py`
+  end to end. Prerequisites: a Python virtualenv with the repo's dependencies
+  installed and an `agnes` executable on `PATH` (or discoverable the same way
+  the app itself finds one). Skipped by default because a plain `swift test`
+  cannot assume either exists.
+
+  ```bash
+  AGNES_DESKTOP_INTEGRATION=1 swift test --package-path clients/macos \
+    --disable-sandbox --filter ChatIntegrationTests
+  ```
+
+- `AGNES_SKIP_SLOW_TESTS=1` skips `StrictConcurrencyTests`' from-scratch
+  build (~35-75s) during local inner-loop iteration; CI always runs it
+  unset.
 
 ## Build a local app bundle
 

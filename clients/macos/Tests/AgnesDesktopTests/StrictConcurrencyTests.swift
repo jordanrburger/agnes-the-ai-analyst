@@ -139,7 +139,15 @@ final class StrictConcurrencyTests: XCTestCase {
     // SIGTERM to the driver can leave a stuck frontend process (and this
     // scratch directory) behind.
     let pid = process.processIdentifier
-    setpgid(pid, pid)
+    // Task 9 deferred Minor: `setpgid(pid, pid)` here always failed EACCES,
+    // silently discarded — by the time `process.run()` returns, the child
+    // has already `exec()`ed, and POSIX refuses a process-group change on a
+    // process past its own exec. `Process` places the child in its own new
+    // process group itself, before `exec`, via `POSIX_SPAWN_SETPGROUP` —
+    // assert that directly instead of a redundant, always-failing call.
+    XCTAssertEqual(
+      getpgid(pid), pid,
+      "Process must place the child in its own process group for the group-kill below to reach it")
 
     var timedOut = false
     let timeoutWorkItem = DispatchWorkItem {

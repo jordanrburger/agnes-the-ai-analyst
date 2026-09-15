@@ -236,7 +236,26 @@ final class ChatModelTests: XCTestCase {
 
     let activity = model.currentState.items.filter { $0.kind == .activity }
     XCTAssertEqual(activity.map(\.text), ["agnes_query", "Tool result"])
-    XCTAssertNotNil(activity.last?.rawJSON)
+    XCTAssertNotNil(activity.last?.raw)
+  }
+
+  /// Final review, finding 4: `appendActivity` must retain the payload
+  /// exactly as decoded, never a pretty-printed `String` computed on arrival.
+  /// Comparing against the `JSONValue` built straight from the wire text (not
+  /// against any formatted string) is what would catch a regression back to
+  /// `raw: raw?.prettyPrinted` — that eager call is on the main actor,
+  /// synchronous, and for `HELLO.limits.event_payload_bytes`-sized payloads
+  /// (up to 4 MiB) is exactly the cost this fix removes.
+  func testToolCallResultIsStoredAsTheRawDecodedValueNeverPrePrettyPrinted() async throws {
+    await connect()
+    try await startTurn()
+    let opID = try XCTUnwrap(model.turn.opID)
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TOOL_CALL_END","result":{"rows":3}}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+
+    let activity = model.currentState.items.filter { $0.kind == .activity }
+    XCTAssertEqual(activity.last?.raw, .object(["rows": .number(3)]))
   }
 
   func testUnknownAndTruncatedEventsBecomeGenericActivityRowsWithRawJSON() async throws {
@@ -253,7 +272,7 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(activity.count, 2)
     XCTAssertTrue(activity[0].text.contains("APPROVAL_REQUEST"))
     XCTAssertTrue(activity[1].text.contains("5242880") || activity[1].text.contains("truncated"))
-    XCTAssertNotNil(activity[0].rawJSON)
+    XCTAssertNotNil(activity[0].raw)
   }
 
   func testAnUnknownTopLevelRecordIsKeptAsAnInspectableRow() async throws {
@@ -264,7 +283,7 @@ final class ChatModelTests: XCTestCase {
     let row = try XCTUnwrap(model.currentState.items.last)
     XCTAssertEqual(row.kind, .activity)
     XCTAssertTrue(row.text.contains("NOTICE"))
-    XCTAssertNotNil(row.rawJSON)
+    XCTAssertNotNil(row.raw)
   }
 
   func testTheTrailerBecomesSuggestionChipsWhenTheTurnEnds() async throws {

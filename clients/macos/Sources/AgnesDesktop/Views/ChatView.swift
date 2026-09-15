@@ -2,7 +2,18 @@ import SwiftUI
 
 struct ChatView: View {
   @ObservedObject var model: ChatModel
-  private let cache = ChatMarkdownCache()
+
+  /// Round 1 (final review, finding 1): a plain stored property here was
+  /// reinitialized on every `ChatView(model:)` construction — which SwiftUI
+  /// does on every body re-evaluation of the parent — so the cap, the
+  /// eviction and the whole point of `ChatMarkdownCache` were dead in
+  /// production. Forwarding `model.markdownCache` instead of holding a
+  /// separate `@State` ties the cache's lifetime to the model's, which is
+  /// what the cap and `retainOnly` were already designed around. Not
+  /// `private`: `ChatViewTests` (or an equivalent identity check) reads it
+  /// through `@testable import` to prove two `ChatView`s over the same model
+  /// share one cache instance.
+  var cache: ChatMarkdownCache { model.markdownCache }
 
   var body: some View {
     HStack(spacing: 0) {

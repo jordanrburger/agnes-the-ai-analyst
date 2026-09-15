@@ -9,10 +9,11 @@ import Foundation
 /// only a side effect of a compiler error, not a decision.
 actor ChatMarkdownCache {
   /// Caps memory: a parsed block tree can be larger than its source text
-  /// (tables, code blocks especially), and nothing bounded the cache before
-  /// this — `forget(id:)` existed but had no caller (round 1, Important 2).
-  /// Oldest-inserted evicts first: simpler than true LRU, and enough for a
-  /// screen that shows one conversation's transcript at a time.
+  /// (tables, code blocks especially). Oldest-inserted evicts first: simpler
+  /// than true LRU, and enough for a screen that shows one conversation's
+  /// transcript at a time. (Final review, Minor 6: the earlier per-id
+  /// `forget(id:)` was dead code with no caller since `retainOnly(_:)`
+  /// replaced it in round 1 — removed.)
   static let maxEntries = 512
 
   private var cache: [String: (revision: Int, blocks: [AgentMarkdownBlock])] = [:]
@@ -36,11 +37,6 @@ actor ChatMarkdownCache {
     }
     cache[id] = (revision, blocks)
     return blocks
-  }
-
-  func forget(id: String) {
-    cache[id] = nil
-    insertionOrder.removeAll { $0 == id }
   }
 
   /// Drops every cached entry whose id is not in `visibleIDs` — called by the

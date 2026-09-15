@@ -75,7 +75,7 @@ struct ChatInspectorView: View {
 
   private var rawSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      let inspectable = model.currentState.items.filter { $0.rawJSON != nil }
+      let inspectable = model.currentState.items.filter { $0.raw != nil }
       if inspectable.isEmpty {
         InspectorEmpty(
           icon: "curlybraces",
@@ -84,7 +84,7 @@ struct ChatInspectorView: View {
       } else {
         ForEach(inspectable) { item in
           DisclosureGroup(item.text) {
-            CodeBlock(text: item.rawJSON ?? "").frame(height: 200)
+            if let raw = item.raw { LazyRawJSONView(raw: raw).frame(height: 200) }
           }
           .font(.caption)
         }

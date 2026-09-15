@@ -75,7 +75,10 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
   public var isUnconfirmed: Bool = false
   public var contentTruncated: Bool = false
   public var tags: [String] = []
-  public var rawJSON: String?
+  /// The raw payload, stored as-received. Never pretty-printed here — a
+  /// view that wants to show it formats lazily, off the main actor, when the
+  /// item is actually expanded (final review, finding 4).
+  public var raw: JSONValue?
   /// Bumped on every text change; the Markdown cache keys on (id, revision).
   public var revision: Int = 0
   /// `text.utf8.count`, maintained wherever an open item's `text` changes
