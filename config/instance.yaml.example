@@ -458,6 +458,29 @@ auth:
 #     surfaces: []          # optional allowlist (web, slack_dm, api, ...);
 #                           # empty = every surface
 
+# --- On-instance conversation facet extraction (optional) ---
+# Distils every conversation into structured, PII-free facets — what the user
+# wanted, whether it worked, why it failed — and surfaces the aggregate at
+# /admin/session-analysis. Off unless `enabled: true`. Unlike
+# observability.conversation_export above, the analysis stays ON the instance:
+# the only outbound call is to the LLM provider already configured under `ai`.
+#
+# session_analysis:
+#   enabled: false
+#   model: ""              # blank = a cheap structured-extraction default.
+#                          # Facet extraction is a bounded JSON task; a
+#                          # small model does it well and costs roughly a
+#                          # tenth of a frontier one across a full backfill.
+#   corpora: []            # empty = both; else a subset of [chat, analyst]
+#   max_conversations_per_run: 500   # per scheduler tick, per corpus
+#   max_concurrent: 8      # in-flight LLM calls
+#
+# Cost: one LLM call per conversation, once, cached on
+# (source, thread_id, conversation_end). Steady-state cost is negligible; the
+# FIRST pass over existing history is not, so it is not automatic — run it
+# from /admin/session-analysis, which reports the count and an estimate
+# before it starts.
+
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
 # key below defaults to 0 = keep forever = the daily retention-prune

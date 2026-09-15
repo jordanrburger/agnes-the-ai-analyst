@@ -2533,3 +2533,67 @@ def get_conversation_export_config() -> Optional[dict]:
         "interval_minutes": interval_minutes,
         "surfaces": surfaces,
     }
+
+
+def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
+    """Coerce ``raw`` to an ``int`` clamped to ``[lo, hi]``, or ``default``
+    when it can't be parsed as one. Shared by :func:`get_session_analysis_config`
+    for its two bounded-int knobs, mirroring the inline try/except idiom
+    :func:`get_conversation_export_config` uses for ``interval_minutes``
+    above, plus clamping instead of a bare positivity check.
+    """
+    try:
+        value = int(raw)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, value))
+
+
+#: Corpora the facet pipeline knows how to read.
+_SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
+
+
+def get_session_analysis_config() -> Optional[dict]:
+    """Resolved ``session_analysis`` block, or ``None`` when the feature is off.
+
+    Returns ``None`` rather than a dict carrying ``enabled: False`` so every
+    caller guards with a single ``if cfg is None: return`` — same shape as
+    :func:`get_conversation_export_config` directly above.
+
+    A malformed value is clamped or defaulted, never raised: this is read on
+    a scheduler tick, and a typo in ``instance.yaml`` should degrade the
+    feature, not take the tick down with it.
+    """
+    if not bool(get_value("session_analysis", "enabled", default=False)):
+        return None
+
+    model = str(get_value("session_analysis", "model", default="") or "").strip()
+
+    raw_corpora = get_value("session_analysis", "corpora", default=None)
+    if isinstance(raw_corpora, (list, tuple)) and raw_corpora:
+        corpora = tuple(c for c in raw_corpora if c in _SESSION_ANALYSIS_CORPORA)
+    else:
+        corpora = ()
+    if not corpora:
+        # Empty, absent or fully-invalid = every corpus.
+        corpora = _SESSION_ANALYSIS_CORPORA
+
+    max_per_run = _clamped_int(
+        get_value("session_analysis", "max_conversations_per_run", default=500),
+        default=500,
+        lo=1,
+        hi=10000,
+    )
+    max_concurrent = _clamped_int(
+        get_value("session_analysis", "max_concurrent", default=8),
+        default=8,
+        lo=1,
+        hi=32,
+    )
+
+    return {
+        "model": model,
+        "corpora": corpora,
+        "max_conversations_per_run": max_per_run,
+        "max_concurrent": max_concurrent,
+    }
