@@ -2285,6 +2285,58 @@ studio:
 #   # _ACCESS_KEY_ENV, _SECRET_KEY_ENV
 
 
+# --- Publications (optional, off by default) ---------------------------------
+#
+# Self-contained HTML/Markdown documents published at a stable link on a
+# DEDICATED host (`publications.host`), with versions, proposals, inline
+# comments, guest invitations, passwords and design systems. Blobs live in
+# an S3-compatible bucket (GCS through its S3-interop endpoint works);
+# metadata in Postgres (PG-only feature). Both `host` and
+# `object_store.bucket` are REQUIRED when `enabled: true` — the server
+# refuses to start otherwise. Full reference: docs/publications.md.
+#
+# publications:
+#   enabled: false                    # env AGNES_PUBLICATIONS_ENABLED
+#   host: hub.agnes.example.com       # env AGNES_PUBLICATIONS_HOST; a name under your wildcard DNS + TLS
+#   external_access: allow            # allow | deny — public links AND guest invitations together
+#   default_visibility: instance      # instance | public
+#   reader_menu_default: true
+#   upload_grace_seconds: 900
+#   invitation_ttl_days: 90
+#   object_store:
+#     bucket: my-agnes-publications
+#     prefix: agnes/publications
+#     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
+#     region: auto
+#     access_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY
+#     secret_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY
+#   limits:
+#     max_html_bytes: 31457280
+#     max_versions_per_day: 200
+#     max_comments_per_hour: 100
+#     max_live_versions: 50
+#     max_proposed_versions: 50
+#     max_concurrent_streams: 32
+#     max_exports_per_hour: 20
+#     max_invitations_per_publication: 20
+#     diff_max_bytes: 2097152
+#   design_systems:
+#     max_bundle_bytes: 2097152
+#     max_per_owner: 20
+#     max_versions: 50
+#     max_versions_per_day: 20
+#     max_tokens: 5000
+#     max_token_depth: 16
+#     max_alias_depth: 32
+#     max_components: 100
+#     max_component_bytes: 65536
+#     max_guidance_bytes: 262144
+#     max_palette: 12
+#     max_description_chars: 500
+#     max_font_links: 4
+#     font_hosts: [fonts.googleapis.com]
+
+
 # --- SharePoint Graph change-notification SUBSCRIPTIONS ---------------------
 # (Lifecycle for the webhook receiver described earlier in this file. Both
 # receiver and lifecycle ride the single `sharepoint.enabled` switch — there
