@@ -406,3 +406,57 @@ def test_a_null_cost_renders_as_unknown_not_free(agree):
     for path in ("/admin/telemetry", "/admin/adoption", f"/admin/adoption/users/{ANALYST_ID}"):
         html = _admin_page(agree, path)
         assert "if (v == null) return" in html, f"{path} does not distinguish null from zero"
+
+
+# ---------------------------------------------------------------------------
+# Cost is keyed on `users.id`; the adoption numbers beside it match
+# `user_id OR username`, so a legacy session (ingested before the v45 backfill,
+# `user_id IS NULL`) counts toward the tokens but cannot be priced. The card
+# must not claim those tokens were priced when they were not.
+# ---------------------------------------------------------------------------
+
+
+def test_drill_down_reports_how_many_sessions_the_cost_could_not_price(agree):
+    """`cost_unpriced_sessions` is the gap between the sessions the tokens
+    counted and the ones pricing could attribute. It is always present and
+    never negative, so the template can branch on it without guessing."""
+    d = _adoption_user(agree)
+    assert "cost_unpriced_sessions" in d
+    assert isinstance(d["cost_unpriced_sessions"], int)
+    # The seeded sessions all carry a user_id, so pricing covers them all.
+    assert d["cost_unpriced_sessions"] == 0
+
+    # Now add the row this field exists for: a pre-v45 session with no
+    # user_id, attributable only by the email local-part. The adoption read
+    # counts it (`user_id = :uid OR username = :uname`); pricing cannot.
+    before_sessions, before_cost = d["sessions"], d["cost_usd"]
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+            " processor_version) "
+            "VALUES (?, ?, ?, NULL, ?, current_timestamp - INTERVAL 1 HOUR, "
+            "        60, 60, 1, 1, 0, 5, 7, 0, 0, 1)",
+            [f"{ANALYST_ID}/legacy.jsonl", "s-an-legacy", ANALYST_EMAIL.split("@")[0], MODEL],
+        )
+    finally:
+        conn.close()
+
+    after = _adoption_user(agree)
+    assert after["sessions"] == before_sessions + 1, "the legacy session must count toward activity"
+    assert after["cost_unpriced_sessions"] == 1, "and must be reported as something pricing missed"
+    # The whole point: the tokens grew, the cost did not.
+    assert after["tokens"] > d["tokens"]
+    assert after["cost_usd"] == pytest.approx(before_cost, abs=USD)
+
+
+def test_cost_card_stops_claiming_priced_when_sessions_are_unpriced(agree):
+    """The sub-label used to read "those tokens, priced" unconditionally —
+    false exactly when it mattered. It now branches on the count above."""
+    html = _admin_page(agree, f"/admin/adoption/users/{ANALYST_ID}")
+    assert 'id="k-cost-sub"' in html, "the sub-label must be addressable to be corrected"
+    assert "cost_unpriced_sessions" in html
+    assert "not priced" in html

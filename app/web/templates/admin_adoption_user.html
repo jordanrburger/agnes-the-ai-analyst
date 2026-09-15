@@ -107,7 +107,7 @@
     <div class="obs-kpi"><span class="obs-kpi-label">Sessions</span><span class="obs-kpi-value" id="k-sessions">—</span><span class="obs-kpi-sub" id="k-days">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Prompts</span><span class="obs-kpi-value" id="k-prompts">—</span><span class="obs-kpi-sub">user messages</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Tokens</span><span class="obs-kpi-value" id="k-tokens">—</span><span class="obs-kpi-sub">in + out + cache</span></div>
-    <div class="obs-kpi"><span class="obs-kpi-label">Cost</span><span class="obs-kpi-value" id="k-cost">—</span><span class="obs-kpi-sub">those tokens, priced</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Cost</span><span class="obs-kpi-value" id="k-cost">—</span><span class="obs-kpi-sub" id="k-cost-sub">those tokens, priced</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Tool calls</span><span class="obs-kpi-value" id="k-tools">—</span><span class="obs-kpi-sub" id="k-errs">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Distinct skills</span><span class="obs-kpi-value" id="k-dskills">—</span><span class="obs-kpi-sub">used</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Distinct tools</span><span class="obs-kpi-value" id="k-dtools">—</span><span class="obs-kpi-sub">used</span></div>
@@ -190,6 +190,14 @@
     $('k-prompts').textContent  = fmtN(d.prompts);
     $('k-tokens').textContent   = fmtN(d.tokens);
     $('k-cost').textContent     = fmtUsd(d.cost_usd);
+    // Pricing is keyed on users.id; the token count beside it also includes
+    // legacy sessions matched by username alone. When those exist the figure
+    // covers fewer sessions than the tokens do, and the sub-label has to say
+    // so rather than claim "those tokens, priced".
+    const unpriced = Number(d.cost_unpriced_sessions || 0);
+    $('k-cost-sub').textContent = unpriced
+      ? fmtN(unpriced) + ' legacy session' + (unpriced === 1 ? '' : 's') + ' not priced'
+      : 'those tokens, priced';
     $('k-tools').textContent    = fmtN(d.tool_calls);
     $('k-errs').textContent     = fmtN(d.tool_errors) + ' errors';
     $('k-dskills').textContent  = fmtN(d.distinct_skills);

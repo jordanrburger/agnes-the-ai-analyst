@@ -239,7 +239,10 @@ def adoption_top_users(
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
         # Keyed on `users.id`, like the drill-down. A row matched only by an
-        # email local-part has no user_id and therefore no attributable cost.
+        # email local-part has no user_id and therefore no attributable cost:
+        # `None` renders as an em dash, which is deliberately NOT `$0` — the
+        # spend is unknown, not zero. The drill-down reports the same gap as a
+        # session count (`cost_unpriced_sessions`).
         r["cost_usd"] = usage_stats.cost_usd_for_user(r["user_id"], days) if r.get("user_id") else None
     return {"window": window, "rows": rows}
 
@@ -278,11 +281,27 @@ def adoption_user_kpis(
     ``cost_usd`` comes from the shared read model, keyed on ``users.id`` — the
     same computation behind that user's own /me/activity, so the admin view and
     the analyst view of one person's spend cannot drift apart.
+
+    That key is NARROWER than the one the numbers beside it use: the adoption
+    rows match ``user_id OR username`` so that legacy sessions ingested before
+    the v45 backfill (``user_id IS NULL``, username = the email local-part)
+    still count toward this person's activity. Pricing cannot follow them —
+    there is no id to attribute the spend to — so a user with legacy sessions
+    would otherwise read as tokens over N sessions priced over fewer, with
+    nothing on the card saying so. ``cost_unpriced_sessions`` is that
+    difference, measured with the SAME query and predicate (a second call with
+    an unmatchable username isolates the id-only population), and is ``0`` for
+    everyone whose sessions all carry an id. A non-zero value means
+    ``cost_usd`` understates the tokens next to it.
     """
     window = _norm_window(window)
     target = _resolve(user_id)
     username = _username_for_user(target)
     k = usage_repo().adoption_user_kpis(_cutoff(window), user_id, username)
+    # `username=""` cannot match a stored username, so this is the same read
+    # restricted to rows that carry a user_id — exactly what pricing covers.
+    id_only = usage_repo().adoption_user_kpis(_cutoff(window), user_id, "")
+    unpriced = max(0, int(k.get("sessions") or 0) - int(id_only.get("sessions") or 0))
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
         "window": window,
@@ -292,6 +311,7 @@ def adoption_user_kpis(
         "active_hours": _hours(k["active_seconds"]),
         "wall_hours": _hours(k["wall_seconds"]),
         "cost_usd": usage_stats.cost_usd_for_user(user_id, _since_days(window)),
+        "cost_unpriced_sessions": unpriced,
         **k,
     }
 
