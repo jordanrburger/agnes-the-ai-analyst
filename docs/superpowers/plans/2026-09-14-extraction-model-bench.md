@@ -1009,7 +1009,7 @@ git commit -m "bench: score and report per document, not only in aggregate"
 
 **Interfaces:**
 - Consumes: everything above.
-- Produces: `python -m scripts.bench_extraction run --corpus PATH [--gold PATH] --models a,b,c`; `... gold bootstrap --corpus PATH --models a,b --out PATH`; `... gold verify --gold PATH`.
+- Produces: `python -m scripts.bench_extraction run --corpus PATH [--gold PATH] --models a,b,c`; `... gold bootstrap --corpus PATH --models a,b --out PATH`; `... gold verify --corpus PATH --gold PATH`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1039,11 +1039,18 @@ def test_shipped_registry_declares_only_public_model_identifiers():
             assert marker not in blob, f"model {key!r} carries a non-public reference"
 
 
-def test_corpus_argument_is_required():
+def test_corpus_argument_is_required_on_every_subcommand():
+    """`gold verify` needs the documents too: accept() checks every quote
+    against the production gate, which cannot run without them."""
     from scripts.bench_extraction.__main__ import main
 
-    with pytest.raises(SystemExit):
-        main(["run", "--models", "gliner25"])
+    for argv in (
+        ["run", "--models", "gliner25"],
+        ["gold", "bootstrap", "--models", "gliner25", "--out", "g.json"],
+        ["gold", "verify", "--gold", "g.json"],
+    ):
+        with pytest.raises(SystemExit):
+            main(argv)
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -1079,9 +1086,9 @@ models:
     attr_confidence: 0.5
 ```
 
-Rework `__main__.py` around three subcommands. `run` loads the corpus via `load_document_corpus` when `--corpus` names a directory of documents, builds each requested model through `build_arm`, runs them, scores with `score` plus `score_per_document`, and writes the report. `gold bootstrap` runs the named models and writes candidates through `merge_gold`. `gold verify` walks unreviewed facts disagreement-first, calling `accept` on each, and writes the file through `finalize` when done.
+Rework `__main__.py` around three subcommands. `run` loads the corpus via `load_document_corpus` when `--corpus` names a directory of documents, builds each requested model through `build_arm`, runs them, scores with `score` plus `score_per_document`, and writes the report. `gold bootstrap` runs the named models and writes candidates through `merge_gold`. `gold verify` walks unreviewed facts disagreement-first, calling `accept` on each, and writes the file through `finalize` when done. **`gold verify` requires `--corpus` as well as `--gold`**: `accept(fact, *, docs)` checks every quote against the production verbatim gate, which needs the documents themselves — a verify command that could not load them could not perform the one check it exists for.
 
-`--corpus` is **required** on `run` and on `gold bootstrap`, with no default. `--models` defaults to nothing and must be given. Keep the existing ontology hard gate (`assert_renderings_agree`) before any run starts.
+`--corpus` is **required** on all three subcommands — `run`, `gold bootstrap` and `gold verify` — with no default. `--models` defaults to nothing and must be given. Keep the existing ontology hard gate (`assert_renderings_agree`) before any run starts.
 
 **A model that fails on every document fails the run loudly** — a silent zero is indistinguishable from "extracted nothing", which is the failure this project keeps meeting. A model failing on *some* documents is counted and the run continues.
 
