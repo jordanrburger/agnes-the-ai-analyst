@@ -789,17 +789,18 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
-    def test_a_concurrent_successful_delivery_cannot_race_the_failed_delivery_nudge(self, two_gateways, monkeypatch):
-        """Devin Review on #2460 (round 3): the failed-delivery handler's
-        check-then-notify (`pending_confirmation is not None` → `send_json`)
-        spans an `await` on a Slack network call. Without serialization, a
-        DIFFERENT message for the same session could resolve the stall via
-        `_deliver_local_user_message` while that network call is still in
-        flight — posting a stale "continue" moments after the turn actually
-        resumed. Both sides now take `live._stdin_lock` around their
-        critical section (the clear, and the check+send), so this proves the
-        invariant that makes the race impossible: a second delivery attempt
-        MUST block while the first is still mid-notification, not race it."""
+    def test_a_slow_failed_delivery_nudge_does_not_block_other_runner_input(self, two_gateways, monkeypatch):
+        """Devin Review on #2460 (round 4): round 3 made the failed-delivery
+        handler hold `live._stdin_lock` across its Slack `send_json` call to
+        close a stale-nudge race — but that lock also serializes every OTHER
+        write to this session's runner (a legitimate "continue" or "cancel"
+        arriving on any path), so a slow Slack round trip blocked them for
+        up to its full HTTP timeout. A real availability regression to
+        prevent one rare, low-harm stale reminder. The read of
+        `pending_confirmation` still happens under the lock (so it can never
+        observe a torn state), but the network call itself must NOT — this
+        proves a concurrent direct delivery is free to proceed the moment
+        the (synchronous) read finishes, without waiting on Slack at all."""
         mgr_a, mgr_b = two_gateways
 
         class FlakyStdinHandle(FakeHandle):
@@ -864,21 +865,24 @@ class TestCrossGatewayRouting:
                 _as_gateway(monkeypatch, "gw-a")
                 await _wait_until(lambda: entered_send.is_set())
                 # The forwarded message's failure handler is now blocked
-                # INSIDE send_json, holding live._stdin_lock.
+                # INSIDE send_json (the Slack HTTP call) — but it already
+                # released live._stdin_lock before starting it.
 
                 b_task = asyncio.create_task(mgr_a._deliver_local_user_message(live_a, "hi"))
-                await asyncio.sleep(0.05)
-                assert not b_task.done(), "a second delivery must block while the first holds the lock"
-                assert live_a.pending_confirmation is not None, "B has not run yet — nothing resolved it"
+                await asyncio.wait_for(b_task, timeout=1.0)
+                assert live_a.pending_confirmation is None, "B ran and resolved the stall without waiting on Slack"
 
                 release_send.set()
-                await b_task
                 await _wait_until(lambda: bool(posted))
             finally:
                 sink_mod.SlackSinkBridge = original
 
+            # A's notification still completes once its (slow) Slack call is
+            # released — it was already in flight with the frame it read
+            # before B ran, so it posts the accepted redundant reminder
+            # rather than the field's now-current (cleared) value.
             assert posted, "A's queued notification completes once released"
-            assert live_a.pending_confirmation is None, "B's message ran after A released the lock and resolved it"
+            assert posted[0]["type"] == "confirmation_required"
 
             await mgr_a.kill(chat_id, reason="test_done")
 

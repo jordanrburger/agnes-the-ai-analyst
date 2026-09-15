@@ -3633,13 +3633,18 @@ class ChatManager:
                 # Cleared HERE, still inside `_stdin_lock`, rather than after
                 # the lock is released (Devin Review on #2460, round 3): the
                 # forwarded-delivery-failure path in `_inbound_consumer_loop`
-                # takes the same lock around its own check-then-notify of
-                # this exact field specifically so the two can never
-                # interleave — a successful delivery on one message and a
-                # failure-triggered Slack nudge for another can otherwise
-                # race across the `send_json` await, posting a stale
-                # "continue" moments after a different message already
-                # resumed the turn.
+                # takes the same lock around its own read of this exact
+                # field, so that read can never observe a half-updated
+                # state. It does NOT fully close the race against that
+                # path's Slack notification — round 4 moved the actual
+                # `send_json` back OUTSIDE the lock (holding a runner's
+                # stdin lock across an external HTTP call blocked every
+                # other write to this session for the length of a Slack
+                # round trip, a worse regression than the rare stale nudge
+                # it prevented) — so a message can still resolve the stall
+                # in the narrow gap between that read and the Slack request
+                # actually landing. Accepted: worst case is one redundant
+                # "continue" reminder, never a missed one.
                 live.pending_confirmation = None
         except Exception:
             # The message never reached the runner. `turn_in_flight` and
@@ -4472,24 +4477,31 @@ class ChatManager:
                         # Replay it now rather than leave the thread silent
                         # (Devin Review on #2460, round 2).
                         #
-                        # Held under `live._stdin_lock` — the same lock
-                        # `_deliver_local_user_message` now clears
-                        # `pending_confirmation` under, still inside its own
-                        # critical section (Devin Review on #2460, round 3):
-                        # without it, a DIFFERENT message for this same
-                        # session could resolve the stall concurrently with
-                        # the `send_json` network call below, and this
-                        # branch would still post a now-stale "continue"
-                        # moments after the turn actually resumed. Taking
-                        # the lock here makes the check-then-notify atomic
-                        # with respect to every path that can clear the
-                        # field.
+                        # The READ is taken under `live._stdin_lock` — the
+                        # same lock `_deliver_local_user_message` clears
+                        # `pending_confirmation` under — so it can never
+                        # observe a half-resolved state. The SEND runs
+                        # outside the lock (Devin Review on #2460, round 4):
+                        # round 3 held the lock across this network call too,
+                        # but `send_json` is an external Slack HTTP request,
+                        # and `_stdin_lock` also serializes every OTHER
+                        # write to this session's runner (a legitimate
+                        # "continue" or "cancel" arriving on any path) —
+                        # blocking those for the length of a Slack round trip
+                        # to prevent one rare, low-harm stale nudge trades a
+                        # real availability regression for a cosmetic one.
+                        # The narrow race this reopens (a message resolves
+                        # the stall in the gap between the read below and
+                        # `send_json` actually landing) is accepted: at
+                        # worst it posts one redundant "continue" reminder,
+                        # never a missed one and never a blocked runner.
                         async with live._stdin_lock:
-                            if rebuilt_slack_sink is not None and live.pending_confirmation is not None:
-                                with contextlib.suppress(Exception):
-                                    await rebuilt_slack_sink.send_json(
-                                        {**live.pending_confirmation, "attended": _approval_attended(live)}
-                                    )
+                            frame_to_notify = live.pending_confirmation
+                        if rebuilt_slack_sink is not None and frame_to_notify is not None:
+                            with contextlib.suppress(Exception):
+                                await rebuilt_slack_sink.send_json(
+                                    {**frame_to_notify, "attended": _approval_attended(live)}
+                                )
                     live.inbound_last_seq = seq
                 wake.clear()
                 try:
