@@ -16,7 +16,12 @@ let package = Package(
         .process("Resources")
       ],
       swiftSettings: [
-        .swiftLanguageMode(.v5)
+        .swiftLanguageMode(.v5),
+        // Ruling 6: the language mode stays v5 so reviewed files are not
+        // churned, but the diagnostic is on so the new transport/model files
+        // can be held to complete concurrency checking. See
+        // StrictConcurrencyTests.
+        .enableExperimentalFeature("StrictConcurrency"),
       ]
     ),
     .executableTarget(
