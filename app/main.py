@@ -607,6 +607,7 @@ from app.api.upload import router as upload_router
 from app.api.scripts import router as scripts_router
 from app.api.settings import router as settings_router
 from app.api.catalog import router as catalog_router
+from app.api.library import router as library_router
 from app.api.telegram import router as telegram_router
 from app.api.access import router as access_router, me_router as me_access_router
 from app.api.me import router as me_router
@@ -3165,6 +3166,7 @@ def create_app() -> FastAPI:
     app.include_router(scripts_router)
     app.include_router(settings_router)
     app.include_router(catalog_router)
+    app.include_router(library_router)
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(admin_bigquery_test_router)

@@ -1211,6 +1211,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/knowledge/digests": "exempt:ui_support",
     "GET /api/knowledge/digests/{digest_id}/content": "knowledge.digest_download",
     "GET /api/knowledge/search": "knowledge.search",
+    # -- app.api.library --
+    # Same posture as `GET /library` above: the same rows, over REST, for
+    # the same authorization context (spec 2026-09-15 desktop-web IA
+    # parity §2.3) — no content beyond what the page already renders to
+    # this caller.
+    "GET /api/library": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:static",

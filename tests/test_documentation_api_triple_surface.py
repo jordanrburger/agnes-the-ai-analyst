@@ -1073,6 +1073,13 @@ _EXEMPT: dict[str, str] = {
         "If an `agnes admin simulate <user>` CLI ever lands, this should "
         "join its cohort rather than stay exempt"
     ),
+    "/api/library": (
+        "the unified Library read surface (spec 2026-09-15 desktop-web IA "
+        "parity §5.1, Task 2 of the server/CLI plan). `agnes library list` "
+        "already covers the CLI leg; the matching MCP tool lands in Task 13 "
+        "of the same plan, alongside its library_add/library_remove "
+        "siblings — this entry moves to _COHORT once that tool is registered"
+    ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "
         "remainder) — admin-only, /admin/access's own security action on "

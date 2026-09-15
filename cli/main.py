@@ -65,6 +65,7 @@ from cli.commands.docs import docs_app
 from cli.commands.collections import collections_app
 from cli.commands.facts import facts_app
 from cli.commands.issue import issue_app
+from cli.commands.library import library_app
 from cli.commands.config import config_app
 from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
@@ -346,6 +347,7 @@ app.add_typer(store_app, name="store")
 app.add_typer(my_stack_app, name="my-stack")
 app.add_typer(marketplace_app, name="marketplace")
 app.add_typer(stack_app, name="stack")
+app.add_typer(library_app, name="library")
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
 # (docs/api-reference.md), and the server itself prints `agnes mcp my-secret
 # set <source-id>` as the remedy for a missing credential — hiding the group

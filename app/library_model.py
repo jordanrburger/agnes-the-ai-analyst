@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.auth_context import AuthContext
+from app.cursor import decode_cursor, encode_cursor
 from app.web import vocabulary
 
 logger = logging.getLogger(__name__)
@@ -804,12 +805,26 @@ def _validate_filter_token(token: str) -> None:
     row — never folded into a per-row predicate. A per-row check can be
     short-circuited by `all()`/an empty candidate set, which is exactly the
     failure mode that let an unsupported filter silently return an empty
-    result instead of raising (N2, fix round 2)."""
+    result instead of raising (N2, fix round 2).
+
+    `kind=<v>` is checked against `LIBRARY_DISPATCH`'s own keys — the exact
+    wire-kind vocabulary (`data_package`, `memory_domain`, `files`,
+    `data_app`, `recipe`, `skill`, `plugin`, `agent_template`) — rather than
+    accepted unconditionally: a caller filtering on a kind that does not
+    exist got an unfiltered result back, indistinguishable from "matched
+    everything" (D1, ledger fix round 2)."""
     if token in _FIXED_FILTER_TOKENS:
         return
     if token.startswith("kind="):
-        return
-    raise UnsupportedLibraryQueryError(f"unsupported_filter:{token}")
+        kind = token.split("=", 1)[1]
+        if kind in LIBRARY_DISPATCH:
+            return
+        raise UnsupportedLibraryQueryError(
+            f"unsupported_filter:{token} (allowed kinds: {', '.join(sorted(LIBRARY_DISPATCH))})"
+        )
+    raise UnsupportedLibraryQueryError(
+        f"unsupported_filter:{token} (allowed: {', '.join(_FIXED_FILTER_TOKENS)}, kind=<kind>)"
+    )
 
 
 def _row_matches_filter(c: dict, token: str) -> bool:
@@ -864,13 +879,42 @@ def _sort_rows(rows: list, sort: str | None) -> list:
     return sorted(rows, key=_SORT_KEY_FNS[sort], reverse=_SORT_REVERSE[sort])
 
 
+#: `tab` closed vocabulary — the two keys `_SECTION_TAB` ever maps a section
+#: onto (spec 5.1). Module-level tuple, not the local copy `build_library_
+#: model` redefines for its own grouping loop, so a query can be validated
+#: before that loop exists.
+_VALID_TABS = (_TAB_KNOWLEDGE, _TAB_CAPABILITIES)
+
+#: `section` closed vocabulary — every section key the Library can ever
+#: group a row into (`_SECTION_ORDER`, module-level).
+_VALID_SECTIONS = tuple(_SECTION_ORDER)
+
+
+def _validate_tab(tab: str | None) -> None:
+    """Raises for a `tab` value outside the closed vocabulary (D1, ledger fix
+    round 2): an unrecognized `tab` used to filter every section out and
+    return an empty result indistinguishable from "you have nothing"."""
+    if tab is not None and tab not in _VALID_TABS:
+        raise UnsupportedLibraryQueryError(f"unsupported_tab:{tab} (allowed: {', '.join(_VALID_TABS)})")
+
+
+def _validate_section(section: str | None) -> None:
+    """Raises for a `section` value outside the closed vocabulary (D1, same
+    failure mode as `_validate_tab`)."""
+    if section is not None and section not in _VALID_SECTIONS:
+        raise UnsupportedLibraryQueryError(f"unsupported_section:{section} (allowed: {', '.join(_VALID_SECTIONS)})")
+
+
 def _validate_query(query: LibraryQuery) -> None:
-    """Every `filters`/`sort` value checked against its closed vocabulary
-    ONCE, before any row is touched — independent of how many rows match
-    (or whether any do). The single call site `build_library_model` makes
-    at the top of its query-handling, so an unsupported value always
-    raises, never silently no-ops because the candidate set was empty or a
-    short-circuiting `all()` never evaluated it."""
+    """Every `tab`/`section`/`filters`/`sort` value checked against its
+    closed vocabulary ONCE, before any row is touched — independent of how
+    many rows match (or whether any do). The single call site
+    `build_library_model` makes at the top of its query-handling, so an
+    unsupported value always raises, never silently no-ops because the
+    candidate set was empty or a short-circuiting `all()` never evaluated
+    it."""
+    _validate_tab(query.tab)
+    _validate_section(query.section)
     for token in query.filters:
         _validate_filter_token(token)
     _validate_sort(query.sort)
@@ -2515,15 +2559,23 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # authorized to see. A positive limit is clamped to `LIBRARY_MAX_PAGE_
     # SIZE` — Task 2's API/CLI apply `LIBRARY_DEFAULT_PAGE_SIZE` themselves
     # when the caller passes none, so only the ceiling is enforced here.
+    #
+    # The cursor is opaque (`app.cursor`), not a bare offset string, so a
+    # client can never build its own and skip the validation the decoder
+    # does. `GET /api/library` decodes it a second time, ahead of this call,
+    # purely to turn a malformed one into a typed 400 before any row work
+    # happens — this decode is what actually drives the slice, and a junk
+    # cursor here fails soft to offset 0 rather than crashing the web route,
+    # whose own call never sets one.
     try:
-        _offset = max(0, int(query.cursor)) if query.cursor else 0
+        _offset = decode_cursor(query.cursor)
     except ValueError:
         _offset = 0
     _limit = min(query.limit, LIBRARY_MAX_PAGE_SIZE) if query.limit and query.limit > 0 else 0
     if _limit > 0:
         page_slice = flat_ordered[_offset : _offset + _limit]
         _next_offset = _offset + _limit
-        next_cursor = str(_next_offset) if _next_offset < len(flat_ordered) else None
+        next_cursor = encode_cursor(_next_offset) if _next_offset < len(flat_ordered) else None
     else:
         page_slice = flat_ordered[_offset:] if _offset else flat_ordered
         next_cursor = None
