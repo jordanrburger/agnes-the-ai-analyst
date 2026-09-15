@@ -1501,9 +1501,19 @@ class TestRailHelpMenuAndAccountMenu:
         ):
             body = css.split(panel, 1)[1].split("}", 1)[0]
             assert "z-index: var(--rail-z-popover)" in body, panel
-        inflow = css.split('html[data-ui-layout="rail"] .rail-getstarted-panel {', 1)[1].split("}", 1)[0]
-        assert "z-index" not in inflow, "the in-flow disclosure must not claim a layer"
-        assert "position: static" in inflow
+        # The onboarding steps open BESIDE the column now, exactly as Help
+        # does, so they are a popover again and carry the popover layer. The
+        # rule this replaced required the opposite, from the build where the
+        # panel expanded in flow. That was the wrong lesson from a real bug:
+        # the original popover opened upward IN PLACE, over the column, which
+        # covered the conversation list and put a card under the pointer on the
+        # way to Help. Going in-flow fixed both and charged the column for it —
+        # opening the checklist cut the conversation list from six rows to
+        # four. Sideways fixes both and charges nothing, because the panel is
+        # not in the column. What the scale still forbids is a THIRD value.
+        body = css.split('html[data-ui-layout="rail"] .rail-getstarted-panel {', 1)[1].split("}", 1)[0]
+        assert "z-index: var(--rail-z-popover)" in body
+        assert "left: calc(100% + 6px)" in body, "it must open beside the rail, not over it"
 
     def test_report_a_problem_has_exactly_one_home(self, web_client, admin_cookie, monkeypatch):
         """It was a rail foot row and an account-menu item at once, both wired
@@ -2205,10 +2215,18 @@ class TestRailChatsDestination:
         )
         rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
-        # The count rides on the Admin row…
-        assert 'class="rail-i-count"' in rail
+        # The count rides on a row that NAMES the task…
+        assert 'class="rail-i rail-setup"' in rail
+        assert ">Finish setup<" in rail
         assert ">4</span>" in rail
-        assert 'aria-label="Admin — 4 setup steps left"' in rail
+        assert 'aria-label="Finish setup — 4 steps left"' in rail
+        # …and never as a bare numeral on the Admin row, which is the shape it
+        # had for one build. A digit beside a navigation item means unread mail
+        # everywhere else in software, so it could not say what it counted, and
+        # it decorated a permanent destination with a temporary condition.
+        admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
+        assert "rail-i-count" not in admin_row, "the count must not ride on Admin"
+        assert "setup step" not in admin_row
         # …and the card, its dismissal and its restore entry are all gone.
         for gone in ("railSetupChain", "rail-setupchain", "data-setupchain-skip", "rail-restart-setupchain"):
             assert gone not in rail, gone

@@ -730,8 +730,7 @@
        inventory both surfaces read. Active on the whole `/admin` subtree,
        since every one of those pages IS this destination. #}
     <div class="rail-admin">
-        <a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin"
-           {% if _setup_chain and _setup_chain.remaining %}aria-label="Admin — {{ _setup_chain.remaining }} setup step{{ 's' if _setup_chain.remaining != 1 else '' }} left"{% endif %}>
+        <a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin">
             {# The cog's every command after the moveto is RELATIVE, so the
                start y is what centres the whole outline: at the original 4.3 it
                ran 3.35 -> 24.45 (centre 13.9), i.e. 1.9 low — clipped at the
@@ -739,20 +738,14 @@
                2.4 puts it at 1.45 -> 22.55, matching the x extent exactly. #}
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10.3 2.4a2 2 0 0 1 3.4 0l.6 1a2 2 0 0 0 2.2.9l1.1-.3a2 2 0 0 1 2.4 2.4l-.3 1.1a2 2 0 0 0 .9 2.2l1 .6a2 2 0 0 1 0 3.4l-1 .6a2 2 0 0 0-.9 2.2l.3 1.1a2 2 0 0 1-2.4 2.4l-1.1-.3a2 2 0 0 0-2.2.9l-.6 1a2 2 0 0 1-3.4 0l-.6-1a2 2 0 0 0-2.2-.9l-1.1.3a2 2 0 0 1-2.4-2.4l.3-1.1a2 2 0 0 0-.9-2.2l-1-.6a2 2 0 0 1 0-3.4l1-.6a2 2 0 0 0 .9-2.2l-.3-1.1a2 2 0 0 1 2.4-2.4l1.1.3a2 2 0 0 0 2.2-.9l.6-1Z" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.5"/></svg>
             <span class="rail-i-label">Admin</span>
-            {# The chain's remaining count, and only while there is one.
-               A count rather than a dot, deliberately. A dot says "something":
-               it cannot show movement and cannot be finished, so on a chain
-               whose steps are readings of LIVE instance state — and which can
-               therefore regress — it becomes permanent furniture within a week.
-               A number that falls as the work lands is the difference between a
-               signal and an ornament.
-               It rides inside `.rail-i`, so the collapsed strip hides it with
-               every other label: a badge on a 56px icon reads as an unread
-               notification, which is a different promise from "your instance is
-               not finished". The row's `aria-label` carries it in full there. #}
-            {% if _setup_chain and _setup_chain.remaining %}
-            <span class="rail-i-count" aria-hidden="true">{{ _setup_chain.remaining }}</span>
-            {% endif %}
+            {# No count rides here. It did for one build, and a bare numeral
+               next to a navigation row has exactly one established meaning —
+               unread things waiting for you, as in every mail and chat client —
+               which is not what "your instance is not finished setting up" is.
+               The number could not explain itself, and the row it decorated is
+               a permanent destination that will outlive setup by years.
+               Unfinished setup is a TASK, so it gets its own row that says so
+               and then goes away: see `.rail-setup` further down. #}
         </a>
     </div>
     {% elif session.user.is_admin_paused %}
@@ -992,6 +985,47 @@
        script. A count that is already quiet needs no dismissal, and a
        dismissible signal for work that still has to happen is how the old card
        ended up with a second menu entry to bring it back. #}
+
+{# ── Finish setup ─────────────────────────────────────────────────────────
+   Admin-only, and only while the instance has setup left. A TASK row, not a
+   destination: it names the job, carries how much of it is left, and is gone
+   the moment the chain completes.
+
+   It replaces a bare count that sat on the Admin row. That count could not say
+   what it counted — a numeral beside a nav item reads as unread mail
+   everywhere else in software — and it decorated a permanent destination with
+   a temporary condition. Naming the task fixes both: "3" means nothing next to
+   "Admin" and means one obvious thing next to "Finish setup".
+
+   The count can genuinely reach zero: all six steps (connect a source, choose
+   tables, group tables, invite people, share a package, simulate a person) are
+   things an admin actually does, so this row has a real end state rather than
+   being an indicator that lives forever. That check is the point — an
+   unfinishable counter is the exact bug removed from the analyst checklist.
+
+   Deliberately OUTSIDE the `onboarding_enabled()` gate below. That switch
+   is the operator's kill switch for the ANALYST walkthrough, and silencing
+   that must never silence an admin's own instance setup — two audiences,
+   two jobs, one switch that owns only the first. It sat inside the gate
+   for one run and tests/test_onboarding_switch.py caught it.
+
+   It leads to /admin, which renders the chain in full: each step's state, its
+   link, and what it unblocks. The rail carries the prompt, the destination
+   carries the work. #}
+{% if _setup_chain and _setup_chain.remaining %}
+<a class="rail-i rail-setup" href="/admin"
+   aria-label="Finish setup — {{ _setup_chain.remaining }} step{{ 's' if _setup_chain.remaining != 1 else '' }} left">
+    {# A checklist, not a second cog. The row sits directly under Admin, and
+       two gear-shaped glyphs in adjacent rows say "settings" twice instead of
+       telling them apart — this one is a list of things still to do, and the
+       ticked first line is what says so at 18px. #}
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 6.5 1.8 1.8L8 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 7h10M3 12.5h5m3 0h10M3 18h5m3 0h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <span class="rail-i-label">Finish setup</span>
+    {# aria-hidden: the row's own label above already speaks the number in a
+       sentence, so announcing the bare digit again would just say "3" twice. #}
+    <span class="rail-i-count" aria-hidden="true">{{ _setup_chain.remaining }}</span>
+</a>
+{% endif %}
 
     {# `onboarding_enabled()` (features.onboarding_enabled) is the operator's
        kill switch: off, this whole card goes — not hidden with a class, not

@@ -237,8 +237,8 @@ def test_off_the_admin_setup_chain_is_untouched(web_client, admin_cookie, monkey
     )
     monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
     html = _rail(web_client, admin_cookie)
-    assert "rail-i-count" in html, "the admin setup count is not part of this switch"
-    assert "3 setup steps left" in html, "the count lost its accessible name"
+    assert "rail-setup" in html, "the admin setup prompt is not part of this switch"
+    assert "Finish setup — 3 steps left" in html, "the prompt lost its accessible name"
 
 
 def test_the_journey_api_keeps_recording_while_the_ui_is_off(chat_rail, admin_cookie, monkeypatch):

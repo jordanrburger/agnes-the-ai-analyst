@@ -585,6 +585,21 @@ html[data-ui-layout="rail"] .rail-i-count {
     text-align: center;
 }
 
+/* ── "Finish setup" ───────────────────────────────────────────────────────
+   The admin's unfinished-instance prompt: a task row that names its job and
+   disappears at zero, where a bare count on the Admin row could not say what
+   it counted.
+
+   Styled as an ordinary `.rail-i` on purpose — no tint, no rule, no card. It
+   is a real row leading to a real destination, and dressing it up would put a
+   second accent in a column whose one tint means "where you are". What marks
+   it as temporary is that it is not always there. */
+html[data-ui-layout="rail"] .rail-setup .rail-i-count {
+    /* Slightly stronger ink than the neutral default: here the number is the
+       row's payload rather than a decoration on someone else's row. */
+    color: var(--ds-text);
+}
+
 /* On the active row the count has to stay legible against the accent tint. */
 html[data-ui-layout="rail"] .rail-i.on .rail-i-count {
     background: var(--ds-surface);
@@ -1787,24 +1802,42 @@ html[data-ui-layout="rail"] .rail-getstarted-panel {
        `.is-open` rule above can reveal it — a `[hidden]` reset was winning
        otherwise). */
     display: none;
-    position: static;
-    /* A sunken well, not a floating card: it is INSIDE the column now, so it
-       needs to read as a region of the sidebar rather than a surface on top of
-       one. No shadow and no stacking order at all — both only ever existed to
-       lift it off a column it no longer sits above. */
-    background: var(--ds-surface-sunken);
-    border-radius: 10px;
-    padding: 4px;
-    margin-top: 2px;
-    /* Bounded HARD, and the number is measured rather than chosen. The list is
-       the one flexible region in this column, so an in-flow disclosure is paid
-       for entirely out of it: uncapped, this panel is 342px and the
-       conversation list goes from 391px to 49px — a single row. You would be
-       trading your whole working set for a checklist.
-       At 240 the list keeps ~150px, which is four conversations, and the panel
-       scrolls for the rest. That is the honest split between "I can still see
-       my work" and "I can read the step I am on". */
-    max-height: min(32vh, 240px);
+    /* BESIDE the column, growing upward from its row — the same geometry the
+       Help menu uses one row above, so the two bottom-zone disclosures behave
+       identically instead of one flying out and one pushing the column around.
+
+       It was an in-flow sunken well for one build, and that was the wrong
+       lesson drawn from a real bug. The bug was that the panel USED to open
+       upward IN PLACE, over the column: it covered the conversation list and
+       it sat on a hover target, which is how moving the pointer toward Help
+       opened this card underneath it. Going in-flow did fix both, and paid for
+       it out of the only flexible region in the column — opening the checklist
+       cut the conversation list from six rows to four, so reading a step cost
+       you a third of your working set. Opening SIDEWAYS fixes the same two
+       things and costs the list nothing, because the panel is not in the
+       column at all.
+
+       The collapsed rail has done exactly this since it shipped (see the
+       icon-mode rule, which now only has to restate the left offset) and its
+       note already had the reason: out here it overlays the PAGE, not the
+       sidebar's own content. */
+    position: absolute;
+    left: calc(100% + 6px);
+    right: auto;
+    bottom: -6px;
+    width: 300px;
+    margin-top: 0;
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    border-radius: 12px;
+    box-shadow: var(--ds-shadow-lg);
+    padding: 6px;
+    z-index: var(--rail-z-popover);
+    /* Room for the whole list. In the column it was capped at 240px against
+       299px of content, so "Skip onboarding" — the one control that makes the
+       card go away — sat below a scroll line nobody had reason to look past.
+       Out here the cap only has to keep the panel inside a short viewport. */
+    max-height: min(70vh, 460px);
     overflow-y: auto;
 }
 
@@ -2256,6 +2289,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-full,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-count,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
@@ -2794,19 +2828,15 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        popover treatment is right, and it is right for the reason the expanded
        state is not: here it overlays the page, not the sidebar's own content. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-panel {
-        position: absolute;
+        /* Only the offset differs now — the expanded rail opens the same panel
+           the same way, so everything else is inherited from the base rule.
+           14, not the base's 6: the collapsed row's content box ends at 48px,
+           so `+6` would land the panel's left edge at 54, three pixels inside
+           the strip's own 55/56px border — a popover standing *in* the column
+           it is supposed to stand beside. `+14` lands at 62, which is where the
+           Help menu and the chat flyout open too, so all three share one edge. */
         left: calc(100% + 14px);
-        right: auto;
         bottom: 0;
-        width: 248px;
-        margin-top: 0;
-        background: var(--ds-surface);
-        border: 1px solid var(--ds-border);
-        border-radius: 12px;
-        box-shadow: var(--ds-shadow-lg);
-        padding: 6px;
-        z-index: var(--rail-z-popover);
-        max-height: min(70vh, 460px);
     }
 
     /* ── The `?` menu, flown out beside the strip ───────────────────────────
@@ -3210,6 +3240,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        still fading (and still stepping `visibility` behind it). */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-count,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
