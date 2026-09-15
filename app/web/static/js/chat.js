@@ -8902,17 +8902,27 @@ const ChatAttachments = (() => {
   // wiring for one reason: a file drop has a DEFAULT, and every default is
   // destructive here. Dropped on the page, the browser navigates to
   // ``file:///…`` and the conversation is gone; dropped on the textarea, some
-  // browsers insert the local path as text. So the page-level handler
-  // preventDefaults every file drag first and decides second — a drop the
-  // composer will not take is still a drop that must not leave the page.
+  // browsers insert the local path as text. So the page-level handler cancels
+  // every drop that really carries files — including the ones it then declines
+  // to take, because declining must not mean leaving the conversation.
 
   /** Does this drag carry FILES?
    *
-   *  A dragged text selection, a link, or an image dragged out of another page
-   *  is not an attachment and must keep its default behaviour (dropping text
-   *  into the composer is a real, useful gesture). ``types`` is the only thing
-   *  readable during ``dragover`` — the items' data stays protected until the
-   *  drop itself — which is why the test is written against it. */
+   *  A dragged text selection or link is not an attachment and must keep its
+   *  default behaviour — dropping text into the composer is a real, useful
+   *  gesture. ``types`` is the only thing readable during ``dragover`` (the
+   *  items' data stays protected until the drop itself), which is why the test
+   *  is written against it.
+   *
+   *  An image dragged out of another PAGE is the ambiguous case: that transfer
+   *  announces ``Files`` alongside ``text/uri-list`` and ``text/html``, and
+   *  whether real bytes follow at drop time is the browser's call — the file
+   *  is a promise it may decline to keep. Claiming it here is deliberate: an
+   *  attached image is what the gesture means, and the agent can open a file
+   *  where it cannot open a URL. But the claim is PROVISIONAL — ``_onDrop``
+   *  cancels nothing until it holds an actual file, so a transfer that
+   *  delivers none falls back to the browser and its URL still lands in the
+   *  composer. */
   function _dragHasFiles(dt) {
     if (!dt) return false;
     const types = dt.types ? Array.from(dt.types) : [];
@@ -8945,12 +8955,20 @@ const ChatAttachments = (() => {
   function _onDrop(e) {
     const dt = e.dataTransfer;
     if (!_dragHasFiles(dt)) return;
-    e.preventDefault();
     _dragDepth = 0;
     _setDragging(false);
-    if (!_dropTargetsComposer(e.target)) return;
     const files = filesFromTransfer(dt);
+    // Nothing is cancelled until there is a file in hand. A transfer can
+    // ANNOUNCE "Files" during dragover and produce none at drop — an image
+    // dragged out of another page, where the file is a promise the browser
+    // may decline to keep. Cancelling that drop would swallow the gesture
+    // whole: no attachment AND no URL in the composer either. Hand it back.
     if (!files.length) return;
+    // From here the drop IS files, so its default is the destructive one.
+    // Cancelled even when the composer will not take it — a drop meant for
+    // the upload dialog's own zone must not navigate away from the page.
+    e.preventDefault();
+    if (!_dropTargetsComposer(e.target)) return;
     if (_refusedForCoDrive()) return;
     const now = new Date();
     let added = 0;

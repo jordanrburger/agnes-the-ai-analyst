@@ -564,6 +564,41 @@ def test_a_drop_the_composer_will_not_take_still_never_navigates():
     assert out["calls"] == 0, "the dialog's own drop zone owns that drop"
 
 
+def test_a_transfer_that_promises_files_and_delivers_none_is_handed_back():
+    """An image dragged out of another PAGE announces ``Files`` next to
+    ``text/uri-list``, and the file behind it is a promise the browser may
+    decline to keep. Cancelling that drop would swallow the gesture whole — no
+    attachment, and no URL in the composer either — so nothing is cancelled
+    until an actual file is in hand."""
+    out = _run("""
+      const { prevented } = drag("drop", [], { types: ["Files", "text/uri-list", "text/html"] });
+      console.log(JSON.stringify({
+        prevented,
+        calls: calls.length,
+        marked: form.classList.contains("is-dragover"),
+      }));
+    """)
+    assert out["prevented"] is False, "the URL the transfer does carry must still reach the composer"
+    assert out["calls"] == 0
+    assert out["marked"] is False, "the highlight goes with the drop either way"
+
+
+def test_a_web_image_that_does_deliver_bytes_is_attached():
+    """The same mixed transfer WITH a file behind it: an attached image is what
+    the gesture means, and the agent can open a file where it cannot open a
+    URL."""
+    out = _run("""
+      (async () => {
+        const { prevented } = drag("drop", [png], { types: ["Files", "text/uri-list", "text/html"] });
+        const { ready } = await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({ prevented, calls: calls.length, ready: ready.length }));
+      })();
+    """)
+    assert out["prevented"] is True
+    assert out["calls"] == 1
+    assert out["ready"] == 1
+
+
 def test_drop_in_a_co_drive_session_is_refused_with_the_same_reason_as_paste():
     out = _run("""
       ChatAttachments.setCoDrive(true);
