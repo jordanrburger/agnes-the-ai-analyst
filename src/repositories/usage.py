@@ -895,52 +895,6 @@ class UsageRepository:
             for (sf, sid, st, pm, i, o, cr, cc, tt) in rows
         ]
 
-    def tokens_by_model_for_users(self, since, user_ids: list) -> list[dict]:
-        """Windowed per-model token sums for one or more users, in ONE query.
-
-        Exists because the windowed by-model read used to be a Python fold
-        over each user's FULL session list — fine for one user's own page,
-        ruinous for a leaderboard that repeated it per row (Devin Review on
-        #2375: ~3-4 reads per row, one of them unpaginated, up to 100 rows).
-
-        Keyed on ``user_id`` only, like every pricing read: a legacy row with
-        no id has no user to attribute spend to. Rows are grouped by
-        ``(user_id, primary_model)`` because prices are per model, and a
-        caller that needs one number sums the priced groups rather than
-        pricing a lump total.
-        """
-        if not user_ids:
-            return []
-        placeholders = ", ".join("?" for _ in user_ids)
-        rows = self.conn.execute(
-            f"""
-            SELECT user_id, primary_model,
-                   COALESCE(SUM(input_tokens), 0),
-                   COALESCE(SUM(output_tokens), 0),
-                   COALESCE(SUM(cache_read_tokens), 0),
-                   COALESCE(SUM(cache_creation_tokens), 0),
-                   COUNT(*)
-              FROM usage_session_summary
-             WHERE started_at >= ?
-               AND user_id IN ({placeholders})
-               AND {self.REAL_SESSION_PREDICATE}
-            GROUP BY user_id, primary_model
-            """,
-            [since, *user_ids],
-        ).fetchall()
-        return [
-            {
-                "user_id": r[0],
-                "model": r[1],
-                "input": int(r[2] or 0),
-                "output": int(r[3] or 0),
-                "cache_read": int(r[4] or 0),
-                "cache_creation": int(r[5] or 0),
-                "sessions": int(r[6] or 0),
-            }
-            for r in rows
-        ]
-
     def tokens_totals(self, user_id: str) -> dict:
         row = self.conn.execute(
             """
