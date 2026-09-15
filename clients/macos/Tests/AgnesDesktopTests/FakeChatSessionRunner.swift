@@ -102,6 +102,25 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
     }
   }
 
+  /// Waits until `start(launch:)` has been called at least `count` times, or
+  /// gives up after a bounded number of scheduling turns.
+  ///
+  /// `waitUntilStarted()` alone is not enough for a detach-then-relaunch on
+  /// the SAME fake runner (one runner instance is reused across a whole
+  /// conversation switch in `ChatModelTests`, since `runnerFactory` always
+  /// returns the same box): it only checks whether *some* continuation
+  /// exists, which is already true from a still-live previous connection at
+  /// the moment a caller triggers the next one. Waiting for the start count
+  /// to advance instead distinguishes the next connection's continuation
+  /// from the one just torn down.
+  func waitUntilStartCount(atLeast count: Int, maxAttempts: Int = 10_000) async {
+    var attempts = 0
+    while lock.withLock({ starts < count }), attempts < maxAttempts {
+      await Task.yield()
+      attempts += 1
+    }
+  }
+
   /// Emits one raw protocol line, decoded by the production decoder.
   func emitLine(_ jsonl: String) {
     emit(ChatRecordDecoder.decode(line: Data(jsonl.utf8)))

@@ -45,6 +45,13 @@ public final class ChatModel: ObservableObject {
 
   var controller: ChatSessionController?
   private var openAgentItemID: String?
+  /// The current turn's agent bubble id, kept even after `closeOpenItem`
+  /// clears `openAgentItemID` — `applyTurnEnd` needs it to attach TURN_END's
+  /// own tags (possibly-incomplete, dropped records, a non-finished outcome)
+  /// to a bubble that a preceding TEXT_MESSAGE_END already closed. Reset at
+  /// the start of every new turn (`send()`) and at the end of every turn
+  /// (`applyTurnEnd`), so it never survives into an unrelated later turn.
+  private var turnAgentItemID: String?
   private var isShuttingDown = false
   private var pendingTransition: Transition?
   private var watchdog: Task<Void, Never>?
@@ -305,6 +312,10 @@ public final class ChatModel: ObservableObject {
     let opID = opIDs.next()
     let key = conversationKey
     turn = .starting(opID: opID)
+    // A fresh turn has no agent bubble yet — cleared here rather than only
+    // at the end of the previous turn, so a turn that never touches
+    // `closeOpenItem` (see `applyTurnEnd`) can't inherit a stale id.
+    turnAgentItemID = nil
     sendTexts[opID] = text
     mutate(key) { $0.draft = "" }
     appendItem(
@@ -451,11 +462,40 @@ public final class ChatModel: ObservableObject {
     if end.outcome != .finished { tags.append(end.outcome.wireValue) }
 
     if turn.opID == end.opID {
-      closeOpenItem(replacingWith: nil, tags: tags, key: key)
+      if openAgentItemID != nil {
+        // The normal case: the answer is still streaming (or never closed by
+        // an earlier TEXT_MESSAGE_END) — finalize it in place.
+        closeOpenItem(replacingWith: nil, tags: tags, key: key)
+      } else if let agentItemID = turnAgentItemID, !tags.isEmpty {
+        // TEXT_MESSAGE_END already closed the answer's bubble before
+        // TURN_END arrived (the common, well-behaved sequence). `closeOpenItem`
+        // has nothing left to close — `openAgentItemID` is already nil — but
+        // the tags TURN_END carries (possibly-incomplete, dropped records,
+        // a non-finished outcome) still belong on that same bubble, not
+        // nowhere.
+        mutate(key) { state in
+          if let index = state.items.firstIndex(where: { $0.id == agentItemID }) {
+            state.items[index].tags.append(contentsOf: tags)
+          }
+        }
+      }
+      // Also tag the originating user item (its id is always `opID`, set in
+      // `send()`) — the same belt-and-suspenders spot `reconcileDisconnection`
+      // and the malformed-record watchdog already tag. This is what makes the
+      // outcome visible even for a turn that produced no agent bubble at all
+      // (an error before any TEXT_MESSAGE_CONTENT/END).
+      if !tags.isEmpty {
+        mutate(key) { state in
+          if let index = state.items.firstIndex(where: { $0.id == end.opID }) {
+            state.items[index].tags.append(contentsOf: tags)
+          }
+        }
+      }
       turn = .idle
       watchdog?.cancel()
       watchdog = nil
       sendTexts[end.opID] = nil
+      turnAgentItemID = nil
     } else {
       appendActivity(
         "Turn \(end.opID) ended: \(end.outcome.wireValue)", raw: end.error, key: key)
@@ -589,6 +629,7 @@ public final class ChatModel: ObservableObject {
     } else {
       let id = "agent-\(UUID().uuidString)"
       openAgentItemID = id
+      turnAgentItemID = id
       appendItem(
         TranscriptItem(id: id, kind: .agent, role: "assistant", text: delta, isOpen: true),
         key: key)
@@ -599,6 +640,7 @@ public final class ChatModel: ObservableObject {
     guard let openID = openAgentItemID else {
       if let content, !content.isEmpty {
         let id = "agent-\(UUID().uuidString)"
+        turnAgentItemID = id
         let parsed = NextActionsTrailer.parse(content)
         appendItem(
           TranscriptItem(
