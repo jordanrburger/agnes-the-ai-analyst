@@ -47,7 +47,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: The CSP of spec §8.1, for any response carrying author content.
 CONTENT_CSP = (
     "sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; "
-    "script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
+    "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; "
     "font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; "
     "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
@@ -73,10 +73,44 @@ ROBOTS = "noindex, nofollow"
 DESCRIBED_BY_LINK = '</context>; rel="describedby", </llms.txt>; rel="help"'
 
 
-def apply_content_headers(response: Response, *, frame: bool = False) -> None:
+def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
+    """The §8.1 policy, with the reader host named EXPLICITLY as a source.
+
+    ``sandbox`` (without ``allow-same-origin``) gives the document an opaque
+    origin. CSP's ``'self'`` keyword is specified as a match against the
+    document's ORIGIN, and an engine that takes that literally matches
+    nothing under this very policy, refusing the two vendored libraries and
+    the reader menu. A host source (``https://hub.example.com``) is matched
+    against the request URL, which the sandbox does not touch — so the
+    reader host is named explicitly and ``'self'`` stays only for engines
+    that resolve it from the URL (Chromium does; verified headless).
+    """
+    base = FRAME_CSP if frame else CONTENT_CSP
+    if not asset_origin:
+        return base
+    return base.replace(
+        "script-src 'self' 'unsafe-inline'", f"script-src 'self' {asset_origin} 'unsafe-inline'"
+    ).replace("style-src 'self' 'unsafe-inline'", f"style-src 'self' {asset_origin} 'unsafe-inline'")
+
+
+def asset_origin_for(request: object) -> str:
+    """``scheme://host[:port]`` exactly as the reader's browser sees this
+    request — the value :func:`content_csp` names as the asset source.
+    Honours ``X-Forwarded-Proto`` (Caddy terminates TLS in front of the
+    api role) and keeps the port the browser used (the local stack runs
+    on ``hub.localhost:8010``)."""
+    headers = request.headers  # type: ignore[attr-defined]
+    scheme = (headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()  # type: ignore[attr-defined]
+    host = (headers.get("host") or "").strip()
+    return f"{scheme}://{host}"
+
+
+def apply_content_headers(response: Response, *, frame: bool = False, asset_origin: str | None = None) -> None:
     """Stamp the §8.1 set on a response that carries author content.
 
     ``frame=True`` selects :data:`FRAME_CSP` — only ``/review/frame`` may.
+    ``asset_origin`` names the reader host as a script/style source (see
+    :func:`content_csp` for why ``'self'`` alone is inert under ``sandbox``).
 
     ``x-frame-options`` is set EXPLICITLY (rather than left to
     ``SecurityHeadersMiddleware``, which ``setdefault``s ``DENY`` on every
@@ -86,7 +120,7 @@ def apply_content_headers(response: Response, *, frame: bool = False) -> None:
     the two headers agreeing about the same decision.
     """
     h = response.headers
-    h["content-security-policy"] = FRAME_CSP if frame else CONTENT_CSP
+    h["content-security-policy"] = content_csp(asset_origin, frame=frame)
     h["x-frame-options"] = "SAMEORIGIN" if frame else "DENY"
     h["x-content-type-options"] = "nosniff"
     h["referrer-policy"] = "no-referrer"

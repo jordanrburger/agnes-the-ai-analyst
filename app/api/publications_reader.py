@@ -59,6 +59,7 @@ from app.publications.headers import (
     apply_chrome_headers,
     apply_content_headers,
     apply_static_headers,
+    asset_origin_for,
 )
 from app.publications.host_middleware import INTERNAL_PREFIX
 from app.publications.reader_auth import (
@@ -355,11 +356,11 @@ async def _bounded(iterator: Iterator[bytes]):
 
 
 def _document_response(
-    iterator: Iterator[bytes], *, tail: bytes | None = None, frame: bool = False
+    iterator: Iterator[bytes], *, request: Request, tail: bytes | None = None, frame: bool = False
 ) -> StreamingResponse:
     body = _chain(iterator, tail) if tail else iterator
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
-    apply_content_headers(response, frame=frame)
+    apply_content_headers(response, frame=frame, asset_origin=asset_origin_for(request))
     return response
 
 
@@ -734,7 +735,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     if pub.get("head_version") is None:
         raise NotFound("this publication has no live version")
     stream = _service().read_html(ctx.publication_id, pub["head_version"])
-    return _document_response(stream, tail=_menu_tail(ctx))
+    return _document_response(stream, request=request, tail=_menu_tail(ctx))
 
 
 @router.get("/p/{share_id}/raw", dependencies=[Depends(_require_host_scope)])
@@ -755,12 +756,12 @@ def raw_document(request: Request, download: int = 0, ctx: ReaderContext = _READ
         response = RedirectResponse(svc.presign_download(ctx.publication_id, number), status_code=302)
         apply_chrome_headers(response)
         return response
-    return _document_response(svc.read_html(ctx.publication_id, number))
+    return _document_response(svc.read_html(ctx.publication_id, number), request=request)
 
 
 @router.get("/p/{share_id}/v/{number}", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def one_version(number: int, raw: int = 0, ctx: ReaderContext = _READ) -> Response:
+def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext = _READ) -> Response:
     """One specific version. Proposals are visible per spec §7.
 
     ``?raw=1`` suppresses the reader menu, matching ``/raw``'s contract for a
@@ -769,7 +770,7 @@ def one_version(number: int, raw: int = 0, ctx: ReaderContext = _READ) -> Respon
     _require_version_visibility(ctx, number)
     stream = _service().read_html(ctx.publication_id, number)
     tail = None if raw else _menu_tail(ctx)
-    return _document_response(stream, tail=tail)
+    return _document_response(stream, request=request, tail=tail)
 
 
 def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
@@ -798,7 +799,7 @@ def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
 
 @router.get("/p/{share_id}/review/frame", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def review_frame(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
+def review_frame(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     """The document under review, in the one embeddable content response.
 
     ``FRAME_CSP`` (``frame-ancestors 'self'``) instead of ``'none'``, and one
@@ -816,7 +817,7 @@ def review_frame(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
         + '"></script>'
     )
     stream = _service().read_html(ctx.publication_id, int(number))
-    return _document_response(stream, tail=tag.encode("utf-8"), frame=True)
+    return _document_response(stream, request=request, tail=tag.encode("utf-8"), frame=True)
 
 
 @router.get("/p/{share_id}/source", dependencies=[Depends(_require_host_scope)])

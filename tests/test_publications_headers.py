@@ -162,3 +162,20 @@ def test_stream_iterator_is_closed_after_the_response(reader_client, reader_stat
     is how a process runs out of sockets."""
     reader_client.get(f"/p/{SHARE}")
     assert reader_state["service"].closed == ["pub_1/v1"]
+
+
+# -- explicit asset origin (sandbox makes 'self' inert) ------------------------
+
+
+def test_content_csp_names_the_reader_host_as_script_and_style_source(reader_client, share_id):
+    csp = reader_client.get(f"/p/{share_id}").headers["content-security-policy"]
+    assert "script-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
+    assert "style-src 'self' https://hub.agnes.example.com 'unsafe-inline'" in csp
+
+
+def test_content_csp_helper_without_origin_is_the_bare_policy():
+    from app.publications.headers import CONTENT_CSP, FRAME_CSP, content_csp
+
+    assert content_csp(None) == CONTENT_CSP
+    assert content_csp(None, frame=True) == FRAME_CSP
+    assert "script-src 'self' http://hub.localhost:8010 'unsafe-inline'" in content_csp("http://hub.localhost:8010")
