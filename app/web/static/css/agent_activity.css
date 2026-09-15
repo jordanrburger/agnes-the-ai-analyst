@@ -1,0 +1,212 @@
+/* =====================================================================
+   agent_activity.css — /agents/activity, the schedules table.
+
+   Page-local (loaded from agents_activity.html's `head_extra`), because only
+   this page draws it. The pieces that are NOT page-local are deliberately not
+   restyled here: `.ds-table` is the canonical table, `.badge--*` the status
+   vocabulary, `.agent-mark` the agent's own mark from the chat work, and
+   `.state-panel` the empty/blocked/failed states. This sheet is the layout
+   between them and nothing else.
+
+   Tokens only. No status colour is invented — a run's outcome uses the same
+   four `--ds-accent-*` families every other status surface in the product
+   uses, so "red" means the same thing here as on /admin/sync.
+   ===================================================================== */
+
+.act-narrative {
+    margin: 0 0 var(--space-4, 16px);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--ds-text-secondary);
+}
+.act-narrative strong {
+    color: var(--ds-text-primary);
+    font-weight: 600;
+}
+
+/* The table scrolls inside its own box rather than the page scrolling
+   sideways — five columns do not fit a narrow window, and a horizontally
+   scrolling PAGE loses the rail. */
+.act-table-wrap {
+    overflow-x: auto;
+}
+.act-table {
+    width: 100%;
+    min-width: 720px;
+}
+.act-table td {
+    vertical-align: middle;
+}
+
+/* ── The schedule cell ───────────────────────────────────────────────
+   The whole cell is the disclosure control, so the click target is the row's
+   identity rather than a lone chevron a person has to aim at. A <button>, not
+   a div with a handler: it is focusable, it announces its expanded state, and
+   the keyboard already works. */
+.act-open {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+}
+.act-open:disabled {
+    cursor: default;
+}
+/* The chevron is the only part that moves, and it only moves when the reader
+   has not asked for less motion. */
+.act-chev {
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+    color: var(--ds-text-muted);
+    transition: transform var(--ds-motion-fast) var(--ds-ease-standard);
+}
+.act-open[aria-expanded="true"] .act-chev {
+    transform: rotate(90deg);
+}
+.act-open:disabled .act-chev {
+    visibility: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+    .act-chev { transition: none; }
+}
+
+.act-name {
+    font-weight: 600;
+    color: var(--ds-text-primary);
+    white-space: nowrap;
+}
+/* The agent trails the schedule's own name and yields to it: you came looking
+   for a schedule, and which agent runs it is the qualifier. It is also the
+   only part here allowed to truncate. */
+.act-agent {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    color: var(--ds-text-muted);
+}
+
+.act-cadence {
+    font-family: var(--ds-font-mono, ui-monospace, monospace);
+    font-size: 11.5px;
+    background: var(--ds-surface-dim);
+    border: 1px solid var(--ds-border-light);
+    border-radius: 4px;
+    padding: 2px 6px;
+    color: var(--ds-text-secondary);
+    white-space: nowrap;
+}
+
+.act-when {
+    font-size: 12.5px;
+    color: var(--ds-text-muted);
+    white-space: nowrap;
+}
+.act-muted {
+    color: var(--ds-text-muted);
+}
+
+/* A paused schedule is still legible — you came here to find it and switch it
+   back on — but it is plainly not participating. */
+.act-row--paused td {
+    opacity: 0.62;
+}
+
+.act-actions {
+    text-align: right;
+    white-space: nowrap;
+}
+
+/* ── The opened row ──────────────────────────────────────────────────
+   Inset and on the sunken surface so it reads as belonging to the row above
+   rather than as another row in the table. */
+.act-runs > td {
+    padding: 0;
+    background: var(--ds-surface-dim);
+    border-bottom: 1px solid var(--ds-border);
+}
+.act-runs-inner {
+    padding: 10px 0 14px 34px;
+    font-size: 13px;
+    color: var(--ds-text-secondary);
+}
+.act-runs-cap {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ds-text-muted);
+    margin: 0 0 6px;
+}
+
+/* One run. A grid rather than a nested table: it is a detail list inside a
+   cell, and a table inside a table inherits column widths that have nothing
+   to do with it. */
+.act-run {
+    display: grid;
+    grid-template-columns: 108px 128px 68px 64px minmax(0, 1fr) auto;
+    gap: 0 16px;
+    align-items: baseline;
+    padding: 7px 14px 7px 0;
+    border-bottom: 1px solid var(--ds-border-light);
+}
+.act-run:last-child {
+    border-bottom: none;
+}
+.act-run-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-size: 12.5px;
+    color: var(--ds-text-muted);
+}
+/* The summary is the agent's own sentence about what it did, so it gets the
+   room. It wraps rather than truncating — a half-sentence is worse than two
+   lines. */
+.act-run-sum {
+    min-width: 0;
+    line-height: 1.5;
+}
+.act-run-sum--error {
+    color: var(--ds-accent-danger-ink);
+}
+.act-run-link {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-primary);
+    white-space: nowrap;
+}
+/* A failed run never produced a conversation, so there is nothing to open.
+   Said in words rather than offered as a link that goes nowhere. */
+.act-run-nolink {
+    font-size: 12.5px;
+    color: var(--ds-text-disabled);
+    white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+    .act-run {
+        grid-template-columns: 1fr auto;
+        row-gap: 4px;
+    }
+    .act-run-num {
+        text-align: left;
+    }
+}
+
+/* The status vocabulary needs one entry the shared family does not carry: a
+   schedule that has never fired. Muted on purpose — it is not a warning, it
+   is just new. */
+.badge--muted {
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-muted);
+}

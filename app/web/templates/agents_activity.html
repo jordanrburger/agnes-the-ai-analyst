@@ -1,0 +1,168 @@
+{% extends "base_index.html" %}
+{% import "macros/_agent_tabs.html" as agent_tabs %}
+{% import "macros/_state.html" as state %}
+
+{# Activity — every schedule the caller owns, across every agent, with when it
+   next runs and how its last run went.
+
+   SERVER-RENDERED. The rows come from `app.services.agent_activity`, the same
+   assembly `GET /api/v1/agent-schedules` serves, so the first paint is already
+   the answer instead of a spinner over a fetch — and the two surfaces cannot
+   drift, which is exactly how the /chats agent column and the rail's list
+   ended up disagreeing about a deleted agent.
+
+   A TABLE, unlike /chats which is deliberately a list of flex rows. That page
+   says why, and the reasoning inverts here: a conversation is SCANNED, so
+   columns of equal standing were furniture; a schedule is COMPARED — you read
+   down the status column looking for the one that is not like the others —
+   which is what a table is for. /admin/sync makes the same call for the same
+   shape of data.
+
+   Run history for one schedule loads on demand when a row is opened
+   (agent_activity.js). That is the only part worth a round trip: it is the
+   detail behind one row, and fetching every schedule's history up front would
+   be one request per row for data most callers never open. #}
+
+{% macro act_last_run(s, runs_available) %}
+{#- The cell that answers "did it work". Three cases, and the difference
+    between the second and third is the point of the whole view:
+
+      a run was recorded  -> its OUTCOME (the agent succeeded or did not)
+      none recorded       -> "Hasn't run yet", muted — a schedule that has
+                             never fired is not a warning, it is just new
+      outcomes unreadable -> the DISPATCH status, labelled as such, because it
+                             is the only thing this instance knows -#}
+{%- if s.last_run -%}
+  {%- set st = s.last_run.status -%}
+  {%- set tone = {'succeeded': 'success', 'failed': 'danger', 'running': 'info', 'queued': 'info',
+                  'needs_input': 'warn', 'cancelled': 'muted', 'expired': 'warn'}.get(st, 'muted') -%}
+  <span class="badge badge--{{ tone }}">{{ st | replace('_', ' ') | capitalize }}</span>
+  {%- if s.last_run.started_at %}
+  <time class="act-when" datetime="{{ s.last_run.started_at }}" data-hydrated="1" data-act-when>{{ s.last_run.started_at[:16] | replace('T', ' ') }} UTC</time>
+  {%- endif -%}
+{%- elif runs_available -%}
+  <span class="badge badge--muted">Hasn’t run yet</span>
+{%- elif s.last_dispatch_status -%}
+  <span class="badge badge--muted" title="Whether Agnes queued a job — not whether the agent succeeded">Queued: {{ s.last_dispatch_status }}</span>
+{%- else -%}
+  <span class="act-muted">—</span>
+{%- endif -%}
+{% endmacro %}
+
+{% block title %}Activity — Agents{% endblock %}
+
+{% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/agent_activity.css') }}">
+{% endblock %}
+
+{% block page_head %}
+<div class="ag-head">
+  <div>
+    <h1 class="page-title">Agents</h1>
+    <p class="page-lede">What you have scheduled, when it next runs, and how it went last time. A schedule runs its agent unattended — nobody is watching, so this is where you find out what happened.</p>
+  </div>
+</div>
+{{ agent_tabs.strip(active_tab) }}
+{% endblock %}
+
+{% block page_surface %}
+
+{% if load_failed %}
+  {{ state.panel('failed', "Couldn't load your schedules",
+                 body='The request did not complete. Nothing is wrong with the schedules themselves — they keep running on their own cadence while this page is down.',
+                 cta_label='Retry', cta_href='/agents/activity') }}
+
+{% elif not schedules %}
+  {# `empty`, not `nothing_found` — no query ran, the collection itself is
+     empty. The two are different states with different copy, per
+     docs/superpowers/specs/2026-08-29-empty-blocked-forbidden-vocabulary-design.md. #}
+  {{ state.panel('empty', 'Nothing scheduled yet',
+                 body='A schedule runs one of your agents on a cadence without you — a nightly data-quality sweep, a Monday summary. Open an agent and add one under Schedules.',
+                 cta_label='Go to your agents', cta_href='/agents') }}
+
+{% else %}
+
+  {% if not runs_available %}
+  {# `blocked`, not `empty`: the caller knows run history exists (it is in the
+     product, and the column is right there) and cannot see it here. That is
+     precisely what `blocked` means — and rendering this case as an empty
+     Outcome column would say "nothing ran", which is false. #}
+  {{ state.panel('blocked', 'Run outcomes are not available on this instance',
+                 body='Agnes records what each run did in Postgres, and this deployment uses the built-in database. Your schedules still run on time and you can still pause or edit them — only the record of how each run went is missing.',
+                 compact=True) }}
+  {% endif %}
+
+  {# The sentence before the table, so a good morning costs no reading at all.
+     The /admin/activity page opens the same way (`.obs-narrative`). Computed
+     here rather than in JS: it must be right in the first paint, which is the
+     one thing a person actually reads. #}
+  {% set _failed = schedules | selectattr('last_run') | selectattr('last_run.status', 'equalto', 'failed') | list %}
+  {% set _paused = schedules | rejectattr('enabled') | list %}
+  <p class="act-narrative">
+    {%- if _failed %}
+      <strong>{{ _failed | length }} of your {{ schedules | length }} schedule{{ 's' if schedules | length != 1 }} failed last time it ran.</strong>
+      {{ 'The rest are' if schedules | length - _failed | length != 1 else 'The other one is' }} on track.
+    {%- elif runs_available %}
+      All {{ schedules | length }} of your schedules succeeded last time they ran.
+    {%- else %}
+      You have {{ schedules | length }} schedule{{ 's' if schedules | length != 1 }}.
+    {%- endif %}
+    {%- if _paused %} {{ _paused | length }} {{ 'is' if _paused | length == 1 else 'are' }} paused.{% endif %}
+  </p>
+
+  <div class="act-table-wrap">
+    <table class="ds-table act-table">
+      <thead>
+        <tr>
+          <th scope="col">Schedule</th>
+          <th scope="col">Cadence</th>
+          <th scope="col">Next run</th>
+          <th scope="col">Last run</th>
+          <th scope="col" aria-label="Actions"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in schedules %}
+        <tr class="act-row{% if not s.enabled %} act-row--paused{% endif %}"
+            data-schedule-id="{{ s.id }}"
+            data-agent-slug="{{ s.agent_slug }}">
+          <td>
+            <button type="button" class="act-open" aria-expanded="false"
+                    aria-controls="act-runs-{{ s.id }}"
+                    {% if not runs_available %}disabled title="Run history needs the Postgres backend"{% endif %}>
+              <svg class="act-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              {# The agent mark that shipped with agent identity in chat — same
+                 component, so an agent looks the same wherever it appears. #}
+              <span class="agent-mark agent-mark--named" aria-hidden="true">{{ s.agent_initials }}</span>
+              <span class="act-name">{{ s.name }}</span>
+              <span class="act-agent">{{ s.agent_name }}</span>
+            </button>
+          </td>
+          <td><code class="act-cadence">{{ s.schedule }}</code></td>
+          <td class="act-when">
+            {%- if s.next_run_at -%}
+              <time datetime="{{ s.next_run_at }}" data-hydrated="1" data-act-when>{{ s.next_run_at[:16] | replace('T', ' ') }} UTC</time>
+            {%- elif not s.enabled -%}
+              <span class="act-muted">Paused</span>
+            {%- else -%}
+              <span class="act-muted">—</span>
+            {%- endif -%}
+          </td>
+          <td>{{ act_last_run(s, runs_available) }}</td>
+          <td class="act-actions"><span class="act-menu-slot"></span></td>
+        </tr>
+        <tr class="act-runs" id="act-runs-{{ s.id }}" hidden>
+          <td colspan="5"><div class="act-runs-inner" data-act-runs-body>Loading…</div></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/agent_activity.js') }}" defer></script>
+{% endblock %}

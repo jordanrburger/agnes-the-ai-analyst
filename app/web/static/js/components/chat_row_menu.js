@@ -15,6 +15,12 @@
  *   window.chatRowMenu.trigger({ session, onPin, onRename, onDelete,
  *                                onArchive?, onRestore? })
  *       -> HTMLButtonElement to append to the row
+ *
+ *   window.chatRowMenu.trigger({ label, actions: [{id, label, run, danger?}] })
+ *       -> the same button for a caller whose row is NOT a conversation and
+ *          whose verbs are its own (/agents/activity's schedules). Supplying
+ *          `actions` replaces the conversation vocabulary wholesale; the
+ *          popover, focus handling and outside-click are shared either way.
  *   window.chatRowMenu.close()   -> close whatever is open (renderers call
  *                                   this before wiping the list)
  *
@@ -208,10 +214,21 @@
     // search + filters the caller used to find it), so a snapshot would leave
     // the menu offering "Pin" on a row it had just pinned.
     const state = () => opts.session || {};
-    const label = () => state().title || "this conversation";
+    const label = () => state().title || opts.label || "this conversation";
     btn.setAttribute("aria-label", `More actions for ${label()}`);
 
     function buildActions() {
+      // A caller with its OWN verbs supplies them whole. The conversation
+      // vocabulary below (Pin / Rename / Archive / Delete) is this menu's
+      // original and still its main job, but it is not the only row in the
+      // product that needs a "⋮" — /agents/activity has schedules, whose
+      // actions are Run now / Pause / Open agent. Giving that caller the same
+      // popover, focus handling and outside-click as everything else beats a
+      // second menu that drifts from this one.
+      //
+      // Each entry is `{id, label, run, danger?}` — the same shape the block
+      // below builds, so the renderer is untouched.
+      if (Array.isArray(opts.actions)) return opts.actions.filter(Boolean);
       const s = state();
       const actions = [];
       // No pin item on an archived row, in either direction — see the note at

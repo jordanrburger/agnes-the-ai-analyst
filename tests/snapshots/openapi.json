@@ -18630,6 +18630,56 @@
         ]
       }
     },
+    "/agents/activity": {
+      "get": {
+        "description": "Activity \u2014 what the caller has scheduled, and how it has been going.\n\nThe second tab on /agents. The builder answers \"what should this agent\nbe\"; this answers \"what has been happening\", which is a different question\nasked at a different time, and \u2014 unlike the builder \u2014 one that spans every\nagent at once. Someone arriving in the morning asks \"did anything break\novernight\", not \"how is agent number four\".\n\nSERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the\nsame assembly `GET /api/v1/agent-schedules` serves, so the first paint is\nalready the answer rather than a spinner over a fetch. Run history for one\nschedule loads on demand when a row is opened (`agent_activity.js`), which\nis the only part that is worth a round trip.",
+        "operationId": "agents_activity_page_agents_activity_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agents Activity Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/api/admin/access-overview": {
       "get": {
         "description": "One-shot snapshot for the group detail page's Access tab.\n\nReturns:\n  - ``groups``: every user_group with member + grant counts\n  - ``grants``: every (group_id, resource_type, resource_id) row\n  - ``resources``: per-resource-type hierarchical layout, where each\n    type has a list of *blocks* (parent entities, e.g. a marketplace)\n    and each block has *items* (concrete grantable resources).\n\nUI stitches the three pieces into the two-column layout: groups on\nthe left, resources tree on the right with per-item checkboxes whose\nstate derives from ``grants``.",
@@ -62852,7 +62902,7 @@
     },
     "/api/v1/agent-schedules": {
       "get": {
-        "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nEach row carries three things the stored schedule does not:\n\n* `agent_name` / `agent_slug` \u2014 joined in the repository, because every\n  caller has to say WHOSE schedule this is and resolving it per row would\n  be one query each;\n* `next_run_at` \u2014 computed, never stored. A DISPLAY estimate from\n  `src.scheduler.next_due_at`, the same helper `/admin/extraction` shows a\n  crawl's next run with. `is_table_due` at dispatch time remains the only\n  thing that decides a real run. `None` for a disabled schedule, because a\n  paused schedule has no next run \u2014 saying one would be a promise nothing\n  intends to keep;\n* `last_run` \u2014 the newest `agent_runs` row for this schedule, which is what\n  \"did it work\" actually means. The stored `last_status` beside it is a\n  DISPATCH outcome (`enqueued`/`backlogged`/`failed_enqueue`) and is kept\n  on the row under its own name so the difference stays visible: it says\n  whether Agnes managed to queue a job, never whether the agent succeeded.\n\n`last_run` is `None` on an instance whose app-state backend is the frozen\nDuckDB one \u2014 `agent_runs` is Postgres-only (A3) \u2014 rather than failing the\nwhole listing. Schedules exist on both backends and are worth showing on\nboth; it is only their outcomes that need Postgres, and the caller is told\nwhich case it is by `runs_available`.",
+        "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nThe row shape, and why `last_dispatch_status` and `last_run` are two\nseparate fields rather than one, live in `app.services.agent_activity` \u2014\nthe `/agents/activity` page server-renders from the same assembly, and the\ntwo must not be able to drift.",
         "operationId": "list_owner_schedules_api_v1_agent_schedules_get",
         "parameters": [
           {

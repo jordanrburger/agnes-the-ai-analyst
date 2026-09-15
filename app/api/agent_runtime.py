@@ -68,19 +68,17 @@ from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import schema_directive, validate
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
+from app.services.agent_activity import owner_schedules
 from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer
 from src.audit_helpers import log_safe
 from src.repositories import (
-    RequiresPostgresBackend,
     agent_runs_repo,
-    agent_schedules_repo,
     agents_repo,
     idempotency_repo,
     jobs_repo,
     llm_usage_repo,
 )
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
-from src.scheduler import next_due_at
 
 logger = logging.getLogger(__name__)
 
@@ -906,49 +904,6 @@ def _serialize_run(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _serialize_owner_schedule(
-    row: Dict[str, Any],
-    latest_run: Optional[Dict[str, Any]],
-    *,
-    now: datetime,
-) -> Dict[str, Any]:
-    """Public shape of one schedule in the owner-wide listing.
-
-    `next_run_at` is None for a disabled schedule by construction rather than
-    by the estimator declining: a paused schedule HAS no next run, and printing
-    one would be a promise nothing intends to keep.
-    """
-    last_run_at = row.get("last_run_at")
-    enabled = bool(row.get("enabled"))
-    upcoming = (
-        next_due_at(
-            row.get("schedule"),
-            last_run_at.isoformat() if isinstance(last_run_at, datetime) else last_run_at,
-            now=now,
-        )
-        if enabled
-        else None
-    )
-    return {
-        "id": row["id"],
-        "name": row["name"],
-        "schedule": row["schedule"],
-        "prompt": row["prompt"],
-        "enabled": enabled,
-        "agent_id": row["agent_id"],
-        "agent_name": row.get("agent_name"),
-        "agent_slug": row.get("agent_slug"),
-        "next_run_at": upcoming.isoformat() if upcoming else None,
-        # The DISPATCH outcome, under a name that says so. Kept because it is
-        # the only signal on a DuckDB-backed instance, and because a backlogged
-        # tick is worth surfacing even where run outcomes are available.
-        "last_dispatch_status": row.get("last_status"),
-        "last_run_at": last_run_at.isoformat() if isinstance(last_run_at, datetime) else last_run_at,
-        # What actually happened, when there is an `agent_runs` row for it.
-        "last_run": _serialize_run(latest_run) if latest_run else None,
-    }
-
-
 def _encode_cursor(row: Dict[str, Any]) -> str:
     """Opaque keyset cursor. The endpoint owns the encoding so the repo's
     pagination stays explicit `(before_started_at, before_id)` params."""
@@ -1086,50 +1041,19 @@ async def list_owner_schedules(
     404. This sits beside `/agent-runs/attention`, which spans an owner's
     agents the same way.
 
-    Each row carries three things the stored schedule does not:
-
-    * `agent_name` / `agent_slug` — joined in the repository, because every
-      caller has to say WHOSE schedule this is and resolving it per row would
-      be one query each;
-    * `next_run_at` — computed, never stored. A DISPLAY estimate from
-      `src.scheduler.next_due_at`, the same helper `/admin/extraction` shows a
-      crawl's next run with. `is_table_due` at dispatch time remains the only
-      thing that decides a real run. `None` for a disabled schedule, because a
-      paused schedule has no next run — saying one would be a promise nothing
-      intends to keep;
-    * `last_run` — the newest `agent_runs` row for this schedule, which is what
-      "did it work" actually means. The stored `last_status` beside it is a
-      DISPATCH outcome (`enqueued`/`backlogged`/`failed_enqueue`) and is kept
-      on the row under its own name so the difference stays visible: it says
-      whether Agnes managed to queue a job, never whether the agent succeeded.
-
-    `last_run` is `None` on an instance whose app-state backend is the frozen
-    DuckDB one — `agent_runs` is Postgres-only (A3) — rather than failing the
-    whole listing. Schedules exist on both backends and are worth showing on
-    both; it is only their outcomes that need Postgres, and the caller is told
-    which case it is by `runs_available`.
+    The row shape, and why `last_dispatch_status` and `last_run` are two
+    separate fields rather than one, live in `app.services.agent_activity` —
+    the `/agents/activity` page server-renders from the same assembly, and the
+    two must not be able to drift.
     """
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail={"code": "session_required"})
-    now = datetime.now(timezone.utc)
-    rows = agent_schedules_repo().list_for_owner(user["id"])
-
-    runs_by_schedule: dict[str, dict] = {}
-    runs_available = True
-    try:
-        repo = agent_runs_repo()
-        for row in rows:
-            latest = repo.latest_for_trigger("schedule", row["id"])
-            if latest is not None:
-                runs_by_schedule[row["id"]] = latest
-    except RequiresPostgresBackend:
-        # Expected on a DuckDB-backed instance; the schedules themselves are
-        # still real and still firing, so the list is served without outcomes.
-        runs_available = False
-
+    result = owner_schedules(user["id"])
     return {
-        "data": [_serialize_owner_schedule(r, runs_by_schedule.get(r["id"]), now=now) for r in rows],
-        "runs_available": runs_available,
+        "data": [
+            {**row, "last_run": _serialize_run(row["last_run"]) if row["last_run"] else None} for row in result.rows
+        ],
+        "runs_available": result.runs_available,
     }
 
 

@@ -1,0 +1,261 @@
+/* =====================================================================
+ * agent_activity.js — /agents/activity.
+ *
+ * The table itself is SERVER-RENDERED (agents_activity.html), so this file
+ * owns only the two things a server render cannot: opening a row to see that
+ * schedule's run history, and the row menu.
+ *
+ * Run history loads on DEMAND. Rendering it for every schedule up front would
+ * be one request per row for detail most readers never open — and the row
+ * already answers the question they came with ("did the last one work"), so
+ * the history is the follow-up, not the answer.
+ *
+ * Loaded with `defer` (not a module), like every other page script here.
+ * ===================================================================== */
+(function () {
+  "use strict";
+
+  var RUNS_SHOWN = 5;
+
+  /** Relative time, matching what the rest of the product says. `datetime.js`
+   *  hydrates `<time data-hydrated="1">` elsewhere; the rows this file builds
+   *  are created after that pass, so they format their own. */
+  function when(iso) {
+    if (!iso) return "";
+    var then = new Date(iso);
+    if (isNaN(then)) return "";
+    var secs = Math.round((Date.now() - then.getTime()) / 1000);
+    var future = secs < 0;
+    var n = Math.abs(secs);
+    var out;
+    if (n < 60) out = "just now";
+    else if (n < 3600) out = Math.round(n / 60) + "m";
+    else if (n < 86400) out = Math.round(n / 3600) + "h";
+    else out = Math.round(n / 86400) + "d";
+    if (out === "just now") return out;
+    return future ? "in " + out : out + " ago";
+  }
+
+  function duration(ms) {
+    if (ms === null || ms === undefined) return "";
+    var s = Math.round(ms / 1000);
+    if (s < 60) return s + "s";
+    return Math.floor(s / 60) + "m " + (s % 60) + "s";
+  }
+
+  function cost(usd) {
+    if (usd === null || usd === undefined) return "";
+    // Two decimals reads as money; a run costing $0.004 shows as $0.01 rather
+    // than as a row of zeroes, which is the honest rounding for a figure
+    // whose point is "is this expensive" rather than "what exactly".
+    return "$" + (usd < 0.01 ? "0.01" : usd.toFixed(2));
+  }
+
+  var TONE = {
+    succeeded: "success",
+    failed: "danger",
+    running: "info",
+    queued: "info",
+    needs_input: "warn",
+    cancelled: "muted",
+    expired: "warn",
+  };
+
+  function badge(status) {
+    var el = document.createElement("span");
+    el.className = "badge badge--" + (TONE[status] || "muted");
+    el.textContent = String(status || "").replace(/_/g, " ").replace(/^./, function (c) {
+      return c.toUpperCase();
+    });
+    return el;
+  }
+
+  function cell(cls, text) {
+    var el = document.createElement("span");
+    if (cls) el.className = cls;
+    // textContent throughout: a summary is model output and an error message
+    // can carry anything a warehouse driver put in it.
+    el.textContent = text || "";
+    return el;
+  }
+
+  /** One run's line. */
+  function runRow(run) {
+    var row = document.createElement("div");
+    row.className = "act-run";
+
+    var status = document.createElement("span");
+    status.appendChild(badge(run.status));
+    row.appendChild(status);
+
+    row.appendChild(cell("act-when", when(run.started_at)));
+    row.appendChild(cell("act-run-num", duration(run.duration_ms)));
+    row.appendChild(cell("act-run-num", cost(run.cost_usd)));
+
+    // The agent's own sentence about what it did, else why it did not. A
+    // failed run's error IS the summary as far as a reader is concerned, and
+    // putting it here rather than only in the transcript matters — see below.
+    var failed = run.status === "failed";
+    var text = run.summary || run.error_message || (failed ? "Failed with no message" : "");
+    row.appendChild(cell("act-run-sum" + (failed ? " act-run-sum--error" : ""), text));
+
+    // A run that failed never got far enough to write a conversation, so
+    // there is nothing to open. Said in words rather than offered as a link
+    // that goes nowhere — which is also why the error is on the row above.
+    if (run.session_id) {
+      var a = document.createElement("a");
+      a.className = "act-run-link";
+      a.href = "/chat?session=" + encodeURIComponent(run.session_id);
+      a.textContent = "Open transcript →";
+      row.appendChild(a);
+    } else {
+      row.appendChild(cell("act-run-nolink", "No transcript"));
+    }
+    return row;
+  }
+
+  function render(body, runs) {
+    body.textContent = "";
+    if (!runs.length) {
+      body.appendChild(cell(null, "This schedule hasn’t run yet. Its first run is the next cadence tick."));
+      return;
+    }
+    var cap = document.createElement("p");
+    cap.className = "act-runs-cap";
+    cap.textContent = runs.length === 1 ? "Last run" : "Last " + runs.length + " runs";
+    body.appendChild(cap);
+    runs.forEach(function (r) {
+      body.appendChild(runRow(r));
+    });
+  }
+
+  /** Fetch a schedule's runs. Failure is stated, never rendered as "no runs" —
+   *  an empty history and an unreachable one are different facts, and the
+   *  quiet one is the misleading one. */
+  function load(body, slug, scheduleId) {
+    var url =
+      "/api/v1/agents/" +
+      encodeURIComponent(slug) +
+      "/runs?trigger_kind=schedule&trigger_ref=" +
+      encodeURIComponent(scheduleId) +
+      "&limit=" +
+      RUNS_SHOWN;
+    return fetch(url, { credentials: "same-origin" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (d) {
+        render(body, (d && d.data) || []);
+      })
+      .catch(function () {
+        body.textContent = "";
+        body.appendChild(cell(null, "Couldn’t load this schedule’s runs. Reload to try again."));
+      });
+  }
+
+  /** Turn the table's server-rendered UTC stamps into the relative form the
+   *  rest of the product uses. Server-rendered so the page is READABLE with no
+   *  JS at all (an absolute UTC time is a true answer, just a colder one); the
+   *  `data-hydrated="1"` on each keeps the GLOBAL datetime.js hydrator off
+   *  them, because this page wants "in 13h", not "2026-09-16 06:00". */
+  function hydrateTimes(root) {
+    var nodes = (root || document).querySelectorAll("time[data-act-when]");
+    Array.prototype.forEach.call(nodes, function (node) {
+      var rel = when(node.getAttribute("datetime"));
+      if (!rel) return;
+      // The absolute time becomes the tooltip rather than being thrown away:
+      // "in 13h" is what you scan, "2026-09-16 06:00 UTC" is what you act on
+      // when you need to tell someone when it will happen.
+      node.title = node.textContent.trim();
+      node.textContent = rel;
+    });
+  }
+
+  /** Pause or resume a schedule, in place. The action a person wants at 9am
+   *  when they see a schedule that failed overnight — stop it doing that again
+   *  while they look into it. PATCH is the same route the builder uses. */
+  function setEnabled(row, enabled) {
+    return fetch(
+      "/api/v1/agents/" +
+        encodeURIComponent(row.dataset.agentSlug) +
+        "/schedules/" +
+        encodeURIComponent(row.dataset.scheduleId),
+      {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: enabled }),
+      }
+    ).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      // Re-read rather than patching the row by hand: pausing changes the Next
+      // run cell too (a paused schedule has none), and the server is what
+      // decides that. One reload is cheaper than replicating the rule here.
+      window.location.reload();
+    });
+  }
+
+  function menuFor(row) {
+    if (!window.chatRowMenu) return null;
+    var paused = row.classList.contains("act-row--paused");
+    var name = (row.querySelector(".act-name") || {}).textContent || "this schedule";
+    return window.chatRowMenu.trigger({
+      label: name,
+      actions: [
+        {
+          id: "toggle",
+          label: paused ? "Resume" : "Pause",
+          run: function () {
+            setEnabled(row, paused);
+          },
+        },
+        {
+          id: "open",
+          label: "Open agent",
+          run: function () {
+            // Editing and deleting a schedule live in the builder, which owns
+            // the form and its validation. Deep-linking beats a second editor.
+            window.location.href = "/agents";
+          },
+        },
+      ],
+    });
+  }
+
+  function wire() {
+    hydrateTimes(document);
+    var rows = document.querySelectorAll(".act-row");
+    Array.prototype.forEach.call(rows, function (row) {
+      var btn = row.querySelector(".act-open");
+      if (!btn || btn.disabled) return;
+      var panel = document.getElementById(btn.getAttribute("aria-controls"));
+      if (!panel) return;
+      var body = panel.querySelector("[data-act-runs-body]");
+      var loaded = false;
+
+      var slot = row.querySelector(".act-menu-slot");
+      var menu = menuFor(row);
+      if (slot && menu) slot.appendChild(menu);
+
+      btn.addEventListener("click", function () {
+        var open = btn.getAttribute("aria-expanded") === "true";
+        btn.setAttribute("aria-expanded", open ? "false" : "true");
+        panel.hidden = open;
+        // Fetched once per row and kept. Re-opening a row is a re-read of
+        // something the reader just looked at, not a request for fresher data
+        // — and a reload is one keystroke away when they do want that.
+        if (!open && !loaded) {
+          loaded = true;
+          load(body, row.dataset.agentSlug, row.dataset.scheduleId);
+        }
+      });
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", wire);
+  } else {
+    wire();
+  }
+})();

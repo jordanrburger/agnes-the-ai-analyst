@@ -1,6 +1,7 @@
 {% extends "base_index.html" %}
 {% from "macros/_page_notice.html" import page_notice %}
 {% import "macros/_icon.html" as ico %}
+{% import "macros/_agent_tabs.html" as agent_tabs %}
 {# Agents — build a focused assistant out of the caller's own stack (#draft
    prototype: evviku.github.io/agnes-the-ai-analyst, Build Agent module).
 
@@ -154,6 +155,9 @@
                  label='Chat access') }}
   {% endif %}
 {% endif %}
+{# Build | Activity. The builder answers "what should this agent be"; Activity
+   answers "what has been happening", which spans every agent at once. #}
+{{ agent_tabs.strip(active_tab) }}
 {% endblock %}
 
 {% block page_surface %}
