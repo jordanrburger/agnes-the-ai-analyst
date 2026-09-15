@@ -1557,6 +1557,161 @@ def test_a_card_with_no_timeout_seconds_uses_the_default_window(env, monkeypatch
     assert deadlines["a1"] == pytest.approx(agent_sessions._IDLE_TIMEOUT_S + agent_sessions._HITL_GRACE_S)
 
 
+def test_track_pending_request_ignores_malformed_request_ids(env, monkeypatch):
+    """The `request_id` guard (review finding 2) must swallow every shape a
+    hand-built or future caller's frame could carry without raising and
+    without recording a deadline — a missing key, `None`, an empty string,
+    and a non-string all fall through the same early return."""
+    from app.api import agent_sessions
+
+    deadlines: dict[str, float] = {}
+    for bad_request_id in (None, "", 123, 1.5, [], {}):
+        agent_sessions._track_pending_request(
+            deadlines,
+            {"type": "APPROVAL_REQUEST", "request_id": bad_request_id, "timeout_seconds": 10},
+            0.0,
+        )
+    # Key entirely absent, and a RESOLVED event with the same bad shapes.
+    agent_sessions._track_pending_request(deadlines, {"type": "APPROVAL_REQUEST"}, 0.0)
+    for bad_request_id in (None, "", 123):
+        agent_sessions._track_pending_request(
+            deadlines, {"type": "APPROVAL_RESOLVED", "request_id": bad_request_id}, 0.0
+        )
+    assert deadlines == {}
+
+
+def test_track_pending_request_falls_back_on_non_numeric_or_bool_timeout(env, monkeypatch):
+    """`timeout_seconds` of a string, `None`, or a `bool` (a `bool` IS an
+    `int` in Python — the explicit `isinstance(..., bool)` exclusion in
+    `_track_pending_request` is what review finding 2 flags as untested)
+    must all fall back to the default idle window, never raise, and never
+    be silently treated as "no timeout at all"."""
+    from app.api import agent_sessions
+
+    for bad_timeout in ("600", None, True, False, [], {}):
+        deadlines: dict[str, float] = {}
+        agent_sessions._track_pending_request(
+            deadlines,
+            {"type": "QUESTION_REQUEST", "request_id": "a1", "timeout_seconds": bad_timeout},
+            0.0,
+        )
+        assert deadlines["a1"] == pytest.approx(agent_sessions._IDLE_TIMEOUT_S + agent_sessions._HITL_GRACE_S), (
+            f"timeout_seconds={bad_timeout!r} should fall back to the default window, not raise or go unbounded"
+        )
+
+
+def test_track_pending_request_honors_a_genuine_zero_timeout(env, monkeypatch):
+    """A numeric `0` is a legitimate (if aggressive) timeout, not an absent
+    one — a truthiness check in place of the `isinstance` type check would
+    wrongly treat it as missing and substitute the default window instead."""
+    from app.api import agent_sessions
+
+    deadlines: dict[str, float] = {}
+    agent_sessions._track_pending_request(
+        deadlines, {"type": "APPROVAL_REQUEST", "request_id": "a1", "timeout_seconds": 0}, 0.0
+    )
+    assert deadlines["a1"] == pytest.approx(agent_sessions._HITL_GRACE_S)
+
+
+def test_a_pending_card_s_deadline_bounds_when_idle_timeout_actually_fires(monkeypatch):
+    """Critical regression guard (review finding 1): `_idle_allowance` and
+    the two call sites that consume it must share ONE reference point. The
+    bug fixed here anchored the allowance to `now` while comparing elapsed
+    time from `last_frame_at`, which made the idle check fire at the
+    MIDPOINT between the card's frame and its real deadline instead of at
+    the deadline itself.
+
+    With `_IDLE_TIMEOUT_S=0.05`, `_HITL_GRACE_S=0.05` and a card
+    `timeout_seconds=0.6`, the true deadline is 0.65 s after the card frame;
+    the midpoint bug would fire at ~0.325 s. Assert the stream is still open
+    well past the midpoint and closes close to the true deadline."""
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(agent_sessions, "_HITL_GRACE_S", 0.05)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 1000.0)
+
+    lock_key = "agent-session-turn:timing-test"
+    lock_holder = "holder-timing"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
+
+    class _CardThenHang:
+        """Yields `ready` then one `approval_request` (timeout_seconds=0.6),
+        then hangs forever — the sink's own `__anext__` becomes the pending
+        task the tick loop carries across heartbeats while nothing resolves
+        the card."""
+
+        def __init__(self):
+            self._step = 0
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            self._step += 1
+            if self._step == 1:
+                return {"type": "ready", "id": "s1:1", "seq": 1}
+            if self._step == 2:
+                return {
+                    "type": "approval_request",
+                    "request_id": "appr-1",
+                    "tool": "Bash",
+                    "command": "ls",
+                    "reason": "r",
+                    "timeout_seconds": 0.6,
+                    "id": "s1:2",
+                    "seq": 2,
+                }
+            await asyncio.sleep(1000)
+            raise StopAsyncIteration
+
+    class RecordingManager:
+        def __init__(self):
+            self.detached: list[str] = []
+
+        async def detach_sink(self, session_id, sink) -> None:
+            self.detached.append(session_id)
+
+    sink = _CardThenHang()
+    manager = RecordingManager()
+
+    async def _drive():
+        loop = asyncio.get_running_loop()
+        gen = agent_sessions._event_stream(manager, "sess-timing", sink, lock_key, lock_holder)
+        start = loop.time()
+        card_frame_at = None
+        idle_timeout_at = None
+        async for chunk in gen:
+            now = loop.time()
+            if b"APPROVAL_REQUEST" in chunk:
+                card_frame_at = now
+            if b"idle_timeout" in chunk:
+                idle_timeout_at = now
+                break
+            # Safety valve: a regression that never times out must not hang
+            # the test suite.
+            if now - start > 2.0:
+                break
+        return card_frame_at, idle_timeout_at
+
+    card_frame_at, idle_timeout_at = asyncio.run(_drive())
+
+    assert card_frame_at is not None, "the approval_request frame was never observed"
+    assert idle_timeout_at is not None, "the stream never emitted idle_timeout"
+    elapsed = idle_timeout_at - card_frame_at
+    assert elapsed > 0.45, (
+        f"idle_timeout fired too early (at {elapsed:.3f}s after the card) — looks like the midpoint bug"
+    )
+    assert elapsed < 0.95, f"idle_timeout fired too late (at {elapsed:.3f}s after the card)"
+
+    assert manager.detached == ["sess-timing"]
+    assert coordination().lease_owner(lock_key) is None
+
+
 def test_a_stalled_turn_with_a_pending_card_still_times_out_eventually(env, monkeypatch):
     """Bounded lateness, not unbounded patience: `timeout_seconds + 30`."""
     from app.api import agent_sessions
@@ -1597,13 +1752,87 @@ def test_a_stalled_turn_with_a_pending_card_still_times_out_eventually(env, monk
     assert manager.detached == [session_id]
 
 
+def test_an_engine_resolved_card_retracts_the_allowance_end_to_end(env, monkeypatch):
+    """The interesting retraction case (review finding 6) is the gate/engine
+    resolving the card itself and the resulting `approval_resolved` frame
+    traveling manager -> sink -> stream -> mapper before the stream's own
+    idle window has run out — not just the pure `_track_pending_request`
+    helper on a hand-built dict. Give the card a long `timeout_seconds` (one
+    that would keep the allowance stretched well past this test's budget if
+    retraction did not happen) and resolve it, then assert the turn times
+    out on the SHORT default window rather than the long stretched one."""
+    from app.api import agent_sessions
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(agent_sessions, "_HITL_GRACE_S", 0.05)
+
+    class _CardThenResolvedThenSilence(FakeManager):
+        async def attach(self, chat_id, sink, is_primary: bool = True) -> None:
+            self.attached.append(chat_id)
+            await sink.send_json({"type": "ready", "id": f"{chat_id}:1", "seq": 1})
+            await sink.send_json(
+                {
+                    "type": "approval_request",
+                    "request_id": "appr-1",
+                    "tool": "Bash",
+                    "command": "ls",
+                    "reason": "r",
+                    # Long enough that the STRETCHED allowance (60 + 0.05)
+                    # would never fire within this test's runtime — only
+                    # retraction back to `_IDLE_TIMEOUT_S` (0.1 s) explains
+                    # an idle_timeout appearing quickly.
+                    "timeout_seconds": 60,
+                    "id": f"{chat_id}:2",
+                    "seq": 2,
+                }
+            )
+            await sink.send_json(
+                {
+                    "type": "approval_resolved",
+                    "request_id": "appr-1",
+                    "decision": "approved",
+                    "id": f"{chat_id}:3",
+                    "seq": 3,
+                }
+            )
+
+    session_id = _create_session(env, monkeypatch)
+    manager = _CardThenResolvedThenSilence()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi", "interactive": True},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert "event: APPROVAL_REQUEST" in r.text
+    assert "event: APPROVAL_RESOLVED" in r.text
+    assert '"code": "idle_timeout"' in r.text
+    assert manager.detached == [session_id]
+
+
 def test_the_sink_async_generator_is_closed_on_teardown(monkeypatch):
     """`_event_stream` must `aclose()` the sink's own `__aiter__()` generator
     on every exit path rather than leaving it suspended at its last `yield`
     for GC/asyncgen-finalizer hooks to clean up eventually (Task 6 re-review
-    finding 4). Cheap, discriminating check: wrap a real async generator so
-    `aclose()` calls are recorded, drive one frame through, then let the
-    stream finish via `StopAsyncIteration` and assert `aclose` was called."""
+    finding 4).
+
+    The generator here has an UNCONSUMED frame still queued after the
+    terminal one, so when the loop breaks on `RUN_FINISHED` the generator is
+    genuinely SUSPENDED (paused mid-body, not yet exhausted) — the real
+    regression class (review finding 3): a one-frame generator is already
+    exhausted by the time `StopAsyncIteration` ends the loop, at which point
+    `aclose()` is a no-op and a test built on it cannot tell a real close
+    from a removed call. Asserting through the generator's own `finally`
+    (rather than a wrapper's call-count) proves the REAL object was closed:
+    `finally` runs only if something drives `GeneratorExit` into the
+    suspended generator, which is exactly what `aclose()` does.
+
+    Verified this catches the regression it targets: commenting out
+    `await aiter.aclose()` in `_event_stream` makes this test fail (the
+    generator is left suspended and `closed_marker` never gets appended)."""
     import asyncio
 
     from app.api import agent_sessions
@@ -1613,32 +1842,23 @@ def test_the_sink_async_generator_is_closed_on_teardown(monkeypatch):
     lock_holder = "holder-1"
     assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
 
-    aclose_calls: list[bool] = []
+    closed_marker: list[bool] = []
 
     async def _frames():
-        yield {"type": "ready", "id": "s1:1", "seq": 1}
-
-    class RecordingAiter:
-        """`sink.__aiter__()` returns this wrapper around a real async
-        generator, so the underlying generator's own `aclose()` is what gets
-        recorded — exactly the object `_event_stream` must close."""
-
-        def __init__(self, gen):
-            self._gen = gen
-
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            return await self._gen.__anext__()
-
-        async def aclose(self):
-            aclose_calls.append(True)
-            await self._gen.aclose()
+        try:
+            yield {"type": "ready", "id": "s1:1", "seq": 1}
+            yield {"type": "done", "id": "s1:2", "seq": 2}
+            # Unreachable in this test: `_event_stream` breaks on the
+            # terminal RUN_FINISHED frame above without requesting this one,
+            # so the generator is left suspended at the PREVIOUS yield —
+            # never exhausted by iteration alone.
+            yield {"type": "token", "text": "unreachable", "id": "s1:3", "seq": 3}
+        finally:
+            closed_marker.append(True)
 
     class Sink:
         def __aiter__(self):
-            return RecordingAiter(_frames())
+            return _frames()
 
     class RecordingManager:
         def __init__(self):
@@ -1653,11 +1873,21 @@ def test_the_sink_async_generator_is_closed_on_teardown(monkeypatch):
         events = []
         async for chunk in agent_sessions._event_stream(manager, "sess-aclose", Sink(), lock_key, lock_holder):
             events.append(chunk)
+        # Assert HERE, still inside the coroutine `asyncio.run` is driving —
+        # NOT after `asyncio.run` returns. `asyncio.run` itself calls
+        # `loop.shutdown_asyncgens()` during its own teardown, which would
+        # close any still-suspended async generator anyway and make a
+        # missing `_event_stream` `aclose()` call invisible to an assertion
+        # made after `asyncio.run(...)` returns — exactly the false-pass this
+        # test must not have (confirmed by temporarily removing the
+        # `aclose()` call in `_event_stream`: asserting post-`asyncio.run`
+        # stayed green, asserting here — before that fallback runs — failed).
+        assert closed_marker == [True], "the sink's async generator must be closed (aclose()'d) on teardown"
         return events
 
     events = asyncio.run(_drive())
 
     assert any(b"RUN_STARTED" in e for e in events)
-    assert aclose_calls == [True], "the sink's async generator must be aclose()'d on teardown"
+    assert any(b"RUN_FINISHED" in e for e in events)
     assert manager.detached == ["sess-aclose"]
     assert coordination().lease_owner(lock_key) is None

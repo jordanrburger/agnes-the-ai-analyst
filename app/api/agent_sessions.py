@@ -162,6 +162,13 @@ _TURN_LOCK_RENEW_GRACE_S = _TURN_LOCK_TTL_S
 #: (spec Decision 7).
 _SSE_HEARTBEAT_S = 15.0
 
+#: The keepalive comment itself — a wire-level contract (spec Decision 7,
+#: `docs/api-reference.md`), so it gets a name like every other constant on
+#: this surface rather than a bare literal at the yield site (review
+#: finding 5). A valid SSE comment line: `:` followed by text, terminated by
+#: a blank line so it forms one complete (empty) record.
+_SSE_KEEPALIVE = b": keepalive\n\n"
+
 #: Slack allowed on top of a pending card's own `timeout_seconds` before the
 #: stream gives up on it. The gate resolves the card at its timeout and the
 #: resolution then has to travel manager -> sink -> here; 30 s covers that
@@ -196,7 +203,11 @@ def _track_pending_request(deadlines: dict[str, float], event: dict, now: float)
     request_id = event.get("request_id")
     if not isinstance(request_id, str) or not request_id:
         return
-    etype = event["type"]
+    # `.get`, not `["type"]`: the docstring advertises tolerance of
+    # malformed payloads, and `request_id` is already guarded defensively
+    # above — indexing `type` directly would raise `KeyError` on a
+    # hand-built or future caller's dict that omits it (review finding 4).
+    etype = event.get("type")
     if etype in ("APPROVAL_REQUEST", "QUESTION_REQUEST"):
         timeout = event.get("timeout_seconds")
         seconds = (
@@ -469,7 +480,16 @@ async def _event_stream(
             if pending is None:
                 pending = asyncio.ensure_future(aiter.__anext__())
             now = loop.time()
-            allowance = _idle_allowance(pending_requests, now)
+            # Both the wait and the idle check below measure elapsed time
+            # from `last_frame_at`, so the allowance must be anchored to the
+            # SAME reference point rather than to `now` — `_track_pending_
+            # request` already stamped each deadline relative to the
+            # `last_frame_at` in effect when that card's frame arrived
+            # (:512). Anchoring the allowance to `now` here instead would
+            # make it shrink at the same rate `now - last_frame_at` grows,
+            # so the idle check would fire at the MIDPOINT of the card's
+            # window rather than at its actual deadline (review finding 1).
+            allowance = _idle_allowance(pending_requests, last_frame_at)
             wait_s = min(_SSE_HEARTBEAT_S, max(0.0, last_frame_at + allowance - now))
             done, _ = await asyncio.wait({pending}, timeout=wait_s)
             now = loop.time()
@@ -490,7 +510,9 @@ async def _event_stream(
                     break
 
             if not done:
-                if now - last_frame_at >= _idle_allowance(pending_requests, now):
+                # Same reference-point fix as the `wait_s` computation above:
+                # `last_frame_at`, not `now` (review finding 1).
+                if now - last_frame_at >= _idle_allowance(pending_requests, last_frame_at):
                     yield sse_bytes(
                         {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
                         None,
@@ -498,7 +520,7 @@ async def _event_stream(
                     break
                 # Transport liveness only — `last_frame_at` is untouched, so
                 # this never resets the idle allowance (spec Decision 7).
-                yield b": keepalive\n\n"
+                yield _SSE_KEEPALIVE
                 continue
             task, pending = pending, None
             try:
