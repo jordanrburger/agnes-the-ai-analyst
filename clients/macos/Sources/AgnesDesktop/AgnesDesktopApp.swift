@@ -3,14 +3,19 @@ import SwiftUI
 
 @MainActor
 final class AgnesApplicationDelegate: NSObject, NSApplicationDelegate {
-  weak var model: AppModel?
+  var coordinator: TerminationCoordinator?
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    // Single-window app: closing the window is quitting.
     true
   }
 
-  func applicationWillTerminate(_ notification: Notification) {
-    model?.cancelForTermination()
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let coordinator else { return .terminateNow }
+    coordinator.beginTermination { shouldTerminate in
+      NSApplication.shared.reply(toApplicationShouldTerminate: shouldTerminate)
+    }
+    return .terminateLater
   }
 }
 
@@ -18,15 +23,18 @@ final class AgnesApplicationDelegate: NSObject, NSApplicationDelegate {
 struct AgnesDesktopApp: App {
   @NSApplicationDelegateAdaptor(AgnesApplicationDelegate.self) private var appDelegate
   @StateObject private var model = AppModel()
+  @StateObject private var chat = ChatModel()
 
   var body: some Scene {
-    WindowGroup("Agnes") {
-      ContentView(model: model)
-        .frame(minWidth: 1_000, minHeight: 680)
+    // One `Window`, not a `WindowGroup`: a second window would mean a second
+    // live chat process, which this revision deliberately does not support.
+    Window("Agnes", id: "main") {
+      ContentView(model: model, chat: chat)
+        .frame(minWidth: 1_100, minHeight: 700)
         .onAppear {
-          appDelegate.model = model
+          appDelegate.coordinator = TerminationCoordinator(chat: chat, runs: model)
         }
     }
-    .defaultSize(width: 1_180, height: 780)
+    .defaultSize(width: 1_320, height: 840)
   }
 }

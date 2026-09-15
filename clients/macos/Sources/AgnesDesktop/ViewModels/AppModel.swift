@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 final class AppModel: ObservableObject {
   enum Destination: String, CaseIterable, Identifiable {
+    case chat
     case marketplace
     case runs
     case settings
@@ -11,14 +12,16 @@ final class AppModel: ObservableObject {
 
     var title: String {
       switch self {
+      case .chat: "Chat"
       case .marketplace: "Marketplace"
-      case .runs: "Agent Runs"
+      case .runs: "One-shot runs"
       case .settings: "Settings"
       }
     }
 
     var systemImage: String {
       switch self {
+      case .chat: "bubble.left.and.bubble.right"
       case .marketplace: "storefront"
       case .runs: "terminal"
       case .settings: "gearshape"
@@ -98,7 +101,7 @@ final class AppModel: ObservableObject {
     let message: String
   }
 
-  @Published var selectedDestination: Destination = .marketplace
+  @Published var selectedDestination: Destination = .chat
   @Published var preferredExecutablePath: String {
     didSet {
       UserDefaults.standard.set(preferredExecutablePath, forKey: Self.executablePathKey)
