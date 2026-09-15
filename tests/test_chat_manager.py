@@ -3786,17 +3786,21 @@ def test_orphan_sweep_skips_sessions_this_process_serves(manager: ChatManager):
 
 def test_approval_decision_forwarded_to_remote_owner(manager: ChatManager):
     """No local runner but another gateway owns it → forward over the inbound
-    control stream (command='approval')."""
+    control stream (command='approval'), reporting `published`."""
 
     async def _run():
+        from app.chat.manager import DeliveryOutcome
+
         with (
             patch("app.chat.routing.owner_of", return_value="other-gateway"),
             patch("app.chat.routing.this_gateway_id", return_value="this-gateway"),
             patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub,
         ):
-            await manager.deliver_approval_decision("chat_remote", "appr-3", "allow", sender_email="u@x")
+            result = await manager.deliver_approval_decision("chat_remote", "appr-3", "allow", sender_email="u@x")
         pub.assert_awaited_once()
         assert pub.await_args.args[1] == "approval"
+        assert result.outcome is DeliveryOutcome.PUBLISHED
+        assert result.delivered is True
 
     asyncio.run(_run())
 
@@ -3808,11 +3812,14 @@ def test_approval_decision_publish_failure_does_not_escape(manager: ChatManager)
     escaping `InboundPublishFailed` would disconnect the window instead of
     losing just the answer. The gate's own timeout still resolves the
     pending request, so the turn finishes either way. Mirrors the
-    cross-gateway kill path, which already swallows this.
+    cross-gateway kill path, which already swallows this — and the caller
+    still learns the publish failed via `Delivery(FAILED)`.
     """
     from app.chat import inbound
 
     async def _run():
+        from app.chat.manager import DeliveryOutcome
+
         with (
             patch("app.chat.routing.owner_of", return_value="other-gateway"),
             patch("app.chat.routing.this_gateway_id", return_value="this-gateway"),
@@ -3822,7 +3829,9 @@ def test_approval_decision_publish_failure_does_not_escape(manager: ChatManager)
             ),
         ):
             # must not raise
-            await manager.deliver_approval_decision("chat_remote", "appr-9", "allow", sender_email="u@x")
+            result = await manager.deliver_approval_decision("chat_remote", "appr-9", "allow", sender_email="u@x")
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.delivered is False
 
     asyncio.run(_run())
 
@@ -4444,31 +4453,39 @@ def test_question_answer_hardens_junk_to_dismissed(manager: ChatManager):
 
 def test_question_answer_forwarded_to_remote_owner(manager: ChatManager):
     """No local runner but another gateway owns the session → ride the inbound
-    control stream (command='question')."""
+    control stream (command='question'), reporting `published`."""
 
     async def _run():
+        from app.chat.manager import DeliveryOutcome
+
         with (
             patch("app.chat.routing.owner_of", return_value="gw-other"),
             patch("app.chat.routing.this_gateway_id", return_value="gw-me"),
             patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub,
         ):
-            await manager.deliver_question_answer("chat_remote", "ques-3", answers={"q": "a"}, sender_email="u@x")
+            result = await manager.deliver_question_answer(
+                "chat_remote", "ques-3", answers={"q": "a"}, sender_email="u@x"
+            )
         pub.assert_awaited_once()
         assert pub.await_args.args[1] == "question"
         extra = pub.await_args.kwargs["extra"]
         assert extra["request_id"] == "ques-3"
         assert extra["answers"] == {"q": "a"}
         assert extra["dismissed"] is False
+        assert result.outcome is DeliveryOutcome.PUBLISHED
+        assert result.delivered is True
 
     asyncio.run(_run())
 
 
 def test_question_answer_publish_failure_does_not_escape(manager: ChatManager):
     """Same posture as approvals: a coordination hiccup on the WS reader path
-    must cost the answer, not the caller's chat window."""
+    must cost the answer, not the caller's chat window — and the caller
+    still learns the publish failed via `Delivery(FAILED)`."""
 
     async def _run():
         from app.chat import inbound
+        from app.chat.manager import DeliveryOutcome
 
         with (
             patch("app.chat.routing.owner_of", return_value="gw-other"),
@@ -4478,7 +4495,11 @@ def test_question_answer_publish_failure_does_not_escape(manager: ChatManager):
                 new=AsyncMock(side_effect=inbound.InboundPublishFailed("down")),
             ),
         ):
-            await manager.deliver_question_answer("chat_remote", "ques-4", answers={"q": "a"}, sender_email="u@x")
+            result = await manager.deliver_question_answer(
+                "chat_remote", "ques-4", answers={"q": "a"}, sender_email="u@x"
+            )
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.delivered is False
 
     asyncio.run(_run())
 
@@ -4786,6 +4807,18 @@ def test_local_approval_delivery_reports_accepted_local(manager: ChatManager):
             {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
         ]
 
+        # T3->T4 ledger ruling: a native handle has no `knows_approval`, so a
+        # DUPLICATE answer for the same id still gets `accepted_local` (the
+        # native gate's own single-resolution claim is what makes the second
+        # write a harmless no-op) — deliberately different from the engine
+        # handle's `unknown_request` behaviour pinned above (review Minor 9).
+        again = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"},
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"},
+        ]
+
     asyncio.run(_run())
 
 
@@ -4848,7 +4881,11 @@ def test_a_stalled_drain_is_bounded_and_reports_failed(manager: ChatManager, mon
         started = asyncio.get_running_loop().time()
         result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
         assert result.outcome is DeliveryOutcome.FAILED
-        assert asyncio.get_running_loop().time() - started < 5.0
+        # Two orders of magnitude above the patched 0.05s and two below the
+        # real 5.0s default: pins that the bound applied is the NAMED,
+        # monkeypatchable constant, not a hardcoded fallback that happens to
+        # also finish under 5s (review Minor 4).
+        assert asyncio.get_running_loop().time() - started < 1.0
 
     asyncio.run(_run())
 
@@ -4907,11 +4944,7 @@ def test_question_answer_delivery_reports_accepted_local(manager: ChatManager):
             s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
         )
         assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
-        written = [
-            json.loads(line)
-            for line in b"".join(live.handle._stdin_buf).decode().splitlines()
-            if line.strip()
-        ]
+        written = [json.loads(line) for line in b"".join(live.handle._stdin_buf).decode().splitlines() if line.strip()]
         assert written == [
             {"type": "question_answer", "request_id": "ques-1", "answers": {"Which environment?": "staging"}}
         ]
@@ -4919,20 +4952,67 @@ def test_question_answer_delivery_reports_accepted_local(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_unattended_resolution_still_works_when_delivery_reports(manager: ChatManager):
-    """`_resolve_if_unattended` ignores the new return value — the API-origin
-    fast deny must be unchanged."""
+def test_a_failed_question_stdin_write_reports_failed_not_accepted(manager: ChatManager):
+    """Same as the approval twin: a lost write must report `failed`, not a
+    swallowed `None` the caller cannot tell from success (spec Decision 3)."""
 
     async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        class _DeadStdin:
+            def write(self, b):
+                raise BrokenPipeError("sandbox went away")
+
+            async def drain(self):
+                return None
+
+        class _DeadHandle:
+            stdin = _DeadStdin()
+
+        live.handle = _DeadHandle()
+        result = await manager.deliver_question_answer(
+            s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert result.outcome is DeliveryOutcome.FAILED
+        assert result.delivered is False
+
+    asyncio.run(_run())
+
+
+def test_no_live_runner_and_no_owner_reports_no_destination_for_question(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        result = await manager.deliver_question_answer(
+            "no-such-session", "ques-1", answers={"q": "a"}, sender_email="u@x"
+        )
+        assert result.outcome is DeliveryOutcome.NO_DESTINATION
+        assert result.delivered is False
+
+    asyncio.run(_run())
+
+
+def test_unattended_resolution_still_works_when_delivery_reports(manager: ChatManager):
+    """`_resolve_if_unattended` ignores the new return value — the API-origin
+    fast deny must be unchanged. Asserts the helper's own new bool contract
+    directly (review Minor 5), not just the frame it produces, which is
+    already pinned by `test_agent_api_one_shot_denies_approval_immediately`."""
+
+    async def _run():
+        from app.chat import runner
         from app.chat.streaming_sink import StreamingSink
 
         s = await manager.create_session(user_email="u@x", surface=Surface.API)
-        live = _attach_fake_live_with_fake_handle(
-            manager, s.id, "u@x", StreamingSink(), surface=Surface.API.value
-        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", StreamingSink(), surface=Surface.API.value)
+        assert await manager._deliver_local_approval(live, "appr-1", runner.UNATTENDED) is True
         await _pump_one_approval_request(manager, live)
         assert _approval_decisions_written(live.handle) == [
-            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"},
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"},
         ]
 
     asyncio.run(_run())

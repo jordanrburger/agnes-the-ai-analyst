@@ -520,10 +520,17 @@ _RECORDED_APPROVAL_DECISIONS = frozenset({"allow", "allow_session", "deny", "tim
 #: These writes run on an HTTP route's own event loop; `await drain()` against
 #: a sandbox whose pipe is full blocks it for as long as the peer stays stuck,
 #: so a decision nobody can deliver must cost 5 seconds, not the request
-#: (spec Decision 3). `write()` fills the transport buffer synchronously and
-#: only `drain()` awaits, so a timeout here never leaves a HALF-WRITTEN line
-#: on the runner's stdin — the bytes are already whole in the buffer and flush
-#: when the peer recovers.
+#: (spec Decision 3). `write()` fills the transport buffer synchronously, so
+#: the frame is never torn — but a `wait_for` cancellation on `drain()` does
+#: NOT mean the frame never went anywhere. The docker writer
+#: (`DockerSandboxHandle`'s `_StdinWriter.drain`) clears its own buffer and
+#: hands the bytes to `send_stdin(...)` BEFORE awaiting the sidecar's
+#: response, so a cancelled `drain()` can leave that POST in flight — already
+#: received and applied by the sandbox — with nothing left here to retry.
+#: `FAILED` on timeout therefore means "not confirmed within the bound", not
+#: "did not happen": a caller must treat the card as unresolved-until-a-
+#: resolution-event (`approval_resolved`/`question_resolved`), never retry
+#: the same decision blindly on a `FAILED` outcome.
 _STDIN_DELIVERY_TIMEOUT_S = 5.0
 
 
@@ -542,8 +549,13 @@ class DeliveryOutcome(StrEnum):
     #: No live runner here and no other gateway owns the session — the pending
     #: request died with it.
     NO_DESTINATION = "no_destination"
-    #: A destination existed and the write/publish failed, or the destination
-    #: rejected the id outright (see `Delivery.reason`).
+    #: A destination existed and the write/publish was not confirmed within
+    #: `_STDIN_DELIVERY_TIMEOUT_S`, or the destination rejected the id outright
+    #: (see `Delivery.reason`). NOT a claim that nothing happened — the docker
+    #: sandbox's stdin writer clears its buffer and posts to the sidecar
+    #: before awaiting the response, so a timed-out write can already be
+    #: applied. Treat the card as unresolved-until-a-resolution-event, never
+    #: retry blindly on this outcome.
     FAILED = "failed"
 
 
@@ -3238,10 +3250,14 @@ class ChatManager:
         ``accepted_local`` (written and drained), ``published`` (handed to
         another gateway), ``no_destination`` (no live runner and nobody else
         owns the session), or ``failed`` (a destination existed but the write/
-        publish failed, or — for a duck-typed ``knows_approval`` handle — the
-        id was already gone). This is acceptance, never proof of application:
-        the manager cannot see whether the runner is still parked on that
-        request (spec Decision 4).
+        publish was not confirmed within the bound, or — for a duck-typed
+        ``knows_approval`` handle — the id was already gone). This is
+        acceptance, never proof of application: the manager cannot see
+        whether the runner is still parked on that request (spec Decision 4).
+        ``failed`` in particular does NOT mean the decision never reached the
+        sandbox — see :data:`_STDIN_DELIVERY_TIMEOUT_S`'s docstring — so a
+        caller must treat the card as unresolved-until-a-resolution-event
+        rather than retry the same decision.
         """
         if decision not in ("allow", "allow_session", "deny"):
             decision = "deny"
@@ -3260,8 +3276,22 @@ class ChatManager:
             # handle has no such method, and there a duplicate is a harmless
             # no-op at the gate — its `delivered: true` is honest.
             knows = getattr(live.handle, "knows_approval", None)
-            if knows is not None and not knows(request_id):
-                return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+            if knows is not None:
+                try:
+                    known = knows(request_id)
+                except Exception:
+                    # A raising probe must degrade to today's path, not turn
+                    # a user's approval click into an unhandled exception —
+                    # "cannot tell" is not "unknown", so fall through to the
+                    # write rather than reporting a false unknown_request.
+                    logger.warning(
+                        "kai handle's knows_approval raised for %s; falling through to the write",
+                        chat_id,
+                        exc_info=True,
+                    )
+                    known = True
+                if not known:
+                    return Delivery(DeliveryOutcome.FAILED, "unknown_request")
             ok = await self._deliver_local_approval(live, request_id, decision)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
@@ -3472,10 +3502,13 @@ class ChatManager:
         question if needed).
 
         Returns a :class:`Delivery`, same acceptance-not-application contract
-        as :meth:`deliver_approval_decision` (spec Decision 4). No
-        ``knows_*`` probe here: the engine's question path already claims
-        membership in ``_resolve_question``, and a question id sent to this
-        route is simply unknown to the handle either way.
+        as :meth:`deliver_approval_decision` (spec Decision 4), including the
+        same caveat on ``failed`` — see :data:`_STDIN_DELIVERY_TIMEOUT_S`'s
+        docstring: it means "not confirmed within the bound", not "never
+        reached the sandbox". No ``knows_*`` probe here: the engine's question
+        path already claims membership in ``_resolve_question``, and a
+        question id sent to this route is simply unknown to the handle either
+        way.
         """
         clean = self._harden_question_answers(answers)
         if clean is None:
