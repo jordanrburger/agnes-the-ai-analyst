@@ -89,6 +89,7 @@ COPY . .
 RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     cp /app/scripts/ops/agnes-compose-file.sh \
        /app/scripts/ops/agnes-chat-sandbox-image.sh \
+       /app/scripts/ops/agnes-metadata-harden.sh \
        /opt/agnes-host/scripts/ops/ && \
     cp /app/scripts/ops/agnes-auto-upgrade.sh \
        /app/scripts/ops/agnes-tls-rotate.sh \

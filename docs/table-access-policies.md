@@ -298,7 +298,11 @@ Silent row filtering is actively dangerous — an analyst (or an agent, with mor
 
 `reason` is one of `ok` / `empty_slice` / `mapping_empty` / `policy_error` / `identity_unresolvable`, each carrying a `note` explaining it (the mapping table's name and last-sync time for `mapping_empty`, for instance). This is the fastest way to answer "why does Agnes show me nothing on this table" without an admin hunting through table configuration.
 
-An agent can ask the same question mid-conversation via the `effective_access` MCP tool (issue #2147) — a read-only proxy over `GET /api/me/effective-access` with an optional `table` filter (id or name). Its docstring tells the model to call it before reporting an unexpectedly empty or small result, and how to act on each `reason`. No admin variant is exposed over MCP; auditing someone else's access stays REST-only.
+Three surfaces render this block: the person lens on `/admin/access`, `/admin/users/<id>` and `/me/profile` — all three through the one renderer in `app/web/static/js/components/table_policy.js`, which sorts the tables that show nothing to the top.
+
+The admin read additionally reports the tables the person **cannot** reach, as `readable: false` with `reason: "not_granted"` and `rows_visible: 0` (TCRD-268). Positive-only, the block could not distinguish "she reaches the table and the row filter empties it" from "no grant of hers reaches it at all" — both rendered as a missing row. `GET /api/me/effective-access` stays positive-only on purpose: a self-audit must not hand a non-admin the id of every table on the instance. `readable` defaults to `true`, so a payload without it means what it always did.
+
+An agent can ask the same question mid-conversation via the `effective_access` MCP tool (issue #2147) — a read-only proxy over `GET /api/me/effective-access` with an optional `table` filter (id or name). Its docstring tells the model to call it before reporting an unexpectedly empty or small result, and how to act on each `reason`. No admin variant is exposed over MCP; auditing someone else's access stays REST-only. A `table` that resolves to nothing the caller can see — a wrong id, or a real table they are not granted — is answered as `{"table_id", "granted": false, "note": ...}`, never a raised tool error; the wording is deliberately identical whether the table exists at all, so the tool cannot double as an existence oracle.
 ### Shared agents
 
 Which identity `$user_email` / `$user_groups` bind to depends on *how* a caller reaches the agent — `src/access_policy.py::_resolve_identity`:

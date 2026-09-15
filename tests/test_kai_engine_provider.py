@@ -23,6 +23,7 @@ asyncio.run() per the project convention (no pytest-asyncio).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import base64
 import hashlib
 import hmac
@@ -123,6 +124,13 @@ class FakeEngine(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self.chat_requests: list[dict] = []
         self.stop_count = 0
+        #: Status POST /stop answers with. 200 unless a test wants to see
+        #: what happens when the engine refuses to stop a turn.
+        self.stop_status = 200
+        #: When set, POST /approval blocks until the test releases it — the
+        #: window in which the world can move on under a timeout task that is
+        #: mid-await.
+        self.approval_gate: "asyncio.Event | None" = None
         self.approvals: list[dict] = []
         #: Per-turn scripts, consumed in order. Each: {"status": int,
         #: "body": dict}, {"raise": exc} or
@@ -148,9 +156,13 @@ class FakeEngine(httpx.AsyncBaseTransport):
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
         if request.method == "POST" and path.endswith("/stop"):
             self.stop_count += 1
+            if self.stop_status != 200:
+                return httpx.Response(self.stop_status, json={"message": "cannot stop"})
             return httpx.Response(200, json={"stopped": True})
         if request.method == "POST" and path.endswith("/approval"):
             self.approvals.append(json.loads(body))
+            if self.approval_gate is not None:
+                await self.approval_gate.wait()
             return httpx.Response(200, json={"success": True, "toolUseId": "x", "approved": True})
         return httpx.Response(404, json={"message": "no such route"})
 
@@ -1439,8 +1451,10 @@ def test_the_three_unanswered_outcomes_use_the_runners_own_words():
 
 def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
     """The engine never auto-denies an interactive approval — its sandbox waits
-    ~24 h — so the bound lives here, on the same knob the approval card uses.
-    Without it a session parks on a card forever."""
+    ~24 h — so the bound lives here. Without it a session parks on a card
+    forever. On its OWN knob since the deny stopped meaning "carry on": a
+    question is the one call whose purpose is to wait for the person, so it
+    must not inherit the window a write approval gets."""
 
     async def _run():
         engine = FakeEngine()
@@ -1452,7 +1466,10 @@ def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
             env={
                 "AGNES_SESSION_ID": str(uuid.uuid4()),
                 "AGNES_USER_EMAIL": "u@x",
-                "AGNES_APPROVAL_TIMEOUT_SECONDS": "1",
+                # Deliberately BOTH, with the approval one far shorter: a
+                # question expiring on the approval knob is the regression.
+                "AGNES_APPROVAL_TIMEOUT_SECONDS": "0",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
             },
             argv=[],
         )
@@ -1465,6 +1482,259 @@ def test_a_question_nobody_answers_times_out_instead_of_parking_the_turn():
         assert engine.approvals == [
             {"toolUseId": "call-q", "approved": False, "reason": runner.question_timeout_message(1)}
         ]
+        # The words the model reads are the whole point of the fix: silence is
+        # not consent to guess.
+        (posted,) = engine.approvals
+        assert "do not call any other tools" in posted["reason"].lower()
+        assert "best judgment" not in posted["reason"].lower()
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
+    """The whole complaint: look away and the agent "runs wild on its own
+    assumptions". The agent said it could not proceed without that answer, so
+    the turn is STOPPED — not denied-and-continued, and not left to the model
+    to decide whether to obey the deny text."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "timeout"
+
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        # The user is told what happened and how to resume, in their words:
+        # "no answer provided, type continue for the agent to ask again".
+        assert err["message"] == runner.TURN_STOPPED_NO_ANSWER
+        for _ in range(60):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.stop_count == 1, "an unanswered question must stop the turn"
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_the_stop_suppresses_the_engines_own_interruption_error():
+    """One successful stop must reach the reader as ONE notice.
+
+    The engine reports an interrupted run as an SSE `error` event, which is
+    why the manual-cancel path raises `_stop_requested` BEFORE posting the
+    stop. The timeout path posts the same stop, so it needs the same flag —
+    without it the transcript carried the amber "no answer provided" notice
+    and a red engine-failure one for the same event (Devin Review on #2484).
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        questions = {
+            "questions": [
+                {"question": "Which region?", "header": "Region", "options": [{"label": "EU"}, {"label": "US"}]}
+            ]
+        }
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-q",
+                        "toolName": "AskUserQuestion",
+                        "input": questions,
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-q"},
+                ],
+                # Released by the test once the stop has been posted, so the
+                # engine's interruption error arrives exactly where a real
+                # one would: after the stop.
+                "gate": gate,
+                "post": [{"type": "error", "errorText": "Chat run interrupted: stop requested"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        for _ in range(60):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.stop_count == 1
+
+        gate.set()
+        frames = await _read_trailing(handle, quiet_for=0.4)
+        assert not [f for f in frames if f.get("kind") == "engine_error"], (
+            f"the engine's own interruption surfaced as a failure: {frames}"
+        )
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_stop_that_does_not_land_is_not_reported_as_a_stopped_turn():
+    """Both runtimes reach the stop through a channel that can fail, and both
+    swallow that failure so a recovery path cannot be killed by it. What must
+    not be swallowed is the claim to the reader: a turn still running while
+    the transcript says it stopped is worse than no notice (Devin Review on
+    #2484)."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.stop_status = 500
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+        assert err["message"] == runner.TURN_STOP_FAILED_NO_ANSWER
+        assert err["message"] != runner.TURN_STOPPED_NO_ANSWER
+        # And the suppression flag is down again: nothing was interrupted, so
+        # a genuine engine error for the rest of this turn must still reach
+        # the reader.
+        assert handle._stop_requested is False
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_question_that_expires_after_its_turn_ended_never_stops_the_next_one():
+    """The stop is scoped to the CHAT, not to the tool call that timed out.
+
+    `_resolve_question` discards the id and then awaits a network POST, and in
+    that window the old turn's stream can end and `_main_loop` can start a
+    queued message as the next turn. Posting the stop then cancels the turn
+    the user just asked for — worse than not stopping one that already
+    stopped itself (Devin Review on #2484).
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        held = asyncio.Event()
+        engine.approval_gate = held
+        turn_a_gate = asyncio.Event()
+        second_turn_started = asyncio.Event()
+        engine.turns = [
+            _question_turn(turn_a_gate),
+            # Turn B: ordinary and short. It must survive.
+            {"pre": [{"type": "text-start", "id": "t1"}, {"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "A"})
+        await _await_frame(handle, "question_request")
+
+        # Queue B while A is still in flight, then let the expiry fire and
+        # park inside the denial POST.
+        await _send(handle, {"type": "user_msg", "text": "B"})
+        for _ in range(100):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.approvals, "the question never expired"
+
+        # Now end turn A underneath the parked timeout task, so B starts.
+        turn_a_gate.set()
+        for _ in range(100):
+            if len(engine.chat_requests) == 2:
+                second_turn_started.set()
+                break
+            await asyncio.sleep(0.05)
+        assert second_turn_started.is_set(), "the queued turn never started"
+
+        # Release the denial POST: the timeout task wakes into a world where
+        # its turn is gone.
+        held.set()
+        await asyncio.sleep(0.4)
+        assert engine.stop_count == 0, "the timeout stopped the turn the user had just asked for"
+        assert handle._stop_requested is False
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_answering_a_question_stops_nothing():
+    """The stop is for silence only. A turn whose question WAS answered must
+    run on untouched — otherwise the fix breaks the feature it protects."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        await _send(
+            handle,
+            {"type": "question_answer", "request_id": "call-q", "answers": {"Which region?": "EU"}},
+        )
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "answered"
+        # Well past the 1 s window the card was given.
+        await asyncio.sleep(1.5)
+        assert engine.stop_count == 0
 
         gate.set()
         await handle.kill()
@@ -1952,5 +2222,362 @@ def test_approval_card_reason_names_the_cause():
         await handle.kill()
         assert "read-only" in frame["reason"]
         assert frame["reason"] == "This tool is not marked read-only, so the engine asks before running it."
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# pre-warm (POST /api/chat/{id}/prepare)
+# ---------------------------------------------------------------------------
+
+
+class _PrepareTransport(httpx.AsyncBaseTransport):
+    """Answers the prepare route with a scripted status, recording the calls."""
+
+    def __init__(self, status: int = 200, exc: BaseException | None = None) -> None:
+        self.status, self.exc = status, exc
+        self.calls: list[httpx.Request] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        if self.exc is not None:
+            raise self.exc
+        return httpx.Response(self.status, json={"prepared": True})
+
+
+def test_prepare_posts_to_the_engine_with_the_session_jwt():
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport
+        )
+        chat_id = str(uuid.uuid4())
+        assert await provider.prepare(chat_id=chat_id, user_email="u@x") is True
+        assert len(transport.calls) == 1
+        req = transport.calls[0]
+        assert req.method == "POST"
+        assert str(req.url) == f"http://engine:3000/api/chat/{chat_id}/prepare"
+        assert req.headers["Authorization"] == "Bearer tok-1"
+        # Minted for THIS chat under the caller's identity — the same claim
+        # contract every other engine call uses.
+        assert mint_calls == [("u@x", chat_id)]
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        404,  # an engine build without the route
+        409,  # a turn is already in flight, so the sandbox is already there
+        500,  # the engine simply failed
+    ],
+)
+def test_prepare_reports_false_without_raising(status):
+    """Every refusal is a False. A pre-warm nobody is waiting on must never be
+    able to fail a session that would otherwise work."""
+
+    async def _run():
+        transport = _PrepareTransport(status=status)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+
+    asyncio.run(_run())
+
+
+def test_prepare_swallows_a_transport_failure():
+    async def _run():
+        transport = _PrepareTransport(exc=httpx.ConnectError("engine down"))
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+
+    asyncio.run(_run())
+
+
+def test_prepare_refuses_a_non_uuid_chat_id_without_calling_the_engine():
+    """The engine keys chats by uuid, so a pre-provider-switch `chat_<hex>` id
+    cannot name one — and there is no user waiting on an explanation here."""
+
+    async def _run():
+        transport = _PrepareTransport()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id="chat_deadbeef", user_email="u@x") is False
+        assert transport.calls == []
+
+    asyncio.run(_run())
+
+
+def test_manager_prepare_session_dedupes_per_chat(tmp_path):
+    """The trigger is the composer getting focus, which one user produces many
+    times a minute. The manager — not the browser — is what keeps that from
+    becoming one container per click."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls: list = []
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            calls.append(chat_id)
+            started.set()
+            await release.wait()
+            return True
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
+        chat_id = str(uuid.uuid4())
+
+        assert await mgr.prepare_session(chat_id, "u@x") is True
+        await started.wait()
+        # While the first is still running.
+        assert await mgr.prepare_session(chat_id, "u@x") is False
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        # And after it finished, inside the cooldown.
+        assert await mgr.prepare_session(chat_id, "u@x") is False
+        # A DIFFERENT conversation is a different bet and gets its own.
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is True
+        # prepare_session starts the work detached, so let the task run before
+        # asserting on what the provider actually saw.
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert len(calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_manager_prepare_session_is_false_when_the_provider_cannot_prewarm(tmp_path):
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        # The real shape of "this provider cannot pre-warm": `can_prepare` is a
+        # required member of SandboxProvider (the docker provider answers False
+        # permanently), not an attribute that might be missing.
+        mgr._provider.can_prepare = False
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
+
+    asyncio.run(_run())
+
+
+def test_manager_prepare_session_refuses_a_provider_that_would_only_no_op(tmp_path):
+    """The endpoint reports and AUDITS what this returns, so a provider that
+    cannot pre-warm must not produce a row saying a sandbox was pre-warmed."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        calls: list = []
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            calls.append(chat_id)
+            return False
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = False
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
+        for _ in range(5):
+            await asyncio.sleep(0)
+        # And nothing was scheduled at all — the provider was never asked.
+        assert calls == []
+
+    asyncio.run(_run())
+
+
+def test_prepare_capability_goes_false_once_the_engine_answers_404():
+    async def _run():
+        transport = _PrepareTransport(status=404)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert provider.can_prepare is True
+        await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x")
+        assert provider.can_prepare is False
+
+    asyncio.run(_run())
+
+
+def test_manager_prepare_session_survives_a_provider_that_raises(tmp_path):
+    """The pre-warm runs detached; a provider that raises must not leave the
+    chat permanently un-warmable (nor surface anywhere)."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+
+        async def _boom(*, chat_id: str, user_email: str) -> bool:
+            raise RuntimeError("engine exploded")
+
+        mgr._provider.prepare = _boom
+        mgr._provider.can_prepare = True
+        chat_id = str(uuid.uuid4())
+        assert await mgr.prepare_session(chat_id, "u@x") is True
+        for _ in range(5):
+            await asyncio.sleep(0)
+        # The in-flight guard released, so the cooldown is the only thing
+        # holding the next attempt off.
+        assert chat_id not in mgr._prewarm_inflight
+
+    asyncio.run(_run())
+
+
+def test_prepare_latches_off_after_the_engine_answers_404():
+    """An engine build without the route will not grow one without a redeploy,
+    which replaces this process — so stop paying a round trip per focus."""
+
+    async def _run():
+        transport = _PrepareTransport(status=404)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+        assert len(transport.calls) == 1
+
+    asyncio.run(_run())
+
+
+def test_prepare_does_not_latch_off_on_a_conflict():
+    """409 means a turn already holds the chat — the sandbox is there, which is
+    the opposite of a reason to stop pre-warming later ones."""
+
+    async def _run():
+        transport = _PrepareTransport(status=409)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+        assert await provider.prepare(chat_id=str(uuid.uuid4()), user_email="u@x") is False
+        assert len(transport.calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_shutdown_cancels_prewarms_before_draining_sessions(tmp_path):
+    """Pre-warms are speculative, so a drain neither waits on them nor leaves
+    them running against a half-torn-down process. Cancelling first also frees
+    what they hold for the real drain."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        release = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return True
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is True
+        await asyncio.sleep(0)
+
+        await mgr.shutdown()
+
+        assert cancelled.is_set(), "shutdown must cancel an in-flight pre-warm"
+        assert not mgr._prewarm_tasks, "and collect it rather than leave it pending"
+
+    asyncio.run(_run())
+
+
+def test_shutdown_prewarm_cancellation_respects_the_drain_budget(tmp_path):
+    """A pre-warm that outlives its own cancellation must not hold the whole
+    shutdown open — which is why the wait is `asyncio.wait` and not
+    `wait_for(gather(...))`, whose timeout awaits the cancellation it just
+    requested."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        stop = asyncio.Event()
+
+        async def _stubborn(*, chat_id: str, user_email: str) -> bool:
+            # Swallows cancellation until the test lets it go — the shape the
+            # bound exists for.
+            while not stop.is_set():
+                try:
+                    await asyncio.sleep(0.05)
+                except asyncio.CancelledError:
+                    continue
+            return True
+
+        mgr._provider.prepare = _stubborn
+        mgr._provider.can_prepare = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is True
+        await asyncio.sleep(0)
+
+        started = time.monotonic()
+        await mgr.shutdown(budget_s=0.2)
+        elapsed = time.monotonic() - started
+        assert elapsed < 5, f"the budget must bound the wait, took {elapsed:.1f}s"
+
+        # Let the stubborn task finish so it does not outlive the event loop.
+        stop.set()
+        for task in list(mgr._prewarm_tasks):
+            with contextlib.suppress(Exception):
+                await task
+
+    asyncio.run(_run())
+
+
+def test_prepare_reuses_one_session_token_per_chat():
+    """A mint INSERTs a `kai_session` row, that scope is exempt from the
+    lifecycle sweeps, and nothing deletes an expired one — so a fresh mint per
+    pre-warm left a row behind per composer focus."""
+
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000", mint=_mint_factory(mint_calls), transport=transport
+        )
+        chat_id = str(uuid.uuid4())
+        for _ in range(3):
+            assert await provider.prepare(chat_id=chat_id, user_email="u@x") is True
+        # Three pre-warms, three engine calls, ONE credential.
+        assert len(transport.calls) == 3
+        assert mint_calls == [("u@x", chat_id)]
+        # A different conversation needs its own, scoped to itself.
+        other = str(uuid.uuid4())
+        await provider.prepare(chat_id=other, user_email="u@x")
+        assert len(mint_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_prepare_re_mints_once_the_token_nears_expiry():
+    async def _run():
+        transport = _PrepareTransport()
+        mint_calls: list = []
+        # A TTL inside the refresh margin: every call must re-mint.
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory(mint_calls, ttl=60),
+            transport=transport,
+        )
+        chat_id = str(uuid.uuid4())
+        await provider.prepare(chat_id=chat_id, user_email="u@x")
+        await provider.prepare(chat_id=chat_id, user_email="u@x")
+        assert len(mint_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_prepare_session_is_refused_once_the_drain_has_begun(tmp_path):
+    """A task registered after shutdown's snapshot would outlive the drain —
+    minting credentials and talking to the engine while the repositories it
+    uses are closing."""
+
+    async def _run():
+        mgr = _make_manager(tmp_path, ChatConfig(enabled=True, provider="kai-agent"))
+        calls: list = []
+
+        async def _prepare(*, chat_id: str, user_email: str) -> bool:
+            calls.append(chat_id)
+            return True
+
+        mgr._provider.prepare = _prepare
+        mgr._provider.can_prepare = True
+        mgr._shutting_down = True
+        assert await mgr.prepare_session(str(uuid.uuid4()), "u@x") is False
+        for _ in range(3):
+            await asyncio.sleep(0)
+        assert calls == []
 
     asyncio.run(_run())

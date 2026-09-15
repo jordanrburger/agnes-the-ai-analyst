@@ -983,3 +983,160 @@ def test_every_fact_foundation_tool_is_feature_gated():
 
     fact_named = {n for n in FOUNDATION_TOOL_NAMES if n.startswith("fact_")}
     assert fact_named == set(FACT_TOOL_NAMES)
+
+
+def test_every_agent_profile_foundation_tool_is_feature_gated():
+    """Every ``/api/v1/agents*`` router mounts ``require_agent_profiles_
+    enabled``, so a new ``agent_*`` tool 403s on an instance that opted out —
+    it must join the hidden set with its siblings."""
+    from app.api.mcp.foundation_tools import AGENT_PROFILE_TOOL_NAMES, FOUNDATION_TOOL_NAMES
+
+    agent_named = {n for n in FOUNDATION_TOOL_NAMES if n.startswith("agent_")}
+    assert agent_named == set(AGENT_PROFILE_TOOL_NAMES)
+
+
+def _switch_listing(monkeypatch, tool_names, **env) -> set[str]:
+    """Register stand-ins for ``tool_names`` plus one ungated tool, apply the
+    given feature-switch env, and return what ``tools/list`` advertises."""
+    import asyncio
+
+    from mcp.server.fastmcp import FastMCP
+
+    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+    def _stand_in(slug: str = "") -> dict:
+        return {"slug": slug}
+
+    mcp = FastMCP("Test", instructions="t")
+    for name in tool_names:
+        mcp.add_tool(_stand_in, name=name, description=f"stand-in for the foundation tool {name}")
+
+    @mcp.tool(description="unrelated")
+    def catalog() -> dict:
+        return {}
+
+    filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: "admin1", passthrough_names=[])
+    return {t.name for t in asyncio.run(filtered())}
+
+
+def test_list_tools_hides_the_data_app_tools_while_data_apps_are_off(seeded_app, monkeypatch):
+    """They answer a disabled instance with a friendly ``data_apps_disabled``
+    payload rather than an error, so nothing broke — ~1.7k tokens per turn
+    just described a surface the instance does not have (issue #2475)."""
+    names = ("data_apps_list", "data_app_deploy", "agnes_data_app_preview")
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="0") == {"catalog"}
+
+
+def test_list_tools_shows_the_data_app_tools_once_data_apps_are_on(seeded_app, monkeypatch):
+    names = ("data_apps_list", "data_app_deploy", "agnes_data_app_preview")
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", *names}
+
+
+def test_list_tools_hides_the_agent_tools_while_agent_profiles_are_off(seeded_app, monkeypatch):
+    names = ("agent_list", "agent_ask")
+    assert _switch_listing(monkeypatch, names, AGNES_AGENT_PROFILES_ENABLED="0") == {"catalog"}
+
+
+def test_agent_tools_stay_listed_on_an_instance_that_never_set_the_flag(seeded_app, monkeypatch):
+    """``agent_profiles.enabled`` is grandfathered ON — the per-entry default
+    in ``_FEATURE_GATED_TOOL_GROUPS``. A shared ``default=False`` would have
+    hidden the family from every instance that simply never mentions it."""
+    monkeypatch.delenv("AGNES_AGENT_PROFILES_ENABLED", raising=False)
+    names = ("agent_list", "agent_ask")
+    assert _switch_listing(monkeypatch, names) == {"catalog", *names}
+
+
+# ── admin_* visibility (issue #2475) ────────────────────────────────────────
+
+
+def _admin_listing(caller_id) -> set[str]:
+    """Register stand-ins for two ``admin_*`` foundation tools plus one
+    ungated tool, and return what ``tools/list`` shows ``caller_id``."""
+    import asyncio
+
+    from mcp.server.fastmcp import FastMCP
+
+    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+
+    mcp = FastMCP("Test", instructions="t")
+
+    @mcp.tool(description="stand-in for the foundation tool of the same name")
+    def admin_jobs_list() -> dict:
+        return {}
+
+    @mcp.tool(description="stand-in for the foundation tool of the same name")
+    def admin_config_surface() -> dict:
+        return {}
+
+    @mcp.tool(description="unrelated")
+    def catalog() -> dict:
+        return {}
+
+    filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id, passthrough_names=[])
+    return {t.name for t in asyncio.run(filtered())}
+
+
+def test_list_tools_hides_admin_tools_from_a_non_admin(seeded_app):
+    """Invocation was already gated (every one self-calls a ``require_admin``
+    route), but a non-admin's listing still advertised all 20 with their full
+    input schemas — ~1.8k tokens per chat turn describing a surface that
+    caller can never use (issue #2475)."""
+    assert _admin_listing("analyst1") == {"catalog"}
+
+
+def test_list_tools_shows_admin_tools_to_an_admin(seeded_app):
+    assert _admin_listing("admin1") == {"catalog", "admin_jobs_list", "admin_config_surface"}
+
+
+def test_list_tools_hides_admin_tools_from_an_unresolved_caller(seeded_app):
+    """Same fail-closed posture the passthrough filter takes — and the branch
+    an agent-session token lands on, since it carries no ``sub``."""
+    assert _admin_listing(None) == {"catalog"}
+
+
+def test_list_tools_hides_admin_tools_when_authority_resolution_raises(seeded_app):
+    """A listing one group short costs tokens; one group too long is the leak
+    this control exists to prevent."""
+    from unittest.mock import patch
+
+    with patch("app.auth.access.is_user_admin", side_effect=RuntimeError("DB unavailable")):
+        assert _admin_listing("admin1") == {"catalog"}
+
+
+def test_list_tools_hides_admin_tools_from_an_admin_who_paused_elevation(seeded_app):
+    """The predicate mirrors ``require_admin`` — Admin membership AND the
+    elevation consent gate — so a paused admin's listing matches what their
+    calls would actually do (403 ``admin_elevation_paused``)."""
+    from unittest.mock import patch
+
+    with patch("app.auth.elevation.elevation_paused", return_value=True):
+        assert _admin_listing("admin1") == {"catalog"}
+
+
+def test_admin_tool_family_is_exactly_the_admin_prefixed_foundation_tools():
+    """The hide-set is derived from ``FOUNDATION_TOOL_NAMES``, not from the
+    live listing — which is what keeps a passthrough tool an admin happens to
+    expose as ``admin_something`` out of it."""
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES
+
+    assert ADMIN_TOOL_NAMES == {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")}
+    assert ADMIN_TOOL_NAMES  # a prefix rule over an empty set would pass silently
+
+
+def test_every_admin_prefixed_tool_documents_its_admin_gate():
+    """The prefix is only worth filtering on while it keeps meaning
+    "admin-gated". A tool named ``admin_*`` that any caller may run would be
+    hidden from the callers it is for."""
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    import asyncio
+
+    from app.api import mcp_http
+    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, TOOL_DOCS
+
+    tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
+    for name in sorted(ADMIN_TOOL_NAMES):
+        doc = (TOOL_DOCS.get(name) or "") + (tools[name].description or "")
+        assert "admin" in doc.lower(), f"{name} is named admin_* but never says it is admin-gated"

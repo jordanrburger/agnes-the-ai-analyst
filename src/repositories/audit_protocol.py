@@ -163,7 +163,7 @@ class AuditRepositoryProtocol(Protocol):
         **filters: Any,
     ) -> Dict[str, List[Dict[str, Any]]]:
         """Distinct facet buckets (users/actions/results/result_classes/
-        resources/sources) over the unified timeline (audit_log +
+        resources/resource_prefixes/sources) over the unified timeline (audit_log +
         sync_history + llm_usage + agent_scope_snapshots), under the SAME
         filter kwargs as :meth:`query_unified` — including ``trail`` to
         narrow to one physical trail — so dropdown counts always describe
@@ -171,6 +171,14 @@ class AuditRepositoryProtocol(Protocol):
 
         Source classification is rule-based (``AUDIT_SOURCE_CASE_SQL``) —
         no caller-supplied scheduler action list.
+
+        ``resource_prefixes`` groups on everything up to the first ``:`` —
+        the shape the timeline's own ``resource_prefix`` filter matches —
+        so the Resource dropdown is built from what the trail actually
+        holds instead of a hand-written list. Unlike the other buckets, it
+        is computed without the caller's own ``resource_prefix`` filter
+        (every other filter still applies), so picking one prefix does not
+        erase the rest of the dropdown's options.
         """
         ...
 

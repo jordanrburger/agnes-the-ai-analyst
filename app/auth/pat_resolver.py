@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Literal, Optional, Tuple
 
@@ -42,6 +43,7 @@ ResolutionReason = Literal[
     "pat_mismatch",
     "agent_pat_wrong_surface",
     "agent_pat_agent_deleted",
+    "agent_owner_deactivated",
     "pat_scope_forbidden",
     "pat_parent_revoked",
     "session_revoked",
@@ -74,7 +76,6 @@ _PAT_LIKE_TYPES = ("pat", "agent_pat")
 # `finally`), credentials minted from an interactive session JWT (no
 # revocable row to bind to), and every credential minted before this release.
 PARENT_TOKEN_ID_CLAIM = "parent_token_id"
-
 
 
 def pat_is_expired(record: dict) -> bool:
@@ -153,8 +154,8 @@ DATA_APP_PREVIEW_SCOPE_PREFIX = "data-app-preview:"
 # endpoints — it is a data client, "exactly like the CLI and MCP surfaces"
 # (spec `2026-07-21-data-apps-design.md`) — so a per-surface boolean does not
 # fit. It is gated the way agent PATs are instead: a fail-closed path
-# allowlist — `_DATA_APP_ALLOWED_EXACT` + `_DATA_APP_ALLOWED_SUBTREES` below,
-# applied by `_data_app_path_allowed`.
+# allowlist — `_DATA_APP_ALLOWED_EXACT` + `_DATA_APP_ALLOWED_SUBTREES` +
+# `_DATA_APP_ALLOWED_PATTERNS` below, applied by `_data_app_path_allowed`.
 #
 # Note the prefixes do not overlap: `"data-app-git:x".startswith("data-app:")`
 # is False (`-` vs `:` at index 8), so a clone credential still falls to its
@@ -162,16 +163,29 @@ DATA_APP_PREVIEW_SCOPE_PREFIX = "data-app-preview:"
 # load-bearing and pinned by a test.
 DATA_APP_SERVICE_SCOPE_PREFIX = "data-app:"
 
+# Scope prefix + `typ` of the per-request VIEWER data token minted by
+# `app.auth.data_app_viewer.mint_viewer_data_token` for a hosted app whose
+# `data_identity` is `'viewer'`. Resolves to a `DataAppViewerPrincipal`
+# (authority = owner ∩ viewer, live) via `resolve_viewer_principal` — never
+# to a plain user dict — and is admitted on exactly the service token's data
+# surface (`_data_app_path_allowed`). Same non-overlap property as the git
+# scope: `"data-app-viewer:x".startswith("data-app:")` is False (`-` vs `:`
+# at index 8), so a viewer token never falls into the service-token gate,
+# and vice versa. Pinned by a test.
+DATA_APP_VIEWER_SCOPE_PREFIX = "data-app-viewer:"
+DATA_APP_VIEWER_TYP = "data_app_viewer"
+
 # The API surface a hosted data app may reach.
 #
-# Split into exact paths and subtrees ON PURPOSE. One entry per router would
-# be shorter, but it admits every route that router will ever grow: an
-# earlier draft of this gate listed a bare `/api/query` + `/api/semantic-
-# models` and thereby handed apps `POST /api/query/hybrid` (the admin-only
-# BigQuery+local join) and `POST /api/semantic-models/apply` (create-or-
-# replace of a semantic model by slug, when the owner is an Admin) for free.
-# The allowlist matches paths, not handlers, so it cannot tell a read from a
-# write on its own — the narrowness has to be written down here, and
+# Split into exact paths, subtrees, and (below) regex patterns ON PURPOSE.
+# One entry per router would be shorter, but it admits every route that
+# router will ever grow: an earlier draft of this gate listed a bare
+# `/api/query` + `/api/semantic-models` and thereby handed apps
+# `POST /api/query/hybrid` (the admin-only BigQuery+local join) and
+# `POST /api/semantic-models/apply` (create-or-replace of a semantic model
+# by slug, when the owner is an Admin) for free. The allowlist matches
+# paths, not handlers, so it cannot tell a read from a write on its own —
+# the narrowness has to be written down here, and
 # `tests/test_data_app_service_scope.py::test_the_admitted_route_set_is_pinned`
 # walks the real route table so a newly-added route under one of these can
 # never be admitted silently.
@@ -221,6 +235,25 @@ _DATA_APP_ALLOWED_SUBTREES = (
     "/api/v2/sample",  # /{table_id}
 )
 
+# Patterns — for a resource nested two path-parameters deep, which the
+# subtree mechanism above cannot express (a subtree only anchors ONE
+# parameter, at its own tail). Used by the hosted app's own data-table CRUD
+# surface: `/api/data-apps/{slug}/tables`, `/api/data-apps/{slug}/tables/
+# {table}`, and `/api/data-apps/{slug}/tables/{table}/rows`. Matched with
+# anchored `re.match(...)` + a trailing `$`, never `startswith` — a bare
+# `/api/data-apps` subtree entry is exactly the mistake `/api/query/hybrid`
+# made above: it would re-admit `/api/data-apps/{slug}` itself, `/deploy`,
+# `/compact-tables`, `/secrets`, and anything nested below `/rows`. The `$`
+# anchor is what keeps the match from swallowing those. `[^/]+` matches a
+# concrete slug/table at runtime as well as the literal `{slug}`/`{table}`
+# template segments the route table itself uses (the pinned-route test below
+# feeds those literal strings straight from `shared_app.routes`, it does not
+# expand them). The slug embedded in the path is NOT checked against the
+# token's own `data-app:<slug>` scope here — the caller can name any app's
+# tables in the path, so pinning "this token's slug == this path's slug" is
+# the route handler's job, not this gate's.
+_DATA_APP_ALLOWED_PATTERNS = (re.compile(r"^/api/data-apps/[^/]+/tables(?:/[^/]+(?:/rows)?)?$"),)
+
 
 def _data_app_path_allowed(path: str) -> bool:
     """Is `path` on the hosted-app data surface?
@@ -231,7 +264,9 @@ def _data_app_path_allowed(path: str) -> bool:
     """
     if path in _DATA_APP_ALLOWED_EXACT:
         return True
-    return any(path == p or path.startswith(p + "/") for p in _DATA_APP_ALLOWED_SUBTREES)
+    if any(path == p or path.startswith(p + "/") for p in _DATA_APP_ALLOWED_SUBTREES):
+        return True
+    return any(p.match(path) for p in _DATA_APP_ALLOWED_PATTERNS)
 
 
 def _client_ip(request: Optional[Request]) -> Optional[str]:
@@ -323,6 +358,22 @@ def resolve_token_to_user(
         if not path.startswith(_AGENT_PAT_ALLOWED_PREFIXES):
             return None, "agent_pat_wrong_surface"
 
+    if payload.get("typ") == DATA_APP_VIEWER_TYP or scope.startswith(DATA_APP_VIEWER_SCOPE_PREFIX):
+        # A hosted data app querying AS ITS VIEWER. This branch ALWAYS
+        # returns: falling through to the generic user path below would hand
+        # back the viewer's FULL user dict — every grant they hold, admin bit
+        # included — to owner-authored code, which is precisely the
+        # escalation the restricted principal exists to prevent. Either
+        # signal alone (the `typ` or the scope prefix) is enough to land here;
+        # `resolve_viewer_principal` then requires both, fail-closed.
+        from app.auth.data_app_viewer import resolve_viewer_principal
+
+        viewer_principal, viewer_reason = resolve_viewer_principal(payload, request)
+        if viewer_principal is None:
+            return None, viewer_reason or "invalid_token"
+        _stash_payload(request, payload)
+        return viewer_principal, None
+
     typ = payload.get("typ")
     co_session_id = payload.get("chat_session_id")
 
@@ -374,6 +425,14 @@ def resolve_token_to_user(
             owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
             if not owner:
                 return None, "invalid_token"
+            # The principal below runs on the OWNER's authority — a shared
+            # agent answers a colleague with its owner's access. A deactivated
+            # owner has none to lend: their own tokens die at the `active`
+            # check further down, and an agent session driven by someone else
+            # must die the same way, or a leaver's agent keeps their reach
+            # alive for whoever it was shared with (TCRD-282).
+            if not bool(owner.get("active", True)):
+                return None, "agent_owner_deactivated"
             # C2.3 caller binding: WHO is actually driving this turn — the
             # owner when they run their own agent, a different user when the
             # agent was shared to them. The JWT itself carries no identity

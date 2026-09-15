@@ -690,9 +690,58 @@ body.chat-page-body main { margin: 0; padding: 0; }
 .msg-user .msg-actions:focus-within { pointer-events: auto; }
 .msg:hover .msg-actions,
 .msg-actions:focus-within { opacity: 1; }
+/* ...except on an answer that can be rated. The thumbs are a signal the
+   product ASKS people for, and the reveal-on-hover the timestamp and the
+   copy button are happy with makes them findable only by accident: a
+   pointer has to be over the bubble, and a touch screen has no hover at
+   all, so on a phone they never appeared. The row stays muted (its own
+   colour is unchanged); it simply no longer waits to be discovered. */
+.msg-assistant .msg-actions:has(.msg-feedback) { opacity: 1; }
 /* While the model is streaming, keep the actions hidden — a half-
    written turn has no stable content to copy. */
 .msg.is-streaming .msg-actions { display: none; }
+
+/* Thumbs on a completed assistant turn (LLM observability design §3.5) —
+   same muted row as the copy button next to it. The selected verdict stays
+   visible without hover, and keeps the whole actions row visible too (the
+   row otherwise fades to opacity 0 on mouse-out — a picked thumb must not
+   disappear with it). */
+.msg-feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: var(--space-2);
+}
+.msg-feedback-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+.msg-feedback-btn:hover { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+.msg-feedback-btn.is-selected { color: var(--ds-primary); }
+.msg-feedback-btn svg { width: 13px; height: 13px; }
+.msg:has(.msg-feedback-btn.is-selected) .msg-actions { opacity: 1; }
+.msg-feedback-comment {
+  font: inherit;
+  font-size: var(--text-xs);
+  padding: 2px 6px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  min-width: 220px;
+}
 
 /* Inline SVG is the ONE channel an answer has for a chart: the sandbox
    filesystem is not the user's computer, so a file path delivers nothing, and
@@ -761,6 +810,23 @@ body.chat-page-body main { margin: 0; padding: 0; }
   color: var(--ds-text-secondary);
   background: var(--ds-surface-dim);
 }
+/* A chip with nothing to link to is a <button> — it still opens the citation
+   panel, which is the only thing that can say WHY it has no destination. The
+   UA's button defaults are the whole difference between the two elements, so
+   they are reset here rather than in a parallel rule that could drift from
+   the one above. */
+button.msg-source-chip {
+  font: inherit;
+  font-size: var(--text-xs);
+  font-family: var(--ds-font-mono);
+  text-align: left;
+  cursor: pointer;
+}
+button.msg-source-chip:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
 /* The chips hold the row's own list, so the label and the trailing controls
    stay put while the list grows. */
 .msg-sources-list {
@@ -4174,8 +4240,9 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > #cha
    drawer's width instead (same 1100px floor as the padding rule: below it the
    drawer overlays and there is nothing to make room in). */
 @media (min-width: 1100px) {
-  html[data-ui-layout="rail"] body.chat-files-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
-    right: 380px;
+  html[data-ui-layout="rail"] body.chat-files-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form,
+  html[data-ui-layout="rail"] body.chat-citation-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
+    right: var(--chat-side-panel-w, 0px);
     /* `left: 0` + the reading-width `max-width` + `right` is over-constrained,
        and CSS resolves that by DROPPING `right` — the composer kept its full
        880px and stayed under the drawer. Releasing the cap lets the width
@@ -4222,6 +4289,32 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
   -webkit-mask-image: linear-gradient(to top, black 0%, black 32%, rgba(0,0,0,0.5) 62%, transparent 100%);
           mask-image: linear-gradient(to top, black 0%, black 32%, rgba(0,0,0,0.5) 62%, transparent 100%);
+}
+
+/* ---- Room for an open side panel (rail, active conversation) ----------
+   Everything above is lifted OUT of the flex flow — header, messages and the
+   two frosted bands are absolute against `.cloud-chat-main` so they can
+   stack — and that is exactly why `padding-right` on the column moved none
+   of them: an absolutely positioned child resolves `right: 0` against its
+   container's PADDING box, padding included. So in a live thread both side
+   panels sat ON TOP of the conversation they had been opened to be read
+   against, with the answer's last few words and the right end of the sources
+   row disappearing underneath. (The composer already carried this correction
+   by hand; nothing else did.)
+
+   One width per tenant, declared once, so a panel that changes size has one
+   number to change — and the two can never disagree about how much room they
+   take. Below 1100px there is nothing to make room in, so the variable is
+   never set and every `right` here falls back to 0. */
+@media (min-width: 1100px) {
+  body.chat-files-open { --chat-side-panel-w: 380px; }
+  body.chat-citation-open { --chat-side-panel-w: 440px; }
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-messages,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::before,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {
+  right: var(--chat-side-panel-w, 0px);
 }
 
 /* ── Chat-driven onboarding ──────────────────────────────────────────────────
@@ -5365,4 +5458,458 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   font-size: 0.6875rem;
   font-weight: 500;
   line-height: 1.5;
+}
+
+/* ── The citation, beside the answer (#2258) ───────────────────────────────
+   Every chip under an answer used to NAVIGATE to the thing it named — the
+   catalog, the Definitions page, a file's Library page — which cost the
+   reader the conversation they were checking the number against. They open
+   here instead.
+
+   Same geometry as the session-files drawer above, deliberately: they are one
+   right-hand slot with two tenants (chat.js arbitrates which is open), and a
+   panel that arrived at a different width or from a different edge would read
+   as a different product. Slightly wider, because a metric's SQL and a
+   table's column list are what this panel most often holds. */
+.cloud-chat-cite-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 92vw);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--ds-surface);
+  border-left: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-lg);
+  /* The BODY is the scroll container, so the title and the "Open in
+     Definitions" foot stay put while a long SQL block scrolls. */
+  overflow: hidden;
+}
+.cloud-chat-cite-panel[hidden] { display: none; }
+.cloud-chat-cite-panel:focus { outline: none; }
+.cloud-chat-cite-panel:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: calc(-1 * var(--ds-focus-outline-offset));
+}
+/* Where there is room, the open panel PUSHES the conversation instead of
+   sitting on top of it — the reader is comparing the definition against the
+   answer, so covering the answer defeats the panel. Below that width there is
+   nothing to push into, so it overlays. */
+@media (min-width: 1100px) {
+  body.chat-citation-open .cloud-chat-main { padding-right: 440px; }
+}
+
+.cloud-chat-cite-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  /* style-custom.css styles the bare `header` tag for page-level headers —
+     20px padding, a 24px margin, a full-width border-bottom, and under 600px
+     a column direction with centred text. Inside a panel that painted a stray
+     divider, and on a phone it stacked the close button under the title and
+     centred both. Every one of those is neutralised here; the panel's own
+     flex gap is the only spacing this head needs. */
+  flex-direction: row;
+  flex-wrap: nowrap;
+  text-align: left;
+  padding: 0;
+  margin: 0;
+  border-bottom: none;
+}
+.cloud-chat-cite-heading { flex: 1 1 auto; min-width: 0; }
+.cloud-chat-cite-eyebrow {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-cite-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+  /* A metric id or a long term wraps rather than pushing the close button
+     off the panel. */
+  overflow-wrap: anywhere;
+}
+.cloud-chat-cite-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  color: var(--ds-text-muted);
+  line-height: 1;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.cloud-chat-cite-close svg { width: 15px; height: 15px; }
+.cloud-chat-cite-close:hover {
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-primary);
+}
+.cloud-chat-cite-close:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+/* `flex: 0 1 auto`, NOT `1 1 auto`. The body used to take every spare pixel,
+   which pinned the foot — and the "Open the …" door in it — to the bottom of
+   a full-height panel no matter how little was in it. On a three-line glossary
+   term the one way out of the panel sat six hundred pixels below the thing it
+   was about, in empty space, and was reported as hard to find. Now the body is
+   as tall as its content and the foot follows it up; only a panel whose
+   content actually fills the height (a long SQL block, a wide column list)
+   pushes the door back to the bottom, where it is still the last thing after
+   the content rather than the last thing on the screen. */
+.cloud-chat-cite-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cloud-chat-cite-status {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-cite-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin: 0;
+}
+.cloud-chat-cite-sub code {
+  font-family: var(--ds-font-mono);
+  font-size: var(--text-xs);
+  color: var(--ds-text-secondary);
+  background: var(--ds-surface-dim);
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--radius-sm);
+}
+/* A qualification on something that resolved — no profile yet, a file still
+   processing. Quiet: it is an absence, not a failure. */
+.cloud-chat-cite-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-cite-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--ds-text-primary);
+}
+
+/* Key/value pairs — Type, Grain, Table, Time column. A definition list
+   rather than a run of "Label value" spans, so the label is marked up as one
+   and a screen reader reads the pairing. */
+.cloud-chat-cite-meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.cloud-chat-cite-meta dt {
+  color: var(--ds-text-muted);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-cite-meta dd {
+  margin: 0;
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.cloud-chat-cite-section { display: flex; flex-direction: column; gap: var(--space-1); }
+.cloud-chat-cite-section-title {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-cite-code {
+  margin: 0;
+  padding: var(--space-2);
+  background: var(--ds-surface-dim);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--ds-font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--ds-text-primary);
+  /* SQL is written to a width the panel does not have; it scrolls on its own
+     rather than stretching the panel or wrapping mid-identifier. */
+  overflow-x: auto;
+  white-space: pre;
+}
+.cloud-chat-cite-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--ds-text-primary);
+}
+.cloud-chat-cite-list code { font-family: var(--ds-font-mono); }
+
+/* A cross-reference is a way TO the other thing — a term's see-also, the
+   tables a metric reads. It re-opens this panel rather than leaving for the
+   page, so it is a button, not a link. */
+.cloud-chat-cite-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.cloud-chat-cite-ref {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-primary);
+  font-size: var(--text-xs);
+  padding: 0.15rem 0.55rem;
+  cursor: pointer;
+}
+.cloud-chat-cite-ref:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+/* A reference neither registry has. Stated, never offered: no border, no
+   pointer, nothing that reads as a control. */
+span.cloud-chat-cite-ref.is-dead {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: default;
+}
+.cloud-chat-cite-ref:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+/* Denied / missing / failed. All three say what happened in the panel the
+   reader opened, rather than emptying it or bouncing them to a page that
+   would answer the same way with less context. */
+.cloud-chat-cite-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface-dim);
+}
+.cloud-chat-cite-state.is-denied {
+  border-color: var(--ds-accent-warn-line);
+  background: var(--ds-accent-warn-bg);
+}
+.cloud-chat-cite-state-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+}
+.cloud-chat-cite-state-body {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-cite-retry {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  font-size: var(--text-xs);
+  padding: 0.2rem 0.6rem;
+  cursor: pointer;
+}
+.cloud-chat-cite-retry:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+.cloud-chat-cite-retry:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+
+/* Back, when the reader followed something INSIDE the panel — a metric's
+   table, a term's cross-reference. Its own row under the head rather than an
+   icon beside the title: the title is what they are looking at, and a control
+   that changes it should not read as part of it. */
+.cloud-chat-cite-back {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.cloud-chat-cite-back[hidden] { display: none; }
+.cloud-chat-cite-back svg { width: 13px; height: 13px; }
+.cloud-chat-cite-back:hover { color: var(--ds-text-primary); }
+.cloud-chat-cite-back:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+/* Which semantic model declares this — or that nothing does. The reader is
+   already asking a trust question (that is what the sources row is for), and
+   "governed by the Finance model" and "someone typed this in" are different
+   answers to it. */
+.cloud-chat-cite-model {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-cite-model svg { width: 13px; height: 13px; flex: 0 0 auto; }
+.cloud-chat-cite-model a { color: var(--ds-primary); text-decoration: none; }
+.cloud-chat-cite-model a:hover { text-decoration: underline; }
+
+/* Whether a tool call in the answer's own turn touched this. The chip says it
+   in one word; the panel — now the chip's destination — says it in a sentence,
+   because here there is room and the reader is mid-doubt. */
+.cloud-chat-cite-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.cloud-chat-cite-verdict svg { width: 13px; height: 13px; flex: 0 0 auto; margin-top: 1px; }
+.cloud-chat-cite-verdict.is-ok { color: var(--ds-text-muted); }
+.cloud-chat-cite-verdict.is-unverified { color: var(--ds-accent-warn-ink); }
+
+/* A table's columns. Two columns of text, not a data table: the panel is
+   narrow and the answer to "what is in here" is the names. */
+.cloud-chat-cite-cols {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 320px;
+  overflow-y: auto;
+  font-size: var(--text-xs);
+}
+.cloud-chat-cite-cols li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 0.15rem 0;
+  border-bottom: 1px solid var(--ds-border);
+}
+.cloud-chat-cite-cols li:last-child { border-bottom: none; }
+.cloud-chat-cite-col-name {
+  font-family: var(--ds-font-mono);
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+.cloud-chat-cite-col-type {
+  margin-left: auto;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+.cloud-chat-cite-col-masked {
+  border: 1px solid var(--ds-accent-warn-line);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
+  padding: 0 0.35rem;
+  white-space: nowrap;
+}
+
+/* A document's own words, and whatever the preview endpoint says instead
+   when there are none to show yet. */
+.cloud-chat-cite-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+/* Wrapped, not scrolled sideways like SQL — prose read through a horizontal
+   scrollbar is not read. */
+.cloud-chat-cite-excerpt {
+  margin: 0;
+  padding: var(--space-2);
+  max-height: 300px;
+  overflow-y: auto;
+  background: var(--ds-surface-dim);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--ds-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The page the chip used to go to — still there, now a door rather than the
+   only way in. New tab, because the panel exists so that being curious does
+   not cost the conversation. */
+.cloud-chat-cite-foot {
+  flex: 0 0 auto;
+  /* style-custom.css styles the bare `footer` tag for page-level footers —
+     centred text and its own spacing. Inside a panel that centred the one
+     link in the foot, which read as a call to action rather than the way
+     out it is. */
+  display: flex;
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  text-align: left;
+  /* No rule above it. The door carries its own frame now, and a separator
+     directly over a bordered control draws the same line twice. */
+  border-top: none;
+  border-bottom: none;
+}
+.cloud-chat-cite-foot:empty { display: none; }
+/* A bordered action, not a text link. It is the one thing in the panel that
+   LEAVES, and as 11px underlined prose in the corner it read as a footnote —
+   the reader who wanted the whole page had to hunt for it. Full width so it
+   is the obvious end of the panel, and the arrow sits at the far edge where
+   an "opens elsewhere" mark belongs. */
+.cloud-chat-cite-open {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface-dim);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  color: var(--ds-primary);
+  text-decoration: none;
+}
+.cloud-chat-cite-open svg { width: 13px; height: 13px; margin-left: auto; }
+.cloud-chat-cite-open:hover { border-color: var(--ds-primary); background: var(--ds-surface); }
+.cloud-chat-cite-open:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
 }

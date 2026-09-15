@@ -473,6 +473,27 @@ def test_scratch_agents_are_hidden_from_the_owners_list(repo):
     assert found is not None and found["id"] == "a-scratch"
 
 
+def test_list_for_admin_spans_owners_and_hides_scratch_and_deleted(repo):
+    """The admin inventory (`/admin/agents`) must show EVERY live agent whoever
+    owns it — an admin can grant an agent they cannot otherwise list, and a
+    leaver's agents are invisible without this — while keeping the two rows no
+    list should show: a soft-deleted agent and a `status='scratch'` preview
+    identity. Both backends, because both exclusions are SQL on each side.
+    """
+    repo.create(id="a-u1", owner_user_id="u1", name="Ada's analyst", slug="ada")
+    repo.create(id="a-u2", owner_user_id="u2", name="Bo's reviewer", slug="bo")
+    repo.create(id="a-scratch", owner_user_id="u2", name="Preview", slug="preview", status="scratch")
+    repo.create(id="a-gone", owner_user_id="u1", name="Retired", slug="retired")
+    repo.soft_delete("a-gone")
+
+    rows = repo.list_for_admin()
+    assert {r["id"] for r in rows} == {"a-u1", "a-u2"}
+    # Ordered by owner so one person's agents sit together on the page.
+    assert [r["owner_user_id"] for r in rows] == ["u1", "u2"]
+    # The per-owner list and the inventory agree on what an agent IS.
+    assert {r["id"] for r in repo.list_for_user("u2")} == {"a-u2"}
+
+
 # ---------------------------------------------------------------------------
 # C2.1 — agent_scope.granted_by. A genuine schema change on an existing pair
 # is PG-only under the A3 ratchet

@@ -51,6 +51,14 @@ from src.audit_helpers import (
 #
 # ``chat_messages`` is NEVER part of this union (privacy decision) — there is
 # no branch for it below, on either backend.
+#
+# The `resource_prefixes` facet bucket is low-cardinality by nature (a
+# handful of literal `<type>:` prefixes — `grant:`, `group:`, `table:`, one
+# per source/connector at most), so it gets a far larger cap than the
+# generic 50-row facet limit rather than sharing it — see the DuckDB
+# sibling's comment. Keep both constants in lockstep.
+_RESOURCE_PREFIX_FACET_LIMIT = 1000
+
 _UNIFIED_UNION_SQL = """
     SELECT id, timestamp, user_id, action, resource, params, result, duration_ms,
            params_before, client_ip, client_kind, correlation_id, 'audit' AS trail
@@ -489,9 +497,14 @@ class AuditPgRepository:
         **filters: Any,
     ) -> "dict[str, list[dict]]":
         """Mirror of the DuckDB sibling: filter-aware facet buckets
-        (users/actions/results/result_classes/resources/sources) over the
+        (users/actions/results/result_classes/resources/resource_prefixes/
+        sources) over the
         unified timeline (audit_log + sync_history + llm_usage +
-        agent_scope_snapshots). ``trail`` narrows to one physical trail."""
+        agent_scope_snapshots). ``trail`` narrows to one physical trail.
+
+        ``resource_prefixes`` is computed WITHOUT the caller's own
+        ``resource_prefix`` filter (every other filter still applies) — see
+        the DuckDB sibling's docstring for why."""
         if trail is not None and trail not in UNIFIED_TRAILS:
             raise ValueError(f"trail must be one of {UNIFIED_TRAILS}, got {trail!r}")
 
@@ -500,17 +513,34 @@ class AuditPgRepository:
             where.append("trail = :trail")
             params["trail"] = trail
         w = ("WHERE " + " AND ".join(where)) if where else ""
+
+        rp_filters = {k: v for k, v in filters.items() if k != "resource_prefix"}
+        rp_where, rp_params = self._filters_where(since=since, **rp_filters)
+        if trail is not None:
+            rp_where.append("trail = :trail")
+            rp_params["trail"] = trail
+        rp_w = ("WHERE " + " AND ".join(rp_where)) if rp_where else ""
+
         out: dict = {}
         with self._engine.connect() as conn:
 
-            def _bucket(select: str, extra: str = "", group: str = "1") -> list:
-                clause = w + (f" AND {extra}" if (w and extra) else (f"WHERE {extra}" if extra else ""))
+            def _bucket(
+                select: str,
+                extra: str = "",
+                group: str = "1",
+                *,
+                clause: "tuple[str, dict] | None" = None,
+                cap: "int | None" = None,
+            ) -> list:
+                w_, params_ = clause if clause is not None else (w, params)
+                full = w_ + (f" AND {extra}" if (w_ and extra) else (f"WHERE {extra}" if extra else ""))
+                eff_limit = limit if cap is None else cap
                 return conn.execute(
                     sa.text(
-                        f"SELECT {select}, COUNT(*) AS n FROM ({_UNIFIED_UNION_SQL}) unified {clause} "
+                        f"SELECT {select}, COUNT(*) AS n FROM ({_UNIFIED_UNION_SQL}) unified {full} "
                         f"GROUP BY {group} ORDER BY n DESC LIMIT :facet_limit"
                     ),
-                    {**params, "facet_limit": limit},
+                    {**params_, "facet_limit": eff_limit},
                 ).fetchall()
 
             users = _bucket("user_id AS id", "user_id IS NOT NULL")
@@ -518,6 +548,23 @@ class AuditPgRepository:
             results = _bucket("COALESCE(result, '—') AS label", group="result")
             result_classes = _bucket(f"{RESULT_CLASS_CASE_SQL} AS label")
             resources = _bucket("resource AS label", "resource IS NOT NULL")
+            # `resource_prefixes` is the RESOURCE FILTER's own bucket, and it is
+            # not the same thing as `resources` above: a filter narrows by
+            # `resource_prefix` (`grant:`, `table:`), while `resources` carries
+            # whole resource strings — `grant:<uuid>`, one distinct value per
+            # row. The Activity Center's Resource dropdown therefore could not
+            # be built from `resources` at all: with a 50-value cap, largest
+            # first, a prefix whose ids are unique per row (every RBAC write is
+            # one) never survives into the top of that list. So the prefix is
+            # grouped in SQL. Rows with no `:` at all (`manifest`, `auth`)
+            # carry no prefix and are excluded rather than reported under a
+            # trailing-colon label they cannot be filtered by.
+            resource_prefixes = _bucket(
+                "split_part(resource, ':', 1) || ':' AS label",
+                "resource IS NOT NULL AND strpos(resource, ':') > 0",
+                clause=(rp_w, rp_params),
+                cap=_RESOURCE_PREFIX_FACET_LIMIT,
+            )
             source_rows = _bucket(f"{AUDIT_SOURCE_CASE_SQL} AS src")
         out = {
             "users": [{"id": r[0], "count": r[1]} for r in users],
@@ -525,6 +572,7 @@ class AuditPgRepository:
             "results": [{"value": r[0], "count": r[1]} for r in results],
             "result_classes": [{"value": r[0], "count": r[1]} for r in result_classes],
             "resources": [{"value": r[0], "count": r[1]} for r in resources],
+            "resource_prefixes": [{"value": r[0], "count": r[1]} for r in resource_prefixes],
             "sources": [{"value": r[0], "count": r[1]} for r in source_rows],
         }
         return out
