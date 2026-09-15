@@ -11475,6 +11475,22 @@ async def chat_page(
         # forced preview showed "it knows nothing about your company" above four
         # suggestions that all need data — a combination no real instance can be
         # in. No repo read is bypassed and nothing is written.
+        #
+        # NOTE (review round 1, M2): this override only reaches the template
+        # context — `chat_capabilities` embedded in chat.html for the
+        # capability PANEL. The suggestion CARDS below it no longer read
+        # that embedded blob; chat_dashboard.js fetches
+        # GET /api/chat/suggestions, which computes its own fresh snapshot
+        # server-side (`_chat_capability_snapshot` above, called again
+        # inside the route) with no knowledge of `?dev_preview=empty`. So on
+        # an instance that genuinely has data, this preview mode still
+        # shows the real (non-empty) suggestion cards under the forced
+        # "knows nothing about your company" heading — a combination this
+        # override exists to prevent, now only half-prevented. Dev/admin-only
+        # surface; not plumbed through because doing so would mean the
+        # first non-debug consumer of `/api/chat/suggestions` (a future
+        # desktop client, an MCP tool) carrying a dev-preview parameter it
+        # has no use for.
         ctx["chat_capabilities"] = {**ctx["chat_capabilities"], "tables_total": 0, "tables_by_source": {}}
     # Deep link: /chat?session=<id>. We DO NOT validate the id here (no
     # 404 on unknown/forbidden) — the page always renders and RBAC is

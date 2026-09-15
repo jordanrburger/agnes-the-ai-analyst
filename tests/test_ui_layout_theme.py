@@ -264,7 +264,7 @@ class TestRailBodyClearance:
                 r"/\*.*?\*/",
                 lambda m: "\n" * m.group(0).count("\n"),
                 path.read_text(encoding="utf-8"),
-                flags=re.S,
+                flags=re.DOTALL,
             )
             for lineno, line in enumerate(code.splitlines(), 1):
                 if re.search(r"(?<![-\w])(left|right)\s*:\s*240px", line):
@@ -630,7 +630,7 @@ class TestRailOptIn:
         # EXISTING agent's actions. Scoped to that branch on purpose: the
         # new-agent branch above it also mentions data-ag-status, so a
         # whole-file index comparison measures source order, not screen order.
-        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.S)
+        fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.DOTALL)
         assert fn, "headActionsHtml not found"
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
         assert existing.index('class="cc-btn ag-del-btn"') < existing.index("data-ag-status")
@@ -695,7 +695,7 @@ class TestRailChatHistory:
     def _enable_chat(self, web_client, monkeypatch):
         """Make can_chat true: chat enabled AND an explicit CHAT grant (admin
         god-mode does NOT short-circuit has_explicit_grant, so patch it)."""
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -1061,7 +1061,7 @@ class TestRailTwoZones:
     """
 
     def _enable_chat(self, web_client, monkeypatch):
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -1408,7 +1408,7 @@ class TestRailChatsDestination:
     def _enable_chat(self, web_client, monkeypatch) -> None:
         """Same recipe as TestRailHistory's — chat enabled AND an explicit grant
         (admin god-mode does not short-circuit has_explicit_grant)."""
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -1668,9 +1668,7 @@ class TestRailChatsDestination:
                 # cards. On an admin page the analyst entry is gone (the row it
                 # re-arms is not rendered there), so there is no pair to order.
                 if path == "/library":
-                    assert rail.index("rail-restart-onboarding") < rail.index(
-                        "rail-restart-setupchain"
-                    )
+                    assert rail.index("rail-restart-onboarding") < rail.index("rail-restart-setupchain")
                 else:
                     assert "rail-restart-onboarding" not in rail
                 # The module that wires both. Asserted on the whole PAGE, not
@@ -1697,8 +1695,7 @@ class TestRailChatsDestination:
                 head = rail.split('id="railSetupChain"', 1)[0]
                 guard = head[head.rindex("<script") :]
                 assert "src=" not in guard, (
-                    f"the pre-paint guard is an external script, so it cannot beat "
-                    f"first paint: {guard[:120]}"
+                    f"the pre-paint guard is an external script, so it cannot beat first paint: {guard[:120]}"
                 )
                 assert 'localStorage.getItem("agnes.setupchain.skipped")' in guard, (
                     "the script before the card does not read the dismissal — the "
@@ -1745,17 +1742,14 @@ class TestRailChatsDestination:
         css = (Path(__file__).resolve().parents[1] / "app/web/static/css/rail.css").read_text()
         rail_scope = 'html[data-ui-layout="rail"]'
         # No flag → the standby is hidden, so the chain is alone on screen.
-        assert (
-            f'{rail_scope}:not([data-setupchain-skipped="1"]) '
-            ".rail-getstarted[data-chain-alternate] {" in css
-        ), "nothing hides the standby card — both journeys would render stacked"
+        assert f'{rail_scope}:not([data-setupchain-skipped="1"]) .rail-getstarted[data-chain-alternate] {{' in css, (
+            "nothing hides the standby card — both journeys would render stacked"
+        )
         # Flag → the chain is hidden, so the standby is alone on screen.
         assert f'{rail_scope}[data-setupchain-skipped="1"] .rail-setupchain {{' in css
 
-    def test_the_restart_entry_is_absent_where_it_could_not_work(
-        self, web_client, admin_cookie, monkeypatch
-    ):
-        """"Start over onboarding" is gated on the card it re-arms.
+    def test_the_restart_entry_is_absent_where_it_could_not_work(self, web_client, admin_cookie, monkeypatch):
+        """ "Start over onboarding" is gated on the card it re-arms.
 
         On an admin page the analyst row is deliberately absent and
         chat_onboarding.js — which owns the click — is not loaded, so the entry
@@ -1828,9 +1822,7 @@ class TestRailChatsDestination:
         later edit reorders them without looking wrong.
         """
         js = Path(__file__).resolve().parents[1] / "app/web/static/js"
-        rail_tpl = (
-            Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html"
-        ).read_text()
+        rail_tpl = (Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html").read_text()
         onboarding = (js / "chat_onboarding.js").read_text()
 
         # The admin chain's, in its own head row above the steps.
@@ -1842,9 +1834,9 @@ class TestRailChatsDestination:
         # The analyst panel's, after the replay button.
         actions = onboarding.split("cloud-chat-journey-actions", 1)[1].split("</div>", 1)[0]
         assert "data-rail-popover-collapse" in actions
-        assert actions.index("data-journey-replay") < actions.index(
-            "data-rail-popover-collapse"
-        ), "the chevron must sit to the RIGHT of the refresh button"
+        assert actions.index("data-journey-replay") < actions.index("data-rail-popover-collapse"), (
+            "the chevron must sit to the RIGHT of the refresh button"
+        )
 
         # Rail only: the inline /chat panel is part of the page, not a popover
         # hanging off a launcher, so it keeps "×" (a different action) instead.
@@ -1883,9 +1875,7 @@ class TestRailChatsDestination:
         provides. Two controls that do different things cannot both be called
         hiding.
         """
-        rail_tpl = (
-            Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html"
-        ).read_text()
+        rail_tpl = (Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html").read_text()
         # `data-setupchain-skip>` with the closing bracket: the bare attribute
         # name is a PREFIX of the pre-paint flag `data-setupchain-skipped`, so
         # splitting on it lands in the inline script instead of on the button.
@@ -1994,7 +1984,7 @@ class TestDashboardLandingRedirect:
     conversations, so without a grant it would be a dead shell)."""
 
     def test_rail_dashboard_redirects_to_chat_with_grant(self, web_client, admin_cookie, monkeypatch):
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -2027,7 +2017,7 @@ class TestRailDashboard:
 
     def _enable_chat(self, web_client, monkeypatch):
         """Make can_chat true — same recipe as TestRailChatHistory."""
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -2072,7 +2062,7 @@ class TestRailDashboard:
         registered yet" notice. Tests about the ordinary landing page say so
         with this; the notice has its own tests below.
         """
-        import app.services.admin_dashboard as admin_dashboard
+        from app.services import admin_dashboard
 
         monkeypatch.setattr(
             admin_dashboard,
@@ -2214,7 +2204,7 @@ class TestRailDashboard:
         # and every "not in text" assertion below would pass against an empty
         # body — proving nothing. Let them through the gate so the test actually
         # exercises the render.
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "can_access", lambda *a, **k: True)
 
@@ -2288,6 +2278,13 @@ class TestRailDashboard:
         assert 'id="rdb-actions-loading"' in text
         assert 'id="rdb-actions-empty"' in text
         assert "No suggested actions yet" in text
+        # Sibling of #rdb-actions-empty (review round 1, M5): the failed-fetch
+        # state ("Couldn't load suggestions" + retry) must render too, or a
+        # later removal of this block goes unnoticed until chat_dashboard.js's
+        # failed branch finds no node and the section silently stays blank.
+        assert 'id="rdb-actions-failed"' in text
+        assert 'id="rdb-actions-retry"' in text
+        assert "Couldn't load suggestions" in text
         # js/chat_dashboard.js drives the list through chat.js's one flow.
         assert "js/chat_dashboard.js" not in text  # loaded via chat.js import, not a script tag
 

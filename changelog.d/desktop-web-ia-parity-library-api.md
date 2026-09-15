@@ -17,13 +17,16 @@
   stack`, skills/agent templates/plugins via the marketplace and store).
   Returns the row's authoritative post-change state; an action a row does
   not offer answers a typed refusal naming why.
-- **`GET /api/chat/suggestions` and `agnes chat suggestions`** — the chat
-  empty state's "Suggested for you" starter prompts, now served from
+- **`GET /api/chat/suggestions`, `agnes chat suggestions`, and the
+  `chat_suggestions` MCP tool** — the chat empty state's "Suggested for
+  you" starter prompts, now served from
   `app.chat.suggestions.build_suggestions` (ported from the client-side
   selection `chat_dashboard.js` used to do) instead of only existing in the
-  web page's JS, so the desktop client gets the same caller-scoped starter
-  chips. The web page now fetches this endpoint instead of computing the
-  list itself.
+  web page's JS, so the desktop client and MCP agents get the same
+  caller-scoped starter chips as the web page. The web page now fetches
+  this endpoint instead of computing the list itself; each item also
+  carries the same short relevance line (`description`) the retired JS
+  arrays did.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

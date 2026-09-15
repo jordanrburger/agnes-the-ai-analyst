@@ -143,9 +143,9 @@ def test_analyst_sees_fewer_tables_than_admin(seeded_app):
 def test_snapshot_resolves_accessible_tables_once(seeded_app, monkeypatch):
     """N+1 regression guard: the snapshot must resolve the accessible set with
     a single ``get_accessible_tables`` call, not one per registered table."""
+    import src.rbac as rbac_module
     from app.web import router
     from src.db import get_system_db
-    import src.rbac as rbac_module
 
     for n in range(3):
         _register(f"cap_once_{n}", f"cap_once_{n}")
@@ -173,13 +173,18 @@ def test_snapshot_resolves_accessible_tables_once(seeded_app, monkeypatch):
 def test_the_snapshot_carries_is_admin(seeded_app):
     """The dashboard's admin starters hang off this one key.
 
-    ``buildSuggestedActions`` in ``chat_dashboard.js`` picks ``ADMIN_TASKS`` /
-    ``ADMIN_ZERO_TASKS`` from ``_capabilities.is_admin``, and the snapshot
-    embedded in ``chat.html`` is the only thing that sets it. Drop the key and
-    nothing errors — ``!!undefined`` is false, so every admin quietly falls
-    through to the member starters and is offered "ask for access" on an
-    instance they administer. Raised as a question by a review bot on PR #1679;
-    the key was there, the guard was not.
+    ``_select`` in ``app/chat/suggestions.py`` (the server-side port —
+    ``buildSuggestedActions`` in ``chat_dashboard.js`` did this client-side
+    before the spec §5.4 migration, and no longer exists) picks
+    ``_ADMIN_TASKS`` / ``_ADMIN_ZERO_TASKS`` from ``snapshot["is_admin"]``,
+    and this function's return value (passed to ``build_suggestions`` by
+    ``GET /api/chat/suggestions``, and separately embedded in ``chat.html``
+    for the capability panel) is the only thing that sets it. Drop the key
+    and nothing errors — ``bool(snapshot.get("is_admin"))`` is falsy for a
+    missing key, so every admin quietly falls through to the member
+    starters and is offered "ask for access" on an instance they administer.
+    Raised as a question by a review bot on PR #1679; the key was there, the
+    guard was not.
     """
     from app.web import router
     from src.db import get_system_db
