@@ -1,0 +1,437 @@
+# Publications
+
+Self-contained HTML or Markdown documents published at a stable link on a
+dedicated host (`publications.host`), with numbered versions, proposals and
+review, inline comments, guest invitations, passwords, link rotation,
+draft/final, trash/restore/purge, Markdown export and versioned design
+systems. A port of the KBC Artifact Hub into Agnes identity and storage.
+Off by default (`publications.enabled`).
+
+Design rationale, authorization matrix, wire contracts, and every invariant:
+[`superpowers/specs/2026-09-15-publications-design.md`](superpowers/specs/2026-09-15-publications-design.md).
+
+## Overview
+
+A **publication** is the logical document — identity, owner, settings and
+version history. Each **version** is one immutable built document
+(`index.html`, plus an optional retained Markdown/HTML source), numbered per
+publication and either `live` or `proposed`. The **head** is whatever
+`/p/{share_id}` serves: the newest live version, or a version the owner has
+pinned. A **share id** is the unguessable public identifier in every reader
+URL — rotatable independently of the publication's internal id. A **guest**
+is a person without an Agnes account who reads and comments on one
+publication through an invitation. A **design system** is a versioned bundle
+of tokens, role aliases, guidance and components that agents apply when
+authoring a publication.
+
+Metadata (`publications`, `publication_versions`, comments, grants,
+invitations, counters, the blob-deletion outbox, design systems) lives in
+Postgres — this is a **PG-only feature** (A3 ratchet); it refuses to start
+on a DuckDB app-state backend. Blobs live in an S3-compatible bucket. The
+api role holds no publication state on disk, so it scales horizontally.
+
+Two hosts, one process: the main origin serves the REST API, the
+`/publications*` web pages, and the "Publish" actions on chat/Library files;
+a second, host-routed router answers `/p/{share_id}` and friends on
+`publications.host` under its own, stricter security posture (see
+[Security model](#security-model)).
+
+## Enabling
+
+### 1. Terraform (infrastructure)
+
+`infra/modules/customer-instance` provisions, gated by
+`publications_enabled = true`:
+
+- `google_storage_bucket.publications` — versioned, uniform bucket-level
+  access, 30-day soft-delete, a lifecycle rule purging noncurrent object
+  versions after 30 days.
+- `google_storage_hmac_key.publications` — an S3-compatible (SigV4) key pair
+  on the VM's own service account, scoped to that bucket only
+  (`roles/storage.objectAdmin` on the bucket, nothing project-wide).
+- Two Secret Manager secrets holding the key pair, auto-injected into every
+  VM's `/opt/agnes/.env` as `AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY` /
+  `AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY` through the module's existing
+  `runtime_secret_env` mechanism — no bespoke wiring, no manual `gcloud
+  secrets` step.
+
+```hcl
+module "customer" {
+  # ...
+  publications_enabled = true
+  publications_host     = "hub.agnes.example.com"
+}
+```
+
+`publications_host` is echoed back through the `publications_host` output —
+copy it into `config/instance.yaml`'s `publications.host` below. The module
+does **not** manage DNS for any hostname (not even the primary `domain`);
+DNS is operator-managed the same way the main domain already is.
+
+### 2. DNS and TLS
+
+Point `publications.host` (e.g. `hub.agnes.example.com`) at the instance —
+either its own A/CNAME record, or a subdomain already covered by an existing
+wildcard, whichever the instance's DNS is already set up with. It must be a
+**dedicated hostname**, never the same host as the main app: the sandboxed
+reader posture (§8 of the design doc) and the host-only session/unlock
+cookies both depend on there being no shared origin with the main app.
+TLS must cover it — Caddy's `tls_mode=caddy` ACME issuance or your own
+terminating proxy, same as the primary domain.
+
+### 3. Bucket (any S3-compatible endpoint)
+
+GCS works through its S3-interop endpoint:
+
+```yaml
+publications:
+  object_store:
+    bucket: my-agnes-publications        # from the `publications_bucket_name` Terraform output
+    prefix: agnes/publications
+    endpoint_url: https://storage.googleapis.com
+    region: auto
+    access_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY
+    secret_key_env: AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY
+```
+
+AWS S3 needs no `endpoint_url`. The `*_env` indirection means the yaml
+never holds a credential — only the NAME of the environment variable the
+process reads it from at runtime (the one Terraform's `runtime_secret_env`
+populated). Local development and CI use [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
+in a compose profile (`tests/e2e/publications/`) — MinIO is excluded for
+licence reasons.
+
+### 4. Enable the switch
+
+```yaml
+publications:
+  enabled: true                     # env AGNES_PUBLICATIONS_ENABLED, effect: restart
+  host: hub.agnes.example.com       # env AGNES_PUBLICATIONS_HOST
+  external_access: allow            # allow | deny — public links AND guest invitations together
+  default_visibility: instance      # instance | public
+```
+
+### Startup guard
+
+`enabled: true` with an empty `host`, no `object_store.bucket`, `boto3` not
+installed, or a DuckDB app-state backend refuses to boot with
+`publications_misconfigured`, naming the missing piece — there is no
+same-origin or local-disk fallback by design. See `app/startup_guards.py::
+validate_publications`.
+
+Full `instance.yaml` reference (every field, every default):
+`config/instance.yaml.example` → the `publications:` block.
+
+## Visibility and sharing
+
+Three sharing levels, on top of ownership: **read**, **contribute**,
+**manage**. A `public` publication is reachable by anyone with the link (and
+its password, if set); an `instance` publication requires a signed-in Agnes
+account with a grant, resolved through the one-time handoff (below) since
+the reader host cannot see the main-origin session cookie. `external_access:
+deny` turns off both public links and guest invitations instance-wide,
+regardless of what an individual publication's owner sets.
+
+| Action | anon | guest | viewer | contributor | manager | owner | Admin |
+|---|---|---|---|---|---|---|---|
+| read `public` (+ password) | yes | yes | yes | yes | yes | yes | yes |
+| read `instance` | – | own invitation | yes | yes | yes | yes | yes |
+| read a proposal | – | – | – | own only | yes | yes | yes |
+| comment (mode `anyone`) | – | yes | yes | yes | yes | yes | yes |
+| comment (mode `shared`) | – | yes | – | yes | yes | yes | yes |
+| submit a version | – | – | mode-dependent | proposal | live | live | live |
+| promote / reject / pin head / delete version | – | – | – | – | yes | yes | yes |
+| settings, password, visibility, rotate link, purge | – | – | – | – | some* | yes | yes |
+| share (grant read/contribute/manage) | – | – | – | – | – | yes | yes |
+| transfer ownership | – | – | – | – | – | – | yes |
+
+\* managers can change non-content settings (modes, reader menu, title,
+draft/final) and trash/restore; only the owner (or Admin) can set a
+password, flip visibility to `public`, rotate the link, or purge.
+
+**Guests** hold an invitation (`pin_<16 hex>` id + a secret shown once,
+stored hashed) scoped to one publication; they read it, read its comments,
+and write/resolve/delete only their own threads. Invitations expire
+(`publications.invitation_ttl_days`, default 90 days), are revocable by a
+manager+, and are invalidated by rotating the link. Guests cannot propose
+versions in v1 — read and comment only.
+
+## Versions, proposals, review
+
+- `POST /api/publications` creates the publication and version 1 (`live`).
+- Submitting a new version always names a `base_version`. It lands `live`
+  immediately for a manager/owner (moving the head, when `head_mode=
+  latest`), or `proposed` otherwise, per the table above. A proposal whose
+  `base_version` trails the current head is flagged `outdated` in listings —
+  the content underneath it moved since it was written.
+- A manager+ promotes a proposal (`POST …/versions/{n}/promote`) or rejects
+  it (`DELETE …/versions/{n}`); the author can withdraw their own the same
+  way. A live version can be deleted by a manager+ unless it is the head, a
+  pinned version, the only live version, referenced by an open comment
+  thread, or the publication is `final`.
+- `PUT …/head` pins a specific live version, or returns to `latest`.
+- Diff (`GET …/diff/{a}..{b}`) compares Markdown source when both sides
+  retained one, else HTML; `unified`, `json`, or `html` side-by-side output;
+  refused above `publications.limits.diff_max_bytes` (2 MiB per side).
+- Retention caps (`max_live_versions` 50, `max_proposed_versions` 50) never
+  evict silently — a write past the cap is `409 retention_full` with a hint.
+- **Review**: `/p/{share_id}/review` embeds the requested version live,
+  scripts running, inside a sandboxed same-host iframe. Selecting text posts
+  `{exact, prefix, suffix}` up to the parent page, which is the ONLY place
+  that holds comment authority — the server re-verifies every anchor against
+  the actual version text before accepting a comment (`422
+  anchor_not_found` for a quote that isn't really there, including one a
+  malicious author script tried to forge). See [Security model](#security-model).
+
+**Draft vs. final.** `final` freezes a publication: no new versions, no new
+comments, no content updates, for everyone including the owner (the owner
+can reopen it to `draft`). Settings that don't touch content — sharing,
+password, rotation, trash — stay allowed on a `final` publication.
+
+**Trash, restore, purge.** Trashing is soft: reader URLs 404, and a
+manager+ can restore it. Purge (owner/Admin only) destroys the rows and
+enqueues every blob key for deletion in the SAME transaction — a purge can
+only be called on an already-trashed publication (`trash it first, then
+purge`). The blob-delete outbox is what the GC worker drains (see
+[Operations](#operations)).
+
+## Design systems
+
+A versioned bundle of design tokens, role aliases, guidance text and
+reusable components (`agnes design-system …`, `GET/POST /api/design-
+systems`). Immutable per version; forking records `forked_from` so
+provenance survives even after the original is deleted (a publication's
+`design_system: "<ds_id>@<n>"` reference simply stops resolving). Every
+component's HTML/CSS is validated to carry **no executable content** —
+`<script`, `on*=` handlers, `javascript:`, `<iframe`, `<object`,
+`expression(` are all rejected (`422 component_executable`) — since
+components render inside author documents on the sandboxed reader host.
+Fonts are restricted to the configured allowlist
+(`publications.design_systems.font_hosts`, default
+`fonts.googleapis.com`). Limits: `publications.design_systems.*` in
+`config/instance.yaml.example` (bundle size, tokens, components, versions
+per owner, versions per day, etc.) — every key editable in
+`/admin/server-config`.
+
+The `/publications/design-systems` page lists them; `GET /ds` on the reader
+host is the public gallery; `GET /ds/{ref}/{bundle,tokens,css,starter,
+guidance}` are the machine-readable endpoints an agent or a publication's
+own page template consumes.
+
+## Agents
+
+### MCP tools
+
+Fourteen foundation tools, defined once in `app/api/mcp/foundation_tools.py`
+and available over both transports (streamable HTTP and stdio):
+
+`publication_create`, `publication_update`, `publication_propose`,
+`publication_promote`, `publication_get`, `publication_list`,
+`publication_versions`, `publication_diff`, `publication_comments`,
+`publication_comment`, `publication_share`, `design_system_list`,
+`design_system_get`, `admin_publications_gc`.
+
+`publication_update` and `publication_propose` are two names over the
+identical `POST …/versions` call — same endpoint, owner-vs-contributor
+framing in the tool description, so an agent reads its own role off the
+tool it's offered rather than guessing from an error. Every tool returns the
+JSON of the matching REST route, including the reader URLs
+(`url`/`raw_url`/`meta_url`/`versions_url`/`review_url`), so an agent never
+has to compose a `publications.host` URL by hand.
+
+The tool docstrings carry the same operating rules as the
+`publication-publisher` skill below: read `publication_get` (or
+`publication_versions`) before contributing, always send `markdown_source`
+alongside HTML content, always send `base_version` when submitting a
+version, and stop proposing once a publication is `final`.
+
+### `publication-publisher` skill
+
+Ported from the Hub's own skill, bundled in the built-in marketplace
+(`src/_builtin_marketplace/plugins/publication-publisher/`) and granted to
+`Everyone` by default — the same RBAC seed mechanism `agnes-analyst`
+already uses (`src/marketplace.py::_BUILTIN_RBAC_SEEDS`, re-applied
+idempotently on every boot). Use it when the user wants to share a report,
+diagram or dashboard as a stable link, version it, invite comments, or apply
+a design system to it.
+
+### CLI cheat sheet
+
+```bash
+agnes publish create --html report.html --title "Q3 review"
+agnes publish create --markdown notes.md
+agnes publish update <id> --html report.html --base-version 3
+agnes publish propose <id> --markdown draft.md --base-version 5
+agnes publish promote <id> 6
+agnes publish reject <id> 6
+agnes publish head <id> latest   # or a version number to pin
+agnes publish list --status draft
+agnes publish show <id>
+agnes publish versions <id>
+agnes publish diff <id> 3 6 --format unified
+agnes publish comments <id>
+agnes publish comment <id> --version 6 --text "typo in the second paragraph"
+agnes publish resolve <id> <thread_id>
+agnes publish share <id> --level contribute --group Analysts
+agnes publish visibility <id> --public
+agnes publish password <id> --set "…" | --clear
+agnes publish rotate-link <id>
+agnes publish trash <id>
+agnes publish restore <id>
+agnes publish purge <id>
+agnes publish invite <id>
+agnes publish invitations <id>
+agnes publish revoke-invite <id> <invitation_id>
+
+agnes design-system list
+agnes design-system show <ref>
+agnes design-system register starter-bundle.json
+agnes design-system version <ref> bundle.json
+agnes design-system fork <ref> --name "My variant"
+agnes design-system delete <ref>
+
+agnes admin publications usage [--json]
+agnes admin publications transfer <id> --to <user-id>
+agnes admin publications gc
+```
+
+Every subcommand is a thin 1:1 wrapper over the REST API (`cli/commands/
+publish.py`, `cli/commands/design_system.py`, `cli/commands/
+admin_publications.py`) — no business logic lives in the CLI; the server is
+the single source of truth for levels, quotas and state transitions.
+
+### Agent discovery on the reader host
+
+Every reader response links `</context>; rel="describedby", </llms.txt>;
+rel="help"`. `GET /context` on the publications host returns a structured
+description of the publication (metadata, version, sharing mode, MCP tool
+names) for an agent that just followed a link with no prior context;
+`GET /llms.txt` is the plain-text convention some agent tooling reads
+directly.
+
+## Security model
+
+The publications host serves **author-controlled HTML** at a stable link —
+one host, many authors, sharing nothing but this response policy. Every
+reader response that carries author content (verbatim, `app/publications/
+headers.py::CONTENT_CSP`):
+
+```
+Content-Security-Policy: sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+X-Frame-Options: DENY
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cache-Control: private, no-store
+Cross-Origin-Opener-Policy: same-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), midi=(), display-capture=(), fullscreen=(self)
+X-Robots-Tag: noindex, nofollow
+Link: </context>; rel="describedby", </llms.txt>; rel="help"
+```
+
+Only `/p/{share_id}/review/frame` replaces `frame-ancestors 'none'` with
+`frame-ancestors 'self'` (and `X-Frame-Options: SAMEORIGIN`) — the one
+document the same-host review page is allowed to embed. Non-content
+responses (JSON, the review page, the unlock form) get the ordinary app
+security-header set plus `noindex` instead of the sandbox.
+
+Why each piece earns its place:
+
+- **`sandbox` without `allow-same-origin`** is load-bearing: it gives every
+  document an opaque origin, so publication A's script cannot read B's DOM,
+  cookies or storage even though A and B share a hostname and a cookie jar.
+- **`connect-src 'none'`** removes the exfiltration channel (`fetch`, XHR,
+  WebSocket, `sendBeacon`).
+- **`worker-src 'none'`** stops a service worker from installing itself as a
+  persistent interceptor for the whole host.
+- **`script-src 'self' 'unsafe-inline'`** exists for the two vendored
+  libraries under `/_static/` and the author's own inline scripts — no
+  `https:`, so a publication cannot pull a script off the network.
+- **`Cache-Control: private, no-store`** rather than a revalidation policy:
+  a reader's access is re-checked per request (grants can be revoked, a
+  password epoch can move), so a shared cache holding one byte of a
+  password-locked document would outlive that decision.
+
+**Session handoff (never the main session cookie).** The reader host cannot
+see the main origin's cookies — different host, host-only cookies, by
+construction. An `instance`-visibility publication authenticates a reader
+through a one-time handoff instead: the host redirects to `/publications/
+handoff` on the main origin (an ordinary session there), which mints a
+single-use code (60 seconds, coordination-backend TTL, bound to
+`{user_id, share_id, nonce_hash, host}`, never logged) and redirects back to
+`/_handoff?c=<code>` on the reader host. Redemption verifies the nonce,
+mints a host-only viewer cookie (`pub_session`, signed JWT, 12 hours) and
+clears the nonce cookie (`pub_hs`). Every subsequent request re-checks the
+caller's CURRENT access against grants — the cookie only proves identity,
+revocation takes effect immediately, and a 12-hour ceiling bounds exposure
+even though logging out on the main origin doesn't itself reach the host.
+PATs work on the reader host too (`Authorization: Bearer`, the existing
+resolver) for CLI/agent access.
+
+**Password unlock.** `POST /unlock` checks `password_hash` under slowapi
+limits and sets `pub_unlock_<share_id>` (signed JWT, `epoch=
+password_epoch`, 12 hours, `Path=/p/<share_id>`) — the epoch is checked on
+every request, so a password change or link rotation invalidates every
+existing unlock cookie by construction, not by a revocation list.
+`X-Publication-Password` is the machine equivalent for CLI/agents. Owners,
+managers and Admins always bypass the password.
+
+**Guests.** The review page reads `#invite=<id>.<secret>` from the URL
+fragment (never sent to the server in a normal request — the fragment stays
+client-side) and sends it as `X-Publication-Guest`; the secret never enters
+the sandboxed review frame.
+
+**CSRF.** State-changing web POSTs on the reader host use the `pub_csrf`
+double-submit cookie; the reader router never authorizes a request whose
+`Origin` is `null`.
+
+## Limits and usage
+
+All limits live under `publications.limits.*` (and
+`publications.design_systems.*`), every key editable in
+`/admin/server-config`:
+
+| Limit | Default |
+|---|---|
+| built HTML per version | 30 MiB (`max_html_bytes`) |
+| versions per publication per actor per day | 200 |
+| comments + replies per publication per actor per hour | 100 |
+| live versions per publication | 50 |
+| proposed versions per publication | 50 |
+| concurrent blob streams per process | 32 |
+| exports per publication per client per hour | 20 |
+| invitations per publication | 20 |
+| diff size per side | 2 MiB |
+
+There are **no byte quotas** — deliberately: storage growth is made visible
+instead of capped. `GET /api/admin/publications/usage` (and `agnes admin
+publications usage`) reports stored bytes and version counts per owner and
+for the instance, computed from the version rows; the daily reconcile job
+adds the bucket's own count for the same number, so drift between "what
+metadata thinks exists" and "what's actually in the bucket" surfaces as a
+number, not a guess. Admins act on it with the ordinary tools: trash,
+purge, transfer ownership.
+
+## Operations
+
+Three worker job kinds (`app/worker/kinds.py`), all idempotent, each
+recording counts in its job row:
+
+- **`publications-blob-delete`** — drains `publication_blob_deletions`, the
+  two-phase-delete outbox every purge/promote/reject writes to in the SAME
+  transaction as the metadata change, so this job never has to decide
+  whether a key is safe to remove — that decision was already made and
+  committed.
+- **`publications-reserved-expire`** — a version stuck in `reserved`
+  (upload started, never finished) past `publications.upload_grace_seconds`
+  (default 900s) is cleaned up: the row and any partial blob it wrote.
+- **`publications-reconcile`** — the belt-and-braces sweep: lists every
+  object actually in the bucket and diffs it against what the metadata
+  database says should exist. An orphaned key is deleted; a key the
+  database references but the bucket is missing surfaces as
+  `publication.blob_missing`, which this job cannot fix on its own.
+
+The scheduler triggers all three together, daily at 05:45
+(`services/scheduler/__main__.py`, `publications-gc` → `POST /api/admin/
+publications/gc`). Trigger the same sweep on demand with `agnes admin
+publications gc` or the `admin_publications_gc` MCP tool — both enqueue the
+identical three job kinds the scheduler does.

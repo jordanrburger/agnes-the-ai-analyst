@@ -37,3 +37,7 @@
     apiRouters -> apiAudit "Every mutation"
     apiAccess -> apiAudit "Every refusal"
     apiAudit -> apiRepoFactory "log_safe writes audit_log rows"
+
+    apiPublications -> objectStore "Streams publication blobs; presigns downloads" "S3"
+    apiPublications -> appState "publications tables" "SQL"
+    apiPublications -> apiAccess "Publication-level checks (read / contribute / manage)"

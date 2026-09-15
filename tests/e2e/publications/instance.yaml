@@ -1,0 +1,18 @@
+# instance.yaml — minimal config for the Publications E2E docker-compose
+# stack. Everything Publications-specific rides environment variables
+# (AGNES_PUBLICATIONS_*, see docker-compose.yml) — this file only supplies
+# the handful of top-level fields `config/loader.py` expects to find.
+#
+# Bind-mounted read-only to /app/config/instance.yaml, same convention the
+# root docker-compose.yml uses for a real deployment.
+
+config_version: 1
+
+instance:
+  name: "Agnes Publications E2E"
+  subtitle: "End-to-end test instance for the Publications feature"
+  copyright: "E2E"
+  brand: "Agnes"
+
+data_source:
+  type: "csv"

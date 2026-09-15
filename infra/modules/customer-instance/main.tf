@@ -410,6 +410,95 @@ resource "google_service_account" "vm" {
   project      = var.gcp_project_id
 }
 
+# --- Publications (docs/publications.md; spec 2026-09-15) ---------------
+#
+# Off by default (var.publications_enabled). A dedicated bucket — never the
+# distribution mirror's — because publication blobs are author content with
+# their own retention (versioned, 30-day soft delete, noncurrent versions
+# purged after 30 days) and their own access story (an HMAC key scoped to
+# THIS bucket only, not the VM SA's general storage.objectAdmin, which does
+# not exist).
+
+resource "google_storage_bucket" "publications" {
+  count                       = var.publications_enabled ? 1 : 0
+  name                        = "agnes-${var.customer_name}-publications"
+  project                     = var.gcp_project_id
+  location                    = var.region
+  uniform_bucket_level_access = true
+
+  versioning {
+    enabled = true
+  }
+
+  # Belt-and-suspenders retention: soft delete recovers a HARD delete (bucket
+  # or object) for 30 days; the lifecycle rule below only ever removes
+  # NONCURRENT versions the two-phase blob-delete outbox has already
+  # superseded, never a live object.
+  soft_delete_policy {
+    retention_duration_seconds = 2592000 # 30 days
+  }
+
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = 30
+    }
+    action {
+      type = "Delete"
+    }
+  }
+}
+
+# HMAC key on the VM's own service account — this is what
+# publications.object_store.access_key_env / secret_key_env resolve to (S3
+# SigV4 credentials for the GCS S3-interop endpoint). Scoped access below
+# (vm_publications_bucket) is what actually limits what the key can reach;
+# the key itself carries no permissions of its own.
+resource "google_storage_hmac_key" "publications" {
+  count                 = var.publications_enabled ? 1 : 0
+  project               = var.gcp_project_id
+  service_account_email = google_service_account.vm.email
+}
+
+resource "google_secret_manager_secret" "publications_access_key" {
+  count     = var.publications_enabled ? 1 : 0
+  secret_id = "agnes-${var.customer_name}-publications-access-key"
+  project   = var.gcp_project_id
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "publications_access_key" {
+  count       = var.publications_enabled ? 1 : 0
+  secret      = google_secret_manager_secret.publications_access_key[0].id
+  secret_data = google_storage_hmac_key.publications[0].access_id
+}
+
+resource "google_secret_manager_secret" "publications_secret_key" {
+  count     = var.publications_enabled ? 1 : 0
+  secret_id = "agnes-${var.customer_name}-publications-secret-key"
+  project   = var.gcp_project_id
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "publications_secret_key" {
+  count       = var.publications_enabled ? 1 : 0
+  secret      = google_secret_manager_secret.publications_secret_key[0].id
+  secret_data = google_storage_hmac_key.publications[0].secret
+}
+
+# roles/storage.objectAdmin scoped to the publications bucket ONLY — the VM
+# service account otherwise has no bucket-level storage grant at all, so this
+# is strictly additive and cannot reach any other bucket in the project.
+resource "google_storage_bucket_iam_member" "vm_publications_bucket" {
+  count  = var.publications_enabled ? 1 : 0
+  bucket = google_storage_bucket.publications[0].name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.vm.email}"
+}
+
 # Grant read access only to the JWT secret this module owns.
 # Not project-wide — if the customer adds unrelated secrets (e.g. Stripe key)
 # to the same project, Agnes VM must NOT be able to read them.
@@ -446,12 +535,25 @@ resource "google_secret_manager_secret_iam_member" "vm_runtime" {
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
 
+# The publications HMAC credentials ride the SAME runtime_secret_env
+# mechanism as every other app-level secret (Anthropic, Slack, ...) rather
+# than a bespoke template variable — the module merges its own two entries
+# into the caller-supplied map, so the generic IAM grant below and the
+# generic startup-script env-injection loop pick them up unmodified.
+locals {
+  publications_secret_env = var.publications_enabled ? {
+    (google_secret_manager_secret.publications_access_key[0].secret_id) = "AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY"
+    (google_secret_manager_secret.publications_secret_key[0].secret_id) = "AGNES_PUBLICATIONS_OBJECT_STORE_SECRET_KEY"
+  } : {}
+  runtime_secret_env_effective = merge(var.runtime_secret_env, local.publications_secret_env)
+}
+
 # Grant read access to secrets that get auto-injected as .env entries (Anthropic,
-# Anthropic, Slack, etc.) per var.runtime_secret_env. The startup script
-# iterates this map and writes one `<env_var>=$(gcloud secrets ...)` line
-# per entry to /opt/agnes/.env.
+# Anthropic, Slack, etc.) per var.runtime_secret_env (plus the publications
+# entries merged in above). The startup script iterates this map and writes
+# one `<env_var>=$(gcloud secrets ...)` line per entry to /opt/agnes/.env.
 resource "google_secret_manager_secret_iam_member" "vm_runtime_env" {
-  for_each  = var.runtime_secret_env
+  for_each  = local.runtime_secret_env_effective
   project   = var.gcp_project_id
   secret_id = each.key
   role      = "roles/secretmanager.secretAccessor"
@@ -806,7 +908,7 @@ resource "google_compute_instance" "vm" {
     role                            = each.value.role
     oauth_client_id_secret_name     = try(local.per_vm_oauth[each.value.name].id, "")
     oauth_client_secret_secret_name = try(local.per_vm_oauth[each.value.name].secret, "")
-    runtime_secret_env              = var.runtime_secret_env
+    runtime_secret_env              = local.runtime_secret_env_effective
     runtime_secret_env_multiline    = var.runtime_secret_env_multiline
     # home_route / studio_enabled are likewise NOT forwarded as separate
     # template vars (D1, 2026-08) — see the theme/experience note above; both

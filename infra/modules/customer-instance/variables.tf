@@ -916,6 +916,46 @@ variable "runtime_secret_env_multiline" {
   default     = {}
 }
 
+variable "publications_enabled" {
+  description = <<-EOT
+    Provision the Publications feature's infrastructure for this customer:
+    a dedicated GCS bucket (versioned, uniform access, 30-day soft delete,
+    noncurrent versions purged after 30 days), an HMAC key on the VM
+    service account for S3-compatible access, and the two Secret Manager
+    secrets holding that key pair — auto-injected into every VM's
+    /opt/agnes/.env as AGNES_PUBLICATIONS_OBJECT_STORE_ACCESS_KEY /
+    _SECRET_KEY through the existing `runtime_secret_env` mechanism.
+
+    This flag ONLY provisions storage + credentials. It does not itself turn
+    the feature on or point a hostname at it — after applying, set
+    `publications.enabled: true` and `publications.host` (and the bucket
+    name from `publications_bucket_name` below) in `config/instance.yaml`,
+    and point `publications_host` at this deployment the same way `domain`
+    already is (this module does not manage DNS for any hostname; see
+    docs/publications.md).
+
+    Off by default so existing customer-instance roots see no diff.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "publications_host" {
+  description = <<-EOT
+    Hostname the Publications reader host will be served on (e.g.
+    hub.agnes.example.com) — informational only at the Terraform layer
+    (surfaced back via the `publications_host` output for the operator to
+    copy into `config/instance.yaml`'s `publications.host` and into DNS).
+    Required (non-empty) when `publications_enabled = true`.
+  EOT
+  type        = string
+  default     = ""
+  validation {
+    condition     = !var.publications_enabled || var.publications_host != ""
+    error_message = "publications_host must be set when publications_enabled = true — the reader host has no same-origin fallback."
+  }
+}
+
 variable "firewall_ssh_source_ranges" {
   description = "CIDR ranges allowed to reach SSH (port 22). Default is IAP tunnel range only (use `gcloud compute ssh --tunnel-through-iap`). Override to `[\"0.0.0.0/0\"]` for unrestricted (not recommended)."
   type        = list(string)

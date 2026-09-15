@@ -19,9 +19,9 @@ import re
 import shutil
 import subprocess
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 from urllib.parse import urlparse
 
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
@@ -216,7 +216,7 @@ def is_valid_ref(ref: str) -> bool:
 _CREDENTIAL_HELPER = '!f() { printf "username=x-access-token\\npassword=%s\\n" "$AGNES_TOKEN"; }; f'
 
 
-def _git_env(token: Optional[str] = None) -> dict:
+def _git_env(token: str | None = None) -> dict:
     """Environment for git subprocesses: never prompt, optional PAT."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if token:
@@ -224,7 +224,7 @@ def _git_env(token: Optional[str] = None) -> dict:
     return env
 
 
-def _credential_args(repo_url: str, token: Optional[str]) -> List[str]:
+def _credential_args(repo_url: str, token: str | None) -> list[str]:
     """``-c`` flags wiring the credential helper for THIS repo's host only.
 
     Host-scoped rather than global: an unscoped ``credential.helper`` answers
@@ -298,11 +298,11 @@ def _scrub_credentialed_remote(target: Path, url: str) -> None:
 
 
 def _run_git(
-    args: List[str],
-    cwd: Optional[Path] = None,
+    args: list[str],
+    cwd: Path | None = None,
     *,
-    url: Optional[str] = None,
-    token: Optional[str] = None,
+    url: str | None = None,
+    token: str | None = None,
 ) -> subprocess.CompletedProcess:
     """Run git with the PAT supplied via the environment, never on argv."""
     env = _git_env(token)
@@ -322,8 +322,8 @@ def _checkout_pinned_sha(
     target: Path,
     sha: str,
     *,
-    url: Optional[str] = None,
-    token: Optional[str] = None,
+    url: str | None = None,
+    token: str | None = None,
 ) -> None:
     """Resolve a full-length commit-SHA pin into `target`'s working tree.
 
@@ -358,7 +358,7 @@ def _checkout_pinned_sha(
     _run_git(["checkout", "--detach", sha], cwd=target)
 
 
-def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
+def _sync_spec(spec: dict[str, Any]) -> dict[str, Any]:
     """Perform the clone/update for a single marketplace spec.
 
     Raises RuntimeError on git failure (with token-redacted message).
@@ -469,7 +469,7 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     return {"id": slug, "name": name, "action": action, "commit": sha, "path": str(target)}
 
 
-def read_plugins(slug: str) -> List[Dict[str, Any]]:
+def read_plugins(slug: str) -> list[dict[str, Any]]:
     """Read the plugin list from a cloned marketplace's manifest.
 
     Returns the `plugins` array from `.claude-plugin/marketplace.json` at
@@ -491,7 +491,7 @@ def read_plugins(slug: str) -> List[Dict[str, Any]]:
     plugins = data.get("plugins") if isinstance(data, dict) else None
     if not isinstance(plugins, list):
         return []
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for p in plugins:
         if not isinstance(p, dict):
             continue
@@ -590,8 +590,8 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
 
     # Resolve per-plugin enrichment + collect every external URL the mirror
     # needs to fetch this round. Internal references skip the mirror.
-    resolved_per_plugin: Dict[str, Dict[str, Any]] = {}
-    fetch_requests: List[tuple] = []
+    resolved_per_plugin: dict[str, dict[str, Any]] = {}
+    fetch_requests: list[tuple] = []
     for p in plugins:
         name = (p.get("name") or "").strip()
         if not name:
@@ -610,8 +610,8 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
     # plugins referencing the same external URL each get their own served
     # path under their own plugin subdir — RBAC-safe (a user with grant on
     # plugin B never receives a URL pointing under plugin A's tree).
-    served_url_for: Dict[Tuple[str, str], Optional[str]] = {}
-    mirror_status: Dict[Tuple[str, str], str] = {}
+    served_url_for: dict[tuple[str, str], str | None] = {}
+    mirror_status: dict[tuple[str, str], str] = {}
     if fetch_requests:
         cache_dir = get_marketplace_cache_dir() / slug
         try:
@@ -659,7 +659,7 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
                 mirror_status.setdefault((plugin_name, url), "failed_recent")
 
     # Compose the enriched plugin dicts and write to DB.
-    enriched: List[Dict[str, Any]] = []
+    enriched: list[dict[str, Any]] = []
     for p in plugins:
         name = (p.get("name") or "").strip()
         if not name:
@@ -675,7 +675,7 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None) -> int:
         # matches the operator contract: any doc_link Agnes can't deliver
         # as a real downloadable PDF / Markdown / plain text is treated as
         # if it weren't in marketplace-metadata.json at all.
-        serialized_links: List[Dict[str, str]] = []
+        serialized_links: list[dict[str, str]] = []
         for link in resolved.get("doc_links") or []:
             if not hasattr(link, "kind"):
                 continue
@@ -830,7 +830,7 @@ def _invalidate_served_caches() -> None:
         pass
 
 
-def sync_one(marketplace_id: str) -> Dict[str, Any]:
+def sync_one(marketplace_id: str) -> dict[str, Any]:
     """Sync a single marketplace by id. Updates registry row with result.
 
     Raises:
@@ -865,7 +865,7 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
             repo.update_sync_status(
                 marketplace_id,
                 commit_sha=result["commit"],
-                synced_at=datetime.now(timezone.utc),
+                synced_at=datetime.now(UTC),
             )
             result["plugin_count"] = _refresh_plugin_cache(
                 marketplace_id,
@@ -876,13 +876,13 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
         except (RuntimeError, ValueError) as e:
             repo.update_sync_status(
                 marketplace_id,
-                synced_at=datetime.now(timezone.utc),
+                synced_at=datetime.now(UTC),
                 error=str(e),
             )
             raise
 
 
-def sync_marketplaces() -> Dict[str, Any]:
+def sync_marketplaces() -> dict[str, Any]:
     """Sync every registered marketplace. Empty registry = no-op.
 
     Built-in rows (is_builtin=TRUE) are always skipped — they have no remote
@@ -904,8 +904,8 @@ def sync_marketplaces() -> Dict[str, Any]:
         logger.info("No marketplaces registered; nothing to sync.")
         return {"synced": [], "errors": []}
 
-    synced: List[Dict[str, Any]] = []
-    errors: List[Dict[str, Any]] = []
+    synced: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
 
     with _lock:
         for spec in specs:
@@ -915,7 +915,7 @@ def sync_marketplaces() -> Dict[str, Any]:
                 repo.update_sync_status(
                     slug,
                     commit_sha=result["commit"],
-                    synced_at=datetime.now(timezone.utc),
+                    synced_at=datetime.now(UTC),
                 )
                 result["plugin_count"] = _refresh_plugin_cache(
                     slug,
@@ -928,7 +928,7 @@ def sync_marketplaces() -> Dict[str, Any]:
                 logger.error("marketplace %s sync failed: %s", slug, e)
                 repo.update_sync_status(
                     slug,
-                    synced_at=datetime.now(timezone.utc),
+                    synced_at=datetime.now(UTC),
                     error=str(e),
                 )
 
@@ -965,6 +965,7 @@ _BUILTIN_SENTINEL_URL = "builtin://agnes-builtin"
 _BUILTIN_RBAC_SEEDS = [
     ("Everyone", "agnes-analyst", SCOPE_EVERYONE),
     ("Admin", "agnes-operator", None),
+    ("Everyone", "publication-publisher", SCOPE_EVERYONE),
 ]
 
 

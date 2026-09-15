@@ -27,3 +27,13 @@ output "uptime_check_ids" {
   description = "Map of instance name → uptime check ID (empty when enable_monitoring = false)"
   value       = { for k, v in google_monitoring_uptime_check_config.health : k => v.uptime_check_id }
 }
+
+output "publications_bucket_name" {
+  description = "Name of the Publications GCS bucket (empty when publications_enabled = false). Copy into config/instance.yaml's publications.object_store.bucket."
+  value       = try(google_storage_bucket.publications[0].name, "")
+}
+
+output "publications_host" {
+  description = "The publications_host input, echoed back for convenience — copy into config/instance.yaml's publications.host and point DNS at this deployment the same way `domain` already is (this module manages no DNS records)."
+  value       = var.publications_host
+}
