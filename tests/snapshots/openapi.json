@@ -30119,6 +30119,65 @@
         ]
       }
     },
+    "/api/admin/publications/gc": {
+      "post": {
+        "description": "Enqueue the three publications GC job kinds.\n\nSelf-gates on ``publications.enabled``: when the feature switch is off\nthis is a no-op 200 rather than queuing jobs nothing will ever look at\n(or, on an instance with no publications bucket configured at all, jobs\nthat would just fail every retry \u2014 see ``src.publications.store\n.publications_object_store``'s ``PublicationsStoreUnavailable``). The\ndaily scheduler tuple hits this same route, so the self-gate also keeps\na disabled instance's scheduler quiet without a separate check there.\n\nReturns ``{\"status\": \"queued\", \"jobs\": {<kind>: <job_id>, ...}}`` on a\nfresh enqueue (idempotency-keyed per kind+day, so a burst of manual\ntriggers on the same day coalesces rather than piling up duplicate\nsweeps), or ``{\"status\": \"skipped\", \"reason\": \"publications_disabled\"}``\nwhen the switch is off.",
+        "operationId": "trigger_publications_gc_api_admin_publications_gc_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Trigger Publications Gc Api Admin Publications Gc Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Publications Gc",
+        "tags": [
+          "admin",
+          "publications"
+        ]
+      }
+    },
     "/api/admin/publications/usage": {
       "get": {
         "description": "Stored bytes and version counts per owner and for the instance (spec\n\u00a716) \u2014 the visibility that replaced byte quotas. ``bucket`` is best-effort:\nan unconfigured object store reports ``bucket: null`` rather than failing\nthe whole read (the numbers still come from Postgres, independent of the\nbucket connecting).",

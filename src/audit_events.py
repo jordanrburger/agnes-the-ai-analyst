@@ -1718,6 +1718,15 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "The publications garbage collector ran (outbox drain, reserved expiry, reconcile).",
     ),
+    # Task 8: the reconcile pass's own finding, one row per key the metadata
+    # database still references but the bucket no longer has -- a real
+    # integrity problem, distinct from "publication.gc"'s per-run summary.
+    "publication.blob_missing": AuditEvent(
+        "publication.blob_missing",
+        "system",
+        "The reconcile pass found a publication or design-system blob the database "
+        "still references, but the object store no longer has.",
+    ),
     "design_system.create": AuditEvent("design_system.create", "mutation", "A design system was created."),
     "design_system.version": AuditEvent(
         "design_system.version", "mutation", "A new version of a design system's token bundle was added."

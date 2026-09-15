@@ -4899,3 +4899,9 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 - /api/marketplaces/{marketplace_id}/plugins — admin-only: list a marketplace's plugins. Each row includes `admin_disabled`, which drives the `/admin/marketplaces` Details-modal switch and the DISABLED pill.
 - /api/marketplaces/{marketplace_id}/plugins/{plugin_name}/disable — admin-only: disable any registered plugin (not just built-ins) instance-wide. The plugin is then hidden from every served and admin surface for all callers — served feed, browse page, my-stack, synthetic served marketplace, the group Access tab's grant UI, and v2 `/skills` — except the Details modal, where it can be re-enabled. Disabling also clears `is_system`.
 - /api/marketplaces/{marketplace_id}/plugins/{plugin_name}/enable — admin-only: re-enable a previously disabled plugin. Does **not** restore a previously-cleared `is_system`. The disabled state persists across restarts / sync re-seed until explicitly re-enabled.
+
+### `/api/admin/publications` — Publications garbage collection
+
+Full `§ Publications` section lands with Task 6's REST surface (`app/api/publications_admin.py` and friends); this row documents Task 8's GC trigger ahead of it, appended rather than folded into a section that does not exist yet.
+
+- /api/admin/publications/gc — admin-only: enqueue the three publications GC job kinds (`publications-blob-delete`, `publications-reserved-expire`, `publications-reconcile` — `src/publications/gc.py`). Self-gates on `publications.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `publications-gc` tuple).

@@ -95,6 +95,9 @@ class TestRegisterAllKinds:
         "sharepoint-subtree-sweep",
         "sharepoint-facts-extraction",
         "conversation-export",
+        "publications-blob-delete",
+        "publications-reserved-expire",
+        "publications-reconcile",
     }
 
     def test_registers_unconditional_kinds_without_chat_manager(self):

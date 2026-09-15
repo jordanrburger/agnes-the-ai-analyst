@@ -1275,6 +1275,90 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _publications_grace_seconds(payload: dict) -> int:
+    """Resolve the reserved-version/reconcile grace window (Task 8, spec
+    §6): an explicit ``payload["grace_seconds"]`` override first (used by
+    tests and any future manual re-run with a different window), else
+    ``publications.upload_grace_seconds`` (default 900 —
+    ``app.instance_config.publications_config``)."""
+    override = payload.get("grace_seconds")
+    if isinstance(override, (int, float)) and not isinstance(override, bool) and override >= 0:
+        return int(override)
+    from app.instance_config import publications_config
+
+    return int(publications_config()["upload_grace_seconds"])
+
+
+def _run_publications_blob_delete(payload: dict) -> dict:
+    """``publications-blob-delete`` — drain the two-phase-delete outbox
+    (Task 8, spec §6). See ``src.publications.gc.drain_blob_deletions``."""
+    from src.publications.gc import drain_blob_deletions
+    from src.publications.store import publications_object_store
+    from src.repositories import publications_repo
+
+    limit = payload.get("limit")
+    kwargs = {"limit": int(limit)} if isinstance(limit, (int, float)) and not isinstance(limit, bool) else {}
+    result = drain_blob_deletions(repo=publications_repo(), store=publications_object_store(), **kwargs)
+    log_safe(
+        user_id=None,
+        action="publication.gc",
+        resource="job:publications-blob-delete",
+        params=result,
+        result="success",
+        client_kind="scheduler",
+    )
+    return result
+
+
+def _run_publications_reserved_expire(payload: dict) -> dict:
+    """``publications-reserved-expire`` — drop ``'reserved'`` versions whose
+    upload never landed (Task 8, spec §6). See
+    ``src.publications.gc.expire_reserved``."""
+    from src.publications.gc import expire_reserved
+    from src.publications.store import publications_object_store
+    from src.repositories import publications_repo
+
+    result = expire_reserved(
+        repo=publications_repo(),
+        store=publications_object_store(),
+        grace_seconds=_publications_grace_seconds(payload),
+    )
+    log_safe(
+        user_id=None,
+        action="publication.gc",
+        resource="job:publications-reserved-expire",
+        params=result,
+        result="success",
+        client_kind="scheduler",
+    )
+    return result
+
+
+def _run_publications_reconcile(payload: dict) -> dict:
+    """``publications-reconcile`` — diff the bucket against the metadata
+    database (Task 8, spec §6, §18). See ``src.publications.gc.reconcile``,
+    including the ``publications-reconcile`` coordination lease it takes
+    internally (a concurrent call is a clean skip, not a race)."""
+    from src.publications.gc import reconcile
+    from src.publications.store import publications_object_store
+    from src.repositories import publications_repo
+
+    result = reconcile(
+        repo=publications_repo(),
+        store=publications_object_store(),
+        grace_seconds=_publications_grace_seconds(payload),
+    )
+    log_safe(
+        user_id=None,
+        action="publication.gc",
+        resource="job:publications-reconcile",
+        params=result,
+        result="success",
+        client_kind="scheduler",
+    )
+    return result
+
+
 #: Wall-clock budget for one ``knowledge-packaging`` run (TCRD-296 synthesis
 #: C.15). A plain constant, not an env knob — the live incident this fixes
 #: was an UNBOUNDED in-request run (the scheduler's 600s CLIENT timeout was
@@ -1834,6 +1918,42 @@ def register_all_kinds() -> None:
             # job's attempts) is what ultimately disables a permanently-dead
             # endpoint (see app.chat.webhook_delivery.deliver).
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="publications-blob-delete",
+            handler=_run_publications_blob_delete,
+            lane=LIGHT_LANE,
+            # A bounded page of DELETEs against the publications bucket —
+            # same cost class as the other LIGHT-lane outbox/sweep kinds.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="publications-reserved-expire",
+            handler=_run_publications_reserved_expire,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="publications-reconcile",
+            handler=_run_publications_reconcile,
+            lane=LIGHT_LANE,
+            # A full bucket listing under two prefixes — still bounded, but
+            # generous relative to its siblings above since it is the one
+            # kind that talks to the object store beyond a handful of
+            # DELETEs; the coordination lease inside
+            # `src.publications.gc.reconcile` is what actually prevents two
+            # of these overlapping, not this lease (that one just bounds
+            # how long THIS worker holds the job claim).
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=600,
         )
     )
     register_kind(

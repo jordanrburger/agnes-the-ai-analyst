@@ -814,6 +814,8 @@ POSTURE: dict[str, str] = {
     # from an existing file instead of an inline body.
     "POST /api/chat/sessions/{chat_id}/files/publish": "publication.create",
     "POST /api/collections/{collection_id}/files/{file_id}/publish": "publication.create",
+    # -- app.api.publications_gc -------------------------------------------
+    "POST /api/admin/publications/gc": "publication.gc",
 }
 
 
