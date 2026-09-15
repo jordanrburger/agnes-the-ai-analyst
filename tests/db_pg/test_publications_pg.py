@@ -1,0 +1,445 @@
+"""Publications metadata — repository contract, on Postgres.
+
+PG-side by necessity, not by preference: every ``publications*`` table is
+Postgres-only (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
+discipline"), so Postgres is the only backend on which any of this can run
+at all. Pattern follows ``tests/db_pg/test_issue_reports_pg.py``: a local
+fixture runs the Alembic ladder to head against ``pg_engine`` and hands back
+the repository instance directly.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+@pytest.fixture
+def repo(pg_engine):
+    _upgrade(pg_engine)
+    with pg_engine.begin() as conn:
+        for uid, email in (("u1", "a@example.com"), ("u2", "b@example.com")):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :email, now()) ON CONFLICT DO NOTHING"),
+                {"id": uid, "email": email},
+            )
+        for gid, name in (("g1", "Analysts"), ("g2", "Everyone")):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO user_groups (id, name, created_at) VALUES (:id, :name, now()) ON CONFLICT DO NOTHING"
+                ),
+                {"id": gid, "name": name},
+            )
+
+    from src.repositories.publications_pg import PublicationsPgRepository
+
+    return PublicationsPgRepository(pg_engine)
+
+
+def _mk(repo, **over):
+    kwargs = {
+        "owner_user_id": "u1",
+        "title": "Q3",
+        "visibility": "instance",
+        "instance_audience": "shared",
+        "accept_versions_mode": "off",
+        "comments_mode": "anyone",
+        "reader_menu": True,
+    }
+    kwargs.update(over)
+    return repo.create(**kwargs)
+
+
+def _reserve(repo, pub_id, *, source_type="html", source_key=None, state=None):
+    with repo.engine.begin() as conn:
+        n = repo.allocate_version_number(conn, pub_id)
+        repo.reserve_version(
+            conn,
+            pub_id,
+            n,
+            author_user_id="u1",
+            author_agent_id=None,
+            title="T",
+            note=None,
+            base_version=None,
+            source_type=source_type,
+            html_key=f"publications/{pub_id}/v{n}/index.html",
+            source_key=source_key,
+            design_system_ref=None,
+        )
+        if state is not None:
+            repo.finalize_version(conn, pub_id, n, state=state, html_bytes=10, source_bytes=0, html_sha256="x")
+    return n
+
+
+# -- publication row -----------------------------------------------------
+
+
+def test_create_allocates_ids_and_first_number(repo):
+    row = _mk(repo, title="Q3")
+    assert len(row["id"]) >= 20 and row["share_id"] == row["id"] and row["next_version"] == 1
+    assert row["head_version"] is None and row["status"] == "draft"
+    with repo.engine.begin() as conn:
+        n1 = repo.allocate_version_number(conn, row["id"])
+        n2 = repo.allocate_version_number(conn, row["id"])
+    assert (n1, n2) == (1, 2)
+
+
+def test_create_round_trips_the_agent_context(repo):
+    row = _mk(repo, created_by_agent_id="ag1", created_by_context={"delegated_by": "u2"})
+    assert repo.get(row["id"])["created_by_context"] == {"delegated_by": "u2"}
+    assert repo.get(row["id"])["created_by_agent_id"] == "ag1"
+
+
+def test_get_by_share_id_and_rotation(repo):
+    row = _mk(repo)
+    assert repo.get_by_share_id(row["share_id"])["id"] == row["id"]
+    new_share = repo.rotate_share_id(row["id"])
+    assert new_share != row["share_id"]
+    assert repo.get_by_share_id(row["share_id"]) is None
+    assert repo.get_by_share_id(new_share)["id"] == row["id"]
+
+
+def test_update_settings_whitelists_fields(repo):
+    row = _mk(repo)
+    updated = repo.update_settings(row["id"], title="Renamed", comments_mode="off", reader_menu=False)
+    assert updated["title"] == "Renamed" and updated["comments_mode"] == "off"
+    assert updated["reader_menu"] is False
+    with pytest.raises(ValueError):
+        repo.update_settings(row["id"], next_version=99)
+
+
+def test_setting_a_password_bumps_the_epoch(repo):
+    """The epoch is what invalidates already-issued unlock cookies, so it must
+    move on BOTH set and clear — a cleared password that left old grants
+    valid would be a silent downgrade."""
+    row = _mk(repo)
+    assert row["password_epoch"] == 0
+    assert repo.update_settings(row["id"], password_hash="$argon2id$x")["password_epoch"] == 1
+    assert repo.update_settings(row["id"], password_hash=None)["password_epoch"] == 2
+    # A settings write that does not touch the password leaves the epoch alone.
+    assert repo.update_settings(row["id"], title="t")["password_epoch"] == 2
+
+
+def test_list_for_user_covers_owner_and_granted_groups(repo):
+    mine = _mk(repo, owner_user_id="u1", title="Mine")
+    theirs = _mk(repo, owner_user_id="u2", title="Theirs")
+    shared = _mk(repo, owner_user_id="u2", title="Shared with me")
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO resource_grants (id, group_id, resource_type, resource_id) "
+                "VALUES ('rg1', 'g1', 'publication', :rid)"
+            ),
+            {"rid": shared["id"]},
+        )
+    ids = {r["id"] for r in repo.list_for_user("u1", group_ids=["g1"])}
+    assert mine["id"] in ids and shared["id"] in ids and theirs["id"] not in ids
+    # No groups at all -> owner rows only.
+    assert {r["id"] for r in repo.list_for_user("u1", group_ids=[])} == {mine["id"]}
+    # The title filter is applied on top, case-insensitively.
+    assert [r["id"] for r in repo.list_for_user("u1", group_ids=["g1"], q="shared")] == [shared["id"]]
+
+
+def test_list_all_and_status_filter(repo):
+    a = _mk(repo, title="A")
+    b = _mk(repo, title="B")
+    repo.update_settings(b["id"], status="final")
+    assert {r["id"] for r in repo.list_all()} == {a["id"], b["id"]}
+    assert [r["id"] for r in repo.list_all(status="final")] == [b["id"]]
+
+
+# -- versions ------------------------------------------------------------
+
+
+def test_reserve_finalize_and_head(repo):
+    row = _mk(repo, visibility="public", instance_audience="everyone", accept_versions_mode="anyone")
+    with repo.engine.begin() as conn:
+        n = repo.allocate_version_number(conn, row["id"])
+        repo.reserve_version(
+            conn,
+            row["id"],
+            n,
+            author_user_id="u1",
+            author_agent_id=None,
+            title="T",
+            note=None,
+            base_version=None,
+            source_type="html",
+            html_key=f"publications/{row['id']}/v{n}/index.html",
+            source_key=None,
+            design_system_ref=None,
+        )
+    assert repo.get_version(row["id"], n)["state"] == "reserved"
+    with repo.engine.begin() as conn:
+        repo.finalize_version(conn, row["id"], n, state="live", html_bytes=10, source_bytes=0, html_sha256="x")
+        assert repo.recompute_head(conn, row["id"]) == n
+    assert repo.get(row["id"])["head_version"] == n
+    version = repo.get_version(row["id"], n)
+    assert version["state"] == "live" and version["html_bytes"] == 10 and version["finalized_at"] is not None
+
+
+def test_recompute_head_keeps_a_pin_but_falls_back_when_it_dies(repo):
+    row = _mk(repo)
+    v1 = _reserve(repo, row["id"], state="live")
+    v2 = _reserve(repo, row["id"], state="live")
+    repo.update_settings(row["id"], head_mode="pinned", head_version=v1)
+    with repo.engine.begin() as conn:
+        assert repo.recompute_head(conn, row["id"]) == v1
+    with repo.engine.begin() as conn:
+        repo.delete_version(conn, row["id"], v1)
+        assert repo.recompute_head(conn, row["id"]) == v2
+
+
+def test_recompute_head_is_none_without_a_live_version(repo):
+    row = _mk(repo)
+    _reserve(repo, row["id"], state="proposed")
+    with repo.engine.begin() as conn:
+        assert repo.recompute_head(conn, row["id"]) is None
+    assert repo.get(row["id"])["head_version"] is None
+
+
+def test_list_versions_filters_by_state(repo):
+    row = _mk(repo)
+    live = _reserve(repo, row["id"], state="live")
+    proposed = _reserve(repo, row["id"], state="proposed")
+    reserved = _reserve(repo, row["id"])
+    assert [v["number"] for v in repo.list_versions(row["id"])] == [proposed, live]
+    assert [v["number"] for v in repo.list_versions(row["id"], states=("live",))] == [live]
+    assert reserved in [v["number"] for v in repo.list_versions(row["id"], states=("reserved",))]
+
+
+def test_set_version_state_promotes_a_proposal(repo):
+    row = _mk(repo)
+    n = _reserve(repo, row["id"], state="proposed")
+    with repo.engine.begin() as conn:
+        repo.set_version_state(conn, row["id"], n, "live")
+    assert repo.get_version(row["id"], n)["state"] == "live"
+
+
+def test_delete_version_returns_the_row_for_its_keys(repo):
+    row = _mk(repo)
+    n = _reserve(repo, row["id"], source_type="markdown", source_key="k/source.md", state="live")
+    with repo.engine.begin() as conn:
+        gone = repo.delete_version(conn, row["id"], n)
+    assert gone["source_key"] == "k/source.md" and gone["html_key"].endswith("index.html")
+    assert repo.get_version(row["id"], n) is None
+
+
+def test_expired_reserved_only_sees_stale_reservations(repo):
+    row = _mk(repo)
+    stale = _reserve(repo, row["id"])
+    fresh = _reserve(repo, row["id"])
+    live = _reserve(repo, row["id"], state="live")
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE publication_versions SET reserved_at = now() - interval '2 hours' "
+                "WHERE publication_id = :p AND number = :n"
+            ),
+            {"p": row["id"], "n": stale},
+        )
+    cutoff = datetime.now(UTC) - timedelta(hours=1)
+    numbers = {r["number"] for r in repo.expired_reserved(cutoff)}
+    assert numbers == {stale}
+    assert fresh not in numbers and live not in numbers
+
+
+def test_all_referenced_keys_spans_every_publication(repo):
+    a = _mk(repo)
+    b = _mk(repo)
+    na = _reserve(repo, a["id"], source_type="markdown", source_key="a/source.md", state="live")
+    _reserve(repo, b["id"], state="proposed")
+    keys = repo.all_referenced_keys()
+    assert f"publications/{a['id']}/v{na}/index.html" in keys
+    assert "a/source.md" in keys
+    assert None not in keys
+
+
+# -- deletion ------------------------------------------------------------
+
+
+def test_delete_returns_keys_and_cascades(repo):
+    row = _mk(repo, visibility="public", instance_audience="everyone", comments_mode="off", reader_menu=False)
+    with repo.engine.begin() as conn:
+        n = repo.allocate_version_number(conn, row["id"])
+        repo.reserve_version(
+            conn,
+            row["id"],
+            n,
+            author_user_id="u1",
+            author_agent_id=None,
+            title="T",
+            note=None,
+            base_version=None,
+            source_type="markdown",
+            html_key="k/index.html",
+            source_key="k/source.md",
+            design_system_ref=None,
+        )
+    keys = repo.delete(row["id"])
+    assert sorted(keys) == ["k/index.html", "k/source.md"] and repo.get(row["id"]) is None
+
+
+def test_delete_in_and_the_outbox_commit_together(repo):
+    """The purge shape: row delete and blob-deletion rows in ONE transaction.
+
+    That is the whole invariant of spec §6 — a crash in between can only
+    orphan a blob (which reconcile finds), never leave a live row pointing at
+    content that is already gone. ``delete`` cannot express it, because it
+    owns its own transaction.
+    """
+    row = _mk(repo)
+    number = _reserve(repo, row["id"], source_key=f"publications/{row['id']}/v1/source.md", state="live")
+    version = repo.get_version(row["id"], number)
+    with repo.engine.begin() as conn:
+        keys = repo.delete_in(conn, row["id"])
+        repo.enqueue_blob_deletions(conn, row["id"], keys)
+    assert repo.get(row["id"]) is None
+    assert sorted(keys) == sorted([version["html_key"], version["source_key"]])
+    assert {p["object_key"] for p in repo.pending_blob_deletions()} == set(keys)
+
+
+def test_delete_in_rolls_back_with_its_caller(repo):
+    row = _mk(repo)
+    _reserve(repo, row["id"], state="live")
+    with pytest.raises(RuntimeError), repo.engine.begin() as conn:
+        repo.delete_in(conn, row["id"])
+        raise RuntimeError("the caller changed its mind")
+    assert repo.get(row["id"]) is not None
+
+
+def test_update_settings_in_writes_inside_the_callers_transaction(repo):
+    row = _mk(repo)
+    with repo.engine.begin() as conn:
+        assert repo.update_settings_in(conn, row["id"], title="Renamed", head_mode="pinned") is None
+        repo.update_settings_in(conn, row["id"])  # an empty patch is a no-op, not an error
+    reread = repo.get(row["id"])
+    assert reread["title"] == "Renamed" and reread["head_mode"] == "pinned"
+
+
+def test_update_settings_in_shares_the_whitelist_and_the_epoch_coupling(repo):
+    row = _mk(repo)
+    with repo.engine.begin() as conn:
+        repo.update_settings_in(conn, row["id"], password_hash="$argon2id$x")
+    assert repo.get(row["id"])["password_epoch"] == 1
+    with pytest.raises(ValueError), repo.engine.begin() as conn:
+        repo.update_settings_in(conn, row["id"], next_version=99)
+
+
+def test_blob_deletion_outbox_round_trip(repo):
+    row = _mk(repo)
+    with repo.engine.begin() as conn:
+        repo.enqueue_blob_deletions(conn, row["id"], ["k/a.html", "k/b.md"])
+    pending = repo.pending_blob_deletions()
+    assert sorted(p["object_key"] for p in pending) == ["k/a.html", "k/b.md"]
+    assert all(p["id"].startswith("pbd_") for p in pending)
+
+    repo.mark_blob_deletion(pending[0]["id"], done=True, error=None)
+    repo.mark_blob_deletion(pending[1]["id"], done=False, error="boom")
+    still = repo.pending_blob_deletions()
+    assert [p["object_key"] for p in still] == [pending[1]["object_key"]]
+    assert still[0]["attempts"] == 1 and still[0]["last_error"] == "boom"
+
+
+# -- grants --------------------------------------------------------------
+
+
+def test_grants_are_set_read_and_removed(repo):
+    row = _mk(repo)
+    repo.set_grant(row["id"], "g1", "contribute")
+    assert [(g["group_id"], g["level"]) for g in repo.grants_for(row["id"])] == [("g1", "contribute")]
+    # Re-setting is an upsert, not a duplicate-key crash.
+    repo.set_grant(row["id"], "g1", "manage")
+    assert [g["level"] for g in repo.grants_for(row["id"])] == ["manage"]
+    repo.remove_grant(row["id"], "g1")
+    assert repo.grants_for(row["id"]) == []
+
+
+def test_level_for_groups_returns_the_strongest(repo):
+    row = _mk(repo)
+    repo.set_grant(row["id"], "g1", "contribute")
+    repo.set_grant(row["id"], "g2", "manage")
+    assert repo.level_for_groups(row["id"], ["g1"]) == "contribute"
+    assert repo.level_for_groups(row["id"], ["g1", "g2"]) == "manage"
+    assert repo.level_for_groups(row["id"], []) is None
+    assert repo.level_for_groups(row["id"], ["g9"]) is None
+
+
+# -- invitations ---------------------------------------------------------
+
+
+def test_invitations_are_created_listed_revoked(repo):
+    row = _mk(repo)
+    expires = datetime.now(UTC) + timedelta(days=90)
+    inv = repo.create_invitation(row["id"], name="Reviewer", secret_hash="h", created_by="u1", expires_at=expires)
+    assert inv["id"].startswith("pin_") and inv["revoked_at"] is None
+    assert [i["id"] for i in repo.invitations_for(row["id"])] == [inv["id"]]
+    assert repo.get_invitation(row["id"], inv["id"])["name"] == "Reviewer"
+    # An invitation is scoped to its publication: another publication's id
+    # must not resolve it, or a guest link would leak across publications.
+    other = _mk(repo)
+    assert repo.get_invitation(other["id"], inv["id"]) is None
+
+    repo.touch_invitation(inv["id"])
+    assert repo.get_invitation(row["id"], inv["id"])["last_used_at"] is not None
+    assert repo.revoke_invitation(row["id"], inv["id"]) is True
+    assert repo.get_invitation(row["id"], inv["id"])["revoked_at"] is not None
+    assert repo.revoke_invitation(row["id"], inv["id"]) is False
+
+
+# -- counters ------------------------------------------------------------
+
+
+def test_counter_is_atomic_and_bucketed(repo):
+    with repo.engine.begin() as conn:
+        assert repo.bump_counter(conn, "versions", "p1:u1", "2026-09-15") == 1
+        assert repo.bump_counter(conn, "versions", "p1:u1", "2026-09-15") == 2
+    assert repo.read_counter("versions", "p1:u1", "2026-09-15") == 2
+    assert repo.read_counter("versions", "p1:u1", "2026-09-16") == 0
+
+
+# -- usage ---------------------------------------------------------------
+
+
+def test_usage_reports_per_owner_and_instance_totals(repo):
+    mine = _mk(repo, owner_user_id="u1")
+    theirs = _mk(repo, owner_user_id="u2")
+    for pub in (mine, theirs):
+        with repo.engine.begin() as conn:
+            n = repo.allocate_version_number(conn, pub["id"])
+            repo.reserve_version(
+                conn,
+                pub["id"],
+                n,
+                author_user_id="u1",
+                author_agent_id=None,
+                title="T",
+                note=None,
+                base_version=None,
+                source_type="html",
+                html_key="k/index.html",
+                source_key=None,
+                design_system_ref=None,
+            )
+            repo.finalize_version(conn, pub["id"], n, state="live", html_bytes=100, source_bytes=5, html_sha256="x")
+
+    usage = repo.usage()
+    by_owner = {o["owner_user_id"]: o for o in usage["owners"]}
+    assert by_owner["u1"]["publications"] == 1 and by_owner["u1"]["versions"] == 1
+    assert by_owner["u1"]["bytes"] == 105
+    assert usage["instance"] == {"publications": 2, "versions": 2, "bytes": 210}

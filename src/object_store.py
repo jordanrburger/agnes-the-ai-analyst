@@ -30,8 +30,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Optional, Protocol
+from typing import Protocol
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +109,7 @@ class ObjectStore(Protocol):
         already current" without re-downloading it."""
         ...
 
-    def head_md5(self, key: str) -> Optional[str]:
+    def head_md5(self, key: str) -> str | None:
         """Return the ``md5`` metadata stamped on *key* by a prior
         :meth:`put_file`, or ``None`` if the object does not exist."""
         ...
@@ -121,7 +122,7 @@ class ObjectStore(Protocol):
         temp file first would be pure overhead."""
         ...
 
-    def get_bytes(self, key: str) -> Optional[bytes]:
+    def get_bytes(self, key: str) -> bytes | None:
         """Return the raw bytes stored at *key*, or ``None`` if the object
         does not exist. Counterpart to :meth:`put_bytes` — used to read
         back small generated payloads (the marker index) rather than
@@ -133,6 +134,17 @@ class ObjectStore(Protocol):
         not exist — mirrors S3's own DELETE semantics. Used by the
         `DELETE /api/v1/agents/{id}` cascade (agent-api V1b Task 8, C14) to
         scrub harvested-artifact blobs when their owning agent is deleted."""
+        ...
+
+    def list_keys(self, prefix: str) -> Iterator[str]:
+        """Yield every key under *prefix* (paginated). Used by the
+        publications reconcile job; the distribution mirror keeps its own
+        marker index and does not call this."""
+        ...
+
+    def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        """Stream the object at *key* in *chunk_size* pieces without holding
+        it in memory. Raises ``KeyError(key)`` when the object is absent."""
         ...
 
 
@@ -158,10 +170,10 @@ class S3ObjectStore:
         *,
         bucket: str,
         prefix: str = "",
-        endpoint_url: Optional[str] = None,
-        region: Optional[str] = None,
-        access_key: Optional[str] = None,
-        secret_key: Optional[str] = None,
+        endpoint_url: str | None = None,
+        region: str | None = None,
+        access_key: str | None = None,
+        secret_key: str | None = None,
     ) -> None:
         if boto3 is None:
             raise RuntimeError(_BOTO3_MISSING_MSG)
@@ -197,7 +209,7 @@ class S3ObjectStore:
             ExtraArgs={"Metadata": {_MD5_METADATA_KEY: md5}},
         )
 
-    def head_md5(self, key: str) -> Optional[str]:
+    def head_md5(self, key: str) -> str | None:
         try:
             response = self._client.head_object(Bucket=self.bucket, Key=self._key(key))
         except Exception as exc:
@@ -216,7 +228,7 @@ class S3ObjectStore:
             Metadata={_MD5_METADATA_KEY: md5},
         )
 
-    def get_bytes(self, key: str) -> Optional[bytes]:
+    def get_bytes(self, key: str) -> bytes | None:
         try:
             response = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
         except Exception as exc:
@@ -231,6 +243,28 @@ class S3ObjectStore:
         # no need to duck-type a not-found error away here the way
         # head_md5/get_bytes do.
         self._client.delete_object(Bucket=self.bucket, Key=self._key(key))
+
+    def list_keys(self, prefix: str) -> Iterator[str]:
+        full = self._key(prefix)
+        if prefix.endswith("/") and not full.endswith("/"):
+            full += "/"
+        paginator = self._client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=full):
+            for obj in page.get("Contents", []) or []:
+                key = obj["Key"]
+                yield key[len(self.prefix) + 1 :] if self.prefix and key.startswith(self.prefix + "/") else key
+
+    def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        try:
+            resp = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:  # botocore ClientError
+            if _is_not_found(exc):
+                raise KeyError(key) from exc
+            raise
+        body = resp["Body"]
+        for chunk in body.iter_chunks(chunk_size):
+            if chunk:
+                yield chunk
 
 
 def _is_not_found(exc: Exception) -> bool:
@@ -251,11 +285,11 @@ def _is_not_found(exc: Exception) -> bool:
 
 
 _lock = threading.Lock()
-_store_cache: Optional[ObjectStore] = None
+_store_cache: ObjectStore | None = None
 _store_cache_ready = False
 
 
-def _build_object_store() -> Optional[ObjectStore]:
+def _build_object_store() -> ObjectStore | None:
     from app.instance_config import (
         distribution_object_store_config,
         distribution_signed_urls_mode,
@@ -292,7 +326,7 @@ def _build_object_store() -> Optional[ObjectStore]:
     )
 
 
-def object_store() -> Optional[ObjectStore]:
+def object_store() -> ObjectStore | None:
     """Return the process-wide configured :class:`ObjectStore`, or
     ``None`` when signed-URL distribution is off or no store is
     configured. Resolved lazily on first call and cached until
