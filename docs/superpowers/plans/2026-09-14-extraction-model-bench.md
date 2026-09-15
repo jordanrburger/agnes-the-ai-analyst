@@ -1134,7 +1134,8 @@ Record how many candidates each model proposed and how many both agreed on. A ve
 - [ ] **Step 2: Verify the gold set**
 
 ```bash
-.venv/bin/python -m scripts.bench_extraction gold verify --gold "$BENCH_GOLD"
+.venv/bin/python -m scripts.bench_extraction gold verify \
+    --corpus "$BENCH_CORPUS" --gold "$BENCH_GOLD"
 ```
 
 Work disagreement-first. Report how many candidates were accepted, rejected, and edited, and how many were refused by the production gate — that last number is a measurement of the gate, not of the reviewer.

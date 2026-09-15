@@ -121,7 +121,7 @@ files at two paths, which real crawls produce — resolve to one entry.
 
 ```
 bench gold bootstrap --corpus PATH --models haiku,gliner25 --out gold.json
-bench gold verify --gold gold.json
+bench gold verify --corpus PATH --gold gold.json
 ```
 
 **Bootstrap** runs the configured models and merges their output into candidate
@@ -129,7 +129,9 @@ facts, each tagged with its agreement level (both / one / other). The review
 file is ordered **disagreement first**: unanimous facts are usually right and
 can be skimmed, so human attention goes where it is worth most.
 
-**Verify** is a terminal accept/reject/edit loop. For ~8 documents and ~150
+**Verify** requires the corpus as well as the gold file: every accepted quote is checked
+against the production gate, which needs the documents themselves. It is a terminal
+accept/reject/edit loop. For ~8 documents and ~150
 facts that is cheap to build and cheap to run; an HTML reviewer is not yet
 worth it.
 
