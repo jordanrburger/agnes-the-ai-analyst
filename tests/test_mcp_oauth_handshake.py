@@ -1673,3 +1673,29 @@ def test_full_authorization_code_flow_keeps_alias_resource_and_authenticates_bot
             follow_redirects=True,
         )
         assert r.status_code == 200, f"refreshed token on the alias host: {r.status_code} {r.text[:200]}"
+
+
+def test_malformed_domain_alias_does_not_disable_the_connector(seeded_app, monkeypatch):
+    """A DOMAIN_ALIAS the parser rejects (here unbalanced IPv6 brackets, which
+    make ``urlsplit`` itself raise) must degrade to "no alias" with a warning.
+    Before the guard, the exception escaped ``alias_hosts()`` inside
+    ``_make_streamable_app`` and ``create_app`` took the whole streamable
+    connector offline."""
+    monkeypatch.setenv("AGNES_BASE_URL", "https://agnes.example.com")
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.setenv("DOMAIN_ALIAS", "[::1")
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://agnes.example.com")
+    r = client.get("/.well-known/oauth-protected-resource/api/mcp/http")
+    assert r.status_code == 200, r.text
+    assert r.json()["resource"] == "https://agnes.example.com/api/mcp/http"
+    r = client.post(
+        MCP_ENDPOINT,
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        headers={"Accept": "application/json, text/event-stream"},
+    )
+    assert r.status_code == 401, "the connector must still be mounted (401, not a 404 from a disabled connector)"
