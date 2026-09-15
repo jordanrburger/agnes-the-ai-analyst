@@ -7,8 +7,12 @@
   anatomy — mark, name, a muted second line, and an affordance on the right. The
   account block shows your email rather than repeating your role, with the role
   as a chip beside your name.
-- **Help is a visible row** above the account block, with an icon and a label,
-  rather than an unlabelled circle pinned to a corner.
+- **Help is a visible row** above the account block, with an icon, a label and a
+  `›` chevron. It opens on hover as well as click, so the nested items are
+  demonstrated rather than advertised, and its menu opens beside the row at both
+  rail widths.
+- **Your setup progress sits directly above the account block**, with the other
+  thing in the column that is about you, instead of against Admin.
 - **Sidebar navigation is grouped instead of flat.** The rail now reads as three
   zones: identity and actions at the top (brand, collapse, search, New chat),
   your conversations in the middle, and a pinned bottom zone that never scrolls
@@ -27,6 +31,13 @@
   to the `?`.
 
 ### Fixed
+
+- **An open sidebar menu no longer has cards opening underneath it.** The Help
+  menu is painted over the onboarding card, and that card revealed itself on
+  hover regardless of what was on top — so moving the pointer into the menu
+  opened the card's popover across it. Nothing behind an open menu opens itself
+  now, and every rail popover shares one stacking scale instead of five ad-hoc
+  values.
 
 - **Restarting onboarding no longer stacks two cards.** "Start over onboarding"
   and "Show setup checklist" each closed the account menu by name — the menu

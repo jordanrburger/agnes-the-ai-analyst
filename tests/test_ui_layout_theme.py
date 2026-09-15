@@ -1106,13 +1106,19 @@ class TestRailTwoZones:
             'href="/how-it-works#connect"',
             'class="rail-admin"',  # ...Admin behind a divider
             'class="rail-foot"',  # zone 3 — always reachable, never collapsed
-            # Either row — the analyst journey or the admin setup chain, which
-            # share this slot and this class. Anchored without the closing
+            'id="railHelpMenu"',  # …Help, a visible row with its own menu,
+            # …then the onboarding slot, directly above the account. It led the
+            # foot until it was pointed out that it sat against Admin — instance
+            # administration — and read as a notification wedged between two
+            # unrelated groups. It is the caller's own progress, so it belongs
+            # beside the other thing down here that is about them.
+            #
+            # Either row matches — the analyst journey or the admin setup chain,
+            # which share this slot and this class. Anchored without the closing
             # quote so the chain's `class="rail-getstarted rail-setupchain"`
             # matches too; the assertion is about WHERE the row sits.
-            'class="rail-getstarted',  # …the onboarding row,
-            'id="railHelpMenu"',  # …the `?`, in the bottom-left corner,
-            'id="userMenu"',  # …then profile, at the very bottom
+            'class="rail-getstarted',
+            'id="userMenu"',  # …then the account, at the very bottom
         ]
         positions = [rail.find(anchor) for anchor in sequence]
         assert -1 not in positions, [a for a, p in zip(sequence, positions) if p == -1]
@@ -1410,6 +1416,73 @@ class TestRailHelpMenuAndAccountMenu:
 
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
+
+    def test_help_opens_on_hover_and_says_it_has_nested_items(self, web_client, admin_cookie, monkeypatch):
+        """A row that silently holds six items is not obviously a menu. Two
+        things fix that: a `›` chevron, and opening on hover so the nesting is
+        demonstrated rather than advertised.
+
+        Hover opening is opt-in per surface and Help is the ONLY one that gets
+        it. The account menu deliberately does not: it holds Logout, and a menu
+        containing a destructive-ish action should not appear because a pointer
+        passed over it."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+        assert 'class="rail-help-chev"' in rail, "the submenu affordance is missing"
+
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        assert "hoverOpen: true" in js
+        help_block = js.split('getElementById("railHelpMenu")', 1)[1].split("});", 1)[0]
+        assert "hoverOpen" in help_block, "hover opening belongs to the Help surface"
+        user_block = js.split('getElementById("userMenu")', 1)[1].split("});", 1)[0]
+        assert "hoverOpen" not in user_block, "the account menu must not open on hover — it holds Logout"
+
+        # Asymmetric intent delays: slower to close than to open, so the
+        # diagonal from the row to the panel does not shut it mid-travel.
+        hover = js.split("if (opts.hoverOpen)", 1)[1]
+        opens = int(hover.split("setOpen(true, false); }, ", 1)[1].split(")", 1)[0])
+        closes = int(hover.split("setOpen(false, false); }, ", 1)[1].split(")", 1)[0])
+        assert closes > opens, "closing must be lazier than opening, or the travel closes the menu"
+
+    def test_nothing_behind_an_open_menu_may_open_itself(self, web_client):
+        """A real overlap, not a precaution.
+
+        The Help panel is painted over the onboarding card one row above it, and
+        that card reveals on CSS `:hover` — which does not care what is on top.
+        Moving the pointer INTO the open menu put it over the card underneath,
+        which opened its own popover at the same layer and painted it across the
+        menu the caller was reading. Two cards over each other, from the other
+        direction.
+
+        js/rail_menu.js flags the rail while any surface is open; the flag turns
+        that one reveal off for the duration."""
+        css = web_client.get("/static/css/rail.css").text
+        reveal = 'html[data-ui-layout="rail"] .rail:not(.rail-menu-open) .rail-getstarted:hover .rail-getstarted-panel'
+        assert reveal in css, "the onboarding hover reveal must be gated on an open menu"
+        assert ':not(.rail-menu-open) .rail-getstarted:focus-within' in css, "the focus reveal needs the same gate"
+
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        assert 'classList.toggle("rail-menu-open"' in js
+        # The flag is shared by every surface, so it may only come off when the
+        # LAST one closes — otherwise closing one menu lifts the suppression
+        # another still needs.
+        assert "anyOpen(surface)" in js
+
+    def test_the_rail_has_one_stacking_scale(self, web_client):
+        """It was five ad-hoc numbers whose gaps were not decisions but the
+        order the features happened to be written in. Two layers is all this
+        chrome has: a chip that annotates the column, and everything the caller
+        opened — which are mutually exclusive by construction, so they share a
+        value rather than racing for the top."""
+        css = web_client.get("/static/css/rail.css").text
+        assert "--rail-z-chip:" in css and "--rail-z-popover:" in css
+        for panel in (
+            'html[data-ui-layout="rail"] .rail-search-panel {',
+            'html[data-ui-layout="rail"] .rail-help-panel {',
+            'html[data-ui-layout="rail"] .rail-getstarted-panel {',
+        ):
+            body = css.split(panel, 1)[1].split("}", 1)[0]
+            assert "z-index: var(--rail-z-popover)" in body, panel
 
     def test_report_a_problem_has_exactly_one_home(self, web_client, admin_cookie, monkeypatch):
         """It was a rail foot row and an account-menu item at once, both wired

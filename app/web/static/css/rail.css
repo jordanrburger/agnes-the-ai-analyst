@@ -104,6 +104,25 @@ html[data-ui-layout="rail"] .rail {
        :root: it is a chrome metric, not a design token. */
     --rail-row-h: 34px;
 
+    /* ── The rail's stacking order, in one place ─────────────────────────
+       It was five ad-hoc numbers (40 / 56 / 57 / 60, plus 50 inherited by the
+       account menu from style-custom.css), and the gaps between them were not
+       decisions — they were the order the features happened to be written in.
+       Two layers is all this chrome has:
+
+         --rail-z-chip     a label naming a glyph in the collapsed strip. It
+                           annotates the column, so it sits above the page
+                           chrome docked beside the rail (`.fbar-dock` and the
+                           chats bulk bar, both 55) and below anything the
+                           caller opened.
+         --rail-z-popover  everything the caller OPENED — both menus, the
+                           search results, the onboarding popover, the chat
+                           flyout. They are mutually exclusive by construction
+                           (opening one closes the others), so they share a
+                           value rather than racing for the top. */
+    --rail-z-chip: 56;
+    --rail-z-popover: 60;
+
     /* ── The column's two left edges ─────────────────────────────────────
        A sidebar reads as designed when its rows line up, and this column had
        THREE edges: nav labels at 48px, conversation titles at 22px, "View all
@@ -632,8 +651,8 @@ html[data-ui-layout="rail"] .rail-search-panel {
     border-radius: var(--ds-radius-md, 10px);
     box-shadow: var(--ds-shadow-md);
     padding: 6px;
-    /* Above the rail's own stacking, which the collapsed-state rules raise. */
-    z-index: 60;
+    /* One scale for every rail popover — see `--rail-z-popover`. */
+    z-index: var(--rail-z-popover);
 }
 html[data-ui-layout="rail"] .rail-search-panel[hidden] { display: none; }
 html[data-ui-layout="rail"] .rail-search-group {
@@ -1244,6 +1263,25 @@ html[data-ui-layout="rail"] .rail-help {
     margin-top: 2px;
 }
 
+/* The submenu affordance — quiet at rest, full strength while the row is
+   hovered, focused or open, so it reads as part of the row rather than as a
+   second thing in it. */
+html[data-ui-layout="rail"] .rail-help-chev {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    margin-left: auto;
+    color: var(--ds-text-muted);
+    opacity: .7;
+    transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
+}
+
+html[data-ui-layout="rail"] .rail-help .rail-i:hover .rail-help-chev,
+html[data-ui-layout="rail"] .rail-help .rail-i:focus-visible .rail-help-chev,
+html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] .rail-help-chev {
+    opacity: 1;
+}
+
 /* The trigger holds the row hover while its panel is open, so it visibly owns
    what is hanging off it rather than reverting to rest the moment the pointer
    moves into the menu it opened. */
@@ -1262,14 +1300,21 @@ html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] {
    right and up, since at 56px there is no column left to open over. */
 html[data-ui-layout="rail"] .rail-help-panel {
     position: absolute;
-    /* Upward from the row, because there is nothing below it: this sits in the
-       foot of a column pinned to the bottom of the viewport. Anchored to the
-       row's own left edge so it lines up with the navigation it belongs to. */
-    bottom: calc(100% + 6px);
-    left: 0;
+    /* BESIDE the row and growing upward from it, which is what the row's `›`
+       chevron promises. It opened upward-in-place first, anchored to the row's
+       left edge — but that put a 232px panel directly over the onboarding card
+       one row above, and that card reveals itself on `:hover` (see the gate on
+       its panel): moving the pointer into this menu opened that one underneath
+       it. Opening sideways takes the menu off the column entirely, so nothing
+       in the rail is under the pointer while it is being read.
+
+       Identical geometry collapsed — see the icon-mode rule — so the menu
+       appears in the same place relative to its row at both rail widths. */
+    left: calc(100% + 6px);
     right: auto;
+    bottom: -6px;
     top: auto;
-    width: 232px;
+    width: 240px;
     max-height: calc(100vh - 120px);
     overflow-y: auto;
     padding: 6px;
@@ -1277,10 +1322,8 @@ html[data-ui-layout="rail"] .rail-help-panel {
     border: 1px solid var(--ds-border);
     border-radius: 10px;
     box-shadow: var(--ds-shadow-lg);
-    /* Above the peeked rail (which reaches 56) and the page chrome docked
-       beside it (`.fbar-dock` / `.ch-bulk` at 55) — an open menu is the
-       frontmost thing on the screen for as long as it is open. */
-    z-index: 57;
+    /* One scale for every rail popover — see `--rail-z-popover`. */
+    z-index: var(--rail-z-popover);
 }
 
 html[data-ui-layout="rail"] .rail-help-panel[hidden] {
@@ -1624,8 +1667,18 @@ html[data-ui-layout="rail"] .rail-getstarted-sub:empty {
 
 /* Dropdown card — opens UP from the launcher on hover / focus, and stays
    pinned when clicked open (.is-open). */
-html[data-ui-layout="rail"] .rail-getstarted:hover .rail-getstarted-panel,
-html[data-ui-layout="rail"] .rail-getstarted:focus-within .rail-getstarted-panel,
+/* `:not(.rail-menu-open)` — the fix for a real overlap, not a precaution.
+   The Help menu opens upward from a row directly BELOW this card, so its panel
+   is painted over the card's own box. The card reveals on `:hover`, and hover
+   does not care what is on top of it: moving the pointer into the open menu put
+   it over the card underneath, which opened its popover at the same layer and
+   painted it across the menu the caller was reading. Two cards over each other,
+   from the other direction.
+   js/rail_menu.js flags the rail while any surface is open, and the flag turns
+   this reveal — and only this reveal — off for the duration. A menu that is
+   open is the caller's focus; nothing behind it may open itself. */
+html[data-ui-layout="rail"] .rail:not(.rail-menu-open) .rail-getstarted:hover .rail-getstarted-panel,
+html[data-ui-layout="rail"] .rail:not(.rail-menu-open) .rail-getstarted:focus-within .rail-getstarted-panel,
 html[data-ui-layout="rail"] .rail-getstarted.is-open .rail-getstarted-panel {
     display: block;
 }
@@ -1655,7 +1708,7 @@ html[data-ui-layout="rail"] .rail-getstarted-panel {
     border-radius: 14px;
     box-shadow: 0 12px 34px rgba(0, 0, 0, 0.16);
     padding: 6px;
-    z-index: 60;
+    z-index: var(--rail-z-popover);
     /* Never taller than the viewport leaves room for — scroll if the steps
        plus header overflow a short window. */
     max-height: min(70vh, 460px);
@@ -2428,6 +2481,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
            peeking, and only to 56: an upload dialog / command palette (50, and
            full-viewport) still covers the settled rail, and a tour promotes
            this context to 9011 by its own class when it needs to. */
+        /* A literal, and deliberately NOT one of the two popover tokens: this
+           raises the RAIL ITSELF while it is peeked open, which is a different
+           job from naming a glyph or floating a menu. What it has to beat is
+           the page chrome docked beside the column (`.fbar-dock` and the chats
+           bulk bar, both 55) — `tests/test_web_admin_nav.py` compares the two
+           numbers directly, which is only possible while this is a number. */
         z-index: 56;
         /* `--ds-shadow-side`, not `-lg`: every other shadow token casts
            straight DOWN, which puts nothing along the one edge that matters
@@ -2583,7 +2642,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         /* The peek's own value — the chip has the same job of floating over
            whatever the page has docked beside the rail (`.fbar-dock` /
            `.ch-bulk` at 55), and no reason to outrank it differently. */
-        z-index: 56;
+        z-index: var(--rail-z-chip);
         /* Sized by its text, not by the 40px flex track the in-row label uses.
            Capped so a long label can't run into the content column; it still
            ellipsises past the cap, exactly as it does in the row. */
@@ -2662,6 +2721,10 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        reads as hanging off that control rather than floating near it — and it
        grows UPWARD from there, which is the same direction it opens in the
        expanded rail. One gesture, one direction, two widths. */
+    /* Same side, a touch further out: the collapsed row's content box ends at
+       48px, so the expanded `+6` would land the panel under the strip's own
+       55/56px border. `+14` clears it and matches where the chat flyout opens,
+       so the two popovers share one left edge. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-panel {
         /* 14, not the chip's 6: this row's content box ends at 48px, so `+6`
            put the panel's left edge at 54 — under the strip's own 55/56px
@@ -2717,7 +2780,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         border: 1px solid var(--ds-border);
         border-radius: 12px;
         box-shadow: var(--ds-shadow-lg);
-        z-index: 57;
+        z-index: var(--rail-z-popover);
         opacity: 1;
         visibility: visible;
     }
@@ -2979,7 +3042,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         /* Same value the peek used, and for the same reason — it floats over
            whatever the page has docked beside the rail (`.fbar-dock` /
            `.ch-bulk` at 55). */
-        z-index: 56;
+        z-index: var(--rail-z-chip);
     }
 
     /* …and the results list follows the box rather than the strip, or it would

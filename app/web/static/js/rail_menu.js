@@ -3,7 +3,7 @@
  *
  * Three surfaces, one behaviour, hence one module:
  *
- *   #railHelpMenu   the `?` button in the bottom-left corner    (role=menu)
+ *   #railHelpMenu   the Help row in the foot, above the account (role=menu)
  *   #userMenu       the account row above it                    (role=menu)
  *   #nav-chats      the collapsed strip's door to the chat list (popover)
  *
@@ -40,6 +40,14 @@
   /* Every open surface on the rail, so opening one closes the others. A menu
    * that leaves its neighbour open is two menus over one 240px column. */
   var openSurfaces = [];
+
+  /* Is any surface other than `except` still open? The flag above is on the
+   * RAIL, shared by every surface, so it can only come off when the last one
+   * closes — otherwise closing a menu while another is open would lift the
+   * suppression the other one still needs. */
+  function anyOpen(except) {
+    return openSurfaces.some(function (s) { return s !== except && s.isOpen(); });
+  }
 
   function closeOthers(except) {
     openSurfaces.slice().forEach(function (s) {
@@ -104,6 +112,14 @@
     function setOpen(open, restoreFocus) {
       if (open === surface.isOpen()) return;
       if (open) closeOthers(surface);
+      // While ANY rail surface is open, nothing behind it may open itself.
+      // rail.css gates the onboarding card's CSS `:hover` reveal on this: that
+      // card sits one row above the Help menu, so the open panel is painted
+      // over it, and hover does not care what is on top — moving the pointer
+      // into the menu opened the popover underneath and painted it across what
+      // the caller was reading.
+      var rail = root.closest && root.closest("nav.rail");
+      if (rail) rail.classList.toggle("rail-menu-open", open || anyOpen(surface));
       trigger.setAttribute("aria-expanded", open ? "true" : "false");
       root.classList.toggle("is-open", open);
       if (typeof opts.onToggle === "function") opts.onToggle(open);
@@ -122,6 +138,7 @@
         // page — stealing focus in either case is the bug app.js's own Escape
         // handler was narrowed to avoid.
         if (restoreFocus && trigger.isConnected) trigger.focus();
+        if (typeof surface.onClosed === "function") surface.onClosed();
       }
     }
 
@@ -233,6 +250,60 @@
         setOpen(true, true);
       }
     });
+
+    /* ── Hover opening ───────────────────────────────────────────────────
+     * Opt-in per surface, and only for the Help row: it is the one whose
+     * contents a caller browses rather than aims at, and "obvious that there
+     * are nested items here" is something a hover demonstrates better than any
+     * glyph can. The account menu deliberately does NOT get this — it holds
+     * Logout, and a menu containing a destructive-ish action should not appear
+     * because a pointer passed over it.
+     *
+     * Both delays are intent filters, and they are asymmetric on purpose. ~160ms
+     * to open, so a pointer travelling THROUGH the row on its way to the
+     * account block does not flash a menu at it. ~260ms to close, so the
+     * diagonal from the row to the panel — which briefly leaves both — does not
+     * shut it in the caller's face. A CLICK pins: once pinned, leaving does
+     * not close, and only Escape, an outside click or a second click does. */
+    if (opts.hoverOpen) {
+      var openTimer = null;
+      var closeTimer = null;
+      var pinned = false;
+
+      var clearTimers = function () {
+        if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+        if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+      };
+
+      var enter = function () {
+        clearTimers();
+        if (surface.isOpen()) return;
+        openTimer = setTimeout(function () { setOpen(true, false); }, 160);
+      };
+      var leave = function () {
+        clearTimers();
+        if (pinned || !surface.isOpen()) return;
+        closeTimer = setTimeout(function () { setOpen(false, false); }, 260);
+      };
+
+      root.addEventListener("mouseenter", enter);
+      root.addEventListener("mouseleave", leave);
+      // The panel is a child of `root`, so mouseenter/leave on the wrapper
+      // already covers the travel between row and panel — but only because the
+      // panel is positioned INSIDE it. Guard the assumption rather than rely on
+      // it silently: if the panel is ever re-parented, this keeps working.
+      panel.addEventListener("mouseenter", clearTimers);
+      panel.addEventListener("mouseleave", leave);
+
+      trigger.addEventListener("click", function () { pinned = surface.isOpen(); });
+      surface.onClosed = function () { pinned = false; clearTimers(); };
+
+      // A pointer that never leaves (the menu closed under it by Escape or by
+      // an outside click) must not be treated as still hovering.
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { pinned = false; clearTimers(); }
+      });
+    }
 
     openSurfaces.push(surface);
     return surface;
@@ -374,6 +445,8 @@
       trigger: document.getElementById("railHelpTrigger"),
       panel: document.getElementById("railHelpPanel"),
       roving: true,
+      // See the note on hover opening: Help browses, the account menu aims.
+      hoverOpen: true,
     });
 
     /* ── The account menu ──
