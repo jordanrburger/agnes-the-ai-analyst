@@ -530,28 +530,39 @@ class _LineSource:
         `reserve_for_others`) before anything newer — `read_for_owner` is
         the one path that does not.
 
+        The reserved-line check happens BEFORE the sticky-EOF check (review
+        round 2, new defect B): `_eof` can already be true from a DIFFERENT
+        read path (e.g. `read_for_owner` consuming the real stdin EOF while
+        a card's own drain-rejected line is still sitting in reserve) —
+        without this order that reserved line would be silently unreachable
+        forever, exactly the "line vanishes with no trace" failure the
+        reservation mechanism exists to prevent.
+
         EOF is re-served rather than consumed: both the prompt and a card
         need to see it, and whichever reads second must not block forever.
         `close()` also produces EOF from this point on (see its docstring).
         """
-        if self._eof:
-            return None
-        deadline = None if timeout is None else time.monotonic() + timeout
         with self._cond:
             got, item = self._take_reserved_or_none()
-            if not got:
-                while not self._lines:
-                    if self._closed:
-                        break
-                    remaining = None if deadline is None else deadline - time.monotonic()
-                    if remaining is not None and remaining <= 0:
-                        raise queue.Empty
-                    self._cond.wait(timeout=remaining)
-                if not self._lines:
-                    # Closed with nothing left to serve.
+            if got:
+                if item is None:
                     self._eof = True
-                    return None
-                item = self._lines.popleft()
+                return item
+            if self._eof:
+                return None
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while not self._lines:
+                if self._closed:
+                    break
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise queue.Empty
+                self._cond.wait(timeout=remaining)
+            if not self._lines:
+                # Closed with nothing left to serve.
+                self._eof = True
+                return None
+            item = self._lines.popleft()
         if item is None:
             self._eof = True
         return item
@@ -658,15 +669,26 @@ def _question_answer_from_line(question: dict, line: str) -> str | None:
     the terminal's stand-in for clicking those options; anything that is not
     entirely valid option numbers is treated as free text rather than
     partially matched, so a typo becomes a visible answer instead of a silent
-    subset. Returns `None` for an empty line — "no answer".
+    subset. Picking the same option twice (`"1,1"`) is de-duplicated, keeping
+    the first occurrence's position — the web composer stores selections in a
+    `Set`, which cannot produce a duplicate either (review round 2, minor 6).
+    There is no terminal equivalent of the web's "pick an option AND add free
+    text": a line mixing a valid number with anything else is not entirely
+    valid option numbers, so it falls through to free text wholesale, same as
+    any other unparsable line — documented in the card's prompt hint. Returns
+    `None` for an empty line — "no answer".
     """
     options = question.get("options") if isinstance(question.get("options"), list) else []
     labels = [str(o.get("label") or "") for o in options if isinstance(o, dict) and o.get("label")]
     picks = [p.strip() for p in line.split(",") if p.strip()]
     chosen: list[str] = []
+    seen: set[str] = set()
     for pick in picks:
         if pick.isdigit() and 1 <= int(pick) <= len(labels):
-            chosen.append(labels[int(pick) - 1])
+            label = labels[int(pick) - 1]
+            if label not in seen:
+                seen.add(label)
+                chosen.append(label)
         else:
             chosen = []
             break
@@ -714,6 +736,13 @@ _CARD_OWNER_START_GRACE_S = 0.05
 #: never waits forever if that field is ever missing or the wrong type.
 _CARD_DEADLINE_FALLBACK_S = 300.0
 
+#: Printed by `_drain_pending_lines` when stdin is ALREADY at EOF before a
+#: card even opens — the deny/dismiss decision that follows is the safe
+#: default, not something the user typed for this specific card, so it is
+#: called out rather than looking like an ordinary silent decision (review
+#: round 2, new defect B).
+_PRE_CARD_EOF_NOTE = "stdin is already closed — this card is answered automatically"
+
 #: `_CardOwner`'s `answer` callback's three possible outcomes for one line:
 #:   - DONE: the card is fully answered (or dismissed); stop reading.
 #:   - CONTINUE: this line was a valid, consumed partial answer (a
@@ -750,11 +779,29 @@ def _drain_pending_lines(source: _LineSource, answer: Any) -> bool:
     discarded, or retried in a loop against itself. Returns True if the
     card was fully answered during the drain (`_ANSWER_DONE`): the caller
     does not need a `_CardOwner` at all.
+
+    `answer` itself POSTs synchronously here, on the SAME thread that would
+    otherwise be consuming the SSE stream (review round 2, new defect C):
+    an already-queued line answered during the drain blocks stream
+    consumption for up to `_CARD_POST_TIMEOUT_S`. Accepted as inherent to
+    deciding eligibility synchronously at all (the whole point of this
+    function) — no event is lost, since the stream is buffered and a
+    resolution arriving meanwhile is simply processed on the next loop
+    iteration; a redesign was judged not worth it for a bounded, one-time
+    delay.
     """
     while True:
         has_line, line = source.peek_nowait()
         if not has_line:
             return False
+        if line is None:
+            # stdin was already at EOF before this card even opened — the
+            # deny/dismiss decision `answer` is about to make is not
+            # something the user typed FOR this card, so say so explicitly
+            # rather than letting it look like an ordinary silent decision
+            # (review round 2, new defect B).
+            sys.stdout.write(f"\n{_dim(f'· {_PRE_CARD_EOF_NOTE}')}\n")
+            sys.stdout.flush()
         outcome = answer(line)
         if outcome == _ANSWER_DONE:
             source.take_nowait()
@@ -809,12 +856,27 @@ class _CardOwner:
             except queue.Empty:
                 continue
             if self.stop.is_set():
+                # Retired while this line was in flight (review round 2, new
+                # defect A): it was never interpreted for this card, so it
+                # must not just vanish — give it back the same way the
+                # card-open drain does with a rejected line, for the REPL
+                # prompt or a later card's own drain to see.
+                if line is not None:
+                    self._source.reserve_for_others(line)
                 return
             try:
                 outcome = self._answer(line)
-            except Exception:
-                # A failed POST costs the card, never the REPL: the gate's own
-                # timeout resolves it and the turn still finishes.
+            except Exception as exc:
+                # Should be unreachable in practice: `_post_card_answer`
+                # already handles the realistic failure modes (a non-2xx
+                # status, a non-ok `outcome`, a transport error) by printing
+                # and returning normally, never raising. Anything else
+                # reaching here is a genuine bug in the `answer` callback —
+                # printing it (instead of the previous silent `return`)
+                # means a broken card is visible instead of just hanging
+                # until the server's own timeout.
+                sys.stdout.write(f"\n{_dim(f'· answer failed: {exc}')}\n")
+                sys.stdout.flush()
                 return
             if outcome == _ANSWER_DONE:
                 return
@@ -1232,11 +1294,22 @@ def _send_turn(
                 for i, q in enumerate(questions, start=1):
                     header = q.get("header")
                     sys.stdout.write(f"  {i}. {('[' + str(header) + '] ') if header else ''}{q.get('question', '')}\n")
-                    for j, opt in enumerate(q.get("options") or [], start=1):
+                    opts = q.get("options") or []
+                    for j, opt in enumerate(opts, start=1):
                         desc = opt.get("description")
                         sys.stdout.write(f"       {j}) {opt.get('label', '')}{(' — ' + desc) if desc else ''}\n")
-                    if q.get("multiSelect"):
-                        sys.stdout.write("       (several allowed, comma-separated)\n")
+                    if opts:
+                        # `_question_answer_from_line` cannot combine a picked
+                        # option with free text the way the web card can — a
+                        # line mixing a number with anything else is taken as
+                        # free text wholesale (review round 2, minor 6).
+                        if q.get("multiSelect"):
+                            sys.stdout.write(
+                                "       (several allowed, comma-separated; a number plus "
+                                "anything else is taken as free text, not both)\n"
+                            )
+                        else:
+                            sys.stdout.write("       (pick a number, or type free text — not both)\n")
                 sys.stdout.write("  answer 1 > ")
                 sys.stdout.flush()
 
@@ -1419,6 +1492,20 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
                 # with no timeout is not interruptible by SIGINT on CPython, so
                 # Ctrl-C at the bare prompt would be swallowed until the next
                 # line arrived.
+                #
+                # Known regression (review round 1 finding 10, still open):
+                # this replaced the bare `input("> ")` the REPL used before
+                # `_LineSource` existed. `input()` engages GNU readline when
+                # the `readline` module is loaded — history, arrow-key
+                # editing, Ctrl-A/E/W — none of which a raw
+                # `stream.readline()` provides. Sharing stdin with a card's
+                # `_CardOwner` (Decision 12) requires ONE reader thread for
+                # the whole REPL, which is incompatible with `input()`'s own
+                # blocking read of the file descriptor; recovering readline
+                # behavior would need wiring the `readline` module's history
+                # /editing directly into this loop, not calling `input()`
+                # itself. Not fixed here — see `docs/architecture.md`'s
+                # description of the REPL for the same note.
                 line = None
                 while True:
                     try:

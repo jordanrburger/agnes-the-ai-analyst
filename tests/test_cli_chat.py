@@ -1724,3 +1724,254 @@ class TestInteractiveWiring:
 
     def test_isatty_false_reaches_send_turn(self):
         assert self._run_and_capture(False) == [False]
+
+
+class TestOwnerRetiresWithoutLosingALine:
+    """Review round 2, new defect A: a line the owner already took must not
+    be silently dropped when the card is retired in the same instant — it
+    must be reserved for the REPL prompt / a later card's drain, exactly
+    like a line the drain itself rejects."""
+
+    def test_a_line_taken_right_before_retirement_is_reserved_not_lost(self):
+        """Deterministic reproduction of the reviewer's adversarial-
+        scheduling probe (300 trials at `sys.setswitchinterval(1e-6)`,
+        298/300 lost): rather than relying on timing luck, the fake source
+        itself sets `stop` between handing the owner a line and the
+        owner's own retirement check, which is exactly the interleaving
+        the probe was hunting for."""
+        import threading
+
+        from cli.commands.chat import _CardOwner
+
+        reserved: list[str] = []
+
+        class _RaceSource:
+            def __init__(self):
+                self._owner: _CardOwner | None = None
+                self._owner_ready = threading.Event()
+
+            def set_owner(self, owner: _CardOwner) -> None:
+                self._owner = owner
+                self._owner_ready.set()
+
+            def read_for_owner(self, timeout=None):
+                self._owner_ready.wait()
+                assert self._owner is not None
+                # The exact race: a resolution/terminal event retires the
+                # card in the same instant this line is handed over.
+                self._owner.stop.set()
+                return "next command"
+
+            def reserve_for_others(self, line: str) -> None:
+                reserved.append(line)
+
+        source = _RaceSource()
+        owner = _CardOwner(
+            session_id="s1",
+            request_id="appr-1",
+            deadline_s=5.0,
+            source=source,
+            answer=lambda line: pytest.fail(f"must not be called: {line!r} was already retired"),
+        )
+        source.set_owner(owner)
+        # NOT `owner.close()`: that would set `stop` itself and could beat
+        # the owner thread to its own grace-period check, retiring it
+        # before `read_for_owner` (and the race it stages) ever runs. The
+        # fake source is what sets `stop` here — just wait for the thread
+        # it drives to actually finish.
+        owner._thread.join(timeout=2)
+        assert not owner._thread.is_alive(), "the owner thread did not finish"
+
+        assert reserved == ["next command"], "a line taken right before retirement must be reserved, not dropped"
+
+
+class TestReservedLineSurvivesEOF:
+    """Review round 2, new defect B: `read()` must serve a reserved line
+    even after `_eof` becomes true via a DIFFERENT read path, and stdin
+    already at EOF before a card opens must not look like an ordinary
+    silent decision."""
+
+    def test_read_serves_a_reserved_line_even_after_eof_elsewhere(self):
+        import io
+
+        from cli.commands.chat import _LineSource
+
+        src = _LineSource(stream=io.StringIO(""))
+        # `read_for_owner` observes the real stdin EOF first, setting the
+        # sticky `_eof` flag — simulating the owner consuming the EOF
+        # sentinel while a rejected line sits in reserve.
+        assert src.read_for_owner(timeout=1) is None
+        src.reserve_for_others("next command")
+
+        assert src.read(timeout=1) == "next command", "a reserved line must survive an unrelated EOF"
+        assert src.read(timeout=1) is None, "once the reservation is served, EOF resumes as normal"
+
+    def test_pre_card_eof_is_denied_with_a_printed_note(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "x",
+                "reason": "r",
+                "timeout_seconds": 5,
+            },
+            {"type": "RUN_FINISHED"},
+        ]
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        # stdin is already at EOF before the card even opens.
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("")))
+
+        assert posted == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "deny"})]
+        out = capsys.readouterr().out
+        assert "stdin is already closed" in out
+
+    def test_pre_card_eof_dismisses_a_question_with_a_printed_note(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "QUESTION_REQUEST",
+                "request_id": "ques-1",
+                "questions": [{"question": "Which environment?", "options": [], "multiSelect": False}],
+                "timeout_seconds": 5,
+            },
+            {"type": "RUN_FINISHED"},
+        ]
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("")))
+
+        assert posted == [("/api/v1/sessions/s1/questions/ques-1", {"dismissed": True})]
+        out = capsys.readouterr().out
+        assert "stdin is already closed" in out
+
+
+class TestQuestionAnswerDeduplicationAndHint:
+    """Review round 2, minor 6: duplicate picks must not produce a
+    duplicate label (the web's `Set` cannot either), and the prompt must
+    say a mixed option+free-text line is taken as free text."""
+
+    QUESTION = {
+        "question": "Which environment?",
+        "options": [{"label": "staging"}, {"label": "prod"}, {"label": "dev"}],
+        "multiSelect": True,
+    }
+
+    def test_a_repeated_pick_is_deduplicated(self):
+        from cli.commands.chat import _question_answer_from_line
+
+        assert _question_answer_from_line(self.QUESTION, "1,1") == "staging"
+
+    def test_repeated_and_distinct_picks_keep_first_occurrence_order(self):
+        from cli.commands.chat import _question_answer_from_line
+
+        assert _question_answer_from_line(self.QUESTION, "1,2,1,3,2") == "staging, prod, dev"
+
+    def test_single_select_dedup_is_moot_but_harmless(self):
+        from cli.commands.chat import _question_answer_from_line
+
+        single = {**self.QUESTION, "multiSelect": False}
+        assert _question_answer_from_line(single, "1,1") == "staging"
+
+    def test_prompt_hints_a_mixed_line_is_free_text(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "QUESTION_REQUEST",
+                "request_id": "ques-1",
+                "questions": [
+                    {"question": "Which?", "options": [{"label": "staging"}, {"label": "prod"}], "multiSelect": True},
+                    {"question": "Env?", "options": [{"label": "a"}, {"label": "b"}], "multiSelect": False},
+                ],
+                "timeout_seconds": 5,
+            },
+            {"type": "RUN_FINISHED"},
+        ]
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("1\n1\n")))
+        out = capsys.readouterr().out
+        assert "taken as free text" in out
+
+
+class TestOwnerAnswerFailureIsReported:
+    """Review round 2, residual: `_CardOwner._run`'s blind `except
+    Exception` used to return silently — a broken `answer` callback must
+    print something instead of vanishing until the server's own timeout."""
+
+    def test_an_unexpected_exception_from_answer_is_printed(self, monkeypatch, capsys):
+        import time as _time
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        class _DelayedStream:
+            """Serves its one line only after `delay` — long enough that
+            the synchronous card-open drain (which runs first, and fast)
+            sees nothing queued, so this line reaches the `_CardOwner`
+            instead, not `_drain_pending_lines`."""
+
+            def __init__(self, line: str, delay: float) -> None:
+                self._line = line
+                self._delay = delay
+                self._served = False
+
+            def readline(self) -> str:
+                if self._served:
+                    return ""
+                self._served = True
+                _time.sleep(self._delay)
+                return self._line
+
+        def _events():
+            yield {"type": "RUN_STARTED"}
+            yield {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "x",
+                "reason": "r",
+                "timeout_seconds": 5,
+            }
+            # Real SSE timing, unlike a plain list: gives the owner (grace
+            # period + the delayed stream below) time to actually read the
+            # line and fail before the stream's own RUN_FINISHED retires it
+            # first.
+            _time.sleep(0.5)
+            yield {"type": "RUN_FINISHED"}
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: _events())
+
+        def _boom(path, **kw):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(chat_mod, "api_post", _boom)
+
+        source = _LineSource(stream=_DelayedStream("a\n", delay=0.2))
+        _send_turn("s1", "go", live_render=True, interactive=True, source=source)
+
+        out = capsys.readouterr().out
+        assert "answer failed" in out
+        assert "boom" in out

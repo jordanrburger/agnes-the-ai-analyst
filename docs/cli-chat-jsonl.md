@@ -38,6 +38,16 @@ agnes chat --session <id>                       resume in the human REPL
 agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/chat/sessions)
 ```
 
+- Known limitation of the human REPL (`agnes chat <slug>` with no
+  `--jsonl`/`--once`): its prompt no longer uses `input()` — reading stdin
+  through a single shared line queue (so a pending approval/question card
+  can read a line without racing the ordinary prompt for it, per Decision
+  12) means it polls `stream.readline()` directly instead. That drops
+  whatever GNU readline line-editing (`input()`'s own — history, arrow-key
+  recall, Ctrl-A/E/W) the terminal previously had. Not a `--jsonl`-mode
+  concern, since machine mode never used `input()`; noted here because this
+  is the nearest doc that already contrasts REPL vs `--jsonl` behavior.
+  Tracked for a future pass to reconcile (Task 11).
 - `--jsonl` is mutually exclusive with `--once` and `--json` (exit 2).
 - `--session <id>` is mutually exclusive with a positional slug and with
   `--agent` (exit 2). On resume the agent comes from the server; a `SESSION`
