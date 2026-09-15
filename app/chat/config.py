@@ -10,9 +10,14 @@ from pathlib import Path
 
 import yaml
 
-from app.instance_config import coerce_flag_value
+from app.instance_config import coerce_flag_value, get_value
 
 logger = logging.getLogger(__name__)
+
+#: The built-in per-user session cap — the value :func:`load_chat_config`
+#: applies to an unset key, and the floor :func:`concurrency_cap` falls back to
+#: when every other source says something it must not honour.
+DEFAULT_CONCURRENCY_PER_USER = 3
 
 #: ``chat.max_session_tokens`` at or below this is one model context window —
 #: the pre-0.96 example value that tripped mid-conversation (TCRD-291); the
@@ -79,6 +84,15 @@ class ChatConfig:
     # How long the runner's ApprovalGate waits for the user to answer an
     # approval_request before denying the suspended tool call.
     approval_timeout_seconds: int = 300
+    # How long a question card (AskUserQuestion) waits for an answer. Its own
+    # knob, six times the approval one, because the two waits are opposites:
+    # an approval holds a tool call trying to CHANGE something, so a short
+    # bound and a deny is the safe end of it, while a question holds a call
+    # whose whole purpose is to wait for the person — and five minutes is how
+    # long it takes to fetch a coffee. When it does fire the turn is STOPPED
+    # (``runner.TurnStopSignal.request_stop``) — the model is never told to
+    # guess the answer it just said it could not proceed without.
+    question_timeout_seconds: int = 1800
     # Operator kill-switch. The gate is armed on every surface and whether a
     # request CAN be answered is decided per request from the attached sinks,
     # so this is not a routing knob — it is the escape hatch for a deployment
@@ -333,6 +347,104 @@ def _resolve_chat_approvals(raw: dict) -> bool:
     return coerce_flag_value(raw.get("approvals_enabled"), default=True)
 
 
+def concurrency_cap(config: ChatConfig) -> int:
+    """How many live chat sessions ONE user may hold — resolved NOW, not at boot.
+
+    ``ChatConfig`` is built once per process (``app/main.py`` calls
+    :func:`load_chat_config` on the writable server-config overlay), which is
+    why every other ``chat.*`` limit needs a restart before a save applies.
+    This one is the limit an operator reaches for reactively — somebody is
+    being refused a conversation right this minute — and restarting the app to
+    raise it kills every conversation currently running. So the enforcement
+    sites resolve it per session-create instead:
+
+    1. ``chat.concurrency_per_user`` in the MERGED instance config
+       (``config/instance.yaml`` base + the ``/admin/server-config`` overlay).
+       ``load_instance_config`` re-checks the overlay's fingerprint on every
+       call, so an admin save applies on the next create in every process —
+       the gateway included, without bouncing it.
+    2. ``config.concurrency_per_user`` — what THIS process booted with.
+
+    The boot value stays the fallback rather than being replaced by the
+    dataclass default: an instance (or a test) that hands a ChatConfig in
+    directly keeps exactly the cap it asked for, and step 1 can only ever
+    override it with a value an operator actually wrote.
+
+    A boolean is refused outright (``chat.concurrency_per_user: true`` is a
+    typo, not a cap of 1) and so is a value that is absent, blank, unparseable
+    or below 1; each falls through to the next source instead of being
+    honoured — a cap of 0 would refuse every conversation on the instance with
+    a 429 that reads like a quota bug, and turning chat off is what
+    ``chat.enabled`` is for.
+
+    That verdict applies to the boot fallback too. An instance whose overlay
+    already held ``concurrency_per_user: 0`` booted a ``ChatConfig`` carrying
+    that zero, so rejecting the merged value and then returning the boot one
+    handed back the same zero and refused every conversation anyway — with a
+    log line claiming it had been ignored (Devin review on this PR). A cap
+    below 1 is therefore never in force from ANY source: the last resort is
+    :data:`DEFAULT_CONCURRENCY_PER_USER`.
+
+    This is deliberately more forgiving than ``POST /api/admin/server-config``,
+    which refuses anything that is not an ``int`` (Devin review on this PR
+    asked for one contract): the panel validates a typed field a person just
+    filled in, where refusing is the helpful answer, while this reads a
+    hand-written YAML file where ``"5"`` means five and the alternative to
+    coercing is an instance quietly enforcing a number nobody wrote. The two
+    agree on every value either one accepts.
+    """
+    # What we fall back to — never a cap that refuses everyone, whatever this
+    # process booted with (see the docstring).
+    fallback = config.concurrency_per_user if config.concurrency_per_user >= 1 else DEFAULT_CONCURRENCY_PER_USER
+    if fallback != config.concurrency_per_user:
+        logger.warning(
+            "this process booted with chat.concurrency_per_user=%d, which refuses every conversation — "
+            "using %d instead (set chat.enabled: false to turn chat off)",
+            config.concurrency_per_user,
+            fallback,
+        )
+    try:
+        raw = get_value("chat", "concurrency_per_user", default=None)
+    except Exception:
+        # This runs on the session-create path: a config read that fails must
+        # cost the operator's newest setting, never the conversation.
+        logger.warning(
+            "could not read chat.concurrency_per_user — keeping the cap this process booted with (%d)",
+            fallback,
+            exc_info=True,
+        )
+        return fallback
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return fallback
+    if isinstance(raw, bool):
+        # int(True) is 1 — a cap that refuses everyone a second conversation,
+        # from what is plainly a typo.
+        logger.warning(
+            "chat.concurrency_per_user is a boolean (%r), not a count — keeping %d",
+            raw,
+            fallback,
+        )
+        return fallback
+    try:
+        cap = int(raw)
+    except (TypeError, ValueError):
+        logger.warning(
+            "invalid chat.concurrency_per_user %r — keeping the cap this process booted with (%d)",
+            raw,
+            fallback,
+        )
+        return fallback
+    if cap < 1:
+        logger.warning(
+            "chat.concurrency_per_user=%d would refuse every conversation — keeping %d "
+            "(set chat.enabled: false to turn chat off)",
+            cap,
+            fallback,
+        )
+        return fallback
+    return cap
+
+
 def _resolve_chat_enabled(raw: dict) -> bool:
     """``chat.enabled`` resolution: ``AGNES_CHAT_ENABLED`` env (new, additive
     — #1022 feature-flag canonicalization) > the ``enabled`` key in the
@@ -450,7 +562,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         provider=_resolve_chat_provider(raw),
         kai_agent_url=_resolve_kai_agent_url(raw),
         harness=_raw_str(raw, "harness", "claude-code"),
-        concurrency_per_user=_raw_int(raw, "concurrency_per_user", 3),
+        concurrency_per_user=_raw_int(raw, "concurrency_per_user", DEFAULT_CONCURRENCY_PER_USER),
         idle_ttl_seconds=_raw_int(raw, "idle_ttl_seconds", 30 * 60),
         per_tool_call_seconds=_raw_int(raw, "per_tool_call_seconds", 90),
         per_session_bq_scan_bytes=_raw_int(raw, "per_session_bq_scan_bytes", 20 * 1024**3),
@@ -460,6 +572,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         rate_messages_per_hour=_raw_int(raw, "rate_messages_per_hour", 100),
         tool_calls_per_turn_budget=_raw_int(raw, "tool_calls_per_turn_budget", 50),
         approval_timeout_seconds=_raw_int(raw, "approval_timeout_seconds", 300),
+        question_timeout_seconds=_raw_int(raw, "question_timeout_seconds", 1800),
         approvals_enabled=_resolve_chat_approvals(raw),
         marketplace_sha_debounce_seconds=_raw_int(raw, "marketplace_sha_debounce_seconds", 5 * 60),
         docker_image=str(raw.get("docker_image") or "agnes-chat-sandbox:latest"),

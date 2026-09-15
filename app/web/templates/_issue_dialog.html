@@ -32,8 +32,15 @@
    extending it. Importing here shadows the parent's identical binding and
    costs nothing (#2402). #}
 {% import '_components.html' as ds %}
+{# data-reporter-*: who is filing, for the operator widget path in
+   issue_report.js (Marker.setReporter). Only the signed-in user's own
+   email and display name, read from the same `session` the rail's avatar
+   menu renders — never sent anywhere by the native dialog, whose POST
+   identifies the reporter server-side from the cookie. #}
 <div id="issue-dialog" class="modal-backdrop modal-overlay" role="dialog"
-     aria-modal="true" aria-labelledby="issue-dialog-title">
+     aria-modal="true" aria-labelledby="issue-dialog-title"
+     data-reporter-email="{{ session.user.email or '' }}"
+     data-reporter-name="{{ session.user.name or '' }}">
   <div class="modal-card issue-dialog__card" data-preserve-newlines="1">
     <h3 id="issue-dialog-title">Report a problem</h3>
     <p class="sub">We attach where you are. Just say what's wrong.</p>

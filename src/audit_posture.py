@@ -323,6 +323,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{slug}/responses": "agent.invoke",
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
+    "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
@@ -371,6 +372,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
+    "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "PUT /api/chat/journey": "chat.journey_update",
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
@@ -1018,6 +1020,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/sessions/download-all": "session_bulk_download",
     "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download": "session_download",
     # -- app.api.agent_runtime --
+    # A caller reading their OWN agents' run history (the run detail's
+    # `prompt` is the prompt they or their own schedule supplied), and the
+    # attention feed is scoped to `owner_user_id` — so `self` throughout,
+    # same as `/usage` and `/schedules` beside it.
+    "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
     # Not noise like the admin worker-queue read below: a completed read
     # here hands back `result` -- the agent's actual answer, the owner's own
@@ -1054,6 +1063,31 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/catalog/metrics/{metric_path:path}": "exempt:ui_support",
     "GET /api/catalog/profile/{table_name}": "exempt:ui_support",
     "GET /api/catalog/tables": "exempt:ui_support",
+    # -- app.api.chat_citation --
+    # What the chat's citation panel shows for one `sources` chip (#2258). It
+    # composes reads that are each already declared here, and takes the
+    # WEAKEST-privilege classification of the set rather than inventing one:
+    # the catalog reads it fans out to are `exempt:ui_support`
+    # (`/api/catalog/tables`, `/api/catalog/profile/{table_name}` — which
+    # serves min/max/sample_values, strictly more than this does), as are the
+    # metric and glossary lookups.
+    #
+    # Deliberately NOT `catalog.schema`, and the distinction is the point:
+    # that action belongs to `GET /api/v2/schema/{table_id}`, the AGENT-facing
+    # schema API an analyst reaches with a durable credential. This route is
+    # browser-only by construction (see its `_EXEMPT` entry in
+    # tests/test_documentation_api_triple_surface.py) and its column list is
+    # the same one `/catalog/t/{table_id}` draws for the same caller through
+    # the same helper (`app.web.catalog_view.table_columns`) — and that route
+    # is declared `exempt:ui_support` a few hundred lines below. Classifying
+    # the panel harder than the page it mirrors would record one read under
+    # two names depending on which pixel the reader clicked.
+    #
+    # Nothing here is an audit gap: a document's TEXT is not served by this
+    # route — the client fetches it from
+    # `/api/collections/{id}/files/{id}/preview`, which is cataloged as
+    # `collection.file_preview` and writes its own row.
+    "GET /api/chat/citation": "exempt:ui_support",
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
@@ -1892,6 +1926,15 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # exact action per the "names a more specific action" shape.
     "agent_job_get": "agent.job_read",
     "agent_usage": "exempt:self",
+    # A caller reading their OWN agents' run history / attention feed —
+    # `self` for the same reason the REST siblings are (see the
+    # app.api.agent_runtime block in READ_POSTURE above). There is
+    # deliberately no acknowledge tool to declare: that write is REST+UI
+    # only (tests/test_documentation_api_triple_surface.py's
+    # _AGENT_RUN_ACK_REASON).
+    "agent_runs": "exempt:self",
+    "agent_run_get": "exempt:self",
+    "agent_attention": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

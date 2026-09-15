@@ -136,6 +136,12 @@ _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
 #: manager threads to every provider); the engine enforces its own window
 #: server-side, this value only labels the card.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
+#: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
+#: SECONDS``) and, unlike the approval one, a window this provider actually
+#: ENFORCES: the engine never auto-denies an interactive approval, so the
+#: bound has to live here. Six times the approval window because the two
+#: waits want opposite answers — see ``chat.question_timeout_seconds``.
+_QUESTION_TIMEOUT_FALLBACK_SECONDS = 1800
 #: How long teardown will wait for the engine to accept a stop for an
 #: in-flight turn. Bounded because the alternative to a slow stop is a
 #: slow pause on every idle session, and the orphan a missed stop leaves
@@ -143,6 +149,13 @@ _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
 _STOP_BUDGET_SECONDS = 5.0
 #: The engine's refusal when a chat already has a message in flight.
 _CONFLICT_STATUS = 409
+
+#: How long a pre-warm may take before Agnes stops waiting on it. Generous,
+#: because the engine does the whole pre-model envelope behind this route (a
+#: container start, the workspace materialization, an SDK process boot and the
+#: MCP connects it blocks on) — but bounded, because a pre-warm is speculative
+#: work nobody is waiting on and must never hold a task open indefinitely.
+_PREPARE_TIMEOUT_SECONDS = 90.0
 
 #: The one tool whose approval request is not an approval request at all.
 #:
@@ -298,6 +311,7 @@ class KaiEngineHandle:
         mint: Callable[[str, str], tuple[str, int]],
         transport: Optional[httpx.AsyncBaseTransport] = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
+        question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
         fail_reason: Optional[str] = None,
     ) -> None:
@@ -308,6 +322,7 @@ class KaiEngineHandle:
         self._base_url = base_url.rstrip("/")
         self._mint = mint
         self._approval_timeout_seconds = approval_timeout_seconds
+        self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
         self._token: Optional[str] = None
@@ -594,7 +609,7 @@ class KaiEngineHandle:
                 # answer goes back to the engine on that same key.
                 "request_id": tool_call_id,
                 "questions": questions,
-                "timeout_seconds": self._approval_timeout_seconds,
+                "timeout_seconds": self._question_timeout_seconds,
             }
         )
         self._spawn_side_task(self._expire_question(state, tool_call_id))
@@ -604,16 +619,66 @@ class KaiEngineHandle:
 
         Unlike a write approval, the engine never auto-denies an interactive
         one — its sandbox waits ~24 h — so the bound has to live here or a
-        session parks on a card forever. Shares the approval timeout knob for
-        the reason the runner's QuestionGate shares it: both bound "how long a
-        tool call may wait on a human", and a second knob would only drift.
+        session parks on a card forever. On its OWN knob, no longer the
+        approval one: a question is the one tool call whose entire purpose is
+        to wait for the person, and the five minutes an approval gets is how
+        long a coffee takes.
+
+        Firing it is not permission to carry on: the turn is STOPPED, not
+        merely denied. The agent said it could not proceed without that
+        answer, so whatever it did next would be guesswork — and asking the
+        model nicely to stop is not the same as stopping it (the engine's own
+        AI-3432 note: a prompt-only "don't retry" nudge did not hold). The
+        in-sandbox runner does the identical thing through
+        ``runner.TurnStopSignal.request_stop``.
         """
-        await asyncio.sleep(self._approval_timeout_seconds)
+        await asyncio.sleep(self._question_timeout_seconds)
+        if request_id not in state.pending_questions:
+            # Answered (or retired) in the moment before this woke — the user
+            # IS there, and nothing needs stopping.
+            return
         await self._resolve_question(
             state,
             request_id,
             "timeout",
-            reason=runner.question_timeout_message(self._approval_timeout_seconds),
+            reason=runner.question_timeout_message(self._question_timeout_seconds),
+        )
+        if self._turn_state is not state:
+            # The turn this question belonged to is over, and the stop is
+            # scoped to the CHAT, not to the tool call — so posting it now
+            # would cancel whatever is running instead. That is reachable:
+            # `_resolve_question` above discards the id and then awaits a
+            # network POST, and in that window turn A's stream can end
+            # (`_finish_turn` clears `_turn_state`) and `_main_loop` can start
+            # a queued message as turn B. Killing the turn the user just asked
+            # for is worse than not stopping one that already stopped itself
+            # (Devin Review on #2484). The card is already retired as
+            # `timeout`, which is the honest thing to leave on screen — and no
+            # notice either, since nothing was stopped.
+            logger.info(
+                "kai engine handle: question %s on %s expired after its turn ended — not stopping the live turn",
+                request_id,
+                self._chat_id,
+            )
+            return
+        # Set BEFORE the post, exactly as the `cancel` branch does: the engine
+        # reports an interrupted run as an SSE `error` event, and `_translate`
+        # suppresses those only while this flag is up. Without it one
+        # successful stop reached the reader as an amber "no answer provided"
+        # AND a red engine-failure notice (Devin Review on #2484).
+        self._stop_requested = True
+        stopped = await self._stop_within_budget("question-timeout")
+        if not stopped:
+            # Nothing was interrupted, so there is no interruption error to
+            # suppress — and leaving the flag up would swallow a genuine
+            # engine error for the rest of a turn that is still running.
+            self._stop_requested = False
+        self.stdout.feed_frame(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+            }
         )
 
     async def _resolve_question(
@@ -708,8 +773,8 @@ class KaiEngineHandle:
                 exc_info=True,
             )
 
-    async def _stop_within_budget(self, why: str) -> None:
-        """Post a stop, bounded and best-effort.
+    async def _stop_within_budget(self, why: str) -> bool:
+        """Post a stop, bounded and best-effort. True when it landed.
 
         Every caller is already recovering from something — a teardown, an
         orphaned turn, a read timeout, a failed turn — so the stop must not
@@ -723,9 +788,10 @@ class KaiEngineHandle:
         its own recovery, which is worse.
         """
         try:
-            await asyncio.wait_for(self._post_stop(), _STOP_BUDGET_SECONDS)
+            return await asyncio.wait_for(self._post_stop(), _STOP_BUDGET_SECONDS)
         except Exception:  # noqa: BLE001 - includes TimeoutError; recovery is best-effort
             logger.warning("kai engine handle: %s stop did not complete for %s", why, self._chat_id)
+            return False
 
     def _spawn_side_task(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -738,7 +804,14 @@ class KaiEngineHandle:
 
     # --- engine HTTP -----------------------------------------------------------
 
-    async def _post_stop(self) -> None:
+    async def _post_stop(self) -> bool:
+        """POST the stop. Returns whether the engine accepted it.
+
+        The return is new, and only the human-timeout path reads it: every
+        other caller is already recovering from something and has nothing
+        better to do with a failure than log it. That path does — it is about
+        to tell the reader their turn stopped (Devin Review on #2484).
+        """
         try:
             token = await self._bearer()
             resp = await self._client.post(
@@ -750,8 +823,10 @@ class KaiEngineHandle:
             # the composer locked until the SSE read timeout — the user pressed
             # Stop and nothing happened, with nothing in the log either.
             resp.raise_for_status()
+            return True
         except Exception:  # noqa: BLE001 - a failed stop must not kill the handle
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
+            return False
 
     async def _post_approval(
         self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False
@@ -1189,12 +1264,34 @@ class KaiEngineProvider:
         self._base_url = base_url
         self._mint = mint or _default_mint
         self._transport = transport
+        #: Latched once the engine answers 404 to a pre-warm: this build does
+        #: not speak the route, and it will not start to without a redeploy
+        #: (which replaces this process). Without the latch every composer
+        #: focus on such a deployment would cost a pointless round trip and an
+        #: audit row describing work that cannot happen.
+        self._prepare_unsupported = False
+        #: Session tokens minted for pre-warms, per chat, reused until they near
+        #: expiry — the same policy ``KaiEngineHandle._bearer`` applies.
+        #:
+        #: Minting is not free the way signing is: it INSERTS a `kai_session`
+        #: credential row, that scope is exempt from the lifecycle sweeps, and
+        #: nothing deletes a row once it expires. A fresh mint per pre-warm
+        #: therefore left one row behind per composer focus — ~120 an hour for
+        #: a conversation someone keeps clicking into. Reusing the token makes
+        #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
+        self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict) -> KaiEngineHandle:
         try:
             timeout = int(str(env.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "")) or _APPROVAL_TIMEOUT_FALLBACK_SECONDS)
         except ValueError:
             timeout = _APPROVAL_TIMEOUT_FALLBACK_SECONDS
+        try:
+            question_timeout = int(
+                str(env.get("AGNES_QUESTION_TIMEOUT_SECONDS", "")) or _QUESTION_TIMEOUT_FALLBACK_SECONDS
+            )
+        except ValueError:
+            question_timeout = _QUESTION_TIMEOUT_FALLBACK_SECONDS
         fail_reason: Optional[str] = None
         try:
             uuid.UUID(chat_id)
@@ -1219,6 +1316,7 @@ class KaiEngineProvider:
             mint=self._mint,
             transport=self._transport,
             approval_timeout_seconds=timeout,
+            question_timeout_seconds=question_timeout,
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
             fail_reason=fail_reason,
         )
@@ -1229,6 +1327,101 @@ class KaiEngineProvider:
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
         )
+
+    @property
+    def can_prepare(self) -> bool:
+        """False once an engine build has answered 404 to a pre-warm.
+
+        Read before a pre-warm is scheduled, so on such a deployment nothing is
+        reported as started and nothing is audited — the request that
+        discovered it is the only one that is ever paid for.
+        """
+        return not self._prepare_unsupported
+
+    async def _prepare_bearer(self, chat_id: str, user_email: str) -> str:
+        """This chat's pre-warm token, minted only when there is no live one.
+
+        See ``_prepare_tokens``: a mint is a database INSERT that nothing ever
+        cleans up, so a pre-warm must not make one per focus.
+        """
+        now = int(time.time())
+        # Drop what has expired before reading, so the map cannot grow with one
+        # entry per chat this process has ever pre-warmed.
+        self._prepare_tokens = {cid: v for cid, v in self._prepare_tokens.items() if v[1] > now}
+        cached = self._prepare_tokens.get(chat_id)
+        if cached is not None and cached[1] - now >= _TOKEN_REFRESH_MARGIN_SECONDS:
+            return cached[0]
+        token, expires_at = await asyncio.to_thread(self._mint, user_email, chat_id)
+        self._prepare_tokens[chat_id] = (token, expires_at)
+        return token
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """Ask the engine to build this chat's sandbox now, without a turn.
+
+        The engine's pre-model envelope — the container, the workspace
+        materialization, the SDK process and the MCP connects it blocks on —
+        is the same work whether it runs while the user is typing or while
+        they are waiting at a blank screen. On a new chat it is most of the
+        wait: turns that spawned one measured 970–5191 ms to their first frame
+        and seconds more inside the sandbox, against 530–646 ms for a turn that
+        reconnected to a process already running. This asks for that work up
+        front so the first message only has to be handed to a live process.
+
+        Returns whether the engine accepted the pre-warm. Every failure is a
+        ``False`` and never a raise: nobody is waiting on this call, so it must
+        not be able to fail a session that would otherwise work. Two of those
+        are not failures at all — an engine build without the route answers
+        404 (the same "this build does not speak it" that
+        ``app/chat/kai_engine_files.py`` folds into ``supported: false``), and
+        a chat with a turn already in flight answers 409, which means the
+        sandbox this would have built is already there.
+        """
+        if self._prepare_unsupported:
+            return False
+        try:
+            uuid.UUID(chat_id)
+        except (ValueError, TypeError):
+            # The engine keys chats by uuid, so a pre-provider-switch
+            # `chat_<hex>` id cannot name one. `_handle` turns that into the
+            # dead handle a user sees; here there is no user waiting on an
+            # answer, so it is simply not a pre-warmable chat.
+            return False
+        try:
+            token = await self._prepare_bearer(chat_id, user_email)
+        except Exception:  # noqa: BLE001 - a pre-warm never surfaces its own failure
+            logger.debug("kai engine prepare: could not mint a session token", exc_info=True)
+            return False
+        try:
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                timeout=httpx.Timeout(
+                    _PREPARE_TIMEOUT_SECONDS,
+                    connect=_CONNECT_TIMEOUT_SECONDS,
+                ),
+            ) as client:
+                resp = await client.post(
+                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/prepare",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={},
+                )
+        except Exception:  # noqa: BLE001 - see the docstring: never raises
+            logger.debug("kai engine prepare: request failed for %s", chat_id, exc_info=True)
+            return False
+        if resp.status_code == 404:
+            # Not an outage: an engine build without the route. Latch it so the
+            # deployment stops paying for a capability it does not have.
+            logger.info("kai engine prepare: this engine build has no prepare route; pre-warm disabled")
+            self._prepare_unsupported = True
+            return False
+        if resp.status_code == _CONFLICT_STATUS:
+            # A turn is already in flight, so the sandbox this would have built
+            # is already there. Nothing to do, and nothing wrong.
+            logger.debug("kai engine prepare for %s: a turn already holds the chat", chat_id)
+            return False
+        if resp.status_code >= 400:
+            logger.info("kai engine prepare for %s refused: HTTP %s", chat_id, resp.status_code)
+            return False
+        return True
 
     async def pause(self, handle: KaiEngineHandle) -> None:
         # Nothing to snapshot: the transcript lives in the engine's own store

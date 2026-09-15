@@ -35,6 +35,7 @@ and the connection's ``pg_stat_activity`` row flips from
 from __future__ import annotations
 
 import threading
+import time
 
 import sqlalchemy as sa
 
@@ -259,6 +260,62 @@ def test_rebuild_lease_released_on_exception(pg_engine, monkeypatch):
         db_pg.dispose()
 
 
+#: Table the end-to-end probe below vacuums. A literal, not a parameter —
+#: VACUUM takes no bind parameters.
+_VACUUM_PROBE_TABLE = "lease_vacuum_probe"
+
+#: How long the probe keeps re-vacuuming before it calls the horizon pinned.
+#: Bounded retrying cannot mask the regression this test exists to catch: the
+#: lease is held for the whole window, so a lease that pins the horizon pins it
+#: for every attempt and the probe still fails. What the window DOES absorb is
+#: an unrelated backend that happens to hold a snapshot for a moment — a
+#: database-wide property asserted from a suite that shares the database with
+#: its own pooled connections. That noise dequeued a fully green PR from the
+#: merge queue twice (2026-09-12, 2026-09-14); the lease itself was fine.
+_VACUUM_RETRY_SECONDS = 10.0
+
+
+def _horizon_pinners(engine: sa.Engine) -> list[str]:
+    """Backends in THIS database whose snapshot holds the vacuum horizon back.
+
+    Only for a failure message: it turns a bare ``n_dead_tup=50`` into the
+    name of whoever is actually pinning, which is the one thing the old
+    assertion could not tell you.
+    """
+    with engine.connect() as probe:
+        rows = probe.execute(
+            sa.text(
+                """
+                SELECT pid, state, backend_xmin, left(query, 80) AS query
+                FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND backend_xmin IS NOT NULL
+                  AND pid <> pg_backend_pid()
+                """
+            )
+        ).fetchall()
+    return [f"pid={pid} state={state!r} backend_xmin={xmin} query={query!r}" for pid, state, xmin, query in rows]
+
+
+def _vacuum_until_reclaimed(engine: sa.Engine, table: str) -> int | None:
+    """VACUUM ``table`` until it reports no dead tuples left, or time out.
+
+    Returns the last ``n_dead_tup`` reading — 0 once the dead rows were
+    reclaimable, non-zero if the horizon stayed pinned for the whole window.
+    """
+    deadline = time.monotonic() + _VACUUM_RETRY_SECONDS
+    while True:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(sa.text(f"VACUUM {table}"))
+            n_dead = conn.execute(
+                sa.text("SELECT n_dead_tup FROM pg_stat_user_tables WHERE relname = :t"),
+                {"t": table},
+            ).scalar()
+        if n_dead == 0 or time.monotonic() >= deadline:
+            return n_dead
+        time.sleep(0.25)
+
+
 def test_knowledge_packaging_lease_does_not_pin_vacuum_horizon(pg_engine, monkeypatch):
     """End-to-end: a dead row created by a concurrent writer WHILE the lease
     is held must still be reclaimable by VACUUM once the lease's snapshot
@@ -266,30 +323,31 @@ def test_knowledge_packaging_lease_does_not_pin_vacuum_horizon(pg_engine, monkey
     _use_pg(pg_engine, monkeypatch)
 
     with pg_engine.begin() as conn:
-        conn.execute(sa.text("DROP TABLE IF EXISTS lease_vacuum_probe"))
-        conn.execute(sa.text("CREATE TABLE lease_vacuum_probe (id int)"))
-        conn.execute(sa.text("INSERT INTO lease_vacuum_probe SELECT generate_series(1, 50)"))
+        conn.execute(sa.text(f"DROP TABLE IF EXISTS {_VACUUM_PROBE_TABLE}"))
+        conn.execute(sa.text(f"CREATE TABLE {_VACUUM_PROBE_TABLE} (id int)"))
+        conn.execute(sa.text(f"INSERT INTO {_VACUUM_PROBE_TABLE} SELECT generate_series(1, 50)"))
 
     try:
-        n_dead = None
+        pinners: list[str] = []
         with knowledge_packaging_lease() as acquired:
             assert acquired is True
             # A concurrent writer deletes rows *after* the lease was
             # acquired — ordinary traffic during a long-running guarded job.
             with pg_engine.begin() as conn:
-                conn.execute(sa.text("DELETE FROM lease_vacuum_probe"))
+                conn.execute(sa.text(f"DELETE FROM {_VACUUM_PROBE_TABLE}"))
 
-            with pg_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-                conn.execute(sa.text("VACUUM lease_vacuum_probe"))
-                n_dead = conn.execute(
-                    sa.text("SELECT n_dead_tup FROM pg_stat_user_tables WHERE relname = 'lease_vacuum_probe'"),
-                ).scalar()
+            n_dead = _vacuum_until_reclaimed(pg_engine, _VACUUM_PROBE_TABLE)
+            if n_dead != 0:
+                # Read the culprits while the lease is still held — afterwards
+                # the interesting backend may well have gone.
+                pinners = _horizon_pinners(pg_engine)
 
         assert n_dead == 0, (
-            f"n_dead_tup={n_dead} after VACUUM — dead rows created while the lease was held "
-            "were not reclaimable, meaning the lease pinned the vacuum horizon"
+            f"n_dead_tup={n_dead} after {_VACUUM_RETRY_SECONDS}s of VACUUM — dead rows created "
+            "while the lease was held were not reclaimable, meaning the lease pinned the vacuum "
+            f"horizon. Backends holding the horizon: {pinners or '(none seen)'}"
         )
     finally:
         with pg_engine.begin() as conn:
-            conn.execute(sa.text("DROP TABLE IF EXISTS lease_vacuum_probe"))
+            conn.execute(sa.text(f"DROP TABLE IF EXISTS {_VACUUM_PROBE_TABLE}"))
         db_pg.dispose()

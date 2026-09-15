@@ -185,7 +185,7 @@ save applies after the app process restarts):
 
 | Setting | Default |
 |---|---|
-| Concurrent sessions per user | 3 |
+| Concurrent sessions per user (`chat.concurrency_per_user`) | 3 |
 | Idle TTL | 30 min |
 | LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`) | $20 / day (`0` disables) |
 | Tokens billed per conversation, cumulative (`chat.max_session_tokens`) | 2 M (`0` disables) |
@@ -203,6 +203,22 @@ broker accumulates each session's provider-reported usage and the manager
 folds it into the turn at persist (see the provider notes below).
 Message-rate and concurrency caps apply everywhere. `0` disables either
 token-derived cap.
+
+**`chat.concurrency_per_user` is the one limit here that applies without a
+restart.** It is admin-editable in the same "Chat access" section, and every
+process resolves it per new conversation from the merged config, so a save
+reaches a gateway nobody bounced. That is deliberate: the operator raising it
+has somebody being refused a conversation right now, and restarting the app to
+apply a limit would kill every conversation already running. It caps LIVE
+sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
+`chat:{id}` routing leases), so a conversation that goes idle
+(`chat.idle_ttl_seconds`) frees its slot; reaching the cap refuses the NEXT new
+conversation with `429 concurrency_cap` and never cuts a running one short. A
+value below 1 is ignored with a warning and refused by the panel — turning chat
+off is `chat.enabled: false`. Raising it also raises how many of one person's
+agents write the same workspace directory at once (see *Workspace:
+bind-mounted, and durable*), and on the docker provider the host-wide
+`chat.docker_max_total_sandboxes` ceiling still applies on top.
 
 **`chat.max_session_tokens` is a budget, not a context window.** It sums
 the tokens *billed* over a conversation's whole life — input, output and
@@ -253,6 +269,35 @@ assistant message so the conversation history is never silently truncated.
 sandbox when the last WS disconnects instead of pausing. (The removed
 `chat.e2b_kill_on_ws_disconnect` key no longer maps to this — see
 [Removed: the `e2b` provider](#removed-the-e2b-provider).)
+
+**Graceful shutdown.** On SIGTERM the app drains live sessions before it
+tears anything else down. Under `chat.on_detach: pause` each ACTIVE session
+is paused, so its sandbox — and any turn running inside it — survives the
+restart and the next attach resumes it; a session the linger task had
+already paused is left exactly as it is, since that is the state the restart
+is meant to preserve. Under `kill`, a session whose turn was in flight first
+receives a `server_restarting` notice plus a `done` frame, so the composer
+unwedges and the user can resend instead of watching the answer stop
+mid-generation with no explanation.
+
+The drain is bounded by what is left of the shared shutdown budget
+(`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
+drains): pausing N sandboxes is N round-trips, and overrunning the
+container's `stop_grace_period` earns a SIGKILL that drains nothing at all.
+Sessions the budget does not reach are left exactly as a hard stop would
+leave them — a pause-mode row still carries its sandbox refs, so the next
+attach resumes from them, and an unkilled sandbox is reclaimed by the
+successor's startup orphan sweep. An operator who sees the
+"drain budget exhausted" warning on every restart should raise
+`AGNES_DRAIN_TIMEOUT_S`, staying under the grace period their orchestrator
+gives the container. Only a process running the gateway role holds sessions,
+so api/worker replicas have nothing to drain.
+
+Starting the drain also closes the process to new chat work: creating a
+session, attaching to one, or delivering a message is refused from that
+moment (HTTP `503 chat_shutting_down`, with `Retry-After`), so nothing —
+including a background agent job still finishing its own turn — can leave a
+session with a running sandbox behind the drain.
 
 ## Agent harness
 
@@ -399,11 +444,41 @@ with their options as an interactive card — multi-select and an
 too), and the user's `question_answer` resolves it. An answer is
 returned to the SDK as the tool input's `answers` map — the same shape
 the CLI's own interactive UI produces — so the model sees the canonical
-"Your questions have been answered" tool result. A dismissal, a Stop, or
-no answer within `chat.approval_timeout_seconds` (the same knob as the
-approval gate — both bound "how long a tool call may wait on a human")
+"Your questions have been answered" tool result. A dismissal or a Stop
 resolves to a deny whose message tells the agent to continue with its
-best judgment. Attendance follows the approval gate's rules exactly:
+best judgment: the user saw the card and chose to let it get on with it.
+
+**Silence is not a dismissal, and it ends the turn.** A question that goes
+unanswered for `chat.question_timeout_seconds` (default 1800 — its own
+knob, six times the approval one, because an approval holds a tool call
+trying to CHANGE something while a question holds one whose whole purpose
+is to wait for the person) does two things. The model's deny text says the
+opposite of the dismissal's: stop, do not guess, do not call another tool.
+And then the turn is actually **stopped** — `TurnStopSignal.request_stop`
+on the in-sandbox path, a `POST /stop` on the `kai-agent` one — with
+`runner.TURN_STOPPED_NO_ANSWER` shown to the user: *no answer provided,
+reply or type "continue" and it picks up from there*. Both stop channels
+can fail — an SDK control request, an HTTP POST — and both swallow that
+failure so a recovery path cannot be killed by it; the notice does not
+swallow it, and says so (`TURN_STOP_FAILED_NO_ANSWER`) rather than
+claiming a turn stopped while it is still running. Asking the model
+nicely to stop is not the same as stopping it, which is the lesson the
+kai-agent engine wrote down after its own write-approval loop (AI-3432):
+a prompt-only "don't retry" nudge did not reliably hold. The old
+behavior — "continue with your best judgment", on a shared five-minute
+knob — is how a coffee break turned into a session's worth of work built
+on invented answers.
+
+An unanswered **approval** is treated more gently, because a refused tool
+call still leaves honest work the agent can do without it: the first one
+denies with the same stop-shaped wording, and only
+`runner.MAX_CONSECUTIVE_HUMAN_TIMEOUTS` (2) in a row ends the turn — the
+engine's own cap, same number. Any human gesture at all (answer, dismiss,
+approve, deny) resets the count, as does the next turn. `unattended` is
+not silence and never stops anything: on `Surface.API` there is no human
+by construction, so a stop there would cut every agent-API turn at its
+first clarifying question. Attendance follows the approval gate's rules
+exactly:
 same `supports_approvals` sink capability, same pending-card replay to a
 late-attaching browser, same Slack Continue-on-web nudge, and the same
 immediate actionable deny on `Surface.API`.
@@ -421,7 +496,9 @@ and said nothing", and the tool returns *The user did not answer the
 questions.* The four outcomes carry the gate's own wording, shared from
 `app/chat/runner.py` so both runtimes read identically to the model. The
 timeout is enforced Agnes-side here because the engine never auto-denies an
-interactive approval (its sandbox waits ~24 h), and the
+interactive approval (its sandbox waits ~24 h) — on the same
+`chat.question_timeout_seconds` window, and reaching it stops the turn the
+same way, through the engine's own stop endpoint — and the
 `chat.approvals_enabled` kill-switch does not reach a question on either
 provider: it exists so tool calls do not wait on a human who is not there,
 and this one waits on the person the answer is for.
@@ -896,7 +973,9 @@ the sidecar, the key and the engine's `SANDBOX_KEBOOLA_*` URLs configured,
 while `kai_sandbox_backend` only decides what NEW chats get. To roll back,
 set `kai_sandbox_backend = "e2b"` **and** `kai_sandbox_gateway_enabled =
 true`; drop the gateway only once no chat lives on it (`docker ps --filter
-label=agnes.kai-sandbox=1` is empty). `"docker"` with an explicit `false` is
+label=agnes.kai-sandbox=1` lists nothing but pool spares — see the warm-pool
+section for telling the two apart, and set `KAI_SANDBOX_WARM_POOL=0` to drain
+those first, since nothing removes them once the gateway is gone). `"docker"` with an explicit `false` is
 refused at plan time. By hand, the equivalent is removing
 `SANDBOX_BACKEND_DEFAULT=keboola` from the engine env and leaving the rest.
 
@@ -922,18 +1001,104 @@ reconcile never removes another's sandboxes.
 ```bash
 curl -s http://apps-runner:8600/e2b/readyz    # from the app container: {"ready": true, "checks": {...}}
 docker ps --filter label=agnes.kai-sandbox=1                                  # one agnes-kaisbx-* per live chat
+docker logs agnes-apps-runner-1 | grep kai-sandbox                            # the create/pause/reap trail
 ```
+
+Each create logs how it was served and how long it took: `kai-sandbox <id>:
+created (adopted from the pool, … ms, container …)` or `created (cold start,
+… ms, …)`.
 
 `/readyz` answers 503 and names the failing check (key format, image,
 sandbox bridge) when a create could not succeed; `/healthz` is liveness only.
 The engine log line `Created new sandbox` carries `backend: "keboola"` for a
 chat on the local backend and `"e2b"` otherwise. Gateway settings are read
 from the sidecar's process environment: a `.env` change lands when the
-apps-runner container is recreated (the next auto-upgrade tick), not before.
+apps-runner container is recreated (the next auto-upgrade tick), not before —
+and only for the variables `docker-compose.yml` names in the apps-runner
+service, which has no `env_file` of its own.
 
-**Not in this version:** a warm pool of pre-started containers, and any
-persistence beyond the container's own filesystem (a host rebuild loses paused
-sandboxes; the engine recreates them empty).
+The sidecar logs through the same setup as every other Agnes process
+(`services/apps_runner/__main__.py`): one JSON object per line in a
+deployment, the rich text handler under `DEBUG=1`, `LOG_LEVEL` either way. One
+create is one line per sandbox: `kai-sandbox <id>: created`, then `paused at
+deadline`, `deleted`, or `removed after N days paused`.
+
+**Warm pool (`KAI_SANDBOX_WARM_POOL`, default 0 = off).** A create otherwise
+costs a container start plus envd's TLS boot, and that whole wait sits in front
+of a user who has just sent their first message. Set the knob to N and the
+sidecar keeps N pre-started containers around; a create then adopts one and the
+wait collapses to a `docker rename`. Docker cannot re-label a running
+container, so unlike the Kubernetes operator's Pod adoption the rename is the
+whole mechanism: a spare is minted with the sandbox id it will keep (so its
+`agnes.kai-sandbox.id` label and `KAI_SANDBOX_ID` are right from the start) and
+is named `agnes-kaisbx-spare-<id>` until a create renames it to
+`agnes-kaisbx-<id>`.
+
+Sizing is a memory question — a spare holds its `KAI_SANDBOX_MEM_LIMIT` share
+whether or not anyone chats — so the default is off. The pool starts at most
+one container per 5 s tick (an N-spare pool fills over N ticks rather than
+pulling N copies of a ~1.2 GB image into memory at once), replaces a spare
+older than `KAI_SANDBOX_SPARE_MAX_AGE_S` (6 h), and never hands out one whose
+envd does not answer — that one is removed and the create falls back to a cold
+start. A spare is also retired the moment it no longer matches the image
+`KAI_SANDBOX_IMAGE` resolves to, compared by image **id** so a re-pulled
+mutable tag counts: without that, a deploy would look applied while chats kept
+adopting sandboxes built from the previous image. To drain a pool, set the knob to 0: it reaches the process on the next
+container recreate, and the sidecar's reconcile removes the leftovers at that
+start.
+
+```bash
+docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -- -spare-   # the pool
+docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -v -- -spare- # live chats
+```
+
+**Not in this version:** any persistence beyond the container's own filesystem
+(a host rebuild loses paused sandboxes; the engine recreates them empty).
+
+### Pre-warm — engine wire contract
+
+Most of the wait before a first answer on this provider is work that does not
+depend on what the user asked: the sandbox container, the workspace
+materialization, the in-sandbox agent process booting, and the MCP connects it
+blocks on (`alwaysLoad` servers hold turn 1 until they are connected).
+Measured on a dev instance, a turn that had to spawn a sandbox reached its
+first frame in 970–5191 ms and then spent seconds more inside it, while a turn
+that reconnected to a process already running reached it in 530–646 ms with no
+boot at all.
+
+So Agnes asks for that work as soon as it has an honest signal a message is
+coming — the composer taking focus, the same moment Claude Code's own composer
+uses:
+
+```
+POST {kai_agent_url}/api/chat/{chat_id}/prepare
+    Auth: Authorization: Bearer <session JWT>   (HS256, KAI_HOST_JWT_SECRET,
+          the same iss/aud/scope_id contract every other engine call uses)
+    2xx → the engine accepted the pre-warm
+    404 → an engine build without the route — folded into "not pre-warmed",
+          never an error, exactly as the session-files routes are
+    409 → a turn is already in flight, so the sandbox this would have built
+          is already there
+```
+
+The browser calls Agnes's own `POST /api/chat/sessions/{id}/prepare` (202,
+`{"started": bool}`), which is owner-scoped like ticket re-issue and 404s on an
+unknown or someone else's session. Everything past that gate is best-effort by
+construction: the call is started and left running (a cold pre-warm can take
+most of a minute), nothing reports its outcome to the user, and a failure just
+means the next message pays what it pays today.
+
+**The dedupe is the server's, not the browser's.** Focus is something a user
+produces many times a minute, so `ChatManager.prepare_session` keeps one
+in-flight pre-warm per chat and a 30 s cooldown after one starts — shorter than
+the engine's own 60 s idle grace, so a user who wanders off and comes back
+re-warms rather than finding the bet already spent. Only the branch that
+actually starts one writes an audit row (`chat.session.prepare`).
+
+**Providers that do not pre-warm answer `False`.** `SandboxProvider.prepare` is
+optional in effect: the docker provider returns `False` because the manager
+already spawns its runner on WebSocket attach, before the user has typed, so
+the wait this removes is not on its critical path.
 
 ### Session files — engine wire contract
 

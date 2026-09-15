@@ -9,7 +9,9 @@ the token swap and byte-exact streaming rather than a mocked transport.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 import secrets
 import ssl
@@ -17,6 +19,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import ClassVar
 
 import docker.errors
@@ -43,9 +46,11 @@ class FakeContainer:
         self.status = "running"
         self.kwargs = kwargs
         self.removed = False
+        self.renames: list[str] = []
         env = kwargs.get("environment") or {}
         self.attrs = {
             "Id": self.id,
+            "Image": daemon.images.by_ref.get(kwargs.get("_image") or "", ""),
             "Created": "2026-09-10T10:00:00Z",
             "Config": {"Env": [f"{k}={v}" for k, v in env.items()], "Labels": kwargs.get("labels") or {}},
             "NetworkSettings": {"Networks": {kwargs.get("network") or "": {"IPAddress": "127.0.0.1"}}},
@@ -54,6 +59,17 @@ class FakeContainer:
 
     def reload(self):
         pass
+
+    def rename(self, name):
+        """docker-py renames by container id, and the daemon keeps the same
+        container — which is why the gateway's pool lock, not Docker, is what
+        stops two creates claiming one spare."""
+        if name in self.daemon.containers.by_name:
+            raise docker.errors.APIError("name already in use", response=_Resp(409))
+        self.daemon.containers.by_name.pop(self.name, None)
+        self.name = name
+        self.daemon.containers.by_name[name] = self
+        self.renames.append(name)
 
     def pause(self):
         if self.status != "running":
@@ -88,7 +104,11 @@ class FakeContainers:
 
     def run(self, image, **kwargs):
         self.run_calls.append({"image": image, **kwargs})
-        c = FakeContainer(self.daemon, kwargs["name"], kwargs)
+        c = FakeContainer(self.daemon, kwargs["name"], {**kwargs, "_image": image})
+        # A container that was just run is new. FakeContainer's class default
+        # stays in the past so a test can hand-build an old orphan; only this
+        # path stamps the clock, which is what the age rules read.
+        c.attrs["Created"] = time.strftime("%Y-%m-%dT%H:%M:%S.000000000Z", time.gmtime())
         self.by_name[c.name] = c
         hook = self.daemon.on_run
         if hook is not None:
@@ -124,10 +144,31 @@ class FakeNetworks:
         return [_Net(n) for n in self.names if not names or any(n.find(q) >= 0 for q in names)]
 
 
+class _Image:
+    def __init__(self, image_id):
+        self.id = image_id
+
+
+class FakeImages:
+    """`images.get(ref)` the way the daemon answers it: a reference resolves to
+    an image ID, and the same mutable tag can resolve somewhere else after a
+    pull."""
+
+    def __init__(self):
+        self.by_ref: dict[str, str] = {IMAGE: "sha256:" + "1" * 64}
+
+    def get(self, ref):
+        try:
+            return _Image(self.by_ref[ref])
+        except KeyError:
+            raise docker.errors.ImageNotFound(ref) from None
+
+
 class FakeDocker:
     def __init__(self, networks=(NETWORK,)):
         self.containers = FakeContainers(self)
         self.networks = FakeNetworks(networks)
+        self.images = FakeImages()
         self.on_run = None
 
 
@@ -221,11 +262,33 @@ class FakeEnvd:
 
 
 def _serve_on_run(envd: FakeEnvd):
+    """Dress the stand-in in the first container's certificate.
+
+    One server can only present one certificate, and every container gets its
+    own — so in a test that starts several, only the first one's envd answers.
+    That is enough for most of them; a test that needs a working data plane on
+    more than one container asks for the `shared_credentials` fixture, which
+    makes every container present the certificate this stand-in is wearing.
+    """
+
     def hook(container: FakeContainer):
+        if envd.thread is not None:
+            return
         env = container.kwargs["environment"]
         envd.serve_with(env["KAI_POD_TLS_CERT"], env["KAI_POD_TLS_KEY"])
 
     return hook
+
+
+@pytest.fixture
+def shared_credentials(monkeypatch):
+    """Mint one credential set for every container in this test, so the single
+    TLS stand-in is a valid envd for all of them. Only the isolation between
+    containers is given up — everything the gateway does with the credentials
+    is unchanged."""
+    creds = gw.mint_credentials()
+    monkeypatch.setattr(gw, "mint_credentials", lambda: creds)
+    return creds
 
 
 @pytest.fixture
@@ -595,6 +658,112 @@ def test_reconcile_removes_labelled_containers_nothing_can_address(gateway):
     assert orphan.removed is True
     assert "agnes-kaisbx-" + sb["sandboxID"] in fake.containers.by_name
     assert sb["sandboxID"] in gw._registry
+
+
+# --- what the proxy must not carry, and what a state file may not claim ----------
+
+
+def test_the_gateway_key_is_never_proxied_into_a_sandbox(gateway):
+    """`X-API-KEY` creates and kills every sandbox on this gateway, and the far
+    end of the proxy is a container running the agent's own code. The SDK puts
+    it on control-plane calls only — which is why dropping it here has to be a
+    rule rather than an assumption about callers."""
+    client, *_ = gateway
+    sb = _create(client).json()
+    r = client.get("/e2b/echo", headers=_data_headers(sb, **AUTH))
+    assert r.status_code == 200
+    seen = r.json()  # the stand-in echoes the headers it was handed
+    assert "x-api-key" not in seen
+    assert seen["x-access-token"] != sb["envdAccessToken"]  # swapped, as always
+
+
+def test_a_record_may_only_address_this_gateways_container_for_this_sandbox(gateway):
+    """The container id check answers "is this the one the file named", which
+    is a different question from "is this ours". A state file naming a
+    container by a name and id its writer knows would pass the first and fail
+    this one — and the container is let go of, never touched."""
+    client, fake, _envd, _state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    container.labels = {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.scope": "someone-else"}
+    gw.reset_state()
+
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert container.removed is False  # not ours to remove
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 502
+
+
+def test_an_unusable_state_file_stops_blocking_the_sweep(gateway):
+    """`_sweepable` reads "a state file exists" as "a record addresses this
+    container". A file we refuse to load would therefore keep its container off
+    the sweep for good — an orphan nothing can address and nothing removes."""
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    (state_dir / f"{sid}.json").write_text("{ this is not json")
+    fake.containers.by_name["agnes-kaisbx-" + sid].attrs["Created"] = "2026-01-01T00:00:00Z"
+    gw.reset_state()
+
+    assert _run(gw.reconcile()) is True
+    assert fake.containers.by_name.get("agnes-kaisbx-" + sid) is None  # swept, not orphaned
+    assert not (state_dir / f"{sid}.json").exists()
+    assert (state_dir / f"{sid}.json.invalid").read_text() == "{ this is not json"  # kept for a look
+
+
+def test_well_formed_json_that_is_not_a_record_is_quarantined_too(gateway):
+    """Parsing is not the same as being a record. A list, a string, a missing
+    `container_id`, a non-numeric deadline — all valid JSON that then raises
+    while the record is built. Unhandled, that propagates out of `reconcile`,
+    which the background loop retries forever on the same file: no record ever
+    recovered, no deadline ever enforced, every orphan left unswept."""
+    client, fake, _envd, state_dir = gateway
+    bodies = ["[]", '"a string"', "123", '{"id": "%s"}', '{"id": "%s", "container_id": 1, "expires_at": "soon"}']
+    for body in bodies:
+        sb = _create(client).json()
+        sid = sb["sandboxID"]
+        (state_dir / f"{sid}.json").write_text(body.replace("%s", sid))
+        fake.containers.by_name["agnes-kaisbx-" + sid].attrs["Created"] = "2026-01-01T00:00:00Z"
+        gw.reset_state()
+
+        assert _run(gw.reconcile()) is True  # never raises, never wedges the loop
+        assert fake.containers.by_name.get("agnes-kaisbx-" + sid) is None  # swept, not orphaned
+        assert (state_dir / f"{sid}.json.invalid").exists()
+
+
+def test_a_state_file_that_cannot_be_renamed_aside_is_deleted(gateway, monkeypatch):
+    """Getting the file out of the way is the part that matters; keeping a copy
+    is a convenience. A file left in place would pin its container out of the
+    sweep's reach for good."""
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    (state_dir / f"{sid}.json").write_text("{ not json")
+    fake.containers.by_name["agnes-kaisbx-" + sid].attrs["Created"] = "2026-01-01T00:00:00Z"
+    monkeypatch.setattr(Path, "replace", lambda self, target: (_ for _ in ()).throw(OSError("read-only")), raising=True)
+    gw.reset_state()
+
+    assert _run(gw.reconcile()) is True
+    assert not (state_dir / f"{sid}.json").exists()
+    assert fake.containers.by_name.get("agnes-kaisbx-" + sid) is None
+
+
+def test_a_state_file_naming_a_different_sandbox_is_ignored(gateway):
+    """`_forget` builds a filesystem path out of the record's id, so the id has
+    to be the filename and not whatever the file says. The state directory
+    lives in the `/data` volume several containers share, so this is enforced
+    rather than assumed."""
+    client, _fake, _envd, state_dir = gateway
+    sb = _create(client).json()
+    sid = sb["sandboxID"]
+    saved = json.loads((state_dir / f"{sid}.json").read_text())
+    saved["id"] = "../../../../tmp/kai000000000000"
+    (state_dir / f"{sid}.json").write_text(json.dumps(saved))
+    gw.reset_state()
+
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).status_code == 404
+    assert sid not in gw._registry
+    assert (state_dir / f"{sid}.json.invalid").exists()  # aside, so the sweep can see the container
 
 
 # --- primitives ----------------------------------------------------------------
@@ -973,3 +1142,512 @@ def test_forget_closes_the_envd_client_on_its_own_loop_from_a_worker_thread():
         assert rec.client is None and rec.id not in gw._registry
 
     _run(scenario())
+
+
+# --- warm pool -------------------------------------------------------------------
+
+
+def _age_container(container, seconds: float):
+    """Backdate a container so the pool's age rules see it as that old."""
+    container.attrs["Created"] = time.strftime("%Y-%m-%dT%H:%M:%S.000000000Z", time.gmtime(time.time() - seconds))
+    return container
+
+
+def _fill_pool(gateway, n: int = 1, *, age_s: float = 60.0) -> list:
+    """Run the pool's own maintenance until it has started `n` spares, then once
+    more so the pass has seen them, then backdate them past the claimable age.
+
+    A spare is built by the code under test, never hand-assembled, so a change
+    to how one is minted shows up here. The extra pass is not bookkeeping: a
+    pass starts its container AFTER writing what it saw, so a brand-new spare
+    is claimable only from the next one — which in a running sidecar is 5 s
+    later, the same moment it clears the boot-age gate.
+    """
+    _client, fake, _envd, _state = gateway
+    for _ in range(n + 1):
+        _run(gw.maintain_pool())
+    spares = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+    assert len(spares) == n, [c.name for c in spares]
+    return [_age_container(c, age_s) for c in spares]
+
+
+def test_the_pool_is_off_unless_a_deployment_asks_for_one(gateway):
+    """A spare is a container of a ~1.2 GB image holding memory whether or not
+    anyone chats, so it is opt-in — the operator's own default."""
+    client, fake, _envd, _state = gateway
+    assert gw._cfg().warm_pool == 0
+    _run(gw.maintain_pool())
+    assert fake.containers.run_calls == []
+    _create(client)
+    assert len(fake.containers.run_calls) == 1  # a cold start, as before
+
+
+def test_a_create_adopts_a_spare_by_renaming_it(gateway, monkeypatch):
+    client, fake, _envd, _state_dir = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway)
+    spare_id = spare.name.removeprefix("agnes-kaisbx-spare-")
+    started = len(fake.containers.run_calls)
+
+    body = _create(client).json()
+
+    assert body["sandboxID"] == spare_id  # the spare was minted with its future identity
+    assert len(fake.containers.run_calls) == started  # nothing new was started
+    assert spare.renames == ["agnes-kaisbx-" + spare_id]
+    assert fake.containers.by_name["agnes-kaisbx-" + spare_id] is spare
+    # The one label a rename cannot fix stays correct, because it never had to
+    # change: the id was minted with the spare.
+    assert spare.labels["agnes.kai-sandbox.id"] == spare_id
+    assert spare.kwargs["environment"]["KAI_SANDBOX_ID"] == spare_id
+    # And the adopted sandbox is a sandbox like any other: derived token over
+    # THIS container, a state file, a working data plane.
+    assert body["envdAccessToken"] == gw.access_token(KEY, spare_id, spare.id)
+    saved = json.loads((_state_dir / f"{spare_id}.json").read_text())
+    assert saved["container_id"] == spare.id and saved["container_name"] == "agnes-kaisbx-" + spare_id
+    assert client.get("/e2b/health", headers=_data_headers(body)).status_code in (200, 204)
+
+
+def test_an_adopted_sandbox_is_reaped_and_recovered_like_any_other(gateway, monkeypatch):
+    """The rename must leave nothing that only the pool understands: the
+    deadline reaper, the state file and reconcile all key on the same name."""
+    client, fake, _envd, _state_dir = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    _fill_pool(gateway)
+    sid = _create(client, timeout=1).json()["sandboxID"]
+
+    _run(gw.reap_once(time.time() + 5))
+    assert fake.containers.by_name["agnes-kaisbx-" + sid].status == "paused"
+    gw.reset_state()
+    assert _run(gw.reconcile()) is True
+    assert gw._registry[sid].state == "paused"
+    assert fake.containers.by_name["agnes-kaisbx-" + sid].removed is False
+
+
+def test_two_creates_never_adopt_the_same_spare(gateway, shared_credentials, monkeypatch):
+    """Docker would let them: docker-py renames by container id, so a second
+    rename of the same container succeeds and quietly wins. The pool lock is
+    what makes the claim one step."""
+    _client, _fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "2")
+    spares = _fill_pool(gateway, 2)
+    spare_ids = {c.name.removeprefix("agnes-kaisbx-spare-") for c in spares}
+
+    async def two_at_once():
+        cfg = gw._cfg()
+        return await asyncio.gather(gw._adopt_spare(cfg), gw._adopt_spare(cfg))
+
+    first, second = _run(two_at_once())
+    assert first is not None and second is not None
+    assert {first.id, second.id} == spare_ids  # one each, not the same one twice
+    assert first.container_id != second.container_id
+
+
+def test_a_create_falls_back_to_a_cold_start_when_the_pool_is_empty(gateway, monkeypatch):
+    client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    body = _create(client).json()
+    assert len(fake.containers.run_calls) == 1
+    assert fake.containers.run_calls[0]["name"] == "agnes-kaisbx-" + body["sandboxID"]
+
+
+def test_a_spare_that_is_still_booting_is_left_alone(gateway, shared_credentials, monkeypatch):
+    """Its envd is probably not up yet. Adopting it would be no faster than a
+    cold start and a failed probe would destroy a container that was fine."""
+    client, _fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway, age_s=1.0)
+    body = _create(client).json()
+    assert body["sandboxID"] != spare.name.removeprefix("agnes-kaisbx-spare-")
+    assert spare.removed is False and spare.renames == []
+
+
+def test_a_spare_whose_envd_is_dead_is_removed_not_handed_out(gateway, monkeypatch):
+    client, _fake, envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway)
+    envd.close()  # the real TLS stand-in stops answering; the probe now fails
+
+    r = _create(client)
+    assert r.status_code == 201
+    assert spare.removed is True
+    assert r.json()["sandboxID"] != spare.name.removeprefix("agnes-kaisbx-")
+
+
+def test_a_spare_past_its_max_age_is_retired(gateway, monkeypatch):
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    monkeypatch.setenv("KAI_SANDBOX_SPARE_MAX_AGE_S", "120")
+    (spare,) = _fill_pool(gateway, age_s=300.0)
+    _run(gw.maintain_pool())
+    assert spare.removed is True
+    # The same pass refills: retiring one and starting one is still a single
+    # container start, which is the budget a pass has.
+    fresh = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+    assert len(fresh) == 1 and fresh[0] is not spare
+
+
+def test_the_pool_fills_one_container_at_a_time_and_stops_at_the_target(gateway, monkeypatch):
+    """Three spares over three passes, not three ~1.2 GB image starts at once
+    competing with the chat the pool is there to speed up."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "3")
+    counts = []
+    for _ in range(5):
+        _run(gw.maintain_pool())
+        counts.append(len([c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]))
+    assert counts == [1, 2, 3, 3, 3]
+
+
+def test_reconcile_leaves_the_pool_alone_but_drains_it_once_it_is_off(gateway, monkeypatch):
+    """A spare is unaddressable by design, so the "nothing can address it"
+    sweep must not touch one — until there is no pool, which is also how a
+    pool drains (the setting reaches this process on a container recreate, and
+    reconcile runs once per start)."""
+    _client, _fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway, age_s=600.0)
+
+    assert _run(gw.reconcile()) is True
+    assert spare.removed is False
+
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "0")
+    assert _run(gw.reconcile()) is True
+    assert spare.removed is True
+
+
+def test_a_spare_is_started_with_everything_a_sandbox_gets(gateway, monkeypatch):
+    """Same image, credentials, limits and labels — the name is the only
+    difference, because it is the only one Docker lets us change later."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    _fill_pool(gateway)
+    (call,) = fake.containers.run_calls
+    assert call["image"] == IMAGE
+    spare_id = call["name"].removeprefix("agnes-kaisbx-spare-")
+    assert gw.SANDBOX_ID_RE.match(spare_id)
+    assert call["labels"] == {
+        "agnes.kai-sandbox": "1",
+        "agnes.kai-sandbox.id": spare_id,
+        "agnes.kai-sandbox.scope": gw._cfg().scope,
+    }
+    assert call["mem_limit"] == "1g" and call["nano_cpus"] == 1_000_000_000 and call["pids_limit"] == 512
+    assert call["security_opt"] == ["no-new-privileges:true"] and call["tmpfs"] == {"/tmp": ""}
+    assert "BEGIN CERTIFICATE" in call["environment"]["KAI_POD_TLS_CERT"]
+
+
+def test_another_gateways_spares_are_never_touched(gateway, monkeypatch):
+    """Several stacks share one daemon; the scope label keeps each pool its
+    own, exactly as it keeps each stack's sandboxes its own."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    theirs = FakeContainer(
+        fake,
+        "agnes-kaisbx-spare-kai" + "c" * 12,
+        {
+            "environment": {},
+            "network": NETWORK,
+            "labels": {"agnes.kai-sandbox": "1", "agnes.kai-sandbox.scope": "someone-else"},
+        },
+    )
+    fake.containers.by_name[theirs.name] = theirs
+
+    _run(gw.maintain_pool())  # ours is still empty, so this starts OUR spare
+    assert theirs.removed is False
+    assert len([c for c in fake.containers.run_calls]) == 1
+    assert _run(gw.reconcile()) is True
+    assert theirs.removed is False
+
+
+# --- warm pool, review follow-ups (Copilot on #2462) -----------------------------
+
+
+def test_a_spare_of_the_previous_image_is_never_adopted(gateway, monkeypatch):
+    """An image bump reaches this process as a container recreate, and reconcile
+    leaves the pool alone — so without this rule the deployment would look
+    applied while chats kept getting sandboxes built from the previous image,
+    for as long as the pool's max age. Cold creates would already be on the new
+    one.
+
+    Enforced in both places a spare is looked at: the pass retires it, and a
+    claim refuses it against the image id that pass recorded.
+    """
+    client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway)
+    # The same mutable tag, re-pulled: the name did not change, the id did.
+    fake.images.by_ref[IMAGE] = "sha256:" + "2" * 64
+
+    _run(gw.maintain_pool())
+    assert spare.removed is True
+    fresh = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+    assert len(fresh) == 1 and fresh[0].attrs["Image"] == "sha256:" + "2" * 64
+
+    # And the claim refuses one that slipped past a pass — the image id it
+    # checks against is the one the pass recorded, so a spare whose image
+    # changed under it is removed on the spot rather than handed over.
+    stale = fresh[0]
+    stale_id = gw._spare_id(stale.name)
+    _age_container(stale, 60.0)
+    _run(gw.maintain_pool())
+    stale.attrs["Image"] = "sha256:" + "9" * 64
+    body = _create(client).json()
+    assert stale.removed is True
+    assert body["sandboxID"] != stale_id
+
+
+def test_an_unresolvable_image_pauses_adoption_without_emptying_the_pool(gateway, monkeypatch):
+    """A lookup that failed is not a reason to destroy working containers — nor
+    to hand one out. With no answer to "which image is current", the safe move
+    is the one that is always correct: start a container."""
+    client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway)
+    spare_id = gw._spare_id(spare.name)  # the rename below takes it out of the name
+    fake.images.by_ref.pop(IMAGE)
+
+    _run(gw.maintain_pool())
+    assert spare.removed is False  # kept
+    assert _create(client).json()["sandboxID"] != spare_id  # but not adopted
+
+    # It is adoptable again as soon as the image resolves.
+    fake.images.by_ref[IMAGE] = spare.attrs["Image"]
+    _run(gw.maintain_pool())
+    assert _create(client).json()["sandboxID"] == spare_id
+
+
+def test_reconcile_cannot_sweep_a_container_a_create_just_adopted(gateway, monkeypatch):
+    """The sweep's grace period protects an in-flight COLD create by the
+    container's age — and a spare is old on purpose, so an adopted one walks
+    straight into it. The record has to exist from the moment of the rename.
+
+    The window is real: `background_loop` runs reconcile while the app is
+    already serving, so a create can land inside the sidecar's first pass.
+    """
+    client, _fake, _envd, state_dir = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway, age_s=600.0)
+
+    swept: list[bool] = []
+    real_healthy = gw._envd_healthy
+
+    async def reconcile_mid_adoption(rec, cfg):
+        # Exactly the gap: the rename has landed, the state file has not.
+        if not swept:
+            assert await gw.reconcile()
+            swept.append(spare.removed)
+        return await real_healthy(rec, cfg)
+
+    monkeypatch.setattr(gw, "_envd_healthy", reconcile_mid_adoption)
+    body = _create(client).json()
+
+    assert swept == [False]  # reconcile saw the adoption and left it alone
+    assert spare.removed is False
+    assert json.loads((state_dir / f"{body['sandboxID']}.json").read_text())["container_id"] == spare.id
+
+
+def test_a_failed_retirement_does_not_end_the_background_loop(gateway, monkeypatch):
+    """`maintain_pool` and `reap_once` are the only things enforcing a deadline
+    or maintaining a pool. One transient daemon error must not leave every
+    sandbox running until the sidecar is next recreated."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    monkeypatch.setenv("KAI_SANDBOX_SPARE_MAX_AGE_S", "120")
+    (spare,) = _fill_pool(gateway, age_s=300.0)
+
+    def angry_remove(force=False):
+        raise docker.errors.APIError("daemon said no", response=_Resp(500))
+
+    spare.remove = angry_remove
+    _run(gw.maintain_pool())  # must not raise
+    assert spare.removed is False  # still there, and the next pass will retry
+
+    spare.remove = lambda force=False: (
+        setattr(spare, "removed", True),
+        fake.containers.by_name.pop(spare.name, None),
+    )
+    _run(gw.maintain_pool())
+    assert spare.removed is True
+
+
+# --- warm pool, review follow-ups (Devin on #2462) -------------------------------
+
+
+def test_a_spare_that_could_not_be_removed_still_counts_against_the_pool(gateway, monkeypatch):
+    """A retirement that the daemon refuses leaves the container running and
+    holding its memory. Counting the pool by what it could offer would start a
+    replacement for it every pass — an operator's ceiling of N becoming N+1,
+    N+2, … for as long as the daemon keeps refusing."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    monkeypatch.setenv("KAI_SANDBOX_SPARE_MAX_AGE_S", "120")
+    (spare,) = _fill_pool(gateway, age_s=300.0)
+    spare.remove = lambda force=False: (_ for _ in ()).throw(
+        docker.errors.APIError("daemon said no", response=_Resp(500))
+    )
+
+    for _ in range(3):
+        _run(gw.maintain_pool())
+
+    live = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+    assert len(live) == 1 and live[0] is spare  # no replacements piled up behind it
+    # and it is not offered either — the reason it was being retired stands
+    assert gw._pool_cache["spares"] == []
+
+
+def test_lowering_the_pool_size_sheds_the_excess(gateway, monkeypatch):
+    """Otherwise the spares an operator just decided they did not want sit
+    there until age retirement, six hours over the ceiling they set."""
+    _client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "3")
+    spares = _fill_pool(gateway, 3)
+    assert len([c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]) == 3
+
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    _run(gw.maintain_pool())
+
+    left = [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+    assert len(left) == 1
+    # Shed from the oldest end: what stays is the capacity that will last
+    # longest before age retirement takes it.
+    assert left[0] is spares[-1]
+    assert gw._pool_cache["spares"] == [left[0].name]
+
+
+def test_reconcile_cannot_sweep_between_the_rename_and_the_record(gateway, monkeypatch):
+    """The claim renames in a worker thread; the create's coroutine resumes
+    later, and the loop is free to run the reconcile task in between. So the
+    record has to be written in that same thread, not once it returns."""
+    _client, _fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    (spare,) = _fill_pool(gateway, age_s=600.0)
+    cfg = gw._cfg()
+
+    rec = gw._claim_spare(cfg)  # exactly what the thread does, nothing after it
+    assert rec is not None
+    assert gw._registry.get(rec.id) is rec  # registered before it returned
+    assert _run(gw.reconcile()) is True
+    assert spare.removed is False
+
+
+def test_the_pool_can_never_be_the_reason_a_create_fails(gateway, monkeypatch):
+    """A cleanup nobody asked for must not turn POST /sandboxes into a 500.
+
+    `_remove_container` suppresses only `NotFound`, and the claim path retires
+    spares it refuses. The loop already catches `APIError`; a bare
+    `DockerException` — an unreachable daemon, a transport error — is not one,
+    and used to escape the claim entirely.
+    """
+    client, _fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    monkeypatch.setenv("KAI_SANDBOX_SPARE_MAX_AGE_S", "120")
+    (spare,) = _fill_pool(gateway, age_s=300.0)  # past its age: the claim will retire it
+    spare.remove = lambda force=False: (_ for _ in ()).throw(docker.errors.DockerException("daemon unreachable"))
+
+    r = _create(client)
+    assert r.status_code == 201  # a cold start, not a 500
+    assert r.json()["sandboxID"] != gw._spare_id(spare.name)
+
+
+def test_a_pool_that_raises_outright_still_lets_a_create_through(gateway, monkeypatch):
+    """The boundary of last resort: whatever the pool cannot handle, a create
+    still starts its own container — which is what a deployment without a pool
+    does anyway."""
+    client, fake, _envd, _state = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    _fill_pool(gateway)
+    monkeypatch.setattr(gw, "_claim_spare", lambda cfg: (_ for _ in ()).throw(RuntimeError("pool exploded")))
+
+    r = _create(client)
+    assert r.status_code == 201
+    assert fake.containers.run_calls[-1]["name"] == "agnes-kaisbx-" + r.json()["sandboxID"]
+
+
+# --- the sidecar's own logs ------------------------------------------------------
+
+
+@pytest.fixture
+def _fresh_logging(monkeypatch, capsys):
+    """Let a test run the entrypoint's real logging setup and read back what
+    landed on the process's stderr — the stream `docker logs` shows.
+
+    `setup_logging` is process-global and idempotent, and pytest's own startup
+    has already called it, so the flag has to be reset for a second call to do
+    anything. The root logger is then put back exactly as it was: the handler
+    this installs holds a reference to pytest's capture object, which no other
+    test in this worker may inherit.
+
+    Yields a reader for the JSON lines written so far. Not a StringIO swapped
+    in for `sys.stderr`: pytest re-assigns that name when it resumes capturing
+    between the setup and call phases, so a handler built in the test body
+    would bind to pytest's object anyway and the swap would only hide where
+    the line really went.
+    """
+    import app.logging_config as lc
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    saved_access = logging.getLogger("uvicorn.access").level
+    monkeypatch.setattr(lc, "_CONFIGURED", False)
+    monkeypatch.delenv("DEBUG", raising=False)
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    try:
+        yield lambda: [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    finally:
+        lc._CONFIGURED = True
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+        logging.getLogger("uvicorn.access").setLevel(saved_access)
+
+
+def test_the_gateways_log_lines_reach_the_stream(gateway, _fresh_logging):
+    """The regression this exists for: `python -m services.apps_runner` used to
+    call `uvicorn.run` with no logging configured at all, and uvicorn's own
+    dictConfig only ever touches its `uvicorn*` loggers. The root logger kept
+    its bare default, so every INFO line the gateway writes — the whole
+    create/pause/reap trail — was dropped and `docker logs` showed the access
+    log and nothing else.
+    """
+    from services.apps_runner import __main__ as entrypoint
+
+    client, *_ = gateway
+    entrypoint.configure_logging()
+    body = _create(client).json()
+
+    lines = _fresh_logging()
+    created = [line for line in lines if line["message"].startswith(f"kai-sandbox {body['sandboxID']}: created")]
+    assert created, lines
+    assert created[0]["severity"] == "INFO"
+    assert created[0]["logger"] == "services.apps_runner.kai_sandbox_gateway"
+    # Named the way the rest of the fleet's lines are, so one log view covers
+    # the sidecar too (`_derive_slug` resolves to this whether the module runs
+    # as `__main__` under `-m` or is imported under its dotted name).
+    assert created[0]["service"] == "apps_runner"
+
+
+def test_the_sidecar_answers_to_log_level(gateway, _fresh_logging, monkeypatch):
+    """LOG_LEVEL, the same var as every other Agnes process — not a level
+    hardcoded at the entrypoint."""
+    from services.apps_runner import __main__ as entrypoint
+
+    client, *_ = gateway
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    entrypoint.configure_logging()
+    _create(client)
+    assert not [line for line in _fresh_logging() if ": created" in line["message"]]
+    assert logging.getLogger().level == logging.WARNING
+
+
+def test_the_entrypoint_keeps_uvicorn_from_reconfiguring_logging(monkeypatch):
+    """`uvicorn.run` must be called with `log_config=None`. Uvicorn otherwise
+    runs its own dictConfig from inside `run()` — after ours — and takes its
+    loggers back off the root handler, undoing the level and the JSON format
+    the entrypoint just installed. That undo is invisible in any test that
+    calls `configure_logging` directly, hence this one.
+    """
+    from services.apps_runner import __main__ as entrypoint
+
+    calls: list[dict] = []
+    monkeypatch.setattr(entrypoint, "configure_logging", lambda: None)
+    monkeypatch.setattr(entrypoint.uvicorn, "run", lambda app, **kw: calls.append(kw))
+    entrypoint.main()
+    assert calls == [{"host": "0.0.0.0", "port": 8600, "log_config": None}]

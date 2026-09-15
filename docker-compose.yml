@@ -309,6 +309,42 @@ services:
       - KAI_SANDBOX_NETWORK=agnes-kai-sandbox
       - KAI_SANDBOX_MEM_LIMIT=${KAI_SANDBOX_MEM_LIMIT:-}
       - KAI_SANDBOX_CPUS=${KAI_SANDBOX_CPUS:-}
+      # The rest of the gateway's knobs. Listed for the same reason as
+      # APPS_RUNNER_DOCKER_TIMEOUT above — with no `env_file`, a value an
+      # operator puts in .env otherwise never reaches this process, so the
+      # knob is dead however well it is documented and unit-tested. Empty
+      # means "use the code's default" in every case.
+      - KAI_SANDBOX_PIDS_LIMIT=${KAI_SANDBOX_PIDS_LIMIT:-}
+      - KAI_SANDBOX_STATE_DIR=${KAI_SANDBOX_STATE_DIR:-}
+      - KAI_SANDBOX_DEFAULT_TIMEOUT_S=${KAI_SANDBOX_DEFAULT_TIMEOUT_S:-}
+      - KAI_SANDBOX_PAUSED_MAX_AGE_S=${KAI_SANDBOX_PAUSED_MAX_AGE_S:-}
+      - KAI_SANDBOX_READY_TIMEOUT_S=${KAI_SANDBOX_READY_TIMEOUT_S:-}
+      - KAI_SANDBOX_PROXY_READY_TIMEOUT_S=${KAI_SANDBOX_PROXY_READY_TIMEOUT_S:-}
+      - KAI_SANDBOX_ENVD_PORT=${KAI_SANDBOX_ENVD_PORT:-}
+      # Warm pool: how many pre-started sandbox containers to keep so a chat's
+      # first turn is a rename instead of a container start. 0 (the default)
+      # is off — each spare holds its share of the host's memory whether or
+      # not anyone chats, so it is sized per deployment.
+      - KAI_SANDBOX_WARM_POOL=${KAI_SANDBOX_WARM_POOL:-}
+      - KAI_SANDBOX_SPARE_MAX_AGE_S=${KAI_SANDBOX_SPARE_MAX_AGE_S:-}
+      # This sidecar configures logging itself (services/apps_runner/__main__.py)
+      # and reads the same two vars the app does. Without them here every line
+      # it writes would land at the default level in the default format, on the
+      # process that holds the Docker socket.
+      - LOG_LEVEL=${LOG_LEVEL:-}
+      - DEBUG=${DEBUG:-}
+      # What `app/logging_config.py` stamps every line with as `env`. Without
+      # it the sidecar's lines land in a different bucket from the app's on the
+      # same host — which would undo the point of making them visible.
+      #
+      # Only this one. `_deployment_env` falls through to RELEASE_CHANNEL, and
+      # that one is BAKED INTO THE IMAGE (Dockerfile `ENV RELEASE_CHANNEL`,
+      # set per channel by release.yml), so a deployment deliberately leaves it
+      # out of `.env`. Listing it here would resolve `${RELEASE_CHANNEL:-}` to
+      # an empty string on the host and hand the container an explicit empty
+      # override — erasing the baked value and turning a working fallback into
+      # `unknown`, the very thing this block is here to prevent.
+      - AGNES_DEPLOYMENT_ENV=${AGNES_DEPLOYMENT_ENV:-}
     # The bind-mounted docker socket is owned by root:docker, and its gid
     # varies per host. The agnes image runs as the non-root uid 999 (USER
     # agnes in the Dockerfile), so the sidecar can only talk to the daemon if

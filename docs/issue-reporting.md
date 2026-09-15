@@ -36,6 +36,46 @@ Nothing is sent until you click **Report**. On success you see a toast
 naming the issue number ("Reported as #42 — you'll hear back."); the dialog
 closes and clears itself for next time.
 
+## Using your own feedback widget instead (Marker.io)
+
+If the instance already injects a **Marker.io** widget through
+`instance.custom_scripts` (the example snippet in `instance.yaml.example`),
+the same **Report a problem** button opens **that widget** instead of the
+native dialog. The reporter fills one form — the widget's — and Marker files
+it wherever you connected it (Linear, Jira, Slack, …). Nothing is stored in
+the instance on this path; the widget is the record.
+
+What the native dialog attached automatically travels along as the widget's
+**custom data**, one key per chip, prefixed `agnes_` so it cannot collide with
+custom data your own snippet sets: `agnes_page`, `agnes_app_version`,
+`agnes_browser`, `agnes_viewport`, `agnes_language`, `agnes_chat_session_id`,
+`agnes_recent_errors_count`, `agnes_recent_errors` (the most recent client
+errors, up to five, as a JSON array that is always complete: when five would
+exceed 2 000 characters the oldest are dropped, never the closing bracket)
+and `agnes_captured_at`. The
+signed-in user is set as the widget's **reporter** (email + display name), and
+the widget takes the **screenshot** itself.
+
+Notes:
+
+- The hand-off is decided **at click time** by the presence of `window.Marker`.
+  Marker's loader installs it synchronously as a command queue, so a click
+  before the widget script has finished loading is replayed once it has — the
+  same behaviour as the widget's own floating button. If the script never
+  loads (a browser extension blocks it, the CDN is unreachable), the click
+  waits up to four seconds for Marker's `load` event, then cancels the queued
+  capture and opens the native dialog instead — a report is never left with
+  no UI at all.
+- The `agnes_*` keys are Marker custom data; the Marker.io project settings
+  decide which of them are mapped into the connected tracker's fields.
+- Set `silent: true` in `window.markerConfig` if you want the rail button to
+  be the only entry point and hide Marker's own floating button — see the
+  Marker.io widget documentation.
+- The native dialog and `POST /api/issues` stay as the fallback: an instance
+  without a widget, or a hand-off whose widget method throws, gets the dialog.
+  `agnes issue report` and the `report_issue` MCP tool always file into the
+  instance — they have no widget to hand to.
+
 ## What is attached, and what is not
 
 The context envelope sent with every report:

@@ -382,7 +382,7 @@ def test_submit_takes_settles_and_restores_attachments():
     """The three seams in ``submitUserMessage``: taken with the text, settled
     before the bubble renders, handed back when the turn never starts."""
     js = _read(CHAT_JS)
-    body = js[js.index("async function submitUserMessage(text)") : js.index("/** Resize the composer textarea")]
+    body = js[js.index("async function submitUserMessage(") : js.index("/** Resize the composer textarea")]
     assert "ChatAttachments.take()" in body
     assert "ChatAttachments.settle(pendingAttachments)" in body
     assert "ChatAttachments.restore(pendingAttachments)" in body

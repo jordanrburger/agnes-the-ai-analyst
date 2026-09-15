@@ -245,8 +245,15 @@ def test_every_scrolltop_write_on_the_transcript_is_recorded_as_ours():
 
 def test_submitting_and_opening_a_transcript_both_re_arm_following():
     js = _read(CHAT_JS)
-    assert "resumeFollowingStream();\n  renderMessage({ role: \"user\", content: text });" in js, (
+    # Ordering, not adjacency: the re-arm has to happen on the submit and
+    # before the user's own bubble is drawn. What sits between them is
+    # commentary and, since the duplicate-bubble fix, the `echo` guard.
+    submit = js[js.index("async function submitUserMessage(") : js.index("lastUserText = text;")]
+    assert "resumeFollowingStream();" in submit, (
         "a reader parked up the previous turn is put back on the stream by their own submit"
+    )
+    assert submit.index("resumeFollowingStream();") < submit.index(
+        'renderMessage({ role: "user", content: text });'
     )
     assert js.index("function scrollToLatestMessage() {") < js.index(
         "resumeFollowingStream();\n  el.scrollTop = el.scrollHeight;"

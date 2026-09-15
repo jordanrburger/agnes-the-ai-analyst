@@ -11,6 +11,16 @@
  * /api/issues/{id}/screenshot. A screenshot failure is reported as a toast
  * but never fails the already-filed report.
  *
+ * Operator widget: when the instance injects a Marker.io widget through
+ * `instance.custom_scripts` (window.Marker), the same button opens THAT
+ * widget instead of the dialog — the reporter fills one form, the widget's,
+ * and the widget files it wherever the operator wired it (Linear, Jira,
+ * Slack, …). Everything the dialog attached automatically travels along as
+ * the widget's custom data (Marker.setCustomData) and the signed-in user as
+ * its reporter (Marker.setReporter); the widget takes the screenshot
+ * itself. The dialog + POST /api/issues path stays as the fallback on an
+ * instance with no widget, and whenever handing off to the widget throws.
+ *
  * Exposes window.AgnesIssueReport.open() and window.AgnesDiag (from
  * client_diag.js) as the envelope's error source. See docs/issue-reporting.md.
  */
@@ -98,8 +108,156 @@
     if (trigger) trigger.setAttribute("aria-expanded", "false");
   }
 
+  // ── Operator widget (Marker.io) ─────────────────────────────────────────
+  // Marker's loader snippet installs window.Marker synchronously as a command
+  // queue (setReporter/setCustomData/capture are all queued until the real
+  // widget script arrives), so the presence check is safe at click time even
+  // on a page the widget has not finished loading on — the calls replay
+  // once it has, exactly as the widget's own floating button behaves.
+  function widget() {
+    var m = window.Marker;
+    if (!m || typeof m.capture !== "function") return null;
+    return m;
+  }
+
+  // Whether `m` is still the loader's command queue rather than the loaded
+  // SDK. The loader (see the snippet in instance.yaml.example) keeps the
+  // pending calls on `__cs`; the loaded SDK replaces the object and carries
+  // no such queue. The return value of `capture` is NOT a usable signal —
+  // the loaded SDK's returns nothing, exactly like the queue's.
+  function widgetIsQueue(m) {
+    return !!(m && m.__cs);
+  }
+
+  // At the deadline: did a widget that was a queue at click time go live?
+  // The loader swapped window.Marker for the SDK, or the same object lost
+  // its queue, or the SDK reports its UI as visible. Any of those means the
+  // queued capture replayed and the click has its UI — it must NOT be
+  // cancelled and covered by the native dialog.
+  function widgetWentLive(m) {
+    var cur = window.Marker;
+    if (!cur) return false;
+    if (cur !== m || !cur.__cs) return true;
+    try {
+      return typeof cur.isVisible === "function" && cur.isVisible() === true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  var WIDGET_ERRORS_MAX = 5;
+  var WIDGET_ERRORS_CHARS = 2000;
+  // How long a click waits for a queued-but-not-yet-loaded widget before the
+  // native dialog opens instead. Marker's shim is small, so a healthy load
+  // finishes well inside this; a blocked or unreachable shim never does.
+  var WIDGET_LOAD_TIMEOUT_MS = 4000;
+
+  // The most recent client errors that fit the character budget, as a JSON
+  // string that is ALWAYS a complete, parseable array. Slicing the serialized
+  // string would cut a token in half (five 300-character messages plus their
+  // sources overflow 2 000), so the budget is met by dropping the OLDEST
+  // entries instead — client_diag.js keeps newest last, and caps every string
+  // at 300 characters, so a single entry always fits.
+  function boundedErrorsJson(errs) {
+    var items = errs.slice(-WIDGET_ERRORS_MAX);
+    while (items.length) {
+      var json = JSON.stringify(items);
+      if (json.length <= WIDGET_ERRORS_CHARS) return json;
+      items = items.slice(1);
+    }
+    return "[]";
+  }
+
+  // Marker custom data is a flat map of primitives shown on the filed issue
+  // (and mapped into the tracker the operator connected), so the envelope is
+  // flattened: one key per chip the dialog used to show, prefixed so it
+  // cannot collide with custom data the operator's own snippet already sets.
+  function widgetCustomData(env) {
+    var errs = env.recent_errors || [];
+    return {
+      agnes_page: pageUrl(),
+      agnes_app_version: env.app_version || "",
+      agnes_browser: _browserLabel(),
+      agnes_viewport: env.viewport,
+      agnes_language: env.language,
+      agnes_chat_session_id: env.chat_session_id || "",
+      agnes_recent_errors_count: errs.length,
+      agnes_recent_errors: boundedErrorsJson(errs),
+      agnes_captured_at: env.captured_at,
+    };
+  }
+
+  // Resolves once the widget has taken the report; rejects when it never
+  // will, so `open()` can fall back to the native dialog.
+  //
+  // Before the real widget script has loaded, window.Marker is the loader's
+  // command queue: every method appends to `__cs` and returns undefined. A
+  // queued `capture` replays when the script arrives — but if the script is
+  // blocked (an ad blocker, an offline CDN) it never arrives, and treating
+  // the queued call as done would leave the click with no UI at all. So a
+  // call made against the queue waits for Marker's own `load` event, bounded
+  // by WIDGET_LOAD_TIMEOUT_MS. At the deadline the widget is checked once
+  // more (widgetWentLive): if it did load meanwhile, its editor is open and
+  // is left alone; only a still-absent widget has its queued capture
+  // cancelled — so it cannot pop up later, over the dialog, if the script
+  // finally arrives — before the native dialog opens. A call made against
+  // the loaded SDK needs no wait: the editor is already opening.
+  //
+  // window.Marker is read AFTER the version fetch resolves, not at click
+  // time: the loader may swap the queue for the SDK (draining the queue as
+  // it goes) while that fetch is in flight, and calls sent to the abandoned
+  // queue afterwards would never replay. Between the read below and the
+  // capture call there is no await, so the object cannot change under us.
+  function openWidget() {
+    return version().then(function (v) {
+      var m = widget();
+      if (!m) throw new Error("widget gone");
+      var email = dlg.getAttribute("data-reporter-email") || "";
+      var name = dlg.getAttribute("data-reporter-name") || email;
+      if (email && typeof m.setReporter === "function") m.setReporter({ email: email, fullName: name });
+      if (typeof m.setCustomData === "function") m.setCustomData(widgetCustomData(envelope(v)));
+      var queued = widgetIsQueue(m);
+      m.capture("fullscreen");
+      if (!queued) return;
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          if (widgetWentLive(m)) {
+            resolve();
+            return;
+          }
+          if (typeof m.cancelCapture === "function") m.cancelCapture();
+          reject(new Error("widget did not load"));
+        }, WIDGET_LOAD_TIMEOUT_MS);
+        if (typeof m.on === "function") {
+          m.on("load", function () {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          });
+        }
+      });
+    });
+  }
+
   function open() {
     _closeUserMenu();
+    if (!widget()) {
+      openDialog();
+      return;
+    }
+    openWidget().catch(function () {
+      // The hand-off failed (a widget method threw, the widget vanished, or
+      // its script never loaded) — fall back to the native dialog so the
+      // click still leads somewhere.
+      openDialog();
+    });
+  }
+
+  function openDialog() {
     version().then(function (v) {
       renderChips(envelope(v));
       dlg.style.removeProperty("display"); // clear a leftover Esc-close inline style

@@ -457,6 +457,9 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
     "chat.session.delete": AuditEvent("chat.session.delete", "mutation", "A chat session was permanently deleted."),
     "chat.session.archive": AuditEvent("chat.session.archive", "mutation", "A chat session was archived or restored."),
+    "chat.session.prepare": AuditEvent(
+        "chat.session.prepare", "mutation", "A chat session's sandbox was pre-warmed before a turn."
+    ),
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
     ),
@@ -818,6 +821,11 @@ CATALOG: dict[str, AuditEvent] = {
     "sso.config_update": AuditEvent("sso.config_update", "mutation", "The SSO configuration was updated."),
     "agent.builder_turn": AuditEvent(
         "agent.builder_turn", "mutation", "An admin exchanged one turn with the agent-profile builder assistant."
+    ),
+    "agent_run.acknowledge": AuditEvent(
+        "agent_run.acknowledge",
+        "mutation",
+        "A human marked an agent run's question or failure as seen.",
     ),
     "agent_schedules.delete": AuditEvent(
         "agent_schedules.delete", "mutation", "A scheduled agent invocation was deleted."
