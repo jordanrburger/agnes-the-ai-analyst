@@ -39,7 +39,7 @@ announcement. `RUN_ERROR` drops the frame's `kind`/`code`.
 | 8 | Every terminal event retires all outstanding cards on the client. On the server, resolution frames are emitted **before** a terminal `error` (the engine provider's `_resolve_question` failure path is reordered). | `_event_stream` and the CLI stop on the first `RUN_ERROR`; a resolution after it never arrives. | None. |
 | 9 | `RUN_ERROR.code`: `code` if it is a non-empty string, else `kind` if it is a non-empty string, else absent. Internal categories are forwarded unmapped; clients tolerate unknown codes and never infer execution state from them. | Clients need it; no collision or secret-bearing value found in current emitters. | A future provider category leaks as public vocabulary; document as "unstable, informational". |
 | 10 | No live artifact event. Artifacts are harvested by a detached task after `done`; clients discover them by polling `GET /sessions/{id}/artifacts` after `TURN_END` with bounded backoff (1, 2, 4, 8 s, then stop; manual refresh always available) as best-effort eventual discovery. The JSONL `artifacts` op returns the server envelope `{data, has_more, next_cursor}` verbatim. | A truthful "updated" event needs the harvest to finish first; delaying `done` is worse. | A slow harvest is seen on the next refresh. Follow-up: a harvest-generation marker on `GET /sessions/{id}`. |
-| 11 | JSONL: `send` gains `interactive` (default `false`, opt-in); `HELLO.capabilities` lists `approve`, `answer`, `artifacts` (available ops, not a claim that the client implements cards). `approve`/`answer` run on the control worker with a `CANCEL_DEADLINE_S` deadline; `artifacts` runs on the bounded history pool. | A client that cannot answer must not park turns for five minutes after a CLI upgrade. | None. |
+| 11 | JSONL: `send` gains `interactive` (default `false`, opt-in); `HELLO.capabilities` lists `approve`, `answer`, `artifacts` (available ops, not a claim that the client implements cards). `approve`/`answer`/`artifacts` run on their own dedicated, bounded, single-flight answer lane (not the control worker) with a `CANCEL_DEADLINE_S` deadline; overflow is refused with `reason: "busy"`. (Task 9 ruling — see the CLI section below.) | A client that cannot answer must not park turns for five minutes after a CLI upgrade. | None. |
 | 12 | REPL: interactive only when stdin is a TTY and not `--once`; SSE consumption stays active while a single cancellable input owner handles the prompt; one deadline per card (`timeout_seconds`); the prompt closes on the matching resolution or any terminal event; Ctrl-C keeps its whole-turn cancel semantics; EOF during a card denies/dismisses it. | Blocking inside `_send_turn` would miss resolutions and cancellations. | None. |
 | 13 | Triple-surface: both routes join `_EXEMPT` with dedicated reasons (approval: a human authorization channel; question: a client interaction channel). No MCP tool. The artifact routes' exemption text is corrected (a CLI caller now exists). | Same judgment the repo already made; self-approval via MCP is authority widening. | None. |
 
@@ -110,11 +110,18 @@ WS path (attempts, not confirmed application).
 
 - JSONL (`cli/commands/chat_jsonl.py`): `send {input, interactive?}`;
   ops `approve {request_id, decision}`, `answer {request_id, answers |
-  dismissed}` (control worker, deadline, `OP_RESULT {delivered, outcome}`),
-  `artifacts` (history pool, `OP_RESULT` = server envelope). `OP_RESULT` and
-  the corresponding `*_RESOLVED` event arrive in either order. Queue
-  saturation and shutdown follow the existing `queue_full`/`closing` rules.
-  Protocol major stays 1.
+  dismissed}` and `artifacts` all run on their own dedicated, bounded,
+  single-flight answer lane — not the control worker — with a
+  `CANCEL_DEADLINE_S` deadline; overflow past that lane's depth is refused
+  with `CLI_ERROR reason="busy"` rather than queued, so `cancel`/`delete`
+  latency on the control lane is unaffected. `OP_RESULT` carries
+  `{delivered, outcome, reason?}` for `approve`/`answer`, and the server
+  envelope verbatim for `artifacts`. (Task 9 ruling: the spec originally
+  assigned `approve`/`answer` to the control worker with a bare
+  `{delivered, outcome}` body; both halves changed during implementation and
+  this amends the spec to match.) `OP_RESULT` and the corresponding
+  `*_RESOLVED` event arrive in either order. Queue saturation and shutdown
+  follow the existing `queue_full`/`closing` rules. Protocol major stays 1.
 - REPL (`cli/commands/chat.py`): `_send_turn` keeps consuming the stream on
   its thread; an `APPROVAL_REQUEST` starts one input owner (a thread reading
   a line with the card's deadline) rendering `⚠ <tool> wants to run:

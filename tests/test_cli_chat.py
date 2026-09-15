@@ -1034,6 +1034,30 @@ class TestLineSource:
         typed = _LineSource(stream=io.StringIO("for-the-prompt\n"))
         assert typed.read(timeout=2) == "for-the-prompt"
 
+    def test_real_stdin_reads_via_input_and_a_blank_line_is_not_eof(self, monkeypatch):
+        """Final review Important 5: the single reader thread reads the real
+        terminal through `input()` (readline-backed) rather than a bare
+        `readline()`, to keep GNU readline line-editing. `input()` already
+        strips the trailing newline, so a genuinely blank `Enter` press comes
+        back as `""` — the exact string `_LineSource` used to treat as its
+        own EOF sentinel when driven by `readline()`. Constructing this
+        directly (rather than only through the CliRunner-level regression
+        test) pins the fix at the unit the bug actually lived in: a blank
+        line must still reach the queue as `""`, not be swallowed as EOF."""
+        import io
+
+        from cli.commands.chat import _LineSource
+
+        monkeypatch.setattr("sys.stdin", io.StringIO("\nhello\n"))
+        src = _LineSource()
+        try:
+            assert src.read(timeout=2) == ""  # the blank line — NOT EOF
+            assert src.read(timeout=2) == "hello"
+            assert src.read(timeout=2) is None  # real EOF, now and stays
+            assert src.read(timeout=2) is None
+        finally:
+            src.close()
+
 
 class TestApprovalCardPrompt:
     def _events(self):
@@ -1289,6 +1313,50 @@ class TestQuestionCardPrompt:
         out = capsys.readouterr().out
         assert "Which environment?" in out and "1) staging" in out
 
+    def test_two_questions_sharing_identical_text_do_not_stall(self, monkeypatch):
+        """Final review Minor 10: `len(collected)` used to stop advancing
+        once two questions with the same text collapsed to one dict key, so
+        the card re-prompted "answer 2" forever (bounded only by the card's
+        own deadline). A dedicated `progress` counter fixes this — both
+        answers are still consumed and the card completes after exactly two
+        lines."""
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "QUESTION_REQUEST",
+                "request_id": "ques-1",
+                "questions": [
+                    {"question": "Anything else?", "options": [], "multiSelect": False},
+                    {"question": "Anything else?", "options": [], "multiSelect": False},
+                ],
+                "timeout_seconds": 5,
+            },
+            {"type": "QUESTION_RESOLVED", "request_id": "ques-1", "decision": "answered"},
+            {"type": "RUN_FINISHED"},
+        ]
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        _send_turn(
+            "s1",
+            "go",
+            live_render=True,
+            interactive=True,
+            source=_LineSource(stream=io.StringIO("first\nsecond\n")),
+        )
+        # The card completed after exactly two lines (never re-prompted a
+        # third time) — the stall this test guards against would have left
+        # `posted` empty here (the card times out instead, and this call
+        # would hang until the 5s deadline if the reprompt loop consumed
+        # every line the fake stream offers).
+        assert posted == [("/api/v1/sessions/s1/questions/ques-1", {"answers": {"Anything else?": "second"}})]
+
 
 class TestUnparsableLineDoesNotFloodOrBlock:
     """Review round 1, finding 1: a line that is not a valid answer to an
@@ -1378,9 +1446,17 @@ class TestCardDeterminismUnderAdverseScheduling:
             monkeypatch.setattr(
                 chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
             )
-            result = _send_turn(
-                "s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n"))
-            )
+            source = _LineSource(stream=io.StringIO("a\n"))
+            # Pin the scenario down to the drain path, not the reader-thread
+            # race (final review, Important 4): wait until "a\n" is actually
+            # enqueued before the card ever opens, so `_drain_pending_lines`'
+            # `peek_nowait` always sees it. Without this, the reader thread
+            # and `_send_turn` race under the adverse switch interval above,
+            # and the card can open before the line lands — exercising the
+            # `_CardOwner` path instead of the drain path this test claims to
+            # pin down.
+            assert source.wait_for_line(timeout=5.0), "reader thread never enqueued the line"
+            result = _send_turn("s1", "go", live_render=True, interactive=True, source=source)
             assert result.error is None
             assert posted == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})]
 
@@ -1414,12 +1490,17 @@ class TestCardDeterminismUnderAdverseScheduling:
             monkeypatch.setattr(
                 chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
             )
+            source = _LineSource(stream=io.StringIO("1\nno\n"))
+            # See the comment in test_typed_allow_is_deterministic above: wait
+            # for the first line before the card can open, so the drain path
+            # is what runs, deterministically, rather than the owner path.
+            assert source.wait_for_line(timeout=5.0), "reader thread never enqueued the line"
             _send_turn(
                 "s1",
                 "go",
                 live_render=True,
                 interactive=True,
-                source=_LineSource(stream=io.StringIO("1\nno\n")),
+                source=source,
             )
             assert posted == [
                 (
@@ -1767,8 +1848,6 @@ class TestOwnerRetiresWithoutLosingALine:
 
         source = _RaceSource()
         owner = _CardOwner(
-            session_id="s1",
-            request_id="appr-1",
             deadline_s=5.0,
             source=source,
             answer=lambda line: pytest.fail(f"must not be called: {line!r} was already retired"),

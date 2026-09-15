@@ -537,8 +537,12 @@ _STDIN_DELIVERY_TIMEOUT_S = 5.0
 #: `deliver_approval_decision` (below), the WS `approval_decision` frame
 #: handler (`app/api/chat.py`), and the `POST .../approvals/{id}` route
 #: body validator (`app/api/agent_sessions.py`) — one vocabulary, imported
-#: everywhere it is checked, so the three copies cannot drift.
-APPROVAL_DECISIONS = ("allow", "allow_session", "deny")
+#: everywhere it is checked, so the three copies cannot drift. This module
+#: already imports `runner`, so it is an alias rather than a second literal
+#: tuple (final review Minor 11) — `runner.APPROVAL_DECISIONS` stays the
+#: one place the values are written; the CLI's own copy is legitimately
+#: separate since it cannot import `app/`.
+APPROVAL_DECISIONS = runner.APPROVAL_DECISIONS
 
 
 class DeliveryOutcome(StrEnum):

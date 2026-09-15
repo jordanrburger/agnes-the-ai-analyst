@@ -713,6 +713,29 @@ class TestApproveAnswerArtifacts:
         r = h.records()[-1]
         assert r["code"] == "http_error" and "not a JSON object" in r["message"]
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"outcome": "accepted_local"},  # missing delivered
+            {"delivered": True},  # missing outcome
+            {"delivered": "yes", "outcome": "accepted_local"},  # delivered wrong type
+            {"delivered": True, "outcome": 1},  # outcome wrong type
+        ],
+    )
+    def test_approve_malformed_body_is_malformed_response_not_a_defaulted_projection(self, monkeypatch, body):
+        """Final review Important 6 / task-9 Minor 6 ruling: a malformed
+        approve/answer body must never be silently re-projected with invented
+        defaults (`bool(None) == False`, `None` for a missing outcome) — it
+        is a distinguishable `CLI_ERROR reason="malformed_response"`."""
+        h = _Harness()
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: _FakeResp(202, body))
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["type"] == "CLI_ERROR"
+        assert r["code"] == "http_error"
+        assert r["reason"] == "malformed_response"
+
     def test_answer_transport_error(self, monkeypatch):
         h = _Harness()
 
@@ -754,6 +777,30 @@ class TestApproveAnswerArtifacts:
         h.run_answer()
         r = h.records()[-1]
         assert r["code"] == "http_error" and "not a JSON object" in r["message"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"has_more": False, "next_cursor": None},  # missing data
+            {"data": [], "next_cursor": None},  # missing has_more
+            {"data": "not-a-list", "has_more": False, "next_cursor": None},  # data wrong type
+            {"data": [], "has_more": "no", "next_cursor": None},  # has_more wrong type
+            {"data": [], "has_more": False, "next_cursor": 5},  # next_cursor wrong type
+        ],
+    )
+    def test_artifacts_malformed_body_is_malformed_response_not_a_defaulted_projection(self, monkeypatch, body):
+        """Same ruling as approve/answer above, applied to the `artifacts`
+        pass-through: an invented `[]`/`False` default for a missing field
+        would silently tell the client "no artifacts yet" instead of "the
+        server sent something this client cannot parse"."""
+        h = _Harness()
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(200, body))
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["type"] == "CLI_ERROR"
+        assert r["code"] == "http_error"
+        assert r["reason"] == "malformed_response"
 
     @pytest.mark.parametrize("status", [404, 500])
     def test_artifacts_http_error_every_distinguished_status(self, monkeypatch, status):
@@ -809,8 +856,11 @@ class TestApproveAnswerArtifacts:
             h.coord.handle(j.Command("approve", f"a{i}", {"request_id": "r", "decision": "allow"}))
         assert h.records()[-1]["reason"] == "busy"
 
-    def test_answer_lane_unavailable_is_reported_as_busy(self):
-        """`answer_runner=None` (never wired) refuses outright, same `busy` shape."""
+    def test_answer_lane_unavailable_is_a_distinct_reason_from_busy(self):
+        """`answer_runner=None` (never wired) refuses outright with its own
+        `reason="unavailable"` — distinct from the lane's `busy` overflow
+        reason (final review Minor 12). A client retrying `busy` forever
+        would never learn the lane simply does not exist."""
         out = io.BytesIO()
         coord = j.Coordinator(
             output=j.Output(out),
@@ -821,7 +871,7 @@ class TestApproveAnswerArtifacts:
             cli_version="test",
         )
         coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
-        assert _records(out)[-1]["reason"] == "busy"
+        assert _records(out)[-1]["reason"] == "unavailable"
 
 
 class TestDelete:

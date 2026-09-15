@@ -38,16 +38,15 @@ agnes chat --session <id>                       resume in the human REPL
 agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/chat/sessions)
 ```
 
-- Known limitation of the human REPL (`agnes chat <slug>` with no
-  `--jsonl`/`--once`): its prompt no longer uses `input()` — reading stdin
-  through a single shared line queue (so a pending approval/question card
-  can read a line without racing the ordinary prompt for it, per Decision
-  12) means it polls `stream.readline()` directly instead. That drops
-  whatever GNU readline line-editing (`input()`'s own — history, arrow-key
-  recall, Ctrl-A/E/W) the terminal previously had. Not a `--jsonl`-mode
-  concern, since machine mode never used `input()`; noted here because this
-  is the nearest doc that already contrasts REPL vs `--jsonl` behavior.
-  Tracked for a future pass to reconcile (Task 11).
+- The human REPL (`agnes chat <slug>` with no `--jsonl`/`--once`) reads
+  stdin through a single shared line queue, so a pending approval/question
+  card can take a line without racing the ordinary prompt for it (Decision
+  12). The queue's one reader thread still reads the real terminal through
+  `input()`, so GNU readline line-editing (history, arrow-key recall,
+  Ctrl-A/E/W) is unchanged — only the prompt text itself ("> ", or a card's
+  own rendered text) is printed by whichever side is about to take a line,
+  rather than by `input()`. Not a `--jsonl`-mode concern either way, since
+  machine mode never used `input()`.
 - `--jsonl` is mutually exclusive with `--once` and `--json` (exit 2).
 - `--session <id>` is mutually exclusive with a positional slug and with
   `--agent` (exit 2). On resume the agent comes from the server; a `SESSION`
@@ -201,9 +200,12 @@ present with the right type and non-empty, unknown fields ignored. The first
 failure wins; its `bad_request` record carries `reason` from the closed
 list: `line_too_long`, `invalid_utf8`, `not_json_object`, `missing_op_id`,
 `duplicate_op_id`, `unknown_op`, `missing_field`, `invalid_field`,
-`queue_full`, `busy`, `closing` (`busy` is the answer lane's own overflow
-reason — see above — never `queue_full`, which is the `history`/`upload`
-pools' reason). Lines failing before `op_id`
+`queue_full`, `busy`, `unavailable`, `closing` (`busy` is the answer lane's
+own overflow reason — see above — never `queue_full`, which is the
+`history`/`upload` pools' reason; `unavailable` is the answer lane not
+existing at all, distinct from `busy` so a client does not retry forever
+against a lane that was never wired up — normally unreachable outside
+tests). Lines failing before `op_id`
 is known produce an uncorrelated error (`op_id: null`, plus
 `rejected_op_id` for a duplicate). Rejected commands have exactly one
 `CLI_ERROR` and no lifecycle.

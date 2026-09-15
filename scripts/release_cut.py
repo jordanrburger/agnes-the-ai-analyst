@@ -97,7 +97,7 @@ class _Version:
     minor: int
     patch: int
 
-    def __str__(self) -> str:  # noqa: D105
+    def __str__(self) -> str:
         return f"{self.major}.{self.minor}.{self.patch}"
 
 
@@ -311,6 +311,14 @@ FRAGMENTS_DIR = "changelog.d"
 FRAGMENT_README = "README.md"
 _GROUP_HEADING_RE = re.compile(r"^### +(\S.*?)\s*$")
 _CONFLICT_MARKER_RE = re.compile(r"^(<{7}|={7}|>{7})( |$)")
+# A bare tag alone on its own line (nothing else on the line) is never
+# legitimate fragment prose — real Markdown puts inline HTML like `<br>`
+# amid text, not as the whole line. It is, however, exactly what an LLM
+# generation artifact looks like (a stray `</content>`, `<answer>`, etc.
+# left over from whatever wrapped the fragment's own generation) — see the
+# incident where `changelog.d/agent-session-turn-lease-renewal.md` shipped a
+# trailing `</content>` line undetected.
+_GENERATION_ARTIFACT_RE = re.compile(r"^\s*</?[A-Za-z_][\w:-]*>\s*$")
 
 
 class FragmentFormatError(ChangelogFormatError):
@@ -335,7 +343,10 @@ def parse_fragment(name: str, text: str) -> dict[str, list[str]]:
       body, not a document of its own;
     * nothing but blank lines before the first group heading;
     * every group has at least one bullet (``-``/``*`` at column 0);
-    * no unresolved conflict markers.
+    * no unresolved conflict markers;
+    * no line that is a bare tag and nothing else (``</content>``,
+      ``<answer>``, …) — a generation artifact left over from whatever
+      produced the fragment's text, not fragment prose.
 
     Body lines come back raw (continuation lines and their indentation
     intact, surrounding blank lines trimmed) because they are spliced into
@@ -347,6 +358,11 @@ def parse_fragment(name: str, text: str) -> dict[str, list[str]]:
     for lineno, raw in enumerate(text.splitlines(), start=1):
         if _CONFLICT_MARKER_RE.match(raw):
             raise FragmentFormatError(f"{where}:{lineno}: unresolved merge-conflict marker. {_fragment_fix_hint(name)}")
+        if _GENERATION_ARTIFACT_RE.match(raw):
+            raise FragmentFormatError(
+                f"{where}:{lineno}: stray generation artifact {raw.strip()!r} — delete this line. "
+                f"{_fragment_fix_hint(name)}"
+            )
         heading = _GROUP_HEADING_RE.match(raw)
         if heading:
             group = heading.group(1)
@@ -643,7 +659,7 @@ def plan_release_cut(
 
 
 def _today_utc() -> str:
-    return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+    return _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d")
 
 
 def _rebaseline(args: argparse.Namespace) -> int:

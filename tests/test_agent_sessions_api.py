@@ -1470,6 +1470,83 @@ def test_client_disconnect_mid_tick_cancels_the_pending_frame_task_and_releases_
     assert coordination().lease_owner(lock_key) is None
 
 
+def test_cancellation_during_the_lease_release_itself_still_releases_the_lease(monkeypatch):
+    """Final review Minor 13: the `finally` block's lease release is wrapped
+    in `asyncio.shield`, since a bare `await` there is a theoretical risk if
+    this `finally` is ever reached inside an already-cancelled context —
+    `CancelledError` raised before the release call runs would leave the
+    session locked for the lease's full TTL. `asyncio.to_thread` submits its
+    executor job synchronously (before its own first suspension point), so
+    in practice cancelling the awaiting task does not stop the release
+    either way — this test does not discriminate the fix from its absence,
+    it pins the intended behavior (release always completes, and a
+    `CancelledError` raised while awaiting it does not propagate out of
+    `_event_stream`) so a future change to this shape cannot regress it
+    silently."""
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 1000.0)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 1000.0)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 1000.0)
+
+    lock_key = "agent-session-turn:shield-test"
+    lock_holder = "holder-1"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
+
+    release_started = asyncio.Event()
+    release_finished = asyncio.Event()
+    real_release = coordination().lease_release
+    main_loop: asyncio.AbstractEventLoop | None = None
+
+    def slow_release(key, holder):
+        # Runs inside `asyncio.to_thread`, i.e. a real worker thread — using
+        # asyncio primitives from here requires the loop (captured from
+        # inside `_drive` below, once it is actually running) to schedule
+        # the set() call thread-safely.
+        assert main_loop is not None
+        main_loop.call_soon_threadsafe(release_started.set)
+        import time as _time
+
+        _time.sleep(0.15)
+        real_release(key, holder)
+        main_loop.call_soon_threadsafe(release_finished.set)
+
+    monkeypatch.setattr(coordination(), "lease_release", slow_release)
+
+    class ImmediateEOFSink:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    class NoopManager:
+        async def detach_sink(self, session_id, sink) -> None:
+            return None
+
+    async def _drive():
+        nonlocal main_loop
+        main_loop = asyncio.get_running_loop()
+        gen = agent_sessions._event_stream(NoopManager(), "sess-shield", ImmediateEOFSink(), lock_key, lock_holder)
+        driver = asyncio.ensure_future(gen.__anext__())
+        # Wait for the release to actually START inside the shielded
+        # to_thread call, then cancel the awaiting task at exactly that
+        # moment — the scenario the shield exists for.
+        await asyncio.wait_for(release_started.wait(), timeout=2.0)
+        driver.cancel()
+        with pytest.raises((asyncio.CancelledError, StopAsyncIteration, StopIteration)):
+            await driver
+        # The release, once started, must complete despite the cancellation.
+        await asyncio.wait_for(release_finished.wait(), timeout=2.0)
+
+    asyncio.run(_drive())
+
+    assert coordination().lease_owner(lock_key) is None, "cancellation during release must not skip it"
+
+
 def test_the_stream_emits_keepalive_comments_while_waiting(env, monkeypatch):
     """A 320 s CLI read timeout and any proxy in between need bytes on the
     wire. A comment line is transport liveness only — it is NEVER runner

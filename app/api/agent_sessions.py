@@ -79,7 +79,7 @@ from typing import Any
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.api.agent_runtime import AgentRuntimePrincipal, require_agent_runtime_principal
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
@@ -296,12 +296,22 @@ class ApprovalDecisionBody(BaseModel):
     """`POST /api/v1/sessions/{id}/approvals/{request_id}`.
 
     `decision` is deliberately an unvalidated `str | None` here rather than
-    an enum: an unknown value and a missing one are the SAME caller mistake,
-    and the route answers both with one `400 invalid_decision` instead of
-    splitting them across `400` and pydantic's `422`.
+    a `Literal`/enum type: an unknown value and a missing one are the SAME
+    caller mistake, and the route answers both with one `400
+    invalid_decision` instead of splitting them across `400` and pydantic's
+    own `422` (which is what a `Literal` field would introduce, reversing
+    that decision). The OpenAPI schema still names the accepted values via
+    `description`/`examples` (final review, deferred item) so a generated
+    client or a reader of the spec sees them, without pydantic validating
+    against them.
     """
 
-    decision: str | None = None
+    decision: str | None = Field(
+        default=None,
+        description="One of 'allow', 'allow_session', 'deny'. Any other value (or a missing field) is a 400 "
+        "invalid_decision — deliberately not enum-validated, see the class docstring.",
+        examples=["allow", "allow_session", "deny"],
+    )
 
 
 class QuestionAnswerBody(BaseModel):
@@ -564,12 +574,30 @@ async def _event_stream(
             await manager.detach_sink(session_id, sink)
         finally:
             try:
-                await asyncio.to_thread(coordination().lease_release, lock_key, lock_holder)
+                # `asyncio.shield` (final review Minor 13): this `finally`
+                # can itself run inside an already-cancelled context (the
+                # generator's `aclose()` path), and a bare `await` there
+                # would raise `CancelledError` BEFORE the release call ever
+                # runs — leaving the session locked for the lease's full TTL
+                # (up to 600s) instead of releasing it immediately. Shielding
+                # lets the release complete regardless of what happens to
+                # the awaiting coroutine; a `CancelledError` can still
+                # surface here once the release itself is done, so it is
+                # caught below rather than left to propagate a second time.
+                await asyncio.shield(asyncio.to_thread(coordination().lease_release, lock_key, lock_holder))
             except CoordinationUnavailable:
                 # Best-effort: the lease then just expires on its own TTL —
                 # matches `_renew_turn_lease`'s narrow-catch treatment of the
                 # same failure mode (finding 8).
                 logger.warning("agent-session turn lease release unavailable for %s", lock_key, exc_info=True)
+            except asyncio.CancelledError:
+                # The release itself already ran to completion (or failed on
+                # its own terms, handled above) — this is only the awaiting
+                # coroutine's own cancellation surfacing after the shield.
+                # Swallowed here, not re-raised: we are already inside a
+                # `finally` during teardown, and there is nothing further to
+                # cancel.
+                pass
 
 
 @router.post("/sessions/{session_id}/messages")

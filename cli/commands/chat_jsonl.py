@@ -847,9 +847,19 @@ class Coordinator:
             if self.phase == "closing":
                 return
             if self.answer_runner is None:
+                # Distinct from the lane's own `reason="busy"` overflow below
+                # (final review Minor 12): `busy` means "retry later, the
+                # lane exists but is full" — a client that retried an
+                # `unavailable` as `busy` would retry forever against a lane
+                # that was never wired up. Only reachable with an injected
+                # `None` runner (tests); a real process always constructs one.
                 return self.emit_locked(
                     cli_error(
-                        op_id, op, "bad_request", "the approve/answer/artifacts lane is unavailable", reason="busy"
+                        op_id,
+                        op,
+                        "bad_request",
+                        "the approve/answer/artifacts lane is unavailable",
+                        reason="unavailable",
                     )
                 )
             self.outstanding[op_id] = op
@@ -927,13 +937,32 @@ class Coordinator:
                     op_id, op, "http_error", f"{op} response was not a JSON object", status=resp.status_code, body=body
                 ),
             )
+        # A malformed 202 body (missing/mistyped `delivered`/`outcome`) is a
+        # `CLI_ERROR reason="malformed_response"`, never a defaulted
+        # re-projection (final review Important 6 / task-9 Minor 6 ruling):
+        # silently turning an absent `delivered` into `False` or an absent
+        # `outcome` into `None` would hand the client a fabricated, confident
+        # answer about whether its card was actually delivered.
+        if not isinstance(body.get("delivered"), bool) or not isinstance(body.get("outcome"), str):
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    op,
+                    "http_error",
+                    f"{op} response body is missing or mistypes 'delivered'/'outcome'",
+                    reason="malformed_response",
+                    status=resp.status_code,
+                    body=body,
+                ),
+            )
         # `reason` is present on the wire only when the route has one to give
         # (spec Decision 5, e.g. `outcome: "failed", reason: "unknown_request"`
         # for an id the destination no longer recognizes) — carried through
         # rather than dropped (task-9 review round 1, Finding 3), since it is
         # the client's only signal for "this card is gone, do not re-POST" vs.
         # "unconfirmed, may already be applied".
-        result = {"delivered": bool(body.get("delivered")), "outcome": body.get("outcome")}
+        result = {"delivered": body["delivered"], "outcome": body["outcome"]}
         if "reason" in body:
             result["reason"] = body["reason"]
         self._finish_pool_op(op_id, op_result(op_id, op, result))
@@ -989,18 +1018,33 @@ class Coordinator:
                     body=body,
                 ),
             )
-        self._finish_pool_op(
-            op_id,
-            op_result(
+        # Malformed shape → `CLI_ERROR reason="malformed_response"`, never a
+        # defaulted re-projection (final review Important 6 / task-9 Minor 6
+        # ruling — the same treatment as `_run_answer` above). A missing
+        # `data` silently turned into `[]`, or a non-bool `has_more` coerced
+        # with `bool(...)`, would tell the client "the turn produced nothing
+        # more" when the truth is "the server sent something this client
+        # cannot parse".
+        if (
+            not isinstance(body.get("data"), list)
+            or not isinstance(body.get("has_more"), bool)
+            or not (body.get("next_cursor") is None or isinstance(body.get("next_cursor"), str))
+        ):
+            return self._finish_pool_op(
                 op_id,
-                "artifacts",
-                {
-                    "data": body.get("data", []),
-                    "has_more": bool(body.get("has_more")),
-                    "next_cursor": body.get("next_cursor"),
-                },
-            ),
-        )
+                cli_error(
+                    op_id,
+                    "artifacts",
+                    "http_error",
+                    "artifacts response body is missing or mistypes 'data'/'has_more'/'next_cursor'",
+                    reason="malformed_response",
+                    status=resp.status_code,
+                    body=body,
+                ),
+            )
+        # The server envelope is forwarded VERBATIM (spec Decision 10): no
+        # re-shaping, so this op cannot drift from the route's own shape.
+        self._finish_pool_op(op_id, op_result(op_id, "artifacts", body))
 
     def _submit_pool_op(
         self, op_id: str, op: str, job: Callable[[], None], runner: Callable[[Callable[[], None]], bool] | None
