@@ -163,8 +163,9 @@ final class FakeChatSessionRunner: ChatSessionRunning, @unchecked Sendable {
   }
 }
 
-/// A CLI double that answers nothing beyond the two chat discovery methods
-/// Task 6 needs. Every other call is unreachable from these tests.
+/// A CLI double that answers the chat discovery methods `ChatModelDirectory`
+/// and `ChatsBrowseModel` (both Task 6) need. Every other call is
+/// unreachable from these tests.
 ///
 /// `@unchecked Sendable`: round 1 (Finding 16) replaced the previous
 /// "configured before the model ever calls in" argument — which stopped
@@ -180,6 +181,22 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _listChatSessionsCallCount = 0
   private var _blockNextListChatSessions = false
   private var _sessionsContinuation: CheckedContinuation<Void, Never>?
+  /// Every `(scope, limit, cursor)` a `listChatSessions` call was made with,
+  /// in order — how `ChatsBrowseModelTests` proves the archived filter and
+  /// the page size actually reach the CLI.
+  private var _listChatSessionsCalls: [(scope: ChatSessionScope, limit: Int?, cursor: String?)] = []
+  /// `ChatsBrowseModel`'s row-mutation verbs (pin/rename/archive) all return
+  /// the server's updated row through the same `--json` shape; one settable
+  /// result covers every one of them, consumed once per call unless a
+  /// queued entry is provided (mirrors `_libraryListResultsQueue`'s FIFO
+  /// pattern for a test that needs two distinguishable answers).
+  private var _conversationRowResult: Result<ConversationRow, Error>?
+  private var _conversationRowResultsQueue: [Result<ConversationRow, Error>] = []
+  private var _deleteConversationError: Error?
+  private var _pinCalls: [(id: String, pinned: Bool)] = []
+  private var _renameCalls: [(id: String, title: String)] = []
+  private var _archiveCalls: [(id: String, archived: Bool)] = []
+  private var _deleteCalls: [(id: String, permanent: Bool)] = []
   private var _whoamiResult: Result<AccountIdentity, Error> = .failure(
     AgnesCLIError.invalidJSON("not used"))
   // Satisfies `CLIRequirements` by default so a test that does not care
@@ -228,6 +245,25 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     set { lock.withLock { _agentsError = newValue } }
   }
   var listChatSessionsCallCount: Int { lock.withLock { _listChatSessionsCallCount } }
+  var listChatSessionsCalls: [(scope: ChatSessionScope, limit: Int?, cursor: String?)] {
+    lock.withLock { _listChatSessionsCalls }
+  }
+  var conversationRowResult: Result<ConversationRow, Error>? {
+    get { lock.withLock { _conversationRowResult } }
+    set { lock.withLock { _conversationRowResult = newValue } }
+  }
+  var conversationRowResultsQueue: [Result<ConversationRow, Error>] {
+    get { lock.withLock { _conversationRowResultsQueue } }
+    set { lock.withLock { _conversationRowResultsQueue = newValue } }
+  }
+  var deleteConversationError: Error? {
+    get { lock.withLock { _deleteConversationError } }
+    set { lock.withLock { _deleteConversationError = newValue } }
+  }
+  var pinCalls: [(id: String, pinned: Bool)] { lock.withLock { _pinCalls } }
+  var renameCalls: [(id: String, title: String)] { lock.withLock { _renameCalls } }
+  var archiveCalls: [(id: String, archived: Bool)] { lock.withLock { _archiveCalls } }
+  var deleteCalls: [(id: String, permanent: Bool)] { lock.withLock { _deleteCalls } }
   var whoamiResult: Result<AccountIdentity, Error> {
     get { lock.withLock { _whoamiResult } }
     set { lock.withLock { _whoamiResult = newValue } }
@@ -352,6 +388,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     let (shouldBlock, snapshot, error) = lock.withLock {
       () -> (Bool, [ConversationRow], Error?) in
       _listChatSessionsCallCount += 1
+      _listChatSessionsCalls.append((scope: scope, limit: limit, cursor: cursor))
       let block = _blockNextListChatSessions
       _blockNextListChatSessions = false
       return (block, _sessions, _sessionsError)
@@ -363,6 +400,50 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     }
     if let error { throw error }
     return snapshot
+  }
+
+  func pinConversation(executable: URL, conversationID: String, pinned: Bool) async throws
+    -> ConversationRow
+  {
+    let result = lock.withLock { () -> Result<ConversationRow, Error>? in
+      _pinCalls.append((id: conversationID, pinned: pinned))
+      if !_conversationRowResultsQueue.isEmpty { return _conversationRowResultsQueue.removeFirst() }
+      return _conversationRowResult
+    }
+    guard let result else { throw AgnesCLIError.invalidJSON("not used") }
+    return try result.get()
+  }
+
+  func renameConversation(executable: URL, conversationID: String, title: String) async throws
+    -> ConversationRow
+  {
+    let result = lock.withLock { () -> Result<ConversationRow, Error>? in
+      _renameCalls.append((id: conversationID, title: title))
+      if !_conversationRowResultsQueue.isEmpty { return _conversationRowResultsQueue.removeFirst() }
+      return _conversationRowResult
+    }
+    guard let result else { throw AgnesCLIError.invalidJSON("not used") }
+    return try result.get()
+  }
+
+  func setConversationArchived(executable: URL, conversationID: String, archived: Bool) async throws
+    -> ConversationRow
+  {
+    let result = lock.withLock { () -> Result<ConversationRow, Error>? in
+      _archiveCalls.append((id: conversationID, archived: archived))
+      if !_conversationRowResultsQueue.isEmpty { return _conversationRowResultsQueue.removeFirst() }
+      return _conversationRowResult
+    }
+    guard let result else { throw AgnesCLIError.invalidJSON("not used") }
+    return try result.get()
+  }
+
+  func deleteConversation(executable: URL, conversationID: String, permanent: Bool) async throws {
+    let error = lock.withLock { () -> Error? in
+      _deleteCalls.append((id: conversationID, permanent: permanent))
+      return _deleteConversationError
+    }
+    if let error { throw error }
   }
 
   func listAgents(executable: URL) async throws -> [AgentRow] {

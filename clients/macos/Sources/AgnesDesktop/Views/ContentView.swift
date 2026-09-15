@@ -9,6 +9,7 @@ struct ContentView: View {
   @ObservedObject var account: AccountModel
   @StateObject private var library = LibraryBrowseModel()
   @StateObject private var agents = AgentsBrowseModel()
+  @StateObject private var chats = ChatsBrowseModel()
 
   var body: some View {
     HStack(spacing: 0) {
@@ -34,7 +35,13 @@ struct ContentView: View {
       account.onWorkspaceChanged = { _ in
         library.invalidate()
         agents.invalidate()
+        chats.invalidate()
       }
+      // `chats.onConversationDeleted`/`onConversationRenamed` are wired to
+      // the currently open conversation by Task 8 (spec 3.9 reconciliation);
+      // left unset here, a delete/rename from this screen still updates its
+      // own `rows` and the rail (via `chat.refreshConversations()`), just
+      // not the live chat pane if that same conversation happens to be open.
       await model.bootstrap()
       await account.bootstrap(executable: model.executableURL)
     }
@@ -50,10 +57,7 @@ struct ContentView: View {
     case .agents:
       AgentsView(model: agents, app: model, chat: chat, account: account)
     case .chats:
-      // Task 6 (Chats) replaces this placeholder with the real screen.
-      Text(Vocabulary.commonLoading)
-        .foregroundStyle(AgnesTheme.textMuted)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      ChatsView(model: chats, app: model, chat: chat, account: account)
     }
   }
 }

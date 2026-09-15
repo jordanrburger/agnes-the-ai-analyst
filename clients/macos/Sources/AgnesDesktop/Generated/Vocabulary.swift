@@ -208,6 +208,7 @@ public enum Vocabulary {
   public static let chatsColumnAgent = "Agent"
   public static let chatsColumnLastMessage = "Last message"
   public static let chatsColumnMessages = "Messages"
+  public static let chatsDeletePermanently = "Delete permanently"
   public static let desktopLibraryAccessLocked = "Locked"
   public static let desktopLibraryDetailVersion = "Version"
   public static let desktopLibraryDetailTagline = "Tagline"
@@ -260,6 +261,7 @@ public enum Vocabulary {
     VocabularyException(key: "chats.column_agent", text: "Agent", rationale: "Same as chats.column_title: no table column header exists on the web for this list."),
     VocabularyException(key: "chats.column_last_message", text: "Last message", rationale: "Same as chats.column_title."),
     VocabularyException(key: "chats.column_messages", text: "Messages", rationale: "Same as chats.column_title."),
+    VocabularyException(key: "chats.delete_permanently", text: "Delete permanently", rationale: "The web has no separate soft/permanent delete distinction on chats.html — destroy() always hits the /permanent endpoint — so there is no verbatim web menu label for this desktop-only action, offered only from the archived view per spec 3.5."),
     VocabularyException(key: "desktop.library_access_locked", text: "Locked", rationale: "Last-resort Access-cell label when a locked row carries no server label at all (spec 3.3 access model) — the server is expected to always send one, so this only guards a malformed response."),
     VocabularyException(key: "desktop.library_detail_version", text: "Version", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),
     VocabularyException(key: "desktop.library_detail_tagline", text: "Tagline", rationale: "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."),

@@ -1123,6 +1123,11 @@
       "vars": [],
       "rationale": "Same as chats.column_title."
     },
+    "chats.delete_permanently": {
+      "text": "Delete permanently",
+      "vars": [],
+      "rationale": "The web has no separate soft/permanent delete distinction on chats.html — destroy() always hits the /permanent endpoint — so there is no verbatim web menu label for this desktop-only action, offered only from the archived view per spec 3.5."
+    },
     "desktop.library_access_locked": {
       "text": "Locked",
       "vars": [],
