@@ -98,7 +98,7 @@ wrong and the item sits with someone who cannot act on it.
 
 | Lane | What it is | Who closes it |
 |---|---|---|
-| **Fix** | code change in this repo | engineering, or a delegated agent |
+| **Fix** | code change in this repo | engineering, or a delegated agent — spawns a GitHub issue |
 | **Config** | instance setting, grant, connection, env | whoever has instance access |
 | **Content** | semantic layer, ontology, context, templates | an owner on the **client's** side |
 | **Deploy** | getting merged work onto one instance | whoever ships |
@@ -115,10 +115,28 @@ yet" gets a decider and a date, never an assignee who will "look into it".
 
 ## Step 5 — File it so it survives being read later
 
-**Every issue goes in Linear. GitHub holds code, not issues** — including
-`Lane: Fix`. One tracker means there is no second copy to drift.
+**Everything a client says lands in Linear. Nothing else does.**
 
-Write the issue with:
+1. **A client reports something → a Linear issue.** Always, whatever it turns
+   out to be — a defect, a setting, a definition, a misunderstanding.
+2. **If it needs code, spawn a GitHub issue from it and link the two.** The
+   Linear ID goes in the GitHub issue, the GitHub link goes in the Linear
+   issue. That is where the work happens — the branch, the PR, the agent.
+3. **Engineering work nobody outside asked for never enters Linear.** An
+   internal bug, a refactor, cleanup you found in passing: GitHub only.
+
+The two are not duplicates, because they **close at different times**:
+
+| | Closes when |
+|---|---|
+| **GitHub issue** | the PR merges — the code is right |
+| **Linear issue** | it reaches that client, and the reporter has been told |
+
+A single tracker cannot hold both states. That is the entire reason there are
+two, and collapsing them is how eleven fixes came to exist on 15 Sep without
+one of them reaching the person who asked.
+
+Write the Linear issue with:
 
 - `Client: <name>` — one per client that hit it. Several allowed; that is what
   keeps one problem as one issue.
@@ -173,7 +191,8 @@ A batch is well triaged when:
 - every item names the build it was observed on;
 - duplicates are collapsed and carry a count of who hit them;
 - items that no longer reproduce are **closed with evidence**, not filed;
-- every `Fix` issue's PR carries its Linear ID, in the branch name or the body;
+- every `Fix` issue has a linked GitHub issue, and its PR carries the Linear ID;
+- nothing a client never mentioned is sitting on the client board;
 - every open item has a lane, and the lane names someone who can actually
   close it;
 - nothing that merged is described as delivered.
@@ -186,5 +205,6 @@ A batch is well triaged when:
 | write "seems to still be broken" | run it, then write what you saw |
 | open a PR with no Linear ID in the branch or body | it will never link back — 0 of the last 50 PRs did |
 | open a second issue for a known problem | add a client label to the first |
+| put an internal bug on the client board | nobody outside asked for it — GitHub only |
 | report a count you did not recount | the count drifts upward every time |
 | call something delivered because it merged | those are different things — that is the whole point |
