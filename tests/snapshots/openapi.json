@@ -8129,6 +8129,30 @@
         "title": "OnboardedRequest",
         "type": "object"
       },
+      "OnboardingStatusResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "onboarded"
+        ],
+        "title": "OnboardingStatusResponse",
+        "type": "object"
+      },
       "OntologyDraftCreate": {
         "properties": {
           "name": {
@@ -9413,6 +9437,15 @@
             "maxLength": 200000,
             "minLength": 1,
             "title": "Content",
+            "type": "string"
+          },
+          "surface": {
+            "default": "setup",
+            "enum": [
+              "setup",
+              "llms_txt"
+            ],
+            "title": "Surface",
             "type": "string"
           }
         },
@@ -11201,6 +11234,29 @@
           }
         },
         "title": "SetSharesRequest",
+        "type": "object"
+      },
+      "SetupCodeResponse": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "server_url": {
+            "title": "Server Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_at",
+          "server_url"
+        ],
+        "title": "SetupCodeResponse",
         "type": "object"
       },
       "SetupTokenItem": {
@@ -53256,6 +53312,118 @@
         ]
       }
     },
+    "/api/me/onboarding-status": {
+      "get": {
+        "description": "Self-scoped onboarding state \u2014 the read half of ``POST /api/me/onboarded``.\n\nTwo clients: the not-yet-onboarded ``/home`` page polls it so the page can\nswitch to the installed view the moment ``agnes onboard`` flips the flag\n(no reload by the person), and ``agnes onboarded status`` prints it. A\npure read: no audit row, no side effect. Any authenticated principal \u2014\nthe CLI calls it with a PAT.",
+        "operationId": "get_onboarding_status_api_me_onboarding_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Onboarding Status",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/setup-code": {
+      "post": {
+        "description": "Mint a one-time setup code for the universal setup prompt (/llms.txt).\n\nSession-only, like ``POST /auth/tokens`` (``require_session_token``\nrejects PATs, agent PATs, the scheduler secret, and the\n``X-StorageApi-Token`` service-credential path) \u2014 a long-lived\ncredential must never be usable to mint a fresh one. Same CSRF posture\nas that endpoint too: no double-submit token, riding the platform-wide\nSameSite=Lax cookie + JSON-body protection (a cross-site form POST can\nneither carry the Lax session cookie nor produce this JSON body).\n\nThe raw code is returned to the caller exactly once and is never\nlogged \u2014 only its sha256 hash is persisted (mirroring\n``cli_auth.py``'s own exchange codes), so the audit trail below records\nthat a code was minted and its TTL, nothing that could itself be\nreplayed.",
+        "operationId": "post_setup_code_api_me_setup_code_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupCodeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Setup Code",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/stats/queries": {
       "get": {
         "description": "Audit-log rows where ``action LIKE 'query.%'`` for the caller.\n\nCovers query.local (DuckDB on parquet), query.hybrid (BQ + local\njoin), query.remote (BQ direct), and query.internal (admin\ninternal queries that get attributed to the actor). Cursor\npagination on (timestamp, id) so streams under concurrent\nwrites don't double-render rows.",
@@ -68869,6 +69037,117 @@
         ]
       }
     },
+    "/library/{slug}/facts": {
+      "get": {
+        "description": "The Facts section of one collection's detail page, on its own.\n\nSplit out of `library_detail` because deriving it was 4.9s of that\nroute's 6.2s render on a 292k-file / 805k-fact collection (production\nmeasurement, 2026-09-08, caught mid-render in `pg_stat_activity`) \u2014 the\npage now paints without it and this fills it in, the same lazy shape\n`/library/{slug}/peek` uses for a folder's file rows.\n\nReturns an EMPTY body \u2014 never a heading with nothing under it \u2014 when the\nfacts flag is off, the backend is DuckDB, the caller can read no facts\nhere, or the read fails. The client removes the placeholder in that\ncase, so the resulting DOM matches what the inline version rendered:\nno section at all.\n\n`files_page`/`q`/`status` are carried only so the Facts pager this\nrenders links back to the page as the reader left it; they select\nnothing here.\n\nSame 404-for-missing-and-for-forbidden contract as `library_detail`, so\nthis route cannot be used to probe which collections exist.\n\nPlain `def` for the same reason as `library_detail` and\n`library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs\nin the thread pool rather than on the single event loop.",
+        "operationId": "library_facts_section_library__slug__facts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facts_page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Facts Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "files_page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Files Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library Facts Section",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/library/{slug}/matching-files": {
       "get": {
         "description": "The file rows of one collection that match ``q`` \u2014 as Library child rows.\n\nWhy this exists: the Library expands a folder to a PEEK of its files\n(``_LIBRARY_FOLDER_PEEK``, fetched by `library_folder_peek_rows` above),\nand its search box is live and client-side. A capped folder's peek is not\nits whole contents, so a search naming a file outside the peek would\notherwise find the folder (its name/description matched, or an earlier\npeek fetch is already in the DOM) and show nothing for it \u2014 the reader\nhad named a file and was handed a folder with no sign of it (#2141 item 2,\nreview). This route asks the SERVER for the matching rows instead, so the\nmatch is the answer rather than a signpost to it.\n\nRBAC: collection access, admins exempt \u2014 the same gate as\n``/library/{slug}``, because that is what this lists. Deliberately NOT the\nwider per-file rule ``library_file_detail`` uses: a caller holding a grant\non one file inside a folder may open that file, and must not be able to\nenumerate its siblings. 404 for missing AND for no-access, matching the\ncollection contract.\n\nAn empty ``q`` returns nothing: this route answers a search, and a blank\nsearch is what the peek endpoint already answers.",
@@ -68994,6 +69273,28 @@
         "summary": "Library Folder Peek Rows",
         "tags": [
           "web"
+        ]
+      }
+    },
+    "/llms.txt": {
+      "get": {
+        "description": "Serve the setup-prompt document. Unauthenticated by design \u2014 the\ndocument itself carries no credential, only instructions.",
+        "operationId": "llms_txt_llms_txt_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Llms Txt",
+        "tags": [
+          "llms-txt"
         ]
       }
     },
@@ -70826,6 +71127,16 @@
             "schema": {
               "default": "",
               "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Model Id",
               "type": "string"
             }
           },

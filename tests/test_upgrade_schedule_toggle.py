@@ -48,3 +48,42 @@ def test_tpl_cron_line_uses_templated_schedule_not_hardcoded():
     assert '"*/5 * * * * /usr/local/bin/agnes-auto-upgrade.sh' not in body, (
         "no hardcoded */5 cron line may remain once the variable is wired in"
     )
+
+
+def test_variables_tf_declares_upgrade_max_defer_seconds_on_both_instance_types():
+    body = (MODULE / "variables.tf").read_text()
+    pattern = re.compile(r'upgrade_max_defer_seconds\s*=\s*optional\(string,\s*""\)')
+    occurrences = pattern.findall(body)
+    assert len(occurrences) == 2, (
+        'expected upgrade_max_defer_seconds = optional(string, "") on BOTH '
+        f"prod_instance and dev_instances object types, found {len(occurrences)} "
+        "occurrence(s)"
+    )
+
+
+def test_main_tf_forwards_upgrade_max_defer_seconds():
+    body = (MODULE / "main.tf").read_text()
+    assert re.search(
+        r"upgrade_max_defer_seconds\s*=\s*each\.value\.upgrade_max_defer_seconds", body
+    ), (
+        "main.tf must forward each.value.upgrade_max_defer_seconds into the "
+        "startup-script templatefile() call"
+    )
+
+
+def test_tpl_writes_the_defer_cap_env_line_only_when_set():
+    body = (MODULE / "startup-script.sh.tpl").read_text()
+    # Empty must write NO env line: agnes-auto-upgrade.sh reads the key back
+    # with _env_get and treats absent as "defer without a bound", which is
+    # the behavior every existing instance has today. A line unconditionally
+    # rendered as `AGNES_UPGRADE_MAX_DEFER_SECONDS=` would read as the same
+    # empty string, but the guard below keeps the .env honest rather than
+    # relying on that coincidence.
+    assert '%{ if upgrade_max_defer_seconds != "" ~}' in body, (
+        "the defer-cap env line must be guarded on a non-empty value, so an "
+        "instance that never sets it keeps a byte-identical .env"
+    )
+    assert "AGNES_UPGRADE_MAX_DEFER_SECONDS=${upgrade_max_defer_seconds}" in body, (
+        "startup-script.sh.tpl must write the templated cap as "
+        "AGNES_UPGRADE_MAX_DEFER_SECONDS, the key agnes-auto-upgrade.sh reads"
+    )

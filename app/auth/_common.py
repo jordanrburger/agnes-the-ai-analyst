@@ -5,7 +5,6 @@ thin provider modules that only need these stdlib-only helpers.
 """
 
 import os
-from typing import Optional
 
 
 def smtp_from_address() -> str:
@@ -61,7 +60,7 @@ def _smtp_from_header() -> str:
     return formataddr((name, address)) if name else address
 
 
-def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: Optional[str] = None) -> None:
+def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: str | None = None) -> None:
     """Deliver a mail via the configured SMTP relay; raises on failure.
 
     Plaintext by default; with ``body_html`` the message goes out as
@@ -96,7 +95,31 @@ def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: Opti
         s.send_message(msg)
 
 
-def safe_next_path(candidate: Optional[str], default: Optional[str] = None) -> str:
+def resolve_post_login_redirect(user_id: str | None = None) -> str:
+    """Post-login landing target, onboarding-aware.
+
+    A not-yet-onboarded user (``users.onboarded`` falsy) lands on
+    ``/how-it-works#connect`` — the agent picker / setup walkthrough —
+    regardless of the configured home route, so a brand new analyst sees
+    the setup flow instead of an empty chat. An onboarded user (or one we
+    can't look up, e.g. ``user_id`` unset) gets the operator-configured
+    home route unchanged: this must never surprise an existing
+    `AGNES_HOME_ROUTE` / `instance.home_route` deployment.
+
+    Lazy-imported dependency, same rationale as `safe_next_path` below.
+    """
+    from app.instance_config import get_home_route
+
+    if user_id:
+        from src.repositories import users_repo
+
+        urow = users_repo().get_by_id(user_id)
+        if urow and not urow.get("onboarded"):
+            return "/how-it-works#connect"
+    return get_home_route()
+
+
+def safe_next_path(candidate: str | None, default: str | None = None, user_id: str | None = None) -> str:
     """Return `candidate` if it's a same-origin absolute path, else `default`.
 
     Open-redirect guard: must start with a single `/` and must NOT start with
@@ -104,18 +127,16 @@ def safe_next_path(candidate: Optional[str], default: Optional[str] = None) -> s
     Accepts plain paths like `/catalog` or `/foo?bar=baz`. Rejects
     `javascript:...`, `http://...`, `//evil/`, bare `dashboard`, empty/None, etc.
 
-    When `default` is None, resolves to the operator-configured home route
-    (`AGNES_HOME_ROUTE` env > `instance.home_route` YAML > `/dashboard`) so an
-    instance with `AGNES_HOME_ROUTE=/home` lands users on /home after OAuth /
-    magic-link / password login instead of the legacy /dashboard.
+    When `default` is None, resolves via `resolve_post_login_redirect(user_id)`
+    — the operator-configured home route (`AGNES_HOME_ROUTE` env >
+    `instance.home_route` YAML > `/dashboard`), unless `user_id` is given and
+    not yet onboarded, in which case `/how-it-works#connect`.
 
     Lazy-imported to keep this module dependency-free for thin provider
     modules that don't otherwise need `app.instance_config`.
     """
     if default is None:
-        from app.instance_config import get_home_route
-
-        default = get_home_route()
+        default = resolve_post_login_redirect(user_id)
     if not candidate or not isinstance(candidate, str):
         return default
     if not candidate.startswith("/"):
