@@ -4288,6 +4288,20 @@ interactive OAuth browser flow. The token is returned once and must be saved by 
 
 ### `/api/me` — Current user self-service
 
+`GET /api/me` (spec §5.5) composes the caller's identity — account id, display
+name (plus `first_name`, its leading word), email, `is_admin`/`admin_elevated`
+and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from
+`app.auth_context.build_auth_context`) — with what this instance offers them:
+the rail's own feature flags (`can_chat`, `can_agent_profiles`, `can_news`,
+`password_auth`, `data_apps`), `brand.name`, `instance.id` / `instance.web_url`
+(the configured `PUBLIC_URL` / `server.public_url`, never the request host),
+and onboarding `journey` progress (`started`, `completed_steps`,
+`total_steps`). Backs `agnes whoami --json` (a top-level alias of
+`agnes auth whoami`) and the `whoami` MCP foundation tool — the desktop's one
+bootstrap read to learn who it is signed in as and which instance it is
+talking to.
+
+- /api/me
 - /api/me/display-name
 - /api/me/effective-access
 - /api/me/elevation

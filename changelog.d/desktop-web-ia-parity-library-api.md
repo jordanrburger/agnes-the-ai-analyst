@@ -27,6 +27,15 @@
   this endpoint instead of computing the list itself; each item also
   carries the same short relevance line (`description`) the retired JS
   arrays did.
+- **`GET /api/me`, `agnes whoami [--json]`, and the `whoami` MCP tool** —
+  one call to learn who you are signed in as and what this instance offers
+  you: account id, display name, email, admin/elevation state, credential
+  kind, the rail's own feature flags, the instance's brand and externally
+  reachable `web_url`, and onboarding journey progress. `agnes whoami` is
+  now a top-level alias of `agnes auth whoami` (same command, two names,
+  like `self-upgrade`/`self-update`). `agnes status --json` also gains
+  `api_url`, `account_id` and `instance_id` so a client can key its cache
+  before a `whoami` call succeeds.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

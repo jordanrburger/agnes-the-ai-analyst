@@ -53418,6 +53418,60 @@
         ]
       }
     },
+    "/api/me": {
+      "get": {
+        "description": "Who the caller is and what this instance offers them (spec \u00a75.5).\n\nComposes the session principal, the feature flags the rail template\nalready evaluates, and the journey \u2014 so a client never has to scrape the\nrail to learn whether Agents or News exist for this account.",
+        "operationId": "get_me_api_me_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Me",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/display-name": {
       "patch": {
         "description": "Update the calling user's display name.\n\nAuth: any authenticated user; the update is scoped to their own row.\nEmail stays unchanged \u2014 it is the identity key from the auth provider\nand may only change through the provider's own flow.\n\nGoogle Workspace sync only sets ``name`` at account *creation* (first\nsign-in), not on subsequent logins or group-sync runs, so a manually-\nset name is never overwritten by the sync process.\n\nReturns ``{\"status\": \"ok\", \"name\": \"<new name>\"}`` on success.",
