@@ -304,7 +304,7 @@
       badge.textContent = "Slack";
       badge.setAttribute("aria-hidden", "true");
       li.appendChild(badge);
-    } else if (s.surface === "api") {
+    } else if (s.unattended) {
       // "You didn't start this" — a scheduled run or a delegation. These are
       // filtered out of the recent feed below; the pill is for the ones that
       // reach the rail anyway, by being pinned.
@@ -365,7 +365,7 @@
       // an explicit "keep this in front of me"). chat.js mirrors this in
       // `_isBackgroundRun`, which additionally exempts the OPEN conversation —
       // a page this file draws has no open conversation to exempt.
-      (s) => s.surface !== "api",
+      (s) => !s.unattended,
     );
     if (pinnedList) {
       pinnedList.innerHTML = "";

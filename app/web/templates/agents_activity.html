@@ -98,25 +98,32 @@
      product, and the column is right there) and cannot see it here. That is
      precisely what `blocked` means — and rendering this case as an empty
      Outcome column would say "nothing ran", which is false. #}
-  {{ state.panel('blocked', 'Run outcomes are not available on this instance',
-                 body='Agnes records what each run did in Postgres, and this deployment uses the built-in database. Your schedules still run on time, and you can still pause or edit them here — only the record of how each run went is missing.') }}
+  {{ state.panel('blocked', 'We can’t show how these runs went',
+                 body='This deployment doesn’t keep a record of what each run did. Your schedules still run on time, and you can still pause them here — only the history is missing. Ask an admin about turning run history on.') }}
   {% endif %}
 
   {# The sentence before the table, so a good morning costs no reading at all.
      The /admin/activity page opens the same way (`.obs-narrative`). Computed
      here rather than in JS: it must be right in the first paint, which is the
      one thing a person actually reads. #}
-  {% set _failed = schedules | selectattr('last_run') | selectattr('last_run.status', 'equalto', 'failed') | list %}
+  {#- Counted only over schedules that HAVE a recorded outcome. The first
+      version said "the rest are on track", which swept in schedules that had
+      never run, were still queued, were mid-run or were paused — none of them
+      known to be on track. This is the one line designed to be read INSTEAD of
+      the table, so it is the one line that must not overstate. -#}
+  {% set _ran = schedules | selectattr('last_run') | list %}
+  {% set _failed = _ran | selectattr('last_run.status', 'equalto', 'failed') | list %}
   {% set _paused = schedules | rejectattr('enabled') | list %}
+  {% set _never = schedules | rejectattr('last_run') | selectattr('enabled') | list %}
   <p class="act-narrative">
     {%- if _failed %}
-      <strong>{{ _failed | length }} of your {{ schedules | length }} schedule{{ 's' if schedules | length != 1 }} failed last time it ran.</strong>
-      {{ 'The rest are' if schedules | length - _failed | length != 1 else 'The other one is' }} on track.
-    {%- elif runs_available %}
-      All {{ schedules | length }} of your schedules succeeded last time they ran.
+      <strong>{{ _failed | length }} of the {{ _ran | length }} schedule{{ 's' if _ran | length != 1 }} that {{ 'has' if _ran | length == 1 else 'have' }} run failed last time.</strong>
+    {%- elif _ran %}
+      All {{ _ran | length }} schedule{{ 's' if _ran | length != 1 }} that {{ 'has' if _ran | length == 1 else 'have' }} run succeeded last time.
     {%- else %}
       You have {{ schedules | length }} schedule{{ 's' if schedules | length != 1 }}.
     {%- endif %}
+    {%- if _never %} {{ _never | length }} {{ "hasn’t" if _never | length == 1 else "haven’t" }} run yet.{% endif %}
     {%- if _paused %} {{ _paused | length }} {{ 'is' if _paused | length == 1 else 'are' }} paused.{% endif %}
   </p>
 
@@ -135,15 +142,30 @@
         {% for s in schedules %}
         <tr class="act-row{% if not s.enabled %} act-row--paused{% endif %}"
             data-schedule-id="{{ s.id }}"
-            data-agent-slug="{{ s.agent_slug }}">
+            data-agent-slug="{{ s.agent_slug }}"
+            data-agent-id="{{ s.agent_id }}">
           <td>
             <button type="button" class="act-open" aria-expanded="false"
                     aria-controls="act-runs-{{ s.id }}"
-                    {% if not runs_available %}disabled title="Run history needs the Postgres backend"{% endif %}>
+                    {# The agent's NAME is hidden at narrow widths (its mark
+                       stays), so the control that opens the row has to carry it
+                       — for a hover and for a screen reader, which the mark is
+                       hidden from. #}
+                    title="{{ s.name }} — {{ s.agent_name }}"
+                    aria-label="{{ s.name }}, agent {{ s.agent_name }} — show recent runs"
+                    {% if not runs_available %}disabled title="Run history isn’t available on this deployment"{% endif %}>
               <svg class="act-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               {# The agent mark that shipped with agent identity in chat — same
-                 component, so an agent looks the same wherever it appears. #}
-              <span class="agent-mark agent-mark--named" aria-hidden="true">{{ s.agent_initials }}</span>
+                 component and the same three registers, so an agent looks the
+                 same wherever it appears. The glyph branch is not decoration:
+                 the DEFAULT agent has no monogram (a derived one would read
+                 "DE", for a word nothing displays), and a name that yields no
+                 letters at all would otherwise be an empty coloured tile. #}
+              <span class="agent-mark agent-mark--{{ s.agent_kind }}" aria-hidden="true">
+                {%- if s.agent_initials -%}{{ s.agent_initials }}
+                {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
+                {%- endif -%}
+              </span>
               <span class="act-name">{{ s.name }}</span>
               <span class="act-agent">{{ s.agent_name }}</span>
             </button>

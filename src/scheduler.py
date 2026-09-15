@@ -424,10 +424,13 @@ def next_due_at(
       after ``now``, rolling to tomorrow when every listed time today has
       already passed.
 
-    Returns ``None`` for a ``"cron ..."`` schedule (a general
-    next-occurrence solver is out of scope for a one-line UI hint —
-    ``is_table_due`` still evaluates cron schedules correctly, only this
-    display estimate degrades) and for ``None``/empty/invalid input.
+    - ``"cron <5-field expr>"`` — the first occurrence strictly after ``now``
+      (:func:`_next_cron_occurrence`), walked from the same field sets
+      :func:`is_table_due` matches against, so an estimate can never name a
+      day the dispatcher would not fire on.
+
+    Returns ``None`` for ``None``/empty/invalid input, and for a cron
+    expression whose body does not parse.
     """
     if now is None:
         now = datetime.now(timezone.utc)

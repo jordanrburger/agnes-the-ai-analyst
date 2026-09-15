@@ -159,7 +159,7 @@ class TestTheFourStates:
         assert 'data-state-kind="blocked"' in html, (
             "an instance that cannot record runs must SAY so, not render an empty outcome column"
         )
-        assert "not available on this instance" in html
+        assert "can’t show how these runs went" in html
 
     def test_a_failed_read_is_failed_never_empty(self, web_client, admin_cookie, monkeypatch):
         """A caught exception must not fall through into "you have nothing
@@ -327,17 +327,26 @@ class TestTheRailBadge:
 
         assert ">9+<" in self._rail(web_client, admin_cookie)
 
-    def test_the_row_leads_to_activity_only_when_something_waits(self, web_client, admin_cookie, monkeypatch):
-        """The badge is the reason anyone is clicking, and the builder cannot
-        explain it. With nothing waiting the row means what it always meant."""
+    def test_the_rail_row_goes_to_the_same_place_either_way(self, web_client, admin_cookie, monkeypatch):
+        """A rail row whose target moves with state is a row you cannot learn.
+        The badge's promise is kept one step in, by the notice on /agents.
+
+        (This replaces a test that could not fail: both its branches matched
+        strings every rail page contains.)"""
+        import re
+
         import app.web.router as wr
 
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 0)
-        assert 'href="/agents"' in self._rail(web_client, admin_cookie)
+        def rail_href(html: str) -> str:
+            m = re.search(r'<a class="rail-i[^"]*" href="([^"]+)"[^>]*>\s*<svg[^>]*><rect x="4" y="8"', html)
+            assert m, "could not find the Agents rail row"
+            return m.group(1)
 
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 1)
-        html = self._rail(web_client, admin_cookie)
-        assert 'class="rail-i on" href="/agents/activity"' in html or 'href="/agents/activity"' in html
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 0)
+        assert rail_href(self._rail(web_client, admin_cookie)) == "/agents"
+
+        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 3)
+        assert rail_href(self._rail(web_client, admin_cookie)) == "/agents"
 
     def test_the_builder_page_hands_the_reader_on(self, web_client, admin_cookie, monkeypatch):
         """The rail row's destination is FIXED at /agents — a row whose target
@@ -412,9 +421,10 @@ class TestWhatTheQaPassFound:
         reassurance that the schedules still run."""
         html = self._html(web_client, admin_cookie)
 
-        assert "Agnes records what each run did in Postgres" in html, (
+        assert "doesn’t keep a record of what each run did" in html, (
             "the explanation is hidden again — a bare warning title is worse than no panel"
         )
+        assert "Postgres" not in html, "user-facing copy names the database again"
 
     def test_the_table_uses_the_scrolling_wrapper_that_has_a_cue(self, web_client, admin_cookie):
         """`.data-table-wrap` carries `overflow-x` AND is what
@@ -477,3 +487,170 @@ class TestTheRowMenuIsUsable:
         ).read_text(encoding="utf-8")
         assert ".act-actions .chat-rowmenu-btn" in css
         assert ".act-actions .chat-rowmenu-btn svg" in css
+
+
+class TestThePageRendersARecordedRun:
+    """The feature's HAPPY path, which nothing covered.
+
+    `agent_runs` is Postgres-only, so every test here runs on a backend where
+    `last_run` is always None — and the one PG smoke test seeds no schedules.
+    The page therefore shipped raising `TypeError: 'datetime.datetime' object
+    is not subscriptable` on any Postgres instance the moment a schedule had
+    run once: the repo hands back real `datetime`s, the API path serialised
+    them on the way out, and the PAGE consumed the raw row and sliced it like
+    a string.
+
+    These drive the render with a datetime-bearing run directly, so the gap
+    cannot reopen on a machine that has no Postgres.
+    """
+
+    def _rows(self, monkeypatch, run):
+        import app.services.agent_activity as svc
+
+        def fake(owner_user_id, *, now=None):
+            base = {
+                "id": "s1",
+                "agent_id": "a1",
+                "agent_name": "Delivery Health",
+                "agent_slug": "delivery-health",
+                "name": "revenue-reconciliation",
+                "schedule": "daily 06:00",
+                "prompt": "p",
+                "enabled": True,
+                "last_run_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+                "last_status": "enqueued",
+                "last_job_id": "job_1",
+            }
+            return svc.OwnerSchedules(rows=[svc._row(base, run, now=NOW)], runs_available=True)
+
+        monkeypatch.setattr(svc, "owner_schedules", fake)
+
+    def test_a_run_with_real_datetimes_renders(self, web_client, admin_cookie, monkeypatch):
+        self._rows(
+            monkeypatch,
+            {
+                "id": "run_1",
+                "status": "succeeded",
+                "summary": "August revenue reconciles to within 0.2%.",
+                "session_id": "chat_x",
+                "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+                "finished_at": datetime(2026, 3, 15, 6, 3, tzinfo=UTC),
+                "duration_ms": 180000,
+                "cost_usd": 0.11,
+                "acknowledged_at": None,
+            },
+        )
+
+        html = _get(web_client, admin_cookie)
+
+        assert "Succeeded" in html
+        assert "2026-03-15 06:00 UTC" in html, "the run's timestamp did not render"
+
+    def test_a_failed_run_renders_its_outcome(self, web_client, admin_cookie, monkeypatch):
+        self._rows(
+            monkeypatch,
+            {
+                "id": "run_2",
+                "status": "failed",
+                "summary": None,
+                "session_id": None,
+                "error_message": "warehouse unreachable",
+                "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+                "duration_ms": 1200,
+                "cost_usd": 0.04,
+                "acknowledged_at": None,
+            },
+        )
+
+        html = _get(web_client, admin_cookie)
+
+        assert "Failed" in html
+        assert "failed last time" in html, "the summary line did not count the failure"
+
+
+class TestTheServiceHandsBackOneShape:
+    """The API and the page consume the SAME rows. They diverged once — the API
+    re-serialised, the page did not — and the page is what broke."""
+
+    def test_timestamps_are_strings(self, web_client, admin_cookie):
+        import app.services.agent_activity as svc
+
+        run = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC)}
+        row = svc._row({"id": "s", "agent_id": "a", "name": "n", "schedule": "daily 06:00",
+                        "prompt": "p", "enabled": True, "last_run_at": None}, run, now=NOW)
+
+        assert isinstance(row["last_run"]["started_at"], str)
+        assert row["last_run"]["started_at"].startswith("2026-03-15T06:00")
+
+    def test_a_listing_never_ships_the_prompt_or_outcome_of_a_run(self, web_client, admin_cookie):
+        """Those belong to the per-run detail read. A schedule listing that
+        carried every run's prompt would be both wide and expensive."""
+        import app.services.agent_activity as svc
+
+        run = {"id": "r", "status": "succeeded", "prompt": "secret", "outcome_json": {"a": 1},
+               "started_at": datetime(2026, 3, 15, 6, 0, tzinfo=UTC)}
+        row = svc._row({"id": "s", "agent_id": "a", "name": "n", "schedule": "daily 06:00",
+                        "prompt": "p", "enabled": True, "last_run_at": None}, run, now=NOW)
+
+        assert "prompt" not in row["last_run"]
+        assert "outcome_json" not in row["last_run"]
+
+    def test_needs_attention_is_derived_not_copied(self, web_client, admin_cookie):
+        import app.services.agent_activity as svc
+
+        base = {"id": "s", "agent_id": "a", "name": "n", "schedule": "daily 06:00",
+                "prompt": "p", "enabled": True, "last_run_at": None}
+        failed = svc._row(base, {"id": "r", "status": "failed", "acknowledged_at": None,
+                                 "started_at": datetime(2026, 3, 15, tzinfo=UTC)}, now=NOW)
+        seen = svc._row(base, {"id": "r", "status": "failed",
+                               "acknowledged_at": datetime(2026, 3, 15, tzinfo=UTC),
+                               "started_at": datetime(2026, 3, 15, tzinfo=UTC)}, now=NOW)
+
+        assert failed["last_run"]["needs_attention"] is True
+        assert seen["last_run"]["needs_attention"] is False
+
+
+class TestTheOrderTheRowsArriveIn:
+    """Creation order answers no question anybody arrives with. On a stack of
+    twenty it put the only failure below the fold of a page whose own lede says
+    it is where you find out what happened."""
+
+    def _rows(self, **runs):
+        import app.services.agent_activity as svc
+
+        out = []
+        for i, (name, run, enabled, nxt) in enumerate(runs["spec"]):
+            base = {
+                "id": f"s{i}", "agent_id": "a1", "agent_name": "Delivery Health",
+                "agent_slug": "dh", "agent_is_default": False, "name": name,
+                "schedule": "daily 06:00", "prompt": "p", "enabled": enabled,
+                "last_run_at": None,
+            }
+            row = svc._row(base, run, now=NOW)
+            row["next_run_at"] = nxt
+            out.append(row)
+        return sorted(out, key=svc._order)
+
+    def test_a_failure_comes_first_and_a_paused_schedule_last(self):
+        ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        order = [r["name"] for r in self._rows(spec=[
+            ("healthy", ok, True, "2026-03-15T13:00"),
+            ("paused-and-broken", bad, False, None),
+            ("broken", bad, True, "2026-03-15T20:00"),
+            ("never-run", None, True, "2026-03-15T12:30"),
+        ])]
+
+        assert order[0] == "broken", "the failure is not first"
+        assert order[-1] == "paused-and-broken", "a paused schedule outranks a live one"
+
+    def test_within_a_band_the_soonest_runs_first(self):
+        order = [r["name"] for r in self._rows(spec=[
+            ("later", None, True, "2026-03-16T09:00"),
+            ("sooner", None, True, "2026-03-15T13:00"),
+            ("no-estimate", None, True, None),
+        ])]
+
+        assert order == ["sooner", "later", "no-estimate"], (
+            "a schedule with no estimate must sort last of its band, not first"
+        )

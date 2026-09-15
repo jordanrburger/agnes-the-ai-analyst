@@ -73,6 +73,10 @@
    *  with a blank where its mark should be. */
   function register(session) {
     if (!session) return null;
+    // Tried and failed to read the agent. Not the default — that would be a
+    // confident claim built out of a failed query — and not silence either,
+    // which means "this predates agents". Its own answer: we do not know.
+    if (session.agent_unresolved) return null;
     if (session.agent_deleted && session.agent_name) return "gone";
     if (session.agent_is_default) return "default";
     if (!session.agent_name) return null;

@@ -48,7 +48,10 @@
     // Two decimals reads as money; a run costing $0.004 shows as $0.01 rather
     // than as a row of zeroes, which is the honest rounding for a figure
     // whose point is "is this expensive" rather than "what exactly".
-    return "$" + (usd < 0.01 ? "0.01" : usd.toFixed(2));
+    // Under a cent says so rather than rounding UP to one: ten runs at $0.004
+    // rendered as "$0.01" each read as $0.10 against a real $0.04, which
+    // inverts the only question this figure is here to answer.
+    return usd < 0.01 ? "<$0.01" : "$" + usd.toFixed(2);
   }
 
   var TONE = {
@@ -257,11 +260,18 @@
         },
         {
           id: "open",
-          label: "Open agent",
+          label: "Edit schedule",
           run: function () {
-            // Editing and deleting a schedule live in the builder, which owns
-            // the form and its validation. Deep-linking beats a second editor.
-            window.location.href = "/agents";
+            // Editing and deleting live in the builder, which owns the form and
+            // its validation — a second editor here would be a second set of
+            // rules to keep in step. But land ON the agent rather than on the
+            // card grid: "/agents" alone meant finding the agent again, opening
+            // it, then expanding a collapsed Schedules section, to reach the row
+            // you were already looking at.
+            var id = row.dataset.agentId;
+            window.location.href = id
+              ? "/agents?open=" + encodeURIComponent(id) + "&section=schedules"
+              : "/agents";
           },
         },
       ],

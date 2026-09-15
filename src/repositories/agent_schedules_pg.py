@@ -97,6 +97,11 @@ class AgentSchedulesPgRepository:
         arrives with the row, since every caller needs it to say WHOSE
         schedule this is.
 
+        `is_default` rides along with the name because a caller drawing the
+        agent's MARK needs to know which register it wears — the default agent
+        has no monogram anywhere else in the product, and deriving one would
+        put a confident "DE" (for the word "Default") on screen.
+
         Soft-deleted agents are excluded. Their schedules are deleted with the
         agent (``delete_for_agent`` in the agent-delete cascade), so a row
         surviving here would be one the sweep already refuses to dispatch
@@ -107,7 +112,8 @@ class AgentSchedulesPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT s.*, a.name AS agent_name, a.slug AS agent_slug "
+                        "SELECT s.*, a.name AS agent_name, a.slug AS agent_slug, "
+                        "a.is_default AS agent_is_default "
                         "FROM agent_schedules s "
                         "JOIN agents a ON a.id = s.agent_id "
                         "WHERE a.owner_user_id = :owner_user_id AND a.deleted_at IS NULL "

@@ -5178,12 +5178,16 @@ html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-suggested {
    thread chrome rather than following the composer down the page (which is
    where its predecessor lived, and why nobody ever read it). */
 .cloud-chat-thread-agent {
+  /* Carries the agent MARK beside the name (agent_mark.css), hence the flex. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: 0 0 auto;
   max-width: 14rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 2px 10px;
+  padding: 2px 10px 2px 4px;
   border-radius: var(--ds-radius-pill);
   border: 1px solid var(--ds-border-light);
   background: var(--ds-surface-dim);
@@ -5198,19 +5202,15 @@ html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-suggested {
 }
 .cloud-chat-thread-agent[hidden] { display: none; }
 
-/* The chip now carries the agent MARK beside the name (agent_mark.css), and
-   names the default agent as well as a built one — so it has two registers
-   like the mark does. `.is-plain` is the default agent: the common case, and
-   therefore the quiet one, in the page's own neutral rather than the agent
+/* The chip's two REGISTERS. `.is-plain` is the default agent: the common case,
+   and therefore the quiet one, in the page's own neutral rather than the agent
    accent. `.is-gone` is an agent that has been removed; its name survives
    (agents are soft-deleted) and the chip says so instead of quietly
-   reattributing the conversation. */
-.cloud-chat-thread-agent {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding-left: 4px;
-}
+   reattributing the conversation.
+
+   The chip's own box lives in the block above — a second
+   `.cloud-chat-thread-agent {}` here was overriding it at a distance for no
+   reason anyone reading either one could see. */
 .cloud-chat-thread-agent .agent-mark {
   width: 17px;
   height: 17px;

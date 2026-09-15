@@ -1049,12 +1049,12 @@ async def list_owner_schedules(
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     result = owner_schedules(user["id"])
-    return {
-        "data": [
-            {**row, "last_run": _serialize_run(row["last_run"]) if row["last_run"] else None} for row in result.rows
-        ],
-        "runs_available": result.runs_available,
-    }
+    # No re-serialisation: `owner_schedules` already hands back wire-ready rows
+    # (timestamps as strings, the run narrowed to what a listing shows). It did
+    # not always, and the page — which consumes the same rows and does NOT run
+    # them through a serializer — raised a 500 the moment a schedule had a
+    # recorded run. One shape, produced once.
+    return {"data": result.rows, "runs_available": result.runs_available}
 
 
 @router.get("/agent-runs/attention")

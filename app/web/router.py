@@ -326,13 +326,20 @@ def _agent_attention_count(user: dict | None) -> int:
     if not user or not get_agent_profiles_enabled():
         return 0
     try:
-        from src.repositories import agent_runs_repo
+        from src.repositories import RequiresPostgresBackend, agent_runs_repo
 
         return int(agent_runs_repo().count_attention_for_owner(user["id"]))
+    except RequiresPostgresBackend:
+        # The frozen DuckDB backend cannot record runs. An ordinary state, not
+        # a fault — every instance on that backend hits it on every page.
+        logger.debug("rail: agent attention count needs the Postgres backend")
+        return 0
     except Exception:
-        # Includes RequiresPostgresBackend on the frozen DuckDB backend, which
-        # is an ordinary state rather than a fault — hence debug, not exception.
-        logger.debug("rail: agent attention count unavailable", exc_info=True)
+        # Anything else — a dead pool, a half-applied migration, a timeout —
+        # produces a permanently-zero badge. The badge's whole premise is that
+        # a nightly failure finds you, so "the badge is broken" must not be the
+        # one failure nobody is told about.
+        logger.warning("rail: agent attention count failed", exc_info=True)
         return 0
 
 
@@ -13046,13 +13053,27 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
     # — a false claim about who answered, made out of a name the database still
     # holds. `GET /api/chat/sessions` renders the same fact for the rail, and
     # the two must not be able to disagree about it again.
-    from app.chat.agent_display import is_hidden_session, resolve_agent_display
+    from app.chat.agent_display import (
+        hidden_session_agent_ids,
+        resolve_agent_display,
+        unattended_session_ids,
+    )
 
     # A /skills Preview's scratch session is machinery, not a conversation —
     # its agent row is invisible everywhere else, and the session was the one
-    # place it leaked into the caller's own history.
-    own = [s for s in own if not is_hidden_session(s.agent_id)]
-    shared_with_me = [s for s in shared_with_me if not is_hidden_session(s.agent_id)]
+    # place it leaked into the caller's own history. Resolved once for both
+    # lists rather than per row (this page reads archived sessions too, so the
+    # list is the longest one in the product).
+    # Which conversations nobody started — from the run's own trigger, not the
+    # surface. Empty where runs cannot be read, which is the honest answer.
+    _unattended = unattended_session_ids([s.id for s in own] + [s.id for s in shared_with_me])
+    _hidden = hidden_session_agent_ids(
+        user.get("id") or "",
+        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
+    )
+    if _hidden:
+        own = [s for s in own if s.agent_id not in _hidden]
+        shared_with_me = [s for s in shared_with_me if s.agent_id not in _hidden]
 
     agent_display = resolve_agent_display(
         user.get("id") or "",
@@ -13067,12 +13088,13 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
         "slack_dm": "Slack DM",
         "slack_thread": "Slack thread",
         "teams_dm": "Teams DM",
-        # Not "API", which names the transport rather than the thing that
-        # happened. Every session on this surface is one the caller did NOT
-        # start — a scheduled run, or one agent delegating to another — and
-        # that is what the pill has to say, here and on the rail
-        # (`.chat-origin-badge`, js/components/agent_mark.js's neighbours).
-        "api": "Automated",
+        # The TRANSPORT, said plainly. It is emphatically not "Automated":
+        # `agnes chat <slug>` opens a session on this surface too, so the
+        # label would tell someone the conversation they were typing in their
+        # terminal was machine-generated. Whether nobody started it is a
+        # different question, answered per row below from the run's own
+        # trigger.
+        "api": "CLI / API",
     }
 
     rows: list[dict] = []
@@ -13114,7 +13136,16 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
         # than being attributed to the default agent, which is what it used to
         # do and what made a deleted agent's chats lie about their author.
         shown = agent_display.get(s.agent_id or "")
-        if shown is None:
+        if shown is not None and not shown.name and not shown.is_default:
+            # Resolved and came back empty: we tried to read this agent and
+            # could not (`agent_display.UNRESOLVED`). Say so, rather than
+            # falling through to the default agent below — that would be a
+            # confident claim about who answered, assembled out of a failed
+            # query, which is the exact bug this resolver exists to prevent.
+            agent_label = "Agent unavailable"
+            agent_initials = ""
+            agent_kind = "none"
+        elif shown is None:
             # No agent recorded. Before `chat_sessions.agent_id` existed there
             # was one chat and it was this one, so "not recorded" and "the
             # default agent" describe the same conversation — which is what
@@ -13154,6 +13185,10 @@ def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int
                 "agent_kind": agent_kind,
                 "surface": s.surface.value,
                 "surface_label": SURFACE_LABELS.get(s.surface.value, "Web"),
+                # Nobody was at the keyboard for this one. Its own fact, kept
+                # apart from the surface: the two answer different questions
+                # and conflating them mislabelled interactive CLI sessions.
+                "unattended": s.id in _unattended,
                 # No message count: it says nothing about WHICH conversation a
                 # row is, and as a column of small numbers it was the kind of
                 # furniture that made the list read as a table.

@@ -199,6 +199,32 @@
     white-space: nowrap;
 }
 
+/* Narrow: the cadence goes, the outcome stays.
+   The table scrolls, but a reader who has to scroll sideways to learn whether
+   anything broke has been given a table and no answer. Cadence is the least
+   urgent of the four — "every 4h" does not change and nobody arrives asking it
+   — so dropping it brings Next run and Last run into view. Same call /chats
+   makes at its own breakpoint, where the agent column goes and the date stays.
+   The exact cadence is still one tap away in the row's own agent. */
+@media (max-width: 860px) {
+    .act-table th:nth-child(2),
+    .act-table td:nth-child(2) {
+        display: none;
+    }
+    /* The agent's NAME goes too, and only the name: its mark stays, and the
+       mark is what identifies it — that is the whole reason the mark exists.
+       The name is also the one unbreakable run in the row ("weekly-exec-summary
+       Customer Lifetime Value Modelling" does not wrap), so leaving it in made
+       the first column wider than a phone on its own. Still reachable: the
+       mark's own row carries the full name as its hover title. */
+    .act-agent {
+        display: none;
+    }
+    .act-table {
+        min-width: 420px;
+    }
+}
+
 @media (max-width: 720px) {
     .act-run {
         grid-template-columns: 1fr auto;
@@ -223,6 +249,15 @@
    window, so the same list looked different at two widths. The table scrolls,
    so the column can simply be as wide as its widest status. */
 .act-table .badge {
+    white-space: nowrap;
+}
+
+/* …and neither does the cell holding it. The badge alone was not enough: the
+   relative time sits beside it, so the cell still broke between the two and
+   took the row's height with it — which only happened once the column was
+   narrow, i.e. exactly where the rhythm is hardest to read. */
+.act-table td:last-of-type,
+.act-table td:nth-last-child(2) {
     white-space: nowrap;
 }
 

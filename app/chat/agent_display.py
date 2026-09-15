@@ -40,7 +40,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from src.repositories import agents_repo
+from src.repositories import RequiresPostgresBackend, agent_runs_repo, agents_repo
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,13 @@ def initials(name: str) -> str:
     return "".join(first[:2]).upper()
 
 
+#: What a surface shows for an agent it could not read. Not the default agent
+#: — that would be a confident claim about who answered, assembled out of a
+#: failed query — and not absence either, which every caller reads as "this
+#: conversation predates agents". An explicit third answer: we do not know.
+UNRESOLVED = AgentDisplay(name="", is_default=False, deleted=False, initials="")
+
+
 def _display(row: dict[str, Any], owner_user_id: str) -> AgentDisplay | None:
     """One agent row → what to show for it, or ``None`` to show nothing."""
     if (row.get("status") or "") == "scratch":
@@ -125,27 +132,50 @@ def _display(row: dict[str, Any], owner_user_id: str) -> AgentDisplay | None:
     )
 
 
-def is_hidden_session(agent_id: str | None) -> bool:
-    """Whether a conversation with this agent should be listed at all.
+def hidden_session_agent_ids(owner_user_id: str, agent_ids: Iterable[str | None]) -> set[str]:
+    """Which of these agents' conversations should not be listed at all.
 
-    True only for a /skills Preview's scratch identity. That agent row is
-    deliberately invisible everywhere else — the builder calls it "a single
-    invisible row" and every agent listing filters it — but its conversations
-    were not, so a Preview left an ordinary-looking chat in the caller's
-    history with no agent beside it and no way to explain what it was.
+    Today that is exactly the /skills Preview's scratch identity. That agent
+    row is deliberately invisible everywhere else — the builder calls it "a
+    single invisible row" and every agent listing filters it — but its
+    conversations were not, so a Preview left an ordinary-looking chat in the
+    caller's history with no agent beside it and no way to explain what it was.
 
-    Deliberately narrow: this hides the caller's OWN machinery, never a
-    conversation they had. Anything it cannot resolve is not hidden, because
-    hiding a real conversation is a far worse failure than showing an odd one.
+    Takes the WHOLE id set, not one id, because the caller has a whole list:
+    the per-id version this replaced ran a query per session, on a session list
+    that has no LIMIT, on every page in the app (`rail_history.js` fetches it
+    everywhere). A year-old account meant hundreds of identical round trips per
+    page load. One `list_for_user` read settles almost all of them — that list
+    EXCLUDES scratch rows, so anything it returns is by definition not hidden —
+    and only the handful left over cost a fetch each.
+
+    Deliberately narrow, and it FAILS OPEN: anything unresolvable is not
+    hidden, because hiding a conversation someone actually had is a far worse
+    failure than showing an odd one.
     """
-    if not agent_id:
-        return False
+    wanted = {a for a in agent_ids if a}
+    if not wanted:
+        return set()
+
+    repo = agents_repo()
     try:
-        row = agents_repo().get_by_id(agent_id)
+        # Present here ⇒ live, owned and not scratch (`list_for_user` filters
+        # scratch out by contract), so these need no second look.
+        live = {r["id"] for r in repo.list_for_user(owner_user_id) if r.get("id") in wanted}
     except Exception:
-        logger.exception("agent display: resolving %s for visibility failed", agent_id)
-        return False
-    return bool(row) and (row.get("status") or "") == "scratch"
+        logger.exception("agent display: listing %s's agents for visibility failed", owner_user_id)
+        live = set()
+
+    hidden: set[str] = set()
+    for agent_id in wanted - live:
+        try:
+            row = repo.get_by_id(agent_id)
+        except Exception:
+            logger.exception("agent display: resolving %s for visibility failed", agent_id)
+            continue
+        if row is not None and (row.get("status") or "") == "scratch":
+            hidden.add(agent_id)
+    return hidden
 
 
 def resolve_agent_display(owner_user_id: str, agent_ids: Iterable[str | None]) -> dict[str, AgentDisplay]:
@@ -168,6 +198,12 @@ def resolve_agent_display(owner_user_id: str, agent_ids: Iterable[str | None]) -
 
     repo = agents_repo()
     out: dict[str, AgentDisplay] = {}
+    #: Ids we TRIED to resolve and could not, as opposed to ids nobody asked
+    #: about. Callers read "absent from the map" as "no agent recorded", which
+    #: they render as the default agent — correct for a pre-agents session and
+    #: a FALSE CLAIM for one whose agent we simply failed to read. Reported so
+    #: those two can be told apart; see `UNRESOLVED`.
+    failed: set[str] = set()
 
     try:
         for row in repo.list_for_user(owner_user_id):
@@ -177,6 +213,7 @@ def resolve_agent_display(owner_user_id: str, agent_ids: Iterable[str | None]) -
                     out[row["id"]] = shown
     except Exception:
         logger.exception("agent display: listing %s's agents failed", owner_user_id)
+        failed |= wanted
 
     # Whatever the list did not cover: tombstones (`get_by_id` spans them on
     # both backends) and agents shared in from another owner.
@@ -185,10 +222,50 @@ def resolve_agent_display(owner_user_id: str, agent_ids: Iterable[str | None]) -
             row = repo.get_by_id(agent_id)
         except Exception:
             logger.exception("agent display: resolving agent %s failed", agent_id)
+            failed.add(agent_id)
             continue
         if row is not None:
             shown = _display(row, owner_user_id)
             if shown is not None:
                 out[agent_id] = shown
 
+    # A read we could not complete is recorded as UNRESOLVED rather than left
+    # to read as "no agent recorded" — the latter renders as the default
+    # agent, which is precisely the false attribution this module exists to
+    # prevent. Callers show it as the unknown mark.
+    for agent_id in failed - set(out):
+        out[agent_id] = UNRESOLVED
     return out
+
+
+#: The trigger kinds that mean "nobody was at the keyboard". `manual` and `api`
+#: are deliberately absent: both are a person asking, and `agnes chat <slug>`
+#: produces `Surface.API` sessions exactly like a schedule does — which is why
+#: the transport cannot answer this question and the run's own trigger must.
+UNATTENDED_TRIGGERS = ("schedule", "delegation", "webhook")
+
+
+def unattended_session_ids(session_ids: Iterable[str]) -> set[str]:
+    """Which of these conversations nobody started.
+
+    Empty on any instance that cannot record runs (`agent_runs` is
+    Postgres-only), which is the honest answer there: without the trigger we do
+    not know, and guessing from the transport is what labelled a conversation
+    someone was actively typing in their terminal "Automated" and dropped it
+    out of their own sidebar.
+
+    Failing to "empty" is deliberate and is the safe direction: the cost of not
+    labelling a scheduled run is a row that looks ordinary, and the cost of
+    wrongly labelling an interactive one is telling a person their own work was
+    machine-generated and hiding it from them.
+    """
+    wanted = [s for s in session_ids if s]
+    if not wanted:
+        return set()
+    try:
+        return agent_runs_repo().session_ids_for_trigger_kinds(wanted, UNATTENDED_TRIGGERS)
+    except RequiresPostgresBackend:
+        return set()
+    except Exception:
+        logger.exception("agent display: resolving unattended sessions failed")
+        return set()

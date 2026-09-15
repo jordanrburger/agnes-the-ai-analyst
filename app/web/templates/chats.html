@@ -434,6 +434,11 @@
       <span class="ch-pill ch-pill--shared">Shared</span>
       {% endif %}
       {% if c.surface != 'web' %}<span class="ch-pill ch-pill--surface">{{ c.surface_label }}</span>{% endif %}
+      {# Separate from the surface pill above, because they answer different
+         questions: that one says how the conversation reached Agnes, this one
+         says that nobody was at the keyboard for it. A CLI session is the
+         first without being the second. #}
+      {% if c.unattended %}<span class="ch-pill ch-pill--surface">Automated</span>{% endif %}
 
       {# The two glanceable facts, trailing the title on the right. `margin-left:
          auto` on the first pushes the whole trailing group over, so a short and
@@ -453,7 +458,7 @@
           {%- endif -%}
         </span>
         {%- endif -%}
-        {{ c.agent_label }}</span>
+        <span class="ch-agent-name">{{ c.agent_label }}</span></span>
       {# `data-hydrated="1"` keeps the GLOBAL <time> hydrator (datetime.js, which
          would write "2026-08-05 21:58") off this element: chats_page.js owns it
          and writes the relative label ("2d ago") this list reads better in, with

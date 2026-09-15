@@ -218,8 +218,16 @@
   font-size: 13px;
 }
 .ch-agent > .agent-mark { flex: 0 0 auto; }
-/* The text half — the ellipsis moved here off `.ch-agent` with the flex swap. */
-.ch-agent { text-overflow: ellipsis; }
+/* The NAME truncates, not the cell. `text-overflow` does not apply to a flex
+   container's anonymous text item, so re-declaring it on `.ch-agent` after the
+   flex swap was inert and a long agent name hard-clipped mid-letter. It needs
+   a real element of its own. */
+.ch-agent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* An archived or removed-agent row keeps the mark legible rather than fading it
    into the surface: "which agent" is exactly what a caller is scanning an
    archive for. */

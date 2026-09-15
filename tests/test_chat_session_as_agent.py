@@ -964,8 +964,20 @@ class TestTheListRendersWhoAnswered:
         """A scheduled run creates a real session owned by the caller, so one
         agent on a daily cadence puts thirty conversations a month into a
         five-row feed whose job is resuming the caller's OWN work."""
-        assert '_isBackgroundRun(s)' in self._read("chat.js")
-        assert 's.surface !== "api"' in self._read("rail_history.js")
+        assert "_isBackgroundRun(s)" in self._read("chat.js")
+        assert "!s.unattended" in self._read("rail_history.js")
+
+    def test_neither_renderer_decides_that_from_the_surface(self):
+        """`agnes chat <slug>` opens a `Surface.API` session exactly as a
+        schedule does, so keying on the transport dropped a conversation
+        someone was actively typing out of their own sidebar. The server
+        answers it from the run's own trigger instead."""
+        # `s.surface` with the property access, so the prose explaining WHY
+        # this is wrong (which quotes the old expression) does not match.
+        for name in ("chat.js", "rail_history.js"):
+            js = self._read(name)
+            assert 's.surface === "api"' not in js, f"{name} decides 'unattended' from the transport again"
+            assert 's.surface !== "api"' not in js, f"{name} decides 'unattended' from the transport again"
 
     def test_the_open_conversation_is_exempt_from_that_filter(self):
         """Being inside a conversation that is missing from the list beside it

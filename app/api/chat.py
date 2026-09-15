@@ -15,7 +15,11 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
-from app.chat.agent_display import is_hidden_session, resolve_agent_display
+from app.chat.agent_display import (
+    hidden_session_agent_ids,
+    resolve_agent_display,
+    unattended_session_ids,
+)
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -268,8 +272,18 @@ async def list_sessions(
     rows = repo.list_sessions(user["email"])
     # A /skills Preview runs as a deliberately invisible scratch agent; its
     # SESSION was the one place that machinery reached the caller's own list,
-    # where it read as an ordinary chat with nothing beside it.
-    rows = [s for s in rows if not is_hidden_session(s.agent_id)]
+    # where it read as an ordinary chat with nothing beside it. Resolved for
+    # the whole list at once — this endpoint is fetched on every rail page and
+    # its session list has no LIMIT, so a per-row lookup was a round trip per
+    # conversation the caller has ever had.
+    hidden = hidden_session_agent_ids(user["id"], (s.agent_id for s in rows))
+    if hidden:
+        rows = [s for s in rows if s.agent_id not in hidden]
+    # WHICH of these nobody started. Keyed on the run's own trigger, never on
+    # the surface: `agnes chat <slug>` opens a `Surface.API` session exactly as
+    # a schedule does, so keying on transport told a person the conversation
+    # they were typing was machine-generated. Empty where runs cannot be read.
+    unattended = unattended_session_ids(s.id for s in rows)
     # WHO answered, resolved once for the whole page rather than per row. The
     # bare `agent_id` below is an opaque string, so every client that wanted to
     # show the agent had to fetch `/api/v1/agents` itself and join — which
@@ -310,11 +324,22 @@ async def list_sessions(
             # column existed there was one chat and it was that one. Saying "we
             # do not know" is true of the column and false about the world, and
             # it left every pre-agents conversation unmarked in the list.
+            # True for a session with NO agent recorded (see above) — but NOT
+            # for one whose agent we tried to read and could not, which
+            # resolves to an empty `AgentDisplay` and must stay unknown rather
+            # than claiming the default agent answered.
             "agent_is_default": (display[s.agent_id].is_default if s.agent_id in display else True),
+            "agent_unresolved": bool(
+                s.agent_id in display and not display[s.agent_id].name and not display[s.agent_id].is_default
+            ),
             # Derived here, not in the browser: three renderers draw this mark
             # and only two of them are JavaScript. See `agent_display.initials`.
             "agent_initials": display[s.agent_id].initials if s.agent_id in display else "",
             "agent_deleted": display[s.agent_id].deleted if s.agent_id in display else False,
+            # Nobody was at the keyboard for this one — a schedule came due, or
+            # another agent delegated to it. NOT "it arrived over the API":
+            # see `unattended_session_ids`.
+            "unattended": s.id in unattended,
             # Pin state for the history panel's Pinned group. `pinned_at` is
             # also exposed so a client can order pins itself; the repo already
             # returns pinned-first, so the flag alone is enough for the rail.

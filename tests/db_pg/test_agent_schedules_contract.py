@@ -260,6 +260,9 @@ def test_list_for_owner_carries_the_agent_it_belongs_to(repo_and_agents):
 
     assert row["agent_name"] == "Delivery Health"
     assert row["agent_slug"] == "delivery-health"
+    # …and which mark register it wears. A caller drawing the agent needs this:
+    # the default agent has no monogram anywhere else in the product.
+    assert not row["agent_is_default"]
     # …and the schedule's own columns are still all there.
     assert row["schedule"] == "daily 07:00"
     assert row["prompt"] == "p"

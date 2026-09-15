@@ -174,7 +174,7 @@
 <div class="ag-attn-note">
   {{ page_notice(
        (agent_attention_count | string) + (' run needs you' if agent_attention_count == 1 else ' runs need you'),
-       'A scheduled run failed, or is waiting on an answer. Nobody was watching when it happened — Activity shows which, and what it said.',
+       'A scheduled run failed. Nobody was watching when it happened — Activity shows which one, and what it said.',
        label='Agents') }}
   {{ ds.button('Open Activity', variant='secondary', size='sm', href='/agents/activity') }}
 </div>

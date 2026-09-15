@@ -353,6 +353,36 @@ class AgentRunsPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
+    def session_ids_for_trigger_kinds(
+        self, session_ids: list[str], trigger_kinds: tuple[str, ...]
+    ) -> set[str]:
+        """Which of these conversations were produced by an UNATTENDED run.
+
+        The conversation list needs to tell "a schedule did this while you
+        slept" from "you are typing this right now in your terminal". Both are
+        `Surface.API` sessions owned by the same person, so the transport
+        cannot answer it — only the run's own `trigger_kind` can.
+
+        One query for the whole page rather than one per row, and an empty
+        `session_ids` short-circuits: this sits on a list endpoint that every
+        rail page fetches.
+        """
+        wanted = [s for s in session_ids if s]
+        if not wanted or not trigger_kinds:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT session_id FROM agent_runs "
+                    "WHERE session_id IN :ids AND trigger_kind IN :kinds"
+                ).bindparams(
+                    sa.bindparam("ids", expanding=True),
+                    sa.bindparam("kinds", expanding=True),
+                ),
+                {"ids": wanted, "kinds": list(trigger_kinds)},
+            ).all()
+        return {r[0] for r in rows if r[0]}
+
     def latest_for_trigger(self, trigger_kind: str, trigger_ref: str) -> dict[str, Any] | None:
         """The newest run a given trigger caused — for a schedule, "how did it
         go last time".

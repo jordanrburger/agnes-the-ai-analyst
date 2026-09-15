@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.chat.agent_display import initials
+from src.agent_runs import needs_attention
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -99,9 +100,98 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
         runs_available = False
 
     return OwnerSchedules(
-        rows=[_row(r, latest.get(r["id"]), now=now) for r in rows],
+        rows=sorted((_row(r, latest.get(r["id"]), now=now) for r in rows), key=_order),
         runs_available=runs_available,
     )
+
+
+def _order(row: dict[str, Any]) -> tuple:
+    """What the page opens on: anything broken, then anything about to run.
+
+    The repository returns creation order, which answers no question anybody
+    arrives with — on a stack of twenty schedules it put the only failure below
+    the fold of a page whose own lede says it is where you find out what
+    happened.
+
+    Paused rows sink: they are not going to run, so they are never the answer
+    to "what is happening", and someone looking for one is looking for it by
+    name. Within each band, soonest first — and a schedule with no estimate
+    sorts last of its band rather than first, which is what an empty string
+    would have done.
+    """
+    not_failed = (row.get("last_run") or {}).get("status") != "failed"
+    return (not row["enabled"], not_failed, row.get("next_run_at") or "9999")
+
+
+def _mark_kind(row: dict[str, Any]) -> str:
+    """Which mark register this schedule's agent wears — the same three the
+    conversation list uses, so an agent looks the same on both."""
+    return "default" if row.get("agent_is_default") else "named"
+
+
+def _mark_initials(row: dict[str, Any]) -> str:
+    """The monogram, empty when the caller should draw the neutral glyph.
+
+    Empty for the DEFAULT agent (whose row is literally named "Default" — a
+    monogram of it would be a confident "DE" for a word nothing displays), and
+    empty for a name that yields nothing renderable, which is exactly when
+    `initials` returns "" anyway.
+    """
+    if row.get("agent_is_default"):
+        return ""
+    return initials(row.get("agent_name") or "")
+
+
+def _iso(value: Any) -> Any:
+    """A timestamp both consumers can use, whatever the repo handed back.
+
+    `agent_runs_pg` returns real `datetime`s. The API path serialised them on
+    its way out, but the PAGE consumed the raw row and sliced the value like a
+    string — so `/agents/activity` raised `TypeError: 'datetime.datetime'
+    object is not subscriptable` the moment any schedule had a recorded run.
+    Every test missed it because they run on the DuckDB backend, where
+    `agent_runs` does not exist and `last_run` is always None.
+
+    Normalising HERE rather than in either caller is the point: the two cannot
+    disagree about the shape again, which is the same reason this module exists
+    at all.
+    """
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+#: The run fields both surfaces show. A whitelist rather than the whole row:
+#: the repo row carries `prompt` and `outcome_json`, and a SCHEDULE listing has
+#: no business shipping either — the per-run detail read is where those belong.
+_RUN_FIELDS = (
+    "id",
+    "status",
+    "summary",
+    "session_id",
+    "job_id",
+    "error_code",
+    "error_message",
+    "attention_reason",
+    "cost_usd",
+    "duration_ms",
+    "started_at",
+    "finished_at",
+    "acknowledged_at",
+)
+
+
+def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
+    """One run, narrowed to what a listing shows and with timestamps as strings.
+
+    `needs_attention` is DERIVED here exactly as the run endpoints derive it
+    (`src.agent_runs.needs_attention`) rather than copied off the row, because
+    it is not a stored column — see that function for why a boolean column
+    would be a second source of truth.
+    """
+    if run is None:
+        return None
+    out = {k: _iso(run.get(k)) for k in _RUN_FIELDS}
+    out["needs_attention"] = needs_attention(run)
+    return out
 
 
 def _row(row: dict[str, Any], last_run: dict[str, Any] | None, *, now: datetime) -> dict[str, Any]:
@@ -122,12 +212,21 @@ def _row(row: dict[str, Any], last_run: dict[str, Any] | None, *, now: datetime)
         # something else in another is two agents as far as a reader is
         # concerned. `initials` lives in `app.chat.agent_display` because that
         # is where it was first needed, not because it is chat-specific.
-        "agent_initials": initials(row.get("agent_name") or ""),
+        # The mark's REGISTER, not just its letters. `_row` used to call
+        # `initials` directly and the template hard-coded `--named`, which had
+        # two consequences: a schedule on the DEFAULT agent showed a confident
+        # "DE" standing for the word "Default" that no other surface displays,
+        # and an agent named only with an emoji got an empty coloured tile —
+        # which the shared component's own note calls a rendering failure.
+        # Going through the same resolver every other surface uses removes
+        # both by construction.
+        "agent_kind": _mark_kind(row),
+        "agent_initials": _mark_initials(row),
         "next_run_at": upcoming.isoformat() if upcoming else None,
         # Named for what it is: whether Agnes QUEUED a job, not whether the
         # agent succeeded. See the module docstring.
         "last_dispatch_status": row.get("last_status"),
-        "last_run_at": last_run_at.isoformat() if isinstance(last_run_at, datetime) else last_run_at,
+        "last_run_at": _iso(last_run_at),
         "last_job_id": row.get("last_job_id"),
-        "last_run": last_run,
+        "last_run": _run(last_run),
     }

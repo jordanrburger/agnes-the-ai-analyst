@@ -2207,9 +2207,14 @@ const RAIL_RECENT_LIMIT = 5;
 
 /** A conversation the caller never started: a scheduled run, or one agent
  *  delegating a sub-request to another. Both create a REAL session owned by
- *  the caller (`Surface.API` — see app/chat/headless.py), which is why they
- *  have always appeared in this list, indistinguishable from work someone
- *  actually did.
+ *  the caller, which is why they have always appeared in this list,
+ *  indistinguishable from work someone actually did.
+ *
+ *  Read off `unattended`, which the server derives from the RUN'S OWN TRIGGER.
+ *  It used to be `surface === "api"`, and that was wrong: `agnes chat <slug>`
+ *  opens an API-surface session too, so a conversation someone was actively
+ *  typing in their terminal was labelled "Automated" and dropped out of their
+ *  own sidebar.
  *
  *  They are kept out of the RECENT feed and nowhere else. The feed is five
  *  rows whose job is "put me back into what I was doing", and one agent on a
@@ -2221,7 +2226,7 @@ const RAIL_RECENT_LIMIT = 5;
  *  The OPEN conversation is exempt too (see below) — being inside a
  *  conversation that is missing from the list beside it reads as a bug. */
 function _isBackgroundRun(s) {
-  return s && s.surface === "api" && s.id !== currentChatId;
+  return s && s.unattended && s.id !== currentChatId;
 }
 
 async function loadSidebar() {
@@ -2371,7 +2376,7 @@ function _makeSidebarItem(s) {
     badge.textContent = "Slack";
     badge.setAttribute("aria-hidden", "true");  // label already names the row
     li.appendChild(badge);
-  } else if (s.surface === "api") {
+  } else if (s.unattended) {
     // Same question as the Slack pill — where did this conversation come from
     // — for the answer "you didn't start it". A scheduled run or a delegation
     // (see _isBackgroundRun); these reach the rail only when pinned or open,

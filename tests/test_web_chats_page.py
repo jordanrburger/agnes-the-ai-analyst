@@ -237,19 +237,39 @@ class TestTheAgentCell:
         assert sid not in html
         assert "Preview scratch turn" not in html
 
-    def test_an_unattended_run_says_so(self, web_client, admin_cookie, monkeypatch):
-        """A scheduled run creates a real session owned by the caller. It used
-        to be labelled "API", which names the transport rather than the fact
-        that the caller did not start it."""
+    def test_a_cli_session_is_not_called_automated(self, web_client, admin_cookie, monkeypatch):
+        """`agnes chat <slug>` opens a `Surface.API` session exactly as a
+        schedule does. Keying "nobody started this" on the SURFACE therefore
+        told someone the conversation they were typing in their terminal was
+        machine-generated — and dropped it out of their own sidebar."""
         _enable_chat(web_client, monkeypatch)
-        sid = _seed(web_client, title="Pipeline sweep", surface=Surface.API)
+        sid = _seed(web_client, title="Terminal session", surface=Surface.API)
 
         html = web_client.get("/chats", cookies=admin_cookie).text
         row = _row(html, sid)
 
         assert 'data-surface="api"' in row
+        assert "CLI / API" in html, "the surface should be named plainly"
+        assert "Automated" not in html, (
+            "an API-surface session is labelled automated again — the transport "
+            "cannot answer whether anybody started it"
+        )
+
+    def test_a_genuinely_unattended_run_says_so(self, web_client, admin_cookie, monkeypatch):
+        """Which it is comes from the RUN's own trigger. `agent_runs` is
+        Postgres-only, so this drives the resolver directly — on the DuckDB
+        backend these tests run on it is correctly always empty."""
+        import app.chat.agent_display as display
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Pipeline sweep", surface=Surface.API)
+        # The router imports this inside the handler, so the source module is
+        # where it is looked up at call time.
+        monkeypatch.setattr(display, "unattended_session_ids", lambda ids: {sid})
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+
         assert "Automated" in html
-        assert ">API<" not in html
 
 
 # ── The page ──────────────────────────────────────────────────────────────

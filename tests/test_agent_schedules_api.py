@@ -615,8 +615,38 @@ class TestTheOwnerWideListing:
         assert "runs_available" in body
         assert all(r["last_run"] is None for r in body["data"])
 
-    def test_it_refuses_an_agent_pat(self, env):
-        """A schedule listing spans its owner's whole stack, so an agent's own
-        credential must not reach it — same posture as `/agent-runs/attention`."""
+    def test_it_refuses_an_unauthenticated_caller(self, env):
         resp = env["client"].get("/api/v1/agent-schedules")
         assert resp.status_code in (401, 403)
+
+    def test_it_refuses_an_agent_pat(self, owner_client, env):
+        """A listing that spans its owner's WHOLE stack is not an agent's to
+        read, so its own credential must not reach it.
+
+        The previous version of this test presented no PAT at all — it asserted
+        what the unauthenticated case above already does, so a later widening
+        of `_AGENT_PAT_ALLOWED_PREFIXES` would have landed silently.
+        """
+        # A PAT is only issuable for a fully scoped agent (`agent_not_selected_
+        # mode`), which is the point: the credential is meant to be narrow.
+        from src.repositories import agents_repo
+
+        agents_repo().update(
+            env["agent_id"],
+            plugins_mode="selected",
+            connections_mode="selected",
+            tables_mode="selected",
+            memory_mode="selected",
+        )
+        minted = owner_client.post(f"/api/v1/agents/{env['agent_id']}/tokens", json={"name": "t"})
+        if minted.status_code == 404:
+            pytest.skip("agent PAT issuance is not available in this environment")
+        assert minted.status_code in (200, 201), minted.text
+        token = minted.json().get("token") or minted.json().get("pat")
+        assert token, f"no token in {minted.json()}"
+
+        resp = env["client"].get("/api/v1/agent-schedules", headers={"Authorization": f"Bearer {token}"})
+
+        assert resp.status_code in (401, 403), (
+            "an agent PAT reached its owner's whole schedule listing"
+        )

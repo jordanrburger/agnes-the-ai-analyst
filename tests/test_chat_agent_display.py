@@ -116,24 +116,52 @@ class TestWhatMustNotBeNamed:
         appeared, as an ordinary chat with a blank where its agent belongs.
         The agent row is invisible everywhere else by design — the session is
         the one place it leaked."""
-        from app.chat.agent_display import is_hidden_session
+        from app.chat.agent_display import hidden_session_agent_ids
 
         owner = _owner()
         _make(owner, "agt_scratch2", "Preview", status="scratch")
         _make(owner, "agt_real", "Delivery Health")
 
-        assert is_hidden_session("agt_scratch2") is True
-        assert is_hidden_session("agt_real") is False
+        hidden = hidden_session_agent_ids(owner, ["agt_scratch2", "agt_real"])
+
+        assert hidden == {"agt_scratch2"}
 
     def test_hiding_never_swallows_a_real_conversation(self, seeded_app):
-        """Deliberately narrow. Hiding a conversation someone actually had is a
-        far worse failure than showing an odd one, so anything unresolvable is
-        shown."""
-        from app.chat.agent_display import is_hidden_session
+        """Deliberately narrow, and it fails OPEN. Hiding a conversation
+        someone actually had is a far worse failure than showing an odd one."""
+        from app.chat.agent_display import hidden_session_agent_ids
 
-        assert is_hidden_session(None) is False
-        assert is_hidden_session("") is False
-        assert is_hidden_session("no-such-agent") is False
+        owner = _owner()
+
+        assert hidden_session_agent_ids(owner, []) == set()
+        assert hidden_session_agent_ids(owner, [None, ""]) == set()
+        assert hidden_session_agent_ids(owner, ["no-such-agent"]) == set()
+
+    def test_the_whole_list_costs_a_handful_of_queries_not_one_per_session(self, seeded_app):
+        """It used to be a query PER SESSION, on a list with no LIMIT, fetched
+        on every rail page — hundreds of identical round trips for a year-old
+        account. `list_for_user` excludes scratch rows by contract, so anything
+        it returns needs no second look."""
+        from unittest.mock import patch
+
+        from src.repositories import agents_repo
+
+        owner = _owner()
+        _make(owner, "agt_busy", "Delivery Health")
+        real = agents_repo()
+
+        with patch("app.chat.agent_display.agents_repo") as factory:
+            factory.return_value = real
+            with patch.object(real, "get_by_id", wraps=real.get_by_id) as by_id:
+                from app.chat.agent_display import hidden_session_agent_ids
+
+                # Fifty conversations, all with the same live agent.
+                hidden_session_agent_ids(owner, ["agt_busy"] * 50)
+
+        assert by_id.call_count == 0, (
+            f"{by_id.call_count} per-agent lookups for one distinct live agent — "
+            "the batched read is back to being per-row"
+        )
 
     def test_another_owners_default_is_not_this_callers_default(self, seeded_app):
         """An agent shared in from another owner carries THEIR default flag.
