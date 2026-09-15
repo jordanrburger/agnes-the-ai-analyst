@@ -1,0 +1,264 @@
+"""Publications garbage collection (Task 8, spec §6 "Reconcile", §18).
+
+Three independent passes, each a plain, injectable, synchronous function so
+they are unit-testable against a real Postgres-backed
+:class:`~src.repositories.publications_pg.PublicationsPgRepository` and a
+:class:`~tests.publications.fakes.FakeObjectStore` double without any worker
+plumbing:
+
+- :func:`drain_blob_deletions` — works off ``publication_blob_deletions``,
+  the two-phase-delete outbox (spec §6): every row there is an object key a
+  publish/promote/purge already committed to removing, enqueued in the SAME
+  transaction as the metadata change (see
+  ``PublicationsPgRepository.enqueue_blob_deletions``'s docstring), so this
+  pass never has to *decide* whether a key is safe to delete — that decision
+  was already made.
+- :func:`expire_reserved` — a version stuck in ``'reserved'`` past the
+  upload grace window means the upload that was supposed to finalize it
+  never landed (a crashed request, a client that gave up mid-upload). The
+  version row and any blob it managed to write are both cleaned up.
+- :func:`reconcile` — the belt-and-braces sweep: list every object actually
+  IN the bucket and diff it against what the metadata database says should
+  be there. A key nothing references any more is deleted; a key the
+  database references but the bucket doesn't have is a real problem
+  (``publication.blob_missing``), not something this pass can fix.
+
+None of the three call :mod:`app.worker.kinds` or FastAPI — that layer
+(Task 8's other half) just wraps each of these in a job handler, decides the
+grace/limit values from config, and records the summary.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from src.audit_helpers import log_safe
+from src.object_store import ObjectStore
+
+logger = logging.getLogger(__name__)
+
+#: The two object-key namespaces GC ever touches (spec §"Object keys"):
+#: ``publications/{publication_id}/v{n}/...`` and
+#: ``design-systems/{ds_id}/v{n}/bundle.json``. Anything outside these
+#: prefixes is none of this module's business, even if it lives in the same
+#: bucket (``publications.object_store.prefix`` is dedicated, but a future
+#: shared bucket is not something this sweep should assume away).
+_SWEPT_PREFIXES = ("publications/", "design-systems/")
+
+#: Single global lease name — reconcile is an instance-wide sweep, not
+#: per-publication, so there is exactly one lease to hold regardless of how
+#: many publications/design systems exist.
+_RECONCILE_LEASE_NAME = "publications-reconcile"
+#: Comfortably above one sweep's expected wall-clock cost (bucket listing +
+#: a handful of metadata queries) without being so long that a crashed
+#: holder blocks the next scheduled tick for an unreasonable stretch.
+_RECONCILE_LEASE_TTL_S = 300
+
+#: A large-but-bounded page size for reading the WHOLE pending-deletion
+#: outbox inside reconcile (as opposed to :func:`drain_blob_deletions`'s
+#: default page of 100) — reconcile only needs the *key set*, never touches
+#: the rows, so one big read beats paginating.
+_RECONCILE_OUTBOX_PAGE = 100_000
+
+
+def drain_blob_deletions(*, repo: Any, store: ObjectStore, limit: int = 100) -> dict:
+    """Delete every pending ``publication_blob_deletions`` row's object.
+
+    Idempotent and safe to call repeatedly: a key already gone from the
+    store is a no-op delete (``ObjectStore.delete_object`` mirrors S3's own
+    DELETE-is-idempotent semantics), and a row already marked ``done_at`` is
+    never returned by :meth:`~.PublicationsPgRepository.pending_blob_
+    deletions` again. A failed delete keeps the row (``done_at`` stays
+    ``NULL``) and bumps ``attempts``/``last_error`` so it is retried on the
+    next drain rather than lost.
+
+    Returns ``{"deleted": n, "failed": m}``.
+    """
+    deleted = 0
+    failed = 0
+    for row in repo.pending_blob_deletions(limit=limit):
+        try:
+            store.delete_object(row["object_key"])
+        except Exception as exc:  # noqa: BLE001 - any backend failure keeps the row for retry
+            logger.warning("publications-blob-delete: failed to delete %s: %s", row["object_key"], exc)
+            repo.mark_blob_deletion(row["id"], done=False, error=str(exc))
+            failed += 1
+            continue
+        repo.mark_blob_deletion(row["id"], done=True, error=None)
+        deleted += 1
+    return {"deleted": deleted, "failed": failed}
+
+
+def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dict:
+    """Drop every ``'reserved'`` version whose upload never finalized.
+
+    A version is reserved (its row written, its object keys claimed) BEFORE
+    the blob upload starts (spec §6's two-phase dance) — so a row still
+    ``'reserved'`` past ``grace_seconds`` means the client that started the
+    publish never came back to finish it. The blob(s) it may have partially
+    (or fully) written are deleted first, then the row — reversed from the
+    publish order, which is what makes this idempotent: a second run over
+    the same already-deleted row is a clean no-op (deleting an absent
+    object never raises; :meth:`~.PublicationsPgRepository.delete_version`
+    raising ``KeyError`` for an already-gone row is swallowed here).
+
+    Returns ``{"expired": n}``.
+    """
+    cutoff = datetime.now(UTC) - timedelta(seconds=grace_seconds)
+    expired = 0
+    for row in repo.expired_reserved(cutoff):
+        for key in (row.get("html_key"), row.get("source_key")):
+            if key:
+                store.delete_object(key)
+        with repo.engine.begin() as conn:
+            try:
+                repo.delete_version(conn, row["publication_id"], row["number"])
+            except KeyError:
+                # Already cleaned up by a concurrent/previous run — the
+                # blob-delete above already covered the object side.
+                pass
+        expired += 1
+    return {"expired": expired}
+
+
+def _design_system_referenced_keys(repo: Any) -> set[str]:
+    """Every ``bundle_key`` any design system's version still points at.
+
+    Built from ``repo.engine`` directly (a ``DesignSystemsPgRepository``
+    sharing the SAME connection as the publications repo, both tables
+    living in one migration/one database — 0122_publications) rather than
+    through the ``design_systems_repo()`` factory: that factory resolves
+    the process-wide configured backend, which a test driving ``reconcile``
+    against an isolated ``pg_engine`` has no reason to have pointed at the
+    same database. Sharing the connection is also simply correct in
+    production, where there is only ever one Postgres instance.
+    """
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+    ds_repo = DesignSystemsPgRepository(repo.engine)
+    keys: set[str] = set()
+    for ds in ds_repo.list(limit=1000):
+        for version in ds_repo.list_versions(ds["id"]):
+            key = version.get("bundle_key")
+            if key:
+                keys.add(key)
+    return keys
+
+
+def _object_age_seconds(store: ObjectStore, key: str) -> float | None:
+    """Best-effort object age in seconds, or ``None`` when it cannot be
+    determined.
+
+    The :class:`~src.object_store.ObjectStore` protocol exposes no
+    last-modified timestamp (``head_md5`` answers "is this the object I
+    uploaded", not "when"). For the real ``S3ObjectStore`` backend this
+    duck-types onto its private ``boto3`` client to read ``LastModified``
+    off a HEAD request — the same request shape ``head_md5`` itself makes,
+    hence "head_md5-style" — degrading to ``None`` for any other
+    ``ObjectStore`` implementation (including every test double), which is
+    exactly the "unknown" case :func:`reconcile` already treats
+    conservatively (see its docstring).
+
+    Monkeypatched directly in ``tests/publications/test_gc.py`` to exercise
+    the "provably old" branch without a real bucket.
+    """
+    client = getattr(store, "_client", None)
+    bucket = getattr(store, "bucket", None)
+    key_fn = getattr(store, "_key", None)
+    if client is None or bucket is None or key_fn is None:
+        return None
+    try:
+        response = client.head_object(Bucket=bucket, Key=key_fn(key))
+    except Exception:  # noqa: BLE001 - any failure here just means "unknown"
+        return None
+    last_modified = response.get("LastModified")
+    if last_modified is None:
+        return None
+    try:
+        return (datetime.now(UTC) - last_modified).total_seconds()
+    except Exception:  # noqa: BLE001 - malformed/naive timestamp -> unknown
+        return None
+
+
+def reconcile(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dict:
+    """Diff the bucket against the metadata database (spec §6, §18).
+
+    Every key under ``publications/`` or ``design-systems/`` that nothing
+    references (not a live/proposed/reserved version, not a design-system
+    bundle version, not already queued on the deletion outbox) is an
+    orphan. When its real age is known (see :func:`_object_age_seconds`)
+    it is only deleted once it is older than ``grace_seconds`` — an object
+    that just landed could still be mid-upload. When the age is UNKNOWN
+    (the common case — see that function's docstring), it is deleted only
+    because it is *provably* unreferenced everywhere this pass can check;
+    there is no grace period to fall back on, so "unreferenced" has to mean
+    it, not "unreferenced so far". A key the database references but the
+    bucket does not have is returned under ``"missing"`` and logged as
+    ``publication.blob_missing`` — that is a real integrity problem, not
+    something a GC pass fixes.
+
+    Single-run guarded by the ``publications-reconcile`` coordination
+    lease: a second call while one is in flight returns immediately with
+    ``{"skipped": "lock_held", "unknown_deleted": 0, "missing": []}``
+    instead of racing the same bucket listing.
+
+    Returns ``{"unknown_deleted": n, "missing": [keys]}``.
+    """
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+
+    this_holder = default_holder_id()
+    #: ``None`` once we know there is nothing of ours to release — either
+    #: the backend is unavailable (never acquired anything) or the lease
+    #: is held by someone else (also never acquired).
+    held_by_us: str | None = None
+    try:
+        if coordination().lease_acquire(_RECONCILE_LEASE_NAME, this_holder, ttl_s=_RECONCILE_LEASE_TTL_S):
+            held_by_us = this_holder
+        else:
+            logger.info("publications-reconcile: lease already held by another run — skipping")
+            return {"unknown_deleted": 0, "missing": [], "skipped": "lock_held"}
+    except CoordinationUnavailable:
+        logger.warning("publications-reconcile: coordination backend unavailable; proceeding unserialized")
+
+    try:
+        return _reconcile_locked(repo=repo, store=store, grace_seconds=grace_seconds)
+    finally:
+        if held_by_us is not None:
+            try:
+                coordination().lease_release(_RECONCILE_LEASE_NAME, held_by_us)
+            except CoordinationUnavailable:
+                pass
+
+
+def _reconcile_locked(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dict:
+    referenced = repo.all_referenced_keys() | _design_system_referenced_keys(repo)
+    pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
+
+    unknown_deleted = 0
+    seen: set[str] = set()
+    for prefix in _SWEPT_PREFIXES:
+        for key in store.list_keys(prefix):
+            seen.add(key)
+            if key in referenced or key in pending:
+                continue
+            age = _object_age_seconds(store, key)
+            if age is None or age >= grace_seconds:
+                store.delete_object(key)
+                unknown_deleted += 1
+
+    missing = sorted(key for key in referenced if key not in seen)
+    for key in missing:
+        log_safe(
+            user_id=None,
+            action="publication.blob_missing",
+            resource=f"object:{key}",
+            params={"key": key},
+            result="error.missing",
+            client_kind="system",
+        )
+
+    return {"unknown_deleted": unknown_deleted, "missing": missing}

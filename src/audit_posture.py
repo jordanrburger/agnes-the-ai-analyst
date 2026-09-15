@@ -775,6 +775,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
+    # -- app.api.publications_gc -------------------------------------------
+    "POST /api/admin/publications/gc": "publication.gc",
 }
 
 

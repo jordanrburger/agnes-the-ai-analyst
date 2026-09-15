@@ -325,6 +325,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
+    # Publications GC (Task 8, spec §6, §18) — REST landed here; CLI
+    # (`agnes admin publications gc`, Task 9) and MCP (`admin_publications_gc`,
+    # Task 10) land in later tasks of the same plan. This entry is
+    # deliberately red until both follow-on tasks register their surface —
+    # the cohort is the ratchet that keeps them honest, not a note-to-self.
+    "/api/admin/publications/gc": ("admin publications gc", "admin_publications_gc"),
 }
 
 
