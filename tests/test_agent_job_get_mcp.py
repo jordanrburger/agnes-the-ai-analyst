@@ -1,6 +1,6 @@
 """`agent_job_get` MCP tool — the non-admin counterpart to `admin_job_get`.
 
-Root cause this covers (Slack report, Cuesta partner): the only MCP tool
+Root cause this covers (reported by a non-admin caller): the only MCP tool
 that could read a background `agent_response` job's status/result was
 `admin_job_get`, which (a) requires an admin PAT and (b) hits the
 admin-only `GET /api/jobs/{job_id}`. The job's actual OWNER — a non-admin
