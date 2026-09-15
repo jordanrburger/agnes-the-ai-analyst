@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
+from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.switches import SWITCHES
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
@@ -39,6 +40,7 @@ from src.identifier_validation import (
 from src.identifier_validation import (
     is_safe_quoted_identifier as _is_safe_quoted_identifier,
 )
+from src.orchestrator_security import get_allowed_config_overlay_env_refs
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -283,6 +285,25 @@ def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
                         raise HTTPException(status_code=422, detail=f"Invalid {field_name}: {exc}") from exc
                     node[path[-1]] = value
                 _validate_url_not_private(value, field_name=field_name)
+
+
+def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse (422) every ``${VAR}`` in the patch that the overlay loader would
+    keep verbatim — see ``app.config_env_refs``."""
+    refused = refused_env_refs(sections)
+    if not refused:
+        return
+    listed = "; ".join(f"{path} (${{{name}}}): {reason}" for path, name, reason in refused)
+    bindings = get_allowed_config_overlay_env_refs()
+    allowed = ", ".join(sorted(f"{'.'.join(path)}={name}" for path, names in bindings.items() for name in names))
+    raise HTTPException(
+        status_code=422,
+        detail=(
+            f"env reference not allowed — {listed}. A ${{VAR}} reference in this editor is resolved only in a "
+            f"credential field outside `connectors`, for an env var bound to that field ({allowed or 'none'}; "
+            "the operator sets AGNES_CONFIG_OVERLAY_ENV_REFS). Enter any other value literally."
+        ),
+    )
 
 
 def _normalize_provider_names(value: Any) -> "list[str] | None":
@@ -2879,24 +2900,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     },
 }
 
-# Keys whose values must be redacted from the audit diff. We match
-# substring (case-insensitive) so `client_secret`, `api_token`,
-# `webapp_secret_key`, `bot_token`, `password`, `smtp_password`, etc. all
-# get masked even when nested.
-_SECRET_KEY_PATTERNS: tuple[str, ...] = (
-    "secret",
-    "token",
-    "password",
-    "passwd",
-    "api_key",
-    # #19 hardening: mask credentials stored under keys that the original
-    # four-pattern list missed — private keys, generic credential fields, and
-    # DB DSNs with embedded userinfo. ("pat" is intentionally omitted: it would
-    # substring-match innocuous keys like "path"/"data_path" and over-redact.)
-    "private",
-    "credential",
-    "dsn",
-)
+# Keys whose values must be redacted from the audit diff, GET /server-config
+# and the overlay export. Shared with the overlay loader, which resolves a
+# `${VAR}` only into a key this list marks as a credential.
+_SECRET_KEY_PATTERNS: tuple[str, ...] = SECRET_KEY_PATTERNS
 
 
 def _declared_boolean_fields() -> frozenset[str]:
@@ -3950,6 +3957,10 @@ async def update_server_config(
             status_code=400,
             detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
+
+    # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
+    # editor never stores a reference that silently does nothing.
+    _validate_env_refs_in_patch(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via

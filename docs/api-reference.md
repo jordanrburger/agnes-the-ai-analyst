@@ -741,6 +741,17 @@ Sections `auth` and `server` are "danger zones" — mutating them requires sendi
 `confirm_danger: true` in the request body, since incorrect values can lock
 administrators out of the instance.
 
+An env-var reference (`${VAR}`) is accepted only in a credential field (a key
+such as `api_key`, `client_secret` or `password`) outside `connectors`, and only
+for an env var bound to that exact field: `ai.api_key` → `ANTHROPIC_API_KEY`,
+`LLM_API_KEY` or `OPENROUTER_API_KEY`, `ai.anthropic_api_key` →
+`ANTHROPIC_API_KEY`, `auth.keboola.client_secret` →
+`KEBOOLA_OAUTH_CLIENT_SECRET`, unless the operator replaces these bindings with
+`AGNES_CONFIG_OVERLAY_ENV_REFS` (`<dotted.key.path>=<ENV_VAR>` entries). Any
+other reference is rejected with 422 naming its path. The config loader applies
+the same rule to the overlay file itself, so a reference it would reject is
+served as literal text, never as the variable's value.
+
 ### 5.2 Export/apply the overlay as reviewable YAML
 
 `GET /api/admin/server-config/overlay` returns the raw on-disk overlay
