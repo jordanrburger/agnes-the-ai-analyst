@@ -12,3 +12,13 @@
   many sessions went unpriced instead. The leaderboard's em dash for such a
   row is unchanged and stays deliberately distinct from `$0`: the spend is
   unknown, not zero.
+- **The adoption leaderboard prices a whole page in one query.** Each row
+  called the per-user pricing read, and each of those did three reads — one a
+  Python fold over that user's ENTIRE session list, because the windowed
+  by-model split had no repository aggregate. A `limit=100` page therefore
+  issued hundreds of sequential queries and a hundred unpaginated history
+  reads. `usage.tokens_by_model_for_users` (both backends, with a contract
+  test) supplies the windowed `(user, model)` split directly, and the page is
+  priced from that in Python. Same figure as before: the per-model groups are
+  summed rather than a lump total being priced, so a row still matches what
+  the user's own drill-down reports.

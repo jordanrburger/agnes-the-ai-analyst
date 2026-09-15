@@ -347,6 +347,41 @@ def top_token_sessions(user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
     return out
 
 
+def costs_for_users(user_ids: List[str], since: datetime) -> Dict[str, float]:
+    """USD per user for a whole page of users, in ONE repository read.
+
+    The leaderboard used to call :func:`cost_usd_for_user` per row, and each
+    of those did three reads — one of them a Python fold over that user's
+    ENTIRE session list, because the windowed by-model split had no repository
+    aggregate. At ``limit=100`` that was hundreds of sequential queries and a
+    hundred unpaginated history reads for one page (Devin Review on #2375).
+
+    Priced the same way :func:`token_totals` prices: per ``(user, model)``
+    group, summed — never by pricing a lump token total, because prices differ
+    per model and a column has to add up to the figure above it.
+
+    Never raises: a dashboard must not 500 because pricing or telemetry is
+    unavailable. A user with no priceable rows is simply absent from the
+    result, which the caller renders as "unknown" rather than as zero.
+    """
+    if not user_ids:
+        return {}
+    try:
+        rows = usage_repo().tokens_by_model_for_users(since, list(user_ids))
+    except Exception:  # pragma: no cover - defensive
+        logger.exception("bulk cost computation failed for %d users", len(user_ids))
+        return {}
+
+    out: Dict[str, float] = {}
+    for row in rows:
+        uid = row.get("user_id")
+        if not uid:
+            continue
+        tokens = {key: int(row.get(key) or 0) for key in TOKEN_KEYS}
+        out[uid] = out.get(uid, 0.0) + price(row.get("model"), tokens)
+    return {uid: round(value, _COST_PLACES) for uid, value in out.items()}
+
+
 def cost_usd_for_user(user_id: Optional[str], since_days: Optional[int] = None) -> Optional[float]:
     """Just the cost — for the KPI cards that render a currency figure next to
     numbers they compute themselves. Never raises: a dashboard must not 500

@@ -233,9 +233,15 @@ def adoption_top_users(
     returns 10 rows by default (100 at most). Worth revisiting if the limit
     ever grows or the table gains an auto-refresh."""
     window = _norm_window(window)
-    rows = usage_repo().adoption_top_users(_cutoff(window), limit=limit, q=q)
+    cutoff = _cutoff(window)
+    rows = usage_repo().adoption_top_users(cutoff, limit=limit, q=q)
     rows = _enrich_with_users(rows)
-    days = _since_days(window)
+    # ONE priced read for the whole page. Per-row pricing meant three reads per
+    # row — one of them a fold over that user's entire session list — so a
+    # `limit=100` page issued hundreds of sequential queries (Devin Review on
+    # #2375). The same cutoff the rows came from, so the two cannot disagree
+    # about the window.
+    costs = usage_stats.costs_for_users([r["user_id"] for r in rows if r.get("user_id")], cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
         # Keyed on `users.id`, like the drill-down. A row matched only by an
@@ -243,7 +249,7 @@ def adoption_top_users(
         # `None` renders as an em dash, which is deliberately NOT `$0` — the
         # spend is unknown, not zero. The drill-down reports the same gap as a
         # session count (`cost_unpriced_sessions`).
-        r["cost_usd"] = usage_stats.cost_usd_for_user(r["user_id"], days) if r.get("user_id") else None
+        r["cost_usd"] = costs.get(r["user_id"]) if r.get("user_id") else None
     return {"window": window, "rows": rows}
 
 
