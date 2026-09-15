@@ -404,3 +404,31 @@ class TestExtractJsonFromText:
     def test_raises_format_error_on_invalid(self):
         with pytest.raises(LLMFormatError):
             _extract_json_from_text("This is definitely not JSON at all.")
+
+
+def test_a_schema_field_named_billing_is_not_an_exhausted_budget():
+    """Devin Review on #2436. The provider names schema paths in its 400s, so
+    matching the bare word `billing` turned a malformed request into a quota
+    failure and pointed the operator at the invoice instead of the request."""
+    from connectors.llm.anthropic_provider import _is_quota_exhausted
+
+    malformed = Exception(
+        "400 invalid_request_error: output_config.format.schema.properties.billing: "
+        "unsupported constraint 'exclusiveMinimum'"
+    )
+    assert not _is_quota_exhausted(malformed)
+
+
+def test_real_budget_refusals_are_still_recognised():
+    """The other side of the same change: narrowing the phrases must not stop
+    an actual exhausted budget from being typed as one."""
+    from connectors.llm.anthropic_provider import _is_quota_exhausted
+
+    for msg in (
+        "Your credit balance is too low to access the Anthropic API",
+        "You have exceeded your current quota",
+        "This workspace has reached its usage limit",
+        "Billing is disabled for this project",
+        "The billing account for this project is closed",
+    ):
+        assert _is_quota_exhausted(Exception(msg)), msg

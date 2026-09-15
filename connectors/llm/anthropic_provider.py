@@ -77,7 +77,16 @@ _QUOTA_PHRASES = (
     "usage limits",
     "credit balance is too low",
     "exceeded your current quota",
-    "billing",
+    # Deliberately NOT the bare word "billing". A provider names schema paths
+    # and field names in its 400s, so a request whose own schema has a
+    # property called `billing` ("output_config.format.schema.properties.
+    # billing") was read as an exhausted budget — sending the operator to the
+    # invoice instead of to the malformed request (Devin Review on #2436).
+    # These are phrases a provider only uses to refuse for money reasons.
+    "billing is disabled",
+    "billing account",
+    "billing to be enabled",
+    "billing has not been enabled",
 )
 
 
@@ -140,6 +149,8 @@ class AnthropicExtractor:
             LLMAuthError: Invalid API key.
             LLMModelNotFoundError: Model unknown to this provider/deployment.
             LLMUnsupportedError: The provider rejected the request as built.
+            LLMQuotaExhaustedError: The account/workspace budget is spent
+                (permanent until a billing boundary — never retried here).
             LLMRateLimitError: Rate limited after all retries.
             LLMTimeoutError: Timeout/connection error after all retries.
             LLMFormatError: Response is not valid JSON.
