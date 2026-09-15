@@ -24,6 +24,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +41,8 @@ from scripts.bench_extraction.ontology import (
     render_for_llm,
 )
 from scripts.bench_extraction.registry import build_arm, load_registry
-from scripts.bench_extraction.report import score_per_document, write_report
-from scripts.bench_extraction.score import score
+from scripts.bench_extraction.report import _evidence_cell, score_per_document, write_report
+from scripts.bench_extraction.score import Scoreboard, score
 
 _HERE = Path(__file__).resolve().parent
 _DEFAULT_REGISTRY = _HERE / "models.yaml"
@@ -127,9 +128,126 @@ def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
 # `run`
 # --------------------------------------------------------------------------
 
+# Score fields `score()` cannot compute without a real gold set: both sides
+# of `_prf` are empty against a `{"nodes": [], "edges": []}` placeholder, so
+# these come back a vacuous 1.0 -- indistinguishable from a genuinely
+# perfect score. Rendered as "n/a" instead whenever --gold was never given
+# (finding 3), never as that misleading float.
+_GOLD_DEPENDENT_FIELDS = (
+    "node_precision",
+    "node_recall",
+    "node_f1_exact",
+    "node_f1_relaxed",
+    "edge_precision",
+    "edge_recall",
+    "edge_f1",
+)
+
+_NO_GOLD_HEADER_NOTE = (
+    "No gold set was supplied for this run. Node/edge F1 and attribute "
+    "accuracy are not measured and render as n/a below -- a model that "
+    "extracted nothing would otherwise score a vacuous 1.000. Cost, "
+    "wall-clock time, and citation counts are honest without gold and are "
+    "still reported."
+)
+
+
+def _mask_quality_fields(board: Scoreboard) -> dict[str, Any]:
+    """`asdict(board)` with every gold-dependent field replaced by "n/a".
+
+    Truth-independent fields (cost, wall-clock, evidence, skipped_docs, ER
+    collapse) pass through unchanged -- they are honest without gold.
+    """
+    record = asdict(board)
+    for field_name in _GOLD_DEPENDENT_FIELDS:
+        record[field_name] = "n/a"
+    record["attr_accuracy"] = "n/a"
+    return record
+
+
+def _write_no_gold_report(
+    boards: dict[str, Scoreboard],
+    per_document: dict[str, dict[str, Scoreboard]],
+    meta: dict[str, Any],
+    out_dir: Path,
+) -> Path:
+    """`write_report`'s no-gold sibling: same two files, but every
+    gold-dependent field renders as "n/a" instead of a number, and the
+    header states plainly that no gold set was supplied (finding 3)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    record: dict[str, Any] = {
+        "meta": {**meta, "note": _NO_GOLD_HEADER_NOTE},
+        "arms": {name: _mask_quality_fields(b) for name, b in boards.items()},
+        "per_document": {
+            model: {doc_id: _mask_quality_fields(b) for doc_id, b in per_doc.items()}
+            for model, per_doc in per_document.items()
+        },
+    }
+    (out_dir / "bench.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+    lines = [
+        f"# Extraction bench -- {meta.get('tier', 'run')}",
+        "",
+        f"**{_NO_GOLD_HEADER_NOTE}**",
+        "",
+        "| model | docs | node F1 (exact) | node F1 (relaxed) | edge F1 | evidence | cost | wall clock |",
+        "|---|---:|---:|---:|---:|---:|---|---:|",
+    ]
+    for name in sorted(boards):
+        b = boards[name]
+        lines.append(
+            f"| {name} | {b.docs} | n/a | n/a | n/a | {_evidence_cell(b)} | ${b.cost_usd:.4f} | {b.seconds:.1f}s |"
+        )
+    path = out_dir / "bench.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _score_ready_gold(raw_gold: dict[str, Any]) -> tuple[dict[str, Any], int, int]:
+    """Reduce a loaded gold file to what `score()` may see.
+
+    The gold file on disk is BOTH a review workspace (`gold bootstrap` writes
+    candidates carrying `_agreement`; `gold verify` marks each one
+    `_reviewed` once a human has checked it) and the truth `run` scores
+    against -- the same file, two jobs, which is the shared root cause of
+    findings 1-3. `score()` must never see an unreviewed candidate: doing so
+    benchmarks a model against its own unvetted output (finding 2). When the
+    file carries that bookkeeping at all, keep only `_reviewed` facts, then
+    `finalize()` the survivors -- applying, at READ time, the stripping that
+    finding 1 moved out of `gold verify`'s write path so the bookkeeping can
+    stay on disk permanently. A file with none of that bookkeeping (e.g. a
+    hand-authored planted-corpus `ground_truth.json`) is trusted whole,
+    exactly as before this fix.
+
+    Returns (truth_for_scoring, reviewed_count, unreviewed_count).
+    """
+    has_bookkeeping = any(
+        "_reviewed" in fact or "_agreement" in fact
+        for bucket in ("nodes", "edges")
+        for fact in raw_gold.get(bucket) or []
+    )
+    if not has_bookkeeping:
+        total = sum(len(raw_gold.get(bucket) or []) for bucket in ("nodes", "edges"))
+        return raw_gold, total, 0
+
+    kept: dict[str, list[dict[str, Any]]] = {"nodes": [], "edges": []}
+    unreviewed = 0
+    for bucket in ("nodes", "edges"):
+        for fact in raw_gold.get(bucket) or []:
+            if fact.get("_reviewed"):
+                kept[bucket].append(fact)
+            else:
+                unreviewed += 1
+    reviewed_count = len(kept["nodes"]) + len(kept["edges"])
+    truth = finalize(kept)
+    # `finalize()` emits only nodes/edges; carry a hand-added fabrication
+    # trap bucket through by hand so it is not silently dropped from scoring.
+    truth["prepared_false_claims"] = raw_gold.get("prepared_false_claims") or []
+    return truth, reviewed_count, unreviewed
+
 
 def cmd_run(args: argparse.Namespace) -> int:
-    docs, truth = load_document_corpus(args.corpus, gold=args.gold)
+    docs, raw_gold = load_document_corpus(args.corpus, gold=args.gold)
     if not docs:
         raise BenchError(f"no documents found under {args.corpus}")
     schema = _load_schema(args.ontology)
@@ -141,10 +259,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         per_doc_results[name] = _run_over_corpus(arm, docs)
         merged[name] = merge(per_doc_results[name])
 
-    truth = truth or {"nodes": [], "edges": []}
-    boards = {name: score(merged[name], truth, docs) for name in arms}
-    per_document = score_per_document(per_doc_results, truth, docs)
-
     meta = {
         "tier": args.tier,
         "corpus": str(args.corpus),
@@ -152,6 +266,35 @@ def cmd_run(args: argparse.Namespace) -> int:
         "models": sorted(arms),
         "docs": len(docs),
     }
+
+    if raw_gold is None:
+        # Legitimate for timing/throughput, but it must not report quality
+        # (finding 3): score against an empty placeholder purely to get the
+        # truth-independent numbers (cost, evidence, ER collapse), then mask
+        # every gold-dependent field rather than publish its vacuous 1.0.
+        placeholder: dict[str, Any] = {"nodes": [], "edges": []}
+        boards = {name: score(merged[name], placeholder, docs) for name in arms}
+        per_document = score_per_document(per_doc_results, placeholder, docs)
+        report_path = _write_no_gold_report(boards, per_document, meta, args.out)
+        print(f"wrote {report_path} (no --gold supplied: quality metrics are n/a)")
+        return 0
+
+    truth, reviewed_count, unreviewed_count = _score_ready_gold(raw_gold)
+    if unreviewed_count:
+        print(
+            f"[bench] excluded {unreviewed_count} unreviewed gold candidate(s) from scoring; "
+            f"run `gold verify --corpus {args.corpus} --gold {args.gold}` to review them",
+            file=sys.stderr,
+        )
+    if reviewed_count == 0:
+        raise BenchError(
+            f"gold file {args.gold} has no reviewed facts yet -- refusing to score against "
+            f"unreviewed model candidates; run `gold verify --corpus {args.corpus} --gold {args.gold}` first"
+        )
+
+    boards = {name: score(merged[name], truth, docs) for name in arms}
+    per_document = score_per_document(per_doc_results, truth, docs)
+    meta["gold_unreviewed_excluded"] = unreviewed_count
     report_path = write_report(boards, meta, args.out, per_document=per_document)
     print(f"wrote {report_path}")
     return 0
@@ -328,8 +471,13 @@ def cmd_gold_verify(args: argparse.Namespace) -> int:
     result, stats = _verify_interactive(gold, docs)
 
     remaining_unreviewed = sum(1 for bucket in ("nodes", "edges") for f in result[bucket] if not f.get("_reviewed"))
-    final = finalize(result) if remaining_unreviewed == 0 else result
-    args.gold.write_text(json.dumps(final, indent=2), encoding="utf-8")
+    # Never finalize in place (finding 1): `_reviewed`/`_agreement` must
+    # stay on disk permanently, or the very next `gold bootstrap` loses
+    # `merge_gold`'s freezing contract (it only freezes a fact `if
+    # merged[k].get("_reviewed")`) and a later `gold verify` run loses its
+    # disagreement-first ordering. `finalize()` now runs only at READ time,
+    # in `run`'s scoring path (`_score_ready_gold`).
+    args.gold.write_text(json.dumps(result, indent=2), encoding="utf-8")
 
     print(
         f"accepted={stats['accepted']} edited={stats['edited']} rejected={stats['rejected']} "
@@ -369,7 +517,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     run_p = sub.add_parser("run", help="Run one or more models over a corpus and score them against gold.")
     _add_corpus_arg(run_p)
-    run_p.add_argument("--gold", type=Path, default=None, help="Ground-truth file; F1 is degenerate without it")
+    run_p.add_argument(
+        "--gold", type=Path, default=None, help="Ground-truth file; F1/attribute accuracy render n/a without it"
+    )
     run_p.add_argument("--models", required=True, help="Comma-separated model keys declared in --registry")
     run_p.add_argument("--out", required=True, type=Path, help="Directory to write bench.json/bench.md into")
     run_p.add_argument("--tier", default="run", help="Label shown in the report header")

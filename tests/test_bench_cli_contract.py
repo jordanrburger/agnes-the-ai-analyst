@@ -32,7 +32,10 @@ def test_corpus_argument_is_required_on_every_subcommand():
     from scripts.bench_extraction.__main__ import main
 
     for argv in (
-        ["run", "--models", "gliner25"],
+        # `--out` is supplied so `--corpus` is the only thing missing --
+        # otherwise argparse would exit on the first missing argument and
+        # this would pass even if `--corpus` had a default (finding 4).
+        ["run", "--models", "gliner25", "--out", "o"],
         ["gold", "bootstrap", "--models", "gliner25", "--out", "g.json"],
         ["gold", "verify", "--gold", "g.json"],
     ):
@@ -209,7 +212,13 @@ def test_verify_interactive_gate_refuses_a_non_verbatim_quote(two_doc_corpus):
     assert result["nodes"] == []
 
 
-def test_gold_verify_finalizes_only_once_every_fact_is_reviewed(tmp_path, two_doc_corpus, monkeypatch):
+def test_gold_verify_never_finalizes_in_place_even_when_everything_is_reviewed(tmp_path, two_doc_corpus, monkeypatch):
+    """Finding 1: the old code called `finalize()` -- stripping `_reviewed`/
+    `_agreement` -- exactly when every fact became reviewed. That silently
+    broke `merge_gold`'s freezing contract on the very next bootstrap (it
+    only freezes a fact `if merged[k].get("_reviewed")`, which is False once
+    the key is gone). `gold verify` must keep the bookkeeping on disk
+    unconditionally, even once nothing remains unreviewed."""
     corpus, docs_by_name = two_doc_corpus
     doc_a = docs_by_name["a.md"].doc_id
     gold_path = tmp_path / "gold.json"
@@ -219,24 +228,22 @@ def test_gold_verify_finalizes_only_once_every_fact_is_reviewed(tmp_path, two_do
 
     import scripts.bench_extraction.__main__ as cli
 
+    reviewed_fact = {**_node(doc_a), "_agreement": ["modelA"], "_reviewed": True}
     monkeypatch.setattr(
         cli,
         "_verify_interactive",
         lambda gold, docs, **kw: (
-            {"nodes": [], "edges": []},
-            {
-                "accepted": 0,
-                "edited": 0,
-                "rejected": 1,
-                "gate_refused": 0,
-                "skipped": 0,
-            },
+            {"nodes": [reviewed_fact], "edges": []},
+            {"accepted": 1, "edited": 0, "rejected": 0, "gate_refused": 0, "skipped": 0},
         ),
     )
     rc = cli.main(["gold", "verify", "--corpus", str(corpus), "--gold", str(gold_path)])
     assert rc == 0
     written = json.loads(gold_path.read_text(encoding="utf-8"))
-    assert written == {"nodes": [], "edges": []}
+    # Every fact is reviewed -- the OLD code would finalize here and strip
+    # both keys. They must survive on disk.
+    assert written["nodes"][0]["_reviewed"] is True
+    assert written["nodes"][0]["_agreement"] == ["modelA"]
 
 
 def test_gold_verify_preserves_bookkeeping_when_facts_remain_unreviewed(tmp_path, two_doc_corpus, monkeypatch):
@@ -271,3 +278,141 @@ def test_gold_verify_missing_gold_file_fails_cleanly(tmp_path, two_doc_corpus):
 
     rc = cli.main(["gold", "verify", "--corpus", str(corpus), "--gold", str(tmp_path / "missing.json")])
     assert rc == 1
+
+
+def test_reviewed_fact_survives_a_verify_then_bootstrap_round_trip_with_a_human_edit(
+    tmp_path, two_doc_corpus, monkeypatch
+):
+    """Finding 1, end to end: a human's correction, once accepted in `gold
+    verify`, must survive a LATER `gold bootstrap` run even when the model
+    re-proposes its original (wrong) value. Exercises the real `gold.py`
+    merge/finalize machinery through the real CLI commands -- only the
+    interactive review loop itself is stubbed (its own accept/edit/reject
+    decision logic is covered directly by the `_verify_interactive` tests
+    above)."""
+    corpus, docs_by_name = two_doc_corpus
+    doc_a = docs_by_name["a.md"].doc_id
+
+    typo_node = _node(doc_a)
+    typo_node["attrs"] = {**typo_node["attrs"], "name": "Acme Corp TYPO"}
+    model_typo = _FakeArm("modelA", node_by_doc_id={doc_a: typo_node})
+
+    import scripts.bench_extraction.__main__ as cli
+
+    monkeypatch.setattr(cli, "_resolve_arms", lambda *a, **kw: {"modelA": model_typo})
+    gold_path = tmp_path / "gold.json"
+    rc = cli.main(["gold", "bootstrap", "--corpus", str(corpus), "--models", "modelA", "--out", str(gold_path)])
+    assert rc == 0
+    candidate = json.loads(gold_path.read_text(encoding="utf-8"))["nodes"][0]
+    assert candidate["attrs"]["name"] == "Acme Corp TYPO"
+
+    # A human reviews: corrects the typo, then accepts it.
+    corrected = {**candidate, "attrs": {**candidate["attrs"], "name": "Acme Corp"}, "_reviewed": True}
+    monkeypatch.setattr(
+        cli,
+        "_verify_interactive",
+        lambda gold, docs, **kw: (
+            {"nodes": [corrected], "edges": []},
+            {"accepted": 0, "edited": 1, "rejected": 0, "gate_refused": 0, "skipped": 0},
+        ),
+    )
+    rc = cli.main(["gold", "verify", "--corpus", str(corpus), "--gold", str(gold_path)])
+    assert rc == 0
+    reviewed_gold = json.loads(gold_path.read_text(encoding="utf-8"))
+    assert reviewed_gold["nodes"][0]["attrs"]["name"] == "Acme Corp"
+    assert reviewed_gold["nodes"][0]["_reviewed"] is True
+    # Finding 1: bookkeeping must survive on disk, or the bootstrap below
+    # loses `merge_gold`'s freezing contract.
+    assert "_agreement" in reviewed_gold["nodes"][0]
+
+    # The model runs again and still proposes its original typo.
+    rc = cli.main(["gold", "bootstrap", "--corpus", str(corpus), "--models", "modelA", "--out", str(gold_path)])
+    assert rc == 0
+    final_gold = json.loads(gold_path.read_text(encoding="utf-8"))
+    # The human's correction must NOT be reverted by the fresh (wrong) proposal.
+    assert final_gold["nodes"][0]["attrs"]["name"] == "Acme Corp"
+    assert final_gold["nodes"][0]["_reviewed"] is True
+
+
+def test_run_excludes_unreviewed_gold_candidates_and_reports_the_count(tmp_path, two_doc_corpus, monkeypatch, capsys):
+    """Finding 2: `run` must never score a model against its own unvetted
+    bootstrap candidates. An unreviewed fact is excluded from truth, and
+    the exclusion is reported rather than silent."""
+    corpus, docs_by_name = two_doc_corpus
+    doc_a = docs_by_name["a.md"].doc_id
+    doc_b = docs_by_name["b.md"].doc_id
+
+    reviewed = {**_node(doc_a, node_id="client:acme"), "_agreement": ["modelA"], "_reviewed": True}
+    unreviewed = {
+        **_node(doc_b, node_id="client:other", quote="Mo Diaz led delivery."),
+        "_agreement": ["modelA"],
+    }
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps({"nodes": [reviewed, unreviewed], "edges": []}), encoding="utf-8")
+
+    import scripts.bench_extraction.__main__ as cli
+
+    fake = _FakeArm("fakemodel", node_by_doc_id={doc_a: _node(doc_a, node_id="client:acme")})
+    monkeypatch.setattr(cli, "_resolve_arms", lambda *a, **kw: {"fakemodel": fake})
+
+    out_dir = tmp_path / "out"
+    rc = cli.main(
+        ["run", "--corpus", str(corpus), "--gold", str(gold_path), "--models", "fakemodel", "--out", str(out_dir)]
+    )
+    assert rc == 0
+    assert "excluded 1 unreviewed" in capsys.readouterr().err
+
+    record = json.loads((out_dir / "bench.json").read_text(encoding="utf-8"))
+    # A perfect match against the ONE reviewed fact -- if the unreviewed
+    # candidate had counted toward truth, recall (and so F1) would be below
+    # 1.0 since the fake arm never emits a "client:other" node.
+    assert record["arms"]["fakemodel"]["node_f1_exact"] == 1.0
+
+
+def test_run_refuses_to_score_when_every_gold_fact_is_unreviewed(tmp_path, two_doc_corpus, monkeypatch, capsys):
+    """Finding 2: running `run` before ever verifying must not silently
+    benchmark a model against its own candidates -- it must refuse."""
+    corpus, docs_by_name = two_doc_corpus
+    doc_a = docs_by_name["a.md"].doc_id
+    unreviewed = {**_node(doc_a), "_agreement": ["modelA"]}
+    gold_path = tmp_path / "gold.json"
+    gold_path.write_text(json.dumps({"nodes": [unreviewed], "edges": []}), encoding="utf-8")
+
+    import scripts.bench_extraction.__main__ as cli
+
+    fake = _FakeArm("fakemodel", node_by_doc_id={doc_a: _node(doc_a)})
+    monkeypatch.setattr(cli, "_resolve_arms", lambda *a, **kw: {"fakemodel": fake})
+
+    out_dir = tmp_path / "out"
+    rc = cli.main(
+        ["run", "--corpus", str(corpus), "--gold", str(gold_path), "--models", "fakemodel", "--out", str(out_dir)]
+    )
+    assert rc == 1
+    assert "reviewed" in capsys.readouterr().err
+    assert not (out_dir / "bench.json").exists()
+
+
+def test_run_without_gold_renders_na_instead_of_a_perfect_score(tmp_path, two_doc_corpus, monkeypatch):
+    """Finding 3: an extractor that finds nothing must not score 1.000
+    against an empty placeholder truth just because --gold was never
+    supplied. Quality columns render n/a; cost/wall-clock/citations stay
+    real numbers."""
+    corpus, _ = two_doc_corpus
+    empty_arm = _FakeArm("empty")  # emits nothing for every document
+
+    import scripts.bench_extraction.__main__ as cli
+
+    monkeypatch.setattr(cli, "_resolve_arms", lambda *a, **kw: {"empty": empty_arm})
+    out_dir = tmp_path / "out"
+    rc = cli.main(["run", "--corpus", str(corpus), "--models", "empty", "--out", str(out_dir)])
+    assert rc == 0
+
+    record = json.loads((out_dir / "bench.json").read_text(encoding="utf-8"))
+    assert record["arms"]["empty"]["node_f1_exact"] == "n/a"
+    assert record["arms"]["empty"]["node_f1_relaxed"] == "n/a"
+    assert record["arms"]["empty"]["edge_f1"] == "n/a"
+    assert record["arms"]["empty"]["attr_accuracy"] == "n/a"
+
+    report_text = (out_dir / "bench.md").read_text(encoding="utf-8")
+    assert "no gold" in report_text.lower()
+    assert "n/a" in report_text
