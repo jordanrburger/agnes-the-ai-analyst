@@ -110,3 +110,42 @@ def merge_gold(existing: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
             merged[k] = fact  # new or unreviewed: the latest proposal wins
         out[bucket] = list(merged.values())
     return out
+
+
+class GoldEvidenceRejected(ValueError):
+    """An accepted fact carried a quote the production gate would refuse."""
+
+
+def accept(fact: dict[str, Any], *, docs: list[Document]) -> dict[str, Any]:
+    """Mark a fact reviewed, after checking every quote against the REAL gate.
+
+    A gold set containing evidence production would reject makes every arm
+    look like it fabricates citations. Cheap to prevent here, expensive to
+    discover later.
+    """
+    from connectors.sharepoint.facts_extraction import quote_is_verbatim
+
+    by_id = {d.doc_id: d for d in docs}
+    for entry in fact.get("evidence") or []:
+        doc = by_id.get(entry.get("doc_id"))
+        if doc is None:
+            raise GoldEvidenceRejected(f"evidence cites unknown document {entry.get('doc_id')!r}")
+        if not quote_is_verbatim(
+            entry.get("quote") or "",
+            chunk_texts=doc.chunk_texts,
+            filename=doc.name,
+            path=doc.path,
+        ):
+            raise GoldEvidenceRejected(
+                f"quote is not verbatim-acceptable to the production gate: {entry.get('quote')!r}"
+            )
+    return {**fact, "_reviewed": True}
+
+
+def finalize(gold: dict[str, Any]) -> dict[str, Any]:
+    """Strip review bookkeeping, leaving the plain shape the scorer consumes."""
+    strip = ("_agreement", "_reviewed")
+    return {
+        bucket: [{k: v for k, v in f.items() if k not in strip} for f in gold.get(bucket) or []]
+        for bucket in ("nodes", "edges")
+    }
