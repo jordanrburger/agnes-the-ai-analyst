@@ -489,18 +489,32 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   string, and reflecting it into the HTML of a page served by the *legacy*
   origin — one browsers still hold cookies for — would be a markup-injection
   vector.
-- **Everything else** — the CLI, MCP clients, `agnes pull` — gets a **308**
-  (permanent, method- and body-preserving; a 301 would turn a `POST` into a
-  `GET` with the body dropped, breaking `agnes push` and MCP JSON-RPC).
+- **The MCP connector surface** (`/api/mcp/http`, `/api/mcp/sse`,
+  `/api/mcp/messages/*`, the `/.well-known/oauth-*` and
+  `/.well-known/openid-configuration` discovery documents) is served here
+  directly instead of redirected. A cross-host redirect silently drops the
+  client's `Authorization` header (Fetch standard, whatwg/fetch#1544), and
+  some MCP SDKs refuse to follow a cross-origin redirect at all, so the 308
+  that works for every other API call would just break the connector. Only
+  the OAuth *browser* leg (`/api/mcp/http/authorize`) still 308s to `DOMAIN`:
+  login, the session cookie and the consent form's same-origin check all live
+  on the canonical host only, so a *new* sign-in always makes that one hop to
+  `DOMAIN` and back before returning to the flow. The authorization *server*
+  itself — issuer, token endpoint, every URL inside the discovery documents —
+  stays canonical on both hostnames; only the *resource* identifier follows
+  whichever hostname the client dialled.
+- **Everything else** — other API clients, the CLI, `agnes pull` — gets a
+  **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
+  into a `GET` with the body dropped, breaking `agnes push`).
 
   Be clear about what that buys, though: the `agnes` CLI does **not** follow
   redirects (`cli/client.py` builds its `httpx.Client` without
   `follow_redirects`, and the parquet download path refuses them outright), and
   even a client that did would have `Authorization` stripped on a cross-host
   hop. So for the CLI the alias converts a TLS-handshake failure into a legible
-  HTTP error — an improvement, but not transparent operation. **Repoint CLI and
-  connector configs at `DOMAIN`;** the alias buys time to notice, not a reprieve
-  from the work.
+  HTTP error — an improvement, but not transparent operation. **Repoint CLI
+  configs at `DOMAIN`;** the alias buys time to notice, not a reprieve from the
+  work.
 
 ```
 DOMAIN=agnes.new.example.com
@@ -518,11 +532,12 @@ as a single malformed address), which is why this is a separate knob.
 
 The redirect is a **308**, not a 301, so `POST`/`PUT`/`PATCH` keep their method
 and body — clients re-issue a 301 as a `GET` with the body dropped, which would
-break `agnes push` and MCP JSON-RPC, the two things this knob exists to carry
-through a cutover. What a redirect cannot fix: clients strip `Authorization`
-when following one to a different host, so API callers still have to be
-repointed at the new hostname. Treat the alias as a browser-grade safety net
-that buys you time, not a transparent API proxy.
+break `agnes push`, one of the things the "everything else" branch exists to
+carry through a cutover. What a redirect cannot fix: clients strip `Authorization`
+when following one to a different host, so those API callers still have to be
+repointed at the new hostname. Treat that branch as a browser-grade safety net
+that buys you time, not a transparent API proxy — the MCP connector surface
+above is the one exception, served directly rather than redirected.
 
 `DOMAIN_ALIAS` must differ from `DOMAIN`. Setting them equal gives Caddy two
 site blocks with the same address, which it refuses to parse — taking the
@@ -535,17 +550,35 @@ even when `CADDY_TLS` points the primary site elsewhere. On a **corporate-PKI
 deployment** (certs on disk, no public ACME reachability) put both names on
 one SAN cert instead of setting `DOMAIN_ALIAS`.
 
-Three things do **not** follow `DOMAIN` and must be changed in the same pass:
+Three things behave differently after a `DOMAIN` change and are worth checking
+in the same pass — the first two must be changed immediately, the third keeps
+working on its own but is worth tracking:
 
 - **`SERVER_URL`** (and `PUBLIC_URL` / `server.public_url` in
   `instance.yaml`, if set) — pins the public origin used for OAuth redirects,
   magic links, the MCP issuer, and the sandbox's `AGNES_SERVER`. A stale value
-  leaves the MCP consent POST failing its same-origin check.
+  leaves the MCP consent POST failing its same-origin check. `SERVER_URL` is
+  **sticky across a reboot** — the startup script preserves an existing `.env`
+  value rather than regenerating it — so after a cutover confirm it already
+  names the *new* host; only a VM recreate is guaranteed to pick up a change
+  made elsewhere.
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
-- **Already-connected MCP clients** — the issuer changes, so existing
-  registrations stop validating and users reconnect once.
+- **Existing MCP connectors** configured with the *old* hostname keep working
+  through the passthrough above — nothing forces a reconnect. Repoint them at
+  `DOMAIN` anyway before the old DNS record is retired; the alias is a bridge,
+  not a permanent second name. One caveat: a client that already failed
+  between the cutover and the release that added this passthrough may need a
+  manual remove/re-add rather than just resuming on its next call — the MCP
+  TypeScript SDK (the engine behind Claude clients) caches discovery state
+  from its first attempt and does not re-validate `resource` against a fresh
+  fetch. To tell whether the alias has gone idle and the old DNS record is
+  safe to drop, check the Caddy alias's own access log (a site-scoped `log`
+  directive, so `docker compose logs caddy | grep '"host":"<old-domain>"'`
+  isolates it) and whether any row in `oauth_access_tokens` /
+  `oauth_refresh_tokens` still carries the old hostname in its `resource`
+  column — both go quiet once every connector has moved.
 
 On module-provisioned VMs `domain` / `domain_alias` are per-VM fields on
 `prod_instance` / `dev_instances`; note that a running VM keeps its `.env`

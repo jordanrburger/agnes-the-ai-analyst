@@ -537,6 +537,10 @@ services:
       # editing `.env` to `DOMAIN_ALIAS=` is the obvious operator action, and it
       # was the one that broke. Compose's `:-` treats empty and unset alike, so
       # both spellings now land on the inert loopback address.
+      #
+      # The `app` service (`env_file: .env` above) reads the same DOMAIN_ALIAS
+      # value straight from `.env` — no separate wiring needed for the
+      # alias-aware MCP protected-resource metadata and 401 challenge it serves.
       - DOMAIN_ALIAS=${DOMAIN_ALIAS:-127.0.0.1:8081}
       # Base for hosted data-app origins, `<slug>.<base>` (Caddyfile.apps-subdomain,
       # appended at boot when it is set). Same `:-` treatment as DOMAIN_ALIAS above
