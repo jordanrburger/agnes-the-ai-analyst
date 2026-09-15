@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth_context import AuthContext, build_auth_context
@@ -24,6 +25,10 @@ from app.instance_config import get_instance_id
 from app.library_model import (
     LIBRARY_DEFAULT_PAGE_SIZE,
     LIBRARY_MAX_PAGE_SIZE,
+    REASON_ALREADY_MEMBER,
+    REASON_INTERACTIVE_SESSION_REQUIRED,
+    REASON_NOT_MEMBER,
+    REASON_UNSUPPORTED_KIND,
     LibraryQuery,
     LibraryRowModel,
     UnsupportedLibraryQueryError,
@@ -327,6 +332,27 @@ def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckd
 _SECTION_FOR_WIRE_KIND = {"agent_template": "agent"}
 
 
+def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDBPyConnection) -> LibraryRowModel:
+    """The caller's own Library row for `kind`/`item_id`, or the shared
+    `_not_found()` — the SAME lookup `get_library_item` (show) and the
+    membership routes both need: an unknown kind, an unknown id, and an
+    id this caller cannot see all answer identically (spec §5.1's
+    RBAC-hidden-row rule)."""
+    section = _SECTION_FOR_WIRE_KIND.get(kind, kind)
+    try:
+        # `limit=0` ("no cap" — see `LibraryQuery.limit`'s docstring) so a
+        # section with more rows than one API page cannot hide the very row
+        # this lookup is for; `section=` already narrows the scan to rows
+        # that could possibly match `kind`.
+        model = build_library_model(auth, LibraryQuery(section=section, limit=0), conn)
+    except UnsupportedLibraryQueryError:
+        raise _not_found() from None
+    match = next((r for r in model["rows"] if r.wire["kind"] == kind and str(r.wire["id"]) == item_id), None)
+    if match is None:
+        raise _not_found()
+    return match
+
+
 @router.get("/{kind}/{item_id:path}")
 async def get_library_item(
     kind: str,
@@ -343,20 +369,200 @@ async def get_library_item(
     has none, so the converter is a no-op for them.
     """
     auth = build_auth_context(user, request=request, conn=conn)
-    section = _SECTION_FOR_WIRE_KIND.get(kind, kind)
-    try:
-        # `limit=0` ("no cap" — see `LibraryQuery.limit`'s docstring) so a
-        # section with more rows than one API page cannot hide the very row
-        # this lookup is for; `section=` already narrows the scan to rows
-        # that could possibly match `kind`.
-        model = build_library_model(auth, LibraryQuery(section=section, limit=0), conn)
-    except UnsupportedLibraryQueryError:
-        raise _not_found() from None
-    match = next((r for r in model["rows"] if r.wire["kind"] == kind and str(r.wire["id"]) == item_id), None)
-    if match is None:
-        raise _not_found()
+    match = _resolve_row(kind, item_id, auth, conn)
     return {
         "row": serialize_library_row(match),
         "detail": build_library_detail(kind, item_id, auth, conn),
         "access": match.wire["access"],
     }
+
+
+def _refuse(reason: str) -> HTTPException:
+    """The one refusal shape for an action a row's own `access.actions`
+    does not offer (spec §5.2). `interactive_session_required` answers 403
+    — it names a credential that structurally cannot perform this action,
+    the same status every other "you need a different credential" refusal
+    in this codebase uses (`app/auth/dependencies.py`'s surface checks,
+    `_AGENT_PAT_ALLOWED_PREFIXES`'s 401 sibling for `/api/library` itself).
+    Every other reason (`admin_only`, `required_by_admin`,
+    `unsupported_kind`) is a business-rule refusal on an otherwise-usable
+    credential, which is a 409 — the row exists and was read, but this verb
+    does not apply to it right now."""
+    status_code = 403 if reason == REASON_INTERACTIVE_SESSION_REQUIRED else 409
+    return HTTPException(
+        status_code,
+        detail={
+            "error": "unsupported_action",
+            "reason": reason,
+            "message": "This row does not offer that action. See `access.actions` in `agnes library show`.",
+        },
+    )
+
+
+class _StaticPathParams:
+    """A minimal stand-in for `starlette.requests.Request` carrying only the
+    `path_params` attribute `require_resource_access`'s returned dependency
+    reads (`path_template.format(**request.path_params)`) — used to invoke
+    that SAME guard in-process for a curated plugin (spec §5.2's dispatch
+    binding: "re-authorize through the SAME guards", never a new RBAC
+    decision) outside of FastAPI's own request/Depends cycle."""
+
+    def __init__(self, path_params: dict) -> None:
+        self.path_params = path_params
+
+
+def _dispatch_membership(
+    kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDBPyConnection, *, adding: bool
+) -> None:
+    """Perform the mutation `LIBRARY_DISPATCH[kind]` names, by calling the
+    SAME in-process service function the specialist endpoint's own route
+    handler calls — never a second, independent authorization decision and
+    never an HTTP round-trip or a shell-out (task-4 brief).
+
+    Only ever called after the caller's own `_access_block` already said
+    this action is `available` for this row and this credential — the
+    per-kind branches below still re-run the underlying route's own RBAC
+    primitive (`can_access` / `require_resource_access`) rather than
+    trusting that upstream computation, because it is the SAME guard, not a
+    new one, and it is cheap next to the mutation itself.
+
+    Defense in depth for the one case `_access_block` cannot rule out by
+    construction: a caller whose principal is not a plain dict (a co-session
+    `SessionPrincipal`, or any future `PRINCIPAL_TYPES` member) reaches here
+    despite that gate. Every downstream service function below takes a
+    plain `user: dict` and unconditionally subscripts it (`user["id"]`) —
+    calling one with a frozen dataclass raises a raw `TypeError`, which
+    would otherwise surface as an unhandled `500` (ledger note, Task 2
+    review: "store/marketplace mutation routes answer 500, not 403, for a
+    frozen principal"). Checked here, once, so every kind gets the same
+    typed `403 interactive_session_required` instead.
+    """
+    if not isinstance(auth.user, dict):
+        raise _refuse(REASON_INTERACTIVE_SESSION_REQUIRED)
+    user = auth.user
+
+    if kind in ("data_package", "memory_domain"):
+        from app.api.stack import subscribe_resource, unsubscribe_resource
+        from app.resource_types import ResourceType
+
+        rt = ResourceType(kind)
+        if adding:
+            subscribe_resource(user, rt, item_id)
+        else:
+            unsubscribe_resource(user, rt, item_id)
+    elif kind == "files":
+        from app.api.stack import add_artefact, remove_artefact
+
+        if adding:
+            add_artefact(user, item_id)
+        else:
+            remove_artefact(user, item_id)
+    elif kind in ("skill", "agent_template"):
+        from app.api.store import install_store_entity, uninstall_store_entity
+
+        if adding:
+            install_store_entity(item_id, user, conn)
+        else:
+            uninstall_store_entity(item_id, user, conn)
+    elif kind == "plugin":
+        marketplace_id, sep, plugin_name = item_id.partition("/")
+        if sep:
+            from app.api.marketplace import install_curated_plugin, uninstall_curated_plugin
+            from app.auth.access import require_resource_access
+            from app.resource_types import ResourceType
+
+            # The SAME guard `curated_install`/`curated_uninstall` mount as a
+            # `Depends` — invoked directly since this dispatch runs outside
+            # FastAPI's own request cycle (see `_StaticPathParams`).
+            guard = require_resource_access(ResourceType.MARKETPLACE_PLUGIN, "{marketplace_id}/{plugin_name}")
+            guard(
+                request=_StaticPathParams({"marketplace_id": marketplace_id, "plugin_name": plugin_name}),
+                user=user,
+                conn=conn,
+            )
+            if adding:
+                install_curated_plugin(marketplace_id, plugin_name, user)
+            else:
+                uninstall_curated_plugin(marketplace_id, plugin_name, user)
+        else:
+            # A store-published plugin (bare id, no `/`) — same origin split
+            # `build_library_detail` uses for `show` (task-3-review C-1).
+            from app.api.store import install_store_entity, uninstall_store_entity
+
+            if adding:
+                install_store_entity(item_id, user, conn)
+            else:
+                uninstall_store_entity(item_id, user, conn)
+    else:
+        raise _refuse(REASON_UNSUPPORTED_KIND)
+
+
+@router.post("/{kind}/{item_id:path}/membership")
+async def add_library_membership(
+    kind: str,
+    item_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Add a Library row to the caller's default agent's stack (spec §5.2).
+
+    Dispatches per `LIBRARY_DISPATCH` to the SAME service the specialist
+    endpoint uses, then RE-READS the row and returns the authoritative
+    result — never the request's own optimistic guess. `201` when this call
+    actually changed membership; `200` when the row was already a member
+    (idempotent, no change made).
+    """
+    auth = build_auth_context(user, request=request, conn=conn)
+    row = _resolve_row(kind, item_id, auth, conn)
+    add = row.wire["access"]["actions"]["add"]
+    if not add["available"]:
+        if add["reason"] == REASON_ALREADY_MEMBER:
+            return {"row": serialize_library_row(row)}
+        raise _refuse(add["reason"] or REASON_UNSUPPORTED_KIND)
+    _dispatch_membership(kind, item_id, auth, conn, adding=True)
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=auth.account_id,
+        action="library.membership_added",
+        resource=f"{kind}:{item_id}",
+        params={"kind": kind, "item_id": item_id, "outcome": "success"},
+        result="success",
+    )
+    updated = _resolve_row(kind, item_id, auth, conn)
+    return JSONResponse(status_code=201, content={"row": serialize_library_row(updated)})
+
+
+@router.delete("/{kind}/{item_id:path}/membership")
+async def remove_library_membership(
+    kind: str,
+    item_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Remove a Library row from the caller's default agent's stack (spec
+    §5.2) — the mirror of `add_library_membership`. `200` in every case:
+    a row that was already not a member is returned unchanged (idempotent),
+    same as a row this call actually removed membership from.
+    """
+    auth = build_auth_context(user, request=request, conn=conn)
+    row = _resolve_row(kind, item_id, auth, conn)
+    remove = row.wire["access"]["actions"]["remove"]
+    if not remove["available"]:
+        if remove["reason"] == REASON_NOT_MEMBER:
+            return {"row": serialize_library_row(row)}
+        raise _refuse(remove["reason"] or REASON_UNSUPPORTED_KIND)
+    _dispatch_membership(kind, item_id, auth, conn, adding=False)
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=auth.account_id,
+        action="library.membership_removed",
+        resource=f"{kind}:{item_id}",
+        params={"kind": kind, "item_id": item_id, "outcome": "success"},
+        result="success",
+    )
+    updated = _resolve_row(kind, item_id, auth, conn)
+    return {"row": serialize_library_row(updated)}

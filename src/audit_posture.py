@@ -498,6 +498,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.delete",
     "POST /api/admin/knowledge-digests": "knowledge_digest.create",
     "PUT /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.update",
+    # -- app.api.library ---------------------------------------------------
+    "DELETE /api/library/{kind}/{item_id:path}/membership": "library.membership_removed",
+    "POST /api/library/{kind}/{item_id:path}/membership": "library.membership_added",
     # -- app.api.marketplace ---------------------------------------------------
     "DELETE /api/marketplace/curated/{marketplace_id}/{plugin_name}/install": "marketplace.curated.uninstall",
     "POST /api/marketplace/curated/{marketplace_id}/{plugin_name}/install": "marketplace.curated.install",

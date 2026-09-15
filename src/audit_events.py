@@ -1067,6 +1067,16 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.event_received": AuditEvent(
         "slack.event_received", "system", "A Slack Events API callback was received and dispatched."
     ),
+    "library.membership_added": AuditEvent(
+        "library.membership_added",
+        "mutation",
+        "A caller added a Library row to their agents' stack through the unified Library surface.",
+    ),
+    "library.membership_removed": AuditEvent(
+        "library.membership_removed",
+        "mutation",
+        "A caller removed a Library row from their agents' stack through the unified Library surface.",
+    ),
     "stack.artefact_remove": AuditEvent(
         "stack.artefact_remove", "mutation", "A knowledge artifact was removed from a caller's stack."
     ),

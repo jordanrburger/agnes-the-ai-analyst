@@ -15,7 +15,7 @@ from typing import NoReturn
 
 import typer
 
-from cli.v2_client import V2ClientError, api_get_json
+from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json
 
 library_app = typer.Typer(
     help=(
@@ -64,7 +64,11 @@ def _render_typed_error(exc: V2ClientError, *, as_json: bool) -> NoReturn:
     if as_json:
         typer.echo(json_lib.dumps({"error": code, "message": message}))
     else:
-        typer.echo(message, err=True)
+        # The code, in parentheses, alongside the human-readable message —
+        # `agnes library add|remove` refusals (`unsupported_action`'s own
+        # `reason` sub-codes: `admin_only`, `required_by_admin`, ...) are
+        # otherwise indistinguishable from each other in plain text.
+        typer.echo(f"{message} ({code})", err=True)
     raise typer.Exit(1)
 
 
@@ -167,3 +171,41 @@ def library_show(
             typer.echo(f"{key:14s}: {value}")
         elif isinstance(value, list) and value:
             typer.echo(f"{key:14s}: {len(value)}")
+
+
+def _membership(kind: str, item_id: str, *, adding: bool, as_json: bool) -> None:
+    """Shared body of `agnes library add|remove` — POST/DELETE the
+    membership route and render the resulting row, the same wire shape
+    `agnes library show` renders (spec §5.2)."""
+    path = f"/api/library/{kind}/{item_id}/membership"
+    try:
+        body = api_post_json(path, {}) if adding else api_delete(path)
+    except V2ClientError as exc:
+        _render_typed_error(exc, as_json=as_json)
+
+    if as_json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    row = body["row"]
+    state = "your agents use this" if row["access"]["member"] else "not in your agents' stack"
+    typer.echo(f"{row['name']} [{row['kind']}/{row['id']}] — {state}")
+
+
+@library_app.command("add")
+def library_add(
+    kind: str = typer.Argument(..., help="Row kind from `agnes library list`"),
+    item_id: str = typer.Argument(..., help="Row id from `agnes library list`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the resulting row as JSON"),
+):
+    """Add a Library row to what your agents can use."""
+    _membership(kind, item_id, adding=True, as_json=as_json)
+
+
+@library_app.command("remove")
+def library_remove(
+    kind: str = typer.Argument(..., help="Row kind from `agnes library list`"),
+    item_id: str = typer.Argument(..., help="Row id from `agnes library list`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the resulting row as JSON"),
+):
+    """Remove a Library row from what your agents can use."""
+    _membership(kind, item_id, adding=False, as_json=as_json)

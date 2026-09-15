@@ -4544,45 +4544,23 @@ async def delete_entity(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/entities/{entity_id}/install", response_model=InstallResponse)
-async def install_entity(
-    entity_id: str,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
+def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> None:
+    """The mutation body of ``POST /entities/{entity_id}/install`` — see the
+    route's own former docstring for the review/visibility exemptions.
+
+    Extracted so ``app.api.library``'s membership dispatch (spec §5.2,
+    ``agnes library add``) can call the SAME service function in-process for
+    the `skill`/`agent_template` kinds and a store-published `plugin`,
+    rather than re-implementing this review-status check."""
     repo = store_entities_repo()
     entity = repo.get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
-    # Block installs against entities still in guardrail review or that
-    # have been hidden — they are not visible in the public flea browse,
-    # but a user with the entity_id in hand could otherwise install
-    # directly.
-    #
-    # One exemption: the entity's own AUTHOR may install their own hidden
-    # entity, i.e. one they deliberately kept Private (`access='private'` on
-    # upload, or the builder's Private choice). Without it, a Private skill
-    # could never reach its author's own Stack — the point of the Private
-    # tier. `is_own_unflagged_private` carries the scoping rules.
-    #
-    # What this deliberately does NOT wait for: an async guardrail review still
-    # in flight. `_entity_review_blocked` is false while a submission sits at
-    # `pending_llm`, so the author can install their own Private bundle the
-    # moment they upload it rather than being locked out of their own Stack for
-    # the duration of a review that, for a Private entity, gates nobody else's
-    # access. What makes that safe is that install is not a grant: the serve
-    # chokepoint (``user_store_installs.list_for_user``) re-evaluates both
-    # conditions on EVERY read, so a bundle the review goes on to block stops
-    # being served without this row needing to be removed.
     _status = entity.get("visibility_status")
     if (
         _status != "approved"
         and not is_own_unflagged_private(entity, user["id"])
         and not is_user_admin(user["id"], conn)
-        # A group the entity was granted to installs it like anyone else. The
-        # same review conditions still apply at the serve chokepoint, which
-        # re-evaluates them on every read — a grant widens who may install,
-        # never what a blocked bundle is allowed to do.
         and not (
             _status == "hidden"
             and _is_granted(entity_id, user, conn)
@@ -4600,6 +4578,28 @@ async def install_entity(
     # that kind of row (its own endpoint, same control) — so it ticks the same
     # onboarding milestone as /api/stack/subscribe.
     mark_journey(user.get("id"), stack_setup_done=True)
+
+
+def uninstall_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> None:
+    """The mutation body of ``DELETE /entities/{entity_id}/install`` — see
+    :func:`install_store_entity`'s docstring for why this is extracted."""
+    if entity_id in required_store_entity_ids(user["id"], conn):
+        raise HTTPException(status_code=409, detail="entity_required")
+    installs = user_store_installs_repo()
+    deleted = installs.uninstall(user["id"], entity_id)
+    if deleted:
+        store_entities_repo().bump_install_count(entity_id, -1)
+        _audit(conn, user["id"], "store.entity.uninstall", entity_id)
+        _invalidate_etag()
+
+
+@router.post("/entities/{entity_id}/install", response_model=InstallResponse)
+async def install_entity(
+    entity_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    install_store_entity(entity_id, user, conn)
     return InstallResponse(entity_id=entity_id, installed=True)
 
 
@@ -4609,18 +4609,7 @@ async def uninstall_entity(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    # Required ("In stack, locked") items cannot be removed by the person they
-    # were required of — that is what the lock on the card means. Admins are NOT
-    # exempt: Required is about what a member must carry, not about what they may
-    # see, so the way out is for an admin to downgrade the grant to 'available'.
-    if entity_id in required_store_entity_ids(user["id"], conn):
-        raise HTTPException(status_code=409, detail="entity_required")
-    installs = user_store_installs_repo()
-    deleted = installs.uninstall(user["id"], entity_id)
-    if deleted:
-        store_entities_repo().bump_install_count(entity_id, -1)
-        _audit(conn, user["id"], "store.entity.uninstall", entity_id)
-        _invalidate_etag()
+    uninstall_store_entity(entity_id, user, conn)
 
 
 # ---------------------------------------------------------------------------

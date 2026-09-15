@@ -358,3 +358,109 @@ def test_show_not_found_under_json_is_error_message_shape(monkeypatch):
     assert result.exit_code == 1
     body = json.loads(result.stdout)
     assert body == {"error": "not_found", "message": "Not found. List what you can reach: agnes library list"}
+
+
+def test_add_prints_the_resulting_state(monkeypatch):
+    row = {
+        "key": "plugin:sales",
+        "kind": "plugin",
+        "id": "sales",
+        "name": "Sales",
+        "description": "",
+        "backing": {"service": "marketplace", "type": "plugin"},
+        "owner": {"kind": "me", "label": "You", "name": None, "is_me": True},
+        "sharing": {"kind": "private", "label": "Private"},
+        "access": {
+            "member": True,
+            "requirement": "available",
+            "label": "Your agents use this",
+            "actions": {
+                "add": {"available": False, "reason": "already_member", "label": None},
+                "remove": {"available": True, "reason": None, "label": "Remove"},
+            },
+        },
+        "detail_path": "/library/sales",
+    }
+    monkeypatch.setattr("cli.commands.library.api_post_json", lambda path, payload: {"row": row})
+    result = runner.invoke(app, ["library", "add", "plugin", "sales"])
+    assert result.exit_code == 0, result.stdout
+    assert "your agents use this" in result.stdout
+
+
+def test_add_under_json_emits_the_row_verbatim(monkeypatch):
+    row = {"kind": "files", "id": "c1", "name": "Docs", "access": {"member": True}}
+    seen = {}
+
+    def _post(path, payload):
+        seen["path"] = path
+        seen["payload"] = payload
+        return {"row": row}
+
+    monkeypatch.setattr("cli.commands.library.api_post_json", _post)
+    result = runner.invoke(app, ["library", "add", "files", "c1", "--json"])
+    assert result.exit_code == 0, result.stdout
+    assert seen["path"] == "/api/library/files/c1/membership"
+    assert json.loads(result.stdout) == {"row": row}
+
+
+def test_remove_prints_the_resulting_state(monkeypatch):
+    row = {
+        "kind": "files",
+        "id": "c1",
+        "name": "Docs",
+        "access": {"member": False},
+    }
+    seen = {}
+
+    def _delete(path):
+        seen["path"] = path
+        return {"row": row}
+
+    monkeypatch.setattr("cli.commands.library.api_delete", _delete)
+    result = runner.invoke(app, ["library", "remove", "files", "c1"])
+    assert result.exit_code == 0, result.stdout
+    assert seen["path"] == "/api/library/files/c1/membership"
+    assert "not in your agents' stack" in result.stdout
+
+
+def test_unsupported_action_is_reported_not_swallowed(monkeypatch):
+    from cli.v2_client import V2ClientError
+
+    def _raise(path, payload):
+        raise V2ClientError(
+            status_code=409,
+            body={
+                "detail": {
+                    "error": "unsupported_action",
+                    "reason": "unsupported_kind",
+                    "message": "This row does not offer that action.",
+                }
+            },
+        )
+
+    monkeypatch.setattr("cli.commands.library.api_post_json", _raise)
+    result = runner.invoke(app, ["library", "add", "data_app", "reports"])
+    assert result.exit_code == 1
+    assert "unsupported" in (result.stdout + result.stderr).lower()
+
+
+def test_remove_unsupported_action_under_json(monkeypatch):
+    from cli.v2_client import V2ClientError
+
+    def _raise(path):
+        raise V2ClientError(
+            status_code=409,
+            body={
+                "detail": {
+                    "error": "unsupported_action",
+                    "reason": "required_by_admin",
+                    "message": "This row does not offer that action.",
+                }
+            },
+        )
+
+    monkeypatch.setattr("cli.commands.library.api_delete", _raise)
+    result = runner.invoke(app, ["library", "remove", "memory_domain", "onboarding", "--json"])
+    assert result.exit_code == 1
+    body = json.loads(result.stdout)
+    assert body == {"error": "unsupported_action", "message": "This row does not offer that action."}

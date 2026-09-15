@@ -2094,26 +2094,14 @@ async def flea_detail(
     )
 
 
-@router.post(
-    "/curated/{marketplace_id}/{plugin_name}/install",
-    response_model=InstallActionResponse,
-)
-async def curated_install(
-    marketplace_id: str,
-    plugin_name: str,
-    _user: dict = Depends(
-        require_resource_access(
-            ResourceType.MARKETPLACE_PLUGIN,
-            "{marketplace_id}/{plugin_name}",
-        )
-    ),
-    user: dict = Depends(get_current_user),
-):
-    """Subscribe the caller to a curated plugin (Model B opt-in).
-
-    Idempotent — repeated calls are no-ops. The plugin must exist in
-    ``marketplace_plugins``; otherwise 404. The RBAC guard already ensured
-    the caller is allowed to install.
+def install_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) -> None:
+    """The mutation body of ``POST /curated/{marketplace_id}/{plugin_name}/
+    install`` — see the route's own former docstring. Extracted so
+    ``app.api.library``'s membership dispatch (spec §5.2, ``agnes library
+    add``) can call the SAME service function in-process for a curated
+    `plugin` row; the RBAC check the route's own dependency performs
+    (``require_resource_access(MARKETPLACE_PLUGIN, ...)``) is re-run by the
+    dispatcher itself before calling this, the same guard, never a new one.
     """
     # Backend-aware: marketplace_plugins lives in Postgres on a PG-backed
     # instance; a raw DuckDB read here would 404 every plugin that exists.
@@ -2138,24 +2126,12 @@ async def curated_install(
     # successful call, not just the first insert, so readers who installed
     # before this existed tick the step on their next install.
     mark_journey(user.get("id"), stack_setup_done=True)
-    return InstallActionResponse(installed=True)
 
 
-@router.delete(
-    "/curated/{marketplace_id}/{plugin_name}/install",
-    status_code=204,
-)
-async def curated_uninstall(
-    marketplace_id: str,
-    plugin_name: str,
-    _user: dict = Depends(
-        require_resource_access(
-            ResourceType.MARKETPLACE_PLUGIN,
-            "{marketplace_id}/{plugin_name}",
-        )
-    ),
-    user: dict = Depends(get_current_user),
-):
+def uninstall_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) -> None:
+    """The mutation body of ``DELETE /curated/{marketplace_id}/{plugin_name}/
+    install`` — see :func:`install_curated_plugin`'s docstring for why this
+    is extracted."""
     # ONE guard, not two. A `cannot_uninstall_system_plugin` 409 for
     # `marketplace_plugins.is_system` used to precede this and refuse the
     # same plugins for the same reason; the flag is now a required
@@ -2182,6 +2158,49 @@ async def curated_uninstall(
             f"plugin:{marketplace_id}/{plugin_name}",
         )
         _invalidate_etag()
+
+
+@router.post(
+    "/curated/{marketplace_id}/{plugin_name}/install",
+    response_model=InstallActionResponse,
+)
+async def curated_install(
+    marketplace_id: str,
+    plugin_name: str,
+    _user: dict = Depends(
+        require_resource_access(
+            ResourceType.MARKETPLACE_PLUGIN,
+            "{marketplace_id}/{plugin_name}",
+        )
+    ),
+    user: dict = Depends(get_current_user),
+):
+    """Subscribe the caller to a curated plugin (Model B opt-in).
+
+    Idempotent — repeated calls are no-ops. The plugin must exist in
+    ``marketplace_plugins``; otherwise 404. The RBAC guard already ensured
+    the caller is allowed to install.
+    """
+    install_curated_plugin(marketplace_id, plugin_name, user)
+    return InstallActionResponse(installed=True)
+
+
+@router.delete(
+    "/curated/{marketplace_id}/{plugin_name}/install",
+    status_code=204,
+)
+async def curated_uninstall(
+    marketplace_id: str,
+    plugin_name: str,
+    _user: dict = Depends(
+        require_resource_access(
+            ResourceType.MARKETPLACE_PLUGIN,
+            "{marketplace_id}/{plugin_name}",
+        )
+    ),
+    user: dict = Depends(get_current_user),
+):
+    uninstall_curated_plugin(marketplace_id, plugin_name, user)
 
 
 # ---------------------------------------------------------------------------

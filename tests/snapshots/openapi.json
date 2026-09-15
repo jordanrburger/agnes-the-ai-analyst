@@ -50593,6 +50593,148 @@
         ]
       }
     },
+    "/api/library/{kind}/{item_id}/membership": {
+      "delete": {
+        "description": "Remove a Library row from the caller's default agent's stack (spec\n\u00a75.2) \u2014 the mirror of `add_library_membership`. `200` in every case:\na row that was already not a member is returned unchanged (idempotent),\nsame as a row this call actually removed membership from.",
+        "operationId": "remove_library_membership_api_library__kind___item_id__membership_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Library Membership",
+        "tags": [
+          "library"
+        ]
+      },
+      "post": {
+        "description": "Add a Library row to the caller's default agent's stack (spec \u00a75.2).\n\nDispatches per `LIBRARY_DISPATCH` to the SAME service the specialist\nendpoint uses, then RE-READS the row and returns the authoritative\nresult \u2014 never the request's own optimistic guess. `201` when this call\nactually changed membership; `200` when the row was already a member\n(idempotent, no change made).",
+        "operationId": "add_library_membership_api_library__kind___item_id__membership_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Library Membership",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/marketplace/categories": {
       "get": {
         "description": "Per-tab category list with non-zero counts.\n\nSource of categories: union of ``STORE_CATEGORIES`` and any non-empty\n``marketplace_plugins.category`` values in the caller's RBAC scope.\nCategories with zero matching items are omitted (the frontend hides\nthem this way).\n\n``browse`` (v104, the unified shelf) sums BOTH sources so the category rail\nannotates the same result set the grid renders.",
