@@ -1409,7 +1409,12 @@ def test_client_disconnect_mid_tick_cancels_the_pending_frame_task_and_releases_
     from app.api import agent_sessions
     from app.coordination.factory import coordination
 
-    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    # Heartbeat kept LONG (not the 0.02 s used elsewhere in this file) so no
+    # `: keepalive` tick fires within the test's sleep window — a fired
+    # keepalive would resolve `driver` with a comment chunk instead of
+    # leaving it pending on the sink's own hung `__anext__()`, which is
+    # exactly the task this test needs to catch leaking.
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 1000.0)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 1000.0)
     monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 1000.0)
 
@@ -1462,4 +1467,197 @@ def test_client_disconnect_mid_tick_cancels_the_pending_frame_task_and_releases_
 
     assert sink.anext_cancelled, "the pending aiter.__anext__() task leaked past the client disconnect"
     assert manager.detached == ["sess-disconnect"]
+    assert coordination().lease_owner(lock_key) is None
+
+
+def test_the_stream_emits_keepalive_comments_while_waiting(env, monkeypatch):
+    """A 320 s CLI read timeout and any proxy in between need bytes on the
+    wire. A comment line is transport liveness only — it is NEVER runner
+    progress, so it does not reset the idle allowance (spec Decision 7)."""
+    from app.api import agent_sessions
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.3)
+
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, FakeManager(stall_after_ready=True))
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert r.text.count(": keepalive") >= 2
+    # Heartbeats did NOT keep the stalled turn alive forever.
+    assert '"code": "idle_timeout"' in r.text
+
+
+def test_the_cli_sse_parser_ignores_keepalive_comments(env, monkeypatch):
+    """The comment must be invisible to `cli/client.py::api_post_sse`, which
+    only folds `data:` lines into a record and dispatches on the blank line."""
+    import httpx
+
+    import cli.client as client_mod
+
+    body = b': keepalive\n\nid: s1:1\nevent: RUN_STARTED\ndata: {"type": "RUN_STARTED"}\n\n: keepalive\n\n'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(
+        client_mod,
+        "get_client",
+        lambda timeout=30.0: httpx.Client(transport=httpx.MockTransport(handler), base_url="http://test"),
+    )
+    events = list(client_mod.api_post_sse("/x", json={}, with_ids=True))
+    assert events == [{"id": "s1:1", "event": {"type": "RUN_STARTED"}}]
+
+
+def test_a_pending_card_stretches_the_idle_allowance(env, monkeypatch):
+    """A card's own `timeout_seconds` can exceed the idle window, and a turn
+    waiting on a human is not a wedged turn. The allowance becomes the LATEST
+    pending deadline and is never shortened below `_IDLE_TIMEOUT_S` — two
+    overlapping cards keep the later one's deadline (spec Decision 7)."""
+    from app.api import agent_sessions
+
+    now = 1000.0
+    deadlines: dict[str, float] = {}
+    for event in (
+        {"type": "APPROVAL_REQUEST", "request_id": "a1", "timeout_seconds": 120},
+        {"type": "QUESTION_REQUEST", "request_id": "q1", "timeout_seconds": 600},
+    ):
+        agent_sessions._track_pending_request(deadlines, event, now)
+    assert set(deadlines) == {"a1", "q1"}
+    # 600 + 30 grace, measured from `now`.
+    assert agent_sessions._idle_allowance(deadlines, now) == pytest.approx(630.0)
+
+    # Retiring the long one falls back to the short one — still above the
+    # default floor only if it exceeds it, which 150 s does not.
+    agent_sessions._track_pending_request(deadlines, {"type": "QUESTION_RESOLVED", "request_id": "q1"}, now)
+    assert agent_sessions._idle_allowance(deadlines, now) == agent_sessions._IDLE_TIMEOUT_S
+
+    agent_sessions._track_pending_request(deadlines, {"type": "APPROVAL_RESOLVED", "request_id": "a1"}, now)
+    assert deadlines == {}
+    assert agent_sessions._idle_allowance(deadlines, now) == agent_sessions._IDLE_TIMEOUT_S
+
+
+def test_the_allowance_is_never_shortened_below_the_default(env, monkeypatch):
+    from app.api import agent_sessions
+
+    deadlines = {"a1": 1000.0}  # already in the past relative to `now`
+    assert agent_sessions._idle_allowance(deadlines, 5000.0) == agent_sessions._IDLE_TIMEOUT_S
+
+
+def test_a_card_with_no_timeout_seconds_uses_the_default_window(env, monkeypatch):
+    from app.api import agent_sessions
+
+    deadlines: dict[str, float] = {}
+    agent_sessions._track_pending_request(deadlines, {"type": "APPROVAL_REQUEST", "request_id": "a1"}, 0.0)
+    assert deadlines["a1"] == pytest.approx(agent_sessions._IDLE_TIMEOUT_S + agent_sessions._HITL_GRACE_S)
+
+
+def test_a_stalled_turn_with_a_pending_card_still_times_out_eventually(env, monkeypatch):
+    """Bounded lateness, not unbounded patience: `timeout_seconds + 30`."""
+    from app.api import agent_sessions
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(agent_sessions, "_HITL_GRACE_S", 0.05)
+
+    class _CardThenSilence(FakeManager):
+        async def attach(self, chat_id, sink, is_primary: bool = True) -> None:
+            self.attached.append(chat_id)
+            await sink.send_json({"type": "ready", "id": f"{chat_id}:1", "seq": 1})
+            await sink.send_json(
+                {
+                    "type": "approval_request",
+                    "request_id": "appr-1",
+                    "tool": "Bash",
+                    "command": "ls",
+                    "reason": "r",
+                    "timeout_seconds": 0.2,
+                    "id": f"{chat_id}:2",
+                    "seq": 2,
+                }
+            )
+
+    session_id = _create_session(env, monkeypatch)
+    manager = _CardThenSilence()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi", "interactive": True},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert "event: APPROVAL_REQUEST" in r.text
+    assert '"code": "idle_timeout"' in r.text
+    assert manager.detached == [session_id]
+
+
+def test_the_sink_async_generator_is_closed_on_teardown(monkeypatch):
+    """`_event_stream` must `aclose()` the sink's own `__aiter__()` generator
+    on every exit path rather than leaving it suspended at its last `yield`
+    for GC/asyncgen-finalizer hooks to clean up eventually (Task 6 re-review
+    finding 4). Cheap, discriminating check: wrap a real async generator so
+    `aclose()` calls are recorded, drive one frame through, then let the
+    stream finish via `StopAsyncIteration` and assert `aclose` was called."""
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    lock_key = "agent-session-turn:aclose-test"
+    lock_holder = "holder-1"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
+
+    aclose_calls: list[bool] = []
+
+    async def _frames():
+        yield {"type": "ready", "id": "s1:1", "seq": 1}
+
+    class RecordingAiter:
+        """`sink.__aiter__()` returns this wrapper around a real async
+        generator, so the underlying generator's own `aclose()` is what gets
+        recorded — exactly the object `_event_stream` must close."""
+
+        def __init__(self, gen):
+            self._gen = gen
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return await self._gen.__anext__()
+
+        async def aclose(self):
+            aclose_calls.append(True)
+            await self._gen.aclose()
+
+    class Sink:
+        def __aiter__(self):
+            return RecordingAiter(_frames())
+
+    class RecordingManager:
+        def __init__(self):
+            self.detached: list[str] = []
+
+        async def detach_sink(self, session_id, sink) -> None:
+            self.detached.append(session_id)
+
+    manager = RecordingManager()
+
+    async def _drive():
+        events = []
+        async for chunk in agent_sessions._event_stream(manager, "sess-aclose", Sink(), lock_key, lock_holder):
+            events.append(chunk)
+        return events
+
+    events = asyncio.run(_drive())
+
+    assert any(b"RUN_STARTED" in e for e in events)
+    assert aclose_calls == [True], "the sink's async generator must be aclose()'d on teardown"
+    assert manager.detached == ["sess-aclose"]
     assert coordination().lease_owner(lock_key) is None

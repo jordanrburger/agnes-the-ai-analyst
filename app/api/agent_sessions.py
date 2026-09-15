@@ -40,6 +40,13 @@ explicitly. A turn that never emits a terminal frame (`RUN_FINISHED`/
 `RUN_ERROR`) would otherwise hang the response forever; `_IDLE_TIMEOUT_S`
 bounds the wait between frames and forces a terminal `RUN_ERROR` instead.
 
+While waiting the response emits a `: keepalive` SSE comment every
+`_SSE_HEARTBEAT_S` — transport liveness for proxies and the CLI's 320 s read
+timeout, never runner progress. A turn holding a human-input card stretches
+its idle allowance to that card's own `timeout_seconds` plus `_HITL_GRACE_S`,
+tracked per `request_id` so overlapping cards each keep their own deadline,
+and never shortened below `_IDLE_TIMEOUT_S`.
+
 Concurrency: a per-session turn lock (`coordination().lease_acquire`, the
 same primitive `app.api.chat`'s WS ticket store and `app.chat.routing`'s
 routing leases use) rejects a second concurrent `POST .../messages` for the
@@ -147,12 +154,57 @@ _TURN_LOCK_RENEW_S = 60.0
 #: validity remain.
 _TURN_LOCK_RENEW_GRACE_S = _TURN_LOCK_TTL_S
 
-#: How often `_event_stream` wakes while waiting for a frame — the upper bound
-#: on how long a renewal or an idle check can be late, and (from Task 7) the
-#: cadence of the `: keepalive` comment. The wait is never longer than the
-#: remaining idle allowance either, so a short `_IDLE_TIMEOUT_S` (tests) still
-#: times out promptly.
+#: How often the stream wakes while waiting for a frame, and therefore how
+#: often a `: keepalive` comment goes out. Comfortably inside the CLI's 320 s
+#: SSE read timeout (`cli/client.py::_SSE_READ_TIMEOUT_S`) and inside any
+#: sane proxy idle timeout. A comment is TRANSPORT liveness only and never
+#: counts as runner progress — it does not touch the idle allowance
+#: (spec Decision 7).
 _SSE_HEARTBEAT_S = 15.0
+
+#: Slack allowed on top of a pending card's own `timeout_seconds` before the
+#: stream gives up on it. The gate resolves the card at its timeout and the
+#: resolution then has to travel manager -> sink -> here; 30 s covers that
+#: hop without letting a runner that died mid-card hang the response
+#: indefinitely. Worst case a stalled runner holding a card is detected
+#: `timeout_seconds + 30` s late — bounded, and by construction.
+_HITL_GRACE_S = 30.0
+
+
+def _idle_allowance(deadlines: dict[str, float], now: float) -> float:
+    """How long this stream may go without a frame, right now.
+
+    `max(_IDLE_TIMEOUT_S, latest pending deadline - now)` — never SHORTER
+    than the default window: a card whose deadline has already passed (its
+    resolution is in flight, or was lost) must not tighten the timeout below
+    what a card-free turn gets.
+    """
+    if not deadlines:
+        return _IDLE_TIMEOUT_S
+    return max(_IDLE_TIMEOUT_S, max(deadlines.values()) - now)
+
+
+def _track_pending_request(deadlines: dict[str, float], event: dict, now: float) -> None:
+    """Record or retire one human-input card's monotonic deadline.
+
+    Keyed by `request_id` rather than a single "a card is open" flag, so two
+    OVERLAPPING cards (an approval raised while a question is still pending)
+    each keep their own deadline and retiring one does not shorten the other.
+    A card with no usable `timeout_seconds` falls back to the default idle
+    window rather than to no bound at all.
+    """
+    request_id = event.get("request_id")
+    if not isinstance(request_id, str) or not request_id:
+        return
+    etype = event["type"]
+    if etype in ("APPROVAL_REQUEST", "QUESTION_REQUEST"):
+        timeout = event.get("timeout_seconds")
+        seconds = (
+            float(timeout) if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) else _IDLE_TIMEOUT_S
+        )
+        deadlines[request_id] = now + seconds + _HITL_GRACE_S
+    elif etype in ("APPROVAL_RESOLVED", "QUESTION_RESOLVED"):
+        deadlines.pop(request_id, None)
 
 
 async def _renew_turn_lease(lock_key: str, lock_holder: str) -> bool:
@@ -408,12 +460,17 @@ async def _event_stream(
     # generator start). A failed renewal does not move this forward, so it is
     # the clock `_TURN_LOCK_RENEW_GRACE_S` measures against (finding 3).
     last_renew_ok_at = loop.time()
+    # Open human-input cards, keyed by request_id -> monotonic deadline
+    # (`_track_pending_request`). Stretches the idle allowance while a card
+    # is open; never shortens it below `_IDLE_TIMEOUT_S` (spec Decision 7).
+    pending_requests: dict[str, float] = {}
     try:
         while True:
             if pending is None:
                 pending = asyncio.ensure_future(aiter.__anext__())
             now = loop.time()
-            wait_s = min(_SSE_HEARTBEAT_S, max(0.0, last_frame_at + _IDLE_TIMEOUT_S - now))
+            allowance = _idle_allowance(pending_requests, now)
+            wait_s = min(_SSE_HEARTBEAT_S, max(0.0, last_frame_at + allowance - now))
             done, _ = await asyncio.wait({pending}, timeout=wait_s)
             now = loop.time()
 
@@ -433,12 +490,15 @@ async def _event_stream(
                     break
 
             if not done:
-                if now - last_frame_at >= _IDLE_TIMEOUT_S:
+                if now - last_frame_at >= _idle_allowance(pending_requests, now):
                     yield sse_bytes(
                         {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
                         None,
                     )
                     break
+                # Transport liveness only — `last_frame_at` is untouched, so
+                # this never resets the idle allowance (spec Decision 7).
+                yield b": keepalive\n\n"
                 continue
             task, pending = pending, None
             try:
@@ -449,6 +509,7 @@ async def _event_stream(
             event = frame_to_agui(frame)
             if event is None:
                 continue
+            _track_pending_request(pending_requests, event, last_frame_at)
             yield sse_bytes(event, frame.get("id"))
             # Re-stamped after the yield returns: the idle clock should
             # measure time waiting on the SINK, not time a slow consumer
@@ -465,13 +526,17 @@ async def _event_stream(
             # destroyed but it is pending" / "exception was never retrieved"
             # shutdown noise review finding 4 flags. This is cleanup only:
             # any outcome here must not mask why the generator is exiting.
-            with contextlib.suppress(BaseException):
+            # Narrowed to (CancelledError, Exception) rather than bare
+            # BaseException: a real interpreter-shutdown signal (e.g.
+            # KeyboardInterrupt) must still propagate out of cleanup, not be
+            # swallowed silently (Task 6 re-review).
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await pending
         # The sink's own async generator (`sink.__aiter__()`) is otherwise
         # left suspended at its `yield` on every non-StopAsyncIteration exit
         # path, relying on GC/asyncgen-finalizer hooks to close it. Close it
         # explicitly instead (finding 4).
-        with contextlib.suppress(BaseException):
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await aiter.aclose()
         try:
             await manager.detach_sink(session_id, sink)
