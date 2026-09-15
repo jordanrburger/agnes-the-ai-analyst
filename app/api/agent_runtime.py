@@ -985,6 +985,7 @@ async def list_agent_runs(
     slug: str,
     status: Optional[str] = None,
     trigger_kind: Optional[str] = None,
+    trigger_ref: Optional[str] = None,
     limit: int = 50,
     cursor: Optional[str] = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
@@ -993,7 +994,11 @@ async def list_agent_runs(
 
     One list rather than a page per trigger kind, because "how did it go" is
     the same question whatever started the run; `trigger_kind` is a filter,
-    not a separate surface.
+    not a separate surface. `trigger_ref` narrows further to ONE cause — the
+    runs a single schedule produced, which is what the activity view asks for
+    when a row is opened. Deliberately unvalidated: it is a foreign id, so an
+    unknown one is an empty page rather than a 400, the same way an unknown
+    agent id would be.
 
     Keyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a
     run opened mid-scroll cannot shift the page boundary and hide a row.
@@ -1020,6 +1025,7 @@ async def list_agent_runs(
         principal.agent["id"],
         status=status,
         trigger_kind=trigger_kind,
+        trigger_ref=trigger_ref,
         limit=page_size + 1,
         before_started_at=before_started_at,
         before_id=before_id,

@@ -63799,7 +63799,7 @@
     },
     "/api/v1/agents/{slug}/runs": {
       "get": {
-        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
+        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
         "operationId": "list_agent_runs_api_v1_agents__slug__runs_get",
         "parameters": [
           {
@@ -63841,6 +63841,22 @@
                 }
               ],
               "title": "Trigger Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trigger_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trigger Ref"
             }
           },
           {

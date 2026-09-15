@@ -303,6 +303,7 @@ class AgentRunsPgRepository:
         *,
         status: str | None = None,
         trigger_kind: str | None = None,
+        trigger_ref: str | None = None,
         limit: int = 50,
         before_started_at: datetime | None = None,
         before_id: str | None = None,
@@ -325,6 +326,15 @@ class AgentRunsPgRepository:
         if trigger_kind:
             clauses.append("trigger_kind = :trigger_kind")
             params["trigger_kind"] = trigger_kind
+        if trigger_ref:
+            # Narrows to one CAUSE — the runs a single schedule produced,
+            # which is what "how has this schedule been doing" means. Callers
+            # pair it with `trigger_kind` because the ref's namespace is the
+            # kind (a schedule id for `schedule`, a session id for
+            # `delegation`); matching on the ref alone would be trusting two
+            # id spaces never to collide.
+            clauses.append("trigger_ref = :trigger_ref")
+            params["trigger_ref"] = trigger_ref
         if before_started_at is not None and before_id is not None:
             clauses.append("(started_at, id) < (:before_started_at, :before_id)")
             params["before_started_at"] = before_started_at

@@ -318,3 +318,68 @@ class TestListing:
         assert repo.delete_for_agent("ag_1") == 2
         assert repo.get("run_1") is None
         assert repo.get("run_keep") is not None
+
+
+def test_list_for_agent_filters_to_one_trigger_ref(repo):
+    """"How has THIS schedule been doing" — the activity view's expanded row.
+
+    Paired with `trigger_kind` by callers because the ref's namespace is the
+    kind: a schedule id for `schedule`, a session id for `delegation`.
+    """
+    for i, (ref, kind) in enumerate([("sched_a", "schedule"), ("sched_b", "schedule"), (None, "manual")]):
+        repo.open_run(
+            id=f"run_{i}",
+            agent_id="a1",
+            owner_user_id="u1",
+            trigger_kind=kind,
+            trigger_ref=ref,
+            prompt="p",
+            started_at=datetime(2026, 3, 15, 6, i, tzinfo=UTC),
+        )
+
+    rows = repo.list_for_agent("a1", trigger_kind="schedule", trigger_ref="sched_a")
+
+    assert [r["id"] for r in rows] == ["run_0"]
+    assert repo.list_for_agent("a1", trigger_ref="no-such-schedule") == []
+
+
+def test_latest_for_trigger_returns_the_newest_run_a_schedule_caused(repo):
+    """What "did it work last time" reads. Ordered by the same
+    `(started_at, id)` pair as every other read, so "newest" means one thing —
+    and the tiebreak matters, because a sweep dispatching two ticks inside one
+    second would otherwise return an arbitrary one of them."""
+    for i in range(3):
+        repo.open_run(
+            id=f"run_{i}",
+            agent_id="a1",
+            owner_user_id="u1",
+            trigger_kind="schedule",
+            trigger_ref="sched_a",
+            prompt="p",
+            started_at=datetime(2026, 3, 15, 6, i, tzinfo=UTC),
+        )
+
+    latest = repo.latest_for_trigger("schedule", "sched_a")
+
+    assert latest is not None and latest["id"] == "run_2"
+
+
+def test_latest_for_trigger_does_not_match_across_kinds(repo):
+    """A schedule id and a session id are different namespaces; matching on
+    the ref alone would trust them never to collide."""
+    repo.open_run(
+        id="run_d",
+        agent_id="a1",
+        owner_user_id="u1",
+        trigger_kind="delegation",
+        trigger_ref="shared_id",
+        prompt="p",
+        started_at=datetime(2026, 3, 15, 6, 0, tzinfo=UTC),
+    )
+
+    assert repo.latest_for_trigger("schedule", "shared_id") is None
+    assert repo.latest_for_trigger("delegation", "shared_id") is not None
+
+
+def test_latest_for_trigger_is_none_when_nothing_has_run(repo):
+    assert repo.latest_for_trigger("schedule", "never_fired") is None
