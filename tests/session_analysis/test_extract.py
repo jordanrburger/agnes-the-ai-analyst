@@ -78,12 +78,17 @@ def test_happy_path_produces_a_full_row():
 
 
 def test_system_prompt_is_passed_separately_from_the_transcript():
+    # A nonsense token that could not occur in a prompt template: if it
+    # leaked into the system channel, that would mean transcript CONTENT
+    # reached the instructions channel rather than the data channel.
+    marker = "xk7q9-zzyzx-nonce-4471"
     fake = FakeExtractor()
-    extract_facets(_record(), fake, model="m1")
+    extract_facets(_record(transcript=f"user: {marker}\nassistant: 42"), fake, model="m1")
     call = fake.calls[0]
     assert call["system"], "system prompt must be supplied via the system channel"
     assert "BEGIN TRANSCRIPT" in call["prompt"]
-    assert "BEGIN TRANSCRIPT" not in call["system"]
+    assert marker in call["prompt"]
+    assert marker not in call["system"]
 
 
 def test_call_is_tagged_for_the_llm_cost_ledger():
