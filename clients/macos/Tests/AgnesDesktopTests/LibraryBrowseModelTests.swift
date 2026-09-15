@@ -134,6 +134,27 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertNil(model.errorMessage)
   }
 
+  /// Fix round 1, Important 6 (same gap as `AgentsBrowseModel`): `invalidate()`
+  /// must fence an in-flight `refresh` from the OLD workspace, so its answer
+  /// — arriving after the switch — cannot land under the new one (spec 3.9:
+  /// "a CLI configuration switch can never mix workspaces").
+  func testInvalidateFencesAnInFlightRefresh() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResult = .success(
+      try AgnesCLIOutputParser.parseLibraryList(CLIFixture.text("handauthored_library_list")))
+    let model = LibraryBrowseModel(cli: cli)
+    cli.blockNextLibraryList()
+
+    let inFlight = Task { await model.refresh(executable: executable) }
+    await cli.waitUntilLibraryListIsBlocked()
+
+    model.invalidate()
+    cli.resumeLibraryList()
+    await inFlight.value
+
+    XCTAssertNil(model.model, "the superseded workspace's library must not land after invalidate()")
+  }
+
   /// A native search result names a row by its stable cross-kind key; the
   /// Library screen jumps to the right tab and opens the same detail sheet
   /// a row click would (spec 5.9's native-open target).

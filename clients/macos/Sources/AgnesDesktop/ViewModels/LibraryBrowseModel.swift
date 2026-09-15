@@ -263,7 +263,12 @@ public final class LibraryBrowseModel: ObservableObject {
     }
   }
 
+  /// Fix round 1, Important 6 (Agents task review; same gap here): bumps the
+  /// sequence so an in-flight `refresh` from before a workspace switch is
+  /// discarded as superseded when it lands, rather than publishing the OLD
+  /// workspace's list under the new one (spec 3.9).
   public func invalidate() {
+    latestRefreshSequence += 1
     model = nil
     detail = nil
     presentedRow = nil

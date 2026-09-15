@@ -36,8 +36,17 @@ public struct AgentCounts: Decodable, Equatable, Sendable {
 public struct AgentOwnership: Decodable, Equatable, Sendable {
   /// `mine` | `shared` | `default`; kept as a String so an unknown value
   /// degrades to "no trailing control" rather than failing the whole list.
+  /// Fix round 1, Important 1: a missing/unrecognised `kind` must NOT be
+  /// guessed as `"mine"` — that would hand a card it does not actually own
+  /// Manage/Delete controls. `unknownKind` (empty string, never a real wire
+  /// value) is the sentinel both a missing field and a missing `ownership`
+  /// object (`.empty`) decode to; every switch on `kind` treats it the same
+  /// as any other value it does not recognise — no trailing control.
   public let kind: String
   public let ownerName: String?
+
+  /// Sentinel for "the server did not say" — never a real wire value.
+  public static let unknownKind = ""
 
   public init(kind: String, ownerName: String?) {
     self.kind = kind
@@ -46,13 +55,13 @@ public struct AgentOwnership: Decodable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    kind = c.value(.kind, default: "mine")
+    kind = c.value(.kind, default: AgentOwnership.unknownKind)
     ownerName = try? c.decodeIfPresent(String.self, forKey: .ownerName)
   }
 
   enum CodingKeys: String, CodingKey { case kind, ownerName }
 
-  public static let empty = AgentOwnership(kind: "mine", ownerName: nil)
+  public static let empty = AgentOwnership(kind: AgentOwnership.unknownKind, ownerName: nil)
 }
 
 public struct AgentManagementAction: Decodable, Equatable, Sendable {

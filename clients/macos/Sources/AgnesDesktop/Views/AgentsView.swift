@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// The Agents screen (spec 3.4): header, "+ New agent", Ready and Drafts
-/// bands of cards, an empty state, and browser-located management. The
-/// desktop never mutates an agent — every card either opens a chat
-/// (`ChatModel.openNew(agentSlug:)`) or jumps to the web builder
+/// The Agents screen (spec 3.4): header, Ready and Drafts bands of cards led
+/// by a dashed "+ New agent" card, an empty state, and browser-located
+/// management. The desktop never mutates an agent — every card either opens
+/// a chat (`ChatModel.openNew(agentSlug:)`) or jumps to the web builder
 /// (`WebLinkOpener`).
 struct AgentsView: View {
   @ObservedObject var model: AgentsBrowseModel
@@ -38,29 +38,19 @@ struct AgentsView: View {
     }
   }
 
+  // Fix round 1, Important 3: "+ New agent" is no longer a header button —
+  // web evidence §4 (`agents.html::newCard`/`group`) is explicit that it is
+  // the first CARD of whichever band renders first, not a toolbar action.
   private var header: some View {
-    HStack(alignment: .firstTextBaseline) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(Vocabulary.agentsTitle)
-          .font(.system(size: 27, weight: .bold))
-          .foregroundStyle(AgnesTheme.text)
-        Text(Vocabulary.agentsLede)
-          .font(.system(size: 14))
-          .foregroundStyle(AgnesTheme.textSecondary)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      Spacer(minLength: AgnesTheme.spacing)
-      newAgentButton
+    VStack(alignment: .leading, spacing: 6) {
+      Text(Vocabulary.agentsTitle)
+        .font(.system(size: 27, weight: .bold))
+        .foregroundStyle(AgnesTheme.text)
+      Text(Vocabulary.agentsLede)
+        .font(.system(size: 14))
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
-  }
-
-  private var newAgentButton: some View {
-    Button {
-      openBuilder(path: Vocabulary.Path.agentsNew)
-    } label: {
-      Text(Vocabulary.agentsNew)
-    }
-    .buttonStyle(AgnesPrimaryButtonStyle())
   }
 
   @ViewBuilder
@@ -72,18 +62,29 @@ struct AgentsView: View {
         ProgressView().controlSize(.large)
       }
       .frame(maxWidth: .infinity, minHeight: 220)
-    } else if let error = model.errorMessage {
+    } else if let error = model.errorMessage, model.isEmpty {
       // Distinct from "no agents yet" (spec 3.4): a load failure must never
-      // read as an empty library of agents.
+      // read as an empty library of agents. Fix round 1, Important 4: this
+      // full-pane state only applies while nothing has loaded yet — the
+      // `model.isEmpty` guard mirrors `LibraryView`'s `model.model == nil`.
       errorState(error)
     } else if model.isEmpty {
       emptyState
     } else {
       VStack(alignment: .leading, spacing: AgnesTheme.sectionSpacing) {
+        // Fix round 1, Important 4: a refresh failure while a list is
+        // already loaded (the common case: the `didBecomeActive` refresh
+        // after a browser jump) must never wipe that list — it shows as a
+        // banner over the stale content instead.
+        if let error = model.errorMessage {
+          staleDataBanner(error)
+        }
         band(
-          title: Vocabulary.agentsReady, lede: Vocabulary.agentsReadyLede, cards: model.ready)
+          title: Vocabulary.agentsReady, lede: Vocabulary.agentsReadyLede, cards: model.ready,
+          leadsWithNewAgent: !model.ready.isEmpty)
         band(
-          title: Vocabulary.agentsDrafts, lede: Vocabulary.agentsDraftsLede, cards: model.drafts)
+          title: Vocabulary.agentsDrafts, lede: Vocabulary.agentsDraftsLede, cards: model.drafts,
+          leadsWithNewAgent: model.ready.isEmpty && !model.drafts.isEmpty)
       }
     }
   }
@@ -97,8 +98,13 @@ struct AgentsView: View {
     .agnesCard(padding: 20)
   }
 
+  // Fix round 1, Important 5: leads with a `Vocabulary` headline; the raw
+  // CLI/decoder message is secondary detail text, never the headline.
   private func errorState(_ message: String) -> some View {
-    VStack(spacing: 12) {
+    VStack(spacing: 8) {
+      Text(Vocabulary.agentsLoadFailed)
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
         .foregroundStyle(AgnesTheme.textSecondary)
@@ -108,26 +114,63 @@ struct AgentsView: View {
         Task { await model.refresh(executable: executable) }
       }
       .buttonStyle(AgnesPrimaryButtonStyle())
+      .padding(.top, 4)
     }
     .frame(maxWidth: .infinity, minHeight: 220)
   }
 
+  private func staleDataBanner(_ message: String) -> some View {
+    HStack(alignment: .top, spacing: 10) {
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(Vocabulary.agentsLoadFailed)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(AgnesTheme.text)
+        Text(message)
+          .font(.caption)
+          .foregroundStyle(AgnesTheme.textSecondary)
+      }
+      Spacer(minLength: 8)
+    }
+    .padding(12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
+  }
+
   private var emptyState: some View {
-    VStack(spacing: 12) {
+    VStack(spacing: 8) {
       Text(Vocabulary.agentsEmptyTitle)
         .font(.system(size: 16, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
-      Button(Vocabulary.agentsBuildOne) {
+      Text(Vocabulary.agentsEmptyLede)
+        .font(.system(size: 13))
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 420)
+      // Fix round 1, Important 2: every browser-located control — this one
+      // included — carries the external-link glyph and "Opens in your
+      // browser" help, per spec principle 6.
+      Button {
         openBuilder(path: Vocabulary.Path.agentsNew)
+      } label: {
+        HStack(spacing: 4) {
+          Text(Vocabulary.agentsBuildOne)
+          Image(systemName: "arrow.up.forward.square")
+        }
       }
       .buttonStyle(AgnesPrimaryButtonStyle())
+      .help(Vocabulary.opensInYourBrowser)
+      .padding(.top, 4)
     }
     .frame(maxWidth: .infinity, minHeight: 220)
   }
 
   @ViewBuilder
-  private func band(title: String, lede: String, cards: [AgentCard]) -> some View {
-    if !cards.isEmpty {
+  private func band(title: String, lede: String, cards: [AgentCard], leadsWithNewAgent: Bool)
+    -> some View
+  {
+    if !cards.isEmpty || leadsWithNewAgent {
       VStack(alignment: .leading, spacing: AgnesTheme.compactSpacing) {
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
@@ -140,8 +183,13 @@ struct AgentsView: View {
         LazyVGrid(
           columns: [GridItem(.adaptive(minimum: 280, maximum: 380), spacing: 12)], spacing: 12
         ) {
+          if leadsWithNewAgent {
+            NewAgentCardView {
+              openBuilder(path: Vocabulary.Path.agentsNew)
+            }
+          }
           ForEach(cards) { card in
-            AgentCardView(card: card, model: model, chat: chat, app: app, account: account)
+            AgentCardView(card: card, chat: chat, app: app, account: account)
           }
         }
       }
@@ -153,15 +201,52 @@ struct AgentsView: View {
   }
 }
 
+/// The dashed "+ New agent" card (web evidence §4: `agents.html::newCard`) —
+/// a peer of the cards beside it in size, deliberately not one in fill.
+/// Fix round 1, Important 2 + 3: it now leads whichever band renders first
+/// (never a header button) and, being a browser jump on the desktop, carries
+/// the external-link glyph and "Opens in your browser" help.
+private struct NewAgentCardView: View {
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 6) {
+        // The web's "+" glyph is `aria-hidden` decoration beside the "New
+        // agent" text (agents.html::newCard) — an SF Symbol here plays the
+        // same purely-decorative role rather than a second text literal.
+        Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
+        Text(Vocabulary.agentsNew).font(.system(size: 14, weight: .semibold))
+        Image(systemName: "arrow.up.forward.square").font(.caption)
+      }
+      .foregroundStyle(AgnesTheme.textSecondary)
+      .frame(maxWidth: .infinity, minHeight: 158)
+    }
+    .buttonStyle(.plain)
+    .background(
+      RoundedRectangle(cornerRadius: AgnesTheme.controlRadius)
+        .strokeBorder(AgnesTheme.border, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+    )
+    .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
+    .help(Vocabulary.opensInYourBrowser)
+  }
+}
+
 /// One card in a band: glyph, name, status pill, role line, counts footer,
 /// Chat (only with a usable slug), and the trailing control from
 /// `AgentsBrowseModel.trailingControl(for:)`.
 private struct AgentCardView: View {
   let card: AgentCard
-  @ObservedObject var model: AgentsBrowseModel
   @ObservedObject var chat: ChatModel
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
+
+  /// Minor 10: a server-sent empty string is "no role" too, same as `nil` —
+  /// `canChat` already treats an empty slug as absent for the same reason.
+  private var roleText: String {
+    let trimmed = card.role?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? Vocabulary.agentsNoRole : trimmed
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -178,7 +263,7 @@ private struct AgentCardView: View {
         trailingControl
       }
 
-      Text(card.role ?? Vocabulary.agentsNoRole)
+      Text(roleText)
         .font(.caption)
         .foregroundStyle(AgnesTheme.textSecondary)
         .lineLimit(2)
@@ -193,15 +278,21 @@ private struct AgentCardView: View {
 
       HStack {
         Spacer(minLength: 0)
-        if card.canChat {
+        // Minor 8: the slug lives behind `card.canChat`, so read it through
+        // the same optional binding rather than force-unwrapping a second
+        // property the compiler cannot tie back to that check.
+        if card.canChat, let slug = card.slug {
           Button(Vocabulary.agentsChat) {
             app.selectedDestination = .chat
-            Task { await chat.openNew(agentSlug: card.slug!) }
+            Task { await chat.openNew(agentSlug: slug) }
           }
           .buttonStyle(AgnesSecondaryButtonStyle())
         }
         if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
-          Button(role: .destructive) {
+          // Minor 7: this only opens a web page — it does not delete
+          // anything itself, so it must not carry the destructive (red)
+          // role, which would read as an immediate delete.
+          Button {
             WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
           } label: {
             HStack(spacing: 4) {

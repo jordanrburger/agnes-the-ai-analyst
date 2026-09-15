@@ -11,7 +11,9 @@ final class AgentsBrowseModelTests: XCTestCase {
     try AgnesCLIOutputParser.parseAgentCards(CLIFixture.text("handauthored_agent_list_cards"))
   }
 
-  /// Spec 3.4: bands Ready and Drafts, in that order.
+  /// Spec 3.4: bands Ready and Drafts, in that order. The fixture's third
+  /// card (`a_3`, shared, ready) exercises a shared card landing in Ready
+  /// alongside the caller's own (Minor 12).
   func testSplitsIntoReadyAndDrafts() async throws {
     let cli = ChatTestCLI()
     cli.agentCardsResult = .success(try cards())
@@ -19,7 +21,7 @@ final class AgentsBrowseModelTests: XCTestCase {
 
     await model.refresh(executable: executable)
 
-    XCTAssertEqual(model.ready.map(\.id), ["a_1"])
+    XCTAssertEqual(model.ready.map(\.id), ["a_1", "a_3"])
     XCTAssertEqual(model.drafts.map(\.id), ["a_2"])
     XCTAssertFalse(model.isEmpty)
   }
@@ -66,6 +68,89 @@ final class AgentsBrowseModelTests: XCTestCase {
     }
     XCTAssertEqual(owner, Vocabulary.agentsOwnedBy(name: "Monika"))
     XCTAssertNil(AgentsBrowseModel.deleteControl(for: shared))
+  }
+
+  /// Fix round 1, Important 1: an ownership `kind` this build does not
+  /// recognise must never be guessed as `mine` and given Manage/Delete.
+  func testUnknownOwnershipKindRendersNoControl() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let team = try decoder.decode(
+      AgentCard.self,
+      from: Data(
+        #"{"id":"a_6","slug":"t","name":"T","status":"ready","ownership":{"kind":"team"},"management":{"edit":{"available":false,"location":"browser","path":"/agents/a_6"},"delete":{"available":false,"location":"browser","path":"/agents/a_6"}}}"#
+          .utf8))
+    XCTAssertEqual(AgentsBrowseModel.trailingControl(for: team), .none)
+    XCTAssertNil(AgentsBrowseModel.deleteControl(for: team))
+  }
+
+  /// Fix round 1, Important 1: a card whose `ownership` object is missing
+  /// entirely must decode to the same "unknown" sentinel as an unrecognised
+  /// kind — never default to `mine` — so it, too, renders no control.
+  func testMissingOwnershipRendersNoControl() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let noOwnership = try decoder.decode(
+      AgentCard.self,
+      from: Data(
+        #"{"id":"a_7","slug":"n","name":"N","status":"ready","management":{"edit":{"available":false,"location":"browser","path":"/agents/a_7"},"delete":{"available":false,"location":"browser","path":"/agents/a_7"}}}"#
+          .utf8))
+    XCTAssertNotEqual(noOwnership.ownership.kind, "mine")
+    XCTAssertEqual(AgentsBrowseModel.trailingControl(for: noOwnership), .none)
+    XCTAssertNil(AgentsBrowseModel.deleteControl(for: noOwnership))
+  }
+
+  /// Minor 14(a): a `mine` card whose edit action is not browser-located (or
+  /// carries no path) still renders no control — `mine` alone is not enough.
+  func testMineWithoutABrowserEditRendersNoControl() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let noPath = try decoder.decode(
+      AgentCard.self,
+      from: Data(
+        #"{"id":"a_8","slug":"m","name":"M","status":"ready","ownership":{"kind":"mine"},"management":{"edit":{"available":false,"location":"browser"},"delete":{"available":false}}}"#
+          .utf8))
+    XCTAssertEqual(AgentsBrowseModel.trailingControl(for: noPath), .none)
+    XCTAssertNil(AgentsBrowseModel.deleteControl(for: noPath))
+  }
+
+  /// Fix round 1, Important 4 (model half): a refresh failure must never
+  /// wipe an already-loaded list — the view's stale-data banner depends on
+  /// `ready`/`drafts` surviving a subsequent failed `refresh`.
+  func testFailedRefreshDoesNotWipeAnAlreadyLoadedList() async throws {
+    let cli = ChatTestCLI()
+    cli.agentCardsResult = .success(try cards())
+    let model = AgentsBrowseModel(cli: cli)
+    await model.refresh(executable: executable)
+    XCTAssertFalse(model.isEmpty)
+
+    cli.agentCardsResult = .failure(AgnesCLIError.invalidJSON("offline"))
+    await model.refresh(executable: executable)
+
+    XCTAssertFalse(model.isEmpty, "a failed refresh must not clear a loaded list")
+    XCTAssertEqual(model.ready.map(\.id), ["a_1", "a_3"])
+    XCTAssertNotNil(model.errorMessage)
+  }
+
+  /// Fix round 1, Important 6: `invalidate()` must fence an in-flight
+  /// refresh from the OLD workspace, so its answer — arriving after the
+  /// switch — cannot land under the new one (spec 3.9).
+  func testInvalidateFencesAnInFlightRefresh() async throws {
+    let cli = ChatTestCLI()
+    cli.agentCardsResult = .success(try cards())
+    let model = AgentsBrowseModel(cli: cli)
+    cli.blockNextAgentCards()
+
+    let inFlight = Task { await model.refresh(executable: executable) }
+    await cli.waitUntilAgentCardsIsBlocked()
+
+    model.invalidate()
+    cli.resumeAgentCards()
+    await inFlight.value
+
+    XCTAssertTrue(model.isEmpty, "the superseded workspace's cards must not land after invalidate()")
+    XCTAssertTrue(model.ready.isEmpty)
+    XCTAssertTrue(model.drafts.isEmpty)
   }
 
   /// A status this build does not know (spec principle 6) lands in Drafts,
@@ -135,7 +220,7 @@ final class AgentsBrowseModelTests: XCTestCase {
     async let second = model.refresh(executable: executable)
     _ = await (first, second)
 
-    XCTAssertEqual(model.ready.map(\.id), ["a_1"])
+    XCTAssertEqual(model.ready.map(\.id), ["a_1", "a_3"])
     XCTAssertFalse(model.isLoading)
   }
 

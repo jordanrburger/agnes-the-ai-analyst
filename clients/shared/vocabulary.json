@@ -703,6 +703,14 @@
         "selector": ".ag-empty h3"
       }
     },
+    "agents.empty_lede": {
+      "text": "Build your first agent — pick what it knows from what you have, what it can do from your plugins, and where it runs.",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/agents.html",
+        "selector": ".ag-empty p"
+      }
+    },
     "agents.build_one": {
       "text": "+ Build an agent",
       "vars": [],
@@ -1161,6 +1169,11 @@
       "text": "Couldn't load your library.",
       "vars": [],
       "rationale": "The per-surface load-failure state (spec 3.3 principle: a failed fetch is never the empty state, mirrored from desktop.suggestions_failed's same rule for Chat). No single verified web string covers this desktop-only error surface."
+    },
+    "desktop.agents_load_failed": {
+      "text": "Couldn't load your agents.",
+      "vars": [],
+      "rationale": "Same per-surface load-failure headline as desktop.library_load_failed, for the Agents screen (Task 5 fix round 1, Important 5) — the raw CLI/decoder message is demoted to secondary detail text, never the headline."
     },
     "desktop.retry": {
       "text": "Try again",

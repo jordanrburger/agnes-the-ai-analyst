@@ -29,7 +29,7 @@ final class AccountParserTests: XCTestCase {
   func testParsesAgentCardsIncludingManagementAndNullSlug() throws {
     let cards = try AgnesCLIOutputParser.parseAgentCards(
       CLIFixture.text("handauthored_agent_list_cards"))
-    XCTAssertEqual(cards.count, 2)
+    XCTAssertEqual(cards.count, 3)
 
     let ready = try XCTUnwrap(cards.first)
     XCTAssertEqual(ready.status, .ready)
@@ -40,10 +40,19 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(ready.management.edit.location, "browser")
     XCTAssertEqual(ready.management.edit.path, "/agents/a_1")
 
-    let draft = try XCTUnwrap(cards.last)
+    let draft = try XCTUnwrap(cards[1])
     XCTAssertEqual(draft.status, .draft)
     XCTAssertNil(draft.slug)
     XCTAssertNil(draft.name)
+
+    // Minor 12: restores coverage of `shared`/`owner_name` through the
+    // parser itself (not only through inline JSON in a model test), and of
+    // a `management` object with no browser path at all — a shared card the
+    // caller cannot manage.
+    let shared = try XCTUnwrap(cards.last)
+    XCTAssertEqual(shared.ownership.kind, "shared")
+    XCTAssertEqual(shared.ownership.ownerName, "Priya")
+    XCTAssertFalse(shared.management.edit.opensInBrowser)
   }
 
   func testParsesSuggestionsSearchAndFiles() throws {

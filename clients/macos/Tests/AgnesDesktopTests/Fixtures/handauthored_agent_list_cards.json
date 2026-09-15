@@ -10,5 +10,10 @@
    "counts": {"knowledge": 0, "tools": 0, "surfaces": 0},
    "ownership": {"kind": "mine"},
    "management": {"edit": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_2"},
-     "delete": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_2"}}}
+     "delete": {"available": false, "location": "browser", "reason": "interactive_session_required", "path": "/agents/a_2"}}},
+  {"id": "a_3", "slug": "insights", "name": "Insights", "status": "ready",
+   "role": "Summarizes the weekly metrics review.",
+   "counts": {"knowledge": 1, "tools": 2, "surfaces": 1},
+   "ownership": {"kind": "shared", "owner_name": "Priya"},
+   "management": {"edit": {"available": false}, "delete": {"available": false}}}
 ]}

@@ -59,7 +59,14 @@ public final class AgentsBrowseModel: ObservableObject {
     }
   }
 
+  /// Fix round 1, Important 6: `refresh`'s in-flight guard alone does not
+  /// protect a workspace switch — bumping the sequence here means a result
+  /// from the OLD workspace's still-in-flight call, landing after this
+  /// `invalidate()`, is discarded as superseded rather than published under
+  /// the new workspace (spec 3.9: "a CLI configuration switch can never mix
+  /// workspaces").
   public func invalidate() {
+    latestRefreshSequence += 1
     ready = []
     drafts = []
     errorMessage = nil
@@ -70,9 +77,18 @@ public final class AgentsBrowseModel: ObservableObject {
   /// render their own fixed, terminal control (spec 3.4) — the default
   /// agent can never be edited or deleted by anyone, and a shared agent
   /// names its owner rather than offering edit, regardless of what
-  /// `management` reports for either. A `mine` agent (the only other kind)
-  /// falls through to whatever browser edit action the server actually
-  /// granted.
+  /// `management` reports for either. Fix round 1, Important 1: `mine` is
+  /// the only kind that falls through to a browser edit action — anything
+  /// else, including an unrecognised or missing kind
+  /// (`AgentOwnership.unknownKind`), renders nothing rather than guessing
+  /// ownership from `management` alone.
+  ///
+  /// Minor 13: `management.*.reason` is decoded (`AgentManagementAction.
+  /// reason`) but never read here — every browser-located control explains
+  /// itself with the one fixed "Opens in your browser" string regardless of
+  /// which reason the server gave. Acceptable for v1 (spec only requires
+  /// that string); a future reason worth explaining differently would need
+  /// this switch to read it.
   public static func trailingControl(for card: AgentCard) -> TrailingControl {
     switch card.ownership.kind {
     case "default":
@@ -82,18 +98,21 @@ public final class AgentsBrowseModel: ObservableObject {
         return .sharedLabel(Vocabulary.agentsOwnedBy(name: owner))
       }
       return .sharedLabel(Vocabulary.agentsSharedWithYou)
-    default:
+    case "mine":
       guard card.management.edit.opensInBrowser, let path = card.management.edit.path else {
         return .none
       }
       return .manageInBrowser(path: path)
+    default:
+      return .none
     }
   }
 
-  /// Delete is offered only as a browser jump, and never for a `default` or
-  /// `shared` agent — mirroring `trailingControl`'s ownership-first rule.
+  /// Delete is offered only as a browser jump, and only for a `mine` agent
+  /// — mirroring `trailingControl`'s positive-case rule (fix round 1,
+  /// Important 1).
   public static func deleteControl(for card: AgentCard) -> String? {
-    guard card.ownership.kind != "default", card.ownership.kind != "shared" else { return nil }
+    guard card.ownership.kind == "mine" else { return nil }
     guard card.management.delete.opensInBrowser, let path = card.management.delete.path else {
       return nil
     }

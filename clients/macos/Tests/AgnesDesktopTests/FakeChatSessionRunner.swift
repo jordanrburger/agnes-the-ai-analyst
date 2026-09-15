@@ -204,6 +204,12 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// Task 5 (Agents): what `agentCards(executable:)` answers. `nil` falls
   /// back to the shared "not used" default (empty array).
   private var _agentCardsResult: Result<[AgentCard], Error>?
+  /// Fix round 1, Important 6: lets a test suspend an in-flight
+  /// `agentCards` call — after it has already claimed its result — until
+  /// `resumeAgentCards()` releases it, so a workspace-switch `invalidate()`
+  /// can be interleaved before the old call's answer lands.
+  private var _blockNextAgentCards = false
+  private var _agentCardsContinuation: CheckedContinuation<Void, Never>?
 
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
@@ -268,6 +274,26 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var agentCardsResult: Result<[AgentCard], Error>? {
     get { lock.withLock { _agentCardsResult } }
     set { lock.withLock { _agentCardsResult = newValue } }
+  }
+
+  func blockNextAgentCards() {
+    lock.withLock { _blockNextAgentCards = true }
+  }
+
+  func waitUntilAgentCardsIsBlocked(maxAttempts: Int = 10_000) async {
+    var attempts = 0
+    while lock.withLock({ _agentCardsContinuation == nil }), attempts < maxAttempts {
+      await Task.yield()
+      attempts += 1
+    }
+  }
+
+  func resumeAgentCards() {
+    let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+      defer { _agentCardsContinuation = nil }
+      return _agentCardsContinuation
+    }
+    continuation?.resume()
   }
 
   /// Arms the *next* `libraryList` call to suspend, after it has already
@@ -406,7 +432,17 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return try result.get()
   }
   func agentCards(executable: URL) async throws -> [AgentCard] {
-    guard let result = agentCardsResult else { return [] }
+    let (shouldBlock, result) = lock.withLock { () -> (Bool, Result<[AgentCard], Error>?) in
+      let block = _blockNextAgentCards
+      _blockNextAgentCards = false
+      return (block, _agentCardsResult)
+    }
+    if shouldBlock {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        lock.withLock { _agentCardsContinuation = continuation }
+      }
+    }
+    guard let result else { return [] }
     return try result.get()
   }
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {

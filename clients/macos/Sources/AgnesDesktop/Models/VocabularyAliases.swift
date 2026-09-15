@@ -31,6 +31,7 @@ extension Vocabulary {
   public static let libraryViewTable = desktopLibraryViewTable
   public static let libraryViewGrid = desktopLibraryViewGrid
   public static let libraryLoadFailed = desktopLibraryLoadFailed
+  public static let agentsLoadFailed = desktopAgentsLoadFailed
   public static let retryButton = desktopRetry
 
   /// A `let` alias would drop the generated function's argument label

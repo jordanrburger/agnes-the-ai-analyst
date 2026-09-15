@@ -138,6 +138,7 @@ public enum Vocabulary {
     "Owned by \(name)"
   }
   public static let agentsEmptyTitle = "No agents yet"
+  public static let agentsEmptyLede = "Build your first agent — pick what it knows from what you have, what it can do from your plugins, and where it runs."
   public static let agentsBuildOne = "+ Build an agent"
   public static let agentsNew = "New agent"
   public static let chatsShowArchived = "Archived"
@@ -218,6 +219,7 @@ public enum Vocabulary {
   public static let desktopLibraryViewTable = "Table view"
   public static let desktopLibraryViewGrid = "Grid view"
   public static let desktopLibraryLoadFailed = "Couldn't load your library."
+  public static let desktopAgentsLoadFailed = "Couldn't load your agents."
   public static let desktopRetry = "Try again"
 
   /// Spec section 4: the registry a review reads on every addition.
@@ -267,6 +269,7 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.library_view_table", text: "Table view", rationale: "The web's table/grid toggle (library.html:2516-2519) carries this text only in aria-label/title on an SVG-only button, never as rendered text content; the desktop renders it as a visible segment label instead, so it cannot be verified by the web-side rendered-text check."),
     VocabularyException(key: "desktop.library_view_grid", text: "Grid view", rationale: "Same as desktop.library_view_table: the web's grid-view button carries this text only in aria-label/title on an SVG-only button."),
     VocabularyException(key: "desktop.library_load_failed", text: "Couldn't load your library.", rationale: "The per-surface load-failure state (spec 3.3 principle: a failed fetch is never the empty state, mirrored from desktop.suggestions_failed's same rule for Chat). No single verified web string covers this desktop-only error surface."),
+    VocabularyException(key: "desktop.agents_load_failed", text: "Couldn't load your agents.", rationale: "Same per-surface load-failure headline as desktop.library_load_failed, for the Agents screen (Task 5 fix round 1, Important 5) — the raw CLI/decoder message is demoted to secondary detail text, never the headline."),
     VocabularyException(key: "desktop.retry", text: "Try again", rationale: "Generic retry-button label matching the web's own retry-button convention (e.g. admin_access.js:1901's \"Try again\" button), not claimed as this exact surface's verbatim web copy."),
   ]
 }
