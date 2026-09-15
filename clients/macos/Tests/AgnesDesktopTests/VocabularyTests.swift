@@ -202,15 +202,8 @@ final class VocabularyTests: XCTestCase {
       "permanent — developer-only protocol inspector",
     "Views/AgentMarkdownView.swift":
       "permanent — renders agent content, holds no chrome strings",
-    "Views/ChatComposerView.swift":
-      "remove when Task 7 migrates it (spec 3.2/3.7: placeholder, agent selector)",
     "Views/ChatInspectorView.swift":
       "remove when Task 9 addresses developer-mode literals (spec 3.6); not otherwise touched by a task",
-    "Views/ChatTranscriptView.swift":
-      "remove when Task 7 migrates it (spec 3.2: per-message Copy and Ask again)",
-    "Views/ChatView.swift":
-      "remove when Task 7 reworks it (spec 3.2 header/empty state); Task 9 also touches its "
-        + "inspector gate",
     "Views/SettingsView.swift":
       "deleted by Task 9 when DesktopSettingsView replaces it (spec 3.6/6)",
   ]
@@ -219,7 +212,7 @@ final class VocabularyTests: XCTestCase {
   /// `Vocabulary` must delete its `exempt` row AND lower this number in the
   /// same diff — the guard cannot go quietly vacuous again (fix round 1,
   /// Important 5).
-  private static let exemptCount = 8
+  private static let exemptCount = 5
 
   /// Spec 4: "views use keys, never literals." Recursively walks the whole
   /// `Sources/AgnesDesktop` tree (not just `Views/`, and not just its top

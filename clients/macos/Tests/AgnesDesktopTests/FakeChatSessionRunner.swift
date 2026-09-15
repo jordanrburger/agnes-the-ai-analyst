@@ -227,6 +227,33 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// can be interleaved before the old call's answer lands.
   private var _blockNextAgentCards = false
   private var _agentCardsContinuation: CheckedContinuation<Void, Never>?
+  /// Task 7: what `chatSuggestions(executable:)` answers. `nil` falls back
+  /// to the shared "empty" default.
+  private var _suggestionsResult: Result<[ChatSuggestion], Error>?
+  /// Task 7: what `conversationFiles(executable:conversationID:)` answers.
+  /// `nil` falls back to the shared "empty" default.
+  private var _filesResult: Result<[ConversationFile], Error>?
+  /// Task 7: what `chatTranscriptMarkdown(executable:conversationID:)`
+  /// answers. `nil` falls back to the shared "not used" default.
+  private var _transcriptMarkdownResult: Result<String, Error>?
+  /// Every conversation id a `chatTranscriptMarkdown` call was made with, in
+  /// order — proves Copy transcript fetches the open conversation's own
+  /// thread, not an arbitrary one.
+  private var _transcriptRequests: [String] = []
+
+  var suggestionsResult: Result<[ChatSuggestion], Error>? {
+    get { lock.withLock { _suggestionsResult } }
+    set { lock.withLock { _suggestionsResult = newValue } }
+  }
+  var filesResult: Result<[ConversationFile], Error>? {
+    get { lock.withLock { _filesResult } }
+    set { lock.withLock { _filesResult = newValue } }
+  }
+  var transcriptMarkdownResult: Result<String, Error>? {
+    get { lock.withLock { _transcriptMarkdownResult } }
+    set { lock.withLock { _transcriptMarkdownResult = newValue } }
+  }
+  var transcriptRequests: [String] { lock.withLock { _transcriptRequests } }
 
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
@@ -524,6 +551,23 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
       }
     }
     guard let result else { return [] }
+    return try result.get()
+  }
+  func chatSuggestions(executable: URL) async throws -> [ChatSuggestion] {
+    guard let result = suggestionsResult else { return [] }
+    return try result.get()
+  }
+  func conversationFiles(executable: URL, conversationID: String) async throws
+    -> [ConversationFile]
+  {
+    guard let result = filesResult else { return [] }
+    return try result.get()
+  }
+  func chatTranscriptMarkdown(executable: URL, conversationID: String) async throws -> String {
+    lock.withLock { _transcriptRequests.append(conversationID) }
+    guard let result = transcriptMarkdownResult else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
     return try result.get()
   }
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {

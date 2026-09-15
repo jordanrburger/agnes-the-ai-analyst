@@ -1,8 +1,17 @@
+import AppKit
 import SwiftUI
 
 struct ChatView: View {
   @ObservedObject var model: ChatModel
-  @State private var manualSlug = ""
+  @ObservedObject var app: AppModel
+  @ObservedObject var account: AccountModel
+  @ObservedObject var dashboard: ChatDashboardModel
+  @State private var isFilesDrawerPresented = false
+
+  /// Task 9 adds the real developer-mode switch and the chat-inspector
+  /// toggle; until then the Turn / Session / Raw column stays hidden, per
+  /// Task 7's brief.
+  private let isChatInspectorVisible = false
 
   /// Round 1 (final review, finding 1): a plain stored property here was
   /// reinitialized on every `ChatView(model:)` construction — which SwiftUI
@@ -21,26 +30,24 @@ struct ChatView: View {
       VStack(spacing: 0) {
         banners
         if model.selectedConversationID == nil {
-          // Task 3 review, Important 3: "New chat" lands here — no
-          // conversation, no live CLI child — rather than a modal agent
-          // picker anchored in the now-retired `ChatSidebarView`. The full
-          // spec 3.2 empty state (greeting, suggestions, door cards) is
-          // Task 7's; this is the minimal stand-in.
-          emptyState
+          ChatEmptyStateView(dashboard: dashboard, chat: model, app: app, account: account)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+          threadHeader
+          Divider().overlay(AgnesTheme.border)
           ChatTranscriptView(model: model, cache: cache)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         Divider().overlay(AgnesTheme.border)
-        agentSelectorRow
-        ChatComposerView(model: model)
+        ChatComposerView(model: model, app: app, account: account)
       }
       .frame(maxWidth: .infinity)
 
-      Divider().overlay(AgnesTheme.border)
-      ChatInspectorView(model: model)
-        .frame(width: AgnesTheme.inspectorWidth)
+      if isChatInspectorVisible {
+        Divider().overlay(AgnesTheme.border)
+        ChatInspectorView(model: model)
+          .frame(width: AgnesTheme.inspectorWidth)
+      }
     }
     .background(AgnesTheme.canvas)
     .task {
@@ -51,89 +58,61 @@ struct ChatView: View {
     }
   }
 
-  private var emptyState: some View {
-    VStack(spacing: 8) {
-      Text("Start a new conversation")
-        .font(.title3.weight(.semibold))
+  /// The open conversation's header (spec 3.2/5.3): title, an optional agent
+  /// badge, the Files drawer, and Copy transcript.
+  private var threadHeader: some View {
+    HStack(spacing: 10) {
+      Text(threadTitle)
+        .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
-      Text("Choose an agent below to begin.")
-        .font(.callout)
-        .foregroundStyle(AgnesTheme.textSecondary)
-    }
-  }
-
-  /// Spec 3.2's "agent selector below the composer" — Task 7 builds the
-  /// real one (current-agent label, filterable menu, "Manage agents" link);
-  /// this is the minimal stand-in that matters for this task: the picker
-  /// anchors here, not in the retired `ChatSidebarView`.
-  private var agentSelectorRow: some View {
-    HStack {
+        .lineLimit(1)
+      if let agentName = model.agentForCurrentConversation?.name {
+        Text(agentName)
+          .font(.caption2.weight(.semibold))
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .background(AgnesTheme.actionTint, in: Capsule())
+      }
+      Spacer(minLength: 8)
       Button {
-        model.isAgentPickerPresented = true
+        isFilesDrawerPresented = true
       } label: {
-        Label(agentSelectorLabel, systemImage: "person.crop.circle")
+        Label(Vocabulary.chatFiles, systemImage: "folder")
           .font(.caption)
       }
       .buttonStyle(.plain)
-      .popover(isPresented: $model.isAgentPickerPresented, arrowEdge: .top) {
-        agentPicker
+      .popover(isPresented: $isFilesDrawerPresented, arrowEdge: .bottom) {
+        ChatFilesDrawerView(chat: model, executable: app.executableURL)
       }
-      Spacer()
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 6)
-  }
-
-  private var agentSelectorLabel: String {
-    if let agentID = currentAgentID, let agent = model.agents.first(where: { $0.id == agentID }) {
-      return agent.name
-    }
-    return "Choose an agent"
-  }
-
-  private var currentAgentID: String? {
-    guard let id = model.selectedConversationID else { return nil }
-    return model.conversations.first(where: { $0.id == id })?.agentID
-  }
-
-  private var agentPicker: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("Start a conversation")
-        .font(.headline)
-      if let error = model.agentsError {
-        Text(error)
+      Button {
+        copyTranscript()
+      } label: {
+        Text(model.isCopyingTranscript ? Vocabulary.chatCopying : Vocabulary.chatCopyTranscript)
           .font(.caption)
-          .foregroundStyle(.orange)
       }
-      ForEach(model.agents) { agent in
-        Button {
-          model.isAgentPickerPresented = false
-          Task { await model.openNew(agentSlug: agent.slug) }
-        } label: {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(agent.name).font(.system(size: 13, weight: .medium))
-            Text(agent.slug).font(.caption2.monospaced()).foregroundStyle(AgnesTheme.textMuted)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-      }
-      Divider()
-      HStack {
-        TextField("agent-slug", text: $manualSlug)
-          .textFieldStyle(.roundedBorder)
-        Button("Open") {
-          let slug = manualSlug.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard !slug.isEmpty else { return }
-          model.isAgentPickerPresented = false
-          Task { await model.openNew(agentSlug: slug) }
-        }
-        .buttonStyle(AgnesSecondaryButtonStyle())
-      }
+      .buttonStyle(.plain)
+      .disabled(model.isCopyingTranscript)
     }
-    .padding(14)
-    .frame(width: 320)
+    .padding(.horizontal, 14)
+    .padding(.vertical, 8)
+    .background(AgnesTheme.surface)
+  }
+
+  private var threadTitle: String { currentConversationRow?.displayTitle ?? "" }
+
+  private var currentConversationRow: ConversationRow? {
+    guard let id = model.selectedConversationID else { return nil }
+    return model.conversations.first { $0.id == id }
+  }
+
+  private func copyTranscript() {
+    guard let executable = app.executableURL else { return }
+    Task {
+      guard let markdown = await model.copyTranscript(executable: executable) else { return }
+      let pasteboard = NSPasteboard.general
+      pasteboard.clearContents()
+      pasteboard.setString(markdown, forType: .string)
+    }
   }
 
   @ViewBuilder
@@ -144,32 +123,32 @@ struct ChatView: View {
       }
       if let fatal = model.currentState.lastFatal {
         banner(fatal, icon: "bolt.slash.fill", tint: .red) {
-          Button("Start a new conversation") { Task { await model.startFresh() } }
+          Button(Vocabulary.chatStartNewConversation) { Task { await model.startFresh() } }
             .buttonStyle(AgnesSecondaryButtonStyle())
         }
       }
       if model.currentState.isReadOnly {
         banner(
-          "This conversation is read-only: it is archived, or it has no agent to resume with.",
+          Vocabulary.chatReadOnlyNotice,
           icon: "lock.fill", tint: AgnesTheme.textMuted
         ) { EmptyView() }
       }
       if model.currentState.executionMayContinue {
         banner(model.uncertainBannerText, icon: "questionmark.circle.fill", tint: .orange) {
           HStack(spacing: 8) {
-            Button("Cancel") { Task { await model.cancelUncertainTurn() } }
+            Button(Vocabulary.commonCancel) { Task { await model.cancelUncertainTurn() } }
               .buttonStyle(AgnesSecondaryButtonStyle())
-            Button("New conversation") { Task { await model.startFresh() } }
+            Button(Vocabulary.chatNewConversation) { Task { await model.startFresh() } }
               .buttonStyle(AgnesPrimaryButtonStyle())
-            Button("Refresh history") { Task { await model.refreshHistory() } }
+            Button(Vocabulary.chatRefreshHistory) { Task { await model.refreshHistory() } }
               .buttonStyle(AgnesSecondaryButtonStyle())
-            Button("Continue anyway") { model.continueAnyway() }
+            Button(Vocabulary.chatContinueAnyway) { model.continueAnyway() }
               .buttonStyle(AgnesSecondaryButtonStyle())
           }
         }
       } else if !model.isConnected, let disconnection = model.currentState.lastDisconnection {
         banner(disconnection, icon: "wifi.slash", tint: AgnesTheme.textMuted) {
-          Button("Reconnect") {
+          Button(Vocabulary.chatReconnect) {
             guard let id = model.selectedConversationID else { return }
             Task { await model.select(conversationID: id) }
           }

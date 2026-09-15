@@ -100,6 +100,10 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
   /// item is never render-policy-gated on size, so a stale value there is
   /// harmless.
   public var byteCount: Int = 0
+  /// The server's own timestamp for a persisted history message (Task 7's
+  /// per-message actions row); `nil` for a live-appended item the protocol
+  /// carries no timestamp for.
+  public var createdAt: String? = nil
 }
 
 public enum TurnState: Equatable, Sendable {

@@ -30,6 +30,12 @@ public final class ChatModel: ObservableObject {
   // Retained, process-independent state.
   @Published public var conversations: [ConversationRow] = []
   @Published public var agents: [AgentRow] = []
+  /// `AgentCard` (not `AgentRow`) carries `ownership`, which is what lets
+  /// the composer's agent selector (Task 7) know which agent is the
+  /// account's default — `AgentRow` cannot express that (Task 3 review,
+  /// deferred here).
+  @Published public internal(set) var agentCards: [AgentCard] = []
+  @Published public internal(set) var agentCardsError: String?
   @Published public private(set) var selectedConversationID: String?
   @Published public private(set) var states: [String: ConversationState] = [:]
 
@@ -50,6 +56,24 @@ public final class ChatModel: ObservableObject {
   @Published public internal(set) var conversationsError: String?
   @Published public internal(set) var agentsError: String?
   @Published public var isAgentPickerPresented = false
+
+  /// The ops the connected CLI reports in HELLO (spec 8). A surface whose op
+  /// is absent renders #2488's behaviour plus a named notice, never a
+  /// half-working control.
+  public enum ChatCapability: String, Sendable {
+    case approve
+    case answer
+    case artifacts
+  }
+
+  @Published public private(set) var capabilities: Set<String> = []
+  @Published public internal(set) var sessionFiles: [ConversationFile] = []
+  @Published public internal(set) var filesError: String?
+  @Published public internal(set) var isCopyingTranscript = false
+  /// Gates the trust line (spec 3.9): only a refresh that actually succeeded
+  /// entitles the screen to claim "Always in sync". Written by
+  /// `ChatModelDirectory.swift`'s `refreshConversations()`.
+  @Published public internal(set) var lastRefreshSucceeded = false
 
   public private(set) var connectionGeneration = 0
   /// Round 1, Finding 2 (ruling): `conversations`/`agents` are retained,
@@ -228,6 +252,44 @@ public final class ChatModel: ObservableObject {
     currentState.executionMayContinue && controller != nil
   }
 
+  public func supports(_ capability: ChatCapability) -> Bool {
+    capabilities.contains(capability.rawValue)
+  }
+
+  public var uploadedFiles: [ConversationFile] { sessionFiles.filter { $0.group == .uploaded } }
+  public var generatedFiles: [ConversationFile] { sessionFiles.filter { $0.group == .generated } }
+
+  /// Spec 3.2: without the `artifacts` op the drawer shows only uploaded
+  /// files, with this note.
+  public var generatedFilesNotice: String? {
+    supports(.artifacts) ? nil : Vocabulary.chatGeneratedFilesUnavailable
+  }
+
+  /// The text of the most recent user message in the open conversation —
+  /// what Ask again re-submits, verbatim.
+  public var lastUserMessageText: String? {
+    currentState.items.last { $0.kind == .user }?.text
+  }
+
+  /// Ask again is offered only for a turn that could safely be re-sent:
+  /// idle, sendable, and not read-only/uncertain/fatal (spec 3.2: disabled
+  /// while starting, running or uncertain).
+  public var canAskAgain: Bool {
+    guard canSend || currentState.draft.isEmpty else { return false }
+    guard lastUserMessageText != nil else { return false }
+    guard turn == .idle, pending.cancel == nil, pending.upload == nil else { return false }
+    let state = currentState
+    return !state.isReadOnly && !state.executionMayContinue && state.lastFatal == nil
+      && canIssueCommand
+  }
+
+  /// Re-submits the last user message text exactly, with no attachments.
+  public func askAgain() async {
+    guard canAskAgain, let text = lastUserMessageText else { return }
+    setDraft(text)
+    await send()
+  }
+
   public func setDraft(_ text: String) {
     mutate(conversationKey) { $0.draft = text }
   }
@@ -372,6 +434,11 @@ public final class ChatModel: ObservableObject {
     // to a turn whose connection just ended; nothing will ever correlate it
     // again.
     sendTexts.removeAll()
+    // A surface gated on a capability or a file listing must never stay
+    // unlocked/populated after the process that reported it is gone.
+    capabilities = []
+    sessionFiles = []
+    filesError = nil
   }
 
   /// Reads the controller's stderr tail and retained-byte counter into the
@@ -562,7 +629,8 @@ public final class ChatModel: ObservableObject {
       isOpen: false,
       isPersisted: true,
       contentTruncated: message.contentTruncated,
-      raw: raw
+      raw: raw,
+      createdAt: message.createdAt
     )
   }
 
@@ -682,8 +750,8 @@ public final class ChatModel: ObservableObject {
     let key = conversationKey
 
     switch record {
-    case .hello:
-      break
+    case .hello(let hello):
+      capabilities = Set(hello.capabilities)
 
     case .session(let info):
       sessionInfo = info

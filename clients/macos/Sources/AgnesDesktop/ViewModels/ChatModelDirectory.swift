@@ -31,6 +31,7 @@ extension ChatModel {
         }
         conversations = Self.mergedByID(existing: conversations, fresh: rows)
         conversationsError = nil
+        lastRefreshSucceeded = true
         return
       } catch {
         if epoch != directoryEpoch, attempt == 0 {
@@ -39,6 +40,7 @@ extension ChatModel {
         }
         // Keep the last good rows; the list is a convenience, not the session.
         conversationsError = error.localizedDescription
+        lastRefreshSucceeded = false
         return
       }
     }
@@ -69,6 +71,19 @@ extension ChatModel {
         agentsError = error.localizedDescription
         return
       }
+    }
+  }
+
+  /// The composer's agent selector (Task 7, spec 3.2/3.7): `AgentCard`
+  /// carries `ownership`, unlike the picker's plain `AgentRow` list.
+  public func refreshAgentCards() async {
+    guard !isTerminating else { return }
+    guard case .success(let executable) = executableLocator() else { return }
+    do {
+      agentCards = try await cli.agentCards(executable: executable)
+      agentCardsError = nil
+    } catch {
+      agentCardsError = error.localizedDescription
     }
   }
 
@@ -262,5 +277,45 @@ extension ChatModel {
       return
     }
     await openNew(agentSlug: agent.slug)
+  }
+
+  // MARK: - Files, transcript (Task 7, spec 3.2/5.3)
+
+  /// The Files drawer (spec 3.3/5.3). One-shot commands on the pool lane —
+  /// the `--jsonl` protocol is unchanged.
+  public func refreshFiles(executable: URL) async {
+    guard !isTerminating, let id = sessionInfo?.sessionID else { return }
+    do {
+      sessionFiles = try await cli.conversationFiles(executable: executable, conversationID: id)
+      filesError = nil
+    } catch {
+      filesError = (error as? AgnesCLIError)?.isCommandUnavailable == true
+        ? Vocabulary.desktopUpdateCLI : error.localizedDescription
+    }
+  }
+
+  public func download(file: ConversationFile, to destination: URL, executable: URL) async {
+    guard !isTerminating, let id = sessionInfo?.sessionID else { return }
+    do {
+      try await cli.downloadConversationFile(
+        executable: executable, conversationID: id, fileID: file.id, to: destination)
+      filesError = nil
+    } catch {
+      filesError = error.localizedDescription
+    }
+  }
+
+  /// Copy transcript: the whole thread from the CLI, never the capped
+  /// in-memory history (spec 3.2).
+  public func copyTranscript(executable: URL) async -> String? {
+    guard !isTerminating, !isCopyingTranscript, let id = sessionInfo?.sessionID else { return nil }
+    isCopyingTranscript = true
+    defer { isCopyingTranscript = false }
+    do {
+      return try await cli.chatTranscriptMarkdown(executable: executable, conversationID: id)
+    } catch {
+      filesError = error.localizedDescription
+      return nil
+    }
   }
 }

@@ -51,4 +51,14 @@ extension Vocabulary {
   public static let developerOneShotRunLede = desktopOneShotRunLede
   public static let cliNotFound = desktopCliNotFound
   public static let commonLoading = desktopLoading
+  public static let chatStartNewConversation = desktopChatStartNewConversation
+  public static let chatNewConversation = desktopChatNewConversation
+  public static let chatRefreshHistory = desktopChatRefreshHistory
+  public static let chatContinueAnyway = desktopChatContinueAnyway
+  public static let chatReconnect = desktopChatReconnect
+  public static let chatUploadTableNamePlaceholder = desktopChatUploadTableNamePlaceholder
+  public static let chatUploadConfirm = desktopChatUploadConfirm
+  public static let chatMessageTruncated = desktopChatMessageTruncated
+  public static let chatHistoryTruncatedNotice = desktopChatHistoryTruncatedNotice
+  public static let chatReadOnlyNotice = desktopChatReadOnlyNotice
 }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ChatTranscriptView: View {
@@ -14,8 +15,7 @@ struct ChatTranscriptView: View {
         LazyVStack(alignment: .leading, spacing: 12) {
           if model.currentState.historyTruncated {
             banner(
-              "Only the most recent messages are shown — this conversation is longer than the "
-                + "protocol's history cap.",
+              Vocabulary.chatHistoryTruncatedNotice,
               icon: "clock.arrow.circlepath",
               tint: AgnesTheme.textMuted)
           }
@@ -53,14 +53,55 @@ struct ChatTranscriptView: View {
   private func row(_ item: TranscriptItem) -> some View {
     switch item.kind {
     case .user:
-      bubble(item, alignment: .trailing, background: AgnesTheme.actionTint)
+      VStack(alignment: .trailing, spacing: 4) {
+        bubble(item, alignment: .trailing, background: AgnesTheme.actionTint)
+        messageActionsRow(item, alignment: .trailing, isLatestAssistant: false)
+      }
     case .agent:
-      agentBubble(item)
+      VStack(alignment: .leading, spacing: 4) {
+        agentBubble(item)
+        messageActionsRow(item, alignment: .leading, isLatestAssistant: isLatestAssistantMessage(item))
+      }
     case .activity:
       activityRow(item)
     case .note:
       noteRow(item)
     }
+  }
+
+  /// Spec 3.2: "Ask again" is offered on the latest assistant message only.
+  private func isLatestAssistantMessage(_ item: TranscriptItem) -> Bool {
+    model.currentState.items.last { $0.kind == .agent }?.id == item.id
+  }
+
+  /// The `.msg-actions` row (spec 3.2): timestamp, per-message Copy, and —
+  /// on the latest assistant message only — Ask again.
+  private func messageActionsRow(
+    _ item: TranscriptItem, alignment: HorizontalAlignment, isLatestAssistant: Bool
+  ) -> some View {
+    HStack(spacing: 10) {
+      if let createdAt = item.createdAt,
+        let relative = ConversationTimeFormatting.relative(from: createdAt)
+      {
+        Text(relative)
+      }
+      Button(Vocabulary.chatCopyMessage) { copyToPasteboard(item.text) }
+        .buttonStyle(.plain)
+      if isLatestAssistant {
+        Button(Vocabulary.chatAskAgain) { Task { await model.askAgain() } }
+          .buttonStyle(.plain)
+          .disabled(!model.canAskAgain)
+      }
+    }
+    .font(.caption2)
+    .foregroundStyle(AgnesTheme.textMuted)
+    .frame(maxWidth: .infinity, alignment: alignment == .trailing ? .trailing : .leading)
+  }
+
+  private func copyToPasteboard(_ text: String) {
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
   }
 
   /// A non-standard history role (e.g. `tool`, `system`): rendered as a
@@ -102,10 +143,14 @@ struct ChatTranscriptView: View {
         CachedMarkdown(cache: cache, id: item.id, revision: item.revision, text: item.text)
       }
       if item.contentTruncated {
-        Text("This stored message was cut at the protocol's per-message size cap.")
+        Text(Vocabulary.chatMessageTruncated)
           .font(.caption2)
           .foregroundStyle(.orange)
       }
+      // Approval/question cards (spec 3.7/8) render here once #2489 ships
+      // their bodies; this build only gates the capability, per Task 7's
+      // scope — the composer keeps #2488's behaviour when the ops are
+      // absent.
       if !item.actions.isEmpty {
         HStack(spacing: 8) {
           ForEach(item.actions, id: \.self) { action in

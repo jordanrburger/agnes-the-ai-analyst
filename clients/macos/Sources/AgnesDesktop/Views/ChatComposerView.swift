@@ -3,15 +3,21 @@ import SwiftUI
 
 struct ChatComposerView: View {
   @ObservedObject var model: ChatModel
+  @ObservedObject var app: AppModel
+  @ObservedObject var account: AccountModel
   /// Round 1, Important 4: the upload is no longer immediate — the panel
   /// only stages a URL, and the kind/table-name row below confirms it.
   @State private var pendingUploadURL: URL?
   @State private var uploadKind: ChatUploadKind = .data
   @State private var tableName = ""
+  @State private var isAgentMenuPresented = false
+  @State private var agentFilterTerm = ""
 
   private var draft: Binding<String> {
     Binding(get: { model.currentState.draft }, set: { model.setDraft($0) })
   }
+
+  private var brand: String { account.identity?.brand.name ?? Vocabulary.brandDefaultName }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
@@ -53,32 +59,41 @@ struct ChatComposerView: View {
         .disabled(
           model.pending.upload != nil || model.currentState.isReadOnly || !model.canIssueCommand
         )
-        .help(
-          model.canIssueCommand
-            ? "Upload a file into the conversation workspace"
-            : SendBlockedReason.notConnected)
+        .help(model.canIssueCommand ? Vocabulary.chatAttachFile : SendBlockedReason.notConnected)
+        .accessibilityLabel(Vocabulary.chatAttachFile)
 
-        TextEditor(text: draft)
-          .font(.system(size: 13))
-          .frame(minHeight: 44, maxHeight: 140)
-          .padding(6)
-          .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
-          .overlay {
-            RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border)
+        ZStack(alignment: .topLeading) {
+          if draft.wrappedValue.isEmpty {
+            Text(Vocabulary.chatComposerPlaceholder(brand: brand))
+              .font(.system(size: 13))
+              .foregroundStyle(AgnesTheme.textMuted)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 12)
+              .allowsHitTesting(false)
           }
+          TextEditor(text: draft)
+            .font(.system(size: 13))
+            .scrollContentBackground(.hidden)
+        }
+        .frame(minHeight: 44, maxHeight: 140)
+        .padding(6)
+        .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
+        .overlay {
+          RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border)
+        }
 
         if model.turn.isActive {
-          Button("Stop") { Task { await model.stop() } }
+          Button(Vocabulary.chatStop) { Task { await model.stop() } }
             .buttonStyle(AgnesSecondaryButtonStyle())
             .disabled(model.pending.cancel != nil)
         } else {
           // Every path — click, shortcut, chip — goes through `send()`, which
           // re-checks `canSend` after reserving the turn.
-          Button("Send") { Task { await model.send() } }
+          Button(Vocabulary.chatSend) { Task { await model.send() } }
             .buttonStyle(AgnesPrimaryButtonStyle())
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!model.canSend)
-            .help(model.sendBlockedReason ?? "Send (\u{2318}\u{21A9})")
+            .help(model.sendBlockedReason ?? "\(Vocabulary.chatSend) (\u{2318}\u{21A9})")
         }
       }
 
@@ -90,9 +105,13 @@ struct ChatComposerView: View {
           .font(.caption2)
           .foregroundStyle(AgnesTheme.textMuted)
       }
+
+      Divider().overlay(AgnesTheme.border)
+      agentSelectorRow
     }
     .padding(14)
     .background(AgnesTheme.surface)
+    .task { await model.refreshAgentCards() }
   }
 
   private func uploadConfirmationRow(for url: URL) -> some View {
@@ -103,25 +122,27 @@ struct ChatComposerView: View {
         .lineLimit(1)
       // Round 1, Important 4: the spec calls for a user-changeable kind — the
       // panel only infers a starting value (`ChatUploadKind.inferred`).
-      Picker("Kind", selection: $uploadKind) {
+      Picker(selection: $uploadKind) {
         ForEach(ChatUploadKind.allCases, id: \.self) { kind in
           Text(kind.title).tag(kind)
         }
+      } label: {
+        EmptyView()
       }
       .pickerStyle(.menu)
       .labelsHidden()
       .frame(width: 110)
-      TextField("Table name (optional)", text: $tableName)
+      TextField(Vocabulary.chatUploadTableNamePlaceholder, text: $tableName)
         .textFieldStyle(.roundedBorder)
         .frame(width: 170)
-      Button("Upload") {
+      Button(Vocabulary.chatUploadConfirm) {
         let table = tableName.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { await model.upload(url: url, kind: uploadKind, asTable: table.isEmpty ? nil : table) }
         pendingUploadURL = nil
         tableName = ""
       }
       .buttonStyle(AgnesPrimaryButtonStyle())
-      Button("Cancel") {
+      Button(Vocabulary.commonCancel) {
         pendingUploadURL = nil
         tableName = ""
       }
@@ -133,12 +154,101 @@ struct ChatComposerView: View {
 
   private func chooseUpload() {
     let panel = NSOpenPanel()
-    panel.title = "Upload to the conversation workspace"
+    panel.title = Vocabulary.chatAttachFile
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false
     guard panel.runModal() == .OK, let url = panel.url else { return }
     uploadKind = ChatUploadKind.inferred(for: url)
     tableName = ""
     pendingUploadURL = url
+  }
+
+  // MARK: - Agent selector (spec 3.2/3.7): below the composer, not above it.
+
+  /// The `AgentCard` behind the open conversation's agent — carries
+  /// `ownership`, which `AgentRow` cannot, so the selector can tell the
+  /// account's default agent apart from a named one (Task 3 review,
+  /// deferred here).
+  private var currentAgentCard: AgentCard? {
+    guard let conversationID = model.selectedConversationID,
+      let agentID = model.conversations.first(where: { $0.id == conversationID })?.agentID
+    else { return nil }
+    return model.agentCards.first { $0.id == agentID }
+  }
+
+  private func label(for card: AgentCard) -> String {
+    card.ownership.kind == "default"
+      ? Vocabulary.brandDefaultName : (card.name ?? card.slug ?? Vocabulary.brandDefaultName)
+  }
+
+  private var currentAgentLabel: String {
+    currentAgentCard.map(label(for:)) ?? Vocabulary.brandDefaultName
+  }
+
+  private var filteredAgentCards: [AgentCard] {
+    let term = agentFilterTerm.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !term.isEmpty else { return model.agentCards }
+    return model.agentCards.filter { card in
+      label(for: card).lowercased().contains(term) || (card.slug ?? "").lowercased().contains(term)
+    }
+  }
+
+  private var agentSelectorRow: some View {
+    HStack {
+      Button {
+        isAgentMenuPresented = true
+      } label: {
+        Label(currentAgentLabel, systemImage: "person.crop.circle")
+          .font(.caption)
+      }
+      .buttonStyle(.plain)
+      .popover(isPresented: $isAgentMenuPresented, arrowEdge: .top) {
+        agentMenu
+      }
+      Spacer()
+    }
+  }
+
+  private var agentMenu: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      TextField(Vocabulary.librarySearchPlaceholder, text: $agentFilterTerm)
+        .textFieldStyle(.roundedBorder)
+      if let error = model.agentCardsError {
+        Text(error).font(.caption).foregroundStyle(.orange)
+      }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 4) {
+          ForEach(filteredAgentCards) { card in
+            Button {
+              guard card.canChat, let slug = card.slug else { return }
+              isAgentMenuPresented = false
+              Task { await model.openNew(agentSlug: slug) }
+            } label: {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(label(for: card)).font(.system(size: 13, weight: .medium))
+                if let slug = card.slug {
+                  Text(slug).font(.caption2.monospaced()).foregroundStyle(AgnesTheme.textMuted)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!card.canChat)
+          }
+        }
+      }
+      .frame(maxHeight: 220)
+      Divider().overlay(AgnesTheme.border)
+      Button {
+        isAgentMenuPresented = false
+        app.selectedDestination = .agents
+      } label: {
+        Text(Vocabulary.chatManageAgents)
+      }
+      .buttonStyle(.plain)
+    }
+    .padding(14)
+    .frame(width: 280)
   }
 }

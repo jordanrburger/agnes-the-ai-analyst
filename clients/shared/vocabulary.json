@@ -982,6 +982,22 @@
         "file": "app/web/static/js/datetime.js",
         "selector": null
       }
+    },
+    "chat.send": {
+      "text": "Send",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": ".cloud-chat-send-btn"
+      }
+    },
+    "chat.stop": {
+      "text": "Stop",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/chat.html",
+        "selector": ".cloud-chat-stop-btn"
+      }
     }
   },
   "desktop_only": {
@@ -1237,6 +1253,56 @@
         "n"
       ],
       "rationale": "Spec 5.3 pages chat sessions via --limit/--cursor, but next_cursor is still dropped by AgnesCLIOutputParser.parseChatSessions (Task 1 fix round 1, Important 2) and all three browse models (Library/Agents/Chats) cap at one page with no \"Load more\" — a deliberate deferral to the final fix wave (Task 6 review, Important 5), recorded here so a caller with more than pageSize conversations is told the list is truncated rather than reading 200 as the whole world."
+    },
+    "desktop.chat_start_new_conversation": {
+      "text": "Start a new conversation",
+      "vars": [],
+      "rationale": "The desktop's fatal-state and uncertainty-recovery banners (carried from #2488) offer this recovery action; no verified single web control renders this exact label."
+    },
+    "desktop.chat_new_conversation": {
+      "text": "New conversation",
+      "vars": [],
+      "rationale": "The uncertainty banner's safe-recovery action (carried from #2488); the web's own uncertainty handling (chat_errors.js) does not render this exact button label."
+    },
+    "desktop.chat_refresh_history": {
+      "text": "Refresh history",
+      "vars": [],
+      "rationale": "The uncertainty banner's history-refresh action (carried from #2488); a protocol-level recovery control with no verified web analogue."
+    },
+    "desktop.chat_continue_anyway": {
+      "text": "Continue anyway",
+      "vars": [],
+      "rationale": "The uncertainty banner's explicit-override action (carried from #2488); a protocol-level recovery control with no verified web analogue."
+    },
+    "desktop.chat_reconnect": {
+      "text": "Reconnect",
+      "vars": [],
+      "rationale": "Retries the desktop's own CLI subprocess connection after it disconnected; the web's reconnect is an automatic WebSocket retry with no button of its own."
+    },
+    "desktop.chat_upload_table_name_placeholder": {
+      "text": "Table name (optional)",
+      "vars": [],
+      "rationale": "The desktop's upload-confirmation row lets the user name the target table before uploading; the web's own upload flow has no equivalent field to be verbatim with."
+    },
+    "desktop.chat_upload_confirm": {
+      "text": "Upload",
+      "vars": [],
+      "rationale": "Confirms the desktop's staged-upload row (kind + optional table name); distinct from desktop.attach_file (chat.attach_file), which starts the upload picker rather than confirming a staged one."
+    },
+    "desktop.chat_message_truncated": {
+      "text": "This stored message was cut at the protocol's per-message size cap.",
+      "vars": [],
+      "rationale": "Explains ChatTranscriptMessage.contentTruncated, a protocol-level limit (HELLO.limits.message_content_bytes) with no web analogue."
+    },
+    "desktop.chat_history_truncated_notice": {
+      "text": "Only the most recent messages are shown — this conversation is longer than the protocol's history cap.",
+      "vars": [],
+      "rationale": "Explains HELLO.limits.history_messages, a protocol-level cap with no web analogue."
+    },
+    "desktop.chat_read_only_notice": {
+      "text": "This conversation is read-only: it is archived, or it has no agent to resume with.",
+      "vars": [],
+      "rationale": "The desktop's own read-only banner (carried from #2488) explaining why the composer is disabled for this conversation; no verified single web string covers both reasons at once."
     }
   }
 }
