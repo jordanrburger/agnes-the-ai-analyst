@@ -158,6 +158,37 @@ def chat_skills(
             typer.echo(f"  {c.get('name', ''):<20}  {desc}")
 
 
+@chat_app.command("suggestions")
+def chat_suggestions(
+    as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
+) -> None:
+    """What Agnes suggests you ask, for your own stack (spec §5.4).
+
+    Backed by ``GET /api/chat/suggestions`` — the same server-side selection
+    (``app.chat.suggestions.build_suggestions``) the web ``/chat`` empty
+    state's "Suggested for you" row now fetches, so the desktop and web get
+    identical starter prompts for the same caller.
+    """
+    try:
+        body = api_get_json("/api/chat/suggestions")
+    except V2ClientError as exc:
+        # Reuses the chat-route error unwrap (`_unwrap_chat_error`, defined
+        # below) rather than a second copy: a failed fetch must read as a
+        # failure, never as "zero suggestions" (see the empty-list branch
+        # below, which is the ONLY path that prints "No suggested actions").
+        _render_chat_error(exc, as_json=as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    items = body.get("items", [])
+    if not items:
+        typer.echo("No suggested actions yet")
+        return
+    for item in items:
+        typer.echo(f"  {item['label']}")
+
+
 @chat_app.command("upload")
 def chat_upload(
     file: Path = typer.Argument(..., help="Local file to upload into your chat workspace."),
