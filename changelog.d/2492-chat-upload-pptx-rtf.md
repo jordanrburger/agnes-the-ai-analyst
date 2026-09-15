@@ -12,3 +12,10 @@
   agent tells a user it can receive) read the same list — the two had
   silently drifted apart, which is how a user was told a `.pptx` was fine to
   attach while the endpoint still refused it.
+- **The browse dialog offers every format the endpoint accepts.** The `accept`
+  list and the visible hint under the drop zone were written out by hand, so
+  they still said "PDF · PNG · … · TXT · MD" after the server started taking
+  `.pptx` and `.rtf` — a user could drop such a file and it worked, but could
+  not pick it, which read as the file being the problem. Both are now derived
+  from the same allowlist the endpoint validates against, and the agent prompt
+  names images and data formats alongside documents instead of only the latter.

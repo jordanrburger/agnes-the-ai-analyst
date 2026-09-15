@@ -377,8 +377,9 @@ there; open it (images included) before answering rather than assuming
 before telling someone a file is missing.
 """
     + f"""
-Accepted document types: {", ".join(accepted_extensions("document"))}. If
-someone asks you to work with a document type that is not on this list, say
+Accepted uploads, by kind — documents: {", ".join(accepted_extensions("document"))};
+images: {", ".join(accepted_extensions("image"))}; data: {", ".join(accepted_extensions("data"))}.
+If someone asks you to work with a type that is not on these lists, say
 plainly that it is not supported yet — the upload endpoint refuses it before
 it ever reaches you, so agreeing to take a look only costs them another
 message.

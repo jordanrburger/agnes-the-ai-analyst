@@ -83,6 +83,12 @@ _CONTENT_TYPE_LABELS: dict[str, str] = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
     "application/vnd.ms-excel": "xls",
     "application/parquet": "parquet",
+    # Not a general label for octet-stream — inside THIS allowlist it is the
+    # binary parquet upload and nothing else (see the "data" set above). The
+    # helper used to fall through and hand a raw MIME string to a picker and a
+    # prompt that had both been promised extensions (Devin Review on #2505);
+    # the set dedups it against `application/parquet`.
+    "application/octet-stream": "parquet",
     "image/png": "png",
     "image/jpeg": "jpg",
     "image/gif": "gif",
@@ -94,10 +100,55 @@ _CONTENT_TYPE_LABELS: dict[str, str] = {
 def accepted_extensions(kind: str) -> list[str]:
     """Sorted, human-readable extensions accepted for one upload ``kind``.
 
-    Falls back to the raw Content-Type string for anything not in the label
-    map (currently only ``application/octet-stream``, which stands for
-    "binary — parquet" and has no single extension) rather than dropping it
-    silently.
+    Every accepted type carries a label, so the result is extensions and only
+    extensions — the contract its two callers (the picker's `accept` list and
+    the agent prompt) both depend on. An unlabelled type still falls back to
+    its raw Content-Type rather than vanishing: a visible oddity is easier to
+    notice than a silently shorter list.
     """
     allowed = ALLOWED_CONTENT_TYPES[kind]
     return sorted({_CONTENT_TYPE_LABELS.get(ct, ct) for ct in allowed})
+
+
+#: Extensions the label map knows, keyed by label — the inverse of
+#: `_CONTENT_TYPE_LABELS`, for the few types whose file suffix differs from it.
+_EXTRA_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "jpg": ("jpeg",),
+    "md": ("markdown",),
+    "txt": (),
+}
+
+
+def picker_accept(*kinds: str) -> str:
+    """The `accept` attribute for a file input offering these upload kinds.
+
+    Derived from the SAME allowlist the endpoint validates against, because a
+    hand-written copy is what drifted: the server began accepting `.pptx` and
+    `.rtf` while the browse dialog still listed only PDF, images, TXT and MD,
+    so the format the agent said it could take was one a user could not pick
+    (Devin Review on #2505). Drag-and-drop bypassed the hint and worked, which
+    made it look like the file itself was the problem.
+
+    Carries both extensions and Content-Types: the extension is what a picker
+    matches on for a file whose type the OS reports oddly, and the MIME entry
+    is what it matches on when the extension is missing entirely.
+    """
+    exts: set[str] = set()
+    mimes: set[str] = set()
+    for kind in kinds:
+        for ct in ALLOWED_CONTENT_TYPES[kind]:
+            mimes.add(ct)
+            label = _CONTENT_TYPE_LABELS.get(ct)
+            if label:
+                exts.add(label)
+                exts.update(_EXTRA_SUFFIXES.get(label, ()))
+    return ",".join([*(f".{e}" for e in sorted(exts)), *sorted(mimes)])
+
+
+def picker_hint(*kinds: str) -> str:
+    """The visible "PDF · PNG · …" line under the drop zone, same source."""
+    labels: set[str] = set()
+    for kind in kinds:
+        labels.update(accepted_extensions(kind))
+    return " · ".join(sorted(x.upper() for x in labels))
+
