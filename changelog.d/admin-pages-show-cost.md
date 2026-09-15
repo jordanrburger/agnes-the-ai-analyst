@@ -12,3 +12,15 @@
   many sessions went unpriced instead. The leaderboard's em dash for such a
   row is unchanged and stays deliberately distinct from `$0`: the spend is
   unknown, not zero.
+- **The instance-wide Cost card withholds a figure it cannot reconcile.**
+  Instance-wide pricing can only use the Postgres `usage_turns` ledger, which
+  may cover a subset of the session summaries while a backfill runs — so the
+  adoption and telemetry cards showed every summary token beside a fraction of
+  its cost, with nothing saying the figure was partial. The totals are now
+  reconciled first; when they disagree the tokens are still reported and
+  `cost_usd` is `null` with a `cost_partial_reason`, because an understated
+  bill is worse than no bill.
+- **A partial-cost warning says how much went unpriced, not just how often.**
+  `cost_unpriced_sessions` counted sessions, so a $0.001 legacy session and an
+  expensive one produced the same sentence; `cost_unpriced_tokens` rides
+  alongside it and the card shows both.

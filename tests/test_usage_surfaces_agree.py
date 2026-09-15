@@ -460,3 +460,59 @@ def test_cost_card_stops_claiming_priced_when_sessions_are_unpriced(agree):
     assert 'id="k-cost-sub"' in html, "the sub-label must be addressable to be corrected"
     assert "cost_unpriced_sessions" in html
     assert "not priced" in html
+
+
+def test_unpriced_sessions_carry_their_token_magnitude(agree):
+    """A count cannot separate a trivial legacy session from an expensive one,
+    so the card would warn identically about either (Devin Review on #2375).
+    The magnitude comes from the same pair of reads the count does."""
+    d = _adoption_user(agree)
+    assert d["cost_unpriced_sessions"] == 0
+    assert d["cost_unpriced_tokens"] == 0
+
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+            " processor_version) "
+            "VALUES (?, ?, ?, NULL, ?, current_timestamp - INTERVAL 1 HOUR, "
+            "        60, 60, 1, 1, 0, 4000, 1000, 0, 0, 1)",
+            [f"{ANALYST_ID}/legacy-big.jsonl", "s-an-legacy-big", ANALYST_EMAIL.split("@")[0], MODEL],
+        )
+    finally:
+        conn.close()
+
+    after = _adoption_user(agree)
+    assert after["cost_unpriced_sessions"] == 1
+    assert after["cost_unpriced_tokens"] == 5000, (
+        "the warning must say how much went unpriced, not merely that something did"
+    )
+
+
+def test_instance_cost_is_withheld_while_the_turn_ledger_lags(monkeypatch):
+    """Instance-wide pricing can only use `usage_turns`, which may cover a
+    SUBSET of the session summaries mid-backfill. Pricing that subset beside
+    the full token count understates the bill on both admin cards, so the
+    tokens are reported and the cost is withheld instead (Devin Review on
+    #2375)."""
+    from app.services import usage_stats
+
+    rows = [{"model": MODEL, "input": 60, "output": 0, "cache_read": 0, "cache_creation": 0}]
+    totals = {"input": 60, "output": 0, "cache_read": 0, "cache_creation": 0}
+    monkeypatch.setattr(usage_stats, "_turns_by_model", lambda *_a: (rows, totals))
+
+    # Summaries say 100 tokens; the ledger has 60 of them.
+    monkeypatch.setattr(usage_stats, "_instance_summary_token_total", lambda _d: 100)
+    partial = usage_stats.token_totals(None, 7)
+    assert partial["cost_usd"] is None, "an understated bill must not be shown as a bill"
+    assert partial["cost_partial_reason"] == "turn_ledger_behind_summaries"
+    assert partial["total"] == 60, "the tokens it could see are still reported"
+
+    # Once the backfill catches up the figure returns.
+    monkeypatch.setattr(usage_stats, "_instance_summary_token_total", lambda _d: 60)
+    whole = usage_stats.token_totals(None, 7)
+    assert whole["cost_usd"] is not None
+    assert "cost_partial_reason" not in whole

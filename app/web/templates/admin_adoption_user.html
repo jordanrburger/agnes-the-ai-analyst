@@ -195,8 +195,12 @@
     // covers fewer sessions than the tokens do, and the sub-label has to say
     // so rather than claim "those tokens, priced".
     const unpriced = Number(d.cost_unpriced_sessions || 0);
+    const unpricedTokens = Number(d.cost_unpriced_tokens || 0);
+    // The count alone reads the same for a trivial session and an expensive
+    // one, so the magnitude rides along when there is one to report.
     $('k-cost-sub').textContent = unpriced
-      ? fmtN(unpriced) + ' legacy session' + (unpriced === 1 ? '' : 's') + ' not priced'
+      ? fmtN(unpriced) + ' legacy session' + (unpriced === 1 ? '' : 's')
+        + (unpricedTokens ? ' (' + fmtN(unpricedTokens) + ' tokens)' : '') + ' not priced'
       : 'those tokens, priced';
     $('k-tools').textContent    = fmtN(d.tool_calls);
     $('k-errs').textContent     = fmtN(d.tool_errors) + ' errors';
