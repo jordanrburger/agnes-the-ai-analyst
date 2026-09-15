@@ -20,13 +20,8 @@ on:
         default: 'stable'
 
 permissions:
-  actions: read     # list release.yml / rollback.yml runs
   contents: read
   packages: write
-
-env:
-  SETTLE_POLL_SECONDS: 60
-  SETTLE_TIMEOUT_MINUTES: 120
 
 # A scheduled promotion and a manual rollback must not interleave.
 concurrency:
@@ -122,53 +117,9 @@ jobs:
             esac
           fi
 
-          resolve_digest() {
-            docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest
-          }
-
-          # :stable is pushed BEFORE release.yml's smoke test, and a failed
-          # smoke test reverts it through rollback.yml (inside the same run,
-          # or dispatched by hand). A snapshot taken while either is still
-          # running can capture a build that is about to be rejected, so wait
-          # until no run of either is in flight, and take the digest only if
-          # the channel is still idle and unchanged afterwards.
-          # An API error counts as busy: the loop retries until the deadline
-          # rather than promoting blind.
-          channel_busy() {
-            local pending
-            # Only main builds publish :stable; dev-branch runs of release.yml
-            # never touch it.
-            pending=$(gh run list --repo "$REPO_SLUG" --workflow release.yml --branch main --limit 20 \
-                        --json status -q '[.[] | select(.status != "completed")] | length') \
-              || return 0
-            [ "$pending" = "0" ] || return 0
-            pending=$(gh run list --repo "$REPO_SLUG" --workflow rollback.yml --limit 20 \
-                        --json status -q '[.[] | select(.status != "completed")] | length') \
-              || return 0
-            [ "$pending" = "0" ] || return 0
-            return 1
-          }
-
-          if [ "$SOURCE" = "stable" ]; then
-            DEADLINE=$(( $(date +%s) + SETTLE_TIMEOUT_MINUTES * 60 ))
-            while :; do
-              if ! channel_busy; then
-                DIGEST=$(resolve_digest)
-                if ! channel_busy && [ "$(resolve_digest)" = "$DIGEST" ]; then
-                  break
-                fi
-              fi
-              if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-                echo "::error::release.yml / rollback.yml still running after ${SETTLE_TIMEOUT_MINUTES} min — not promoting an unsettled :stable"
-                exit 1
-              fi
-              echo "Waiting for release.yml / rollback.yml to finish before snapshotting :stable ..."
-              sleep "$SETTLE_POLL_SECONDS"
-            done
-          else
-            # A CalVer tag is immutable, so there is nothing to wait for.
-            DIGEST=$(resolve_digest)
-          fi
+          # Resolve the digest once so :stable moving mid-step cannot leave
+          # the two registries on different builds.
+          DIGEST=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest)
           echo "Promoting $REPO:$SOURCE ($DIGEST) to :standard"
 
           # imagetools copies the manifest/index as-is (multi-arch and
