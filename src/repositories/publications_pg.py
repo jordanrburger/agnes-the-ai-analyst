@@ -1,0 +1,740 @@
+"""Publications metadata — POSTGRES-ONLY repository (A3 ratchet).
+
+PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
+no DuckDB sibling; registered ``PG``-only in
+:data:`src.repositories._REGISTRY`; resolving it on a DuckDB-backed instance
+raises :class:`src.repositories.RequiresPostgresBackend` (a typed ``501`` at
+the API). Schema: migration ``0122_publications``, models
+``src/models/publications.py``. Spec:
+``docs/superpowers/specs/2026-09-15-publications-design.md`` §5.
+
+**Transaction ownership.** Publishing a version is a two-phase dance across
+the database and the object store (reserve a number and a row, upload the
+blob, finalize), and promoting or deleting a version has to move the head in
+the same breath. So the methods that take a ``conn`` run inside a
+transaction the CALLER opened — the service does
+``with repo.engine.begin() as conn:`` and passes it down — while the
+self-contained reads and settings writes open their own. :attr:`engine` is
+public for exactly that reason.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import datetime
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+_PUB_COLS = (
+    "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
+    "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, accept_versions_mode, "
+    "comments_mode, reader_menu, design_system_ref, created_at, updated_at"
+)
+
+#: Everything a settings write is allowed to touch. ``next_version`` is
+#: deliberately absent: it is the version allocator, and letting a settings
+#: call rewind it would hand out a number that already has a blob.
+_SETTINGS_WHITELIST = frozenset(
+    {
+        "title",
+        "status",
+        "head_mode",
+        "head_version",
+        "accept_versions_mode",
+        "comments_mode",
+        "reader_menu",
+        "visibility",
+        "instance_audience",
+        "design_system_ref",
+        "password_hash",
+        "trashed_at",
+        "owner_user_id",
+    }
+)
+
+#: Ordering for "the strongest level these groups give me".
+_LEVEL_RANK = {"contribute": 1, "manage": 2}
+
+
+def _json(value: Any) -> str | None:
+    return json.dumps(value) if value is not None else None
+
+
+def _row(mapping: Any) -> dict[str, Any] | None:
+    if mapping is None:
+        return None
+    row = dict(mapping)
+    ctx = row.get("created_by_context")
+    if isinstance(ctx, str):
+        row["created_by_context"] = json.loads(ctx)
+    return row
+
+
+class PublicationsPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        """The SQLAlchemy engine, so a caller can own a multi-step transaction."""
+        return self._engine
+
+    # -- the publication row ------------------------------------------
+    def create(
+        self,
+        *,
+        owner_user_id: str,
+        title: str,
+        visibility: str,
+        instance_audience: str,
+        accept_versions_mode: str,
+        comments_mode: str,
+        reader_menu: bool,
+        created_by_agent_id: str | None = None,
+        created_by_context: dict[str, Any] | None = None,
+        design_system_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Create one publication. ``share_id`` starts life equal to ``id``.
+
+        They are separate columns because ``rotate_share_id`` moves one and
+        not the other: the id is the stable handle every internal reference
+        uses, the share id is the part of the public URL a rotation burns.
+        """
+        pub_id = secrets.token_urlsafe(18)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO publications
+                      (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
+                       visibility, instance_audience, accept_versions_mode, comments_mode, reader_menu,
+                       design_system_ref)
+                    VALUES
+                      (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm, :ds)
+                    """
+                ),
+                {
+                    "id": pub_id,
+                    "owner": owner_user_id,
+                    "agent": created_by_agent_id,
+                    "ctx": _json(created_by_context),
+                    "title": title,
+                    "vis": visibility,
+                    "aud": instance_audience,
+                    "avm": accept_versions_mode,
+                    "cm": comments_mode,
+                    "rm": reader_menu,
+                    "ds": design_system_ref,
+                },
+            )
+        return self.get(pub_id)  # type: ignore[return-value]
+
+    def get(self, publication_id: str) -> dict[str, Any] | None:
+        return self._one("id = :v", publication_id)
+
+    def get_by_share_id(self, share_id: str) -> dict[str, Any] | None:
+        return self._one("share_id = :v", share_id)
+
+    def list_for_user(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        status: str | None = None,
+        q: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Publications this user owns, plus those a group of theirs can read.
+
+        Plain read is an ordinary ``resource_grants`` row (spec §5), so the
+        existing Share dialog and ``/admin/access`` surface these without a
+        second mechanism. The above-read levels in ``publication_grants`` are
+        a refinement of that read, never a substitute, so they are not part of
+        this union: a row reachable only through ``publication_grants`` would
+        be a grant ``/admin/access`` cannot see or revoke.
+        """
+        where = (
+            "(p.owner_user_id = :uid OR EXISTS (SELECT 1 FROM resource_grants g "
+            "WHERE g.resource_type = 'publication' AND g.resource_id = p.id "
+            "AND g.group_id = ANY(:groups)))"
+        )
+        return self._list(where, {"uid": user_id, "groups": list(group_ids)}, status=status, q=q, limit=limit)
+
+    def list_all(self, *, status: str | None = None, limit: int = 200, q: str | None = None) -> list[dict[str, Any]]:
+        return self._list("TRUE", {}, status=status, q=q, limit=limit)
+
+    def update_settings(self, publication_id: str, **fields: Any) -> dict[str, Any]:
+        """Apply a whitelisted settings patch.
+
+        An unknown key is a ``ValueError``, not a silent drop: the caller is
+        a route handler translating user input, and a settings write that
+        quietly does nothing is worse than a 400.
+        """
+        unknown = set(fields) - _SETTINGS_WHITELIST
+        if unknown:
+            raise ValueError(f"not a settings field: {sorted(unknown)}")
+        if not fields:
+            return self.get(publication_id)  # type: ignore[return-value]
+
+        assignments = [f"{name} = :{name}" for name in fields]
+        # Setting AND clearing a password must invalidate every unlock cookie
+        # already issued, so the epoch moves on both.
+        if "password_hash" in fields:
+            assignments.append("password_epoch = password_epoch + 1")
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    f"UPDATE publications SET {', '.join(assignments)}, updated_at = current_timestamp WHERE id = :__id"
+                ),
+                {**fields, "__id": publication_id},
+            )
+        return self.get(publication_id)  # type: ignore[return-value]
+
+    def rotate_share_id(self, publication_id: str) -> str:
+        """Burn the public URL and mint a new one. Returns the new share id."""
+        share_id = secrets.token_urlsafe(18)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE publications SET share_id = :s, updated_at = current_timestamp WHERE id = :id"),
+                {"s": share_id, "id": publication_id},
+            )
+        return share_id
+
+    def delete(self, publication_id: str) -> list[str]:
+        """Delete a publication and return every object key it referenced.
+
+        The keys come back so the caller can enqueue them on the deletion
+        outbox in the same transaction — the row is gone either way, and an
+        orphaned blob is recoverable where a live row pointing at a deleted
+        blob is not.
+        """
+        with self._engine.begin() as conn:
+            keys = self._version_keys(conn, publication_id)
+            conn.execute(sa.text("DELETE FROM publications WHERE id = :id"), {"id": publication_id})
+        return keys
+
+    # -- versions ------------------------------------------------------
+    def allocate_version_number(self, conn: Connection, publication_id: str) -> int:
+        """Hand out the next version number inside the caller's transaction.
+
+        A single guarded ``UPDATE … RETURNING`` is the whole allocator: two
+        concurrent publishes serialize on the row, and a number is consumed
+        even if the upload that follows never lands. Gaps are normal; reuse
+        would be a correctness bug (a stale reader could hit a recycled key).
+        """
+        n = conn.execute(
+            sa.text(
+                "UPDATE publications SET next_version = next_version + 1, updated_at = current_timestamp "
+                "WHERE id = :id RETURNING next_version - 1"
+            ),
+            {"id": publication_id},
+        ).scalar_one()
+        return int(n)
+
+    def reserve_version(
+        self,
+        conn: Connection,
+        publication_id: str,
+        number: int,
+        *,
+        author_user_id: str | None,
+        author_agent_id: str | None,
+        title: str,
+        note: str | None,
+        base_version: int | None,
+        source_type: str,
+        html_key: str,
+        source_key: str | None,
+        design_system_ref: str | None,
+    ) -> None:
+        """Write the ``reserved`` row that claims the object keys."""
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO publication_versions
+                  (publication_id, number, state, author_user_id, author_agent_id, title, note, base_version,
+                   source_type, html_key, source_key, design_system_ref)
+                VALUES
+                  (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds)
+                """
+            ),
+            {
+                "pid": publication_id,
+                "n": number,
+                "author": author_user_id,
+                "agent": author_agent_id,
+                "title": title,
+                "note": note,
+                "base": base_version,
+                "stype": source_type,
+                "hkey": html_key,
+                "skey": source_key,
+                "ds": design_system_ref,
+            },
+        )
+
+    def finalize_version(
+        self,
+        conn: Connection,
+        publication_id: str,
+        number: int,
+        *,
+        state: str,
+        html_bytes: int,
+        source_bytes: int,
+        html_sha256: str | None,
+    ) -> None:
+        """Flip a ``reserved`` row to ``live``/``proposed`` once the blob is up."""
+        conn.execute(
+            sa.text(
+                """
+                UPDATE publication_versions
+                   SET state = :state, html_bytes = :hb, source_bytes = :sb, html_sha256 = :sha,
+                       finalized_at = current_timestamp
+                 WHERE publication_id = :pid AND number = :n
+                """
+            ),
+            {
+                "state": state,
+                "hb": html_bytes,
+                "sb": source_bytes,
+                "sha": html_sha256,
+                "pid": publication_id,
+                "n": number,
+            },
+        )
+
+    def get_version(self, publication_id: str, number: int) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM publication_versions WHERE publication_id = :pid AND number = :n"),
+                    {"pid": publication_id, "n": number},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def list_versions(
+        self, publication_id: str, *, states: tuple[str, ...] = ("live", "proposed")
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM publication_versions WHERE publication_id = :pid AND state = ANY(:states) "
+                        "ORDER BY number DESC"
+                    ),
+                    {"pid": publication_id, "states": list(states)},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def set_version_state(self, conn: Connection, publication_id: str, number: int, state: str) -> None:
+        conn.execute(
+            sa.text("UPDATE publication_versions SET state = :state WHERE publication_id = :pid AND number = :n"),
+            {"state": state, "pid": publication_id, "n": number},
+        )
+
+    def delete_version(self, conn: Connection, publication_id: str, number: int) -> dict[str, Any]:
+        """Delete one version, RETURNING the row so the caller keeps its keys."""
+        row = (
+            conn.execute(
+                sa.text("DELETE FROM publication_versions WHERE publication_id = :pid AND number = :n RETURNING *"),
+                {"pid": publication_id, "n": number},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise KeyError(f"{publication_id}@v{number}")
+        return dict(row)
+
+    def recompute_head(self, conn: Connection, publication_id: str) -> int | None:
+        """Re-seat ``head_version`` after a promote, delete or pin change.
+
+        A pin wins while the version it names is still live; otherwise the
+        head falls back to the highest live version, and a publication with
+        no live version at all drops back to ``latest`` so the next publish
+        is served without a manual un-pin.
+        """
+        pub = (
+            conn.execute(
+                sa.text("SELECT head_mode, head_version FROM publications WHERE id = :id FOR UPDATE"),
+                {"id": publication_id},
+            )
+            .mappings()
+            .one()
+        )
+        if pub["head_mode"] == "pinned" and pub["head_version"] is not None:
+            live = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM publication_versions WHERE publication_id = :id AND number = :n AND state = 'live'"
+                ),
+                {"id": publication_id, "n": pub["head_version"]},
+            ).first()
+            if live:
+                return int(pub["head_version"])
+        latest = conn.execute(
+            sa.text("SELECT max(number) FROM publication_versions WHERE publication_id = :id AND state = 'live'"),
+            {"id": publication_id},
+        ).scalar()
+        # The mode is decided here rather than in a SQL CASE over ``:h``:
+        # with no live version left the bind is NULL, and Postgres cannot
+        # infer a type for a parameter that appears only as ``$1 IS NULL``
+        # (psycopg AmbiguousParameter). We already hold the locked row, so
+        # the same decision is one Python expression.
+        head_mode = "latest" if latest is None else pub["head_mode"]
+        conn.execute(
+            sa.text(
+                "UPDATE publications SET head_version = :h, head_mode = :mode, "
+                "updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"h": latest, "mode": head_mode, "id": publication_id},
+        )
+        return int(latest) if latest is not None else None
+
+    def expired_reserved(self, older_than: datetime) -> list[dict[str, Any]]:
+        """``reserved`` rows whose upload never landed — the worker's input."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM publication_versions WHERE state = 'reserved' AND reserved_at < :cutoff "
+                        "ORDER BY reserved_at"
+                    ),
+                    {"cutoff": older_than},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def all_referenced_keys(self) -> set[str]:
+        """Every object key a live row still points at — the reconcile pass's
+        "keep" set, against which an orphan in the bucket is anything else."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT html_key AS k FROM publication_versions "
+                    "UNION SELECT source_key AS k FROM publication_versions WHERE source_key IS NOT NULL"
+                )
+            ).scalars()
+            return {k for k in rows if k}
+
+    def usage(self) -> dict[str, Any]:
+        """Per-owner and instance-wide publication/version/byte totals."""
+        with self._engine.connect() as conn:
+            owners = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT p.owner_user_id,
+                               COUNT(DISTINCT p.id) AS publications,
+                               COUNT(v.number) AS versions,
+                               COALESCE(SUM(v.html_bytes + v.source_bytes), 0) AS bytes
+                          FROM publications p
+                          LEFT JOIN publication_versions v ON v.publication_id = p.id
+                         GROUP BY p.owner_user_id
+                         ORDER BY p.owner_user_id
+                        """
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            totals = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT (SELECT COUNT(*) FROM publications) AS publications,
+                               (SELECT COUNT(*) FROM publication_versions) AS versions,
+                               (SELECT COALESCE(SUM(html_bytes + source_bytes), 0) FROM publication_versions) AS bytes
+                        """
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {
+            "owners": [
+                {
+                    "owner_user_id": o["owner_user_id"],
+                    "publications": int(o["publications"]),
+                    "versions": int(o["versions"]),
+                    "bytes": int(o["bytes"]),
+                }
+                for o in owners
+            ],
+            "instance": {
+                "publications": int(totals["publications"]),
+                "versions": int(totals["versions"]),
+                "bytes": int(totals["bytes"]),
+            },
+        }
+
+    # -- above-read grants ---------------------------------------------
+    def grants_for(self, publication_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM publication_grants WHERE publication_id = :pid ORDER BY group_id"),
+                    {"pid": publication_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def set_grant(self, publication_id: str, group_id: str, level: str, *, assigned_by: str | None = None) -> None:
+        """Upsert one above-read level.
+
+        This writes ``publication_grants`` only. The matching plain-read
+        ``resource_grants`` row that makes the publication visible at all is
+        the access layer's job, so that ``/admin/access`` stays the single
+        place a read grant is created and revoked.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO publication_grants (publication_id, group_id, level, assigned_by)
+                    VALUES (:pid, :gid, :level, :by)
+                    ON CONFLICT (publication_id, group_id)
+                    DO UPDATE SET level = EXCLUDED.level, assigned_by = EXCLUDED.assigned_by,
+                                  assigned_at = current_timestamp
+                    """
+                ),
+                {"pid": publication_id, "gid": group_id, "level": level, "by": assigned_by},
+            )
+
+    def remove_grant(self, publication_id: str, group_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM publication_grants WHERE publication_id = :pid AND group_id = :gid"),
+                {"pid": publication_id, "gid": group_id},
+            )
+
+    def level_for_groups(self, publication_id: str, group_ids: list[str]) -> str | None:
+        """The STRONGEST level these groups give, or ``None``.
+
+        Strongest, not first: a user in two groups must get the union of what
+        they were granted, and picking an arbitrary row would make the answer
+        depend on row order.
+        """
+        if not group_ids:
+            return None
+        with self._engine.connect() as conn:
+            levels = conn.execute(
+                sa.text("SELECT level FROM publication_grants WHERE publication_id = :pid AND group_id = ANY(:groups)"),
+                {"pid": publication_id, "groups": list(group_ids)},
+            ).scalars()
+            best = max((lv for lv in levels), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None)
+        return best
+
+    # -- guest invitations ---------------------------------------------
+    def invitations_for(self, publication_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM publication_invitations WHERE publication_id = :pid ORDER BY created_at, id"
+                    ),
+                    {"pid": publication_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def create_invitation(
+        self, publication_id: str, *, name: str, secret_hash: str, created_by: str, expires_at: datetime
+    ) -> dict[str, Any]:
+        invitation_id = f"pin_{uuid4().hex[:16]}"
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO publication_invitations
+                          (id, publication_id, name, secret_hash, created_by, expires_at)
+                        VALUES (:id, :pid, :name, :hash, :by, :exp)
+                        RETURNING *
+                        """
+                    ),
+                    {
+                        "id": invitation_id,
+                        "pid": publication_id,
+                        "name": name,
+                        "hash": secret_hash,
+                        "by": created_by,
+                        "exp": expires_at,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+        return dict(row)
+
+    def get_invitation(self, publication_id: str, invitation_id: str) -> dict[str, Any] | None:
+        """Scoped to its publication on purpose: a guest link is only ever
+        valid for the publication it was minted for."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM publication_invitations WHERE publication_id = :pid AND id = :id"),
+                    {"pid": publication_id, "id": invitation_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def revoke_invitation(self, publication_id: str, invitation_id: str) -> bool:
+        """Revoke once; a second call returns ``False`` rather than moving the
+        timestamp, so the audit record keeps the first revocation's time."""
+        with self._engine.begin() as conn:
+            updated = conn.execute(
+                sa.text(
+                    "UPDATE publication_invitations SET revoked_at = current_timestamp "
+                    "WHERE publication_id = :pid AND id = :id AND revoked_at IS NULL"
+                ),
+                {"pid": publication_id, "id": invitation_id},
+            ).rowcount
+        return bool(updated)
+
+    def touch_invitation(self, invitation_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE publication_invitations SET last_used_at = current_timestamp WHERE id = :id"),
+                {"id": invitation_id},
+            )
+
+    # -- quota counters ------------------------------------------------
+    def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:
+        """Increment and read one counter atomically, in the caller's
+        transaction — so a quota check and the write it guards commit or roll
+        back together."""
+        return int(
+            conn.execute(
+                sa.text(
+                    "INSERT INTO publication_counters (scope, key, bucket, value) VALUES (:s, :k, :b, 1) "
+                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = publication_counters.value + 1 "
+                    "RETURNING value"
+                ),
+                {"s": scope, "k": key, "b": bucket},
+            ).scalar_one()
+        )
+
+    def read_counter(self, scope: str, key: str, bucket: str) -> int:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT value FROM publication_counters WHERE scope = :s AND key = :k AND bucket = :b"),
+                {"s": scope, "k": key, "b": bucket},
+            ).scalar()
+        return int(value or 0)
+
+    # -- blob-deletion outbox ------------------------------------------
+    def enqueue_blob_deletions(self, conn: Connection, publication_id: str | None, keys: list[str]) -> None:
+        """Queue object keys for deletion in the caller's transaction.
+
+        Enqueuing in the SAME transaction that removes the metadata is the
+        whole point: a crash in between can only orphan a blob (which the
+        reconcile pass finds), never leave a live row pointing at a blob that
+        is already gone.
+        """
+        rows = [{"id": f"pbd_{uuid4().hex[:16]}", "key": key, "pid": publication_id} for key in keys if key]
+        if not rows:
+            return
+        conn.execute(
+            sa.text("INSERT INTO publication_blob_deletions (id, object_key, publication_id) VALUES (:id, :key, :pid)"),
+            rows,
+        )
+
+    def pending_blob_deletions(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM publication_blob_deletions WHERE done_at IS NULL "
+                        "ORDER BY requested_at, id LIMIT :limit"
+                    ),
+                    {"limit": max(1, int(limit))},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def mark_blob_deletion(self, deletion_id: str, *, done: bool, error: str | None) -> None:
+        """Record one attempt. ``attempts`` moves either way — a row that keeps
+        failing is visible as a rising count, not as an unchanged row."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE publication_blob_deletions "
+                    "SET attempts = attempts + 1, last_error = :err, "
+                    "    done_at = CASE WHEN :done THEN current_timestamp ELSE done_at END "
+                    "WHERE id = :id"
+                ),
+                {"err": error, "done": done, "id": deletion_id},
+            )
+
+    # -- helpers --------------------------------------------------------
+    def _one(self, where: str, value: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM publications WHERE {where}"), {"v": value})
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def _list(
+        self,
+        where: str,
+        params: dict[str, Any],
+        *,
+        status: str | None,
+        q: str | None,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        if status:
+            where += " AND p.status = :status"
+            params = {**params, "status": status}
+        if q:
+            where += " AND p.title ILIKE :q"
+            params = {**params, "q": f"%{q}%"}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_PUB_COLS} FROM publications p WHERE {where} "
+                        "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
+                    ),
+                    {**params, "limit": max(1, min(int(limit), 1000))},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row(r) for r in rows]  # type: ignore[misc]
+
+    def _version_keys(self, conn: Connection, publication_id: str) -> list[str]:
+        rows = conn.execute(
+            sa.text("SELECT html_key, source_key FROM publication_versions WHERE publication_id = :id"),
+            {"id": publication_id},
+        ).all()
+        keys: list[str] = []
+        for html_key, source_key in rows:
+            if html_key:
+                keys.append(html_key)
+            if source_key:
+                keys.append(source_key)
+        return keys

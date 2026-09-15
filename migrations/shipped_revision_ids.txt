@@ -167,3 +167,4 @@
 0119_issue_reports
 0120_data_app_tables
 0121_agent_runs
+0122_publications
