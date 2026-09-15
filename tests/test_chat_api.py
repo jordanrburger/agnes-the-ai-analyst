@@ -823,6 +823,16 @@ def test_journey_requires_rbac_grant():
 # ---------------------------------------------------------------------------
 
 
+def test_legacy_callers_still_get_a_bare_array(api_client: TestClient, logged_in_user):
+    """task-5-review Minor 8: the whole backward-compatibility argument for
+    this route rests on this one frozen shape — a call with no new
+    parameter must keep returning a bare array, never the paged envelope."""
+    api_client.post("/api/chat/sessions", json={"surface": "web"})
+    r = api_client.get("/api/chat/sessions")
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+
 def test_sessions_row_carries_guaranteed_pinned_archived_and_agent_label(api_client: TestClient, logged_in_user):
     from src.repositories import agents_repo
 
@@ -907,6 +917,29 @@ def test_sessions_archived_only_excludes_live_even_with_no_limit(api_client: Tes
     assert {s["id"] for s in body["sessions"]} == {to_archive["id"]}
 
 
+def test_sessions_page_projects_only_the_returned_rows(api_client: TestClient, logged_in_user, monkeypatch):
+    """task-5-review Important 4: `_session_row` does an agent-label lookup
+    per row (memoized per distinct agent, but still one call per row until
+    memoized) — slicing after projecting did that for the whole history on
+    every `?limit=1` page."""
+    import app.api.chat as chat_api
+
+    for i in range(5):
+        _seed_session(api_client, title=f"s{i}")
+
+    calls: list[str] = []
+    original = chat_api._session_row
+
+    def _counting(s, cache):
+        calls.append(s.id)
+        return original(s, cache)
+
+    monkeypatch.setattr(chat_api, "_session_row", _counting)
+    body = api_client.get("/api/chat/sessions", params={"limit": 2}).json()
+    assert len(body["sessions"]) == 2
+    assert len(calls) == 2, f"projected {len(calls)} rows for a 2-row page out of 5"
+
+
 # ---------------------------------------------------------------------------
 # GET /api/chat/sessions/{id}/messages — optional paging (task-5-brief.md)
 # ---------------------------------------------------------------------------
@@ -945,3 +978,30 @@ def test_messages_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_i
     r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 1, "cursor": "garbage"})
     assert r.status_code == 400
     assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_messages_page_projects_only_the_returned_rows(api_client: TestClient, logged_in_user, monkeypatch):
+    """task-5-review Important 4: `_message_row` does a sources-verdict pass
+    (and a document-URL resolution per assistant message), so projecting
+    the whole thread before slicing to a page is O(N) work per page instead
+    of O(page size) — the exact shape the "never capped" transcript export
+    hits hardest. Counts calls on the projection helper itself rather than
+    inferring cost from timing."""
+    import app.api.chat as chat_api
+
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    for i in range(5):
+        repo.append_message(session_id=c["id"], role="user", content=f"m{i}", sender_email=None)
+
+    calls: list[str] = []
+    original = chat_api._message_row
+
+    def _counting(m, user):
+        calls.append(m.id)
+        return original(m, user)
+
+    monkeypatch.setattr(chat_api, "_message_row", _counting)
+    body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2}).json()
+    assert len(body["messages"]) == 2
+    assert len(calls) == 2, f"projected {len(calls)} rows for a 2-row page out of 5"

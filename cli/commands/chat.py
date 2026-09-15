@@ -40,6 +40,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -838,6 +839,21 @@ sessions_app = typer.Typer(
 chat_app.add_typer(sessions_app, name="sessions")
 
 
+def _paged_rows(body: object, key: str) -> tuple[list[dict], str | None]:
+    """`(rows, next_cursor)` out of one paged-envelope response body,
+    tolerating a legacy bare array from a server that predates this
+    envelope (task-5-review Important 2): a caller pointed at an older
+    server gets the FULL bare array back — every row, no `next_cursor` —
+    which this returns as `(that array, None)` so a page-until-exhausted
+    loop stops after one call instead of silently returning an empty
+    result. `key` is `"sessions"` or `"messages"`."""
+    if isinstance(body, list):
+        return body, None
+    if isinstance(body, dict):
+        return body.get(key, []), body.get("next_cursor")
+    return [], None
+
+
 def _render_sessions_table(rows: list[dict]) -> None:
     if not rows:
         typer.echo("No conversations.")
@@ -892,10 +908,10 @@ def chat_sessions(
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    rows = body if isinstance(body, list) else body.get("sessions", [])
+    rows, next_cursor = _paged_rows(body, "sessions")
     _render_sessions_table(rows)
-    if isinstance(body, dict) and body.get("next_cursor"):
-        typer.echo(f"\nMore: agnes chat sessions --cursor {body['next_cursor']}", err=True)
+    if next_cursor:
+        typer.echo(f"\nMore: agnes chat sessions --cursor {next_cursor}", err=True)
 
 
 @sessions_app.command("pin")
@@ -964,22 +980,35 @@ def chat_sessions_unarchive(
     )
 
 
-#: Bound on `_find_session_row`'s single-page lookup (spec §5.3's "only for
-#: archived conversations" rule on `--permanent`). There is no
+#: Page size for `_find_session_row`'s exhaustive lookup (spec §5.3's "only
+#: for archived conversations" rule on `--permanent`). There is no
 #: single-session read route on this router (only listing, messages and
-#: files) — this is the only way the CLI can check a session's archived
-#: state without adding one. A caller with more open conversations than
-#: this cap gets a conservative "not found" past it rather than a delete
-#: command that silently pages an unbounded number of times.
+#: files — `GET /api/v1/sessions/{id}` is a different, agent-scoped router
+#: that 404s whenever `agent_id is None` and is not a substitute), so this
+#: pages the FULL `all=true` listing rather than stopping at one page
+#: (task-5-review Important 3): a session that sorts past row 200 must
+#: still be found, not conservatively reported as missing.
 _SESSION_LOOKUP_PAGE_SIZE = 200
 
 
 def _find_session_row(chat_id: str) -> dict | None:
-    """The row for `chat_id` out of the caller's full (`all=true`) session
-    list, or `None` if it isn't on the first page — see the cap above."""
-    body = api_get_json("/api/chat/sessions", all=True, limit=_SESSION_LOOKUP_PAGE_SIZE)
-    rows = body.get("sessions", []) if isinstance(body, dict) else []
-    return next((row for row in rows if row.get("id") == chat_id), None)
+    """The row for `chat_id`, paging the caller's full (`all=true`) session
+    list to exhaustion — see the page-size comment above for why this pages
+    rather than reading one page. Tolerates a legacy bare-array response
+    (`_paged_rows`): that shape already carries every row with nothing left
+    to page through."""
+    cursor: str | None = None
+    while True:
+        params: dict = {"all": True, "limit": _SESSION_LOOKUP_PAGE_SIZE}
+        if cursor:
+            params["cursor"] = cursor
+        body = api_get_json("/api/chat/sessions", **params)
+        rows, cursor = _paged_rows(body, "sessions")
+        match = next((row for row in rows if row.get("id") == chat_id), None)
+        if match is not None:
+            return match
+        if not cursor:
+            return None
 
 
 @sessions_app.command("delete")
@@ -1077,6 +1106,8 @@ def chat_sessions_files_list(
         return
     for f in files:
         typer.echo(f"{f.get('path', ''):55.55s} {f.get('size_bytes', 0):>12,} bytes")
+    if body.get("truncated"):
+        typer.echo("\n(listing truncated — not every file is shown)", err=True)
 
 
 @files_app.command("download")
@@ -1194,15 +1225,49 @@ def _format_tool_call(tc: dict) -> tuple[str, str, str] | None:
 _TRANSCRIPT_ROLE_LABELS = {"user": "You", "assistant": "Agnes"}
 
 
-def render_transcript(messages: list[dict]) -> str:
-    """The thread's messages as markdown, in the web's Copy-transcript
-    layout (`fetchTranscriptMarkdown` in chat.js) — the per-message body
-    only. The web's export additionally prepends a title/session-id/export-
-    timestamp header, which this function does not: those three values are
-    not part of a message list, and `chat_transcript` below never fabricates
-    a title `GET /sessions/{id}/messages` doesn't return.
+#: The web's own fallback for a session with no title (`app/web/router.py`,
+#: `chat.js`'s `wireCopyTranscript`) — `chat_transcript` uses the same
+#: string so a title-less conversation's export reads identically either
+#: side.
+UNTITLED_CHAT_LABEL = "Untitled chat"
+
+
+def render_transcript(
+    messages: list[dict],
+    *,
+    title: str | None = None,
+    chat_id: str | None = None,
+    exported_at: str | None = None,
+) -> str:
+    r"""The thread as markdown, in the web's Copy-transcript layout
+    (`fetchTranscriptMarkdown` in chat.js).
+
+    §3.2 makes this function the single owner of the layout the desktop's
+    Copy transcript button also copies — so the header chat.js prepends
+    (`# {title}`, blank, `Session: \`{id}\``, `Exported: {iso}`, blank) is
+    reproduced here too (task-5-review F6/ruling), not just the per-message
+    body: a renderer that only matched the messages would still produce two
+    different documents under the one name "Copy transcript".
+
+    The header is keyword-only and OMITTED when neither `title` nor
+    `chat_id` is given — `render_transcript(messages)` alone stays exactly
+    the pinned `(messages: list[dict]) -> str` interface, message-body-only,
+    for a caller that only has a message list (there is no session lookup
+    to fabricate a title from). `chat_transcript` below always supplies all
+    three, `exported_at` pre-formatted by the caller so this function stays
+    a pure string transform (and so a golden fixture can pin a fixed
+    timestamp instead of `datetime.now()`).
     """
     out: list[str] = []
+    if title is not None or chat_id is not None:
+        if title is not None:
+            out.append(f"# {title}")
+            out.append("")
+        if chat_id is not None:
+            out.append(f"Session: `{chat_id}`")
+        if exported_at is not None:
+            out.append(f"Exported: {exported_at}")
+        out.append("")
     for msg in messages:
         role = msg.get("role", "")
         who = _TRANSCRIPT_ROLE_LABELS.get(role, role)
@@ -1244,8 +1309,19 @@ def chat_transcript(
 
     Pages `GET /api/chat/sessions/{id}/messages` until the server reports no
     more (`next_cursor: null`) — never capped at one page, unlike a single
-    reload's in-memory fetch.
+    reload's in-memory fetch. Tolerates an older server that doesn't know
+    the `limit`/`cursor` params yet (`_paged_rows`): it answers the bare,
+    already-complete array, so the loop takes that as the whole transcript
+    rather than reading it as "empty, keep paging" and printing nothing
+    (task-5-review Important 2).
     """
+    try:
+        session_row = _find_session_row(chat_id)
+    except V2ClientError as exc:
+        _render_chat_error(exc, as_json=as_json)
+        return
+    title = (session_row or {}).get("title") or UNTITLED_CHAT_LABEL
+
     messages: list[dict] = []
     cursor: str | None = None
     while True:
@@ -1257,12 +1333,12 @@ def chat_transcript(
         except V2ClientError as exc:
             _render_chat_error(exc, as_json=as_json)
             return
-        page = body.get("messages", []) if isinstance(body, dict) else []
+        page, cursor = _paged_rows(body, "messages")
         messages.extend(page)
-        cursor = body.get("next_cursor") if isinstance(body, dict) else None
         if not cursor:
             break
     if as_json:
         typer.echo(json.dumps({"messages": messages}, indent=2, default=str))
         return
-    typer.echo(render_transcript(messages), nl=False)
+    exported_at = datetime.now(UTC).isoformat()
+    typer.echo(render_transcript(messages, title=title, chat_id=chat_id, exported_at=exported_at), nl=False)

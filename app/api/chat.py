@@ -351,10 +351,9 @@ async def list_sessions(
     if archived and not all_:
         rows = [s for s in rows if s.archived]
     agent_label_cache: dict[str, str] = {}
-    projected = [_session_row(s, agent_label_cache) for s in rows]
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        return projected
+        return [_session_row(s, agent_label_cache) for s in rows]
     try:
         offset = decode_cursor(cursor)
     except ValueError:
@@ -363,8 +362,13 @@ async def list_sessions(
             detail={"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."},
         )
     size = limit or SESSIONS_DEFAULT_PAGE_SIZE
-    page = projected[offset : offset + size]
-    more = offset + size < len(projected)
+    total = len(rows)
+    # Slice BEFORE projecting (task-5-review Important 4): `_session_row`
+    # does an agent-label lookup per distinct agent id, so projecting the
+    # whole result set before slicing did that work for every row a caller
+    # asked NOT to see on a `?limit=1` page over a large history.
+    page = [_session_row(s, agent_label_cache) for s in rows[offset : offset + size]]
+    more = offset + size < total
     return {"sessions": page, "next_cursor": encode_cursor(offset + size) if more else None}
 
 
@@ -942,10 +946,9 @@ async def list_messages(
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     msgs = repo.list_messages(chat_id, after_id=after_id)
-    projected = [_message_row(m, user) for m in msgs]
     paged = limit is not None or cursor is not None
     if not paged:
-        return projected
+        return [_message_row(m, user) for m in msgs]
     try:
         offset = decode_cursor(cursor)
     except ValueError:
@@ -954,8 +957,17 @@ async def list_messages(
             detail={"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."},
         )
     size = limit or MESSAGES_DEFAULT_PAGE_SIZE
-    page = projected[offset : offset + size]
-    more = offset + size < len(projected)
+    total = len(msgs)
+    # Slice BEFORE projecting (task-5-review Important 4): `_message_row`
+    # runs `_message_sources` (a sources-verdict pass plus a
+    # `resolve_document_url` lookup per `document:` claim) for every
+    # assistant message, so projecting the whole thread before slicing did
+    # that work — and its document lookups — for every message NOT on the
+    # requested page. `agnes chat transcript` calls this once per page, so
+    # the old order was O(N^2) work (and O(N^2) document lookups) for one
+    # export of the very threads "never capped" is meant to serve.
+    page = [_message_row(m, user) for m in msgs[offset : offset + size]]
+    more = offset + size < total
     return {"messages": page, "next_cursor": encode_cursor(offset + size) if more else None}
 
 

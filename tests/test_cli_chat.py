@@ -14,6 +14,8 @@ vocabulary) — no real HTTP/SSE parsing is exercised here, that's
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -818,10 +820,20 @@ class TestSessionsFiles:
         with patch("cli.commands.chat.api_get_json", return_value=body):
             result = runner.invoke(app, ["chat", "sessions", "files", "c1"])
         assert "outputs/report.csv" in result.stdout
+        assert "truncated" not in result.output
+
+    def test_files_human_output_notes_a_truncated_listing(self):
+        """task-5-review Minor 9: `SessionFilesResponse.truncated` was read
+        server-side but dropped on the way to the human view — a truncated
+        drawer listing looked complete."""
+        body = {"files": [{"path": "outputs/report.csv", "size_bytes": 1234}], "truncated": True}
+        with patch("cli.commands.chat.api_get_json", return_value=body):
+            result = runner.invoke(app, ["chat", "sessions", "files", "c1"])
+        assert "truncated" in result.output.lower()
 
     def test_download_streams_to_the_files_own_name_by_default(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        with patch("cli.commands.chat.api_get_stream", return_value=42) as mock_stream:
+        with patch("cli.commands.chat.api_get_stream", autospec=True, return_value=42) as mock_stream:
             result = runner.invoke(app, ["chat", "sessions", "files", "download", "c1", "outputs/report.csv", "--json"])
         assert result.exit_code == 0
         args, kwargs = mock_stream.call_args
@@ -833,7 +845,7 @@ class TestSessionsFiles:
     def test_download_to_explicit_path(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         dest = tmp_path / "mine.csv"
-        with patch("cli.commands.chat.api_get_stream", return_value=7) as mock_stream:
+        with patch("cli.commands.chat.api_get_stream", autospec=True, return_value=7) as mock_stream:
             result = runner.invoke(
                 app, ["chat", "sessions", "files", "download", "c1", "report.csv", "--to", str(dest), "--json"]
             )
@@ -843,7 +855,7 @@ class TestSessionsFiles:
     def test_download_refuses_to_overwrite_without_force(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         (tmp_path / "report.csv").write_text("existing")
-        with patch("cli.commands.chat.api_get_stream") as mock_stream:
+        with patch("cli.commands.chat.api_get_stream", autospec=True) as mock_stream:
             result = runner.invoke(app, ["chat", "sessions", "files", "download", "c1", "report.csv", "--json"])
         assert result.exit_code == 1
         assert mock_stream.call_count == 0
@@ -852,7 +864,7 @@ class TestSessionsFiles:
     def test_download_force_overwrites(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         (tmp_path / "report.csv").write_text("existing")
-        with patch("cli.commands.chat.api_get_stream", return_value=3) as mock_stream:
+        with patch("cli.commands.chat.api_get_stream", autospec=True, return_value=3) as mock_stream:
             result = runner.invoke(
                 app, ["chat", "sessions", "files", "download", "c1", "report.csv", "--force", "--json"]
             )
@@ -917,6 +929,8 @@ class TestTranscript:
         calls = []
 
         def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [], "next_cursor": None}
             calls.append(params)
             return pages.pop(0)
 
@@ -926,6 +940,24 @@ class TestTranscript:
         assert len(json.loads(result.stdout)["messages"]) == 2, "transcript is never capped (spec §5.3)"
         assert calls[0] == {"limit": chat_mod._TRANSCRIPT_PAGE_SIZE}
         assert calls[1] == {"limit": chat_mod._TRANSCRIPT_PAGE_SIZE, "cursor": "c2"}
+
+    def test_command_tolerates_an_older_server_bare_array(self):
+        """task-5-review Important 2: a server that predates paging ignores
+        `limit`/`cursor` and answers the bare, already-complete array. The
+        old `body.get("messages", [])` read this as "empty, keep paging"
+        (an infinite key miss, broken by `if not cursor: break` into a
+        SILENT empty transcript) — `_paged_rows` must take the bare array as
+        the whole answer instead."""
+
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [], "next_cursor": None}
+            return [{"role": "user", "content": "hi", "created_at": "t"}]
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout)["messages"] == [{"role": "user", "content": "hi", "created_at": "t"}]
 
     def test_command_human_output_is_the_rendered_markdown(self):
         with patch(
@@ -937,6 +969,30 @@ class TestTranscript:
         assert "## You · t" in result.stdout
         assert "hi" in result.stdout
 
+    def test_command_includes_the_header_with_the_session_title(self):
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [{"id": "c1", "title": "Q3 revenue"}], "next_cursor": None}
+            return {"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None}
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1"])
+        assert result.exit_code == 0
+        assert "# Q3 revenue" in result.stdout
+        assert "Session: `c1`" in result.stdout
+        assert "Exported: " in result.stdout
+
+    def test_command_falls_back_to_untitled_chat(self):
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [], "next_cursor": None}
+            return {"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None}
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1"])
+        assert result.exit_code == 0
+        assert f"# {chat_mod.UNTITLED_CHAT_LABEL}" in result.stdout
+
     def test_command_not_found_error(self):
         from cli.v2_client import V2ClientError
 
@@ -947,3 +1003,92 @@ class TestTranscript:
             result = runner.invoke(app, ["chat", "transcript", "nope", "--json"])
         assert result.exit_code == 1
         assert json.loads(result.stdout)["error"] == "not_found"
+
+    def test_header_omitted_when_neither_title_nor_chat_id_given(self):
+        """`render_transcript(messages)` alone stays message-body-only — the
+        pinned `(messages: list[dict]) -> str` interface."""
+        md = chat_mod.render_transcript([{"role": "user", "content": "hi", "created_at": "t"}])
+        assert not md.startswith("# ")  # no H1 title line ("## You · ..." headings are unaffected)
+        assert "Session:" not in md
+        assert "Exported:" not in md
+
+    def test_golden_transcript_with_header_and_tool_call(self):
+        """Pins the WHOLE document — header, message headings, trailer strip
+        and the tool-call `<details>` block together — not just substrings
+        (task-5-review F5/F6)."""
+        md = chat_mod.render_transcript(
+            [
+                {"role": "user", "content": "What was Q3 revenue?", "created_at": "2026-09-15T10:00:00+00:00"},
+                {
+                    "role": "assistant",
+                    "content": "It was up 12%.\n```next_actions\n- Break it down\n```",
+                    "created_at": "2026-09-15T10:00:04+00:00",
+                    "tool_calls": [{"tool": "Bash", "args": {"command": "agnes query 'select 1'"}}],
+                },
+            ],
+            title="Q3 revenue",
+            chat_id="c1",
+            exported_at="2026-09-15T10:05:00+00:00",
+        )
+        assert md == (
+            "# Q3 revenue\n"
+            "\n"
+            "Session: `c1`\n"
+            "Exported: 2026-09-15T10:05:00+00:00\n"
+            "\n"
+            "## You · 2026-09-15T10:00:00+00:00\n"
+            "\n"
+            "What was Q3 revenue?\n"
+            "\n"
+            "## Agnes · 2026-09-15T10:00:04+00:00\n"
+            "\n"
+            "It was up 12%.\n"
+            "\n"
+            "<details><summary>tool: Querying data (Bash)</summary>\n"
+            "\n"
+            "```json\n"
+            '{\n  "command": "agnes query \'select 1\'"\n}\n'
+            "```\n"
+            "\n"
+            "</details>\n"
+        )
+
+
+class TestTranscriptLabelDriftGuard:
+    """chat.js is the OTHER half of "one owner" (§3.2): `render_transcript`'s
+    tool-label tables are a hand port of `_TOOL_LABELS`/`_BASH_COMMAND_LABELS`
+    (`app/web/static/js/chat.js`), and nothing before this test failed when
+    either side added a tool or changed a label (task-5-review F5)."""
+
+    @staticmethod
+    def _js_source() -> str:
+        return Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
+
+    @staticmethod
+    def _bracketed_block(js: str, const_name: str) -> str:
+        m = re.search(rf"const {const_name} = ([{{\[])", js)
+        assert m, f"could not find `const {const_name}` in chat.js"
+        opener = m.group(1)
+        closer = "}" if opener == "{" else "]"
+        depth = 0
+        i = m.end() - 1
+        while True:
+            if js[i] == opener:
+                depth += 1
+            elif js[i] == closer:
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        return js[m.end() : i]
+
+    def test_tool_labels_match_chat_js(self):
+        block = self._bracketed_block(self._js_source(), "_TOOL_LABELS")
+        pairs = re.findall(r'(?:"([^"]+)"|(\w+))\s*:\s*"((?:[^"\\]|\\.)*)"', block)
+        js_labels = {(a or b): v for a, b, v in pairs}
+        assert js_labels == chat_mod._TOOL_LABELS
+
+    def test_bash_command_labels_match_chat_js(self):
+        block = self._bracketed_block(self._js_source(), "_BASH_COMMAND_LABELS")
+        js_pairs = re.findall(r'\[\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\]', block)
+        assert js_pairs == chat_mod._BASH_COMMAND_LABELS

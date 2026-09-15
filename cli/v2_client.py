@@ -1,9 +1,10 @@
 """HTTP client helpers for /api/v2/* endpoints (CLI side)."""
 
 from __future__ import annotations
+
+import io
 from dataclasses import dataclass
 from typing import Any
-import io
 
 import httpx
 import pyarrow as pa
@@ -144,12 +145,20 @@ def api_put_multipart(
     return r.json()
 
 
-def api_get_stream(path: str, dest: "io.IOBase | str", **params) -> int:
+def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
     """Stream a binary response (e.g. /bundle.zip) into ``dest``.
 
     ``dest`` is either a writable binary file-like or a filesystem path.
     Returns the byte count written. Raises V2ClientError on non-2xx with
     the parsed error body.
+
+    ``path``/``dest`` are positional-only (task-5-review Critical 1): a
+    caller downloading a route whose OWN query parameter happens to be
+    named ``path`` (e.g. `GET .../files/download?path=<file>`) needs
+    `path=<file>` to land in ``**params``, not collide with this
+    function's first positional argument of the same name — before the
+    ``/`` that used to raise ``TypeError: got multiple values for
+    argument 'path'`` on every real call.
     """
     url = f"{get_server_url().rstrip('/')}{path}"
     with httpx.stream(
@@ -186,7 +195,7 @@ def api_get_stream(path: str, dest: "io.IOBase | str", **params) -> int:
         return total
 
 
-def _post_arrow(path: str, payload: dict) -> "tuple[pa.Table, httpx.Headers]":
+def _post_arrow(path: str, payload: dict) -> tuple[pa.Table, httpx.Headers]:
     url = f"{get_server_url().rstrip('/')}{path}"
     r = httpx.post(url, json=payload, headers=_headers(), timeout=600)
     _raise_for_status(r)
@@ -200,7 +209,7 @@ def api_post_arrow(path: str, payload: dict) -> pa.Table:
     return table
 
 
-def api_post_arrow_with_headers(path: str, payload: dict) -> "tuple[pa.Table, httpx.Headers]":
+def api_post_arrow_with_headers(path: str, payload: dict) -> tuple[pa.Table, httpx.Headers]:
     """Like :func:`api_post_arrow`, but also returns the response headers.
 
     ``/api/v2/scan`` has no JSON body to carry values like
