@@ -574,17 +574,21 @@ working on its own but is worth tracking:
   `DOMAIN` anyway before the old DNS record is retired; the alias is a bridge,
   not a permanent second name. Their tokens carry the old hostname as their
   RFC 8707 resource, which the token check accepts only while `DOMAIN_ALIAS`
-  names it — retiring the alias makes those clients sign in once more. One caveat: a client that already failed
+  names it — retiring the alias makes those clients sign in once more (the
+  refresh is refused with `invalid_grant`, which is the re-authorize signal
+  every MCP client understands). One caveat: a client that already failed
   between the cutover and the release that added this passthrough may need a
   manual remove/re-add rather than just resuming on its next call — the MCP
   TypeScript SDK (the engine behind Claude clients) caches discovery state
   from its first attempt and does not re-validate `resource` against a fresh
-  fetch. To tell whether the alias has gone idle and the old DNS record is
-  safe to drop, check the Caddy alias's own access log (a site-scoped `log`
-  directive, so `docker compose logs caddy | grep '"host":"<old-domain>"'`
-  isolates it) and whether any row in `oauth_access_tokens` /
-  `oauth_refresh_tokens` still carries the old hostname in its `resource`
-  column — both go quiet once every connector has moved.
+  fetch. The liveness signal for retiring the alias is the Caddy alias's own
+  access log (a site-scoped `log` directive, so `docker compose logs caddy |
+  grep '"host":"<old-domain>"'` isolates it): it goes quiet once every
+  connector has moved. The `resource` column of `oauth_refresh_tokens` is
+  inventory, not liveness — rows are never deleted and rotation preserves the
+  original value, so a query for non-revoked, unexpired refresh tokens naming
+  the old hostname lists the grants that *could* still come back, not the
+  ones in use.
 
 On module-provisioned VMs `domain` / `domain_alias` are per-VM fields on
 `prod_instance` / `dev_instances`; note that a running VM keeps its `.env`
