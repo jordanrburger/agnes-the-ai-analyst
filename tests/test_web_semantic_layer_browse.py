@@ -405,6 +405,34 @@ class TestAModelIdPinsWhichSameSlugRowOpens:
         )
         assert r.status_code == 404
 
+    def test_the_detach_toolbar_targets_the_pinned_row_not_the_newest(self, seeded_app):
+        """Devin follow-up on #2467: the detach/re-attach buttons POST
+        `/api/admin/semantic-models/{model_ref}/detach|reattach`, and
+        `_resolve_model` accepts either an id or a slug. Before this, the
+        toolbar always built that URL from the bare slug — on a pinned,
+        duplicate-slug page the confirmation and toolbar state described
+        the OLDER row on screen while the POST would have resolved (via
+        slug) to the NEWER row instead, detaching a model the admin never
+        looked at. The page must instead carry the exact resolved row's id
+        into the toolbar's data attribute, so the client-side JS can target
+        it directly."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert f'data-model-id="{older["id"]}"' in r.text
+
+    def test_the_unpinned_toolbar_still_targets_the_row_actually_shown(self, seeded_app):
+        """No `?model_id=` on the URL — `_readable_model_by_slug` resolves
+        the newest same-slug row and the page renders IT. The toolbar's id
+        must match that row (`newer`), not be left blank: a mutation always
+        targets whatever the page is actually displaying, pinned or not."""
+        _, newer = self._two_same_slug_rows()
+        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert f'data-model-id="{newer["id"]}"' in r.text
+
 
 class TestModelDetail:
     def test_each_tab_renders(self, seeded_app):
@@ -1529,8 +1557,7 @@ class TestFlatProjectionTabsFold:
         assert 'value="ossie_git"' not in body
         assert 'value="keboola_metastore"' not in body
         assert 'id="sl-filter-btn"' not in body, (
-            "one source and one model: every facet has a single value, so the "
-            "Filter button has nothing to open"
+            "one source and one model: every facet has a single value, so the Filter button has nothing to open"
         )
 
     def test_the_metrics_tab_consumes_the_deep_links_q(self, seeded_app):
@@ -1720,8 +1747,7 @@ class TestTheModelFilterAnswersAsYouType:
         assert "r.hidden = !hit" in js
         assert "history.replaceState" in js, "typing must not fill history"
         assert "chip.hidden = !q" in js, (
-            "the chip states the ACTIVE filter — left alone it shows whatever the "
-            "last page load filtered on"
+            "the chip states the ACTIVE filter — left alone it shows whatever the last page load filtered on"
         )
 
     def test_enter_does_not_reload_the_page(self, seeded_app):
@@ -1729,7 +1755,6 @@ class TestTheModelFilterAnswersAsYouType:
         _seed_model()
         body = self._get(seeded_app, f"/semantic-layer/{_SLUG}?tab=metrics").text
         assert "form.addEventListener('submit', function (e) { e.preventDefault(); apply(); });" in body
-
 
 
 def _seed_model_declaring(slug: str, term: str) -> None:
@@ -1772,6 +1797,4 @@ def test_a_term_two_models_declare_does_not_claim_one_of_them(seeded_app):
     c = seeded_app["client"]
     r = c.get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
-    assert "+1 more" in r.text, (
-        "a term two documents declare must not be presented as belonging to one of them"
-    )
+    assert "+1 more" in r.text, "a term two documents declare must not be presented as belonging to one of them"

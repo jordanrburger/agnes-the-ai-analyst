@@ -5662,6 +5662,18 @@ async def semantic_layer_detail(
         glossary=glossary,
         counts=object_counts(model),
         warehouse_only_metric_count=warehouse_only_metric_count(model),
+        # The ACTUAL resolved row's id (never the raw `model_id` query
+        # param — an empty pin resolves through `_readable_model_by_slug`
+        # instead, and this must still name that row). Detach/reattach POST
+        # a `model_ref` that `_resolve_model` (app/api/semantic_models.py)
+        # accepts as either an id or a slug; a slug-only request on a
+        # duplicate-slug model can mutate the newest same-slug row instead
+        # of the one on screen (Devin Review on #2467). Passing the id here
+        # closes that for the toolbar; the broader "every cross-link on this
+        # page loses the pin" finding from the same review is the pre-
+        # existing "needs a unique-per-row URL" gap already tracked on
+        # `_readable_model_by_slug`, not fixed here.
+        resolved_model_id=row.get("id"),
     )
     # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
     # targets are `/api/admin/**` JSON routes, so the CSRF defense that
