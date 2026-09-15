@@ -5961,11 +5961,12 @@ _FACTS_SECTION_PAGE_SIZE = 20
 # facts query on every click for Facts content that had not changed at all.
 # A short, unconfigurable TTL (no settings knob — this is a presentation-
 # layer smoothing cache, not a correctness contract, same posture as
-# `src.distribution.cached_mirror_index`'s 45s window) rather than a lazy
-# fragment the way `/library/{slug}/peek` is: the Facts section renders
-# INLINE on the initial page load (spec §13.2 "Collection detail" — state,
-# not settings), so there is no natural lazy-load boundary to move it
-# behind without a template/JS change wider than this fix. Keyed by
+# `src.distribution.cached_mirror_index`'s 45s window). The Facts section
+# IS now a lazy fragment, like `/library/{slug}/peek` — this cache predates
+# that split and survives it for a different reason: the Files section's own
+# pager re-renders the page (and so re-requests the fragment) without
+# changing `facts_page`. Deferring the section is also what made the
+# single-flight guard below necessary. Keyed by
 # ``(corpus_id, caller_user_id, facts_page, write_version)`` — NEVER shared
 # across callers, so a grant change is visible again within one TTL window
 # at most, not "until the process restarts"; the write-version component
@@ -5978,6 +5979,19 @@ _FACTS_SECTION_PAGE_SIZE = 20
 _FACTS_SUMMARY_CACHE_TTL_S = 30.0
 _facts_summary_cache_lock = threading.Lock()
 _facts_summary_cache: dict[tuple[str, str, int, int], tuple[float, dict]] = {}
+
+# One in-flight computation per key. Devin Review on #2433: moving the section
+# behind a fragment means every open tab issues its OWN request for it, and on
+# a cold key they all miss the cache and all run the same multi-second graph
+# query — six tabs on one uncached collection cost six queries and six pooled
+# Postgres connections where one would do, which is exactly the pile-up this
+# PR set out to remove. The first caller to miss becomes the leader and
+# computes; peers wait on its event and then re-read the cache.
+_facts_summary_inflight: dict[tuple[str, str, int, int], threading.Event] = {}
+# A peer never waits forever: if the leader is slower than this (or dies), the
+# peer computes for itself. Slightly above the route's own 20s statement guard,
+# so in practice the leader has either stored a result or failed by then.
+_FACTS_SUMMARY_WAIT_S = 25.0
 
 
 def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *, limit: int, offset: int) -> dict:
@@ -5992,13 +6006,39 @@ def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *,
     invalidation, which does not matter to what that test asserts."""
     version = getattr(facts_repo_, "corpus_facts_version", lambda _cid: 0)(corpus_id)
     key = (corpus_id, user.get("id") or "", offset, version)
+    deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S
+    ours: threading.Event | None = None
+    while True:
+        now = time.monotonic()
+        with _facts_summary_cache_lock:
+            cached = _facts_summary_cache.get(key)
+            if cached is not None and now - cached[0] < _FACTS_SUMMARY_CACHE_TTL_S:
+                return cached[1]
+            leader = _facts_summary_inflight.get(key)
+            if leader is None:
+                ours = threading.Event()
+                _facts_summary_inflight[key] = ours
+                break
+        # Someone else is already computing this exact key. Wait for them and
+        # loop back to read what they stored; on timeout, fall through and
+        # compute it ourselves rather than hang the request.
+        if not leader.wait(timeout=max(0.0, deadline - time.monotonic())):
+            break
+
+    try:
+        summary = facts_repo_.collection_facts_summary(user, corpus_id, limit=limit, offset=offset)
+    finally:
+        # Wake peers whether we succeeded or raised — a failure must never be
+        # cached, and must never leave peers waiting on a leader that is gone.
+        if ours is not None:
+            with _facts_summary_cache_lock:
+                _facts_summary_inflight.pop(key, None)
+            ours.set()
+
     now = time.monotonic()
     with _facts_summary_cache_lock:
-        cached = _facts_summary_cache.get(key)
-        if cached is not None and now - cached[0] < _FACTS_SUMMARY_CACHE_TTL_S:
-            return cached[1]
-    summary = facts_repo_.collection_facts_summary(user, corpus_id, limit=limit, offset=offset)
-    with _facts_summary_cache_lock:
+        # Timestamped on COMPLETION, not on entry: a slow query used to be
+        # stored already several seconds old, silently shortening its own TTL.
         _facts_summary_cache[key] = (now, summary)
         # Opportunistic sweep on write so a long-lived process doesn't
         # accumulate one entry per (corpus, caller, page) forever — cheap
@@ -6538,7 +6578,16 @@ def library_facts_section(
             "facts_page": facts_page_clamped,
         },
     )
-    return templates.TemplateResponse(request, "library_facts_section.html", ctx)
+    # `library_facts_section.js` asks with `X-Requested-With: fetch`; anything
+    # else is a top-level navigation — the detail page's `<noscript>` link.
+    # That reader gets the same fragment inside the page shell rather than a
+    # styleless partial with no way back (Devin Review on #2433).
+    template = (
+        "library_facts_section.html"
+        if request.headers.get("X-Requested-With") == "fetch"
+        else "library_facts_standalone.html"
+    )
+    return templates.TemplateResponse(request, template, ctx)
 
 
 @router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
