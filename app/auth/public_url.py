@@ -65,7 +65,11 @@ def _parse_domain_alias_value(raw: str) -> tuple[str, int | None]:
     parsed = urlsplit(candidate)
     if not parsed.hostname or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
         raise _InvalidDomainAlias(raw)
-    return parsed.hostname, parsed.port
+    try:
+        port = parsed.port
+    except ValueError as exc:  # non-numeric or out-of-range port
+        raise _InvalidDomainAlias(raw) from exc
+    return parsed.hostname, port
 
 
 @functools.cache

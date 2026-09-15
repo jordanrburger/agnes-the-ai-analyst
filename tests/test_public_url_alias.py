@@ -133,6 +133,8 @@ def test_alias_hosts_rereads_the_env_on_every_call(monkeypatch):
         "old.example.com/foo",
         "old.example.com?x=1",
         "old.example.com#frag",
+        "old.example.com:abc",
+        "old.example.com:99999",
     ],
 )
 def test_alias_hosts_rejects_malformed_values(monkeypatch, raw):
