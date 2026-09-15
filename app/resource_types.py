@@ -1064,15 +1064,21 @@ def _publication_blocks() -> list[Block]:
     ``ImportError`` (the publications repositories module doesn't exist —
     e.g. mid-build, before the PG-only repo module lands) degrades to no
     blocks rather than a 500 on the whole /admin/access page; a real
-    backend error (``RequiresPostgresBackend`` on a DuckDB instance, a repo
-    exception) is NOT caught here and surfaces normally.
+    ``RequiresPostgresBackend`` (DuckDB app-state instance, PG-only feature)
+    also degrades to no blocks; any other repo exception surfaces normally.
     """
     try:
         from src.repositories import publications_repo
     except ImportError:
         return []
+    from src.repository_errors import RequiresPostgresBackend
 
-    rows = publications_repo().list_all(limit=_GRANT_PROJECTION_LIMIT)
+    try:
+        rows = publications_repo().list_all(limit=_GRANT_PROJECTION_LIMIT)
+    except RequiresPostgresBackend:
+        # DuckDB app-state instance: the feature is PG-only, so the /access
+        # page simply has no publications to offer (never a 501 for the page).
+        return []
     rows = [r for r in rows if r.get("status") != "trashed"]
     if not rows:
         return []
@@ -1111,8 +1117,12 @@ def _design_system_blocks() -> list[Block]:
         from src.repositories import design_systems_repo
     except ImportError:
         return []
+    from src.repository_errors import RequiresPostgresBackend
 
-    rows = design_systems_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    try:
+        rows = design_systems_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    except RequiresPostgresBackend:
+        return []
     if not rows:
         return []
     return [
