@@ -216,29 +216,37 @@ class FacetsProcessor:
         # the state row unwritten, and each tick retries the same files forever
         # while producing no facets. ``verification.py`` carries the same
         # parameter for the same reason.
-        # Chat sessions are NOT this driver's corpus, even though they sit in
-        # the same directory. `run_processor` exports recently-active chat
-        # sessions as `<user_id>/chat-<chat_id>.jsonl` before every scan
-        # (`_sweep_chat_session_exports`), so without this guard the same
-        # conversation is extracted twice: once here as source="analyst" and
-        # once by `app/worker/kinds_session_facets.py` as source="chat". The
-        # primary key is (source, thread_id), so the two rows do not collide
-        # — they both persist, double-billing the LLM and double-counting the
-        # conversation in every aggregate the admin page draws.
-        #
-        # The chat driver owns that corpus because it can see strictly more:
-        # feedback verdicts (reconciliation Rule 1), real token costs, and
-        # recorded error status from the llm_calls ledger. None of that
-        # survives the jsonl export. `usage.py` special-cases the same prefix
-        # for the opposite reason — it WANTS the chat rows.
-        if session_key.rsplit("/", 1)[-1].startswith(_CHAT_SESSION_PREFIX):
-            return ProcessorResult(items_count=0)
-
         turns = parse_jsonl(session_path)
         if not turns:
             return ProcessorResult(items_count=0)
 
         thread_id = next((str(t["sessionId"]) for t in turns if t.get("sessionId")), session_key)
+
+        # Chat sessions are NOT this driver's corpus, even though they share a
+        # directory. `run_processor` exports recently-active chat sessions as
+        # `<user_id>/chat-<chat_id>.jsonl` before every scan
+        # (`_sweep_chat_session_exports`); without a guard the same
+        # conversation is extracted twice — here as source="analyst" and by
+        # `app/worker/kinds_session_facets.py` as source="chat". The key is
+        # (source, thread_id), so the rows do not collide: both persist,
+        # double-billing the LLM and double-counting the conversation in every
+        # aggregate.
+        #
+        # The test is the export's own SIGNATURE, not its filename. The
+        # exporter names the file after the chat id AND writes that same id as
+        # every turn's `sessionId` (`app/chat/session_export.py::
+        # messages_to_turns`), so `chat-<sessionId>.jsonl` identifies a file
+        # this instance generated. Keying on the `chat-` prefix alone would be
+        # a naming convention masquerading as provenance, and the upload API
+        # accepts any safe filename — an analyst who uploaded
+        # `chat-quarterly-review.jsonl` would silently never get facets.
+        #
+        # The chat driver keeps this corpus because it sees strictly more:
+        # feedback verdicts (Rule 1), real token costs, and recorded error
+        # status from the llm_calls ledger, none of which survives the export.
+        if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
+            return ProcessorResult(items_count=0)
+
         record = record_from_turns(turns, thread_id=thread_id)
 
         repo = self._repo_factory()

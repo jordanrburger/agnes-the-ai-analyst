@@ -349,30 +349,53 @@ def test_a_prompt_version_bump_reprocesses_a_cached_session(tmp_path, monkeypatc
 
 
 def test_exported_chat_sessions_are_not_analysed_as_analyst_sessions(tmp_path):
-    """`chat-<id>.jsonl` belongs to the chat worker, not this processor.
+    """A file named after its OWN sessionId is one this instance exported.
 
     `run_processor` exports recently-active chat sessions into the very
     directory it then scans, so without a guard the same conversation is
-    extracted twice — once here as source="analyst", once by the chat worker
-    as source="chat". The primary key is (source, thread_id), so both rows
-    persist: the instance pays twice and every aggregate counts the
-    conversation twice.
+    extracted twice — here as source="analyst", and by the chat worker as
+    source="chat". The key is (source, thread_id), so both rows persist: the
+    instance pays twice and every aggregate counts the conversation twice.
     """
     repo = FakeRepo()
     extractor = FakeExtractor()
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
 
-    path = _write_session(tmp_path, name="chat-abc123.jsonl")
-    result = proc.process_session(path, "alice", "u1/chat-abc123.jsonl", None, user_id="u1")
+    # `_write_session` writes turns carrying sessionId "s1"; the exporter
+    # names such a file after that same id.
+    path = _write_session(tmp_path, name="chat-s1.jsonl")
+    result = proc.process_session(path, "alice", "u1/chat-s1.jsonl", None, user_id="u1")
 
     assert result.items_count == 0
     assert extractor.calls == 0, "an exported chat session must not reach the LLM here"
     assert repo.rows == {}
 
 
+def test_an_analyst_upload_named_like_a_chat_export_is_still_analysed(tmp_path):
+    """The guard is provenance, not a naming convention.
+
+    The upload API accepts any safe filename, so an analyst may legitimately
+    upload `chat-quarterly-review.jsonl`. That file's own sessionId is not
+    "quarterly-review", so it is not an export of this instance's and it must
+    still get facets — keying on the bare `chat-` prefix would silently drop
+    it forever, since the runner records the file as processed either way.
+    """
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+
+    path = _write_session(tmp_path, name="chat-quarterly-review.jsonl")
+    result = proc.process_session(
+        path, "alice", "alice/chat-quarterly-review.jsonl", None, user_id="u1"
+    )
+
+    assert result.items_count == 1
+    assert extractor.calls == 1
+    assert ("analyst", "s1") in repo.rows
+
+
 def test_an_uploaded_session_whose_name_merely_contains_chat_is_still_analysed(tmp_path):
-    """The guard keys on the PREFIX, not a substring — an analyst session
-    legitimately named e.g. `my-chat-notes.jsonl` is still this corpus."""
+    """A substring match would be even broader than a prefix match."""
     repo = FakeRepo()
     extractor = FakeExtractor()
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
