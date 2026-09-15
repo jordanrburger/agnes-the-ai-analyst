@@ -297,10 +297,15 @@ def adoption_user_kpis(
     window = _norm_window(window)
     target = _resolve(user_id)
     username = _username_for_user(target)
-    k = usage_repo().adoption_user_kpis(_cutoff(window), user_id, username)
+    # ONE cutoff for both reads. `_cutoff` reads the clock, so calling it
+    # twice put the second boundary a few milliseconds later, and a session
+    # started in between counted in the first aggregate but not the second —
+    # reporting an id-bearing session as unpriced (Devin Review on #2375).
+    cutoff = _cutoff(window)
+    k = usage_repo().adoption_user_kpis(cutoff, user_id, username)
     # `username=""` cannot match a stored username, so this is the same read
     # restricted to rows that carry a user_id — exactly what pricing covers.
-    id_only = usage_repo().adoption_user_kpis(_cutoff(window), user_id, "")
+    id_only = usage_repo().adoption_user_kpis(cutoff, user_id, "")
     unpriced = max(0, int(k.get("sessions") or 0) - int(id_only.get("sessions") or 0))
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
