@@ -65,14 +65,14 @@ struct ChatComposerView: View {
         ZStack(alignment: .topLeading) {
           if draft.wrappedValue.isEmpty {
             Text(Vocabulary.chatComposerPlaceholder(brand: brand))
-              .font(.system(size: 13))
+              .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
               .foregroundStyle(AgnesTheme.textMuted)
               .padding(.horizontal, 10)
               .padding(.vertical, 12)
               .allowsHitTesting(false)
           }
           TextEditor(text: draft)
-            .font(.system(size: 13))
+            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
             .scrollContentBackground(.hidden)
         }
         .frame(minHeight: 44, maxHeight: 140)
@@ -94,6 +94,7 @@ struct ChatComposerView: View {
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!model.canSend)
             .help(model.sendBlockedReason ?? "\(Vocabulary.chatSend) (\u{2318}\u{21A9})")
+            .accessibilityLabel(Vocabulary.chatSend)
         }
       }
 
@@ -226,7 +227,7 @@ struct ChatComposerView: View {
               Task { await model.openNew(agentSlug: slug) }
             } label: {
               VStack(alignment: .leading, spacing: 2) {
-                Text(label(for: card)).font(.system(size: 13, weight: .medium))
+                Text(label(for: card)).font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
                 if let slug = card.slug {
                   Text(slug).font(.caption2.monospaced()).foregroundStyle(AgnesTheme.textMuted)
                 }

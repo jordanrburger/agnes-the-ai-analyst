@@ -38,7 +38,7 @@ struct ChatEmptyStateView: View {
         .font(.callout)
         .foregroundStyle(AgnesTheme.textSecondary)
       Text(Vocabulary.chatAskAnything(brand: brand))
-        .font(.system(size: 24, weight: .bold))
+        .font(AgnesTheme.font(size: 24, weight: .bold, relativeTo: .title))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.chatAskAnythingLede(brand: brand))
         .font(.callout)
@@ -153,7 +153,9 @@ struct ChatEmptyStateView: View {
         Image(systemName: systemImage)
           .foregroundStyle(AgnesTheme.action)
         VStack(alignment: .leading, spacing: 2) {
-          Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(AgnesTheme.text)
+          Text(title)
+            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
+            .foregroundStyle(AgnesTheme.text)
           Text(lede).font(.caption).foregroundStyle(AgnesTheme.textMuted)
         }
         Spacer(minLength: 0)

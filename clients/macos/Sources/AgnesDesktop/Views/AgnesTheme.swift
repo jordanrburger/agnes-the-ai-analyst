@@ -13,9 +13,18 @@ enum AgnesTheme {
   static let textSecondary = Color(red: 71 / 255, green: 85 / 255, blue: 105 / 255)
   static let textMuted = Color(red: 100 / 255, green: 116 / 255, blue: 139 / 255)
   static let border = Color(red: 226 / 255, green: 232 / 255, blue: 240 / 255)
-  static let action = Color(red: 2 / 255, green: 132 / 255, blue: 199 / 255)
+
+  // Web tokens (spec 6, `design-tokens.css` `[data-theme="paper"]` — paper
+  // is the default theme since Wave 0). The hex strings are kept next to
+  // the colours so a test can assert the token value, not a float triple.
+  static let primaryHex = "0284c7"
+  static let primaryLightHex = "e0f2fe"
+  static let primary = Color(hex: primaryHex)
+  static let primaryLight = Color(hex: primaryLightHex)
+
+  static let action = primary
   static let actionHover = Color(red: 3 / 255, green: 105 / 255, blue: 161 / 255)
-  static let actionTint = Color(red: 224 / 255, green: 242 / 255, blue: 254 / 255)
+  static let actionTint = primaryLight
 
   static let cardRadius: CGFloat = 14
   static let compactSpacing: CGFloat = 8
@@ -36,6 +45,47 @@ enum AgnesTheme {
   static let railWidth: CGFloat = 240
   static let railCollapsedWidth: CGFloat = 56
   static let railRowHeight: CGFloat = 34
+
+  /// `--ds-kind-*` per Library kind, resolved for the paper theme's actual
+  /// `--ds-resource-*` aliases (`design-tokens.css` lines ~360-536) — NOT
+  /// the illustrative hexes in the task brief, which named a different,
+  /// non-existent token set. An unknown kind uses the neutral one so a
+  /// newer server's section still renders (spec 5, unknown values); the
+  /// fallback hex is `--ds-text-muted`, also used verbatim elsewhere in
+  /// this theme.
+  static let kindFallbackHex = "64748b"
+  static func kindColorHex(for kind: String) -> String? {
+    switch kind {
+    case "data_package": "0f5f5c"
+    case "files": "92590a"
+    case "data_app": "1f6b32"
+    case "recipe": "86216f"
+    case "memory_domain": "b0246a"
+    case "skill": "6d28d9"
+    case "plugin": "1857b8"
+    case "agent_template": "4338ca"
+    default: kindFallbackHex
+    }
+  }
+
+  static func kindColor(for kind: String) -> Color {
+    Color(hex: kindColorHex(for: kind) ?? kindFallbackHex)
+  }
+
+  /// Inter when the system has it, the system face otherwise; always
+  /// relative to a text style so Dynamic Type and the accessibility sizes
+  /// enlarge the whole chrome (spec 6).
+  static let preferredFontName = "Inter"
+  static let usesRelativeFonts = true
+
+  static func font(size: CGFloat, weight: Font.Weight = .regular, relativeTo style: Font.TextStyle)
+    -> Font
+  {
+    if NSFont(name: preferredFontName, size: size) != nil {
+      return .custom(preferredFontName, size: size, relativeTo: style).weight(weight)
+    }
+    return .system(size: size, weight: weight).leading(.standard)
+  }
 
   static let headerGradient = LinearGradient(
     colors: [surface, Color(red: 247 / 255, green: 250 / 255, blue: 255 / 255)],
@@ -58,6 +108,19 @@ enum AgnesTheme {
       return Image(systemName: "sparkles")
     }
     return Image(nsImage: image)
+  }
+}
+
+extension Color {
+  /// A 6-digit RGB hex string, no `#` — matches how the web's design tokens
+  /// are quoted (`design-tokens.css`), so a token can be copied verbatim.
+  init(hex: String) {
+    var value: UInt64 = 0
+    Scanner(string: hex).scanHexInt64(&value)
+    let r = Double((value & 0xFF0000) >> 16) / 255
+    let g = Double((value & 0x00FF00) >> 8) / 255
+    let b = Double(value & 0x0000FF) / 255
+    self.init(red: r, green: g, blue: b)
   }
 }
 
@@ -87,7 +150,7 @@ struct AgnesPrimaryButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(.system(size: 14, weight: .semibold))
+      .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
       .foregroundStyle(.white)
       .padding(.horizontal, AgnesTheme.spacing)
       .padding(.vertical, 9)
@@ -102,7 +165,7 @@ struct AgnesSecondaryButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(.system(size: 14, weight: .medium))
+      .font(AgnesTheme.font(size: 14, weight: .medium, relativeTo: .subheadline))
       .foregroundStyle(AgnesTheme.text)
       .padding(.horizontal, AgnesTheme.spacing)
       .padding(.vertical, 9)

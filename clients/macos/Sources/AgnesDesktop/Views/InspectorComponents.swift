@@ -142,7 +142,7 @@ struct InspectorEmpty: View {
   var body: some View {
     VStack(spacing: 9) {
       Image(systemName: icon)
-        .font(.system(size: 25))
+        .font(AgnesTheme.font(size: 25, weight: .regular, relativeTo: .title))
         .foregroundStyle(AgnesTheme.textMuted)
       Text(title)
         .font(.headline)

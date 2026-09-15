@@ -70,10 +70,10 @@ struct LibraryView: View {
   private var header: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(Vocabulary.libraryTitle)
-        .font(.system(size: 27, weight: .bold))
+        .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.libraryLede)
-        .font(.system(size: 14))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
         .foregroundStyle(AgnesTheme.textSecondary)
     }
   }
@@ -83,7 +83,7 @@ struct LibraryView: View {
     if let definitions = model.model?.definitions {
       HStack(spacing: AgnesTheme.compactSpacing) {
         Text(Vocabulary.libraryDefinitions)
-          .font(.system(size: 13, weight: .semibold))
+          .font(AgnesTheme.font(size: 13, weight: .semibold, relativeTo: .body))
           .foregroundStyle(AgnesTheme.text)
         Text(
           Vocabulary.libraryDefinitionsCounts(
@@ -91,7 +91,7 @@ struct LibraryView: View {
             metrics: definitions.metrics,
             glossaryTerms: definitions.glossaryTerms)
         )
-        .font(.system(size: 13))
+        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
         .foregroundStyle(AgnesTheme.textSecondary)
         Spacer(minLength: 0)
         Button {
@@ -305,7 +305,7 @@ struct LibraryView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(.system(size: 14, weight: .semibold))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -314,7 +314,7 @@ struct LibraryView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 12) {
       Text(Vocabulary.libraryLoadFailed)
-        .font(.system(size: 14, weight: .semibold))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -333,15 +333,15 @@ struct LibraryView: View {
     VStack(alignment: .leading, spacing: AgnesTheme.compactSpacing) {
       HStack(alignment: .firstTextBaseline) {
         Text(section.label)
-          .font(.system(size: 16, weight: .semibold))
+          .font(AgnesTheme.font(size: 16, weight: .semibold, relativeTo: .headline))
           .foregroundStyle(AgnesTheme.text)
         Text(section.total, format: .number)
-          .font(.system(size: 13))
+          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
           .foregroundStyle(AgnesTheme.textMuted)
       }
       if let lede = section.lede {
         Text(lede)
-          .font(.system(size: 13))
+          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
           .foregroundStyle(AgnesTheme.textSecondary)
       }
 
@@ -378,8 +378,11 @@ struct LibraryView: View {
 
         ForEach(rows) { row in
           nameCell(row)
-          Text(row.owner.label).font(.system(size: 13)).foregroundStyle(AgnesTheme.textSecondary)
-          Text(row.sharing.label).font(.system(size: 13))
+          Text(row.owner.label)
+            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+            .foregroundStyle(AgnesTheme.textSecondary)
+          Text(row.sharing.label)
+            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
             .foregroundStyle(AgnesTheme.textSecondary)
           accessCell(row)
         }
@@ -414,10 +417,12 @@ struct LibraryView: View {
         // kind still renders, with a neutral glyph (review fix round 1,
         // Minor 9).
         Image(systemName: Self.systemImage(forKind: row.kind))
-          .foregroundStyle(AgnesTheme.textMuted)
+          .foregroundStyle(AgnesTheme.kindColor(for: row.kind))
           .frame(width: 16)
         VStack(alignment: .leading, spacing: 2) {
-          Text(row.name).font(.system(size: 13, weight: .medium)).foregroundStyle(AgnesTheme.text)
+          Text(row.name)
+            .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
+            .foregroundStyle(AgnesTheme.text)
           if let description = row.description {
             Text(description).font(.caption).foregroundStyle(AgnesTheme.textMuted).lineLimit(1)
           }

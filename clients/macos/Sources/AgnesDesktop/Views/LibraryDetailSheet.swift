@@ -35,11 +35,11 @@ struct LibraryDetailSheet: View {
     HStack(alignment: .top) {
       VStack(alignment: .leading, spacing: 4) {
         Text(model.detail?.name ?? model.presentedRow?.name ?? "")
-          .font(.system(size: 20, weight: .bold))
+          .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
           .foregroundStyle(AgnesTheme.text)
         if let description = model.detail?.description {
           Text(description)
-            .font(.system(size: 13))
+            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
             .foregroundStyle(AgnesTheme.textSecondary)
         }
       }
@@ -123,7 +123,9 @@ struct LibraryDetailSheet: View {
   private func field(_ label: String, value: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
       Text(label).font(.caption.weight(.semibold)).foregroundStyle(AgnesTheme.textMuted)
-      Text(value).font(.system(size: 13)).foregroundStyle(AgnesTheme.text)
+      Text(value)
+        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+        .foregroundStyle(AgnesTheme.text)
     }
   }
 
@@ -131,7 +133,9 @@ struct LibraryDetailSheet: View {
     VStack(alignment: .leading, spacing: 4) {
       Text(label).font(.caption.weight(.semibold)).foregroundStyle(AgnesTheme.textMuted)
       ForEach(items, id: \.self) { item in
-        Text(item).font(.system(size: 13)).foregroundStyle(AgnesTheme.text)
+        Text(item)
+          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .foregroundStyle(AgnesTheme.text)
       }
     }
   }

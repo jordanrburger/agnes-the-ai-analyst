@@ -66,7 +66,7 @@ struct ChatWorkspaceView: View {
       // simply not where a user's eyes land first.
       VStack(alignment: .leading, spacing: 3) {
         Text(Vocabulary.desktopOneShotRun)
-          .font(.system(size: 20, weight: .bold))
+          .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
           .foregroundStyle(AgnesTheme.text)
         Text(Vocabulary.desktopOneShotRunLede)
           .font(.caption)
@@ -131,7 +131,7 @@ struct ChatWorkspaceView: View {
         .frame(width: 18)
       VStack(alignment: .leading, spacing: 3) {
         Text("Each prompt is an isolated run")
-          .font(.system(size: 13, weight: .semibold))
+          .font(AgnesTheme.font(size: 13, weight: .semibold, relativeTo: .body))
           .foregroundStyle(AgnesTheme.text)
         Text(
           "The desktop has no durable or reconnectable CLI session. Cleanup after this one turn is best-effort, runs do not share context, and a real session lifecycle is tracked in #1345."
@@ -150,7 +150,7 @@ struct ChatWorkspaceView: View {
     VStack(spacing: 18) {
       VStack(spacing: 7) {
         Image(systemName: "terminal.fill")
-          .font(.system(size: 28))
+          .font(AgnesTheme.font(size: 28, weight: .regular, relativeTo: .largeTitle))
           .foregroundStyle(AgnesTheme.action)
         Text("Run an Agnes agent")
           .font(.title2.bold())
@@ -216,7 +216,7 @@ struct ChatWorkspaceView: View {
       }
 
       TextEditor(text: $model.prompt)
-        .font(.system(size: 14))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
         .scrollContentBackground(.hidden)
         .frame(minHeight: 64, maxHeight: 112)
         .padding(9)
@@ -518,7 +518,7 @@ private struct AgentRunCard: View {
           .tracking(1)
           .foregroundStyle(AgnesTheme.textMuted)
         Text(run.prompt)
-          .font(.system(size: 14))
+          .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
           .foregroundStyle(AgnesTheme.text)
           .textSelection(.enabled)
       }
@@ -549,7 +549,7 @@ private struct AgentRunCard: View {
             AgentMarkdownView(markdown: result.answer)
           }
         }
-        .font(.system(size: 14))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
 
         if !result.toolNames.isEmpty {
           HStack(spacing: 7) {

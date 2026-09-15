@@ -72,7 +72,7 @@ struct SearchPopoverView: View {
       HStack(alignment: .top, spacing: AgnesTheme.compactSpacing) {
         VStack(alignment: .leading, spacing: 2) {
           Text(result.title)
-            .font(.system(size: 13, weight: .medium))
+            .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)
           if let subtitle = result.subtitle {

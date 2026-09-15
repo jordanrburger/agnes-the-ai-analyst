@@ -18,10 +18,10 @@ struct DesktopSettingsView: View {
       VStack(alignment: .leading, spacing: 22) {
         VStack(alignment: .leading, spacing: 6) {
           Text(Vocabulary.desktopSettingsHeading)
-            .font(.system(size: 27, weight: .bold))
+            .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
             .foregroundStyle(AgnesTheme.text)
           Text(Vocabulary.desktopSettingsLede)
-            .font(.system(size: 14))
+            .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
             .foregroundStyle(AgnesTheme.textSecondary)
         }
 
@@ -113,7 +113,7 @@ struct DesktopSettingsView: View {
         .foregroundStyle(AgnesTheme.text)
 
       Text(Vocabulary.desktopAuthenticationBody)
-      .font(.system(size: 14))
+      .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
       .foregroundStyle(AgnesTheme.textSecondary)
       .fixedSize(horizontal: false, vertical: true)
     }
@@ -135,10 +135,10 @@ struct DesktopSettingsView: View {
       if let identity = account.identity {
         VStack(alignment: .leading, spacing: 4) {
           Text(identity.name)
-            .font(.system(size: 14, weight: .semibold))
+            .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
             .foregroundStyle(AgnesTheme.text)
           Text(identity.email)
-            .font(.system(size: 13))
+            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
             .foregroundStyle(AgnesTheme.textSecondary)
             .textSelection(.enabled)
           Text(identity.instance.webUrl)
@@ -154,7 +154,7 @@ struct DesktopSettingsView: View {
         .disabled(account.isBusy)
       } else {
         Text(Vocabulary.accountSignedOutLede)
-          .font(.system(size: 13))
+          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
           .foregroundStyle(AgnesTheme.textSecondary)
 
         Button(Vocabulary.accountSignIn) {

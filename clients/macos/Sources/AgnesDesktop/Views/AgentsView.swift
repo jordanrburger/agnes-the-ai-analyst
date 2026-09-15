@@ -40,10 +40,10 @@ struct AgentsView: View {
   private var header: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(Vocabulary.agentsTitle)
-        .font(.system(size: 27, weight: .bold))
+        .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.agentsLede)
-        .font(.system(size: 14))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .subheadline))
         .foregroundStyle(AgnesTheme.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -88,7 +88,7 @@ struct AgentsView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(.system(size: 14, weight: .semibold))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -99,7 +99,7 @@ struct AgentsView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 8) {
       Text(Vocabulary.agentsLoadFailed)
-        .font(.system(size: 14, weight: .semibold))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -136,10 +136,10 @@ struct AgentsView: View {
   private var emptyState: some View {
     VStack(spacing: 8) {
       Text(Vocabulary.agentsEmptyTitle)
-        .font(.system(size: 16, weight: .semibold))
+        .font(AgnesTheme.font(size: 16, weight: .semibold, relativeTo: .headline))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.agentsEmptyLede)
-        .font(.system(size: 13))
+        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
         .foregroundStyle(AgnesTheme.textSecondary)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
@@ -170,10 +170,10 @@ struct AgentsView: View {
       VStack(alignment: .leading, spacing: AgnesTheme.compactSpacing) {
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
-            .font(.system(size: 18, weight: .semibold))
+            .font(AgnesTheme.font(size: 18, weight: .semibold, relativeTo: .title3))
             .foregroundStyle(AgnesTheme.text)
           Text(lede)
-            .font(.system(size: 13))
+            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
             .foregroundStyle(AgnesTheme.textSecondary)
         }
         LazyVGrid(
@@ -211,8 +211,8 @@ private struct NewAgentCardView: View {
         // The web's "+" glyph is `aria-hidden` decoration beside the "New
         // agent" text (agents.html::newCard) — an SF Symbol here plays the
         // same purely-decorative role rather than a second text literal.
-        Image(systemName: "plus").font(.system(size: 15, weight: .semibold))
-        Text(Vocabulary.agentsNew).font(.system(size: 14, weight: .semibold))
+        Image(systemName: "plus").font(AgnesTheme.font(size: 15, weight: .semibold, relativeTo: .headline))
+        Text(Vocabulary.agentsNew).font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
         Image(systemName: "arrow.up.forward.square").font(.caption)
       }
       .foregroundStyle(AgnesTheme.textSecondary)
@@ -251,7 +251,7 @@ private struct AgentCardView: View {
           .foregroundStyle(AgnesTheme.textMuted)
         VStack(alignment: .leading, spacing: 2) {
           Text(card.name ?? Vocabulary.agentsUntitled)
-            .font(.system(size: 14, weight: .medium))
+            .font(AgnesTheme.font(size: 14, weight: .medium, relativeTo: .subheadline))
             .foregroundStyle(AgnesTheme.text)
           statusPill
         }

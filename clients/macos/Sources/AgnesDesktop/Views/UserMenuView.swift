@@ -34,7 +34,7 @@ struct UserMenuView: View {
           .background(AgnesTheme.actionTint, in: Circle())
         if !app.isRailCollapsed {
           Text(identity?.name ?? Vocabulary.accountSignedOutShort)
-            .font(.system(size: 13, weight: .medium))
+            .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
             .lineLimit(1)
           if identity?.adminElevated == true {
             Text(Vocabulary.accountAdminTag)

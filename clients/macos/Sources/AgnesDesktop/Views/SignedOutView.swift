@@ -13,10 +13,10 @@ struct SignedOutView: View {
         .scaledToFit()
         .frame(width: 44, height: 44)
       Text(Vocabulary.accountSignedInTitle)
-        .font(.system(size: 22, weight: .semibold))
+        .font(AgnesTheme.font(size: 22, weight: .semibold, relativeTo: .title2))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.accountSignedOutLede)
-        .font(.system(size: 13))
+        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
         .foregroundStyle(AgnesTheme.textSecondary)
         .multilineTextAlignment(.center)
       Button(Vocabulary.accountSignIn) {

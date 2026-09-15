@@ -66,15 +66,15 @@ struct RailView: View {
       if AppModel.Destination.chat.isVisible(for: identity) {
         newChatRow
         if app.isRailCollapsed {
-          railRow(.chats)
+          railRow(.chats, shortcut: "2")
         } else {
           conversationLists
-          railRow(.chats)
+          railRow(.chats, shortcut: "2")
         }
       }
-      railRow(.library)
+      railRow(.library, shortcut: "3")
       if AppModel.Destination.agents.isVisible(for: identity) {
-        railRow(.agents)
+        railRow(.agents, shortcut: "4")
       }
       Spacer(minLength: AgnesTheme.spacing)
       railFoot
@@ -95,7 +95,7 @@ struct RailView: View {
       AgnesTheme.mark.resizable().scaledToFit().frame(width: 28, height: 28)
       if !app.isRailCollapsed {
         Text(identity?.brand.name ?? Vocabulary.brandDefaultName)
-          .font(.system(size: 16, weight: .bold))
+          .font(AgnesTheme.font(size: 16, weight: .bold, relativeTo: .headline))
           .foregroundStyle(AgnesTheme.text)
         Spacer(minLength: 0)
       }
@@ -162,6 +162,9 @@ struct RailView: View {
       railLabel(systemImage: AppModel.Destination.chat.systemImage, title: Vocabulary.railNewChat)
     }
     .buttonStyle(.plain)
+    // Accessibility baseline (spec 6): the four destinations are reachable
+    // without a mouse, Cmd+1 first per `AppModel.Destination`'s own order.
+    .keyboardShortcut("1", modifiers: .command)
   }
 
   @ViewBuilder
@@ -196,7 +199,7 @@ struct RailView: View {
       Task { await chat.select(conversationID: row.id) }
     } label: {
       Text(row.displayTitle)
-        .font(.system(size: 13))
+        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: AgnesTheme.railRowHeight)
@@ -221,28 +224,35 @@ struct RailView: View {
   /// the conversation lists (spec 3.1 item 4); expanded, the same
   /// destination is the "View all chats" row that closes the lists. The
   /// accessible label always says which one it currently is.
-  private func railRow(_ destination: AppModel.Destination) -> some View {
+  /// `shortcut` wires the accessibility baseline's Cmd+1…Cmd+4 (spec 6): one
+  /// of the four `AppModel.Destination` rows reachable without a mouse.
+  private func railRow(_ destination: AppModel.Destination, shortcut: KeyEquivalent) -> some View
+  {
     let collapsedTitle = destination == .chats ? Vocabulary.railChats : destination.title
+    let isSelected = app.selectedDestination == destination
     return Button {
       app.selectedDestination = destination
     } label: {
       railLabel(
         systemImage: destination.systemImage, title: destination.title,
-        collapsedTitle: collapsedTitle)
+        collapsedTitle: collapsedTitle, isSelected: isSelected)
     }
     .buttonStyle(.plain)
+    .keyboardShortcut(shortcut, modifiers: .command)
     .background(
-      app.selectedDestination == destination ? AgnesTheme.actionTint : .clear,
+      isSelected ? AgnesTheme.actionTint : .clear,
       in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
   }
 
-  private func railLabel(systemImage: String, title: String, collapsedTitle: String? = nil)
+  private func railLabel(
+    systemImage: String, title: String, collapsedTitle: String? = nil, isSelected: Bool = false
+  )
     -> some View
   {
     HStack(spacing: AgnesTheme.compactSpacing) {
       Image(systemName: systemImage).frame(width: 18)
       if !app.isRailCollapsed {
-        Text(title).font(.system(size: 13, weight: .medium))
+        Text(title).font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
         Spacer(minLength: 0)
       }
     }
@@ -251,6 +261,7 @@ struct RailView: View {
     .padding(.horizontal, AgnesTheme.compactSpacing)
     .contentShape(Rectangle())
     .accessibilityLabel(app.isRailCollapsed ? (collapsedTitle ?? title) : title)
+    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
   }
 
   @ViewBuilder
@@ -280,7 +291,7 @@ struct RailView: View {
           ProgressView(value: journey.progress).progressViewStyle(.circular).controlSize(.small)
           if !app.isRailCollapsed {
             Text(title)
-              .font(.system(size: 13, weight: .medium))
+              .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
           }
         }
         .frame(height: AgnesTheme.railRowHeight)

@@ -57,7 +57,7 @@ struct ChatsView: View {
   private var header: some View {
     HStack {
       Text(Vocabulary.railChats)
-        .font(.system(size: 27, weight: .bold))
+        .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
         .foregroundStyle(AgnesTheme.text)
       Spacer(minLength: 0)
       Toggle(
@@ -116,7 +116,7 @@ struct ChatsView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(.system(size: 14, weight: .semibold))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -125,7 +125,7 @@ struct ChatsView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 12) {
       Text(Vocabulary.railConversationsError)
-        .font(.system(size: 14, weight: .semibold))
+        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .subheadline))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -187,9 +187,11 @@ struct ChatsView: View {
       ForEach(model.rows) { row in
         titleCell(row)
         Text(ChatsBrowseModel.agentLabel(for: row, agents: chat.agents))
-          .font(.system(size: 13)).foregroundStyle(AgnesTheme.textSecondary)
+          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+          .foregroundStyle(AgnesTheme.textSecondary)
         lastMessageCell(row)
-        Text(row.messageCount.map(String.init) ?? "—").font(.system(size: 13))
+        Text(row.messageCount.map(String.init) ?? "—")
+          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
           .foregroundStyle(AgnesTheme.textSecondary)
         rowMenu(row)
       }
@@ -207,7 +209,7 @@ struct ChatsView: View {
     let relative = iso.flatMap { ConversationTimeFormatting.relative(from: $0) } ?? iso ?? "—"
     let absolute = iso.flatMap { ConversationTimeFormatting.absolute(from: $0) }
     return Text(relative)
-      .font(.system(size: 13))
+      .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
       .foregroundStyle(AgnesTheme.textSecondary)
       .help(absolute ?? relative)
   }
@@ -230,7 +232,7 @@ struct ChatsView: View {
             Image(systemName: "pin.fill").foregroundStyle(AgnesTheme.textMuted)
           }
           Text(row.displayTitle)
-            .font(.system(size: 13, weight: .medium))
+            .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)
         }

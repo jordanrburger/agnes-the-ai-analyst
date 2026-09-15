@@ -62,7 +62,7 @@ struct ChatTranscriptView: View {
         .font(.caption.weight(.semibold))
         .foregroundStyle(AgnesTheme.textMuted)
       Text(Vocabulary.chatAgentIntroHeading(name: card.name ?? card.slug ?? card.id))
-        .font(.system(size: 20, weight: .bold))
+        .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
         .foregroundStyle(AgnesTheme.text)
       if let role = card.role, !role.isEmpty {
         Text(role)
@@ -162,7 +162,7 @@ struct ChatTranscriptView: View {
     VStack(alignment: .leading, spacing: 8) {
       if ChatRenderPolicy.rendersAsPlainText(isStreaming: item.isOpen, byteCount: item.byteCount) {
         Text(item.text)
-          .font(.system(size: 13))
+          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
           .textSelection(.enabled)
       } else {
         CachedMarkdown(cache: cache, id: item.id, revision: item.revision, text: item.text)
@@ -245,7 +245,7 @@ private struct CachedMarkdown: View {
       // from the first frame and upgrades in place once the parse lands.
       if renderedRevision < 0 {
         Text(text)
-          .font(.system(size: 13))
+          .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
           .textSelection(.enabled)
       } else {
         AgentMarkdownView(blocks: blocks)
