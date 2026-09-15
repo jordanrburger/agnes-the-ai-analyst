@@ -4741,10 +4741,12 @@ CLI: `agnes agent schedule list|add|remove|enable|disable <slug> ...` (`add` tak
 
 `GET /api/v1/agent-schedules` — `200 {data: [...], runs_available}`: every schedule belonging to the caller's own live agents, newest first. The read behind the agent activity view, which asks "what have I got scheduled" of a whole stack; the per-agent `/api/v1/agents/{slug}/schedules` above answers it one agent at a time and would have to be called once per agent. Not at `/api/v1/agents/schedules`, for the same prefix-collision reason `/api/v1/agent-runs/attention` documents below.
 
-Each row is the stored schedule (`id`, `name`, `schedule`, `prompt`, `enabled`, `last_run_at`, `last_job_id`) plus four things it does not itself hold:
+Each row is the stored schedule (`id`, `name`, `schedule`, `prompt`, `enabled`, `last_run_at`, `last_job_id`) plus six things it does not itself hold:
 
 - `agent_name` / `agent_slug` — joined in the repository, since every caller needs to say WHOSE schedule this is and resolving it per row would be one query each.
-- `next_run_at` — computed, never stored. A DISPLAY estimate from `src.scheduler.next_due_at` (the same helper `/admin/extraction` shows a crawl's next run with); `is_table_due` at dispatch time remains the only thing that decides a real run. `null` for a disabled schedule — a paused schedule HAS no next run, and printing one would be a promise nothing intends to keep.
+- `agent_kind` / `agent_initials` — which mark register the agent wears (`default`/`named`) and its monogram, so a client draws the same mark the chat list and the rail draw. `agent_initials` is empty for the default agent and for a name that yields no letters; draw the neutral glyph then.
+- `agent_is_draft` — the agent is still a draft, so Agnes will not run it unattended: `_dispatch_if_due` skips its schedules entirely, whatever their own `enabled` says. Kept apart from `enabled` because the two have different fixes — one is the schedule's switch, the other is Mark ready on the agent.
+- `next_run_at` — computed, never stored. A DISPLAY estimate from `src.scheduler.next_due_at` (the same helper `/admin/extraction` shows a crawl's next run with); `is_table_due` at dispatch time remains the only thing that decides a real run. `null` for a disabled schedule, and for one whose agent is still a draft (`agent_is_draft`) — neither has a next run, and printing one would be a promise nothing intends to keep.
 - `last_dispatch_status` — the stored `agent_schedules.last_status`, renamed on the wire so it cannot be mistaken for an outcome. It is `enqueued`/`backlogged`/`failed_enqueue`: whether Agnes managed to QUEUE a job, never whether the agent succeeded.
 - `last_run` — the newest `agent_runs` row this schedule caused (the full run shape, as `/runs` returns it), which is what "did it work" actually means. `null` when nothing has run yet.
 

@@ -92,6 +92,10 @@
      filled in. Anchor, not a button: it is a navigation, and the card's own
      click handler opens the builder, so this must not inherit that. */
   .ag-chat { font-size: 13px; font-weight: 600; color: var(--ds-primary); text-decoration: none; padding: 2px 8px; border-radius: 8px; }
+  /* The same slot carries a <button> on a draft card (Preview), which has to
+     be stripped of the UA's own button chrome to sit beside the anchor as one
+     control rather than two. */
+  button.ag-chat { border: 0; background: none; font-family: inherit; line-height: inherit; cursor: pointer; }
   .ag-chat:hover { background: var(--ds-primary-light); }
   .ag-del { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
   .ag-del:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
@@ -512,16 +516,32 @@
     // what says WHICH state it is in — the card's behaviour no longer differs,
     // so nothing here reads the status itself.)
     var open = 'data-ag-open="' + esc(a.id) + '"';
-    /* The counterpart action, on every card: Chat — every agent stays
-       talk-to-able, `draft` included and regardless of `surfaces.web`, because
-       that field is descriptive today (the agent-as-API surface and
-       Slack/Telegram routing read the same JSON blob and act on it just as
-       little), so gating only this button would be partial enforcement, not
-       real. Without a slug there is no session to open, so the card carries no
-       Chat action rather than a dead one. */
-    var alt = a.slug
-      ? '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat</a>'
-      : '';
+    /* The counterpart action on every card, in the register the agent is
+       actually in. `surfaces.web` is deliberately NOT consulted: that field is
+       descriptive today (the agent-as-API surface and Slack/Telegram routing
+       read the same JSON blob and act on it just as little), so gating on it
+       would be a claim of enforcement the product does not make.
+
+       `status` is different — it IS enforced, in the two places that matter.
+       The composer's agent picker withholds drafts (`_refreshAgents` in
+       chat.js) and the scheduler refuses to dispatch them
+       (`_dispatch_if_due`). Sending a draft card to /chat therefore dropped
+       someone into a conversation with an agent the picker beside them denies
+       exists. Preview is where a draft is meant to be tried, so that is where
+       the card points — the same door, named honestly.
+
+       A draft someone else owns gets neither: not offered in chat, and not
+       theirs to preview. The status pill already says why. Without a slug
+       there is no session to open at all, so the card carries no action rather
+       than a dead one. */
+    var alt = '';
+    if (a.slug && a.status === 'draft') {
+      alt = a.mine === false ? ''
+        : '<button type="button" class="ag-chat" data-ag-preview="' + esc(a.id) + '" ' +
+          'title="Try this agent while it\u2019s still a draft">Preview</button>';
+    } else if (a.slug) {
+      alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat</a>';
+    }
     return '<div class="ag-card" ' + open + ' role="button" tabindex="0">' +
       '<div class="ag-card-top">' +
         // The agent's OWN mark — initials for one you named, the neutral glyph
@@ -627,6 +647,11 @@
     currentId = id;
     if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
     isNewAgent = !!(opts && opts.isNew);
+    // `opts.tab` opens straight on a pane — the draft card's Preview action,
+    // which would otherwise land on Create and leave the reader to find the
+    // tab that does the thing they clicked. Set AFTER resetBuilderPanes()
+    // above, which clears it back to 'create'.
+    if (opts && opts.tab) builderTab = opts.tab;
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
@@ -1356,7 +1381,17 @@
     }
     if (schedulesErr) return '<div class="ag-note ag-note--err">Could not load this agent’s schedules right now — try reloading the page.</div>';
     if (schedules === null) return '<p class="ag-row-desc" style="padding:12px 0">Loading schedules…</p>';
-    return '<div class="ag-rows" data-rows="schedules">' + scheduleRows() + '</div>' +
+    /* A draft is not run unattended — the sweep skips it
+       (`_dispatch_if_due`). Schedules are still authorable here on purpose:
+       cadence is part of designing an agent, and making someone mark it Ready
+       first just to come back and add one would break the builder's one pass
+       through the sections. So the section says it plainly instead, at the
+       moment someone is writing the thing that won't fire. */
+    var notReady = a.status === 'draft'
+      ? '<div class="ag-note">This agent is still a draft, so nothing here runs yet. ' +
+        'Mark it <strong>Ready</strong> at the top and its schedules start on their own cadence.</div>'
+      : '';
+    return notReady + '<div class="ag-rows" data-rows="schedules">' + scheduleRows() + '</div>' +
       scheduleFormHtml(a) +
       '<div class="ag-note">Each run sends the prompt as a fresh background job, on your identity and ' +
       'the agent’s usual scope. Results land in its job history and webhooks.</div>';
@@ -1368,6 +1403,10 @@
     if (schedules === null) return '…';
     if (!schedules.length) return 'None yet';
     var on = schedules.filter(function (s) { return s.enabled; }).length;
+    /* The collapsed summary is what most people read; "3 of 3 on" over a draft
+       agent reads as "running", which is the opposite of true. */
+    var a = current();
+    if (a && a.status === 'draft') return schedules.length + ' · none run while draft';
     return on + ' of ' + schedules.length + ' on';
   }
 
@@ -1981,13 +2020,16 @@
   document.addEventListener('click', function (e) {
     // "Chat" sits INSIDE the card, whose own handler opens the builder — so
     // without this the click both navigated and swapped the view underneath it.
-    // Let the anchor do what an anchor does.
-    if (e.target.closest('.ag-chat')) return;
+    // Let the anchor do what an anchor does. Only the ANCHOR: a draft card
+    // carries a Preview BUTTON in the same slot, which has nothing to navigate
+    // to and needs the delegated handler below to run.
+    var _alt = e.target.closest('.ag-chat');
+    if (_alt && _alt.tagName === 'A') return;
     // Backdrop click closes the picker — but only when the click is ON the
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop]');
+    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-preview],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop]');
     if (!t) return;
     var a = current();
     if (t.hasAttribute('data-ag-tab')) {
@@ -2074,6 +2116,8 @@
         if (removed) { agents.push(removed); renderList(); }
         if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not delete the agent: ' + err.message });
       });
+    } else if (t.hasAttribute('data-ag-preview')) {
+      openBuilder(t.getAttribute('data-ag-preview'), { tab: 'preview' });
     } else if (t.hasAttribute('data-ag-open')) {
       openBuilder(t.getAttribute('data-ag-open'));
     } else if (t.hasAttribute('data-ag-back')) {

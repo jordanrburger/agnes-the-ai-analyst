@@ -936,7 +936,11 @@ def _print_schedule(row: dict) -> None:
     typer.echo(f"prompt:      {row.get('prompt')}")
     typer.echo(f"enabled:     {row.get('enabled')}")
     if "next_run_at" in row:
-        typer.echo(f"next_run:    {row.get('next_run_at') or '(paused)'}")
+        # Two different reasons for no next run, and they have different fixes.
+        # "(paused)" over a draft agent would send someone to the schedule's own
+        # switch, which is already on and cannot help.
+        held = "(agent is a draft)" if row.get("agent_is_draft") else "(paused)"
+        typer.echo(f"next_run:    {row.get('next_run_at') or held}")
     typer.echo(f"last_run_at: {row.get('last_run_at') or '(never)'}")
     # Two different facts, never collapsed: dispatch says whether Agnes queued
     # a job, the run says whether the agent succeeded.

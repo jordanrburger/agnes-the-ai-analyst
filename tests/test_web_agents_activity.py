@@ -58,10 +58,18 @@ def admin_cookie(web_client):
     return {"access_token": resp.json()["access_token"]}
 
 
-def _agent(agent_id: str, name: str, slug: str, owner: str = "admin1") -> None:
+def _agent(agent_id: str, name: str, slug: str, owner: str = "admin1", status: str = "ready") -> None:
+    """A finished agent by default.
+
+    `status` is explicit because the REPOSITORY defaults it to 'draft' while
+    the create API defaults it to 'ready' — so an agent made the short way here
+    is a draft, which is not the shape almost any of these tests is about. A
+    draft's schedules do not run (`_dispatch_if_due`) and the view says so,
+    which is exactly one test's subject and no other's.
+    """
     from src.repositories import agents_repo
 
-    agents_repo().create(id=agent_id, owner_user_id=owner, name=name, slug=slug)
+    agents_repo().create(id=agent_id, owner_user_id=owner, name=name, slug=slug, status=status)
 
 
 def _schedule(sid: str, agent_id: str, name: str, schedule: str = "daily 06:00", enabled: bool = True) -> None:
@@ -650,18 +658,33 @@ class TestTheOrderTheRowsArriveIn:
             out.append(row)
         return sorted(out, key=svc._order)
 
-    def test_a_failure_comes_first_and_a_paused_schedule_last(self):
+    def test_a_failure_comes_first_and_a_quiet_paused_schedule_last(self):
         ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
         bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        seen = {**bad, "acknowledged_at": datetime(2026, 3, 15, 1, tzinfo=UTC)}
         order = [r["name"] for r in self._rows(spec=[
             ("healthy", ok, True, "2026-03-15T13:00"),
-            ("paused-and-broken", bad, False, None),
+            ("paused-and-seen", seen, False, None),
             ("broken", bad, True, "2026-03-15T20:00"),
             ("never-run", None, True, "2026-03-15T12:30"),
         ])]
 
         assert order[0] == "broken", "the failure is not first"
-        assert order[-1] == "paused-and-broken", "a paused schedule outranks a live one"
+        assert order[-1] == "paused-and-seen", "a paused schedule outranks a live one"
+
+    def test_a_failure_nobody_has_seen_outranks_being_paused(self):
+        """The reader arrives from the rail badge, which counts exactly these
+        rows. Sinking one because its schedule is paused puts the thing they
+        were sent to find underneath the things that are fine — and paused
+        BECAUSE it broke is the likeliest order of events."""
+        ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        order = [r["name"] for r in self._rows(spec=[
+            ("healthy", ok, True, "2026-03-15T13:00"),
+            ("paused-and-asking", bad, False, None),
+        ])]
+
+        assert order[0] == "paused-and-asking"
 
     def test_within_a_band_the_soonest_runs_first(self):
         order = [r["name"] for r in self._rows(spec=[
@@ -752,3 +775,86 @@ class TestTheRowMenuFollowsTheRow:
         what it counted sends the reader back to a page with nothing to find."""
         js = self._js()
         assert "tab-strip__count" in js
+
+
+class TestADraftAgentsSchedules:
+    """A draft is unfinished by its author's own say-so, and `status` toggles
+    both ways — so a Ready agent carrying schedules can be switched back. The
+    sweep refuses to dispatch it (`app.api.agent_schedules._dispatch_if_due`);
+    what these pin is that the VIEW says so, rather than showing a confident
+    next run for something that is not going to happen.
+    """
+
+    def test_it_has_no_next_run(self, web_client, admin_cookie):
+        from app.services.agent_activity import owner_schedules
+
+        _agent("a1", "Pipeline Watch", "pipeline-watch", status="draft")
+        _schedule("s1", "a1", "hourly-check", schedule="cron 0 7 * * 1-5")
+
+        row = owner_schedules("admin1", now=NOW).rows[0]
+
+        assert row["agent_is_draft"] is True
+        assert row["next_run_at"] is None
+
+    def test_the_schedules_own_switch_is_still_on(self, web_client, admin_cookie):
+        """The two must not collapse: one is "you paused this", the other is
+        "the agent isn't finished", and they have different fixes. A reader
+        sent to the row's own toggle would find it already on."""
+        from app.services.agent_activity import owner_schedules
+
+        _agent("a1", "Pipeline Watch", "pipeline-watch", status="draft")
+        _schedule("s1", "a1", "hourly-check")
+
+        row = owner_schedules("admin1", now=NOW).rows[0]
+
+        assert row["enabled"] is True
+        assert row["agent_is_draft"] is True
+
+    def test_a_ready_agents_schedule_is_untouched(self, web_client, admin_cookie):
+        from app.services.agent_activity import owner_schedules
+
+        _agent("a1", "Delivery Health", "delivery-health", status="ready")
+        _schedule("s1", "a1", "revenue-reconciliation", schedule="cron 0 7 * * 1-5")
+
+        row = owner_schedules("admin1", now=NOW).rows[0]
+
+        assert row["agent_is_draft"] is False
+        assert row["next_run_at"] is not None
+
+    def test_it_sinks_below_the_schedules_that_will_run(self, web_client, admin_cookie):
+        """Same band as paused, for the same reason: it is not going to run, so
+        it is never the answer to "what is happening"."""
+        from app.services.agent_activity import owner_schedules
+
+        _agent("draft", "Pipeline Watch", "pipeline-watch", status="draft")
+        _agent("live", "Delivery Health", "delivery-health", status="ready")
+        _schedule("s1", "draft", "hourly-check")
+        _schedule("s2", "live", "revenue-reconciliation")
+
+        order = [r["id"] for r in owner_schedules("admin1", now=NOW).rows]
+
+        assert order == ["s2", "s1"]
+
+    def test_the_page_says_why_instead_of_a_time(self, web_client, admin_cookie):
+        _agent("a1", "Pipeline Watch", "pipeline-watch", status="draft")
+        _schedule("s1", "a1", "hourly-check")
+
+        html = _get(web_client, admin_cookie)
+
+        assert "Agent is a draft" in html
+        # …and names the fix, not just the fact.
+        assert "Mark it Ready" in html
+        assert "still a draft" in html
+
+    def test_the_lede_counts_them_apart_from_paused(self, web_client, admin_cookie):
+        """Two different holds with two different fixes. Counting them together
+        would send half the readers to the wrong control."""
+        _agent("draft", "Pipeline Watch", "pipeline-watch", status="draft")
+        _agent("live", "Delivery Health", "delivery-health", status="ready")
+        _schedule("s1", "draft", "hourly-check")
+        _schedule("s2", "live", "paused-one", enabled=False)
+
+        html = _get(web_client, admin_cookie)
+
+        assert "1 is paused." in html
+        assert "1 is waiting on an agent that is still a draft." in html

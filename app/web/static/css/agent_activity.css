@@ -122,10 +122,19 @@
     color: var(--ds-text-muted);
 }
 
-/* A paused schedule is still legible — you came here to find it and switch it
-   back on — but it is plainly not participating. */
+/* A dormant schedule is still legible — you came here to find it and switch it
+   back on — but it is plainly not participating. Two ways in: its own switch is
+   off, or its agent is still a draft. The reason differs and the Next run cell
+   says which; the weight is the same either way, because neither is running. */
 .act-row--paused td {
     opacity: 0.62;
+}
+/* …unless it is also the row asking for you. A failure nobody has seen yet is
+   what the rail badge counts and what this page exists to end, so it is never
+   the row that gets faded into the background — a schedule can be both (paused
+   or held back BECAUSE it broke, which is the likeliest order of events). */
+.act-row--paused.act-row--attn td {
+    opacity: 1;
 }
 
 .act-actions {

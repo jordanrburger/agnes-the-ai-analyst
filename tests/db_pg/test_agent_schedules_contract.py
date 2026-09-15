@@ -268,6 +268,21 @@ def test_list_for_owner_carries_the_agent_it_belongs_to(repo_and_agents):
     assert row["prompt"] == "p"
 
 
+def test_list_for_owner_carries_the_agents_status(repo_and_agents):
+    """A draft agent's schedules are not dispatched at all
+    (`app.api.agent_schedules._dispatch_if_due`), so a listing without the
+    status would show a confident next run for a row that will not run."""
+    repo, agents = repo_and_agents
+    agents.create(id="a1", owner_user_id="u1", name="Live One", slug="live-one", status="ready")
+    agents.create(id="a2", owner_user_id="u1", name="Half Built", slug="half-built", status="draft")
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    repo.create(id="s2", agent_id="a2", name="sweep", schedule="every 4h", prompt="p")
+
+    status = {r["id"]: r["agent_status"] for r in repo.list_for_owner("u1")}
+
+    assert status == {"s1": "ready", "s2": "draft"}
+
+
 def test_list_for_owner_excludes_a_deleted_agents_schedules(repo_and_agents):
     """A soft-deleted agent's schedules are dropped by the delete cascade, and
     the sweep refuses to dispatch one that survives — so listing it would

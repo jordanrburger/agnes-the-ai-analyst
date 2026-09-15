@@ -102,6 +102,11 @@ class AgentSchedulesPgRepository:
         has no monogram anywhere else in the product, and deriving one would
         put a confident "DE" (for the word "Default") on screen.
 
+        `agent_status` rides along for the same kind of reason: the sweep
+        refuses to dispatch a schedule whose agent is still a draft
+        (``_dispatch_if_due``), so a listing without it would show a confident
+        "Next run in 2h" for a row that is not going to run.
+
         Soft-deleted agents are excluded. Their schedules are deleted with the
         agent (``delete_for_agent`` in the agent-delete cascade), so a row
         surviving here would be one the sweep already refuses to dispatch
@@ -113,7 +118,7 @@ class AgentSchedulesPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT s.*, a.name AS agent_name, a.slug AS agent_slug, "
-                        "a.is_default AS agent_is_default "
+                        "a.is_default AS agent_is_default, a.status AS agent_status "
                         "FROM agent_schedules s "
                         "JOIN agents a ON a.id = s.agent_id "
                         "WHERE a.owner_user_id = :owner_user_id AND a.deleted_at IS NULL "

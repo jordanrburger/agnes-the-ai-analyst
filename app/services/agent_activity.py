@@ -106,21 +106,35 @@ def owner_schedules(owner_user_id: str, *, now: datetime | None = None) -> Owner
 
 
 def _order(row: dict[str, Any]) -> tuple:
-    """What the page opens on: anything broken, then anything about to run.
+    """What the page opens on: anything asking for you, then anything about to
+    run, then everything dormant.
 
     The repository returns creation order, which answers no question anybody
     arrives with — on a stack of twenty schedules it put the only failure below
     the fold of a page whose own lede says it is where you find out what
     happened.
 
-    Paused rows sink: they are not going to run, so they are never the answer
-    to "what is happening", and someone looking for one is looking for it by
-    name. Within each band, soonest first — and a schedule with no estimate
+    **Needs-attention outranks dormant, and that order matters.** A reader
+    arrives here from the rail badge, which counts exactly these rows; sinking
+    one because its schedule is paused or its agent went back to draft puts the
+    thing they were sent to find underneath the things that are fine. It is
+    also the likeliest order of events — a schedule gets paused, or its agent
+    gets un-readied, BECAUSE it broke.
+
+    Below that band, dormant rows sink: they are not going to run, so they are
+    never the answer to "what is happening", and someone looking for one is
+    looking for it by name. A schedule held back because its agent is still a
+    draft sinks with the paused ones, for the same reason and not a different
+    one — the two differ in why, which the row says in words, not in how urgent
+    they are. Within each band, soonest first — and a schedule with no estimate
     sorts last of its band rather than first, which is what an empty string
     would have done.
     """
-    not_failed = (row.get("last_run") or {}).get("status") != "failed"
-    return (not row["enabled"], not_failed, row.get("next_run_at") or "9999")
+    last_run = row.get("last_run") or {}
+    asking = bool(last_run.get("needs_attention"))
+    not_failed = last_run.get("status") != "failed"
+    dormant = not row["enabled"] or row["agent_is_draft"]
+    return (not asking, dormant, not_failed, row.get("next_run_at") or "9999")
 
 
 def _mark_kind(row: dict[str, Any]) -> str:
@@ -197,7 +211,13 @@ def _run(run: dict[str, Any] | None) -> dict[str, Any] | None:
 def _row(row: dict[str, Any], last_run: dict[str, Any] | None, *, now: datetime) -> dict[str, Any]:
     last_run_at = row.get("last_run_at")
     enabled = bool(row.get("enabled"))
-    upcoming = next_run_at(row.get("schedule"), last_run_at, enabled=enabled, now=now)
+    # The sweep refuses to dispatch a draft agent's schedules
+    # (`app.api.agent_schedules._dispatch_if_due`), so this row has no next run
+    # however enabled its own switch is. Derived from the agent's status rather
+    # than stored on the schedule: `status` is a toggle both ways, and a stored
+    # copy would be stale the moment someone marks the agent Ready.
+    is_draft = (row.get("agent_status") or "") == "draft"
+    upcoming = next_run_at(row.get("schedule"), last_run_at, enabled=enabled and not is_draft, now=now)
     return {
         "id": row["id"],
         "name": row["name"],
@@ -222,6 +242,11 @@ def _row(row: dict[str, Any], last_run: dict[str, Any] | None, *, now: datetime)
         # both by construction.
         "agent_kind": _mark_kind(row),
         "agent_initials": _mark_initials(row),
+        # Kept apart from `enabled`: one is "you switched this off", the other
+        # is "the agent it belongs to isn't finished". Collapsing them would
+        # send someone to the schedule's own toggle, which is already on and
+        # cannot fix it.
+        "agent_is_draft": is_draft,
         "next_run_at": upcoming.isoformat() if upcoming else None,
         # Named for what it is: whether Agnes QUEUED a job, not whether the
         # agent succeeded. See the module docstring.

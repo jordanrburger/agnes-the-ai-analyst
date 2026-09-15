@@ -63,10 +63,18 @@ def env(tmp_path, monkeypatch, shared_app):
     UserGroupMembersRepository(conn).add_member("admin1", admin_gid, source="system_seed")
     conn.close()
 
+    # `status` explicitly: the REPOSITORY defaults it to 'draft' while the
+    # create API defaults it to 'ready', and a draft agent's schedules are not
+    # dispatched at all (`_dispatch_if_due`) — so an agent made the short way
+    # here would be testing the wrong shape. The draft case has its own test.
     agent_id = str(uuid.uuid4())
-    agents_repo().create(id=agent_id, owner_user_id="owner1", name="Briefing Bot", slug="briefing-bot")
+    agents_repo().create(
+        id=agent_id, owner_user_id="owner1", name="Briefing Bot", slug="briefing-bot", status="ready"
+    )
     other_agent_id = str(uuid.uuid4())
-    agents_repo().create(id=other_agent_id, owner_user_id="other1", name="Other's Bot", slug="others-bot")
+    agents_repo().create(
+        id=other_agent_id, owner_user_id="other1", name="Other's Bot", slug="others-bot", status="ready"
+    )
 
     client = TestClient(shared_app)
     return {
@@ -447,6 +455,45 @@ def test_run_due_skips_schedule_for_soft_deleted_agent(env, admin_client, owner_
     assert resp.status_code == 200
     assert resp.json()["dispatched"] == []
     assert created["id"] not in resp.json()["dispatched"]
+
+
+def test_run_due_skips_a_draft_agents_schedule(env, admin_client, owner_client):
+    """A draft is unfinished by its author's own say-so, and `status` is a
+    toggle both ways — an agent that was Ready and carried schedules can be
+    switched back. Running it anyway is the one place the label turns into an
+    action nobody watched: an unattended run, every cadence tick, of a
+    configuration its owner has said isn't done."""
+    from src.repositories import agents_repo
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])  # due — the skip must be the draft status
+    agents_repo().update(env["agent_id"], status="draft")
+
+    resp = admin_client.post("/api/v1/agents/run-due")
+
+    assert resp.status_code == 200
+    assert resp.json()["dispatched"] == []
+
+
+def test_a_skipped_draft_does_not_consume_its_tick(env, admin_client, owner_client):
+    """The schedule must resume on its own the moment the agent is marked
+    Ready. Claiming the tick would have advanced `last_run_at` to a time
+    nothing ran at, so "last run" would be a fiction and the catch-up would be
+    silently skipped."""
+    from src.repositories import agent_schedules_repo, agents_repo
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    agents_repo().update(env["agent_id"], status="draft")
+    before = agent_schedules_repo().get(created["id"])
+
+    admin_client.post("/api/v1/agents/run-due")
+    after = agent_schedules_repo().get(created["id"])
+    assert after["last_run_at"] == before["last_run_at"]
+    assert after["last_status"] == before["last_status"]
+
+    agents_repo().update(env["agent_id"], status="ready")
+    assert admin_client.post("/api/v1/agents/run-due").json()["dispatched"] == [created["id"]]
 
 
 def test_run_due_atomic_claim_under_a_concurrent_sweep(env, owner_client):
