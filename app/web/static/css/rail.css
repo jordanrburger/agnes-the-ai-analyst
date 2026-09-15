@@ -2678,6 +2678,20 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
  *      vertical column collapsed to a narrower vertical strip has no
  *      coherent combination with a bar that is already horizontal.
  */
+
+/* The overflow trigger ("…") is new chrome the column layout never had at
+   all — unlike everything reflowed above, there is no column-mode form of
+   it to fold or hide, so the default (every width, every presentation) is
+   simply absent. Only the topbar block below turns it on. Kept OUTSIDE the
+   `min-width: 1025px` query on purpose, the same way `.rail
+   .rail-i--collapsed-only`'s folded default sits outside it too — a rule
+   that only ever un-hides something must not also be the rule that hides it
+   by default, or the default would vanish along with the query at narrower
+   widths. */
+html[data-ui-layout="rail"] .rail-overflow {
+    display: none;
+}
+
 @media (min-width: 1025px) {
     html[data-ui-layout="rail"] body:has(.rail.rail-topbar) {
         padding-left: 0;
@@ -2726,6 +2740,20 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         min-width: 0;
         height: auto;
         overflow: visible;
+    }
+
+    /* The two controls inside placed zones that still need a placement of
+       their own. Inheriting one from the parent zone is what let
+       `.rail-toggle` ship as a live, do-nothing control right next to the
+       logo — so the sweep demands an explicit rule per control, and these
+       state what the bar actually needs rather than restating a default:
+       the wordmark never shrinks as items are added, and the search input
+       fills its zone instead of its content width. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-logo {
+        flex: 0 0 auto;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-search-input {
+        width: 100%;
     }
 
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-logo-row {
@@ -2788,6 +2816,11 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        `.rail-icon-mode` already hides at the narrower column width, reused
        rather than reinvented. `.rail-history` is the deliberate exception:
        it does not disappear, it becomes a popover (below). */
+    /* `.rail-toggle` collapses the COLUMN rail to a strip; a 56px bar has
+       nothing to collapse, so the control was live and did nothing. It sits
+       nested inside `.rail-logo-row`, which is why the zone sweep — direct
+       children only — did not catch it; that sweep now descends. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-collapse-toggle,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-title,
@@ -2864,6 +2897,59 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-history.is-open {
         display: flex;
         flex-direction: column;
+    }
+
+    /* The overflow trigger — see `#rail-overflow` in _app_rail.html. An
+       ORDINARY `.rail-i` (icon, hover, active tint — `--rail-active-bg` via
+       `.on`, set server-side from the same checks `#nav-chats` and
+       `#nav-agents` use), positioned after Admin and before the search box
+       so the row it stands in for reads left-to-right the same way the main
+       row always has. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow {
+        display: flex;
+        order: 4;
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 0;
+    }
+
+    /* Chats and Agents leave the main row entirely in this mode — they
+       reappear, floated, only while the overflow popover is open (below). */
+    html[data-ui-layout="rail"] .rail.rail-topbar #nav-chats,
+    html[data-ui-layout="rail"] .rail.rail-topbar #nav-agents,
+    html[data-ui-layout="rail"] .rail.rail-topbar #nav-connect {
+        display: none;
+    }
+
+    /* Floated rows for the open popover. `top`/`right` here are only the
+       pre-JS fallback (so nothing is mispositioned for the one frame before
+       js/rail_topbar_overflow.js runs) — unlike `#rail-history`, which can
+       anchor off the always-first "New chat" row with a fixed offset, this
+       trigger's own x position shifts with which other rows are gated in
+       (Admin, `can_agent_profiles`…), so the module recomputes both from the
+       trigger's real position every time it opens. `:has()` is what reaches
+       these two rows from `#rail-overflow`'s open state without either
+       being a descendant of it — they render in their own zones above,
+       never duplicated into a second element here. */
+    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-chats,
+    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-agents,
+    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-connect {
+        display: flex;
+        position: fixed;
+        right: 18px;
+        width: 200px;
+        padding: 8px 12px;
+        z-index: 60;
+        background: var(--ds-surface);
+        border: 1px solid var(--ds-border);
+        border-radius: 10px;
+        box-shadow: var(--ds-shadow-lg);
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-chats {
+        top: 64px;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-agents {
+        top: 106px;
     }
 }
 

@@ -411,3 +411,120 @@ class TestTopbarUsesOnlyDesignSystemTokens:
             assert not re.search(r"#[0-9a-fA-F]{3,8}\b", body), (
                 f"raw hex color in a topbar rule ({sel.strip()!r}) — use a --ds-* token"
             )
+
+
+# ── Nested controls ──────────────────────────────────────────────────────
+#
+# The zone sweep above walks DIRECT children only. That is how a live,
+# do-nothing control shipped: `.rail-toggle` collapses the column rail to a
+# strip, it sits nested inside `.rail-logo-row`, and a 56px bar has nothing
+# to collapse — so it rendered, was clickable, and did nothing. The zone its
+# parent occupies was covered, so the sweep was satisfied while the thing a
+# user could actually click was not. This descends.
+
+
+class _ControlParser(HTMLParser):
+    """Every `a` / `button` / `input` in the rail, with its ancestor chain."""
+
+    VOID = {"input", "img", "br", "hr", "meta", "link", "source", "path", "circle", "rect", "use"}
+    INTERACTIVE = {"a", "button", "input"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._stack: list[_Zone] = []
+        self._in_rail = False
+        self.controls: list[tuple[_Zone, list[_Zone]]] = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        node = _Zone(tag, set((a.get("class") or "").split()), a.get("id") or "")
+        if not self._in_rail:
+            if tag == "nav" and "rail" in node.classes:
+                self._in_rail = True
+                self._stack = [node]
+            return
+        if tag in self.INTERACTIVE:
+            self.controls.append((node, list(self._stack)))
+        if tag not in self.VOID:
+            self._stack.append(node)
+
+    def handle_endtag(self, tag):
+        if not self._in_rail:
+            return
+        for i in range(len(self._stack) - 1, -1, -1):
+            if self._stack[i].tag == tag:
+                if i == 0:
+                    self._in_rail = False
+                del self._stack[i:]
+                return
+
+
+def _extract_controls(html_src: str):
+    p = _ControlParser()
+    p.feed(_strip_jinja(html_src))
+    return p.controls
+
+
+def _hidden_in_topbar(css_src: str) -> list[str]:
+    """Selectors whose topbar rule hides the element outright."""
+    return [
+        sel
+        for sel, body in _rule_pairs(css_src)
+        if "rail-topbar" in sel and re.search(r"display\s*:\s*none", body)
+    ]
+
+
+def _control_is_placed(control: _Zone, ancestors: list[_Zone], selectors, hidden) -> bool:
+    if _zone_is_covered(control, selectors):
+        return True
+    # An ancestor hidden as a whole takes its contents with it — the control
+    # cannot be clicked, so it needs no placement of its own.
+    #
+    # The root `nav.rail` is NOT an ancestor for this purpose. It carries
+    # `rail-topbar` itself, so every `.rail-topbar ...` hiding rule "matches"
+    # it and every control on the page would count as hidden — the check
+    # would pass for everything and guard nothing. Caught by this module's
+    # own can-fail proof, which is what that proof is for.
+    return any(_zone_is_covered(anc, hidden) for anc in ancestors if anc.tag != "nav")
+
+
+class TestTopbarControlCoverage:
+    """Every clickable control has a topbar placement, nesting included."""
+
+    def test_every_control_is_placed_or_hidden(self):
+        controls = _extract_controls(RAIL_TEMPLATE.read_text())
+        assert controls, "the control extractor found nothing — it is broken, not the rail"
+
+        css = RAIL_CSS.read_text()
+        selectors, hidden = _topbar_selectors(css), _hidden_in_topbar(css)
+        assert hidden, "no topbar rule hides anything — the hidden-ancestor half would pass vacuously"
+
+        missing = [
+            repr(c) for c, anc in controls if not _control_is_placed(c, anc, selectors, hidden)
+        ]
+        assert not missing, (
+            "these controls render inside the 56px bar with no topbar rule of "
+            "their own and no hidden ancestor — the `.rail-toggle` defect, "
+            "which is a live control that does nothing:\n" + "\n".join(f"  {m}" for m in missing)
+        )
+
+    def test_the_nested_checker_can_fail(self):
+        """The zone sweep's own can-fail proof injects a TOP-LEVEL zone, so it
+        proves nothing about descending. Inject a control nested inside a zone
+        that is itself placed, and confirm it is still reported."""
+        injected = RAIL_TEMPLATE.read_text().replace(
+            '<div class="rail-logo-row">',
+            '<div class="rail-logo-row"><button class="rail-never-styled-control-xyz"></button>',
+            1,
+        )
+        controls = _extract_controls(injected)
+        planted = next((c for c, _ in controls if "rail-never-styled-control-xyz" in c.classes), None)
+        assert planted is not None, "injection did not produce a detectable control"
+
+        css = RAIL_CSS.read_text()
+        selectors, hidden = _topbar_selectors(css), _hidden_in_topbar(css)
+        ancestors = next(anc for c, anc in controls if c is planted)
+        assert not _control_is_placed(planted, ancestors, selectors, hidden), (
+            "an invented, never-styled control nested in a placed zone was "
+            "reported as placed — the sweep still does not descend"
+        )
