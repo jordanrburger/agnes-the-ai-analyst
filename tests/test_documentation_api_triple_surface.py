@@ -586,9 +586,13 @@ _AGENT_TOKENS_REASON = (
 _AGENT_JOBS_REASON = (
     "agent-runtime background-job poll (agent-api V1a) — reachable via "
     "`agnes agent ask`'s own polling loop after a 202 degrade, not a "
-    "standalone CLI subcommand. No MCP analogue by design: `agent_ask` is "
-    "deliberately sync-only (see its docstring) and never polls jobs itself — "
-    "a tool call blocking on a poll loop is a poor fit for a chat turn."
+    "standalone CLI subcommand. `agent_ask` itself stays deliberately "
+    "sync-only and never polls jobs in a loop (a tool call blocking on a "
+    "poll loop is a poor fit for a chat turn) — but a single, non-blocking "
+    "status/result read of a job the caller owns IS an MCP tool "
+    "(`agent_job_get`, the non-admin counterpart to `admin_job_get`), so "
+    "this stays _EXEMPT rather than _COHORT only for the missing standalone "
+    "CLI verb, not for a missing MCP surface."
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
