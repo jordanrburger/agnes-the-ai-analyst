@@ -206,12 +206,24 @@
   margin-left: auto;
   flex: 0 1 auto;
   min-width: 0;
+  /* The mark is a fixed slot beside the name, so the NAME is what truncates —
+     a clipped monogram is unreadable, a clipped name is still recognisable.
+     `inline-flex` rather than the plain inline this was, for that alignment. */
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ds-text-secondary);
   font-size: 13px;
 }
+.ch-agent > .agent-mark { flex: 0 0 auto; }
+/* The text half — the ellipsis moved here off `.ch-agent` with the flex swap. */
+.ch-agent { text-overflow: ellipsis; }
+/* An archived or removed-agent row keeps the mark legible rather than fading it
+   into the surface: "which agent" is exactly what a caller is scanning an
+   archive for. */
+.ch-row.is-archived .agent-mark { opacity: 0.75; }
 .ch-when { flex: 0 0 auto; width: 92px; text-align: right; color: var(--ds-text-muted); font-size: 12.5px; white-space: nowrap; }
 .ch-when--none { color: var(--ds-text-muted); }
 @media (max-width: 860px) {

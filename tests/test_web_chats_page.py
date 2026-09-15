@@ -98,9 +98,19 @@ def _enable_chat(web_client, monkeypatch):
     web_client.app.state.chat_config = SimpleNamespace(enabled=True)
 
 
-def _seed(web_client, *, title, pinned=False, archived=False, messages=0, email="admin@test.com"):
+def _seed(
+    web_client,
+    *,
+    title,
+    pinned=False,
+    archived=False,
+    messages=0,
+    email="admin@test.com",
+    agent_id=None,
+    surface=Surface.WEB,
+):
     repo = web_client.app.state.chat_repo
-    s = repo.create_session(user_email=email, surface=Surface.WEB, title=title)
+    s = repo.create_session(user_email=email, surface=surface, title=title, agent_id=agent_id)
     for i in range(messages):
         repo.append_message(session_id=s.id, role="user" if i % 2 == 0 else "assistant", content="hi")
     if pinned:
@@ -118,6 +128,102 @@ def _row(html: str, session_id: str) -> str:
     m = re.search(r"<div[^>]*data-item-id=\"" + re.escape(session_id) + r"\"[^>]*>", html)
     assert m, f"no row rendered for {session_id}"
     return m.group(0)
+
+
+# ── Who answered ──────────────────────────────────────────────────────────
+
+
+class TestTheAgentCell:
+    """WHO answered, on each row of the inventory.
+
+    This page shipped a bug worth naming: it resolved agent names through
+    `list_for_user`, which filters SOFT-DELETED agents out, so a conversation
+    with a removed agent fell through to a "Default agent" label — the same
+    label a conversation with no agent got. Two different facts rendered as
+    one, and the one they rendered as was false for the first. The resolution
+    now lives in `app/chat/agent_display.py`, shared with the rail's list.
+    """
+
+    def _agent_cell(self, html: str, sid: str) -> str:
+        """The row's agent cell — the mark plus the name."""
+        row_start = html.index(f'data-item-id="{sid}"')
+        cell_start = html.index('class="ch-agent"', row_start)
+        return html[cell_start : html.index("</span>", html.index("</span>", cell_start) + 1) + 7]
+
+    def _agent(self, web_client, uid="admin1", **kw):
+        from src.repositories import agents_repo
+
+        agents_repo().create(owner_user_id=uid, **kw)
+        return kw["id"]
+
+    def test_a_named_agent_wears_its_own_initials(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark--named" in cell
+        assert ">DH" in cell, "letters are what tell two agents apart at a glance"
+        assert "Delivery Health" in cell
+
+    def test_the_default_agent_wears_the_glyph_and_the_instance_name(self, web_client, admin_cookie, monkeypatch):
+        """Its row is literally named "Default", which answers "who am I talking
+        to" with the mechanism — so the instance's own brand is the answer, and
+        the mark is a glyph because there is no specific agent to name."""
+        _enable_chat(web_client, monkeypatch)
+        from src.repositories import agents_repo
+
+        default_id = agents_repo().get_or_create_default("admin1")["id"]
+        sid = _seed(web_client, title="Which tables have no owner?", agent_id=default_id)
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark--default" in cell
+        assert "agent-mark-ico" in cell, "the default agent wears a glyph, never letters"
+        assert "Default" not in cell
+
+    def test_a_deleted_agent_keeps_its_name_and_says_it_is_gone(self, web_client, admin_cookie, monkeypatch):
+        """The regression. Agents are soft-deleted, so the name is still there
+        to show; the old code threw it away and claimed the default agent."""
+        _enable_chat(web_client, monkeypatch)
+        from src.repositories import agents_repo
+
+        self._agent(web_client, id="agt_rq", name="Revenue QA", slug="revenue-qa")
+        agents_repo().soft_delete("agt_rq")
+        sid = _seed(web_client, title="Revenue reconciliation", agent_id="agt_rq")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "Revenue QA" in cell
+        assert "removed" in cell
+        assert "agent-mark--gone" in cell
+
+    def test_a_conversation_with_no_agent_claims_nothing(self, web_client, admin_cookie, monkeypatch):
+        """A session predating the column. No mark and no name — and crucially
+        NOT the default agent's, which is the attribution that used to be made
+        up here."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="From before agents existed")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark" not in cell
+        assert "Not recorded" in cell
+
+    def test_an_unattended_run_says_so(self, web_client, admin_cookie, monkeypatch):
+        """A scheduled run creates a real session owned by the caller. It used
+        to be labelled "API", which names the transport rather than the fact
+        that the caller did not start it."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Pipeline sweep", surface=Surface.API)
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+        row = _row(html, sid)
+
+        assert 'data-surface="api"' in row
+        assert "Automated" in html
+        assert ">API<" not in html
 
 
 # ── The page ──────────────────────────────────────────────────────────────
@@ -166,9 +272,15 @@ class TestChatsPage:
         assert 'data-owned="1"' in row
         # The row IS the link to the conversation.
         assert f'data-href="/chat?session={sid}"' in row
-        # The agent is on the row — it is the one fact about a conversation that
-        # its title cannot give you.
-        assert "Default agent" in html
+        # The agent is a filterable key on the row — it is the one fact about a
+        # conversation that its title cannot give you. This fixture seeds a
+        # session with no agent at all, which is the pre-agents case;
+        # `TestTheAgentCell` below covers the three that name one.
+        assert 'data-agent-label="Not recorded"' in row
+        assert "Default agent" not in html, (
+            "the old label is back — it was ALSO what a conversation with a deleted "
+            "agent fell through to, which made it a false claim about who answered"
+        )
         # The message count is NOT: it says nothing about which conversation this
         # is, and a column of small numbers is the kind of furniture that made
         # the list read as a table.
@@ -823,7 +935,11 @@ class TestRailWorkingSet:
         assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in rail_js
         assert "for (const s of pinned) pinnedList.appendChild" in rail_js
         chat_js = CHAT_JS.read_text(encoding="utf-8")
-        assert "list.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT)" in chat_js
+        # The feed is also narrowed to conversations the caller actually started
+        # (`_isBackgroundRun` — a scheduled run would otherwise fill all five
+        # rows), but the CAP still applies to the unpinned feed and to nothing
+        # else, which is what this test is about.
+        assert "list.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT)" in chat_js
         assert "for (const s of list.filter(s => s.pinned)) pinnedUl.appendChild" in chat_js
 
     def test_rail_renders_no_date_group_headers(self):

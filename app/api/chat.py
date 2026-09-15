@@ -15,6 +15,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
+from app.chat.agent_display import resolve_agent_display
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -265,6 +266,13 @@ async def list_sessions(
     _reject_restricted_principal(user, "list conversations")
     repo = _get_repo(request)
     rows = repo.list_sessions(user["email"])
+    # WHO answered, resolved once for the whole page rather than per row. The
+    # bare `agent_id` below is an opaque string, so every client that wanted to
+    # show the agent had to fetch `/api/v1/agents` itself and join — which
+    # `rail_history.js` (this list's other renderer) does not do, and which
+    # silently drops a DELETED agent on the floor because that endpoint filters
+    # tombstones out. See `app.chat.agent_display` for why that mattered.
+    display = resolve_agent_display(user["id"], (s.agent_id for s in rows))
     return [
         {
             "id": s.id,
@@ -284,6 +292,21 @@ async def list_sessions(
             # reopened conversation is with. Column has existed since v101;
             # it was simply never projected onto the wire.
             "agent_id": s.agent_id,
+            # The same answer, ready to render. `agent_name` is null for a
+            # session that predates the column, for a /skills Preview's scratch
+            # identity, and for an agent that no longer resolves — all three
+            # mean "say nothing", which is what a client must do rather than
+            # guess. `agent_is_default` is what a client keys the instance's own
+            # brand name on (the seeded default row is literally named
+            # "Default", which answers "who am I talking to" with the
+            # mechanism). `agent_deleted` keeps a removed agent's name on
+            # screen instead of silently reattributing its conversations.
+            "agent_name": display[s.agent_id].name if s.agent_id in display else None,
+            # Derived here, not in the browser: three renderers draw this mark
+            # and only two of them are JavaScript. See `agent_display.initials`.
+            "agent_initials": display[s.agent_id].initials if s.agent_id in display else "",
+            "agent_is_default": display[s.agent_id].is_default if s.agent_id in display else False,
+            "agent_deleted": display[s.agent_id].deleted if s.agent_id in display else False,
             # Pin state for the history panel's Pinned group. `pinned_at` is
             # also exposed so a client can order pins itself; the repo already
             # returns pinned-first, so the flag alone is enough for the rail.

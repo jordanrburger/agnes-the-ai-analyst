@@ -5198,6 +5198,36 @@ html[data-ui-layout="rail"] .cloud-chat-main.has-agent-intro > #chat-suggested {
 }
 .cloud-chat-thread-agent[hidden] { display: none; }
 
+/* The chip now carries the agent MARK beside the name (agent_mark.css), and
+   names the default agent as well as a built one — so it has two registers
+   like the mark does. `.is-plain` is the default agent: the common case, and
+   therefore the quiet one, in the page's own neutral rather than the agent
+   accent. `.is-gone` is an agent that has been removed; its name survives
+   (agents are soft-deleted) and the chip says so instead of quietly
+   reattributing the conversation. */
+.cloud-chat-thread-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+}
+.cloud-chat-thread-agent .agent-mark {
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 8.5px;
+}
+.cloud-chat-thread-agent .agent-mark-ico { width: 11px; height: 11px; }
+.cloud-chat-thread-agent.is-plain {
+  color: var(--ds-text-secondary);
+  background: var(--ds-surface-dim);
+}
+.cloud-chat-thread-agent.is-gone {
+  color: var(--ds-text-muted);
+  background: transparent;
+  border-style: dashed;
+}
+
 /* ── The agent selector ───────────────────────────────────────────────────
    One small control under the composer, empty state only. Constant footprint:
    the same width at three agents and at three hundred, which is what the row

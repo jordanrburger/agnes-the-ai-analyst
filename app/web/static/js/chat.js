@@ -2205,6 +2205,25 @@ let _sessionsCache = [];
  *  Topnav is unaffected — its conversations column is full-height and uncapped. */
 const RAIL_RECENT_LIMIT = 5;
 
+/** A conversation the caller never started: a scheduled run, or one agent
+ *  delegating a sub-request to another. Both create a REAL session owned by
+ *  the caller (`Surface.API` — see app/chat/headless.py), which is why they
+ *  have always appeared in this list, indistinguishable from work someone
+ *  actually did.
+ *
+ *  They are kept out of the RECENT feed and nowhere else. The feed is five
+ *  rows whose job is "put me back into what I was doing", and one agent on a
+ *  daily schedule produces thirty conversations a month — enough to push a
+ *  person's own work off the bottom of it within a week. They stay on /chats
+ *  (which has a filter and a search box) and keep their pin if they have one:
+ *  pinning is an explicit "keep this in front of me" and outranks this rule.
+ *
+ *  The OPEN conversation is exempt too (see below) — being inside a
+ *  conversation that is missing from the list beside it reads as a bug. */
+function _isBackgroundRun(s) {
+  return s && s.surface === "api" && s.id !== currentChatId;
+}
+
 async function loadSidebar() {
   const list = await api("/api/chat/sessions");
   _sessionsCache = list;
@@ -2238,7 +2257,7 @@ async function loadSidebar() {
     // recent work, and the rest lives on /chats behind the rail's Chats row.
     // See RAIL_RECENT_LIMIT for why a cap is right here and was wrong before
     // that page existed. Pins are above and uncapped.
-    const recent = list.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT);
+    const recent = list.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT);
     for (const s of recent) ul.appendChild(_makeSidebarItem(s));
   } else {
     // TOPNAV — the full-height conversations column, unchanged: five date
@@ -2311,10 +2330,13 @@ function _makeSidebarItem(s) {
     li.dataset.pinned = "1";
     li.classList.add("is-pinned");
   }
-  li.title = s.title || `Untitled · ${s.id}`;
+  // Both carry the agent too: the mark below is `aria-hidden`, so this is
+  // where a monogram becomes a name — on hover, and for a screen reader.
+  const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
+  li.title = describe(s, s.title || `Untitled · ${s.id}`);
   li.setAttribute("role", "button");
   li.tabIndex = 0;
-  li.setAttribute("aria-label", `Open ${s.title || "untitled conversation"}`);
+  li.setAttribute("aria-label", `Open ${describe(s, s.title || "untitled conversation")}`);
   li.onclick = () => openSession(s.id);
   li.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
@@ -2322,6 +2344,14 @@ function _makeSidebarItem(s) {
       openSession(s.id);
     }
   });
+
+  // WHO answered, before the title — a fixed 20px slot the title flexes
+  // against, so a long conversation name truncates and the mark never does.
+  // A conversation with no agent to name (one predating the column, a Preview's
+  // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
+  // that row's title still starts where every other row's does.
+  const mark = window.agentMark && window.agentMark.el(s);
+  if (mark) li.appendChild(mark);
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";
@@ -2340,6 +2370,16 @@ function _makeSidebarItem(s) {
     badge.className = "cloud-chat-surface-badge";
     badge.textContent = "Slack";
     badge.setAttribute("aria-hidden", "true");  // label already names the row
+    li.appendChild(badge);
+  } else if (s.surface === "api") {
+    // Same question as the Slack pill — where did this conversation come from
+    // — for the answer "you didn't start it". A scheduled run or a delegation
+    // (see _isBackgroundRun); these reach the rail only when pinned or open,
+    // but /chats lists every one of them and they must read the same there.
+    const badge = document.createElement("span");
+    badge.className = "chat-origin-badge";
+    badge.textContent = "Automated";
+    badge.setAttribute("aria-hidden", "true");
     li.appendChild(badge);
   }
 
@@ -2835,13 +2875,42 @@ function _syncAgentIdentity() {
   // rather than being painted only at boot.
   _syncAgentSelect();
 
+  // The DEFAULT agent is named here too. It used to be the one
+  // conversation that said nothing about who was answering, on the reasoning
+  // that badging the ordinary case is how a badge stops being read — sound,
+  // and it produced a product where most conversations had no visible author
+  // at all. The fix is not to make the common case louder but to give it its
+  // own register: a neutral glyph and the instance's name, against the agent
+  // accent and a monogram for one you built. See agent_mark.css.
   const chip = $("chat-thread-agent");
   if (chip) {
-    chip.textContent = name;
-    chip.title = agent
-      ? `This conversation runs as ${name} — start a new chat to talk to someone else`
-      : "";
-    chip.hidden = !agent;
+    const meta = _sessionsCache.find(s => s.id === currentChatId);
+    chip.textContent = "";
+    // Cleared on EVERY pass, not only in the branch that sets them: switching
+    // from a removed agent's conversation into one the fallback below handles
+    // would otherwise leave that conversation wearing `is-gone`.
+    chip.classList.remove("is-plain", "is-gone");
+    if (meta && window.agentMark) {
+      // `register` rather than `el` here: the list wants an empty tile to keep
+      // its left edge straight, but a CHIP with nothing to say is hidden
+      // outright below, and an invisible box inside it is just litter.
+      if (window.agentMark.register(meta)) chip.appendChild(window.agentMark.el(meta));
+      const who = window.agentMark.label(meta, window.agentMark.brand());
+      // textContent, not a template into innerHTML: the name is user-authored.
+      chip.appendChild(document.createTextNode(who));
+      chip.title = meta.agent_deleted
+        ? `${meta.agent_name} has been removed — this is what it answered before it was`
+        : `This conversation runs as ${who} — start a new chat to talk to someone else`;
+      chip.hidden = !who;
+      chip.classList.toggle("is-plain", !!meta.agent_is_default);
+      chip.classList.toggle("is-gone", !!meta.agent_deleted);
+    } else {
+      // No cached row yet (a session opened before the list settled): fall back
+      // to the named-agent path this had before, which at worst says nothing.
+      chip.textContent = name;
+      chip.title = agent ? `This conversation runs as ${name} — start a new chat to talk to someone else` : "";
+      chip.hidden = !agent;
+    }
   }
 }
 

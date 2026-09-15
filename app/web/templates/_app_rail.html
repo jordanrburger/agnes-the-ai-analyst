@@ -118,7 +118,12 @@
    `.rail-icon-mode` directly above — the server supplies the value that has to
    be right before paint, and script owns the truth. #}
 <nav class="rail{% if _admin_page %} rail-icon-mode rail-strip-only{% endif %}" aria-label="Primary"
-     data-rail-context="{{ 'admin' if _admin_page else 'app' }}">
+     data-rail-context="{{ 'admin' if _admin_page else 'app' }}"
+     {# What to call the DEFAULT agent in the conversation list. Its row is
+        literally named "Default", so the instance's own short brand is the
+        answer — and it has to be readable from a rail page that loads none of
+        chat.html's markup. js/components/agent_mark.js reads it here. #}
+     data-brand-short="{{ instance_brand_short or 'Agnes' }}">
     <script>
       (function () {
         // Two remembered widths, not one: `admin` and `app`. A single global
@@ -1194,6 +1199,7 @@
 <script src="{{ static_url('js/rail_popover.js') }}" defer></script>
 {% if can_chat %}
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {% endif %}
 {# Mounts the onboarding checklist into the card's popover on rail pages
