@@ -1,5 +1,14 @@
 ### Changed
 
+- **The sidebar is denser and drawn on a grid.** Rows are 34px on one type
+  ladder; nav labels sit on one edge and conversation titles on the icon edge a
+  step left, so titles get the full column width instead of ~28px of padding.
+  The brand block at the top and the account block at the foot now share an
+  anatomy — mark, name, a muted second line, and an affordance on the right. The
+  account block shows your email rather than repeating your role, with the role
+  as a chip beside your name.
+- **Help is a visible row** above the account block, with an icon and a label,
+  rather than an unlabelled circle pinned to a corner.
 - **Sidebar navigation is grouped instead of flat.** The rail now reads as three
   zones: identity and actions at the top (brand, collapse, search, New chat),
   your conversations in the middle, and a pinned bottom zone that never scrolls
@@ -18,6 +27,11 @@
   to the `?`.
 
 ### Fixed
+
+- **Restarting onboarding no longer stacks two cards.** "Start over onboarding"
+  and "Show setup checklist" each closed the account menu by name — the menu
+  they no longer live in — so the checklist opened on top of the still-open `?`
+  menu instead of replacing it.
 
 - **The collapsed rail can reach your conversations again.** The Chats icon in
   the 56px strip now opens the recent-chats list as a flyout beside the rail —

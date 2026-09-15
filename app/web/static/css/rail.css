@@ -96,13 +96,35 @@ html[data-ui-layout="rail"] .rail {
      * so the rail's layout never depends on the absence of a global rule. */
     align-items: stretch;
     gap: 2px;
-    padding: 16px 12px;
+    padding: 16px var(--rail-pad-x);
     z-index: 40;
     /* One row height for every rail row — nav items, conversation rows, the
        and the profile row all opt into it (min-height, so a two-line
        profile row can still grow). Scoped to the rail rather than
        :root: it is a chrome metric, not a design token. */
     --rail-row-h: 34px;
+
+    /* ── The column's two left edges ─────────────────────────────────────
+       A sidebar reads as designed when its rows line up, and this column had
+       THREE edges: nav labels at 48px, conversation titles at 22px, "View all
+       chats" at 12px. Three is what reads as accidental.
+
+       Two is right, and it is what ChatGPT's sidebar does. Rows WITH a glyph
+       put their label past it (`--rail-label-indent`, 44px). Rows WITHOUT one
+       — conversation titles, the row that closes the list — start on the icon
+       edge itself (`--rail-content-x`, 16px) rather than paying 28px of empty
+       padding to fake an icon they do not have. In a 240px column that 28px is
+       the difference between reading a conversation's subject and reading its
+       first two words, and the two blocks are separated by enough whitespace
+       that the eye reads them as two groups, not one ragged list.
+
+       Derived, never repeated: change a value here and every row moves with it. */
+    --rail-pad-x: 8px;
+    --rail-row-pad-x: 8px;
+    --rail-icon: 18px;
+    --rail-icon-gap: 10px;
+    --rail-label-indent: calc(var(--rail-row-pad-x) + var(--rail-icon) + var(--rail-icon-gap));
+    --rail-content-x: var(--rail-row-pad-x);
     /* The "you are here" fill, shared by every active state in the rail — nav
        destinations (.rail-i.on), the active conversation (li.is-active) and the
        active Admin flyout link. Defined once so the three cannot drift apart;
@@ -382,18 +404,43 @@ html[data-ui-layout="rail"] .rail-orb {
 }
 
 /* Agnes wordmark beside the orb. */
+/* Two lines, mirroring the account block at the foot of the column. The two
+   bracket the sidebar and should read as a pair rather than as a wordmark at
+   one end and a card at the other. `flex: 1` so a long instance name truncates
+   against the toggle instead of pushing it off the row. */
 html[data-ui-layout="rail"] .rail-logo-txt {
-    /* 16px/650, down from 19px/700. The wordmark is an identity mark, not the
-       page's headline: at 19px it outweighed every h1 in the app it sits beside,
-       so the eye landed on the product name before the thing you opened. It is
-       still the largest type in the column — it just stops competing with the
-       content. */
-    font-size: 16px;
-    font-weight: 650;
-    letter-spacing: -0.02em;
-    line-height: 1.05;
-    color: var(--ds-text-primary);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
     min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+}
+
+html[data-ui-layout="rail"] .rail-logo-name {
+    font-size: 15px;
+    /* 600, not a half-step: 650 only exists on a VARIABLE font, and where Inter
+       is loaded as static faces it snaps to 700 — chrome that renders a full
+       weight heavier depending on how the font shipped. */
+    font-weight: 600;
+    letter-spacing: -.012em;
+    color: var(--ds-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The instance's full name, rendered only when it differs from the mark above
+   it (see the template). Same relationship to its name as the account block's
+   email has to its own: one step down, muted. */
+html[data-ui-layout="rail"] .rail-logo-sub {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--ds-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 html[data-ui-layout="rail"] .rail-nav {
@@ -426,14 +473,14 @@ html[data-ui-layout="rail"] .rail-nav-bottom {
 html[data-ui-layout="rail"] .rail-i {
     display: flex;
     align-items: center;
-    /* 9px, not 11: at 13px type an 11px gap reads as two columns (glyphs, then
-       labels) rather than one row per destination. */
-    gap: 9px;
+    /* Part of the column's grid — see `--rail-label-indent`. Changing it here
+       moves every icon-less row's indent with it, by construction. */
+    gap: var(--rail-icon-gap);
     /* min-height, not height: the row must still grow for a wrapped label
        rather than clipping it. Vertical padding stays below the row height so
        short rows are height-driven and every rail row lines up. */
     min-height: var(--rail-row-h);
-    padding: 6px 11px;
+    padding: 6px var(--rail-row-pad-x);
     border-radius: 9px;
     cursor: pointer;
     color: var(--ds-text-secondary);
@@ -455,10 +502,10 @@ html[data-ui-layout="rail"] .rail-i {
 }
 
 html[data-ui-layout="rail"] .rail-i svg {
-    /* 16px, down from 18: the glyph identifies the row, the label names it, and
-       at 13px type an 18px glyph was the loudest thing in the column. */
-    width: 16px;
-    height: 16px;
+    /* The grid's value, not this rule's — every label's indent is derived
+       from it, so the two can never disagree. */
+    width: var(--rail-icon);
+    height: var(--rail-icon);
     flex-shrink: 0;
 }
 
@@ -533,23 +580,28 @@ html[data-ui-layout="rail"] .rail-search {
 }
 html[data-ui-layout="rail"] .rail-search-icon {
     position: absolute;
-    left: 9px;
-    width: 15px;
-    height: 15px;
+    /* On the column's icon line, like every other leading glyph. */
+    left: var(--rail-row-pad-x);
+    width: var(--rail-icon);
+    height: var(--rail-icon);
     pointer-events: none;
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .rail-search-input {
     width: 100%;
-    height: var(--rail-row-h);
-    /* Left pad clears the absolutely-positioned magnifier. */
-    padding: 0 10px 0 30px;
+    /* Two pixels above the row ladder: enough that it reads as something you
+       type into rather than one more nav item, not so much that it becomes the
+       tallest thing in a column that is meant to be dense. */
+    height: calc(var(--rail-row-h) + 2px);
+    /* Clears the magnifier AND lands the placeholder on the label edge, so the
+       field's text starts where every label starts. Less its own 1px border. */
+    padding: 0 var(--rail-row-pad-x) 0 calc(var(--rail-label-indent) - 1px);
     font-family: inherit;
-    font-size: 13px;
+    font-size: 13.5px;
     color: var(--ds-text-primary);
-    background: var(--ds-surface-dim);
+    background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-sm, 8px);
+    border-radius: 10px;
     transition: background var(--ds-motion-fast) var(--ds-ease-standard),
                 border-color var(--ds-motion-fast) var(--ds-ease-standard);
 }
@@ -908,9 +960,13 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     display: flex;
     align-items: center;
     gap: 6px;
-    /* Same ladder as the nav rows above and below — see `--rail-row-h`. */
+    /* Same ladder as the nav rows above and below — see `--rail-row-h`, and
+       the column's CONTENT edge for the left: a conversation row carries no
+       glyph (deliberate — it is what keeps New chat's `+` the only icon in this
+       zone), so it starts where the glyphs do rather than paying for an indent
+       it has nothing to put in. Less its own 1px transparent border. */
     min-height: var(--rail-row-h);
-    padding: 4px 9px;
+    padding: 4px var(--rail-row-pad-x) 4px calc(var(--rail-content-x) - 1px);
     border-radius: 8px;
     cursor: pointer;
     font-size: 13.5px;
@@ -1095,7 +1151,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list:not(:empty) + .rail-h
    way to a page conditional on having used it. */
 html[data-ui-layout="rail"] .rail-history-all {
     /* Deliberately the conversation row's own box — same height off
-       `--rail-row-h`, same `4px 9px` padding, same 8px radius and the same
+       `--rail-row-h`, the same grid-derived padding, the same 8px radius and the same
        `--rail-hover-bg` on hover — because this IS the last row of that list,
        not a footer beneath it. Only the ink and the weight differ: muted and
        600, so it reads as the end of the list rather than one more entry in it
@@ -1103,7 +1159,8 @@ html[data-ui-layout="rail"] .rail-history-all {
     display: flex;
     align-items: center;
     min-height: var(--rail-row-h);
-    padding: 4px 9px;
+    /* The same edge as the titles above it — it is the last row of that list. */
+    padding: 4px var(--rail-row-pad-x) 4px calc(var(--rail-content-x) - 1px);
     border-radius: 8px;
     border: 1px solid transparent;
     color: var(--ds-text-muted);
@@ -1151,158 +1208,48 @@ html[data-ui-layout="rail"] .rail-foot {
     flex-shrink: 0;
 }
 
-/* ── The `?` help zone ────────────────────────────────────────────────────
-   Two rows close the column: the `?` button, then the account. They are one
-   zone — "you, and getting unstuck" — so ONE rule line marks them off from the
-   navigation above, drawn here on the first of the two rather than between
-   them. (It used to sit on `.rail-user-menu`, which was then the only row down
-   here; a second divider between `?` and the avatar would be a rule line
-   separating two things that belong together.)
+/* ── Help ─────────────────────────────────────────────────────────────────
+   A VISIBLE ROW, one click, always the same place — an ordinary `.rail-i` that
+   takes its height, icon column, label edge, hover and focus ring from that
+   class and needs none of its own. All the wrapper does is anchor the panel.
 
-   Anchored (`position: relative`) so the menu can hang off it, and left-aligned
-   by construction — the row is the rail's full content width and the button
-   sits at its leading edge, which is what puts the control in the bottom-left
-   corner at BOTH rail widths without a single state-specific position. */
+   Two earlier shapes are worth recording, because they look like opposite
+   mistakes and were really the same one.
+
+   A 28px circle docked to the bottom-left corner (Linear's pattern): a
+   labelless icon button this column has no other example of, so no arrangement
+   of it — beside the account, above it, below it — read as deliberate. The
+   problem was never which arrangement.
+
+   An item inside the account menu (ChatGPT's pattern): tidy, and wrong here for
+   a different reason. It costs a click and files support behind an object that
+   is about WHO YOU ARE, when the entire point of this zone is that support is
+   the easiest thing in the product to find.
+
+   So: a row, in the foot, directly above the account block. In the foot rather
+   than the nav zone because it is not a DESTINATION — it opens a menu, it does
+   not take you to a page — and because the foot sits outside
+   `.rail-collapsible`, so it survives the ≤1024px bar with the nav closed. A
+   support row you cannot reach while the nav is collapsed is missing exactly
+   when somebody is lost. */
 html[data-ui-layout="rail"] .rail-help {
     position: relative;
+    flex-shrink: 0;
+    /* The zone's one rule line, on the FIRST of its two rows rather than
+       between them: Help and the account are one zone ("you, and getting
+       unstuck"), and a line between them would separate things that belong
+       together. */
     border-top: 1px solid var(--ds-border);
-    padding-top: 10px;
+    padding-top: 8px;
     margin-top: 2px;
-    flex-shrink: 0;
 }
 
-/* The button — a 28px circle, and the only circular control in the column.
-   That is the point of it: everything else here is a 34px rounded ROW, so a
-   circle at the foot reads as a different kind of thing without needing a
-   colour, a label or a divider of its own to say so. `--ds-radius-pill` is the
-   sanctioned radius for it (the design system reserves the pill for badges and
-   circular icon-only buttons — never for a labelled button, which this is not).
-
-   The two padding values are one formula, the same one every other icon in
-   this column is centred by (see the collapse section): the circle's centre
-   must land where every row's glyph centre lands.
-     expanded  — rail padding 12 + 5 = 17, + 14 (half the circle) = 31px,
-                 which is where a `.rail-i` glyph centres (12 + 11 + 8).
-     collapsed — the strip's own centre line, 27.5px, so 27.5 - 14 = 13.5,
-                 less the collapsed rail's 8px padding = 5.5px (below).
-   Half a pixel of travel between the two states, which is as close to "it does
-   not move" as a column that changes width can get. */
-html[data-ui-layout="rail"] .rail-help-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 28px;
-    height: 28px;
-    margin-left: 5px;
-    padding: 0;
-    border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-surface);
-    color: var(--ds-text-secondary);
-    cursor: pointer;
-    font-family: inherit;
-}
-
-html[data-ui-layout="rail"] .rail-help-btn svg {
-    width: 17px;
-    height: 17px;
-    flex-shrink: 0;
-}
-
-/* Hover is the same NEUTRAL wash every other row takes — see the COLOUR RULE
-   at the top of this file. The accent belongs to the active destination, and
-   this control is never one: it opens a menu, it does not take you anywhere. */
-html[data-ui-layout="rail"] .rail-help-btn:hover {
+/* The trigger holds the row hover while its panel is open, so it visibly owns
+   what is hanging off it rather than reverting to rest the moment the pointer
+   moves into the menu it opened. */
+html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] {
     background: var(--rail-hover-bg);
     color: var(--ds-text-primary);
-    border-color: var(--ds-border-strong, var(--ds-border));
-}
-
-/* Open — held in the hover state so the button visibly owns the panel hanging
-   off it, rather than reverting to rest the moment the pointer moves into the
-   menu it opened. */
-html[data-ui-layout="rail"] .rail-help-btn[aria-expanded="true"] {
-    background: var(--rail-hover-bg);
-    color: var(--ds-text-primary);
-}
-
-html[data-ui-layout="rail"] .rail-help-btn:focus-visible {
-    outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
-}
-
-/* The button carries a `.rail-i-label` ("Help") purely as ONE source for two
-   jobs: the accessible name, and the text of the chip that names it in the
-   collapsed strip (the chip rules further down reuse this element rather than
-   printing a `data-label` copy). It is never drawn in place — the control is
-   the circle alone, at both widths — so it is clipped to a screen-reader box
-   here, and the chip rules undo exactly that clip when they borrow it. */
-html[data-ui-layout="rail"] .rail-help-btn .rail-i-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-}
-
-/* ── The `?` names itself at BOTH rail widths ──────────────────────────────
-   Every other row in this column carries a visible label at 240px and borrows
-   the label CHIP only in the 56px strip, which is why the chip rules live in
-   the collapsed section. This control is the exception in both directions: it
-   is a bare circle at 240px too, so at rest it is the one thing in the sidebar
-   a caller cannot name — and the whole argument for putting it in a fixed
-   corner is that it should be findable without looking. A glyph nobody can
-   identify without clicking it fails that on its own terms.
-
-   So the chip is unconditional here: hover or keyboard-focus the `?` at any
-   rail width and its name unfurls beside it. Same single source for the string
-   as every other row (the `.rail-i-label` already inside the button — never a
-   `data-label` copy, which is how a renamed row ends up named twice), same
-   inverted-pill treatment, same `pointer-events: none` so it cannot eat the
-   click it is annotating.
-
-   Not `title`: a native tooltip waits out the UA's ~1s delay, opens an OS box
-   that ignores the theme, and never shows for the keyboard at all — the same
-   three reasons the rest of this rail dropped theirs. */
-html[data-ui-layout="rail"] .rail-help-btn:hover,
-html[data-ui-layout="rail"] .rail-help-btn:focus-visible {
-    overflow: visible;
-}
-
-html[data-ui-layout="rail"] .rail-help-btn:hover .rail-i-label,
-html[data-ui-layout="rail"] .rail-help-btn:focus-visible .rail-i-label {
-    position: absolute;
-    left: calc(100% + 12px);
-    top: 50%;
-    transform: translateY(-50%);
-    /* Above the peeked rail (56) and the chrome docked beside it (55), for the
-       same reason the menu itself is. */
-    z-index: 57;
-    width: max-content;
-    max-width: 180px;
-    /* Undo the screen-reader clip this overrides, or the chip paints at 1px
-       with its text sliced out of the middle. */
-    height: auto;
-    clip-path: none;
-    overflow: visible;
-    padding: 5px 9px;
-    border-radius: var(--ds-radius-btn, 9px);
-    /* Inverted ink — a chip reads as a layer above the column rather than
-       another row in it, and both tokens flip together under dark. */
-    background: var(--ds-text-primary);
-    color: var(--ds-text-inverse);
-    box-shadow: var(--ds-shadow-md);
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.25;
-    white-space: nowrap;
-    pointer-events: none;
-    /* Beats the collapsed rail's blanket `opacity: 0; visibility: hidden` on
-       every `.rail-i-label`. */
-    opacity: 1;
-    visibility: visible;
 }
 
 /* ── The menu ──────────────────────────────────────────────────────────────
@@ -1315,9 +1262,14 @@ html[data-ui-layout="rail"] .rail-help-btn:focus-visible .rail-i-label {
    right and up, since at 56px there is no column left to open over. */
 html[data-ui-layout="rail"] .rail-help-panel {
     position: absolute;
-    bottom: calc(100% + 8px);
+    /* Upward from the row, because there is nothing below it: this sits in the
+       foot of a column pinned to the bottom of the viewport. Anchored to the
+       row's own left edge so it lines up with the navigation it belongs to. */
+    bottom: calc(100% + 6px);
     left: 0;
-    width: 240px;
+    right: auto;
+    top: auto;
+    width: 232px;
     max-height: calc(100vh - 120px);
     overflow-y: auto;
     padding: 6px;
@@ -1395,11 +1347,14 @@ html[data-ui-layout="rail"] .rail-user-menu {
 html[data-ui-layout="rail"] .rail-user {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--rail-icon-gap);
     width: 100%;
-    min-height: var(--rail-row-h);
-    padding: 7px 8px;
-    border-radius: 9px;
+    /* A step ABOVE the row ladder and DERIVED from it — this block carries two
+       lines and a 32px avatar, so it cannot be a 34px row, but a hardcoded
+       height is how a column's rhythm stops being one system. */
+    min-height: calc(var(--rail-row-h) + 10px);
+    padding: 6px 8px;
+    border-radius: 10px;
     border: none;
     background: none;
     cursor: pointer;
@@ -1419,29 +1374,95 @@ html[data-ui-layout="rail"] .rail-user:hover {
    profile row's flex line became avatar + gap + label against a ~38px content
    box, and the only shrinkable item was the avatar, which measured 19px instead
    of 36. Expanded there is room for all three, so this changes nothing there. */
-html[data-ui-layout="rail"] .rail-user .app-avatar {
+html[data-ui-layout="rail"] .rail-user .app-avatar,
+html[data-ui-layout="rail"] .rail-user .app-avatar-img {
     flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    /* Circular, matching the brand ORB at the other end of the column. The
+       reference this anatomy comes from uses rounded-square tiles at both ends;
+       Agnes's mark is a sphere, so squaring the avatar to copy it would make
+       the pair LESS consistent. Take the anatomy, not the radius. */
+    border-radius: var(--ds-radius-pill);
+    font-size: 12px;
 }
 
 html[data-ui-layout="rail"] .rail-user-txt {
     display: flex;
     flex-direction: column;
+    justify-content: center;
+    gap: 1px;
     line-height: 1.25;
-    font-size: 13px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+/* Line one — the name, with the role as a chip BESIDE it rather than under it.
+   Under it was the old arrangement and it spent the block's second line on a
+   word the menu header already carries; the email is the more useful thing to
+   spend it on, because the question a bottom-of-column account block answers is
+   "which account am I signed in as". */
+html[data-ui-layout="rail"] .rail-user-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
 }
 
 html[data-ui-layout="rail"] .rail-user-txt b {
     font-weight: 600;
+    font-size: 13.5px;
     color: var(--ds-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+/* A badge, so it reads as a FACT about the account rather than as more of the
+   name. `--ds-radius-pill` is the sanctioned radius for exactly this, and the
+   neutral surface keeps it off the accent — which in this column means "you are
+   here" and nothing else. */
 html[data-ui-layout="rail"] .rail-user-role {
-    font-size: 11px;
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-surface-sunken);
     color: var(--ds-text-muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    text-transform: uppercase;
+    line-height: 1.5;
+}
+
+/* Line two — the email. */
+html[data-ui-layout="rail"] .rail-user-sub {
+    font-size: 11.5px;
+    color: var(--ds-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The switcher affordance. A two-line block with an avatar is the most
+   card-like thing in the column, and without it the block reads as a label
+   rather than a control — the one row here that opens something and did not say
+   so. It does NOT rotate on open: stacked chevrons mean "swap what is here",
+   which is direction-free, unlike a single chevron that must flip to avoid
+   lying about which way a panel opens. */
+html[data-ui-layout="rail"] .rail-user-chev {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin-left: auto;
+    color: var(--ds-text-muted);
+    opacity: .75;
+}
+
+html[data-ui-layout="rail"] .rail-user:hover .rail-user-chev,
+html[data-ui-layout="rail"] .rail-user[aria-expanded="true"] .rail-user-chev {
+    opacity: 1;
+    color: var(--ds-text-secondary);
 }
 
 /* The one <button> in the profile menu ("Start over onboarding"). The shared
@@ -2091,6 +2112,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history {
         /* `visibility`, NOT `display` — the whole choreography depends on it.
            `display: none` took every label and the conversation region OUT OF
@@ -2153,6 +2175,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-txt,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-search,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-history {
         opacity: 1;
@@ -2177,6 +2200,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-user-txt,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-search,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-history {
         transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease) 0s,
@@ -2346,13 +2370,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
 
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo { padding-left: 4.5px; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i { padding-left: 10.5px; }
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user { padding-left: 1.5px; }
-    /* The `?` is not a row but a 28px circle inside one, so its value goes on
-       the button's own margin rather than on a row padding: 19.5 - 28/2 = 5.5,
-       against the 5px it carries expanded. Half a pixel of travel — the
-       control is in the same corner, at the same size, in both states, which
-       is the whole contract for it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-btn { margin-left: 5.5px; }
+    /* 19.5 - 32/2. It was 1.5px for a 36px avatar; the identity-block pass
+       brought it to 32, and a value left at the old size parks the one round
+       thing in the strip 2px left of nine icons stacked above it. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user { padding-left: 3.5px; }
+    /* Help needs no line of its own: it is a `.rail-i`, so the `.rail-i` value
+       above already centres it. It had one while it was a 28px circle. */
     /* The onboarding row's own value lives on its existing rule below rather
        than in a second `.rail-getstarted-btn` block here — it is a `.rail-i`, so
        it needs to override the 10.5px above on source order, and that rule is
@@ -2748,7 +2771,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     }
 
     /* The `?`'s own chip is NOT in this collapsed-only section — it is a
-       top-level rule beside `.rail-help-btn`, because unlike every other row's
+       top-level rule beside the Help row, because unlike every other row's
        it has to paint at BOTH rail widths. See the note there. */
 
     /* The logo row shrinks to a single ~40px slot when collapsed — position
@@ -3019,6 +3042,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history,
     /* Both halves of the lockup ⇄ mark swap, for the same reason: with motion
        reduced the two exchange places on one frame rather than cross-fading. */
@@ -3031,6 +3055,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-txt,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-row .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:hover .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-row:focus-within .rail-toggle,

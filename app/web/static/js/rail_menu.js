@@ -172,6 +172,14 @@
 
     panel.addEventListener("keydown", function (e) {
       if (e.key === "Escape") {
+        // Only when this surface is actually open. The chat flyout's panel is
+        // `#rail-history-panel` — the ordinary conversation region on every rail
+        // page at every width — so an unconditional `stopPropagation()` here ate
+        // EVERY Escape pressed with focus inside the chat list, before it could
+        // reach the document-level handlers in app.js and
+        // components/chat_row_menu.js. `setOpen` already early-returns on "same
+        // state"; it is the stop that has to be conditional, not the close.
+        if (!surface.isOpen()) return;
         e.stopPropagation();
         setOpen(false, true);
         return;
@@ -237,18 +245,47 @@
    * the third is not, so the History methods are wrapped. Without this an open
    * menu survives a conversation switch, floating over a page it no longer
    * describes. */
-  function closeAll() { openSurfaces.forEach(function (s) { s.close(false); }); }
+  function closeAll() {
+    openSurfaces.forEach(function (s) {
+      // One surface's close must never break the caller's navigation — this
+      // runs inside the History wrapper below, on somebody else's code path.
+      try { s.close(false); } catch (err) { /* a menu that will not shut is not worth a broken pushState */ }
+    });
+  }
+
+  /* Published, because the rail's menus contain controls whose own handlers
+   * need the menu gone — and those handlers used to close it by hand, naming
+   * the panel they expected to be in. `chat_onboarding.js` closed
+   * `#userMenuPanel` because "Start over onboarding" lived in the account menu
+   * when it was written; the item moved to the `?` and the close silently
+   * started hiding a menu that was not open, leaving the one that was standing
+   * behind the checklist it had just pinned. An id in someone else's module is
+   * not a contract — this is. */
+  window.railMenu = { closeAll: closeAll };
   window.addEventListener("pagehide", closeAll);
   window.addEventListener("popstate", closeAll);
+  var lastPath = window.location.pathname;
   ["pushState", "replaceState"].forEach(function (m) {
     var orig = history[m];
     if (typeof orig !== "function") return;
     history[m] = function () {
       var r = orig.apply(this, arguments);
-      closeAll();
+      // Only when the PATH actually changed. A pushState is not automatically a
+      // route change, and this wrapper is process-wide: chat.js rewrites
+      // `?session=` on every message send (`_syncSessionUrl`), and
+      // admin_access.js pushes on every filter change and drawer toggle. Closing
+      // the caller's open menu each time would have made an open account menu
+      // impossible to use on /admin/access, and it is not what "close on route
+      // change" was ever meant to mean.
+      var now = window.location.pathname;
+      if (now !== lastPath) {
+        lastPath = now;
+        closeAll();
+      }
       return r;
     };
   });
+  window.addEventListener("popstate", function () { lastPath = window.location.pathname; });
 
   /* ── Is the caller typing? ─────────────────────────────────────────────
    * The `?` shortcut is a bare printable character, so it must never fire
@@ -290,17 +327,36 @@
     var collapsed = rail.classList.contains("rail-icon-mode");
     var rows = rail.querySelectorAll(".rail-i, .rail-user, .rail-help-btn");
     Array.prototype.forEach.call(rows, function (row) {
-      if (row.hasAttribute("aria-label") && !row.hasAttribute("data-rail-name-mirrored")) return;
+      var mine = row.getAttribute("data-rail-name-mirrored");
+      var current = row.getAttribute("aria-label");
+
+      // Someone else owns this name — leave it alone, in BOTH directions.
+      //
+      // The dangerous case is a row this function mirrored EARLIER whose name
+      // another module has since rewritten: the onboarding launchers render
+      // `aria-label` only when the journey could be read, so on a rail that
+      // loads collapsed with no journey the mirror stamps "Set up Agnes", then
+      // chat_onboarding.js writes the real "Continue setup — 4 of 6 steps
+      // complete" over it, and the next EXPAND deleted that sentence because
+      // the flag still said the label was ours. Comparing against what we
+      // actually wrote is what makes the ownership claim true rather than
+      // merely asserted.
+      if (current != null && current !== mine) return;
+
       if (!collapsed) {
-        row.removeAttribute("aria-label");
-        row.removeAttribute("data-rail-name-mirrored");
+        if (mine != null) {
+          row.removeAttribute("aria-label");
+          row.removeAttribute("data-rail-name-mirrored");
+        }
         return;
       }
       var label = row.querySelector(".rail-i-label, .rail-user-txt b");
       var text = label && label.textContent.trim();
       if (!text) return;
       row.setAttribute("aria-label", text);
-      row.setAttribute("data-rail-name-mirrored", "1");
+      // The VALUE, not a flag: it is the receipt that lets the check above tell
+      // "still ours" from "overwritten by its real owner".
+      row.setAttribute("data-rail-name-mirrored", text);
     });
   }
 
@@ -380,7 +436,12 @@
           chatsPanel.style.top = Math.max(16, Math.min(top, window.innerHeight - 16 - maxH)) + "px";
         },
       });
-      chatsTrigger.setAttribute("aria-haspopup", "true");
+      // "dialog", not the bare `true` that ARIA treats as "menu": this module's
+      // whole argument for the flyout is that it is NOT a menu — no `role`, Tab
+      // to move through it, and per-row "⋮" menus that do their own arrow
+      // handling. Announcing a menu and opening a panel of links is a worse
+      // failure than announcing nothing.
+      chatsTrigger.setAttribute("aria-haspopup", "dialog");
       chatsTrigger.setAttribute("aria-expanded", "false");
       chatsTrigger.setAttribute("aria-controls", "rail-history-panel");
 
@@ -415,11 +476,19 @@
     document.addEventListener("keydown", function (e) {
       if (e.key !== "?" || e.altKey || e.ctrlKey || e.metaKey) return;
       if (isTyping(document.activeElement)) return;
-      // Not from under a modal. The issue-report dialog and modal.js both trap
-      // focus, so a menu opened behind the overlay is one the caller can
-      // neither reach nor dismiss — including, pointedly, the dialog that
-      // "Report a problem" in this very menu had just opened.
-      if (document.querySelector("dialog[open], .modal.is-open, .modal[open]")) return;
+      // Not from under a modal. These trap focus, so a menu opened behind the
+      // overlay is one the caller can neither see nor dismiss — and worse, the
+      // open() below focuses its first item, pulling focus OUT of the dialog
+      // into an invisible panel.
+      //
+      // `[role="dialog"]` is the load-bearing half of this selector and the
+      // native `dialog[open]` is the afterthought: #issue-dialog — the one this
+      // menu's own "Report a problem" opens — is a plain
+      // `<div role="dialog">` (_issue_dialog.html), so a guard written only
+      // against `<dialog open>` misses the single most likely case. `isTyping`
+      // does not cover it either: focus sitting on the screenshot checkbox or
+      // Cancel is not a text field.
+      if (document.querySelector('[role="dialog"]:not([hidden]), dialog[open], .modal.is-open')) return;
       if (!help) return;
       e.preventDefault();
       if (help.isOpen()) help.close(true);

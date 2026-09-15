@@ -518,7 +518,11 @@ function renderJourneyPanel() {
       // whole card, and the only route back is a profile-menu entry the reader
       // has no reason to have noticed yet.
       if (window.showToast) {
-        window.showToast("Onboarding skipped — restart it any time from your profile menu", {
+        // "the ? menu", not "your profile menu". The entry moved there in the
+        // sidebar IA pass, and a toast that names the wrong menu is worse than
+        // one that names none: it sends the reader to open the account dropdown
+        // and find nothing.
+        window.showToast("Onboarding skipped — restart it any time from the ? menu", {
           type: "success",
         });
       } else {
@@ -550,7 +554,7 @@ function renderJourneyPanel() {
 // `dismissed` is cleared too — a soft "not now" from earlier in this page
 // load must not swallow a checklist the caller just asked to restart.
 //
-// Shared by the checklist's own "Start over" button and the profile menu's
+// Shared by the checklist's own "Start over" button and the `?` menu's
 // "Start over onboarding" (the rail's only route back once the row is gone).
 function restartJourney() {
   dismissed = false;
@@ -565,26 +569,35 @@ function restartJourney() {
   });
 }
 
-// Wire the profile menu's "Start over onboarding" entry (rail chrome only; the
+// Wire the `?` menu's "Start over onboarding" entry (rail chrome only; the
 // topnav journey card keeps its own inline button). Called from both boot paths
 // so the entry works on /chat and on every other rail page.
 //
 // Restarting from a menu needs feedback the checklist's own button doesn't: the
-// caller is looking at the profile menu, not at the checklist. So close the menu
-// and pin the onboarding popover open — the card they were told exists is then
-// on screen, at 0/5, with the first step ready.
+// caller is looking at a menu, not at the checklist. So close the menu and pin
+// the onboarding popover open — the card they were told exists is then on
+// screen, at 0/5, with the first step ready.
 function wireRestartOnboardingMenuItem() {
   const btn = document.getElementById("rail-restart-onboarding");
   if (!btn || btn.dataset.wired) return;
   btn.dataset.wired = "1";
   btn.addEventListener("click", (e) => {
+    // `stopPropagation` stays, and is load-bearing for a reason that has
+    // nothing to do with the menu: rail_popover.js closes a pinned card on any
+    // document click landing outside it, and this click lands in a menu, not in
+    // the card. Let it bubble and the popover this handler just pinned open is
+    // shut again by the time the frame paints. (Verified by removing it: the
+    // menu closed correctly and the checklist never appeared.)
+    //
+    // What it must NOT do is stand in for closing the menu. It used to, by
+    // hiding `#userMenuPanel` by id — right while this entry lived in the
+    // account menu, wrong the moment the sidebar IA pass moved it to the `?`:
+    // it hid a panel that was not open while the one that WAS stayed put, so
+    // the checklist painted on top of the still-open menu. Two cards over each
+    // other. Ask the module that owns the rail's menus instead.
     e.stopPropagation();
     restartJourney();
-
-    const panel = document.getElementById("userMenuPanel");
-    const trigger = document.getElementById("userMenuTrigger");
-    if (panel) panel.setAttribute("hidden", "");
-    if (trigger) trigger.setAttribute("aria-expanded", "false");
+    if (window.railMenu) window.railMenu.closeAll();
 
     const wrap = document.getElementById("railGetStarted");
     const gsToggle = document.getElementById("rail-getstarted-toggle");
@@ -1234,7 +1247,7 @@ function escapeAttr(s) {
 export async function initChatOnboarding(h) {
   hooks = h;
   chatMode = true;
-  // Before the await: the profile menu's "Start over onboarding" must work from
+  // Before the await: the `?` menu's "Start over onboarding" must work from
   // the moment the page is interactive, not only once /api/chat/journey answers.
   wireRestartOnboardingMenuItem();
   wireRefreshListener();

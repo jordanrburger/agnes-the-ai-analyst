@@ -182,8 +182,27 @@
                 {%- endif %}
             </span>
             {% else %}
-            {{ agnes_orb.orb(css_class='rail-orb', size=30) }}
-            <span class="rail-logo-txt">{{ instance_brand or config.INSTANCE_NAME or 'Agnes' }}</span>
+            {{ agnes_orb.orb(css_class='rail-orb', size=32) }}
+            {# TWO lines, the same anatomy the account block at the foot of the
+               column has — the two bracket the sidebar and should read as a
+               pair rather than as a wordmark at one end and a card at the
+               other.
+
+               Line two is the instance's full name, and only when it differs
+               from the mark above it: "Agnes / Acme Data Analyst" answers
+               "which Agnes am I on", which is a real question for anyone who
+               has more than one open. Where an operator has not renamed the
+               instance the two strings are the same, and a line that repeats
+               the one above it is noise — so it is simply not rendered, and
+               the block falls back to the single-line lockup it has always
+               been. Nothing invented to fill the space. #}
+            <span class="rail-logo-txt">
+                <span class="rail-logo-name">{{ instance_brand or config.INSTANCE_NAME or 'Agnes' }}</span>
+                {% set _brand = instance_brand or config.INSTANCE_NAME or 'Agnes' %}
+                {% if config.INSTANCE_NAME and config.INSTANCE_NAME != _brand %}
+                <span class="rail-logo-sub">{{ config.INSTANCE_NAME }}</span>
+                {% endif %}
+            </span>
             {% endif %}
         </a>
         {# aria-expanded/aria-label start in sync with the server-rendered
@@ -1060,134 +1079,112 @@
     </div>
     {% endif %}
 
-        {# ── The `?` help button — support and orientation, one shelf ───────
-           A small circular button in the rail's bottom-left corner, its own row
-           directly above the account, opening a menu UPWARD. Linear's pattern,
-           and adopted for Linear's reason: the one thing a stuck user reaches
-           for must be in the same place on every page, at every rail width, and
-           must never scroll out of view.
+        {# ── Help ──────────────────────────────────────────────────────────
+           A VISIBLE ROW, one click, always in the same place — not a corner
+           button and not an entry buried in the account menu. Both of those
+           were tried and both were wrong for the same reason, from opposite
+           directions: a labelless 28px circle docked to a corner is a control
+           this column has no other example of, so it reads as something that
+           fell off; and filing Help inside the account menu costs a click and
+           hides it behind an object that is about who you are, not about the
+           product. The whole point of this zone is that support is the EASIEST
+           thing to find.
 
-           What it replaced, and why the shape changed rather than the labels:
-           support and product help were scattered across three places at once.
-           "Report a problem" existed TWICE — a foot row and an account-menu item
-           wired to the same dialog — while "My reports", "How {brand} works",
-           "Start over onboarding" and "Show setup checklist" were filed in the
-           account menu beside Profile and Change password, which is where you
-           look for facts about yourself, not for help with the product. Nothing
-           had an obvious home, so the menu became the shelf for whatever fitted
-           nowhere else.
+           So it is an ordinary `.rail-i` — same height, same icon column, same
+           label edge, same hover as Library and Agents — sitting in the foot
+           directly above the account block, which is where the references this
+           was measured against put it. Nothing about it is special except what
+           it opens.
 
-           This is that home. Two groups behind one divider, in the order a
-           stuck person needs them: something is WRONG (report it, then check
-           what you already reported), then I do not UNDERSTAND this yet (what
-           this product is, what changed, walk me through it again).
-
-           Its ROW is what stays fixed, not a pixel offset: second from the
-           bottom of the column, left-aligned, in flow above the account. That
-           slot is identical at 240px and at 56px — no reflow, no repositioning,
-           no separate collapsed treatment — which is what "same place every
-           time" has to mean for a control whose whole value is being findable
-           without looking. The menu itself is the only thing that differs:
-           expanded it opens straight up over the column, collapsed it flows up
-           and to the RIGHT of the 56px strip, since there is no column left to
-           open over. Both are `.rail-help-panel`; see rail.css.
+           In the foot rather than the nav zone above because it is not a
+           DESTINATION: it opens a menu, it does not take you to a page. The
+           foot is also outside `.rail-collapsible`, so it survives the ≤1024px
+           bar with the nav closed — a support row you cannot reach while the
+           nav is collapsed is a support row that is missing exactly when
+           somebody is lost.
 
            Keyboard: `?` opens it from anywhere (js/rail_menu.js), suppressed
-           whenever focus is in a text field so typing a question mark into the
-           chat composer or the search box stays typing a question mark. Arrow
-           keys walk the items, Escape closes and returns focus here.
-
-           NOT gated as a whole. Individual items come and go — "Report a
-           problem" and "My reports" need a Postgres app-state backend
-           (`can_report_issue`), the two onboarding entries need a checklist to
-           act on — but "How {brand} works" is ungated and always renders, so
-           the button is never a door onto an empty room. #}
+           while focus is in a text field or under a modal. Arrow keys walk the
+           items, Escape closes and returns focus here. #}
         <div class="rail-help" id="railHelpMenu">
-            <button type="button" class="rail-help-btn" id="railHelpTrigger"
+            <button type="button" class="rail-i" id="railHelpTrigger"
                     aria-haspopup="menu" aria-expanded="false"
                     aria-controls="railHelpPanel">
-                {# A drawn glyph, not a typed "?" character: the label box is a
-                   28px circle and a text question mark sits on the font's own
-                   baseline, so it rode low and changed size with the user's
-                   font settings. This is centred in the circle by construction
-                   and matches the 1.7 stroke every other rail icon carries. #}
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
                     <path d="M9.6 9.3a2.5 2.5 0 1 1 3.3 2.4c-.6.2-.9.8-.9 1.4v.4"
                           stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
                     <circle cx="12" cy="16.7" r="1" fill="currentColor"/>
                 </svg>
-                {# ONE string, three jobs: the button's accessible name, the
-                   text of the chip that names it in the collapsed strip, and
-                   the `aria-label` js/rail_menu.js mirrors onto collapsed rows.
-                   It is a screen-reader box, never drawn in place (rail.css) —
-                   the control is the circle alone at both widths. An
-                   `aria-label` here instead would have been a SECOND source
-                   for the same name, which is the thing this rail's label chip
-                   was written to avoid: rename the row and it ends up named
-                   twice, differently. #}
                 <span class="rail-i-label">Help</span>
             </button>
-            <div class="rail-help-panel" id="railHelpPanel" role="menu"
-                 aria-label="Help and support" hidden>
-                {# ── Something is wrong ── #}
-                {% if can_report_issue %}
-                {# The SINGLE home for this now. It was a rail foot row and an
-                   account-menu item at the same time, both opening #issue-dialog
-                   (issue_report.js binds the ids). The duplicate is gone; this id
-                   is the one the script binds. #}
-                <button type="button" class="rail-help-item" role="menuitem"
-                        id="rail-report-issue">Report a problem</button>
-                <a class="rail-help-item {% if _path.startswith('/me/issues') %}is-active{% endif %}"
-                   role="menuitem" href="/me/issues">My reports</a>
-                <div class="rail-help-sep" role="separator"></div>
-                {% endif %}
+<div class="rail-help-panel" id="railHelpPanel" role="menu"
+             aria-label="Help and support" hidden>
+            {# ── Something is wrong ── #}
+            {% if can_report_issue %}
+            {# The SINGLE home for this now. It was a rail foot row and an
+               account-menu item at the same time, both opening #issue-dialog
+               (issue_report.js binds the ids). The duplicate is gone; this id
+               is the one the script binds. #}
+            <button type="button" class="rail-help-item" role="menuitem"
+                    id="rail-report-issue">Report a problem</button>
+            <a class="rail-help-item {% if _path.startswith('/me/issues') %}is-active{% endif %}"
+               role="menuitem" href="/me/issues">My reports</a>
+            <div class="rail-help-sep" role="separator"></div>
+            {% endif %}
 
-                {# ── I do not understand this yet ──
-                   Ungated, unlike everything around it: a caller with no chat
-                   grant and no Postgres backend needs the orientation more than
-                   anyone, and it is what guarantees this menu is never empty. #}
-                <a class="rail-help-item {% if _path == '/how-it-works' %}is-active{% endif %}"
-                   role="menuitem" href="/how-it-works">How {{ instance_brand_short }} works</a>
-                {# News — the changelog, moved here from the account menu in the
-                   same pass. It is a fact about the PRODUCT, not about the
-                   caller, and this is the group that holds those. Still behind
-                   `can_news` (features.news_enabled, off by default): with the
-                   surface hidden the route redirects home, and this row is the
-                   one entry point that would otherwise still advertise it. #}
-                {% if can_news %}
-                <a class="rail-help-item {% if _path.startswith('/news') %}is-active{% endif %}"
-                   role="menuitem" href="/news">What's new</a>
-                {% endif %}
-                {# "Start over onboarding" — the way back to the checklist once
-                   the onboarding card has retired itself at 5/5, taking its own
-                   "Start over" button with it.
+            {# ── I do not understand this yet ──
+               Ungated, unlike everything around it: a caller with no chat
+               grant and no Postgres backend needs the orientation more than
+               anyone, and it is what guarantees this menu is never empty. #}
+            <a class="rail-help-item {% if _path == '/how-it-works' %}is-active{% endif %}"
+               role="menuitem" href="/how-it-works">How {{ instance_brand_short }} works</a>
+            {# News — the changelog, moved here from the account menu in the
+               same pass. It is a fact about the PRODUCT, not about the
+               caller, and this is the group that holds those. Still behind
+               `can_news` (features.news_enabled, off by default): with the
+               surface hidden the route redirects home, and this row is the
+               one entry point that would otherwise still advertise it.
 
-                   Gates unchanged by the move (they were load-bearing, not
-                   incidental): `can_chat` because the card is chat's;
-                   `not _admin_page` because the analyst checklist is not an
-                   admin's job and chat_onboarding.js — which owns this click —
-                   is not loaded there, so the entry would reset journey state
-                   and show nothing; `onboarding_enabled()` because with the
-                   feature off there is no checklist to start over.
+               Labelled "News", NOT the page's own "What's new" heading.
+               That is not a preference: `tests/test_web_news_page.py::
+               test_home_omits_news_section_when_no_intro` asserts /home
+               carries no "What's new" anywhere, and the rail renders on
+               /home. Relabelling this row turned that guard red, which is
+               exactly what it is for. #}
+            {% if can_news %}
+            <a class="rail-help-item {% if _path.startswith('/news') %}is-active{% endif %}"
+               role="menuitem" href="/news">News</a>
+            {% endif %}
+            {# "Start over onboarding" — the way back to the checklist once
+               the onboarding card has retired itself at 5/5, taking its own
+               "Start over" button with it.
 
-                   Still a <button> with no href: with the module absent it is
-                   inert rather than broken. #}
-                {% if can_chat and not _admin_page and onboarding_enabled() %}
-                <button type="button" class="rail-help-item" role="menuitem"
-                        id="rail-restart-onboarding">Start over onboarding</button>
-                {% endif %}
-                {# The admin setup chain's way back, same contract as before the
-                   move: rendered under the SAME gate as the card, and hidden by
-                   rail.css until the dismissal is actually stored — an entry
-                   offering to bring back a checklist that is already on screen
-                   names no action. rail_setupchain.js owns the attribute both
-                   states read. #}
-                {% if _setup_chain and not _setup_chain.complete %}
-                <button type="button" class="rail-help-item rail-restart-setupchain"
-                        role="menuitem" id="rail-restart-setupchain">Show setup checklist</button>
-                {% endif %}
-            </div>
+               Gates unchanged by the move (they were load-bearing, not
+               incidental): `can_chat` because the card is chat's;
+               `not _admin_page` because the analyst checklist is not an
+               admin's job and chat_onboarding.js — which owns this click —
+               is not loaded there, so the entry would reset journey state
+               and show nothing; `onboarding_enabled()` because with the
+               feature off there is no checklist to start over.
+
+               Still a <button> with no href: with the module absent it is
+               inert rather than broken. #}
+            {% if can_chat and not _admin_page and onboarding_enabled() %}
+            <button type="button" class="rail-help-item" role="menuitem"
+                    id="rail-restart-onboarding">Start over onboarding</button>
+            {% endif %}
+            {# The admin setup chain's way back, same contract as before the
+               move: rendered under the SAME gate as the card, and hidden by
+               rail.css until the dismissal is actually stored — an entry
+               offering to bring back a checklist that is already on screen
+               names no action. rail_setupchain.js owns the attribute both
+               states read. #}
+            {% if _setup_chain and not _setup_chain.complete %}
+            <button type="button" class="rail-help-item rail-restart-setupchain"
+                    role="menuitem" id="rail-restart-setupchain">Show setup checklist</button>
+            {% endif %}
+        </div>
         </div>
 
         {# User row + pop-up menu — same ids/classes as the header's user
@@ -1210,10 +1207,34 @@
                 {% else %}
                 <span class="app-avatar" aria-hidden="true">{{ (session.user.name or session.user.email)[:2] | upper }}</span>
                 {% endif %}
+                {# Two lines, like the brand block at the top of the column —
+                   the two are the same object at opposite ends (who this
+                   instance is / who you are on it), and a sidebar reads as
+                   designed rather than assembled when they share an anatomy.
+
+                   Line two is the EMAIL, not the role. The question a
+                   bottom-of-column account block answers is "which account am I
+                   signed in as", and on an instance where several people share
+                   a screen — or where one person has a work and a personal
+                   login — "Admin" does not answer it. The role has not gone
+                   anywhere: it is a chip on line one for an admin, and the menu
+                   header still carries it in full. #}
                 <span class="rail-user-txt">
-                    <b>{{ session.user.name or session.user.email }}</b>
-                    {% if session.user.is_admin and dev_preview != 'member' %}<span class="rail-user-role">Admin</span>{% endif %}
+                    <span class="rail-user-name">
+                        <b>{{ session.user.name or session.user.email }}</b>
+                        {% if session.user.is_admin and dev_preview != 'member' %}<span class="rail-user-role">Admin</span>{% endif %}
+                    </span>
+                    <span class="rail-user-sub">{{ session.user.email }}</span>
                 </span>
+                {# The switcher affordance. A two-line block with an avatar is
+                   the most card-like thing in the column, and without a chevron
+                   it reads as a label rather than a control — the one row here
+                   that opens something and did not say so. #}
+                <svg class="rail-user-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M8.5 10.5 12 7l3.5 3.5M8.5 13.5 12 17l3.5-3.5"
+                          stroke="currentColor" stroke-width="1.7"
+                          stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
             </button>
             <div class="app-user-menu-panel" id="userMenuPanel" role="menu" hidden>
                 <div class="app-user-menu-header">

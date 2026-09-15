@@ -272,14 +272,64 @@ def test_restart_clears_every_step_and_the_soft_dismiss():
 
 def test_restart_from_the_menu_closes_it_and_reveals_the_row():
     """Restarting from a menu needs feedback the checklist's own button doesn't:
-    close the profile menu and pin the Finish setup popover, so the row the
-    caller was promised is actually on screen. `.is-closed` must be lifted —
-    it's the only thing that beats rail.css's own hover/focus reveal."""
+    close the menu the caller is looking at and pin the Finish setup popover, so
+    the row they were promised is actually on screen. `.is-closed` must be
+    lifted — it's the only thing that beats rail.css's own hover/focus reveal.
+
+    The close DELEGATES now, and that is the point of this version of the guard.
+    It used to hide `#userMenuPanel` by id, which this test checked only as "some
+    element gets `hidden`" — so when the sidebar IA pass moved "Start over
+    onboarding" out of the account menu and into the `?`, the handler went on
+    hiding a panel that was not open while the one that WAS stayed put, and the
+    checklist painted on top of the still-open menu. Two cards over each other,
+    and this guard stayed green through all of it.
+
+    An id in another module is not a contract. `window.railMenu.closeAll()` is,
+    and it cannot name the wrong menu.
+
+    `stopPropagation` stays and is asserted: rail_popover.js closes a pinned card
+    on any document click outside it, and this click lands in a menu, not in the
+    card — let it bubble and the popover this handler just pinned is shut again
+    before the frame paints."""
     js = _onboarding_js()
     body = js.split("function wireRestartOnboardingMenuItem() {", 1)[1].split("\n}\n", 1)[0]
-    assert 'setAttribute("hidden", "")' in body  # profile menu closed
+    assert "window.railMenu.closeAll()" in body
+    assert 'getElementById("userMenuPanel")' not in body, "the menu is not named by id any more"
+    assert "stopPropagation()" in body
     assert 'classList.remove("is-closed")' in body
     assert 'classList.add("is-open")' in body
+
+
+def test_the_setup_chain_restore_closes_the_menu_the_same_way():
+    """`rail_setupchain.js`'s "Show setup checklist" is the chain's mirror of the
+    entry above, and it carried the identical bug: `stopPropagation()` plus a
+    hand-rolled `#userMenuPanel` close, both written when the entry lived in the
+    account menu. Same fix, asserted in the same place so the two cannot drift."""
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "rail_setupchain.js").read_text()
+    body = js.split('getElementById("rail-restart-setupchain")', 1)[1]
+    assert "window.railMenu.closeAll()" in body
+    assert 'getElementById("userMenuPanel")' not in body
+    assert "stopPropagation()" in body
+
+
+def test_both_restore_toasts_name_the_menu_the_entry_is_actually_in():
+    """A toast that names the wrong menu is worse than one that names none: it
+    sends the reader to open the account dropdown and find nothing. Both of these
+    said "your profile menu" after the entries they describe had moved to the
+    `?`."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js"
+    for name in ("chat_onboarding.js", "rail_setupchain.js"):
+        src = (root / name).read_text()
+        # Comments explaining the rename are fine; a toast STRING is not.
+        for line in src.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("//") or stripped.startswith("*"):
+                continue
+            assert "profile menu" not in line, f"{name}: {stripped}"
 
 
 def test_history_list_is_resolved_at_its_use_site():

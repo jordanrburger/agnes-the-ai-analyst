@@ -3,7 +3,7 @@
  * The chain (`#railSetupChain`, `_app_rail.html`) is the admin counterpart of
  * the analyst onboarding card, and this file gives it the pair of controls the
  * analyst card already has: a quiet "hide" in the panel, and a way back in the
- * profile menu once hidden.
+ * `?` menu once hidden.
  *
  * Why it is not chat_onboarding.js's job. That module owns the analyst journey:
  * six per-user booleans behind /api/chat/journey, where "Skip onboarding" means
@@ -83,7 +83,10 @@
     skipBtn.addEventListener("click", function () {
       store(true);
       apply(true);
-      toast("Setup checklist hidden — bring it back from your profile menu");
+      // "the ? menu", not "your profile menu" — the restore entry moved there
+      // with the rest of product help, and a toast naming the wrong menu sends
+      // the reader to the account dropdown to find nothing.
+      toast("Setup checklist hidden — bring it back from the ? menu");
     });
   }
 
@@ -110,19 +113,29 @@
 
   // ── Restore ─────────────────────────────────────────────────────────────
   // Mirrors chat_onboarding.js's "Start over onboarding": close the menu the
-  // caller is looking at, then pin the card's panel OPEN, so the checklist they
-  // were told exists is on screen rather than merely un-hidden somewhere below.
+  // caller is looking at — whichever it is — then pin the card's panel OPEN, so
+  // the checklist they were told exists is on screen rather than merely
+  // un-hidden somewhere below.
   var restoreBtn = document.getElementById("rail-restart-setupchain");
   if (restoreBtn) {
     restoreBtn.addEventListener("click", function (e) {
-      e.stopPropagation();
+      // `stopPropagation` stays, and is load-bearing for a reason that has
+      // nothing to do with the menu: rail_popover.js closes a pinned card on any
+      // document click landing outside it, and this click lands in a menu, not in
+      // the card. Let it bubble and the popover this handler just pinned open is
+      // shut again by the time the frame paints. (Verified by removing it: the
+      // menu closed correctly and the checklist never appeared.)
+      //
+      // What it must NOT do is stand in for closing the menu. It used to, by
+      // hiding `#userMenuPanel` by id — right while this entry lived in the
+      // account menu, wrong the moment the sidebar IA pass moved it to the `?`:
+      // it hid a panel that was not open while the one that WAS stayed put, so
+      // the checklist painted on top of the still-open menu. Two cards over each
+      // other. Ask the module that owns the rail's menus instead.
+    e.stopPropagation();
       store(false);
       apply(false);
-
-      var panel = document.getElementById("userMenuPanel");
-      var trigger = document.getElementById("userMenuTrigger");
-      if (panel) panel.setAttribute("hidden", "");
-      if (trigger) trigger.setAttribute("aria-expanded", "false");
+      if (window.railMenu) window.railMenu.closeAll();
 
       // Pin the panel open through the popover's OWN setter, not by setting
       // `.is-open` here: that path also clears `.is-closed` (which otherwise

@@ -991,7 +991,13 @@ class TestRailChatHistory:
         # The conversation row's own metrics — same height ladder, left edge and
         # radius, so the list has no seam before its last entry.
         assert "min-height: var(--rail-row-h)" in row
-        assert "padding: 4px 9px" in row
+        # The grid-derived padding, not the old `4px 9px` literal: this row sits
+        # on the column's ONE left edge like every other label, and pays for it
+        # with `--rail-label-indent` because it has no glyph to hold the space.
+        # The grid-derived padding. This row starts on the column's CONTENT
+        # edge — where the glyphs are — because it has no glyph of its own and
+        # paying ~28px to fake one costs every title the words that identify it.
+        assert "padding: 4px var(--rail-row-pad-x) 4px calc(var(--rail-content-x) - 1px)" in row
         assert "border-radius: 8px" in row
         # Quieter than a conversation, which is the only thing marking it as the
         # end of the list rather than another entry in it.
@@ -1124,12 +1130,10 @@ class TestRailTwoZones:
 
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-admin {')
         # The bottom zone keeps its own divider — drawn on `.rail-help`, the
-        # FIRST of the two rows down there, not between them. The `?` and the
+        # FIRST of the two rows down there, never between them. Help and the
         # account are one zone ("you, and getting unstuck"), so one rule line
-        # marks the pair off from the navigation; a second between them would
-        # separate two things that belong together. It used to sit on
-        # `.rail-user-menu` because that row was then the only thing in the
-        # zone.
+        # marks the pair off from the navigation. It sat on `.rail-user-menu`
+        # while that row was the only thing in the zone.
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
         # The conversations region draws none — the Pinned/Chats section labels
@@ -1246,17 +1250,27 @@ class TestRailTwoZones:
         assert ".rail-nav-top {\n        margin-bottom: 0;" in narrow
 
     def test_rows_share_one_height(self, web_client, admin_cookie, monkeypatch):
-        """Consistent row heights across the ladder: nav rows, conversation
-        rows and the profile row all size off `--rail-row-h`."""
+        """Every row in the column sizes off `--rail-row-h`.
+
+        The account block is the one exception and it is still DERIVED
+        (`calc(var(--rail-row-h) + …)`), not a free number: it carries two lines
+        and a 32px avatar, so it cannot be a 38px row — but a hardcoded height
+        there is how a column's rhythm stops being one system and becomes a pile
+        of values that happen to look close. The guard is the derivation, not the
+        single value."""
         css = web_client.get("/static/css/rail.css").text
         assert "--rail-row-h:" in css
         for selector in (
             'html[data-ui-layout="rail"] .rail-i {',
             'html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {',
-            'html[data-ui-layout="rail"] .rail-user {',
         ):
             body = css.split(selector, 1)[1].split("}", 1)[0]
             assert "min-height: var(--rail-row-h)" in body, selector
+
+        user = css.split('html[data-ui-layout="rail"] .rail-user {', 1)[1].split("}", 1)[0]
+        assert "min-height: calc(var(--rail-row-h)" in user, (
+            "the account block must derive its height from the row ladder, not pick one"
+        )
 
     def test_recents_are_capped_by_a_destination_not_by_an_expander(self, web_client, admin_cookie, monkeypatch):
         """The region still fills the free space between the two zones and scrolls
@@ -1323,6 +1337,21 @@ class TestRailHelpMenuAndAccountMenu:
         text = web_client.get(path, cookies=admin_cookie).text
         return text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
+    def _help_panel(self, rail):
+        """The `?` panel and NOTHING after it.
+
+        Bounded on the right for a reason: `rail.split('id="railHelpPanel"')[1]`
+        reads as "inside the panel" and means "anywhere at or after it", which
+        includes the entire account menu. Every assertion about an item living
+        in the `?` would have passed just as well with that item back in the
+        account menu — i.e. the exact regression these guards exist to catch."""
+        assert 'id="railHelpPanel"' in rail
+        return rail.split('id="railHelpPanel"', 1)[1].split('id="userMenu"', 1)[0]
+
+    def _account_panel(self, rail):
+        assert 'id="userMenuPanel"' in rail
+        return rail.split('id="userMenuPanel"', 1)[1]
+
     def test_help_button_sits_in_the_corner_above_the_account(self, web_client, admin_cookie, monkeypatch):
         """Bottom-left corner, its own row, directly above the account — the
         slot that is identical at 240px and at 56px. A control whose whole value
@@ -1339,6 +1368,49 @@ class TestRailHelpMenuAndAccountMenu:
         # button.
         assert "railHelpMenu" not in rail.split('class="rail-foot"', 1)[0]
 
+    def test_help_is_a_visible_row_above_the_account(self, web_client, admin_cookie, monkeypatch):
+        """Help is a ROW — one click, always visible, on the column's own grid.
+
+        Two earlier shapes are pinned against here because they look like
+        opposite mistakes and were the same one. A 28px circle docked to the
+        bottom-left corner: a labelless icon button this column has no other
+        example of, so no arrangement of it read as deliberate. An item inside
+        the account menu: tidy, and it costs a click while filing support behind
+        an object that is about who you ARE — when the whole point of this zone
+        is that support is the easiest thing in the product to find.
+
+        So: an ordinary `.rail-i`, in the foot, directly above the account."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+
+        foot = rail.split('class="rail-foot"', 1)[1]
+        help_pos = foot.find('id="railHelpMenu"')
+        user_pos = foot.find('id="userMenu"')
+        assert help_pos != -1, "Help belongs in the foot, the zone that survives collapse"
+        assert help_pos < user_pos, "Help sits above the account block"
+
+        # A row with a label, not a naked glyph.
+        trigger = rail.split('id="railHelpTrigger"', 1)[0]
+        assert 'class="rail-i"' in trigger[trigger.rfind("<button"):], "Help must be an ordinary rail row"
+        assert ">Help<" in rail
+
+        # …and NOT tucked inside the account menu.
+        assert "railHelpMenu" not in rail.split('id="userMenuPanel"', 1)[1]
+
+        css = web_client.get("/static/css/rail.css").text
+        assert "rail-help-btn" not in css, "the retired corner button's styling must not survive"
+
+    def test_the_account_zone_has_one_divider_above_the_pair(self, web_client):
+        """Help and the account are one zone ("you, and getting unstuck"), so the
+        rule line goes above the FIRST of the two rows, never between them."""
+        css = web_client.get("/static/css/rail.css").text
+
+        def block_for(selector):
+            return css.split(selector, 1)[1].split("}", 1)[0]
+
+        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
+        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
+
     def test_report_a_problem_has_exactly_one_home(self, web_client, admin_cookie, monkeypatch):
         """It was a rail foot row and an account-menu item at once, both wired
         to #issue-dialog by issue_report.js. One control, one place."""
@@ -1347,7 +1419,7 @@ class TestRailHelpMenuAndAccountMenu:
         rail = self._rail(web_client, admin_cookie)
         assert rail.count(">Report a problem<") == 1
         assert "rail-report-issue-menu" not in rail
-        panel = rail.split('id="railHelpPanel"', 1)[1]
+        panel = self._help_panel(rail)
         assert 'id="rail-report-issue"' in panel
         # …and its companion, which used to be the account menu's alone.
         assert 'href="/me/issues"' in panel
@@ -1358,7 +1430,7 @@ class TestRailHelpMenuAndAccountMenu:
         between them is load-bearing rather than decorative."""
         self._enable_chat(web_client, monkeypatch)
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-        panel = self._rail(web_client, admin_cookie).split('id="railHelpPanel"', 1)[1]
+        panel = self._help_panel(self._rail(web_client, admin_cookie))
         order = [
             'id="rail-report-issue"',
             'href="/me/issues"',
@@ -1381,7 +1453,7 @@ class TestRailHelpMenuAndAccountMenu:
         assert 'id="railHelpTrigger"' in rail
         assert "rail-report-issue" not in rail
         assert "rail-restart-onboarding" not in rail
-        panel = rail.split('id="railHelpPanel"', 1)[1]
+        panel = self._help_panel(rail)
         assert 'href="/how-it-works"' in panel
 
     def test_the_account_menu_is_account_and_identity_only(self, web_client, admin_cookie, monkeypatch):
@@ -1391,7 +1463,7 @@ class TestRailHelpMenuAndAccountMenu:
         self._enable_chat(web_client, monkeypatch)
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         rail = self._rail(web_client, admin_cookie)
-        panel = rail.split('id="userMenuPanel"', 1)[1]
+        panel = self._account_panel(rail)
         for kept in ("/me/profile", "/auth/password/change", "/me/connections", "/me/activity"):
             assert f'href="{kept}"' in panel, kept
         assert "Logout" in panel
@@ -1412,13 +1484,22 @@ class TestRailHelpMenuAndAccountMenu:
         route redirects home, and this row is the one entry point that would
         otherwise still advertise it."""
         self._enable_chat(web_client, monkeypatch)
-        monkeypatch.setattr("app.web.router.get_news_enabled", lambda: True, raising=False)
+        # `raising=True` (the default) on purpose: if this symbol is ever
+        # renamed the patch must EXPLODE, not silently no-op. It used to be
+        # `raising=False` in front of a `pytest.skip("no news surface")`, which
+        # between them turned every failure mode — the row dropped, the flag
+        # renamed, the surface retired — into a green skip. A guard that can
+        # excuse itself is not a guard.
+        monkeypatch.setattr("app.web.router.get_news_enabled", lambda: True)
         rail = self._rail(web_client, admin_cookie)
-        if 'href="/news"' not in rail:
-            pytest.skip("this instance does not expose the news surface")
-        panel = rail.split('id="railHelpPanel"', 1)[1]
+        assert 'href="/news"' in rail, "the News row must render when the surface is enabled"
+        panel = self._help_panel(rail)
         assert 'href="/news"' in panel
         assert panel.find('class="rail-help-sep"') < panel.find('href="/news"')
+        # Labelled "News" — `tests/test_web_news_page.py` asserts /home carries
+        # no "What's new" anywhere, and the rail renders on /home.
+        assert '>News<' in panel
+        assert 'href="/news"' not in self._account_panel(rail)
 
     def test_both_menus_are_wired_to_the_keyboard_module(self, web_client, admin_cookie, monkeypatch):
         """`role="menu"` with `role="menuitem"` children is a promise of
@@ -1441,22 +1522,17 @@ class TestRailHelpMenuAndAccountMenu:
         app_js = (Path("app/web/static/app.js")).read_text()
         assert "data-rail-menu-wired" in app_js, "wireDropdown must stand down on a claimed menu"
 
-    def test_the_collapsed_rail_keeps_the_help_button_and_flies_its_menu_out(self, web_client, admin_cookie):
-        """At 56px the `?` stays in the same corner at the same size — half a
-        pixel of travel, by the same centring formula every other icon uses —
-        and its menu opens beside the strip rather than crushing itself into it.
-        A 240px menu anchored to a 40px row renders as a ribbon of clipped
-        labels over the icon column."""
+    def test_the_collapsed_rail_flies_the_help_menu_out_beside_the_strip(self, web_client):
+        """A 232px menu anchored to a 40px row renders as a ribbon of clipped
+        labels over the icon column. It opens beside the strip instead — on
+        EVERY collapsed page, not only the strip-only ones, because this menu
+        opens on a CLICK and a click does not peek the column open."""
         css = web_client.get("/static/css/rail.css").text
-        assert 'html[data-ui-layout="rail"] .rail-help-btn {' in css
-        assert 'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-btn { margin-left: 5.5px; }' in css
-        collapsed = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-panel {', 1)[1]
-        assert "left: calc(100% + 14px);" in collapsed.split("}", 1)[0]
-        # …and it still names itself for a pointer and for the keyboard, through
-        # the SAME `.rail-i-label` the row carries — one string, not a
-        # `data-label` copy.
-        assert ".rail-help-btn:hover .rail-i-label" in css
-        assert ".rail-help-btn:focus-visible .rail-i-label" in css
+        collapsed = css.split(
+            'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-panel {', 1
+        )[1].split("}", 1)[0]
+        assert "left: calc(100% + 14px)" in collapsed
+        assert "bottom: 0" in collapsed
 
     def test_the_collapsed_rail_can_still_reach_the_conversations(self, web_client, admin_cookie, monkeypatch):
         """The hole this redesign had to close.
@@ -1526,22 +1602,17 @@ class TestRailHelpMenuAndAccountMenu:
         assert 'classList.toggle("rail-flyout-open", open)' in js
         assert 'classList.toggle("rail-no-peek"' not in js
 
-    def test_the_help_button_names_itself_at_both_rail_widths(self, web_client):
-        """Every other row has a visible label at 240px and borrows the chip only
-        in the 56px strip. This one is a bare circle at BOTH widths, so without
-        an unconditional chip it is the one control in the sidebar a caller
-        cannot name — and being findable without looking is its entire argument
-        for owning a fixed corner."""
+    def test_help_names_itself_in_the_collapsed_strip(self, web_client):
+        """At 56px Help is one glyph, and it names itself the way every other
+        glyph in the strip does — the shared `.rail-i` label chip, off the row's
+        own `.rail-i-label`. It needed a hand-written chip of its own only while
+        it was a circle rather than a row; being an ordinary row is what makes
+        that unnecessary."""
         css = web_client.get("/static/css/rail.css").text
-        chip = 'html[data-ui-layout="rail"] .rail-help-btn:hover .rail-i-label,'
-        assert chip in css, "the `?` chip must not be scoped to the collapsed rail"
-        # Not inside either collapse media block — those only fire at one width.
-        before_collapse = css.split("@media (min-width: 1025px)", 1)[0]
-        assert chip in before_collapse
-        body = css.split(chip, 1)[1].split("{", 1)[1].split("}", 1)[0]
-        # It has to beat the collapsed rail's blanket hide on every label.
-        assert "visibility: visible" in body
-        assert "clip-path: none" in body
+        assert ".rail-strip-only .rail-i:hover .rail-i-label" in css
+        assert ".rail-strip-only .rail-i:focus-visible .rail-i-label" in css
+        # No bespoke chip for this one control any more.
+        assert ".rail-help-btn:hover .rail-i-label" not in css
 
     def test_the_tools_row_uses_the_rails_active_class(self, web_client, admin_cookie, monkeypatch):
         """`.rail-i.on` is the rail's active treatment; `.rail-i.is-active` is
