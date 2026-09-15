@@ -800,6 +800,86 @@
         "file": "app/web/static/js/global_search.js",
         "selector": ".rail-search-empty"
       }
+    },
+    "library.sort_recently_added": {
+      "text": "Recently added",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-sort option[value=\"added_desc\"]"
+      }
+    },
+    "library.sort_oldest_first": {
+      "text": "Oldest first",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-sort option[value=\"added_asc\"]"
+      }
+    },
+    "library.sort_name_asc": {
+      "text": "Name A–Z",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-sort option[value=\"name_asc\"]"
+      }
+    },
+    "library.sort_name_desc": {
+      "text": "Name Z–A",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-sort option[value=\"name_desc\"]"
+      }
+    },
+    "library.sort_owner_asc": {
+      "text": "Owner A–Z",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-sort option[value=\"owner_asc\"]"
+      }
+    },
+    "library.sort_owner_desc": {
+      "text": "Owner Z–A",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-sort option[value=\"owner_desc\"]"
+      }
+    },
+    "library.sort_sharing_asc": {
+      "text": "Sharing A–Z",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-sort option[value=\"sharing_asc\"]"
+      }
+    },
+    "library.sort_sharing_desc": {
+      "text": "Sharing Z–A",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": "#lib-sort option[value=\"sharing_desc\"]"
+      }
+    },
+    "library.view_table": {
+      "text": "Table view",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": ".fbar-view__btn[data-view=\"table\"]"
+      }
+    },
+    "library.view_grid": {
+      "text": "Grid view",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": ".fbar-view__btn[data-view=\"grid\"]"
+      }
     }
   },
   "desktop_only": {
@@ -986,6 +1066,68 @@
       "text": "Messages",
       "vars": [],
       "rationale": "Same as chats.column_title."
+    },
+    "desktop.library_access_locked": {
+      "text": "Locked",
+      "vars": [],
+      "rationale": "Last-resort Access-cell label when a locked row carries no server label at all (spec 3.3 access model) — the server is expected to always send one, so this only guards a malformed response."
+    },
+    "desktop.library_detail_version": {
+      "text": "Version",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_tagline": {
+      "text": "Tagline",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_use_cases": {
+      "text": "Use cases",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_skills": {
+      "text": "Skills",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_agents": {
+      "text": "Agents",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_commands": {
+      "text": "Commands",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_mcp_servers": {
+      "text": "MCP servers",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_tables": {
+      "text": "Tables",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_state": {
+      "text": "State",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_detail_url": {
+      "text": "URL",
+      "vars": [],
+      "rationale": "Library detail-sheet field label (spec 3.3/5.1: \"the same fields the web detail hero shows for that kind\"). The web composes this content dynamically via JS rather than a fixed labeled string, so this is the desktop's own label for the structured field, not a verbatim web copy."
+    },
+    "desktop.library_agents_use_it_with_count": {
+      "text": "Agents use it ({count})",
+      "vars": [
+        "count"
+      ],
+      "rationale": "Composes the web label with the server-provided count into one toggle label (spec 3.3: \"Agents use it toggle with the server-provided count\") — the web renders the count as a separate badge next to the static label, which a single native toggle control cannot reproduce."
     }
   }
 }

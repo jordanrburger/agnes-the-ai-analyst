@@ -140,6 +140,11 @@ final class VocabularyTests: XCTestCase {
       ["agents.title", "rail.agents"],
       ["agents.delete", "chats.delete"],
       ["chat.attach_file", "library.upload_file"],
+      // The Library detail sheet's "Agents" field label (the agents bundled
+      // inside a plugin) is the same plain word as the Agents screen title
+      // and the rail's Agents entry — three different referents, one
+      // correct English word for each.
+      ["agents.title", "desktop_only:desktop.library_detail_agents", "rail.agents"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {
@@ -205,10 +210,6 @@ final class VocabularyTests: XCTestCase {
     "Views/ChatView.swift":
       "remove when Task 7 reworks it (spec 3.2 header/empty state); Task 9 also touches its "
         + "inspector gate",
-    "Views/MarketplaceDetailView.swift":
-      "deleted by Task 4 when LibraryView replaces it (spec 3.3/6)",
-    "Views/MarketplaceView.swift":
-      "deleted by Task 4 when LibraryView replaces it (spec 3.3/6)",
     "Views/SettingsView.swift":
       "deleted by Task 9 when DesktopSettingsView replaces it (spec 3.6/6)",
   ]
@@ -217,7 +218,7 @@ final class VocabularyTests: XCTestCase {
   /// `Vocabulary` must delete its `exempt` row AND lower this number in the
   /// same diff — the guard cannot go quietly vacuous again (fix round 1,
   /// Important 5).
-  private static let exemptCount = 10
+  private static let exemptCount = 8
 
   /// Spec 4: "views use keys, never literals." Recursively walks the whole
   /// `Sources/AgnesDesktop` tree (not just `Views/`, and not just its top

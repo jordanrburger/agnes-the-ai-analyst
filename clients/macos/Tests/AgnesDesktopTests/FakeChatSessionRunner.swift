@@ -190,6 +190,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _authLogoutCallCount = 0
   private var _authLogoutError: Error?
   private var _searchResult: Result<SearchResponse, Error> = .success(SearchResponse(groups: []))
+  private var _libraryListResult: Result<LibraryModel, Error>?
+  private var _libraryDetailResult: Result<LibraryDetail, Error>?
+  private var _libraryMutateResult: Result<LibraryRow, Error>?
+  private var _libraryQueries: [LibraryQuery] = []
 
   var sessions: [ConversationRow] {
     get { lock.withLock { _sessions } }
@@ -226,6 +230,22 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { lock.withLock { _searchResult } }
     set { lock.withLock { _searchResult = newValue } }
   }
+  var libraryListResult: Result<LibraryModel, Error>? {
+    get { lock.withLock { _libraryListResult } }
+    set { lock.withLock { _libraryListResult = newValue } }
+  }
+  var libraryDetailResult: Result<LibraryDetail, Error>? {
+    get { lock.withLock { _libraryDetailResult } }
+    set { lock.withLock { _libraryDetailResult = newValue } }
+  }
+  var libraryMutateResult: Result<LibraryRow, Error>? {
+    get { lock.withLock { _libraryMutateResult } }
+    set { lock.withLock { _libraryMutateResult = newValue } }
+  }
+  /// Every `LibraryQuery` a `libraryList` call was made with, in order —
+  /// how `LibraryBrowseModelTests` proves the toolbar's controls reach the
+  /// server rather than filtering an already-fetched page.
+  var libraryQueries: [LibraryQuery] { lock.withLock { _libraryQueries } }
 
   /// Arms the *next* `listChatSessions` call to suspend, after it has
   /// already snapshotted `sessions`/`sessionsError`, until
@@ -293,18 +313,37 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     return try AgnesCLIOutputParser.parseAuthLogout(
       "{\"server_token_revoked\": false}")
   }
-  func searchMarketplace(
-    executable: URL, query: String?, type: MarketplaceItemType?, source: MarketplaceSource?,
-    sort: MarketplaceSort, limit: Int
-  ) async throws -> MarketplaceSearchResult { MarketplaceSearchResult(items: [], total: 0) }
-  func myStack(executable: URL) async throws -> MarketplaceStackResult {
-    MarketplaceStackResult(items: [])
+  func libraryList(executable: URL, query: LibraryQuery) async throws -> LibraryModel {
+    lock.withLock { _libraryQueries.append(query) }
+    guard let result = libraryListResult else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
+    return try result.get()
   }
-  func marketplaceDetail(executable: URL, itemID: String) async throws -> MarketplaceDetail {
-    throw AgnesCLIError.invalidJSON("not used")
+  func libraryShow(executable: URL, kind: String, id: String) async throws -> LibraryDetail {
+    guard let result = libraryDetailResult else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
+    return try result.get()
   }
-  func addMarketplaceItem(executable: URL, itemID: String) async throws -> String { "" }
-  func removeMarketplaceItem(executable: URL, itemID: String) async throws -> String { "" }
+  func libraryAdd(executable: URL, kind: String, id: String) async throws -> LibraryRow {
+    guard let result = libraryMutateResult else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
+    return try result.get()
+  }
+  func libraryRemove(executable: URL, kind: String, id: String) async throws -> LibraryRow {
+    guard let result = libraryMutateResult else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
+    return try result.get()
+  }
+  func libraryUpload(executable: URL, file: URL) async throws -> LibraryRow {
+    guard let result = libraryMutateResult else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
+    return try result.get()
+  }
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage {
     throw AgnesCLIError.invalidJSON("not used")
   }

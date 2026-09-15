@@ -16,7 +16,8 @@ enum AgentRunShutdownEnvelope {
 
 /// Foundation `Process` implementation with request-scoped cancellation.
 ///
-/// Marketplace reads and an agent run may execute concurrently. A Stop action
+/// A CLI verification (`--version`) read and an agent run may execute
+/// concurrently. A Stop action
 /// addresses only the UUID assigned to that run, so a delayed SIGINT cannot
 /// hit a later or unrelated CLI process.
 final class SystemAgnesCLIProcessRunner: AgnesCLIProcessRunning, @unchecked Sendable {

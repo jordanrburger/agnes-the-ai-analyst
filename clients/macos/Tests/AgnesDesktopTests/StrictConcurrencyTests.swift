@@ -67,7 +67,6 @@ final class StrictConcurrencyTests: XCTestCase {
     "AgnesDesktopApp.swift",
     "Models/AgentMarkdown.swift",
     "Models/AgentRun.swift",
-    "Models/Marketplace.swift",
     "Services/ExecutableLocator.swift",
     "Services/SystemAgnesCLIProcessRunner.swift",
     "ViewModels/AppModel.swift",
@@ -75,8 +74,6 @@ final class StrictConcurrencyTests: XCTestCase {
     "Views/AgnesTheme.swift",
     "Views/ChatWorkspaceView.swift",
     "Views/ContentView.swift",
-    "Views/MarketplaceDetailView.swift",
-    "Views/MarketplaceView.swift",
     "Views/SettingsView.swift",
   ]
 

@@ -70,10 +70,10 @@ struct SettingsView: View {
         .disabled(model.hasActiveCLICommand)
 
         Button("Check again") {
-          Task { await model.refreshMarketplace() }
+          Task { await model.verifyCLI() }
         }
         .buttonStyle(AgnesPrimaryButtonStyle())
-        .disabled(model.hasActiveMarketplaceCommand)
+        .disabled(model.isVerifyingCLI)
       }
 
       if let path = model.resolvedExecutablePath {

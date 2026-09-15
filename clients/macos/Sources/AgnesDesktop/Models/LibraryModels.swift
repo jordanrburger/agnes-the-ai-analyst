@@ -375,3 +375,65 @@ public struct LibraryQuery: Equatable, Sendable {
     self.cursor = cursor
   }
 }
+
+extension LibrarySort {
+  /// The catalog label shown in the sort menu (spec 3.3), in the web's own
+  /// wording.
+  public var label: String {
+    switch self {
+    case .recentlyAdded: Vocabulary.librarySortRecentlyAdded
+    case .oldestFirst: Vocabulary.librarySortOldestFirst
+    case .nameAsc: Vocabulary.librarySortNameAsc
+    case .nameDesc: Vocabulary.librarySortNameDesc
+    case .ownerAsc: Vocabulary.librarySortOwnerAsc
+    case .ownerDesc: Vocabulary.librarySortOwnerDesc
+    case .sharingAsc: Vocabulary.librarySortSharingAsc
+    case .sharingDesc: Vocabulary.librarySortSharingDesc
+    }
+  }
+}
+
+// The following small value-type helpers exist purely so
+// `LibraryBrowseModel` can splice the server's authoritative row for a
+// mutation back into an already-loaded page without a whole re-fetch
+// (spec 5.2). The wire-decoded `init(from:)` above stays the only path JSON
+// ever uses; these memberwise inits are a desktop-only convenience.
+extension LibrarySection {
+  init(key: String, label: String, lede: String?, total: Int, rows: [LibraryRow]) {
+    self.key = key
+    self.label = label
+    self.lede = lede
+    self.total = total
+    self.rows = rows
+  }
+}
+
+extension LibraryTab {
+  init(key: String, label: String, sections: [LibrarySection]) {
+    self.key = key
+    self.label = label
+    self.sections = sections
+  }
+
+  func replacingSection(at index: Int, rows: [LibraryRow]) -> LibraryTab {
+    var updated = sections
+    let section = updated[index]
+    updated[index] = LibrarySection(
+      key: section.key, label: section.label, lede: section.lede, total: section.total,
+      rows: rows)
+    return LibraryTab(key: key, label: label, sections: updated)
+  }
+}
+
+extension LibraryModel {
+  // `LibraryModel` has no custom `init(from:)`, so Swift already
+  // synthesizes the memberwise initializer this file's `replacingTabs`
+  // needs — unlike `LibrarySection`/`LibraryTab` below, which declare their
+  // own decoder-only `init(from:)` and so lose the synthesized one.
+
+  func replacingTabs(_ tabs: [LibraryTab]) -> LibraryModel {
+    LibraryModel(
+      generatedFor: generatedFor, definitions: definitions, counts: counts, tabs: tabs,
+      nextCursor: nextCursor)
+  }
+}

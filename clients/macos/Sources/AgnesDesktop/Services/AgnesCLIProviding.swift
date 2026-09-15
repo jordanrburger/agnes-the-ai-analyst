@@ -6,18 +6,6 @@ import Foundation
 /// only. The UI never reads the Agnes token or calls the server directly.
 public protocol AgnesCLIProviding: Sendable {
   func version(executable: URL) async throws -> String
-  func searchMarketplace(
-    executable: URL,
-    query: String?,
-    type: MarketplaceItemType?,
-    source: MarketplaceSource?,
-    sort: MarketplaceSort,
-    limit: Int
-  ) async throws -> MarketplaceSearchResult
-  func myStack(executable: URL) async throws -> MarketplaceStackResult
-  func marketplaceDetail(executable: URL, itemID: String) async throws -> MarketplaceDetail
-  func addMarketplaceItem(executable: URL, itemID: String) async throws -> String
-  func removeMarketplaceItem(executable: URL, itemID: String) async throws -> String
   func agentUsage(executable: URL, agentSlug: String) async throws -> AgentUsage
   func runAgent(
     executable: URL,
@@ -144,55 +132,6 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
 
   public func version(executable: URL) async throws -> String {
     let output = try await run(executable: executable, arguments: ["--version"])
-    return output.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  public func searchMarketplace(
-    executable: URL,
-    query: String? = nil,
-    type: MarketplaceItemType? = nil,
-    source: MarketplaceSource? = nil,
-    sort: MarketplaceSort = .recent,
-    limit: Int = 24
-  ) async throws -> MarketplaceSearchResult {
-    var arguments = ["marketplace", "search"]
-    if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      arguments.append(query)
-    }
-    if let type {
-      arguments.append(contentsOf: ["--type", type.rawValue])
-    }
-    if let source {
-      arguments.append(contentsOf: ["--source", source.rawValue])
-    }
-    arguments.append(contentsOf: ["--sort", sort.rawValue])
-    arguments.append(contentsOf: ["--limit", String(min(max(limit, 1), 100)), "--json"])
-
-    let output = try await run(executable: executable, arguments: arguments)
-    return try AgnesCLIOutputParser.parseMarketplaceSearch(output.standardOutput)
-  }
-
-  public func myStack(executable: URL) async throws -> MarketplaceStackResult {
-    let output = try await run(executable: executable, arguments: ["my-stack", "show", "--json"])
-    return try AgnesCLIOutputParser.parseMarketplaceStack(output.standardOutput)
-  }
-
-  public func marketplaceDetail(executable: URL, itemID: String) async throws -> MarketplaceDetail {
-    let output = try await run(
-      executable: executable,
-      arguments: ["marketplace", "detail", "--json", itemID]
-    )
-    return try AgnesCLIOutputParser.parseMarketplaceDetail(output.standardOutput)
-  }
-
-  public func addMarketplaceItem(executable: URL, itemID: String) async throws -> String {
-    let output = try await run(executable: executable, arguments: ["marketplace", "add", itemID])
-    return output.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  public func removeMarketplaceItem(executable: URL, itemID: String) async throws -> String {
-    let output = try await run(
-      executable: executable, arguments: ["marketplace", "remove", itemID])
     return output.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
@@ -641,30 +580,6 @@ enum AgnesCLIOutputParser {
       pinned: value["pinned"]?.boolValue,
       archived: value["archived"]?.boolValue
     )
-  }
-
-  static func parseMarketplaceSearch(_ text: String) throws -> MarketplaceSearchResult {
-    do {
-      return try JSONDecoder().decode(MarketplaceSearchResult.self, from: Data(text.utf8))
-    } catch {
-      throw AgnesCLIError.invalidJSON(error.localizedDescription)
-    }
-  }
-
-  static func parseMarketplaceDetail(_ text: String) throws -> MarketplaceDetail {
-    do {
-      return try JSONDecoder().decode(MarketplaceDetail.self, from: Data(text.utf8))
-    } catch {
-      throw AgnesCLIError.invalidJSON(error.localizedDescription)
-    }
-  }
-
-  static func parseMarketplaceStack(_ text: String) throws -> MarketplaceStackResult {
-    do {
-      return try JSONDecoder().decode(MarketplaceStackResult.self, from: Data(text.utf8))
-    } catch {
-      throw AgnesCLIError.invalidJSON(error.localizedDescription)
-    }
   }
 
   static func parseAgentUsage(_ text: String) throws -> AgentUsage {
