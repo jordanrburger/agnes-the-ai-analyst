@@ -46,16 +46,30 @@ def _parse_error_body(r: httpx.Response) -> Any:
 
 
 def _raise_for_status(r: httpx.Response) -> None:
-    """Turn a non-success response into a V2ClientError.
+    """Turn a non-success response into a V2ClientError — or, for a 401, one
+    of the two typed credential errors (`cli/auth_errors.py`, spec §5.2).
 
     A 3xx is checked FIRST and separately: these helpers only ever guarded
     `>= 400`, so a redirect fell through to `r.json()` on an empty body and
     surfaced as `internal CLI error (JSONDecodeError)` — no status, no
     destination, no remedy. See `cli/server_moved.py` for why the redirect
     is explained rather than followed.
+
+    A 401 is where every credential fails, regardless of which endpoint this
+    client called — `agnes auth status`/`whoami`, `agnes library`, `agnes
+    chat`, and every other `/api/*` caller through this module — so it is
+    classified here, once, via `cli.auth_errors.classify_401`, instead of
+    each command re-deriving `not_signed_in` vs `credential_expired` from the
+    response body. A 403 is left as a plain `V2ClientError`: it means
+    "authenticated but not permitted" (an RBAC refusal), a different failure
+    than "this credential itself no longer works".
     """
     if is_redirect(r.status_code):
         raise V2ClientError(status_code=r.status_code, body=redirect_body(r, get_server_url()))
+    if r.status_code == 401:
+        from cli.auth_errors import classify_401
+
+        raise classify_401(_parse_error_body(r))
     if r.status_code >= 400:
         raise V2ClientError(status_code=r.status_code, body=_parse_error_body(r))
 

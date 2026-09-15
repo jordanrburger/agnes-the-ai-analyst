@@ -15,6 +15,7 @@ from typing import NoReturn
 
 import typer
 
+from cli.auth_errors import AuthError, emit
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json
 
 library_app = typer.Typer(
@@ -62,14 +63,25 @@ def _unwrap_typed_error(exc: V2ClientError) -> tuple[str, str, str | None]:
     return code, message, reason
 
 
-def _render_typed_error(exc: V2ClientError, *, as_json: bool) -> NoReturn:
-    """Print one typed CLI error and stop. Under `--json`, the top-level
-    `{"error": "<code>", "message": "..."}` shape every typed CLI error uses
-    (progress.md cross-plan contract), plus `"reason": <reason>` when the
-    server sent one (additive — a client that only reads `error`/`message`
-    is unaffected); otherwise the plain message text, with the reason (or,
-    lacking one, the code) in parentheses — see `_unwrap_typed_error`.
-    Always raises `typer.Exit` — there is no return path, only a stop."""
+def _render_typed_error(exc: V2ClientError | AuthError, *, as_json: bool) -> NoReturn:
+    """Print one typed CLI error and stop.
+
+    A 401 through `cli/v2_client.py` now arrives as `cli.auth_errors.
+    AuthError` (`NotSignedIn` / `CredentialExpired`, spec §5.2/§5.8) rather
+    than a plain `V2ClientError` — routed here through the SAME renderer
+    (`cli.auth_errors.emit`) every other typed-error command uses, so the
+    credential vocabulary is defined once and cannot drift between `agnes
+    auth`, `agnes library` and `agnes chat`.
+
+    For every other error, under `--json` the top-level `{"error": "<code>",
+    "message": "..."}` shape every typed CLI error uses (progress.md
+    cross-plan contract), plus `"reason": <reason>` when the server sent one
+    (additive — a client that only reads `error`/`message` is unaffected);
+    otherwise the plain message text, with the reason (or, lacking one, the
+    code) in parentheses — see `_unwrap_typed_error`. Always raises
+    `typer.Exit` — there is no return path, only a stop."""
+    if isinstance(exc, AuthError):
+        emit(exc, as_json=as_json)
     code, message, reason = _unwrap_typed_error(exc)
     if as_json:
         body: dict = {"error": code, "message": message}
@@ -117,7 +129,7 @@ def library_list(
         params["cursor"] = cursor
     try:
         body = api_get_json("/api/library", **params)
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_typed_error(exc, as_json=as_json)
 
     if as_json:
@@ -166,7 +178,7 @@ def library_show(
     """Show one Library row — its detail fields and what your agents can do with it."""
     try:
         body = api_get_json(f"/api/library/{kind}/{item_id}")
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_typed_error(exc, as_json=as_json)
 
     if as_json:
@@ -195,7 +207,7 @@ def _membership(kind: str, item_id: str, *, adding: bool, as_json: bool) -> None
     path = f"/api/library/{kind}/{item_id}/membership"
     try:
         body = api_post_json(path, {}) if adding else api_delete(path)
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_typed_error(exc, as_json=as_json)
 
     if as_json:

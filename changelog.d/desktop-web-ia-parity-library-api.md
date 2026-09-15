@@ -49,6 +49,23 @@
   from, so the page, `GET /api/v1/agents`, and `agnes agent list --json`
   can never disagree about whether an agent is ready, whose it is, or why a
   PAT caller cannot edit or delete it from here.
+- **`agnes auth status [--json]`** — a narrow, never-failing read of this
+  machine's sign-in state (signed in, as which account/credential, until
+  when), distinct from `whoami`'s fuller identity payload and non-zero exit
+  on a rejected credential (spec §5.8). See `docs/HEADLESS_USAGE.md`.
+- **`agnes auth logout` gains `--json`** and now best-effort revokes the
+  stored token on the server before clearing it locally, reporting both
+  outcomes (`{"signed_out": true, "server_token_revoked": <bool>}`); the
+  local sign-out is unconditional even when the server-side revoke cannot
+  be confirmed.
+- **`cli/auth_errors.py`** — the one shared typed-error vocabulary for a
+  rejected or missing credential (`not_signed_in` / `credential_expired`,
+  spec §5.2), raised directly by `cli/v2_client.py` for every 401 and
+  rendered identically by `agnes auth`, `agnes library` and `agnes chat`.
+  The "no credential arrived at all" literal is now a single constant
+  (`src/auth_error_literals.py`) shared between the server
+  (`app/auth/dependencies.py`) and the CLI, so the two classifications
+  cannot drift apart silently.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

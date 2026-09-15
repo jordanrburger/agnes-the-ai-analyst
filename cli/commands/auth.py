@@ -1,10 +1,12 @@
-"""Auth commands — agnes login, agnes logout, agnes whoami, agnes auth import-token."""
+"""Auth commands — agnes login, agnes logout, agnes whoami, agnes auth status,
+agnes auth import-token."""
 
 import socket
 
 import httpx
 import typer
 
+from cli.auth_errors import AuthError, NotSignedIn, emit
 from cli.client import api_post
 from cli.config import (
     clear_token,
@@ -16,6 +18,7 @@ from cli.config import (
     save_token,
 )
 from cli.server_moved import is_redirect, moved_server_message
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 
 auth_app = typer.Typer(help="Authentication commands")
 
@@ -232,11 +235,73 @@ def login(
     typer.echo(f"Logged in as {data['email']} (token valid until {expires}).")
 
 
+def _revoke_server_token() -> bool:
+    """Best-effort server-side revocation of the CLI's OWN stored token.
+
+    Every token this CLI ever stores (browser loopback login, `--password`
+    login, `import-token`) is minted through `app.api.tokens.mint_pat`
+    (`app/api/tokens.py`), so its JWT `jti` claim IS the PAT row id
+    (`token_id=token_id` — same identifier `DELETE /auth/tokens/{token_id}`
+    revokes). Decoding it locally (no signature verification needed — we
+    only need the claim, and the signing secret never leaves the server) is
+    enough to find "our own" token without listing every token the account
+    owns.
+
+    Returns ``True`` only on a confirmed 204 revocation. ``False`` for every
+    other outcome — no token, an undecodable token, a 404 (already revoked,
+    or predates PATs), or an unreachable server — so `logout` can report
+    what actually happened server-side instead of assuming success.
+    Clearing the LOCAL token file is `logout`'s job either way: a failed
+    server-side revoke must never block the local sign-out.
+    """
+    token = get_token()
+    if not token:
+        return False
+    try:
+        import jwt as pyjwt
+
+        claims = pyjwt.decode(token, options={"verify_signature": False})
+        token_id = claims.get("jti")
+    except Exception:
+        return False
+    if not token_id:
+        return False
+    try:
+        from cli.client import api_delete
+
+        resp = api_delete(f"/auth/tokens/{token_id}")
+    except Exception:
+        return False
+    return resp.status_code == 204
+
+
 @auth_app.command()
-def logout():
-    """Clear stored token."""
+def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Clear stored token, and best-effort revoke it on the server.
+
+    The LOCAL token file is always cleared — that is what makes this
+    machine "signed out". The server-side revoke (`_revoke_server_token`)
+    is best-effort on top of that: it only succeeds when the stored
+    credential is a PAT this server still recognizes, so its failure never
+    blocks the local sign-out, only changes what is reported.
+    """
+    revoked = _revoke_server_token()
     clear_token()
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps({"signed_out": True, "server_token_revoked": revoked}, indent=2))
+        return
     typer.echo("Logged out.")
+    if revoked:
+        typer.echo("Server-side token revoked.")
+    else:
+        typer.echo(
+            "Note: could not confirm server-side token revocation "
+            "(no token, unreachable server, or already revoked) — "
+            "the token may still work until it expires.",
+            err=True,
+        )
 
 
 def _fetch_external_identity():
@@ -255,19 +320,25 @@ def _fetch_external_identity():
 
 
 #: Shared short timeout for the best-effort local reads in this module
-#: (`agnes whoami`, `agnes status --json`'s `_identity_for_status`) — a
-#: command that is otherwise pure local inspection must not block on a
-#: hung/overloaded server for the library default of 30s (task-7-review
-#: I-4). Mirrors `_fetch_external_identity`'s own 5.0 below.
+#: (`agnes whoami`, `agnes status --json`'s `_identity_for_status`,
+#: `agnes auth status`) — a command that is otherwise pure local inspection
+#: must not block on a hung/overloaded server for the library default of
+#: 30s (task-7-review I-4). Mirrors `_fetch_external_identity`'s own 5.0
+#: below.
 BEST_EFFORT_TIMEOUT = 5.0
 
 
 def _fetch_me() -> dict:
     """The caller's identity + this instance's offering, from ``GET /api/me``
-    (spec §5.5). Raises ``V2ClientError`` (the CLI's typed-error shape) on
-    any non-2xx response — unlike ``_fetch_external_identity``, whoami's
-    primary body is not optional, so a failed fetch must surface as a
-    failure rather than silently degrading."""
+    (spec §5.5). Raises ``cli.auth_errors.NotSignedIn`` when no local token
+    exists at all, or a typed error (``NotSignedIn`` / ``CredentialExpired``
+    from ``cli.v2_client``'s ``_raise_for_status``, or plain
+    ``V2ClientError`` for any other non-2xx status) on the HTTP call itself
+    — unlike ``_fetch_external_identity``, whoami's primary body is not
+    optional, so a failed fetch must surface as a failure rather than
+    silently degrading."""
+    if not get_token():
+        raise NotSignedIn()
     from cli.v2_client import api_get_json
 
     return api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
@@ -322,14 +393,24 @@ def _classify_401(exc) -> tuple[str, str]:
     (spec §5.2 vocabulary: `not_signed_in` / `credential_expired`) so a
     caller (the desktop, a script) reacts to one code instead of parsing
     prose. `not_signed_in` only when the server itself says no credential
-    arrived at all (`"Missing or invalid Authorization header"` —
-    `app/auth/dependencies.py`); a token WAS sent here (the `get_token()`
-    gate above already refused an empty one), so every other rejection —
-    revoked, expired, wrong account/instance, unrecognized — is
-    `credential_expired`: the caller had a credential and it no longer
-    works, fixed the same way either way (sign in again)."""
+    arrived at all (`MISSING_AUTH_HEADER_DETAIL` — the SAME constant
+    `app/auth/dependencies.py` raises with, imported from
+    `src/auth_error_literals.py` so this and the server-side literal cannot
+    drift apart); a token WAS sent here (the `get_token()` gate above
+    already refused an empty one), so every other rejection — revoked,
+    expired, wrong account/instance, unrecognized — is `credential_expired`:
+    the caller had a credential and it no longer works, fixed the same way
+    either way (sign in again).
+
+    Kept alongside `cli.auth_errors.classify_401` (which `cli/v2_client.py`
+    now raises directly for every 401 it sees) for the handful of call
+    sites — this whoami() path included — that catch a plain
+    `V2ClientError` constructed directly (e.g. in tests) rather than one
+    routed through `_raise_for_status`. Both read the exact same literal, so
+    the two codepaths cannot classify the same body two different ways.
+    """
     detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
-    if detail == "Missing or invalid Authorization header":
+    if detail == MISSING_AUTH_HEADER_DETAIL:
         return "not_signed_in", "Not signed in. Run: agnes login"
     return "credential_expired", "Your Agnes credential is no longer valid. Run: agnes login"
 
@@ -375,9 +456,17 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     body: dict | None = None
     try:
         body = _fetch_me()
+    except AuthError as exc:
+        # `_fetch_me` (or `cli.v2_client`'s `_raise_for_status`, via
+        # `api_get_json`) already classified this — a REACHABLE server's
+        # 401, or a locally-detected missing token. Same renderer every
+        # typed-error command uses (spec §5.8).
+        emit(exc, as_json=as_json)
     except V2ClientError as exc:
-        # A REACHABLE server rejected the credential — report its verdict,
-        # never the stale local decode below.
+        # A REACHABLE server rejected the credential in some OTHER shape
+        # (kept for callers that construct `V2ClientError` directly — see
+        # `_classify_401`'s docstring) — report its verdict, never the stale
+        # local decode below.
         if exc.status_code in (401, 403):
             code, message = _classify_401(exc)
             _emit_typed_error(code, message, as_json=as_json)
@@ -450,6 +539,99 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     except (jwt.exceptions.PyJWTError, ValueError):
         typer.echo("Invalid token. Run: agnes login")
         raise typer.Exit(1)
+
+
+def _auth_status_payload() -> dict:
+    """The local + server view of this machine's sign-in state (spec §5.8).
+
+    No token at all: `signed_in: False`, everything else `None` — a purely
+    local read, no HTTP call.
+
+    A token exists: `signed_in: True` (a stored token IS this machine's
+    sign-in state, even before we know whether the server still honors it —
+    matching the desktop's "Sign in to Agnes" screen, which distinguishes
+    "no credential" from "credential rejected" via the SEPARATE typed-error
+    codes any other command surfaces, not via this field). `credential` /
+    `account_id` / `instance_id` come from `GET /api/me` when it succeeds;
+    `expires_at` is always the LOCAL JWT `exp` claim (`cli.token_status`,
+    the same decode-without-verify `whoami`'s offline fallback and the
+    proactive-renewal nudge already use — the server has no separate
+    "expires_at" field on `/api/me` to prefer). A server that cannot be
+    reached (`_fetch_me` raising anything other than a definitive rejection)
+    still yields `signed_in: True` — a locally-present token is not
+    downgraded to "signed out" by a network problem — but `credential` /
+    `account_id` / `instance_id` stay `None` rather than a guess.
+    """
+    from cli.token_status import decode_expiry
+
+    token = get_token()
+    if not token:
+        return {
+            "signed_in": False,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": None,
+        }
+
+    expires_at = decode_expiry(token)
+    expires_at_iso = expires_at.isoformat() if expires_at else None
+
+    try:
+        body = _fetch_me()
+    except AuthError:
+        # The server reached a verdict: this credential no longer works.
+        return {
+            "signed_in": False,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": expires_at_iso,
+        }
+    except Exception:
+        # Unreachable (timeout, DNS failure, connection refused) or some
+        # other non-auth failure — a locally-present token still counts as
+        # "signed in"; never guess the fields we could not confirm.
+        return {
+            "signed_in": True,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": expires_at_iso,
+        }
+
+    return {
+        "signed_in": True,
+        "credential": body.get("credential"),
+        "account_id": body.get("account_id"),
+        "instance_id": (body.get("instance") or {}).get("id"),
+        "expires_at": expires_at_iso,
+    }
+
+
+@auth_app.command("status")
+def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Whether this machine is signed in, as which account, until when.
+
+    Unlike `whoami`, a server that cannot be reached or rejects the stored
+    credential is NOT an error here — `status` reports the state, including
+    "signed out", with exit code 0 either way (spec §5.8). Reach for
+    `whoami` when you need the full identity payload (name, features,
+    journey) or want a non-zero exit on a rejected credential.
+    """
+    payload = _auth_status_payload()
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps(payload, indent=2, default=str))
+        return
+    if not payload["signed_in"]:
+        typer.echo("Signed in: no   (run: agnes auth login)")
+        return
+    typer.echo(f"Signed in : yes ({payload['credential'] or 'unknown'})")
+    typer.echo(f"Account   : {payload['account_id'] or 'unknown'}")
+    typer.echo(f"Instance  : {payload['instance_id'] or 'unknown'}")
+    typer.echo(f"Expires   : {payload['expires_at'] or 'never'}")
 
 
 @auth_app.command("import-token")

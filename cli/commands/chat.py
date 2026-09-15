@@ -47,6 +47,7 @@ from typing import Any
 import typer
 from typer.core import TyperGroup
 
+from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
 from cli.error_render import render_error
@@ -171,7 +172,7 @@ def chat_suggestions(
     """
     try:
         body = api_get_json("/api/chat/suggestions")
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         # Reuses the chat-route error unwrap (`_unwrap_chat_error`, defined
         # below) rather than a second copy: a failed fetch must read as a
         # failure, never as "zero suggestions" (see the empty-list branch
@@ -843,9 +844,17 @@ def _unwrap_chat_error(exc: V2ClientError) -> tuple[str, str, str | None]:
     return "request_failed", str(exc), None
 
 
-def _render_chat_error(exc: V2ClientError, *, as_json: bool) -> None:
+def _render_chat_error(exc: V2ClientError | AuthError, *, as_json: bool) -> None:
     """Unwrap and print a server-raised chat error, then stop. Always raises
-    `typer.Exit` — there is no return path."""
+    `typer.Exit` — there is no return path.
+
+    A 401 through `cli/v2_client.py` now arrives as `cli.auth_errors.
+    AuthError` (`NotSignedIn` / `CredentialExpired`, spec §5.2/§5.8) rather
+    than a plain `V2ClientError` — routed here through the SAME renderer
+    (`cli.auth_errors.emit`) `agnes auth`/`agnes library` use, so the
+    credential vocabulary cannot drift between the three surfaces."""
+    if isinstance(exc, AuthError):
+        emit(exc, as_json=as_json)
     code, message, reason = _unwrap_chat_error(exc)
     _typed_error(code, message, as_json=as_json, reason=reason)
 
@@ -857,7 +866,7 @@ def _mutate(as_json: bool, fn, summary) -> None:
     intent."""
     try:
         body = fn()
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
     if as_json:
@@ -935,7 +944,7 @@ def chat_sessions(
         params["cursor"] = cursor
     try:
         body = api_get_json("/api/chat/sessions", **params)
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
     if as_json:
@@ -1064,7 +1073,7 @@ def chat_sessions_delete(
     if permanent:
         try:
             row = _find_session_row(chat_id)
-        except V2ClientError as exc:
+        except (V2ClientError, AuthError) as exc:
             _render_chat_error(exc, as_json=as_json)
             return
         if row is None:
@@ -1087,7 +1096,7 @@ def chat_sessions_delete(
         path = f"/api/chat/sessions/{chat_id}"
     try:
         body = api_delete(path)
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
     if as_json:
@@ -1127,7 +1136,7 @@ def chat_sessions_files_list(
     """Files in this conversation's workspace — the web's Files drawer."""
     try:
         body = api_get_json(f"/api/chat/sessions/{chat_id}/files")
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
     if as_json:
@@ -1165,7 +1174,7 @@ def chat_sessions_files_download(
         return
     try:
         written = api_get_stream(f"/api/chat/sessions/{chat_id}/files/download", str(dest), path=file_id)
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
     if as_json:
@@ -1350,7 +1359,7 @@ def chat_transcript(
     """
     try:
         session_row = _find_session_row(chat_id)
-    except V2ClientError as exc:
+    except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
     title = (session_row or {}).get("title") or UNTITLED_CHAT_LABEL
@@ -1363,7 +1372,7 @@ def chat_transcript(
             params["cursor"] = cursor
         try:
             body = api_get_json(f"/api/chat/sessions/{chat_id}/messages", **params)
-        except V2ClientError as exc:
+        except (V2ClientError, AuthError) as exc:
             _render_chat_error(exc, as_json=as_json)
             return
         page, cursor = _paged_rows(body, "messages")
