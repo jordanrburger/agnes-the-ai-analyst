@@ -28,6 +28,106 @@ from app.web import vocabulary
 logger = logging.getLogger(__name__)
 
 
+# Artifact type facets for the /artefacts toolbar filter. A single-file
+# artifact filters by its file's kind (so "Images", "Spreadsheets" etc. group
+# naturally); a multi-file artifact is always a "Collection". Keys are stable
+# filter tokens (emitted as data-type); labels are what the dropdown shows.
+_ARTEFACT_TYPE_FACETS: dict[str, tuple[str, str]] = {
+    "pdf": ("pdf", "PDF"),
+    "doc": ("document", "Document"),
+    "docx": ("document", "Document"),
+    "txt": ("document", "Document"),
+    "md": ("document", "Document"),
+    "rtf": ("document", "Document"),
+    "odt": ("document", "Document"),
+    "csv": ("spreadsheet", "Spreadsheet"),
+    "tsv": ("spreadsheet", "Spreadsheet"),
+    "xls": ("spreadsheet", "Spreadsheet"),
+    "xlsx": ("spreadsheet", "Spreadsheet"),
+    "ods": ("spreadsheet", "Spreadsheet"),
+    "ppt": ("presentation", "Presentation"),
+    "pptx": ("presentation", "Presentation"),
+    "png": ("image", "Image"),
+    "jpg": ("image", "Image"),
+    "jpeg": ("image", "Image"),
+    "gif": ("image", "Image"),
+    "svg": ("image", "Image"),
+    "webp": ("image", "Image"),
+    "heic": ("image", "Image"),
+    "json": ("data", "Data"),
+    "ndjson": ("data", "Data"),
+    "parquet": ("data", "Data"),
+}
+
+
+def _file_ext(first_file: dict | None) -> str:
+    """Lowercased extension for a stored file, from its recorded ``file_type`` or
+    else from its filename. "" when neither carries one."""
+    if not first_file:
+        return ""
+    ext = (first_file.get("file_type") or "").lower().lstrip(".")
+    if not ext:
+        fn = first_file.get("filename") or ""
+        ext = fn.rsplit(".", 1)[-1].lower() if "." in fn else ""
+    return ext
+
+
+def _artefact_type(file_count: int, first_file: dict | None) -> tuple[str, str]:
+    """(filter_key, label) for the type facet. Multi-file → Collection; a lone
+    file → its extension's facet, falling back to a generic File."""
+    if file_count != 1 or not first_file:
+        return ("collection", "Collection")
+    return _ARTEFACT_TYPE_FACETS.get(_file_ext(first_file), ("file", "File"))
+
+
+def _artefact_format(first_file: dict | None) -> str:
+    """The file's FORMAT as the Library's Name cell shows it — "PNG", "SVG",
+    "PDF". This is what a file row prints where every other kind prints a
+    description: for a file, "A private file — searchable by your agents." was
+    boilerplate identical on every row, while the format is the one fact about a
+    file the name may not already carry.
+
+    Deliberately the concrete format, not `_artefact_type`'s facet label: the
+    facet buckets svg/png/heic all as "Image", which the row's own glyph already
+    conveys. "" when there is no extension to read, so the caller can fall back
+    to the description rather than print an empty line. Bounded to a plausible
+    extension (short, alphanumeric) so a dotted filename can't push an arbitrary
+    slice of itself into the cell."""
+    ext = _file_ext(first_file)
+    return ext.upper() if ext and len(ext) <= 8 and ext.isalnum() else ""
+
+
+# What a file's extraction state is CALLED on a Library row. `indexed` is
+# deliberately absent: a healthy file is the overwhelming majority, and a row
+# that says "indexed" on every line spends the slot on the one value that
+# carries no information. Absence means fine; a label means look.
+_INGEST_LABELS = {
+    "pending": "Not indexed yet",
+    "processing": "Indexing",
+    "needs_review": "Needs review",
+    "rejected": "Not indexed",
+}
+
+
+def _ingest_label(f: dict | None) -> str:
+    """The row-level note for a file whose text your agents cannot search yet."""
+    if not f:
+        return ""
+    return _INGEST_LABELS.get(f.get("processing_status") or "", "")
+
+
+def _human_size(n: int) -> str:
+    """Format bytes as a short human string. Mirrors the format used on
+    the marketplace card meta line."""
+    if not n:
+        return "0 B"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024:
+            return f"{n:.1f} {unit}".replace(".0 ", " ")
+        n /= 1024
+    return f"{n:.1f} PB"
+
+
 _SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
     "approved": ("workspace", "Everyone"),
     "pending": ("private", "In review"),
@@ -446,12 +546,28 @@ REASON_ADMIN_ONLY = "admin_only"
 REASON_UNSUPPORTED_KIND = "unsupported_kind"
 REASON_INTERACTIVE_SESSION_REQUIRED = "interactive_session_required"
 
-#: Backing service per kind — normative for `agnes library add|remove` (spec
-#: 5.1) and for this extraction. `add`/`remove` are (method, path-template) or
-#: None when the kind has no membership action at all. Keyed by the row's OWN
-#: `type_key` (the Library's own vocabulary — see `_library_row_base`), which
-#: matches every kind here except artifacts, whose row-level `kind` is the
-#: legacy "artifact" while its `type_key` (and this table's key) is "files".
+#: The Library's own row vocabulary (`type_key`, from `_library_row_base`)
+#: is not the spec's wire `kind`: every kind matches except agent templates,
+#: whose `type_key` is the ambiguous `"agent"` (spec 5.1: *"`kind`
+#: distinguishes `agent_template` from a runnable agent (which never appears
+#: in Library)"* — `"agent"` is exactly the spelling that must not be
+#: ambiguous). Computed once per row and reused by every structured block
+#: and by `LIBRARY_DISPATCH`'s own keys below, so the wire value, the
+#: dispatch lookup and `key`/`backing` can never name three different kinds
+#: for the same row.
+_WIRE_KIND_OVERRIDES = {"agent": "agent_template"}
+
+
+def _wire_kind_for(type_key: str) -> str:
+    return _WIRE_KIND_OVERRIDES.get(type_key, type_key)
+
+
+#: Backing service per wire kind — normative for `agnes library add|remove`
+#: (spec 5.1) and for this extraction. `add`/`remove` are (method,
+#: path-template) or None when the kind has no membership action at all.
+#: Keyed by the WIRE kind (`_wire_kind_for`), matching the spec's own
+#: dispatch table exactly — `"agent_template"`, not the row's internal
+#: `type_key` spelling `"agent"`.
 LIBRARY_DISPATCH: dict[str, dict] = {
     "data_package": {
         "service": "stack",
@@ -484,7 +600,7 @@ LIBRARY_DISPATCH: dict[str, dict] = {
         "add": ("POST", "/api/marketplace/curated/{marketplace_id}/{plugin_name}/install"),
         "remove": ("DELETE", "/api/marketplace/curated/{marketplace_id}/{plugin_name}/install"),
     },
-    "agent": {
+    "agent_template": {
         "service": "marketplace",
         "add": ("POST", "/api/store/entities/{id}/install"),
         "remove": ("DELETE", "/api/store/entities/{id}/install"),
@@ -534,17 +650,31 @@ def _sharing_block(row: dict) -> dict:
     return {"kind": "private", "label": row.get("visibility_label") or "Private"}
 
 
-def _access_block(row: dict, auth: AuthContext) -> dict:
+def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
     """The Access cell as structured data (spec 5.1, decision 4).
 
     Derived from the SAME `stack_*` fields the template renders, so the pill a
     reader sees and the `actions` a client acts on cannot disagree. Keyed by
-    `type_key` (see `LIBRARY_DISPATCH`'s own docstring for why, not the
-    row's legacy `kind` field).
+    `wire_kind` (`_wire_kind_for` — see `LIBRARY_DISPATCH`'s own docstring
+    for why, not the row's legacy `type_key`/`kind` fields).
+
+    `auth` narrows the answer for a credential that cannot actually perform
+    the mutation: an agent-scoped run (`CREDENTIAL_AGENT_PAT`) is a
+    RESTRICTION of its owner's authority (C2.2) with no browser and no
+    interactive session behind it, so it must never appear able to change
+    the OWNER's Library membership on its own initiative — the same "never
+    an elevation, and no ambient authority to act for the human" rule
+    `AuthContext.build_auth_context` already applies to admin status. A
+    stack-scoped or full-surface PAT (`agnes init`'s own default credential,
+    and the CLI's `agnes library add`) performs these same mutations
+    routinely today and is NOT narrowed here — principle 3's "documented,
+    tested subset" is about credentials that genuinely cannot act, not
+    every credential short of a browser session.
     """
-    kind = row.get("type_key")
+    from app.auth_context import CREDENTIAL_AGENT_PAT
+
     member = bool(row.get("stack_state") == "in_stack")
-    dispatch = LIBRARY_DISPATCH.get(kind)
+    dispatch = LIBRARY_DISPATCH.get(wire_kind)
     # A row's own `requirement` field defaults to "optional" even for kinds
     # with no admin-set tier at all (files, skills, agent templates) — so
     # "required" always means a real admin mandate, but "optional" alone
@@ -559,6 +689,9 @@ def _access_block(row: dict, auth: AuthContext) -> dict:
     if dispatch is None or dispatch.get("add") is None:
         add = {"available": False, "reason": REASON_UNSUPPORTED_KIND, "label": None}
         remove = {"available": False, "reason": REASON_UNSUPPORTED_KIND, "label": None}
+    elif auth.credential == CREDENTIAL_AGENT_PAT:
+        add = {"available": False, "reason": REASON_INTERACTIVE_SESSION_REQUIRED, "label": None}
+        remove = {"available": False, "reason": REASON_INTERACTIVE_SESSION_REQUIRED, "label": None}
     else:
         add = (
             {"available": False, "reason": REASON_ALREADY_MEMBER, "label": None}
@@ -617,6 +750,110 @@ class LibraryQuery:
     cursor: str | None = None
 
 
+class UnsupportedLibraryQueryError(ValueError):
+    """`LibraryQuery.filters`/`.sort` named something outside the closed
+    vocabulary. Raised rather than silently ignored (ruling c, fix round 1)
+    — a caller that believes it filtered/sorted and got unfiltered,
+    unsorted data back is a correctness bug, not a graceful degradation.
+    Task 2's API/CLI layer turns this into a typed 400."""
+
+
+@dataclass(frozen=True)
+class LibraryRowModel:
+    """One Library row for two audiences at once (ruling b, fix round 1).
+
+    `wire` holds EXACTLY the spec 5.1 row fields (`key`, `kind`, `id`,
+    `backing`, `name`, `description`, `owner`, `sharing`, `access`,
+    `detail_path`) — what Task 2's API serializer emits to a PAT/CLI caller,
+    and no more. `page` holds everything else: the template-only vocabulary
+    (`stack_endpoint`, `stack_body`, `owner_key`, the legacy `kind` field,
+    `search`, `children`, ...) that `library_page` needs to render
+    `library.html` unchanged, and that Task 2's serializer must never
+    forward to a caller who only asked for the Library.
+    """
+
+    wire: dict
+    page: dict
+
+
+#: The Library's own row vocabulary, in the shape `_owner_block`,
+#: `_sharing_block` and `_access_block` all key on. Reused here so the
+#: `query`/`filters`/`sort`/`in_stack` predicates below read the identical
+#: fields the structured blocks and the template already agree on, rather
+#: than a second, possibly-drifting reading of "is this row a member".
+def _row_matches_text(c: dict, text: str) -> bool:
+    """Case-insensitive substring match on name/description (spec 5.1
+    `query`)."""
+    if not text:
+        return True
+    needle = text.lower()
+    return needle in (c.get("title") or "").lower() or needle in (c.get("description") or "").lower()
+
+
+#: `filters` closed vocabulary (spec 5.1): `kind=<k>` (the wire kind —
+#: `_wire_kind_for`), `not_added` (stack_state != in_stack), `yours`
+#: (the caller's own — mine or shared_by_me), `shared` (came from
+#: someone/something else — shared_with_me or admin_visible).
+def _row_matches_filter(c: dict, token: str) -> bool:
+    if token == "not_added":
+        return c.get("stack_state") != "in_stack"
+    if token == "yours":
+        return c.get("ownership") in ("mine", "shared_by_me")
+    if token == "shared":
+        return c.get("ownership") in ("shared_with_me", "admin_visible")
+    if token.startswith("kind="):
+        return c.get("_wire_kind") == token.split("=", 1)[1]
+    raise UnsupportedLibraryQueryError(f"unsupported_filter:{token}")
+
+
+#: `sort` closed vocabulary (spec 5.1 / the desktop-plan cross-plan
+#: contract in progress.md): exactly these eight keys, nothing else.
+_SORT_KEY_FNS: dict[str, Any] = {
+    "recently_added": lambda c: c.get("added_iso") or "",
+    "oldest_first": lambda c: c.get("added_iso") or "",
+    "name_asc": lambda c: (c.get("title") or "").lower(),
+    "name_desc": lambda c: (c.get("title") or "").lower(),
+    "owner_asc": lambda c: (c.get("owner_label") or "").lower(),
+    "owner_desc": lambda c: (c.get("owner_label") or "").lower(),
+    "sharing_asc": lambda c: (c.get("visibility_label") or "").lower(),
+    "sharing_desc": lambda c: (c.get("visibility_label") or "").lower(),
+}
+_SORT_REVERSE: dict[str, bool] = {
+    "recently_added": True,
+    "oldest_first": False,
+    "name_asc": False,
+    "name_desc": True,
+    "owner_asc": False,
+    "owner_desc": True,
+    "sharing_asc": False,
+    "sharing_desc": True,
+}
+
+
+def _sort_rows(rows: list, sort: str | None) -> list:
+    if sort is None:
+        return rows
+    if sort not in _SORT_KEY_FNS:
+        raise UnsupportedLibraryQueryError(f"unsupported_sort:{sort}")
+    return sorted(rows, key=_SORT_KEY_FNS[sort], reverse=_SORT_REVERSE[sort])
+
+
+def _build_wire(c: dict) -> dict:
+    """The spec 5.1 row, and nothing else — see `LibraryRowModel`."""
+    return {
+        "key": c["key"],
+        "kind": c["_wire_kind"],
+        "id": c["id"],
+        "backing": c["backing"],
+        "name": c["title"],
+        "description": c["description"],
+        "owner": c["owner"],
+        "sharing": c["sharing"],
+        "access": c["access"],
+        "detail_path": c["detail_path"],
+    }
+
+
 def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> dict:
     """Everything the Library page (and, later, `GET /api/library`) renders.
 
@@ -644,13 +881,10 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         build_artefact_access_context,
         collection_visibility,
     )
-    from app.services.journey import mark_journey
     from app.web.router import (
         _LIBRARY_COLLECTIONS_FETCH_CAP,
         _LIBRARY_ENTITY_FACET_LIMIT,
         _LIBRARY_FOLDER_PEEK,
-        _artefact_format,
-        _artefact_type,
         _catalog_card_upload,
         _data_apps_nav_enabled,
         _entity_facet_spec,
@@ -659,7 +893,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _glossary_count_label,
         _glossary_terms_count,
         _has_readable_semantic_model,
-        _ingest_label,
     )
     from src.repositories import (
         corpus_files_repo,
@@ -674,7 +907,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         users_repo,
     )
 
-    uid = auth.user.get("id") or ""
+    uid = auth.account_id
+    # A restricted principal (`AgentPrincipal`, ...) has no `.get()` at
+    # all; the few reads below want SOME dict-shaped user for a
+    # downstream RBAC/visibility helper's own signature, and the
+    # caller's resolved id/email is the correct substitute either way.
+    _user_for_reads = auth.user if isinstance(auth.user, dict) else {"id": auth.account_id, "email": auth.email}
     ct = ResourceType.COLLECTION.value
     # Artefacts get admin god-mode (see the handler docstring); the
     # grant-backed kinds below do not, so this is read ONCE here and reused
@@ -704,13 +942,10 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         if label not in _load_errors:
             _load_errors.append(label)
 
-    # The onboarding step is literally "Explore your Library" — so looking at it
-    # completes it. It used to need a click on the checklist row instead, which
-    # made the row a box to tick rather than a thing to do: someone who had spent
-    # ten minutes in here still had it listed as outstanding. Best-effort and
-    # swallowed (see app/services/journey.py) — a bookkeeping write must never
-    # fail a page render.
-    mark_journey(uid, explored_stack=True)
+    # The onboarding "Explore your Library" bookkeeping write moved to
+    # `library_page` (app/web/router.py) — a model builder shared with a
+    # read-only CLI listing and an API poll (Task 2) must not have a side
+    # effect merely for being called. See `library_page`'s own comment.
 
     access_ctx = build_artefact_access_context(uid)
     granted_to_me = access_ctx.granted_to_me
@@ -813,7 +1048,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
                 _fact_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
-                _fact_counts = facts_repo_.count_visible_facts_for_collections(auth.user, _visible_ids)
+                _fact_counts = facts_repo_.count_visible_facts_for_collections(_user_for_reads, _visible_ids)
         except Exception as e:
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
@@ -1843,7 +2078,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _model_count = 0
 
         try:
-            _accessible = get_accessible_tables(auth.user)
+            _accessible = get_accessible_tables(_user_for_reads)
             _allowed = None if _accessible is None else set(_accessible)
             _visible_metrics = [m for m in metric_repo().list() if _first_inaccessible_table(m, _allowed) is None]
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
@@ -1898,8 +2133,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # docstring is explicit that a page paying for `_can_read_model`
         # twice is the #1707 bug.
         try:
-            _model_rows = readable_semantic_model_rows(auth.user, conn, surface="/library")
-            _has_readable_model = _has_readable_semantic_model(auth.user, conn, surface="/library", rows=_model_rows)
+            _model_rows = readable_semantic_model_rows(_user_for_reads, conn, surface="/library")
+            _has_readable_model = _has_readable_semantic_model(_user_for_reads, conn, surface="/library", rows=_model_rows)
             _model_count = len({str(r.get("slug") or "") for r in _model_rows})
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
             logger.warning("/library: could not resolve a readable semantic model: %s", e)
@@ -2019,18 +2254,19 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # instead of guessing from the template vocabulary. Deliberately NOT
         # touching `c["kind"]` — that field is the template's own legacy
         # vocabulary (e.g. "artifact" for a row whose `type_key` is "files")
-        # and `data-kind="{{ c.kind }}"` renders it verbatim; the spec's
-        # `kind` (== `type_key`, the LIBRARY_DISPATCH key) is exactly
-        # `type_key`, already present on every row, so no second attribute
-        # is needed for it.
+        # and `data-kind="{{ c.kind }}"` renders it verbatim. The wire kind
+        # (`_wire_kind_for`) is its own field, computed once here and reused
+        # by every structured block below — see that function's docstring
+        # for why `type_key` alone is NOT the spec's `kind`.
+        _wk = _wire_kind_for(c["type_key"])
         c["owner"] = _owner_block(c)
         c["sharing"] = _sharing_block(c)
-        c["access"] = _access_block(c, auth)
-        _dispatch_kind = c["type_key"]
-        c["key"] = f"{_dispatch_kind}:{c['id']}"
-        _dispatch = LIBRARY_DISPATCH.get(_dispatch_kind)
-        c["backing"] = {"service": _dispatch["service"] if _dispatch else None, "type": _dispatch_kind}
+        c["access"] = _access_block(c, auth, wire_kind=_wk)
+        c["key"] = f"{_wk}:{c['id']}"
+        _dispatch = LIBRARY_DISPATCH.get(_wk)
+        c["backing"] = {"service": _dispatch["service"] if _dispatch else None, "type": _wk}
         c["detail_path"] = c["href"]
+        c["_wire_kind"] = _wk
 
     def _section_rank(type_key: str) -> tuple:
         try:
@@ -2184,36 +2420,91 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             except Exception as e:  # noqa: BLE001 - a copy decision must never take the page down
                 logger.debug("/library: plugin existence check unavailable: %s", e)
 
-    # ── Required response shape (spec 5.1) ──────────────────────────────
+    # ── Required response shape (spec 5.1), query-aware (ruling c) ──────
+    # Every LibraryQuery field is honoured HERE, on tabs[].sections[].rows —
+    # not only on the flat top-level `rows` — because the spec's own JSON
+    # response has no top-level `rows` key at all; the sections are the
+    # payload a `--tab`/`--filter`-scoped caller actually reads.
+    _authorized = [
+        c
+        for c in items
+        if _row_matches_text(c, query.query)
+        and (not query.in_stack or c.get("stack_state") == "in_stack")
+        and all(_row_matches_filter(c, tok) for tok in query.filters)
+    ]
+    _by_section: dict[str, list] = {}
+    for c in _authorized:
+        _by_section.setdefault(c["type_key"], []).append(c)
+    for _skey, _rows in _by_section.items():
+        # An explicit sort overrides the folder-first default; absent one,
+        # `_section_rows` keeps the same order `library_sections` uses
+        # (folders first, then the existing recency order `items` was
+        # sorted into above).
+        _by_section[_skey] = _sort_rows(_rows, query.sort) if query.sort else _section_rows(_skey, _rows)
+
+    # Flatten in tab-then-section order — the order the cursor pages over.
+    _known_order = list(_SECTION_ORDER) + sorted(set(_by_section) - set(_SECTION_ORDER))
+    _tab_sections: list[tuple[str, str, str, list]] = []  # (tab_key, tab_label, section_key, rows)
+    for _tkey, _tlabel in _TAB_LABELS:
+        if query.tab and query.tab != _tkey:
+            continue
+        for _skey in _known_order:
+            if _SECTION_TAB.get(_skey, _TAB_KNOWLEDGE) != _tkey:
+                continue
+            if query.section and _skey != query.section:
+                continue
+            _rows = _by_section.get(_skey) or []
+            if not _rows:
+                continue
+            _tab_sections.append((_tkey, _tlabel, _skey, _rows))
+
+    flat_ordered: list = [c for _, _, _, rows in _tab_sections for c in rows]
+
+    # Paging: `limit <= 0` (the web route's own call) means "every row",
+    # since the page has no pagination UI and must render everything it is
+    # authorized to see. A positive limit is clamped to `LIBRARY_MAX_PAGE_
+    # SIZE` — Task 2's API/CLI apply `LIBRARY_DEFAULT_PAGE_SIZE` themselves
+    # when the caller passes none, so only the ceiling is enforced here.
+    try:
+        _offset = max(0, int(query.cursor)) if query.cursor else 0
+    except ValueError:
+        _offset = 0
+    _limit = min(query.limit, LIBRARY_MAX_PAGE_SIZE) if query.limit and query.limit > 0 else 0
+    if _limit > 0:
+        page_slice = flat_ordered[_offset : _offset + _limit]
+        _next_offset = _offset + _limit
+        next_cursor = str(_next_offset) if _next_offset < len(flat_ordered) else None
+    else:
+        page_slice = flat_ordered[_offset:] if _offset else flat_ordered
+        next_cursor = None
+    _page_ids = {id(c) for c in page_slice}
+
     tabs_structured = []
     for _tkey, _tlabel in _TAB_LABELS:
         if query.tab and query.tab != _tkey:
             continue
-        _secs = [s for s in library_sections if s["tab"] == _tkey and (not query.section or s["key"] == query.section)]
-        tabs_structured.append(
+        _out_secs = [
             {
-                "key": _tkey,
-                "label": _tlabel,
-                "sections": [
-                    {
-                        "key": s["key"],
-                        "label": s["label"],
-                        "lede": s["hint"],
-                        "total": s["count"],
-                        "rows": s["rows"],
-                    }
-                    for s in _secs
-                ],
+                "key": _skey,
+                "label": _SECTION_LABELS.get(_skey) or _skey,
+                "lede": _SECTION_HINTS.get(_skey, ""),
+                # Authorized matches for the CURRENT query, independent of
+                # the page window — not the pre-filter section count.
+                "total": len(_rows),
+                "rows": [LibraryRowModel(wire=_build_wire(c), page=c) for c in _rows if id(c) in _page_ids],
             }
-        )
+            for _tk, _tl, _skey, _rows in _tab_sections
+            if _tk == _tkey
+        ]
+        if _out_secs:
+            tabs_structured.append({"key": _tkey, "label": _tlabel, "sections": _out_secs})
 
-    # `rows` is the flat, request-ordered row list every structured block was
-    # attached to above — sliced for paging (Task 2 wires the cursor; for now
-    # `query.limit <= 0` means "every row", which is what the web route asks
-    # for so its own rendering is unaffected by this extraction).
-    flat_rows = items
-    if query.limit and query.limit > 0:
-        flat_rows = flat_rows[: query.limit]
+    # `rows` is the SAME paged, query-filtered set as the sections above,
+    # built independently rather than aliasing `items` (a prior round's
+    # `flat_rows = items` made the page-vs-model parity test tautological —
+    # any consumer mutating one list could no longer silently affect the
+    # other, and the two are now genuinely derived, not identical objects).
+    wire_rows = [LibraryRowModel(wire=_build_wire(c), page=c) for c in page_slice]
 
     return {
         "definitions": library_definitions,
@@ -2223,11 +2514,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             "in_stack": library_in_stack_count,
         },
         "tabs": tabs_structured,
-        "rows": flat_rows,
+        "rows": wire_rows,
         "load_errors": _load_errors,
-        # Task 2 wires the cursor; every row is returned today so there is
-        # never a next page to point at.
-        "next_cursor": None,
+        "next_cursor": next_cursor,
         # ── Everything `library_page` still needs to build its own ctx,
         # unchanged in shape from before the extraction ──────────────────
         "library_sections": library_sections,

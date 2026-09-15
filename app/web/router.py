@@ -64,6 +64,14 @@ from app.instance_config import (
     get_workspace_dir_name,
     get_workspace_launcher_word,
 )
+from app.library_model import (
+    _AGENT_ADD_TOOLTIP,
+    _AGENT_HAS,
+    _AGENT_HAS_TOOLTIP,
+    _human_size,
+    _library_child_row,
+    _library_type_map,
+)
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
@@ -2174,75 +2182,6 @@ async def my_stack_page(user: dict = Depends(get_current_user)):
     return RedirectResponse(url="/library?stack=in_stack", status_code=302)
 
 
-# Artifact type facets for the /artefacts toolbar filter. A single-file
-# artifact filters by its file's kind (so "Images", "Spreadsheets" etc. group
-# naturally); a multi-file artifact is always a "Collection". Keys are stable
-# filter tokens (emitted as data-type); labels are what the dropdown shows.
-_ARTEFACT_TYPE_FACETS: dict[str, tuple[str, str]] = {
-    "pdf": ("pdf", "PDF"),
-    "doc": ("document", "Document"),
-    "docx": ("document", "Document"),
-    "txt": ("document", "Document"),
-    "md": ("document", "Document"),
-    "rtf": ("document", "Document"),
-    "odt": ("document", "Document"),
-    "csv": ("spreadsheet", "Spreadsheet"),
-    "tsv": ("spreadsheet", "Spreadsheet"),
-    "xls": ("spreadsheet", "Spreadsheet"),
-    "xlsx": ("spreadsheet", "Spreadsheet"),
-    "ods": ("spreadsheet", "Spreadsheet"),
-    "ppt": ("presentation", "Presentation"),
-    "pptx": ("presentation", "Presentation"),
-    "png": ("image", "Image"),
-    "jpg": ("image", "Image"),
-    "jpeg": ("image", "Image"),
-    "gif": ("image", "Image"),
-    "svg": ("image", "Image"),
-    "webp": ("image", "Image"),
-    "heic": ("image", "Image"),
-    "json": ("data", "Data"),
-    "ndjson": ("data", "Data"),
-    "parquet": ("data", "Data"),
-}
-
-
-def _file_ext(first_file: dict | None) -> str:
-    """Lowercased extension for a stored file, from its recorded ``file_type`` or
-    else from its filename. "" when neither carries one."""
-    if not first_file:
-        return ""
-    ext = (first_file.get("file_type") or "").lower().lstrip(".")
-    if not ext:
-        fn = first_file.get("filename") or ""
-        ext = fn.rsplit(".", 1)[-1].lower() if "." in fn else ""
-    return ext
-
-
-def _artefact_type(file_count: int, first_file: dict | None) -> tuple[str, str]:
-    """(filter_key, label) for the type facet. Multi-file → Collection; a lone
-    file → its extension's facet, falling back to a generic File."""
-    if file_count != 1 or not first_file:
-        return ("collection", "Collection")
-    return _ARTEFACT_TYPE_FACETS.get(_file_ext(first_file), ("file", "File"))
-
-
-def _artefact_format(first_file: dict | None) -> str:
-    """The file's FORMAT as the Library's Name cell shows it — "PNG", "SVG",
-    "PDF". This is what a file row prints where every other kind prints a
-    description: for a file, "A private file — searchable by your agents." was
-    boilerplate identical on every row, while the format is the one fact about a
-    file the name may not already carry.
-
-    Deliberately the concrete format, not `_artefact_type`'s facet label: the
-    facet buckets svg/png/heic all as "Image", which the row's own glyph already
-    conveys. "" when there is no extension to read, so the caller can fall back
-    to the description rather than print an empty line. Bounded to a plausible
-    extension (short, alphanumeric) so a dotted filename can't push an arbitrary
-    slice of itself into the cell."""
-    ext = _file_ext(first_file)
-    return ext.upper() if ext and len(ext) <= 8 and ext.isalnum() else ""
-
-
 # ---------------------------------------------------------------------------
 # Library — the caller's own things: artifacts (files/images/documents) and
 # skills. Agents live on /agents. See ``library_page``.
@@ -2276,153 +2215,6 @@ _QUEUE_ITEM_STATE: dict[str, str] = {
     "archived": "Archived",
 }
 
-_SKILL_VISIBILITY: dict[str, tuple[str, str]] = {
-    "approved": ("workspace", "Everyone"),
-    "pending": ("private", "In review"),
-    # 'hidden' is now the state the builder writes for "Private" access.
-    "hidden": ("private", "Private"),
-    "archived": ("private", "Archived"),
-}
-
-
-#: Tooltips for a membership the caller cannot drop. Two kinds of row reach
-#: these — an auto-membership grant (data package / memory domain / recipe,
-#: where the grant IS the membership) and the subset of plugin rows the
-#: uninstall API refuses (``is_system`` or required-tier). Module constants
-#: rather than literals at each site because they are the same sentence
-#: making the same promise, and ``tests/test_web_library.py`` asserts them
-#: verbatim so the shipped copy cannot drift from the spec.
-_LOCKED_STACK_TOOLTIP = "Required by your admin — your agents get this automatically, and you cannot remove it."
-_GRANTED_STACK_TOOLTIP = (
-    "Granted to your group by your admin — your agents can already use it, and only an admin can change that."
-)
-
-#: The Access column asks ONE question — *can my agent use this* — and the
-#: three kinds answer it differently, which is the honest shape of the
-#: product rather than an inconsistency to paper over: a capability is the
-#: caller's to add, granted data is the admin's to give. The old copy named
-#: the MECHANISM instead ("Install", "Add to stack", "In stack"), which said
-#: what the server does and left the reader to infer what they get. Named
-#: once, because this column has already collected four spellings of one
-#: state and every extra literal is how a fifth arrives.
-_AGENT_ADD = vocabulary.ADD
-_AGENT_REMOVE = vocabulary.REMOVE
-# The resting states drop the possessive the ACTION keeps ("Add to my
-# agents"): the action is a sentence about you, the state is a fact about the
-# row, and repeating "your agents" on every line both clipped the 142px cell
-# and said nothing the lede above the list has not already said.
-_AGENT_HAS = vocabulary.HAS
-_AGENT_CAN_QUERY = vocabulary.CAN_QUERY
-_AGENT_ADD_TOOLTIP = vocabulary.ADD_TOOLTIP
-_AGENT_HAS_TOOLTIP = vocabulary.HAS_TOOLTIP
-
-
-def _library_row_base(
-    *,
-    item_id: str,
-    kind: str,
-    title: str,
-    description: str,
-    href: str,
-    glyph: str,
-    type_key: str,
-    type_label: str,
-    origin: str,
-    origin_label: str,
-    added_iso: str | None,
-    owner_label: str,
-    ownership: str,
-    visibility: str,
-    visibility_label: str,
-    meta_text: str,
-    share_type: str | None,
-    extra_search: str = "",
-    requirement: str = "optional",
-    tags: list | None = None,
-    owner_key: str | None = None,
-) -> dict:
-    """Assemble one Library row.
-
-    Every kind (artifact / skill / agent) funnels through this so the table,
-    the grid projection and the toolbar facets read the same field names
-    regardless of which registry the item came from.
-
-    ``share_type`` is the ``resource_grants`` resource type the Share dialog
-    should PUT to, or ``None`` for a kind that isn't grant-shareable (skills —
-    see ``app/services/library_sharing.py``).
-    """
-    return {
-        "id": item_id,
-        "kind": kind,
-        # Stack state. "in_stack" = the default agent can already use this;
-        # "available" = the caller can reach it but it isn't in their Stack.
-        # EVERY row that can be filtered carries one of the two — a row with no
-        # state would be silently dropped by the "In stack only" toggle while its
-        # own pill claimed membership. The row renders the state as the
-        # presence/absence of the "In stack" badge, so the filter never hides
-        # anything for an invisible reason.
-        "stack_state": "",
-        "stack_title": "",
-        # What the pill READS on the row, kept separate from ``stack_state`` so
-        # the wording can differ from the filtered value. Empty → the template
-        # falls back to "In stack".
-        "stack_pill": "",
-        # The VERB, per kind. One label ("Add to stack") used to sit on every
-        # row while the click posted to four different endpoints meaning four
-        # different things — install a skill, install a plugin, ask for a local
-        # copy of granted data, pin a collection. A control has to name what it
-        # does, so each kind supplies its own three words: the action, the
-        # resting state once done, and the undo. Blank falls back to the old
-        # stack vocabulary, which is still right for a collection.
-        "stack_action": "",
-        "stack_undo": "",
-        # Membership the caller cannot drop — any group grant, whichever tier.
-        # It reads the SAME "In stack" as any other member (it is one) and is
-        # marked by a LOCK plus a tooltip naming who *can* remove it. The tier
-        # is an attribute of the membership, not a different state, and the
-        # separate Optional/Required facet is where the tier is filterable.
-        # Driving the lock off this flag rather than off the pill's text keeps
-        # the wording and the affordance independent; driving the FLAG off
-        # droppability rather than off the tier is what keeps a non-removable
-        # row from wearing the removable row's rest state.
-        "stack_locked": False,
-        # What Add/Remove writes to, and which of the two the caller may do.
-        # Artifacts and store entities have different membership APIs, so the row
-        # carries its own endpoint rather than the template guessing from `kind`.
-        "stack_endpoint": "",
-        "stack_addable": False,
-        "stack_removable": False,
-        "title": title,
-        "description": description,
-        "href": href,
-        "glyph": glyph,
-        "type_key": type_key,
-        "type_label": type_label,
-        "origin": origin,
-        "origin_label": origin_label,
-        "added_iso": added_iso,
-        "owner_label": owner_label,
-        "ownership": ownership,
-        "visibility": visibility,
-        "visibility_label": visibility_label,
-        "meta_text": meta_text,
-        "share_type": share_type,
-        "shareable": share_type is not None,
-        # Facet fields. ``requirement`` is the grant tier an admin set, shown
-        # in the vocabulary every admin surface speaks: "required" (the API
-        # enum) reads **Automatic** — in members' stacks without an add —
-        # and everything else reads **Optional**. ``tags`` reuses
-        # whatever the source registry already carries (data-package tags,
-        # store-entity category) — no generic tagging table exists, so kinds
-        # without tags simply never match a Tags filter. ``owner_key`` is the
-        # stable value the Owner facet groups on (the label is what's shown).
-        "requirement": requirement,
-        "requirement_label": "Automatic" if requirement == "required" else "Optional",
-        "tags": tags or [],
-        "owner_key": owner_key or "",
-        "search": " ".join(s for s in (title, description, type_label, owner_label, extra_search) if s).lower(),
-    }
-
 
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
     """Whether to offer this caller the ``/semantic-layer`` browse pages.
@@ -2449,30 +2241,6 @@ def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[d
     if rows is None:
         rows = readable_semantic_model_rows(user, conn, surface=surface)
     return bool(rows)
-
-
-def _library_type_map(user: dict) -> list[dict]:
-    """Node types with caller-scoped counts for the Knowledge tab's head.
-
-    Fails soft on every axis, because this is a decoration on a page that
-    must render without it: the `facts` feature can be off, the app-state
-    backend can be DuckDB (the facts repo is PG-only under the A3 ratchet),
-    and the graph can simply be empty. Any of those renders the Library
-    exactly as it does today, with no type map — never a 500 on the
-    caller's main inventory page.
-    """
-    try:
-        from app.instance_config import feature_enabled
-
-        if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
-            return []
-        from src.repositories import facts_repo
-
-        counts = facts_repo().count_visible_facts_by_type(user)
-    except Exception:
-        logger.debug("library: type map unavailable", exc_info=True)
-        return []
-    return [{"type": t, "count": n} for t, n in counts.items()]
 
 
 #: The four entity types the Library's filter menu slices rows by, each
@@ -2563,98 +2331,6 @@ def _has_connected_tools(user) -> bool:
     except Exception as e:
         logger.warning("/library: could not read access tokens: %s", e)
         return False
-
-
-def _library_child_row(
-    f: dict,
-    col: dict,
-    *,
-    origin: str,
-    owner_label: str,
-    ownership: str,
-    owner_key: str,
-    visibility: str,
-    stack_state: str,
-    stack_title: str,
-    stack_pill: str,
-) -> dict:
-    """One FILE row nested under its collection's folder row in the Library.
-
-    Extracted from ``library_page``'s own loop because a second caller needs
-    the identical dict: ``library_matching_file_rows`` renders the files a
-    live Library search matched but the folder's peek did not include
-    (#2141 item 2), and it renders them through the SAME ``library_row``
-    macro. Two builders would have meant two answers to "what does a file row
-    say about its sharing", which is not a question this page may answer
-    twice.
-
-    The collection-level facts (`origin`, owner, stack membership) are passed
-    in rather than re-derived: they belong to the FOLDER, and a file inside it
-    inherits them — Stack membership in particular is per collection, so a
-    file claiming an independent state would be wrong, not merely redundant.
-    ``visibility`` is the exception and is the file's OWN (per-file sharing is
-    real and independent of the folder's).
-    """
-    from app.resource_types import ResourceType
-    from app.services.artefact_access import VISIBILITY_LABELS
-
-    ftype_key, ftype_label = _artefact_type(1, f)
-    fsize = f.get("size_bytes")
-    slug = col.get("slug") or ""
-    created = f.get("created_at")
-    child = _library_row_base(
-        item_id=f["id"],
-        kind="artifact",
-        title=f.get("filename") or "Untitled file",
-        description="",
-        # Per-file detail page (files inside a folder had none). `?from=library`
-        # is what tells that page the reader arrived from THIS list, so its
-        # back arrow returns here (with the folder reopened) instead of to the
-        # collection page they have never seen — see the crumb block in
-        # library_file_detail.html.
-        href=f"/library/{slug}/f/{f['id']}?from=library",
-        glyph="doc",
-        type_key="files",
-        type_label=ftype_label,
-        origin=origin,
-        origin_label="Generated" if origin == "generated" else "Uploaded",
-        added_iso=(created.isoformat() if created is not None else None),
-        owner_label=owner_label,
-        ownership=ownership,
-        # A file's own sharing is independent of its folder's.
-        visibility=visibility,
-        visibility_label="",
-        meta_text=_human_size(fsize) if fsize else "",
-        share_type=ResourceType.CORPUS_FILE.value,
-        owner_key=owner_key,
-    )
-    child["file_kind"] = ftype_key
-    # A file inside a folder is titled by its FILENAME and carries no
-    # description at all, so before this its second line was blank. It gets
-    # the same format line as a loose file — the nested rows are files too,
-    # and the retired Type column is where their format used to show.
-    child["file_format"] = _artefact_format(f)
-    child["format_keys"] = [child["file_format"]] if child["file_format"] else []
-    # Whether the extraction pass actually got text out of this file. Only
-    # surfaced when it is NOT `indexed`: a healthy file saying "indexed" on
-    # every row is noise, but a file nobody can search is worth knowing about
-    # without opening the collection page to find it.
-    child["ingest_label"] = _ingest_label(f)
-    child["file_id"] = f["id"]
-    child["file_name"] = f.get("filename") or ""
-    child["slug"] = slug
-    child["is_folder"] = False
-    # Stack membership is per collection, so a file inherits its folder's
-    # state rather than claiming an independent one.
-    child["stack_state"] = stack_state
-    child["stack_title"] = stack_title
-    child["stack_pill"] = stack_pill
-    child["parent_id"] = col["id"]
-    # Same vocabulary as every other row — read off the shared map rather than
-    # restated here, which is how this slot came to hold a fourth spelling of
-    # the same three states.
-    child["visibility_label"] = VISIBILITY_LABELS.get(child["visibility"], VISIBILITY_LABELS["private"])
-    return child
 
 
 #: How many files a Library folder row reveals when it is expanded inline.
@@ -2761,10 +2437,23 @@ async def library_page(
     Source facets, sort, and the table ⇄ grid switch) is client-side over
     those rows.
     """
-    from app.auth_context import build_auth_context
+    from app.auth_context import CREDENTIAL_SESSION, build_auth_context
     from app.library_model import _SECTION_LABELS, _SECTION_TAB, _TAB_KNOWLEDGE, LibraryQuery, build_library_model
+    from app.services.journey import mark_journey
 
     auth = build_auth_context(user, request=request, conn=conn)
+
+    # The onboarding step is literally "Explore your Library" — so looking at
+    # it completes it. It used to need a click on the checklist row instead,
+    # which made the row a box to tick rather than a thing to do: someone who
+    # had spent ten minutes in here still had it listed as outstanding.
+    # Best-effort and swallowed (see app/services/journey.py) — a bookkeeping
+    # write must never fail a page render. Gated on an actual interactive
+    # session: `build_library_model` is shared with a read-only CLI listing
+    # and an API poll (Task 2), neither of which is "looking at the page".
+    if auth.credential == CREDENTIAL_SESSION:
+        mark_journey(auth.account_id, explored_stack=True)
+
     model = build_library_model(auth, LibraryQuery(), conn)
 
     # Everything below is page-only chrome (facets, age buckets, ownership
@@ -5106,37 +4795,6 @@ async def catalog_recipe_detail(
         related_tables=related_tables,
     )
     return templates.TemplateResponse(request, "catalog_recipe_detail.html", ctx)
-
-
-# What a file's extraction state is CALLED on a Library row. `indexed` is
-# deliberately absent: a healthy file is the overwhelming majority, and a row
-# that says "indexed" on every line spends the slot on the one value that
-# carries no information. Absence means fine; a label means look.
-_INGEST_LABELS = {
-    "pending": "Not indexed yet",
-    "processing": "Indexing",
-    "needs_review": "Needs review",
-    "rejected": "Not indexed",
-}
-
-
-def _ingest_label(f: dict | None) -> str:
-    """The row-level note for a file whose text your agents cannot search yet."""
-    if not f:
-        return ""
-    return _INGEST_LABELS.get(f.get("processing_status") or "", "")
-
-
-def _human_size(n: int) -> str:
-    """Format bytes as a short human string. Mirrors the format used on
-    the marketplace card meta line."""
-    if not n:
-        return "0 B"
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024:
-            return f"{n:.1f} {unit}".replace(".0 ", " ")
-        n /= 1024
-    return f"{n:.1f} PB"
 
 
 def _memory_domain_entry_dict(

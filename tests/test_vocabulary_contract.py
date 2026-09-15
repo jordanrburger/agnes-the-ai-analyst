@@ -44,6 +44,7 @@ def _renderable_text(src: str) -> str:
     must keep naming the old words to explain them. What is left is what a
     person can end up reading.
     """
+
     # Blank the comment OUT rather than deleting it, keeping one newline per
     # newline removed, so a reported line number still points at the file. A
     # guard that names the wrong line sends the reader hunting, which is how a
@@ -51,9 +52,9 @@ def _renderable_text(src: str) -> str:
     def _blank(m):
         return "\n" * m.group(0).count("\n")
 
-    src = re.sub(r"\{#.*?#\}", _blank, src, flags=re.S)
-    src = re.sub(r"<!--.*?-->", _blank, src, flags=re.S)
-    src = re.sub(r"/\*.*?\*/", _blank, src, flags=re.S)
+    src = re.sub(r"\{#.*?#\}", _blank, src, flags=re.DOTALL)
+    src = re.sub(r"<!--.*?-->", _blank, src, flags=re.DOTALL)
+    src = re.sub(r"/\*.*?\*/", _blank, src, flags=re.DOTALL)
     src = re.sub(r"(?m)^\s*//.*$", "", src)
     # Wire values: CSS classes, data-attributes and JS identifiers are not
     # read. Only IDENTIFIER-SHAPED tokens are stripped — ones carrying a `_`
@@ -65,7 +66,7 @@ def _renderable_text(src: str) -> str:
     # that cannot fail is worse than no guard, because it is also a claim.
     src = re.sub(r'class="[^"]*"', "", src)
     src = re.sub(r'\bdata-[a-z-]+="[^"]*"', "", src)
-    src = re.sub(r"\b\w+[-_]\w*stack\w*\b|\b\w*stack[-_]\w+\b", "", src, flags=re.I)
+    src = re.sub(r"\b\w+[-_]\w*stack\w*\b|\b\w*stack[-_]\w+\b", "", src, flags=re.IGNORECASE)
     src = re.sub(r"\bviewMode\b", "", src)
     return src
 
@@ -117,12 +118,16 @@ def test_the_words_reach_templates_as_one_global():
 
 def test_router_verbs_come_from_the_module_not_from_literals():
     """The Library row is where the four spellings accumulated, so its
-    constants are the ones that must not drift back into literals."""
-    from app.web import router
+    constants are the ones that must not drift back into literals.
 
-    assert router._AGENT_ADD is vocabulary.ADD
-    assert router._AGENT_HAS is vocabulary.HAS
-    assert router._AGENT_CAN_QUERY is vocabulary.CAN_QUERY
+    The row-gathering body (incl. these aliases) moved from `app/web/
+    router.py` into `app/library_model.py::build_library_model` — see that
+    module's own docstring."""
+    from app import library_model
+
+    assert library_model._AGENT_ADD is vocabulary.ADD
+    assert library_model._AGENT_HAS is vocabulary.HAS
+    assert library_model._AGENT_CAN_QUERY is vocabulary.CAN_QUERY
 
 
 def test_granted_data_does_not_borrow_the_agents_verb():
@@ -148,7 +153,7 @@ def test_the_helper_can_actually_see_a_violation():
     the distinction the helper has to make: an identifier is noise, the word a
     person reads is not.
     """
-    visible = _renderable_text('<button>Add to stack</button>')
+    visible = _renderable_text("<button>Add to stack</button>")
     assert "Add to stack" in visible
 
     noise = _renderable_text('<div class="lib-instack" data-stack-badge="x">ok</div>')

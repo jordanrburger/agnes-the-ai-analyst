@@ -1,10 +1,21 @@
-"""AuthContext — the one classifier of credential kind + feature flags."""
+"""AuthContext — the one classifier of credential kind + feature flags.
 
+Every dict-shaped case below mirrors EXACTLY what the real resolver stamps
+onto the user dict (cited per test), rather than an invented shape — the
+review that dispatched this fix round found `classify_credential`'s own tests
+passing only because they hand-built a shape the resolver never actually
+produces. The `AgentPrincipal` case constructs the real dataclass directly
+(no network/DB needed for that one).
+"""
+
+from app.auth.session_principal import AgentPrincipal
 from app.auth_context import (
+    CREDENTIAL_AGENT_PAT,
     CREDENTIAL_SESSION,
     CREDENTIAL_STACK_PAT,
     CREDENTIAL_USER_PAT,
     build_auth_context,
+    classify_credential,
 )
 
 
@@ -15,13 +26,72 @@ def test_session_cookie_user_is_classified_as_session():
 
 
 def test_stack_surface_pat_is_classified_as_stack_pat():
+    # app/auth/pat_resolver.py:625 — a PAT row's own `surface` column.
     user = {"id": "u1", "email": "a@example.com", "token_type": "pat", "credential_surface": "stack"}
     assert build_auth_context(user).credential == CREDENTIAL_STACK_PAT
 
 
 def test_full_surface_pat_is_classified_as_user_pat():
+    # app/auth/pat_resolver.py:625, surface='all'.
     user = {"id": "u1", "email": "a@example.com", "token_type": "pat", "credential_surface": "all"}
     assert build_auth_context(user).credential == CREDENTIAL_USER_PAT
+
+
+def test_mcp_oauth_principal_is_stack_pat_not_session():
+    # app/auth/pat_resolver.py:494/502 — an MCP-OAuth connector token (Claude
+    # Desktop / claude.ai) stamps `credential_surface="stack"` and
+    # `token_type="mcp_oauth"` onto an otherwise session-shaped dict. It used
+    # to fall through to CREDENTIAL_SESSION because the classifier only ever
+    # looked for `token_type == "pat"`.
+    user = {"id": "u1", "email": "a@example.com", "token_type": "mcp_oauth", "credential_surface": "stack"}
+    assert classify_credential(user) == CREDENTIAL_STACK_PAT
+    assert build_auth_context(user).credential == CREDENTIAL_STACK_PAT
+
+
+def test_keboola_header_principal_is_stack_pat_not_session():
+    # app/auth/keboola_header.py:267-268 — the X-StorageApi-Token header path
+    # stamps the identical pair for the identical reason ("PAT-equivalent
+    # narrowing").
+    user = {"id": "u1", "email": "a@example.com", "token_type": "keboola_token", "credential_surface": "stack"}
+    assert classify_credential(user) == CREDENTIAL_STACK_PAT
+    assert build_auth_context(user).credential == CREDENTIAL_STACK_PAT
+
+
+def test_agent_principal_is_agent_pat_and_never_admin():
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="agent1",
+        owner_user_id="owner1",
+        owner_email="owner@example.com",
+        intersection={},
+    )
+    assert classify_credential(principal) == CREDENTIAL_AGENT_PAT
+    ctx = build_auth_context(principal)
+    assert ctx.credential == CREDENTIAL_AGENT_PAT
+    # A restricted principal never inherits admin authority (C2.2), even if
+    # the owner is themselves an admin — build_auth_context must not even ask
+    # is_user_admin(owner_id) for this identity question.
+    assert ctx.is_admin is False
+    assert ctx.admin_elevated is False
+    assert ctx.account_id == "owner1"
+    assert ctx.email == "owner@example.com"
+
+
+def test_agent_principal_prefers_the_caller_driving_the_turn():
+    """C2.3: a shared agent's caller_* names whoever is actually driving this
+    turn, distinct from the agent's owner."""
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="agent1",
+        owner_user_id="owner1",
+        owner_email="owner@example.com",
+        intersection={},
+        caller_user_id="caller1",
+        caller_email="caller@example.com",
+    )
+    ctx = build_auth_context(principal)
+    assert ctx.account_id == "caller1"
+    assert ctx.email == "caller@example.com"
 
 
 def test_features_carry_the_rail_gates():

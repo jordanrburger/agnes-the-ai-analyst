@@ -22,10 +22,19 @@ CREDENTIAL_AGENT_PAT = "agent_pat"
 #: so `/api/me` and the desktop read the same keys the templates branch on.
 FEATURE_KEYS = ("can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps")
 
+#: `get_current_user`'s resolved principal is a plain dict for every ordinary
+#: session/PAT caller, or one of the restricted dataclasses from
+#: `app.auth.session_principal` for a co-session, an agent-scoped run, or a
+#: hosted data app's viewer identity (`PRINCIPAL_TYPES`). `AuthContext` takes
+#: either — Task 2's `GET /api/library` and `agnes library` can be called
+#: from inside an agent turn (`@delegate`), which resolves to an
+#: `AgentPrincipal`, never a dict.
+Principal = Any  # dict, or one of app.auth.session_principal's PRINCIPAL_TYPES
+
 
 @dataclass(frozen=True)
 class AuthContext:
-    user: dict[str, Any]
+    user: Principal
     account_id: str
     email: str
     credential: str
@@ -34,22 +43,52 @@ class AuthContext:
     features: dict[str, bool] = field(default_factory=dict)
 
 
-def classify_credential(user: dict[str, Any]) -> str:
-    """Credential kind from the resolved user dict.
+def _is_agent_principal(user: Principal) -> bool:
+    from app.auth.session_principal import AgentPrincipal
 
-    `token_type` is stamped by `app.auth.pat_resolver.resolve_token_to_user`;
-    `credential_surface` by the same resolver from the PAT row's `surface`
-    column (see `src/rbac.py::_credential_surface`). Anything without those
-    keys is an interactive session — the same fail-open-to-session reading
-    `_credential_surface` uses, and the widest authority any of them holds.
+    return isinstance(user, AgentPrincipal)
+
+
+def classify_credential(user: Principal) -> str:
+    """Credential kind from the resolved principal.
+
+    An `AgentPrincipal` (`app.auth.session_principal`) is always
+    `agent_pat` — it is the restricted subject of a live agent-scoped run
+    (`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`
+    C2.2), never a dict, and never carries the Admin god-mode short-circuit.
+
+    For a plain dict, `token_type` is stamped by
+    `app.auth.pat_resolver.resolve_token_to_user`, and `credential_surface`
+    by the SAME resolver — not only for a genuine PAT (from the PAT row's
+    `surface` column), but also for the MCP-OAuth transport and the Keboola
+    `X-StorageApi-Token` header path, both of which stamp
+    `credential_surface="stack"` on an otherwise session-shaped dict
+    (`app/auth/pat_resolver.py`, `app/auth/keboola_header.py`). Reading
+    `src.rbac._credential_surface` — the ONE place that decides 'all' vs
+    'stack' for every RBAC consumer — is what keeps those two credentials
+    from being reported as interactive sessions merely because they lack a
+    literal `token_type == "pat"`. A bare dict with neither key (a browser
+    session JWT, or an internal caller that builds a user dict by hand) has
+    nothing to narrow it, and reads as `session` — the widest authority any
+    of them holds, matching `_credential_surface`'s own fail-open-to-'all'
+    default for that same shape.
     """
+    if _is_agent_principal(user):
+        return CREDENTIAL_AGENT_PAT
+    if not isinstance(user, dict):
+        # A future PRINCIPAL_TYPES member this classifier doesn't know about
+        # yet — never guess it into `session`'s full authority.
+        return CREDENTIAL_AGENT_PAT
     token_type = (user.get("token_type") or "").strip()
     if token_type == "agent_pat":
         return CREDENTIAL_AGENT_PAT
-    if token_type == "pat":
-        surface = (user.get("credential_surface") or "all").strip()
-        return CREDENTIAL_USER_PAT if surface == "all" else CREDENTIAL_STACK_PAT
-    return CREDENTIAL_SESSION
+    if token_type != "pat" and "credential_surface" not in user:
+        return CREDENTIAL_SESSION
+    from src.rbac import _credential_surface
+
+    if _credential_surface(user) == "stack":
+        return CREDENTIAL_STACK_PAT
+    return CREDENTIAL_USER_PAT if token_type == "pat" else CREDENTIAL_SESSION
 
 
 def _features(conn: Any) -> dict[str, bool]:
@@ -70,22 +109,53 @@ def _features(conn: Any) -> dict[str, bool]:
     }
 
 
-def build_auth_context(user: dict[str, Any], *, request: Any = None, conn: Any = None) -> AuthContext:
+def _principal_id_email(user: Principal) -> tuple[str, str]:
+    """The caller's own id/email, however the principal spells them.
+
+    A plain dict (session/PAT) carries `id`/`email` directly. An
+    `AgentPrincipal` carries no such fields at all — `caller_user_id`/
+    `caller_email` name whoever is actually driving THIS turn (the agent's
+    owner, unless the agent was shared to someone else — C2.3), falling
+    back to `owner_*` for the older construction sites that predate that
+    distinction (`AgentPrincipal`'s own docstring). Row-level access still
+    derives from `intersection`, never from this pair — it exists only so
+    `AuthContext.account_id`/`.email` name a real person for logging/audit.
+    """
+    if isinstance(user, dict):
+        return str(user.get("id") or ""), str(user.get("email") or "")
+    uid = getattr(user, "caller_user_id", None) or getattr(user, "owner_user_id", None) or ""
+    email = getattr(user, "caller_email", None) or getattr(user, "owner_email", None) or ""
+    return str(uid), str(email)
+
+
+def build_auth_context(user: Principal, *, request: Any = None, conn: Any = None) -> AuthContext:
     """Classify one caller. Never raises: a feature-flag read that fails
     degrades that flag to False rather than taking a page down."""
-    from app.auth.access import is_user_admin
-
-    uid = str(user.get("id") or "")
-    try:
-        is_admin = bool(is_user_admin(uid, conn)) if uid else False
-    except Exception:  # noqa: BLE001 - a flag must never 500 the caller's page
+    uid, email = _principal_id_email(user)
+    credential = classify_credential(user)
+    # An agent-scoped run is a RESTRICTION of its owner's authority, never an
+    # elevation (C2.2) — it must never inherit the Admin god-mode
+    # short-circuit, so this skips the `is_user_admin` lookup entirely rather
+    # than trusting a group membership resolved for the wrong identity
+    # question (`is_user_admin` answers "is UID an admin", not "does this
+    # RESTRICTED principal hold admin authority", which for an agent is
+    # always no by construction).
+    if credential == CREDENTIAL_AGENT_PAT:
         is_admin = False
-    try:
-        from app.auth.elevation import elevation_paused
-
-        admin_elevated = is_admin and not elevation_paused(uid)
-    except Exception:  # noqa: BLE001
         admin_elevated = False
+    else:
+        from app.auth.access import is_user_admin
+
+        try:
+            is_admin = bool(is_user_admin(uid, conn)) if uid else False
+        except Exception:  # noqa: BLE001 - a flag must never 500 the caller's page
+            is_admin = False
+        try:
+            from app.auth.elevation import elevation_paused
+
+            admin_elevated = is_admin and not elevation_paused(uid)
+        except Exception:  # noqa: BLE001
+            admin_elevated = False
     try:
         features = _features(conn)
     except Exception:  # noqa: BLE001
@@ -93,8 +163,8 @@ def build_auth_context(user: dict[str, Any], *, request: Any = None, conn: Any =
     return AuthContext(
         user=user,
         account_id=uid,
-        email=str(user.get("email") or ""),
-        credential=classify_credential(user),
+        email=email,
+        credential=credential,
         is_admin=is_admin,
         admin_elevated=admin_elevated,
         features=features,
