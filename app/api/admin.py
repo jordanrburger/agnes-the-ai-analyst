@@ -11125,6 +11125,21 @@ def run_session_processor(
     # without being unbounded in wall-clock terms. Do not re-exempt usage
     # from the time budget too.
     session_processor_cap = None if processor == "usage" else _session_processor_max_per_run()
+    # A processor may declare its own, config-driven per-run cap as a
+    # `max_sessions_per_run` attribute (read via getattr, so no existing
+    # processor has to change). `facets` sets it from
+    # `session_analysis.max_conversations_per_run`, which instance.yaml
+    # documents as "per scheduler tick, per corpus" — without this the
+    # analyst corpus was bounded only by the env default above and lowering
+    # that YAML knob to cap a backfill did nothing at all. The TIGHTER of
+    # the two wins: the env var is the platform-wide protective ceiling, the
+    # processor's own value is the operator's explicit cost control for that
+    # corpus, and neither should be able to loosen the other.
+    declared_cap = getattr(proc, "max_sessions_per_run", None)
+    if isinstance(declared_cap, int) and declared_cap > 0:
+        session_processor_cap = (
+            declared_cap if session_processor_cap is None else min(session_processor_cap, declared_cap)
+        )
     stats: dict = {}
     job_error: Exception | None = None
     try:

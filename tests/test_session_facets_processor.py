@@ -252,3 +252,26 @@ def test_processor_declares_name_cadence_and_version():
     assert proc.name == "facets"
     assert proc.cadence_minutes > 0
     assert isinstance(proc.version, int)
+    # Unset unless the builder passes one — the endpoint then falls back to
+    # the SESSION_PROCESSOR_MAX_PER_RUN env ceiling alone.
+    assert proc.max_sessions_per_run is None
+
+
+def test_builder_carries_the_configured_per_run_cap(monkeypatch):
+    """`session_analysis.max_conversations_per_run` is documented as "per
+    scheduler tick, per corpus". The analyst corpus honours it by declaring
+    it as the processor's own attempt cap, which
+    `/api/admin/run-session-processor` reads and hands to the runner."""
+    from services.session_processors.facets import build_facets_processor
+
+    cfg = {
+        "model": "m1",
+        "corpora": ("analyst",),
+        "max_conversations_per_run": 25,
+        "max_concurrent": 4,
+    }
+    monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: cfg)
+    monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kw: {})
+    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_k: FakeExtractor())
+
+    assert build_facets_processor().max_sessions_per_run == 25

@@ -315,8 +315,13 @@ cheap structured-extraction default) pins a specific model; `corpora`
 (empty = both) narrows to a subset of `[chat, analyst]`;
 `max_conversations_per_run` (default `500`, clamped `1`-`10000`) and
 `max_concurrent` (default `8`, clamped `1`-`32`) bound one scheduler tick.
+Turning it on is what registers the scheduler rows for the enabled corpora
+(`SCHEDULER_SESSION_FACETS_INTERVAL`, default hourly, drives both);
 Postgres-only — a DuckDB-backed instance's drivers no-op cleanly rather than
-erroring.
+erroring. The `conversation_language` facet additionally needs the optional
+`agnes[session-analysis]` extra, which the published image does not install:
+without it that one field is always `"und"` and every other facet is
+unaffected.
 
 ---
 

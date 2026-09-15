@@ -27,8 +27,10 @@ before anything else happens:
   (`agnes push`). Walked by `FacetsProcessor`
   (`services/session_processors/facets.py`), a `SessionProcessor` on the
   existing session-pipeline framework, so it inherits that framework's
-  per-`(processor, session_file)` state, content-hash idempotency, and
-  scheduler cadence (hourly — `cadence_minutes = 60`) unchanged.
+  per-`(processor, session_file)` state, content-hash idempotency and
+  `version`-bump backfill unchanged.
+
+Both are scheduled — see [Scheduling](#scheduling) below.
 
 Both corpora funnel through one shared core in `src/session_analysis/` —
 `deterministic.py` (non-LLM facets), `prompt.py` (the extraction prompt and
@@ -51,8 +53,8 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `enabled` | `false` | Any non-true-ish string (`"false"`, `"no"`, `"off"`, `"0"`, `""`) is treated as disabled, not truthy — an `${ENV_VAR}` substitution that resolves to one of those strings does not accidentally turn the feature on. |
 | `model` | `""` (blank) | Blank means "let the LLM extractor pick a cheap structured-extraction default". Pin a specific model here to control cost precisely. |
 | `corpora` | `[]` (both) | Subset of `["chat", "analyst"]`. An empty list, an absent key, or a list containing only unrecognized values all mean "run both corpora". An unrecognized entry inside an otherwise-valid list is silently dropped, not rejected. |
-| `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus. A non-numeric value falls back to the default rather than raising. |
-| `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the chat driver's per-tick page (extracted concurrently via a bounded thread pool). |
+| `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
+| `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
 `get_session_analysis_config()` (`app/instance_config.py`) is the single
 place these are resolved. It returns `None` — not a dict with
@@ -63,6 +65,57 @@ should degrade the feature, not take the tick down with it.
 
 The commented-out block in `config/instance.yaml.example` documents the same
 keys with the same defaults.
+
+### The `session-analysis` extra (`conversation_language`)
+
+One facet — `conversation_language` — needs `langdetect`, which ships in the
+optional `agnes[session-analysis]` extra. **The published Docker image does
+not install it** (`Dockerfile` installs `server slack-socket telegram
+extraction`), so on a standard deploy that field is always `"und"`. Every
+other facet is unaffected: the import is lazy and its absence is a clean
+fallback, not an error. Install the extra (or add it to `EXTRA_EXTRAS` at
+image build time) if you want real language codes. Detection is seeded
+(`DetectorFactory.seed`) so the same transcript always yields the same
+language — without that, `langdetect` samples randomly and a re-extraction
+could silently change a stored facet with no input change.
+
+## Scheduling
+
+Two scheduler rows, one per corpus, both built in
+`services/scheduler/__main__.py::build_jobs()` and both registered **only
+when the feature is on and that corpus is in `corpora`**
+(`_session_facets_schedule`) — the same off-by-default discipline as
+`conversation-export`. A disabled or narrowed feature emits no row at all
+rather than a row whose handler no-ops, because the analyst row's endpoint
+answers `400` for an unregistered processor and would otherwise paint
+`/admin/scheduler-runs` red on every tick for a feature nobody turned on.
+
+| Row | Corpus | What it calls |
+|---|---|---|
+| `session-processor:facets` | `analyst` | `POST /api/admin/run-session-processor?processor=facets` |
+| `session-facets` | `chat` | `POST /api/jobs` with `{"kind": "session-facets"}` (LIGHT lane worker job) |
+
+Both fire on `SCHEDULER_SESSION_FACETS_INTERVAL` (seconds; default `3600`,
+i.e. `every 1h`). That env var is the **only** thing that sets the cadence:
+`FacetsProcessor.cadence_minutes = 60` mirrors the default and satisfies the
+`SessionProcessor` contract, but nothing reads it — no processor's real
+cadence is derived from that attribute. Hourly is deliberate: every tick can
+spend real LLM money, so this runs an order of magnitude less often than the
+cheap local processors.
+
+Each tick is additionally bounded by `max_conversations_per_run` (see
+[Configuration](#configuration)), by the chat driver's own 240s wall-clock
+budget, and — on the analyst side — by the session-pipeline runner's 150s
+per-tick budget. Running out of budget is not a failure on either side: the
+chat driver leaves its watermark where it was and re-reads the same page next
+tick (the conversations it already finished are cache hits); the analyst
+runner leaves the unvisited sessions unmarked and picks them up next tick.
+
+The chat driver resumes from a keyset watermark in `export_watermarks`
+(`(last_message_at, id)` of the last row on the page, straight from
+`iter_conversations`'s `keys` — never a record's own `conversation_end`) and
+lags its upper bound by the shared `SETTLE_WINDOW`, so a conversation still
+mid-turn at tick time is left for the next tick rather than extracted twice.
 
 ## Incremental caching
 
@@ -143,9 +196,13 @@ separate cost surface was built for this feature. `"session_analysis"` was
 added to the `WORKLOADS` vocabulary in `src/observability/llm_context.py`.
 
 Steady-state cost is one call per new-or-changed conversation, which is
-usually negligible. The first pass over an instance's **existing** history
-is not, so it never runs automatically. Before backfilling, check the
-estimate:
+usually negligible. The first pass over an instance's **existing** history is
+not — and it is not opt-in: both drivers start from the beginning of history
+the first time they run, so **enabling the feature is what starts the
+backfill**. It drains gradually rather than in one burst (at most
+`max_conversations_per_run` conversations per hourly tick, per corpus), but
+the total spend is the whole corpus. Check the estimate *before* setting
+`enabled: true`, not after:
 
 ```
 POST /api/admin/session-analysis/backfill/estimate
@@ -188,10 +245,30 @@ endpoint answers `enabled: false` with zeroed aggregates rather than an
 error whenever the feature (or backend) isn't available, so the page shows
 an explanatory empty state instead of a red box.
 
+## Content policy: full transcripts reach the LLM
+
+Facet extraction sends each conversation's transcript to the LLM provider
+already configured under `ai:` — the same provider that served the
+conversation in the first place — and it does so at `content_mode="full"`,
+**regardless of `observability.content_export`**. That setting governs what
+leaves the instance for a third-party observability destination (spans, the
+conversation-export push sink); it is not a gate on the instance's own
+analysis of its own data, and listing `session_analysis` under
+`content_export.workloads` changes nothing here. `"session_analysis"` does
+appear in the `WORKLOADS` vocabulary, but only so the cost of these calls is
+attributable in the `llm_calls` ledger.
+
+Nothing else leaves the instance: the stored facets are structured and
+PII-free by construction (the prompt asks for categories and summaries, not
+quotes), and the aggregate is served from the local `session_facets` table.
+If sending transcripts to your LLM provider is not acceptable for a given
+deployment, leave this feature off — there is no pseudonymized mode for it.
+
 ## Triggering a run manually
 
-There is deliberately no unified "run the pipeline" endpoint — each corpus
-already has a working trigger, and a third one would just be a third thing
+Beyond the scheduled rows above, each corpus has a manual trigger — useful
+for a backfill or after a deliberate prompt change. There is deliberately no
+unified "run the pipeline" endpoint; a third one would just be a third thing
 to keep in sync:
 
 - **Analyst corpus**:
@@ -208,14 +285,14 @@ Both routes require admin (`Depends(require_admin)`).
 
 ## Known limitations
 
-- **No scheduler cadence for the chat corpus yet.** The `session-facets`
-  worker job is registered unconditionally in `app/worker/kinds.py` and
-  no-ops harmlessly when disabled, but nothing currently enqueues it on a
-  recurring cadence — `services/scheduler/__main__.py::build_jobs()` has no
-  entry for it (contrast with `conversation-export`, which does). Until
-  that wiring lands, the chat corpus only advances when something enqueues
-  `session-facets` manually (see above). The analyst corpus has no such gap
-  — it rides the existing session-pipeline scheduler cadence.
+- **The scheduler reads its config once, at start.** `build_jobs()` runs at
+  scheduler startup, so turning `session_analysis` on (or adding a corpus to
+  `corpora`) takes effect on the next scheduler restart — same as every other
+  conditionally-registered row. Until then, use the manual triggers above.
+- **No backfill control in the UI.** `/admin/session-analysis` shows the
+  aggregate only — it has no backfill button and never calls the estimate
+  route. Both are API-only: `POST /api/admin/session-analysis/backfill/
+  estimate` for the cost, the two manual triggers above to start a run.
 - **No `analyzed_count` breakdown by corpus in the backfill estimate**, and
   no "pending" count at all — see [Cost and the backfill
   estimate](#cost-and-the-backfill-estimate) above.

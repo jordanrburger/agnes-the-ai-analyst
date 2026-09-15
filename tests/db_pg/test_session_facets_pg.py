@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 
 def _make_repo(pg_engine, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
@@ -124,6 +126,30 @@ def test_summary_respects_the_since_window(pg_engine, monkeypatch):
     repo.upsert(_row("new"))
     out = repo.summary(since=datetime(2026, 8, 1, tzinfo=UTC), source=None)
     assert out["total"] == 1
+
+
+_SINCE = datetime(2026, 8, 1, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("offset", "included"),
+    [
+        (timedelta(0), True),  # exactly on the boundary — the window is inclusive
+        (timedelta(microseconds=-1), False),
+        (timedelta(microseconds=1), True),
+    ],
+    ids=["on-boundary", "just-before", "just-after"],
+)
+def test_the_since_window_boundary_is_inclusive(pg_engine, monkeypatch, offset, included):
+    """`summary` filters `conversation_start >= since`. A conversation that
+    starts at exactly `since` is IN the window — the admin page's "last 30
+    days" selector passes a rounded boundary, so an off-by-one here silently
+    drops whatever sits on it."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    start = _SINCE + offset
+    repo.upsert(_row("edge", conversation_start=start, conversation_end=start))
+    out = repo.summary(since=_SINCE, source=None)
+    assert out["total"] == (1 if included else 0)
 
 
 def test_list_facets_filters_by_success(pg_engine, monkeypatch):

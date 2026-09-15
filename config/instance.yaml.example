@@ -472,14 +472,37 @@ auth:
 #                          # small model does it well and costs roughly a
 #                          # tenth of a frontier one across a full backfill.
 #   corpora: []            # empty = both; else a subset of [chat, analyst]
-#   max_conversations_per_run: 500   # per scheduler tick, per corpus
-#   max_concurrent: 8      # in-flight LLM calls
+#   max_conversations_per_run: 500   # per scheduler tick, per corpus. On the
+#                          # analyst corpus the platform-wide
+#                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
+#                          # applies and the tighter of the two wins.
+#   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
+#                          # analyst corpus is walked one session at a time
+#
+# Turning this on registers the scheduler rows for the enabled corpora on the
+# next scheduler restart (hourly by default —
+# SCHEDULER_SESSION_FACETS_INTERVAL, in seconds). Both drivers can also be
+# triggered by hand: POST /api/admin/run-session-processor?processor=facets
+# (analyst) and POST /api/jobs with {"kind": "session-facets"} (chat).
 #
 # Cost: one LLM call per conversation, once, cached on
 # (source, thread_id, conversation_end). Steady-state cost is negligible; the
-# FIRST pass over existing history is not, so it is not automatic — run it
-# from /admin/session-analysis, which reports the count and an estimate
-# before it starts.
+# FIRST pass over existing history is not — and enabling the feature IS what
+# starts that pass (it drains at max_conversations_per_run per tick, but the
+# total is the whole corpus). Estimate it FIRST:
+# POST /api/admin/session-analysis/backfill/estimate?conversations=N returns
+# the resolved model, a per-conversation USD rate, how many conversations
+# already have a facet row, and — only when you supply N yourself — N times
+# the rate. It cannot count what is still pending; multiply your own known
+# conversation count by the rate it reports.
+#
+# The conversation_language facet additionally needs the optional
+# agnes[session-analysis] extra (langdetect), which the published image does
+# NOT install: without it that one field is always "und" and every other
+# facet is unaffected.
+#
+# Transcripts are sent in full to the LLM provider configured under `ai:`,
+# regardless of observability.content_export — see docs/session-analysis.md.
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY

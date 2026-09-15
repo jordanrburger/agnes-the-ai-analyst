@@ -6,6 +6,20 @@ in Postgres, not files on disk, so the walk is a keyset page over
 uses, reused rather than reimplemented — resuming from a durable watermark in
 the existing ``export_watermarks`` table under its own sink name.
 
+**The watermark is a keyset position, not a record timestamp.** It is the
+``(last_message_at, id)`` pair ``iter_conversations`` returns in its own
+``keys``, straight off the ``chat_sessions`` row — never the record body's
+``conversation_end`` (the last MESSAGE's timestamp, which can diverge from
+the session's ``last_message_at`` on a forked session, and is ``None``
+altogether for a session with no message rows left). Deriving it from the
+body would (a) skip every session in the gap the moment the two diverge,
+because ``list_completed_between`` filters on ``last_message_at`` and the
+watermark only moves forward, and (b) stall the walk permanently on a page
+whose last records carry no ``conversation_end`` at all. The stored
+``cursor_id`` is handed back as ``iter_conversations``'s ``cursor`` so the
+resume uses the same strict keyset ``>`` clause an in-run page turn uses —
+mirroring ``app/worker/kinds_conversation_export.py`` exactly.
+
 Every facet decision lives in ``src/session_analysis``, shared with the
 analyst driver. This module owns only the record mapping and the walk.
 
@@ -23,7 +37,6 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
@@ -244,22 +257,37 @@ def run_session_facets(payload: dict) -> dict:
     extractor = create_extractor_from_env_or_config(ai_config)
     model = cfg["model"] or (ai_config or {}).get("model", "") or "unknown"
 
+    from src.conversation_export import encode_cursor
+
     cached = facets_repo.get_cache_keys("chat")
-    cursor = watermarks.get(WATERMARK_NAME)
-    since = cursor[0] if cursor else None
+    watermark = watermarks.get(WATERMARK_NAME)
+    if watermark is None:
+        since = _EPOCH
+        start_cursor = None
+    else:
+        watermark_ts, watermark_cursor_id = watermark
+        since = watermark_ts
+        start_cursor = encode_cursor(watermark_ts, watermark_cursor_id)
 
     # Materialise the page BEFORE processing. The watermark must reflect
     # where the page ended, which is a property of the ordered page, not of
     # whichever worker happened to finish last.
-    page = [
-        record_from_conversation(c)
-        for c in _iter_chat_conversations(since=since, limit=cfg["max_conversations_per_run"])
-    ]
-    page = [r for r in page if r.thread_id]
-    if not page:
+    raw_page = _iter_chat_conversations(
+        since=since,
+        cursor=start_cursor,
+        limit=cfg["max_conversations_per_run"],
+    )
+    if not raw_page:
         return {"status": "ok", "processed": 0, "failed": 0, "skipped_cached": 0}
 
-    last_seen = next((r for r in reversed(page) if r.conversation_end is not None), None)
+    # The keyset position of the LAST row on the page — taken from the raw
+    # page, before the thread-id filter below, so a trailing row this driver
+    # cannot map is stepped over rather than re-fetched on every tick.
+    last_key = raw_page[-1][1]
+
+    page = [record_from_conversation(conv) for conv, _key in raw_page]
+    page = [r for r in page if r.thread_id]
+
     candidates = [r for r in page if not (r.thread_id in cached and cached[r.thread_id] == r.conversation_end)]
 
     deadline = time.monotonic() + TICK_BUDGET_SECONDS
@@ -293,8 +321,8 @@ def run_session_facets(payload: dict) -> dict:
     # conversation that was never tried would drop it permanently — a
     # failed extraction is retried when the conversation next changes, but
     # an unvisited one has nothing to trigger a revisit.
-    if last_seen is not None and not exhausted:
-        watermarks.set(WATERMARK_NAME, last_seen.conversation_end, last_seen.thread_id)
+    if not exhausted:
+        watermarks.set(WATERMARK_NAME, last_key[0], last_key[1])
 
     return {
         "status": "ok",
@@ -305,13 +333,23 @@ def run_session_facets(payload: dict) -> dict:
     }
 
 
-def _iter_chat_conversations(*, since: datetime | None, limit: int) -> Iterator[dict]:
-    """Yield one page of conversation-export records, oldest first.
+def _iter_chat_conversations(
+    *, since: datetime | None, cursor: str | None, limit: int
+) -> list[tuple[dict, tuple[datetime, str]]]:
+    """One page of conversation-export records, oldest first, each paired
+    with the keyset position it was built from.
 
     Split out so the tests above can exercise the mapping and the guard
     clauses without a database. Assembles the same repo bundle the push sink
     builds in ``app/worker/kinds_conversation_export.py::_repo_bundle`` —
     mirrored here rather than duplicated by hand.
+
+    Returns ``(record, key)`` pairs rather than bare records: ``key`` is
+    ``iter_conversations``'s own ``(last_message_at, id)`` keyset position
+    and is the ONLY safe thing to persist as a watermark (see the module
+    docstring). ``cursor`` is the encoded form of the stored watermark,
+    handed straight back so the resume uses the same strict ``>`` keyset
+    clause an in-run page turn uses.
 
     ``iter_conversations`` takes ``content_mode`` on the *bundle*, not as a
     call kwarg, and requires a real ``until`` (it is compared directly in
@@ -322,6 +360,12 @@ def _iter_chat_conversations(*, since: datetime | None, limit: int) -> Iterator[
     ``observability.content_export``'s pseudonymization policy the way the
     conversation-export push sink is.
 
+    ``until`` lags by the shared ``SETTLE_WINDOW`` for the same reason the
+    push sink's does: a session whose ``last_message_at`` is seconds old may
+    still be mid-turn, and extracting half a conversation costs a paid LLM
+    call, scores it as incomplete, and buys a second call the moment the
+    reply lands and ``conversation_end`` moves. One tick later is free.
+
     Only ONE page is fetched per call (never an internal multi-page walk):
     ``limit`` is ``session_analysis.max_conversations_per_run``, and the
     module docstring's budget reasoning is exactly about not letting one
@@ -330,16 +374,17 @@ def _iter_chat_conversations(*, since: datetime | None, limit: int) -> Iterator[
     up by a later tick once the watermark advances past this one.
     """
     from app.worker.kinds_conversation_export import _repo_bundle
-    from src.conversation_export import ConversationExportRepoBundle, iter_conversations
+    from src.conversation_export import SETTLE_WINDOW, ConversationExportRepoBundle, iter_conversations
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
-    records, _next_cursor, _keys = iter_conversations(
+    records, _next_cursor, keys = iter_conversations(
         bundle,
         since=since or _EPOCH,
-        until=datetime.now(UTC),
+        until=datetime.now(UTC) - SETTLE_WINDOW,
         limit=limit,
+        cursor=cursor,
     )
-    yield from records
+    return list(zip(records, keys))
 
 
 __all__ = [

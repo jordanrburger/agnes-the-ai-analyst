@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.worker.kinds_session_facets import record_from_conversation, run_session_facets
 
@@ -91,7 +91,6 @@ def test_job_no_ops_when_chat_corpus_is_excluded(monkeypatch):
 
 def test_job_swallows_requires_postgres_backend(monkeypatch):
     import app.worker.kinds_session_facets as mod
-
     from src.repository_errors import RequiresPostgresBackend
 
     monkeypatch.setattr(
@@ -176,16 +175,34 @@ def _convs(n):
     return [dict(_CONV, thread_id=f"c{i}", conversation_end=f"2026-09-01T10:{i:02d}:00+00:00") for i in range(n)]
 
 
+def _page(n):
+    """One page as ``_iter_chat_conversations`` really returns it: records
+    paired with their ``(last_message_at, id)`` keyset positions.
+
+    The key timestamps are deliberately an HOUR AFTER each record's own
+    ``conversation_end`` — the two genuinely diverge in production (a forked
+    session bumps ``chat_sessions.last_message_at`` without moving the last
+    message's timestamp), and the watermark must follow the key, never the
+    record body.
+    """
+    return [
+        (conv, (datetime.fromisoformat(f"2026-09-01T11:{i:02d}:00+00:00"), conv["thread_id"]))
+        for i, conv in enumerate(_convs(n))
+    ]
+
+
 def test_tick_processes_a_page_and_advances_the_watermark(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: iter(_convs(3)))
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
     out = run_session_facets({})
     assert out["processed"] == 3
     assert set(facets.rows) == {"c0", "c1", "c2"}
-    # Watermark points at the LAST conversation of the page, in page order.
-    assert marks.value[1] == "c2"
+    # Watermark points at the LAST conversation of the page, in page order,
+    # and carries the KEY's timestamp (11:02) — not the record body's
+    # `conversation_end` (10:02).
+    assert marks.value == (datetime.fromisoformat("2026-09-01T11:02:00+00:00"), "c2")
 
 
 def test_cached_conversations_are_skipped_not_re_extracted(monkeypatch):
@@ -194,7 +211,7 @@ def test_cached_conversations_are_skipped_not_re_extracted(monkeypatch):
 
     facets, _marks = _enable(monkeypatch, mod)
     facets.cache = {"c0": datetime.fromisoformat("2026-09-01T10:00:00+00:00")}
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: iter(_convs(3)))
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
     out = run_session_facets({})
     assert out["processed"] == 2
     assert out["skipped_cached"] == 1
@@ -205,7 +222,7 @@ def test_watermark_does_not_advance_when_the_budget_runs_out(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     _facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: iter(_convs(3)))
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
     # Budget already spent before the first conversation is attempted.
     monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", -1)
     out = run_session_facets({})
@@ -215,13 +232,96 @@ def test_watermark_does_not_advance_when_the_budget_runs_out(monkeypatch):
     assert marks.value is None
 
 
+def test_a_page_whose_last_record_has_no_conversation_end_still_advances(monkeypatch):
+    """The permanent-stall case. A session with no message rows left (e.g.
+    after retention pruning) exports `conversation_end=None`; the old driver
+    derived the watermark from the record body, found nothing to write, and
+    re-read the identical page on every tick forever. The keyset position
+    exists regardless of the body, so the walk moves on."""
+    import app.worker.kinds_session_facets as mod
+
+    _facets, marks = _enable(monkeypatch, mod)
+    page = _page(2)
+    page[-1][0]["conversation_end"] = None
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: page)
+    run_session_facets({})
+    assert marks.value == (datetime.fromisoformat("2026-09-01T11:01:00+00:00"), "c1")
+
+
+def test_the_stored_cursor_is_handed_back_on_the_next_call(monkeypatch):
+    """The watermark round-trip: what `set` persisted must come back as
+    `iter_conversations`'s `cursor` (encoded) and `since` on the next tick,
+    so the resume uses the same strict keyset `>` clause an in-run page turn
+    uses instead of re-reading from a bare timestamp."""
+    import app.worker.kinds_session_facets as mod
+    from src.conversation_export import decode_cursor
+
+    _facets, marks = _enable(monkeypatch, mod)
+    seen: list[dict] = []
+
+    def _fake(**kw):
+        seen.append(kw)
+        return _page(2) if len(seen) == 1 else []
+
+    monkeypatch.setattr(mod, "_iter_chat_conversations", _fake)
+
+    run_session_facets({})
+    # First tick: no watermark yet -> walk from the epoch with no cursor.
+    assert seen[0]["cursor"] is None
+    assert seen[0]["since"] == mod._EPOCH
+
+    run_session_facets({})
+    expected = (datetime.fromisoformat("2026-09-01T11:01:00+00:00"), "c1")
+    assert marks.value == expected
+    assert seen[1]["since"] == expected[0]
+    assert decode_cursor(seen[1]["cursor"]) == expected
+
+
+def test_the_real_helper_takes_its_keys_from_iter_conversations(monkeypatch):
+    """`_iter_chat_conversations` itself (not a stub of it) must return
+    `iter_conversations`'s own `keys`, pass the caller's cursor through, and
+    lag `until` by the shared SETTLE_WINDOW so a mid-turn conversation is
+    left for a later tick rather than extracted (and charged) twice."""
+    from datetime import UTC
+
+    import app.worker.kinds_session_facets as mod
+    import src.conversation_export as ce
+
+    records = [{"thread_id": "a"}, {"thread_id": "b"}]
+    keys = [
+        (datetime(2026, 9, 1, 12, 0, tzinfo=UTC), "a"),
+        (datetime(2026, 9, 1, 12, 5, tzinfo=UTC), "b"),
+    ]
+    captured: dict = {}
+
+    def _fake_iter(bundle, **kwargs):
+        captured.update(kwargs)
+        return records, None, keys
+
+    monkeypatch.setattr(ce, "iter_conversations", _fake_iter)
+    monkeypatch.setattr(ce, "ConversationExportRepoBundle", lambda **kw: object())
+    monkeypatch.setattr("app.worker.kinds_conversation_export._repo_bundle", dict)
+
+    since = datetime(2026, 8, 1, tzinfo=UTC)
+    out = mod._iter_chat_conversations(since=since, cursor="opaque-token", limit=7)
+
+    assert out == list(zip(records, keys))
+    assert captured["cursor"] == "opaque-token"
+    assert captured["since"] == since
+    assert captured["limit"] == 7
+    # `until` lags now() by exactly SETTLE_WINDOW (allow a second of slack
+    # for the clock read between the call and this assertion).
+    lag = datetime.now(UTC) - captured["until"]
+    assert ce.SETTLE_WINDOW <= lag < ce.SETTLE_WINDOW + timedelta(seconds=5)
+
+
 def test_concurrency_is_bounded_by_the_configured_maximum(monkeypatch):
     import threading
 
     import app.worker.kinds_session_facets as mod
 
     _enable(monkeypatch, mod, max_concurrent=2)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: iter(_convs(6)))
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(6))
 
     live = 0
     peak = 0
@@ -248,7 +348,7 @@ def test_an_empty_page_is_a_clean_no_op(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
     _facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: iter([]))
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
     out = run_session_facets({})
     assert out["processed"] == 0
     assert marks.value is None

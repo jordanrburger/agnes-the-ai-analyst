@@ -68,17 +68,26 @@ class DeterministicFacets:
 def _detect_language(text: str) -> str | None:
     """ISO code for ``text``, or None when detection is unavailable.
 
-    ``langdetect`` ships in the optional ``session-analysis`` extra. Absent it
-    — or on any detection failure, which the library raises for short or
-    symbol-only input — the caller falls back to ``"und"``. Patched wholesale
-    in tests, so keep the signature stable.
+    ``langdetect`` ships in the optional ``session-analysis`` extra, which the
+    published image does NOT install — absent it, or on any detection failure
+    (the library raises for short or symbol-only input), the caller falls back
+    to ``"und"``. Patched wholesale in tests, so keep the signature stable.
+
+    ``DetectorFactory.seed`` is pinned because ``langdetect`` samples
+    randomly: without a seed the SAME transcript can detect as different
+    languages across runs, so a re-extraction (a new turn, a prompt-version
+    backfill) would silently change a stored facet with no input change. The
+    library documents exactly this assignment as the way to make detection
+    deterministic; it is a class attribute the singleton factory reads, so
+    setting it before every call is both cheap and order-independent.
     """
     if not text.strip():
         return None
     try:
-        from langdetect import detect  # type: ignore[import-not-found]
+        from langdetect import DetectorFactory, detect  # type: ignore[import-not-found]
     except Exception:
         return None
+    DetectorFactory.seed = 0
     try:
         return str(detect(text[:1000]))
     except Exception:

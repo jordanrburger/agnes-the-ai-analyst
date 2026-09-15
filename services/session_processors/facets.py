@@ -40,13 +40,6 @@ logger = logging.getLogger(__name__)
 #: format.
 _SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
 
-#: Roles that mark a turn as a tool result rather than a genuine user turn.
-#: Claude Code itself never sets `message.role` to either of these — a tool
-#: result rides inside a user-role message instead (detected below via its
-#: content blocks) — so this only guards a hypothetical source that tags the
-#: role directly.
-_TOOL_ROLES = {"tool", "tool_result"}
-
 
 def _content_text(content: Any) -> str:
     """Flatten Claude Code's content shapes to text.
@@ -115,7 +108,12 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
         # shape allows it even if Claude Code itself doesn't produce it) is
         # still a genuine turn: the human typed something, so it counts as
         # "user" and that text stays in the transcript.
-        if raw_role in _TOOL_ROLES or (raw_role == "user" and has_tool_result and not text.strip()):
+        #
+        # There is deliberately no `role in {"tool", "tool_result"}` branch
+        # beside this one: no shape this pipeline reads sets `message.role`
+        # to either, so it could only ever be dead code pretending to be a
+        # supported case.
+        if raw_role == "user" and has_tool_result and not text.strip():
             role = "tool"
         else:
             role = raw_role
@@ -167,6 +165,9 @@ class FacetsProcessor:
     name = "facets"
     #: Hourly. Facet extraction is not time-critical and each tick can cost
     #: real money, so it runs far less often than the cheap local processors.
+    #: Declared for the contract's sake; the cadence that actually fires is
+    #: the scheduler's ``SCHEDULER_SESSION_FACETS_INTERVAL`` row, whose
+    #: default (3600s) mirrors this value.
     cadence_minutes = 60
     #: Bump ONLY with a deliberate prompt change — it reprocesses everything.
     version = 1
@@ -177,10 +178,22 @@ class FacetsProcessor:
         *,
         model: str,
         repo_factory: Callable[[], Any],
+        max_sessions_per_run: int | None = None,
     ) -> None:
         self._extractor = extractor
         self._model = model
         self._repo_factory = repo_factory
+        #: Read by ``/api/admin/run-session-processor`` (via ``getattr``, so
+        #: no other processor has to declare it) and passed to the runner as
+        #: its attempt cap for this tick. This is how
+        #: ``session_analysis.max_conversations_per_run`` — documented as
+        #: "per scheduler tick, per corpus" — reaches the ANALYST corpus;
+        #: without it the analyst side was bounded only by the generic
+        #: ``SESSION_PROCESSOR_MAX_PER_RUN`` env default and an operator
+        #: lowering the YAML knob to cap a backfill was silently ignored.
+        #: The endpoint takes the TIGHTER of the two, so the platform-wide
+        #: protective ceiling still applies.
+        self.max_sessions_per_run = max_sessions_per_run
 
     def process_session(
         self,
@@ -242,4 +255,9 @@ def build_facets_processor() -> FacetsProcessor:
 
     extractor = create_extractor_from_env_or_config(ai_config)
     model = cfg["model"] or (ai_config or {}).get("model", "") or "unknown"
-    return FacetsProcessor(extractor=extractor, model=model, repo_factory=session_facets_repo)
+    return FacetsProcessor(
+        extractor=extractor,
+        model=model,
+        repo_factory=session_facets_repo,
+        max_sessions_per_run=cfg["max_conversations_per_run"],
+    )
