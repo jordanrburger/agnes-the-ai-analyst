@@ -1186,6 +1186,12 @@
         .tbl-more__item:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); color: var(--ds-primary); }
         .tbl-more__item--danger { color: var(--ds-accent-danger-ink); }
         .tbl-more__item--danger:hover { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+        /* A disabled verb (e.g. Unregister on a packaged row) reads muted and
+           never lights up on hover — the click explains why instead of acting.
+           Mirrors the `.detail-menu__item[aria-disabled]` precedent. Higher
+           specificity than `--danger`, so it also greys the danger item. */
+        .tbl-more__item[aria-disabled="true"] { color: var(--ds-text-disabled); cursor: not-allowed; }
+        .tbl-more__item[aria-disabled="true"]:hover { background: none; color: var(--ds-text-disabled); }
         .tbl-more__sep { height: 1px; margin: 5px 6px; background: var(--ds-border); }
 
         /* Header text for a column whose cells are icon buttons — present for
@@ -8441,10 +8447,19 @@
           + '<a class="tbl-more__item" href="/admin/sync">Sync history</a>';
         // Unregister stays gated on being in NO package: deleting a table a
         // package still lists would leave the package pointing at a row that
-        // no longer exists. Detach first.
-        if (!packaged) {
-            items += '<div class="tbl-more__sep"></div>'
-                  + '<button type="button" class="tbl-more__item tbl-more__item--danger" data-act="delete">'
+        // no longer exists. Detach first. The item used to be DROPPED for a
+        // packaged row, leaving an admin with no verb and no reason; now it is
+        // rendered DISABLED with the reason in its title (and a click-time
+        // explanation in the dispatcher), the same treatment the bulk
+        // #bulkDelete already gets.
+        items += '<div class="tbl-more__sep"></div>';
+        if (packaged) {
+            items += '<button type="button" class="tbl-more__item tbl-more__item--danger"'
+                  + ' data-act="delete" data-disabled="1" aria-disabled="true"'
+                  + ' title="In a data package — remove it from every package before unregistering.">'
+                  + 'Unregister table…</button>';
+        } else {
+            items += '<button type="button" class="tbl-more__item tbl-more__item--danger" data-act="delete">'
                   + 'Unregister table…</button>';
         }
         menu.innerHTML = items;
@@ -8483,6 +8498,17 @@
             var menu2 = document.getElementById('tbl-menu');
             var id = menu2.dataset.tableId;
             var t = menu2._table;
+            // A disabled verb explains why instead of acting. Only the
+            // packaged Unregister is disabled today; keep this reason in step
+            // with its title and with the bulk #bulkDelete alert.
+            if (item.getAttribute('aria-disabled') === 'true') {
+                closeTableRowMenu();
+                if (item.dataset.act === 'delete') {
+                    alertModal('This table is in a data package. Remove it from every package first — '
+                        + 'unregistering would leave the package pointing at a table that no longer exists.');
+                }
+                return;
+            }
             closeTableRowMenu();
             if (item.dataset.act === 'edit' && t) { openEditModal(t); }
             else if (item.dataset.act === 'sync') { syncTable(item, id); }

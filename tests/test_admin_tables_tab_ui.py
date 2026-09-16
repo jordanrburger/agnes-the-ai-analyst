@@ -553,3 +553,40 @@ def test_bulk_assign_and_chip_input_share_one_create_component(seeded_app):
     html = c.get("/admin/tables", headers=_auth(token)).text
     assert "js/components/package_drawer.js" in html
     assert html.count("window.AgnesPackageDrawer.open(") == 2
+
+
+def test_packaged_row_shows_disabled_unregister_with_reason(seeded_app):
+    """A table that is still in a data package cannot be unregistered — the
+    server would leave the package pointing at a row that no longer exists.
+
+    The row-actions menu used to DROP the "Unregister table…" item entirely
+    for a packaged row (`if (!packaged)`), so an admin saw no verb and no
+    reason: the action simply was not there. It now renders the item
+    DISABLED with the reason, mirroring the bulk bar's disabled `#bulkDelete`
+    (which already carries a title explaining why). The verb is learnable
+    instead of a control that blinks in and out as rows are ticked.
+    """
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    html = c.get("/admin/tables", headers=_auth(token)).text
+
+    # The packaged branch now emits the item disabled, not nothing.
+    assert 'aria-disabled="true"' in html
+    assert 'data-disabled="1"' in html
+    # The reason travels with it — a hover title and a click-time explanation,
+    # both naming the fix (detach from the package first).
+    assert "remove it from every package" in html.lower()
+    # The click dispatcher must NOT delete a disabled row — it explains.
+    assert "is in a data package" in html.lower()
+
+
+def test_packaged_unregister_disabled_style_is_tokenized(seeded_app):
+    """The disabled menu-item style uses the `--ds-text-disabled` token, not a
+    raw colour — the design-system rule for any UI work (mirrors the
+    `.detail-menu__item[aria-disabled]` precedent in detail-page.css)."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    html = c.get("/admin/tables", headers=_auth(token)).text
+    assert '.tbl-more__item[aria-disabled="true"]' in html
+    # No raw hex in the new rule; the disabled colour is the token.
+    assert "--ds-text-disabled" in html
