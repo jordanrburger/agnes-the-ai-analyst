@@ -83,6 +83,44 @@ struct AgnesDesktopApp: App {
     .defaultSize(
       width: AgnesWindowMetrics.defaultWidth, height: AgnesWindowMetrics.defaultHeight)
     .commands {
+      // Deferred wave, B9 (Task 11 review, Minor 7): Cmd+1…Cmd+4, moved
+      // here from per-button `.keyboardShortcut`s on the rail
+      // (`RailView.swift`). A `CommandGroup` is the conventional home for
+      // an app-wide navigation shortcut: it stays live regardless of which
+      // view currently has focus, it is listed in the menu bar (View menu)
+      // so it is discoverable, and — unlike a shortcut bound to a button
+      // that may not even be in the view tree — it can be gated
+      // explicitly, here, on the exact same
+      // `AppModel.Destination.isVisible(for:)` the rail itself uses, so a
+      // hidden destination's shortcut is genuinely absent rather than bound
+      // to nothing.
+      CommandGroup(after: .sidebar) {
+        if AppModel.Destination.chat.isVisible(for: account.identity) {
+          Button(Vocabulary.railNewChat) {
+            model.selectedDestination = .chat
+            Task { await chat.beginNewConversation() }
+          }
+          .keyboardShortcut("1", modifiers: .command)
+        }
+        if AppModel.Destination.chats.isVisible(for: account.identity) {
+          Button(Vocabulary.railViewAllChats) {
+            model.selectedDestination = .chats
+          }
+          .keyboardShortcut("2", modifiers: .command)
+        }
+        if AppModel.Destination.library.isVisible(for: account.identity) {
+          Button(Vocabulary.railLibrary) {
+            model.selectedDestination = .library
+          }
+          .keyboardShortcut("3", modifiers: .command)
+        }
+        if AppModel.Destination.agents.isVisible(for: account.identity) {
+          Button(Vocabulary.railAgents) {
+            model.selectedDestination = .agents
+          }
+          .keyboardShortcut("4", modifiers: .command)
+        }
+      }
       // Fix round 1, Critical 1 (ruling): the Developer menu is
       // conditionally PRESENT, never merely greyed — with the switch off
       // there must be no "Developer" title in the menu bar at all, since a

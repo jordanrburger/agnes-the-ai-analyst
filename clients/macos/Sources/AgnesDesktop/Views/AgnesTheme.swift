@@ -17,18 +17,26 @@ enum AgnesTheme {
   // Web tokens (spec 6, `design-tokens.css` `[data-theme="paper"]` — paper
   // is the default theme since Wave 0). The hex strings are kept next to
   // the colours so a test can assert the token value, not a float triple.
+  //
+  // Deferred wave, B9 (Task 11 review, Minor 2): `primary`/`primaryLight`
+  // used to be separate `Color` constants with no consumer of their own —
+  // only `action`/`actionTint` aliased them, so the pair existed purely to
+  // give the same colour two names. `action`/`actionTint` now build
+  // directly from the hex constants below (still asserted by name in
+  // `AgnesThemeTests.testGeometryAndPaletteMatchTheWebTokens`), and the
+  // semantic names (what a caller reaches for: "the action colour") are
+  // the only ones left — the raw web-token names were never referenced
+  // outside this file.
   static let primaryHex = "0284c7"
   static let primaryLightHex = "e0f2fe"
-  static let primary = Color(hex: primaryHex)
-  static let primaryLight = Color(hex: primaryLightHex)
 
-  static let action = primary
+  static let action = Color(hex: primaryHex)
   // Fix round 1, Minor 1: named next to its verified source, like its two
   // siblings, so a future review does not have to re-derive that this is
   // paper's `--ds-primary-dark` (`#0369a1`) rather than an unverified guess.
   static let actionHoverHex = "0369a1"
   static let actionHover = Color(hex: actionHoverHex)
-  static let actionTint = primaryLight
+  static let actionTint = Color(hex: primaryLightHex)
 
   static let cardRadius: CGFloat = 14
   static let compactSpacing: CGFloat = 8
@@ -240,17 +248,22 @@ extension Color {
   /// A 6-digit RGB hex string, no `#` — matches how the web's design tokens
   /// are quoted (`design-tokens.css`), so a token can be copied verbatim.
   ///
-  /// Fix round 1, Minor 3: every caller today is a compile-time string
-  /// literal already verified against `design-tokens.css`, so a malformed
-  /// value would be a typo in this file, not untrusted input — but
-  /// `Scanner` used to fail silently (a short or non-hex string left
-  /// `value` at 0, rendering opaque black with no signal). A malformed
-  /// literal now traps in a debug build rather than shipping a wrong
-  /// colour unnoticed; this initialiser is not meant for non-literal input.
+  /// Fix round 1, Minor 3 / deferred wave B9: every caller today is a
+  /// compile-time string literal already verified against
+  /// `design-tokens.css`, so a malformed value would be a typo in this
+  /// file, not untrusted input — but `Scanner` used to fail silently (a
+  /// short or non-hex string left `value` at 0, rendering opaque black with
+  /// no signal). The review asked for "a precondition or return nil"; an
+  /// `assert` (the round 1 fix) is a no-op in a release build, so a
+  /// malformed token would still silently render black in production. This
+  /// is now `precondition`, which traps in every build configuration —
+  /// this initialiser is still not meant for non-literal input, and a
+  /// release build must fail loudly rather than ship a wrong colour
+  /// unnoticed.
   init(hex: String) {
     var value: UInt64 = 0
     let scanned = Scanner(string: hex).scanHexInt64(&value)
-    assert(
+    precondition(
       scanned && hex.count == 6,
       "Color(hex:) expects a 6-digit hex string with no '#', got \(hex.debugDescription)")
     let r = Double((value & 0xFF0000) >> 16) / 255

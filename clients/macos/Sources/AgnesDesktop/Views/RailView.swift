@@ -67,15 +67,15 @@ struct RailView: View {
       if AppModel.Destination.chat.isVisible(for: identity) {
         newChatRow
         if app.isRailCollapsed {
-          railRow(.chats, shortcut: "2")
+          railRow(.chats)
         } else {
           conversationLists
-          railRow(.chats, shortcut: "2")
+          railRow(.chats)
         }
       }
-      railRow(.library, shortcut: "3")
+      railRow(.library)
       if AppModel.Destination.agents.isVisible(for: identity) {
-        railRow(.agents, shortcut: "4")
+        railRow(.agents)
       }
       Spacer(minLength: AgnesTheme.spacing)
       railFoot
@@ -179,9 +179,6 @@ struct RailView: View {
         isSelected: isSelected)
     }
     .buttonStyle(.plain)
-    // Accessibility baseline (spec 6): the four destinations are reachable
-    // without a mouse, Cmd+1 first per `AppModel.Destination`'s own order.
-    .keyboardShortcut("1", modifiers: .command)
     .background(
       isSelected ? AgnesTheme.actionTint : .clear,
       in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
@@ -244,10 +241,16 @@ struct RailView: View {
   /// the conversation lists (spec 3.1 item 4); expanded, the same
   /// destination is the "View all chats" row that closes the lists. The
   /// accessible label always says which one it currently is.
-  /// `shortcut` wires the accessibility baseline's Cmd+1…Cmd+4 (spec 6): one
-  /// of the four `AppModel.Destination` rows reachable without a mouse.
-  private func railRow(_ destination: AppModel.Destination, shortcut: KeyEquivalent) -> some View
-  {
+  ///
+  /// Deferred wave, B9 (Task 11 review, Minor 7): Cmd+1…Cmd+4 no longer
+  /// attach here (or to `newChatRow`) as a per-button `.keyboardShortcut` —
+  /// that made them disappear whenever a destination's row was hidden
+  /// (correctly, since a hidden button binds no shortcut), undiscoverable
+  /// (never listed in the menu bar), and live behind a presented sheet with
+  /// no way to suspend them. `AgnesDesktopApp`'s `.commands` now owns them
+  /// as an app-wide `CommandGroup`, gated on the same
+  /// `AppModel.Destination.isVisible(for:)` this rail already uses.
+  private func railRow(_ destination: AppModel.Destination) -> some View {
     let collapsedTitle = destination == .chats ? Vocabulary.railChats : destination.title
     let isSelected = app.selectedDestination == destination
     return Button {
@@ -258,7 +261,6 @@ struct RailView: View {
         collapsedTitle: collapsedTitle, isSelected: isSelected)
     }
     .buttonStyle(.plain)
-    .keyboardShortcut(shortcut, modifiers: .command)
     .background(
       isSelected ? AgnesTheme.actionTint : .clear,
       in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
