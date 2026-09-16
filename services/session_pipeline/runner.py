@@ -168,8 +168,11 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
 
     A session owned by a seeded system identity (the semantic drafter's
     headless auto-draft turns -- ``src.service_accounts.is_system_identity``)
-    is skipped before the staleness check: ``export_chat_session_jsonl``
-    refuses it anyway, but with no file ever on disk it would otherwise read
+    never reaches this loop: ``list_recently_active`` leaves it out before
+    its cap, so a run of drafter turns cannot fill the page and starve an
+    older analyst session the kill hook missed. The owner check below is
+    the belt under that query -- ``export_chat_session_jsonl`` refuses such
+    a session anyway, but with no file ever on disk it would otherwise read
     as stale and re-enter the export call on every tick, forever.
 
     Returns the number of sessions actually (re-)exported, for the caller's
@@ -561,8 +564,33 @@ def process_single_session(dir_name: str, filename: str) -> bool:
         if state.is_processed(UsageProcessor.name, session_key, file_hash, version=processor_version):
             return True
 
-        resolved_uid, resolved_email = resolve_user_identity(dir_name)
+        owner_row = _resolve_user_row(dir_name)
+        resolved_uid = owner_row["id"] if owner_row else None
+        resolved_email = owner_row["email"] if owner_row else None
         canonical_username = resolved_email or dir_name
+
+        if is_system_identity(owner_row):
+            # Same rule as the sweep loop in `run_processor`: nobody sits
+            # behind a system identity, so its upload -- the semantic
+            # drafter's sandbox pushing its own session on SessionEnd, for
+            # one -- is not an analyst session. Recorded as processed with
+            # nothing extracted, the exact bookkeeping the sweep would
+            # write, so neither path ever rolls it into analyst usage. A
+            # failed owner lookup raises out of this block into the
+            # `except` below: no state row, the sweep retries the file.
+            state.mark_processed(
+                processor_name=UsageProcessor.name,
+                session_file=session_key,
+                username=canonical_username,
+                items_count=0,
+                file_hash=file_hash,
+                read_at=read_at,
+                version=processor_version,
+            )
+            logger.info(
+                "One-shot usage processing: %s is owned by a system identity -- recorded, not rolled up", session_key
+            )
+            return True
 
         # No connection: the usage processor reads and writes exclusively
         # through the repository factory and never touches the ``conn``

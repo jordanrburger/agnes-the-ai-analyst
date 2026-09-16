@@ -416,16 +416,32 @@ class ChatSessionPgRepository:
         (``services/session_pipeline/runner.py``, F4 — audit-full-coverage
         plan) to find export candidates without an O(users) fan-out over
         every registered user.
+
+        A seeded system identity's sessions are left out BEFORE the cap,
+        with the same predicate ``list_completed_between`` uses: the sweep
+        cannot export them anyway (``export_chat_session_jsonl`` refuses
+        them), and letting them occupy the capped page would let a run of
+        drafter turns starve an older analyst session the kill hook missed
+        out of every sweep, for as long as the drafter stays busier.
         """
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
+
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE last_message_at IS NOT NULL "
+                        "AND lower(user_email) <> ALL(:system_emails) "
+                        "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email "
+                        "AND u.kind = :system_kind) "
                         "ORDER BY last_message_at DESC LIMIT :limit"
                     ),
-                    {"limit": limit},
+                    {
+                        "limit": limit,
+                        "system_emails": list(SYSTEM_IDENTITY_EMAILS),
+                        "system_kind": SYSTEM_IDENTITY_KIND,
+                    },
                 )
                 .mappings()
                 .all()

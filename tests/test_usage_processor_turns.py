@@ -291,6 +291,28 @@ class TestProcessSingleSession:
         assert row["username"] == "alice@example.com"
         assert row["user_id"] == user_id
 
+    def test_a_system_identity_upload_is_recorded_but_never_rolled_up(self, duckdb_instance, tmp_path):
+        """Review finding: this one-shot path ran ``UsageProcessor`` for every
+        authenticated uploader. A system identity's upload -- the semantic
+        drafter's sandbox pushing its own session on SessionEnd -- is
+        recorded as processed with nothing extracted, so neither this path
+        nor the sweep behind it ever rolls it into analyst usage."""
+        from app.auth.system_users import ensure_semantic_drafter_user
+        from services.session_pipeline.lib import compute_file_hash
+        from services.session_pipeline.runner import process_single_session
+        from services.session_processors.usage import UsageProcessor
+        from src.repositories import session_processor_state_repo
+
+        drafter = ensure_semantic_drafter_user()
+        path = write_session(tmp_path / "user_sessions" / drafter["id"], "task.jsonl", _two_turn_session())
+
+        assert process_single_session(drafter["id"], "task.jsonl") is True
+
+        assert _summary(duckdb_instance, f"{drafter['id']}/task.jsonl") is None
+        assert session_processor_state_repo().is_processed(
+            "usage", f"{drafter['id']}/task.jsonl", compute_file_hash(path), version=UsageProcessor.version
+        )
+
     def test_is_idempotent(self, duckdb_instance, tmp_path):
         from services.session_pipeline.runner import process_single_session
 

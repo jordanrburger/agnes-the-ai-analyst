@@ -477,12 +477,23 @@ class ChatRepository:
         (``services/session_pipeline/runner.py``, F4 — audit-full-coverage
         plan) to find export candidates without an O(users) fan-out over
         every registered user.
+
+        A seeded system identity's sessions are left out before the cap,
+        like the Postgres sibling does (see its docstring for why) -- on
+        the canonical e-mail list alone, the frozen DuckDB ``users`` table
+        having no ``kind`` column.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.list_recently_active(limit=limit)
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        placeholders = ",".join("?" for _ in SYSTEM_IDENTITY_EMAILS)
         rows = self._conn.execute(
-            _SESSION_SELECT + _SESSION_GROUP + " HAVING COUNT(m.id) > 0 ORDER BY last_message_at DESC LIMIT ?",
-            [limit],
+            _SESSION_SELECT
+            + f" WHERE lower(s.user_email) NOT IN ({placeholders})"
+            + _SESSION_GROUP
+            + " HAVING COUNT(m.id) > 0 ORDER BY last_message_at DESC LIMIT ?",
+            [*SYSTEM_IDENTITY_EMAILS, limit],
         ).fetchall()
         return [_row_to_session(r) for r in rows]
 

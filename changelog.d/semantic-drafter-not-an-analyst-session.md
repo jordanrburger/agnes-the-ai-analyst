@@ -14,9 +14,12 @@
   is off, where "turn it on" would have been the answer and no remedy at all. A file
   exported before this change stays readable but is labelled frozen, and the
   session pipeline never processes a file under a system identity's directory
-  again — not even after a processor version bump — so the leftovers cannot feed
-  the usage rollups or the verification detector a second time; existing summary
-  rows age out of the listing's default 7-day window on their own.
+  again — not even after a processor version bump, and not through the upload
+  endpoint's one-shot usage pass either — so the leftovers cannot feed the usage
+  rollups or the verification detector a second time; the sweep's candidate query
+  drops such sessions before its cap, so a busy drafter cannot starve an older
+  analyst session out of the sweep. Existing summary rows age out of the listing's
+  default 7-day window on their own.
 - **Nor do they reach the two corpora that read `chat_sessions` directly.** The
   conversation-corpus export (`GET /api/admin/conversations/corpus` and the push
   sink) and the chat-corpus facet extraction behind `/admin/session-analysis` page

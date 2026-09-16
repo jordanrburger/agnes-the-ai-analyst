@@ -326,6 +326,21 @@ def test_list_completed_between_leaves_out_a_seeded_system_identity(repo):
     assert [r["id"] for r in first_page] == [person.id]
 
 
+def test_list_recently_active_leaves_out_a_seeded_system_identity(repo):
+    """The chat-export sweep's candidate query. Its cap is applied in the
+    query, so a system identity's sessions must be gone BEFORE it: with
+    ``limit=1`` and a NEWER drafter session, the analyst's session is still
+    the page -- otherwise a run of drafter turns would starve every older
+    analyst session the kill hook missed out of the sweep for good."""
+    person = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    drafter = repo.create_session(user_email="semantic-drafter@system.local", surface=Surface.API)
+    _seed_message(repo, person.id, _BASE + timedelta(minutes=1))
+    _seed_message(repo, drafter.id, _BASE + timedelta(minutes=2))  # newer than the person's
+
+    assert [s.id for s in repo.list_recently_active(limit=1)] == [person.id]
+    assert [s.id for s in repo.list_recently_active(limit=50)] == [person.id]
+
+
 def test_list_completed_between_leaves_out_a_kind_system_row_not_on_the_list(repo):
     """The Postgres half of the predicate: a ``users.kind='system'`` row is
     out even when its address is not on the canonical list. The frozen
