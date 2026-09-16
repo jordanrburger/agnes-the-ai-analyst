@@ -379,20 +379,42 @@ final class ChatsBrowseModelTests: XCTestCase {
       "ag_unknown")
   }
 
-  /// Fix round 1, Important 5: `isAtPageCap` is what the view uses to show
-  /// the "Showing the first N conversations" disclosure.
-  func testIsAtPageCapReflectsTheRowCount() async {
+  /// Deferred wave, B3: `hasMoreRows` reflects the server's real
+  /// `next_cursor` (via `listChatSessionsPage`), not a `rows.count ==
+  /// pageSize` guess — it is what the view uses to show the "Showing the
+  /// first N conversations" disclosure and the "Load more" control.
+  func testHasMoreRowsReflectsTheServersNextCursor() async {
     let cli = ChatTestCLI()
-    cli.sessions = (0..<ChatsBrowseModel.pageSize).map {
-      ConversationRow(id: "s\($0)", archived: false)
-    }
+    cli.sessions = [ConversationRow(id: "s1", archived: false)]
+    cli.queueNextCursor("page-2")
     let model = ChatsBrowseModel(cli: cli)
     await model.refresh(executable: executable)
-    XCTAssertTrue(model.isAtPageCap)
+    XCTAssertTrue(model.hasMoreRows)
 
     cli.sessions = [ConversationRow(id: "only-one", archived: false)]
+    // No cursor queued this time — the default answer is `nil` (last page).
     await model.refresh(executable: executable)
-    XCTAssertFalse(model.isAtPageCap)
+    XCTAssertFalse(model.hasMoreRows)
+  }
+
+  /// `loadMore()` fetches the next page with the server's own cursor and
+  /// appends its rows, rather than replacing the list.
+  func testLoadMoreAppendsTheNextPageAndAdvancesTheCursor() async {
+    let cli = ChatTestCLI()
+    cli.sessions = [ConversationRow(id: "s1", archived: false)]
+    cli.queueNextCursor("page-2")
+    let model = ChatsBrowseModel(cli: cli)
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.rows.map(\.id), ["s1"])
+    XCTAssertTrue(model.hasMoreRows)
+
+    cli.sessions = [ConversationRow(id: "s2", archived: false)]
+    // No cursor queued this time: the second page is the last one.
+    await model.loadMore(executable: executable)
+
+    XCTAssertEqual(model.rows.map(\.id), ["s1", "s2"])
+    XCTAssertFalse(model.hasMoreRows)
+    XCTAssertEqual(cli.listChatSessionsCalls.last?.cursor, "page-2")
   }
 
   /// Exercises `ChatTestCLI.conversationRowResultsQueue` (previously added

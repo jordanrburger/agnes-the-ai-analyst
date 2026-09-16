@@ -189,6 +189,8 @@ public enum Vocabulary {
   public static let searchGroupPlugin = "Plugins"
   public static let searchGroupKnowledge = "Knowledge"
   public static let searchGroupChunk = "Documents"
+  public static let libraryLoadMore = "Load more"
+  public static let chatsLoadMore = "Load more"
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopSettingsHeading = "Desktop settings"
@@ -339,7 +341,7 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.library_load_failed", text: "Couldn't load your library.", rationale: "The per-surface load-failure state (spec 3.3 principle: a failed fetch is never the empty state, mirrored from desktop.suggestions_failed's same rule for Chat). No single verified web string covers this desktop-only error surface."),
     VocabularyException(key: "desktop.agents_load_failed", text: "Couldn't load your agents.", rationale: "Same per-surface load-failure headline as desktop.library_load_failed, for the Agents screen (Task 5 fix round 1, Important 5) — the raw CLI/decoder message is demoted to secondary detail text, never the headline."),
     VocabularyException(key: "desktop.retry", text: "Try again", rationale: "Generic retry-button label matching the web's own retry-button convention (e.g. admin_access.js:1901's \"Try again\" button), not claimed as this exact surface's verbatim web copy."),
-    VocabularyException(key: "chats.showing_first_n", text: "Showing the first {n} conversations", rationale: "Spec 5.3 pages chat sessions via --limit/--cursor, but next_cursor is still dropped by AgnesCLIOutputParser.parseChatSessions (Task 1 fix round 1, Important 2) and all three browse models (Library/Agents/Chats) cap at one page with no \"Load more\" — a deliberate deferral to the final fix wave (Task 6 review, Important 5), recorded here so a caller with more than pageSize conversations is told the list is truncated rather than reading 200 as the whole world."),
+    VocabularyException(key: "chats.showing_first_n", text: "Showing the first {n} conversations", rationale: "Spec 5.3 pages chat sessions via --limit/--cursor; the desktop shows this disclosure whenever ChatsBrowseModel.hasMoreRows (the server's own next_cursor) says there is another page, alongside a \"Load more\" control (chats.load_more) that fetches it — deferred wave, section B3."),
     VocabularyException(key: "desktop.chat_start_new_conversation", text: "Start a new conversation", rationale: "The desktop's fatal-state and uncertainty-recovery banners (carried from #2488) offer this recovery action; no verified single web control renders this exact label."),
     VocabularyException(key: "desktop.chat_new_conversation", text: "New conversation", rationale: "The uncertainty banner's safe-recovery action (carried from #2488); the web's own uncertainty handling (chat_errors.js) does not render this exact button label."),
     VocabularyException(key: "desktop.chat_refresh_history", text: "Refresh history", rationale: "The uncertainty banner's history-refresh action (carried from #2488); a protocol-level recovery control with no verified web analogue."),

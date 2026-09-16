@@ -151,6 +151,10 @@ final class VocabularyTests: XCTestCase {
       // result bucket) is the same plain English word as the Library tab
       // named "Knowledge" — two different screens, one correct word each.
       ["library.tab_knowledge", "search.group_knowledge"],
+      // Deferred wave, B3: Library and Chats each get their own paging
+      // "Load more" row — same web control (`activity_center.html`'s
+      // `ds.button('Load more', ...)`), two independent lists.
+      ["chats.load_more", "library.load_more"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {

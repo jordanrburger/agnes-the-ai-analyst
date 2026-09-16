@@ -194,6 +194,12 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// in order — how `ChatsBrowseModelTests` proves the archived filter and
   /// the page size actually reach the CLI.
   private var _listChatSessionsCalls: [(scope: ChatSessionScope, limit: Int?, cursor: String?)] = []
+  /// Deferred wave, B3: what `listChatSessionsPage` reports as `next_cursor`
+  /// on its NEXT answer — `nil` (the default) means "last page". Consumed
+  /// once per call via the queue (FIFO), same convention as
+  /// `_libraryListResultsQueue`, so a test can script "page 1 has more,
+  /// page 2 does not".
+  private var _nextCursorQueue: [String?] = []
   /// `ChatsBrowseModel`'s row-mutation verbs (pin/rename/archive) all return
   /// the server's updated row through the same `--json` shape; one settable
   /// result covers every one of them, consumed once per call unless a
@@ -293,6 +299,11 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var listAgentsCallCount: Int { lock.withLock { _listAgentsCallCount } }
   var listChatSessionsCalls: [(scope: ChatSessionScope, limit: Int?, cursor: String?)] {
     lock.withLock { _listChatSessionsCalls }
+  }
+  /// Queues one `next_cursor` answer for the next `listChatSessionsPage`
+  /// call; unset calls answer `nil` (last page).
+  func queueNextCursor(_ cursor: String?) {
+    lock.withLock { _nextCursorQueue.append(cursor) }
   }
   var conversationRowResult: Result<ConversationRow, Error>? {
     get { lock.withLock { _conversationRowResult } }
@@ -450,6 +461,18 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     }
     if let error { throw error }
     return snapshot
+  }
+
+  func listChatSessionsPage(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> ConversationPage {
+    let rows = try await listChatSessions(
+      executable: executable, scope: scope, limit: limit, cursor: cursor)
+    let nextCursor = lock.withLock { () -> String? in
+      guard !_nextCursorQueue.isEmpty else { return nil }
+      return _nextCursorQueue.removeFirst()
+    }
+    return ConversationPage(rows: rows, nextCursor: nextCursor)
   }
 
   func pinConversation(executable: URL, conversationID: String, pinned: Bool) async throws

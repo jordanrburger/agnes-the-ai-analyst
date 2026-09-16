@@ -38,6 +38,13 @@ public final class AgentsBrowseModel: ObservableObject {
     self.cli = cli
   }
 
+  /// Deferred wave, B3: Library and Chats both gained real cursor-based
+  /// "Load more" paging (`LibraryBrowseModel.loadMore`,
+  /// `ChatsBrowseModel.loadMore`) — Agents deliberately did not. The real
+  /// `agent list --json` (`cli/commands/agent.py:188-196`, verified
+  /// read-only on `pd-desktop-web-ia-parity`) takes no `--limit`/`--cursor`
+  /// and returns no `next_cursor`; it always fetches the caller's entire
+  /// agent roster in one call. There is no page to load more of.
   public func refresh(executable: URL) async {
     latestRefreshSequence += 1
     let sequence = latestRefreshSequence

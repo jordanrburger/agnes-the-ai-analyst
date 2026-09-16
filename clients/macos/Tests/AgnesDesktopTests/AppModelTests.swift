@@ -400,6 +400,9 @@ private final class ModelTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func listChatSessions(
     executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
   ) async throws -> [ConversationRow] { [] }
+  func listChatSessionsPage(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> ConversationPage { ConversationPage(rows: [], nextCursor: nil) }
   func listAgents(executable: URL) async throws -> [AgentRow] { [] }
 
   // Every other `AgnesCLIProviding` surface (whoami through search) is

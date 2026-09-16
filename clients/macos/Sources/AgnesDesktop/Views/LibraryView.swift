@@ -279,6 +279,23 @@ struct LibraryView: View {
           ForEach(model.currentTab?.sections ?? []) { section in
             sectionView(section)
           }
+          // Deferred wave, B3: `hasMoreRows` reflects `library list`'s own
+          // `next_cursor` — "Load more" fetches the current tab's next
+          // page and appends it to every section shown.
+          if model.hasMoreRows {
+            HStack(spacing: AgnesTheme.compactSpacing) {
+              if model.isLoadingMore {
+                ProgressView().controlSize(.small)
+              } else {
+                Button(Vocabulary.libraryLoadMore) {
+                  guard let executable else { return }
+                  Task { await model.loadMore(executable: executable) }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+              }
+            }
+          }
         }
       }
     }

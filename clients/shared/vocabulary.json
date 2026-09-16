@@ -1054,6 +1054,22 @@
         "file": "app/web/static/js/global_search.js",
         "selector": ".rail-search-group"
       }
+    },
+    "library.load_more": {
+      "text": "Load more",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/activity_center.html",
+        "selector": "#obs-loadmore"
+      }
+    },
+    "chats.load_more": {
+      "text": "Load more",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/activity_center.html",
+        "selector": "#obs-loadmore"
+      }
     }
   },
   "desktop_only": {
@@ -1383,7 +1399,7 @@
       "vars": [
         "n"
       ],
-      "rationale": "Spec 5.3 pages chat sessions via --limit/--cursor, but next_cursor is still dropped by AgnesCLIOutputParser.parseChatSessions (Task 1 fix round 1, Important 2) and all three browse models (Library/Agents/Chats) cap at one page with no \"Load more\" — a deliberate deferral to the final fix wave (Task 6 review, Important 5), recorded here so a caller with more than pageSize conversations is told the list is truncated rather than reading 200 as the whole world."
+      "rationale": "Spec 5.3 pages chat sessions via --limit/--cursor; the desktop shows this disclosure whenever ChatsBrowseModel.hasMoreRows (the server's own next_cursor) says there is another page, alongside a \"Load more\" control (chats.load_more) that fetches it — deferred wave, section B3."
     },
     "desktop.chat_start_new_conversation": {
       "text": "Start a new conversation",

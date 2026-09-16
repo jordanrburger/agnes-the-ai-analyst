@@ -28,6 +28,10 @@ public final class LibraryBrowseModel: ObservableObject {
   @Published public private(set) var needsCLIUpdate = false
   @Published public private(set) var isLoading = false
   @Published public private(set) var isMutating = false
+  /// Deferred wave, B3: true while a `loadMore()` fetch for the current
+  /// tab's next page is in flight — distinct from `isLoading`, which is the
+  /// whole-page (re)load spinner.
+  @Published public private(set) var isLoadingMore = false
   @Published public private(set) var detail: LibraryDetail?
   @Published public private(set) var detailError: String?
   @Published public var presentedRow: LibraryRow?
@@ -161,6 +165,44 @@ public final class LibraryBrowseModel: ObservableObject {
       {
         lastUnfilteredSections[requestedTab] = sections
       }
+    } catch {
+      guard sequence == latestRefreshSequence else { return }
+      apply(error)
+    }
+  }
+
+  /// Deferred wave, B3: whether the current tab's response said there is
+  /// more beyond this page — `library list`'s real `next_cursor`
+  /// (`LibraryModel.nextCursor`), not a size heuristic.
+  public var hasMoreRows: Bool { model?.nextCursor != nil }
+
+  /// Fetches the current tab's next page (the same query, `--cursor
+  /// <next_cursor>`) and appends each section's new rows to the ones
+  /// already shown, rather than replacing the page — a `refresh()` (a new
+  /// search term, filter, sort, or tab switch) is what starts over from
+  /// page one. A superseded fetch (the query changed while this was in
+  /// flight) is discarded, same discipline as `refresh()`.
+  public func loadMore(executable: URL) async {
+    guard let cursor = model?.nextCursor, !isLoadingMore, !isLoading else { return }
+    latestRefreshSequence += 1
+    let sequence = latestRefreshSequence
+    var pageQuery = query()
+    pageQuery.cursor = cursor
+    isLoadingMore = true
+    defer { if sequence == latestRefreshSequence { isLoadingMore = false } }
+    do {
+      let page = try await cli.libraryList(executable: executable, query: pageQuery)
+      guard sequence == latestRefreshSequence, let current = model else { return }
+      let mergedTabs = current.tabs.map { tab -> LibraryTab in
+        guard let newTab = page.tabs.first(where: { $0.key == tab.key }) else { return tab }
+        let mergedSections = tab.sections.map { section -> LibrarySection in
+          guard let newSection = newTab.sections.first(where: { $0.key == section.key })
+          else { return section }
+          return section.appending(rows: newSection.rows, total: newSection.total)
+        }
+        return LibraryTab(key: tab.key, label: tab.label, sections: mergedSections)
+      }
+      model = current.replacingTabs(mergedTabs).withNextCursor(page.nextCursor)
     } catch {
       guard sequence == latestRefreshSequence else { return }
       apply(error)

@@ -14,6 +14,10 @@ public final class ChatsBrowseModel: ObservableObject {
   @Published public private(set) var needsCLIUpdate = false
   @Published public private(set) var isLoading = false
   @Published public private(set) var isMutating = false
+  /// Deferred wave, B3: true while a `loadMore()` fetch is in flight —
+  /// distinct from `isLoading`, the whole-list (re)load spinner.
+  @Published public private(set) var isLoadingMore = false
+  @Published public private(set) var nextCursor: String?
 
   /// Fired after a delete (soft or permanent) so Task 8 can reconcile the
   /// currently open conversation if it was the one deleted.
@@ -72,19 +76,12 @@ public final class ChatsBrowseModel: ObservableObject {
     return agents.first { $0.id == agentID }?.name ?? agentID
   }
 
-  /// Fix round 1, Important 5 (ruling): spec 5.3's `--cursor` paging is
-  /// deferred to the final fix wave for all three browse models
-  /// (Library/Agents/Chats) — `AgnesCLIOutputParser.parseChatSessions`
-  /// still drops `next_cursor` (Task 1 fix round 1, Important 2), and
-  /// wiring a paged return type through `listChatSessions` touches
-  /// `ChatModelDirectory.refreshConversations` and every existing test
-  /// double, which is a merge-magnet edit better done once, covering all
-  /// three models together. Until then, `pageSize` is a silent display cap
-  /// unless a caller is told otherwise — `isAtPageCap` is what `ChatsView`
-  /// uses to show `Vocabulary.chatsShowingFirstN(n:)` rather than letting a
-  /// caller with more than `pageSize` conversations read 200 as the whole
-  /// list.
-  public var isAtPageCap: Bool { rows.count == Self.pageSize }
+  /// Deferred wave, B3: real paging, wired end to end —
+  /// `AgnesCLIOutputParser.parseChatSessionsPage` now surfaces the
+  /// server's own `next_cursor`, so this reflects what the server
+  /// actually said rather than a `rows.count == pageSize` guess. `nil`
+  /// once the last page has been fetched, or before the first `refresh()`.
+  public var hasMoreRows: Bool { nextCursor != nil }
 
   public func refresh(executable: URL) async {
     latestRefreshSequence += 1
@@ -94,16 +91,43 @@ public final class ChatsBrowseModel: ObservableObject {
     isLoading = true
     defer { if sequence == latestRefreshSequence { isLoading = false } }
     do {
-      let fetched = try await cli.listChatSessions(
+      let page = try await cli.listChatSessionsPage(
         executable: executable, scope: scope, limit: Self.pageSize, cursor: nil)
       guard sequence == latestRefreshSequence else { return }
       // Belt-and-suspenders on top of the server's own `--archived`/`--all`
       // filter: a row that does not actually match the requested filter
       // (an older CLI that ignored the flag, say) is never shown as if it
       // did.
-      rows = fetched.filter { ($0.archived == true) == requestedShowsArchived }
+      rows = page.rows.filter { ($0.archived == true) == requestedShowsArchived }
+      nextCursor = page.nextCursor
       errorMessage = nil
       needsCLIUpdate = false
+    } catch {
+      guard sequence == latestRefreshSequence else { return }
+      apply(error)
+    }
+  }
+
+  /// Fetches the next page (`--cursor <next_cursor>`) and appends it to
+  /// `rows` — a `refresh()` (toggling the archived filter, or any other
+  /// reload) is what starts over from page one. A superseded fetch (the
+  /// filter changed while this was in flight) is discarded, same
+  /// discipline as `refresh()`.
+  public func loadMore(executable: URL) async {
+    guard let cursor = nextCursor, !isLoadingMore, !isLoading else { return }
+    latestRefreshSequence += 1
+    let sequence = latestRefreshSequence
+    let requestedShowsArchived = showsArchived
+    let scope: ChatSessionScope = requestedShowsArchived ? .archived : .active
+    isLoadingMore = true
+    defer { if sequence == latestRefreshSequence { isLoadingMore = false } }
+    do {
+      let page = try await cli.listChatSessionsPage(
+        executable: executable, scope: scope, limit: Self.pageSize, cursor: cursor)
+      guard sequence == latestRefreshSequence else { return }
+      let newRows = page.rows.filter { ($0.archived == true) == requestedShowsArchived }
+      rows += newRows
+      nextCursor = page.nextCursor
     } catch {
       guard sequence == latestRefreshSequence else { return }
       apply(error)
@@ -192,6 +216,7 @@ public final class ChatsBrowseModel: ObservableObject {
   public func invalidate() {
     latestRefreshSequence += 1
     rows = []
+    nextCursor = nil
     errorMessage = nil
     needsCLIUpdate = false
   }

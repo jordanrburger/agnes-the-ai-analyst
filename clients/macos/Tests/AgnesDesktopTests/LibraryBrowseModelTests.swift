@@ -361,6 +361,52 @@ final class LibraryBrowseModelTests: XCTestCase {
       """#)
   }
 
+  /// Deferred wave, B3: `loadMore()` fetches the next page (the same
+  /// query, `--cursor <next_cursor>`) and appends the new page's rows to
+  /// the existing ones per section, taking each section's fresher `total`
+  /// — never replacing the page outright.
+  func testLoadMoreAppendsRowsPerSectionAndAdvancesTheCursor() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [
+      .success(try Self.pagedModel(rowID: "crm", nextCursor: "page-2")),
+      .success(try Self.pagedModel(rowID: "web", nextCursor: nil)),
+    ]
+    let model = LibraryBrowseModel(cli: cli)
+    await model.refresh(executable: executable)
+
+    XCTAssertTrue(model.hasMoreRows)
+    let firstPageRows = try XCTUnwrap(model.currentTab?.sections.first?.rows)
+    XCTAssertEqual(firstPageRows.map(\.id), ["crm"])
+
+    await model.loadMore(executable: executable)
+
+    XCTAssertFalse(model.hasMoreRows)
+    let mergedRows = try XCTUnwrap(model.currentTab?.sections.first?.rows)
+    XCTAssertEqual(mergedRows.map(\.id), ["crm", "web"])
+    XCTAssertEqual(cli.libraryQueries.last?.cursor, "page-2")
+  }
+
+  private static func pagedModel(rowID: String, nextCursor: String?) throws -> LibraryModel {
+    let cursorJSON = nextCursor.map { "\"\($0)\"" } ?? "null"
+    return try AgnesCLIOutputParser.parseLibraryList(
+      """
+      {"generated_for": {"account_id": "u_1", "instance_id": "i_1", "credential": "stack_pat"},
+       "definitions": {"semantic_models": 0, "metrics": 0, "glossary_terms": 0},
+       "counts": {"knowledge": 1, "capabilities": 0, "in_stack": 0},
+       "tabs": [{"key": "knowledge", "label": "Knowledge", "sections": [
+         {"key": "data_package", "label": "Data packages", "total": 2, "rows": [
+           {"key": "data_package:\(rowID)", "kind": "data_package", "id": "\(rowID)", "name": "\(rowID)",
+            "owner": {"kind": "me", "label": "You", "is_me": true},
+            "sharing": {"kind": "private", "label": "Private"},
+            "access": {"member": false, "requirement": "none",
+              "actions": {"add": {"available": true, "reason": "not_member", "label": "Add to my agents"},
+                          "remove": {"available": false, "reason": "not_member"}}}}
+         ]}
+       ]}],
+       "next_cursor": \(cursorJSON)}
+      """)
+  }
+
   private static func oneSectionModel() throws -> LibraryModel {
     try AgnesCLIOutputParser.parseLibraryList(
       #"""

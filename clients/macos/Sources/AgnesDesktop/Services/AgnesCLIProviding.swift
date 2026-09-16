@@ -21,6 +21,13 @@ public protocol AgnesCLIProviding: Sendable {
   func listChatSessions(
     executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
   ) async throws -> [ConversationRow]
+  /// Deferred wave, B3: same call, but surfaces the server's `next_cursor`
+  /// for a caller that pages ("Load more" — `ChatsBrowseModel`).
+  /// `listChatSessions` above stays the simple form for callers that only
+  /// ever want one page merged locally (the rail, the dashboard).
+  func listChatSessionsPage(
+    executable: URL, scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) async throws -> ConversationPage
   func listAgents(executable: URL) async throws -> [AgentRow]
 
   // Account and session (spec 5.5, 5.8)
@@ -202,9 +209,9 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     runner.cancelAll()
   }
 
-  public func listChatSessions(
-    executable: URL, scope: ChatSessionScope = .active, limit: Int? = nil, cursor: String? = nil
-  ) async throws -> [ConversationRow] {
+  static func listChatSessionsArguments(
+    scope: ChatSessionScope, limit: Int?, cursor: String?
+  ) -> [String] {
     var arguments = ["chat", "sessions"]
     switch scope {
     case .active: break
@@ -222,8 +229,25 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
       arguments.append(contentsOf: ["--cursor", cursor])
     }
     arguments.append("--json")
+    return arguments
+  }
+
+  public func listChatSessions(
+    executable: URL, scope: ChatSessionScope = .active, limit: Int? = nil, cursor: String? = nil
+  ) async throws -> [ConversationRow] {
+    let arguments = Self.listChatSessionsArguments(scope: scope, limit: limit, cursor: cursor)
     let output = try await run(executable: executable, arguments: arguments)
     return try AgnesCLIOutputParser.parseChatSessions(output.standardOutput)
+  }
+
+  /// Deferred wave, B3: identical call, decoded with `next_cursor`
+  /// preserved — see the protocol doc comment.
+  public func listChatSessionsPage(
+    executable: URL, scope: ChatSessionScope = .active, limit: Int? = nil, cursor: String? = nil
+  ) async throws -> ConversationPage {
+    let arguments = Self.listChatSessionsArguments(scope: scope, limit: limit, cursor: cursor)
+    let output = try await run(executable: executable, arguments: arguments)
+    return try AgnesCLIOutputParser.parseChatSessionsPage(output.standardOutput)
   }
 
   public func listAgents(executable: URL) async throws -> [AgentRow] {
@@ -737,6 +761,14 @@ enum AgnesCLIOutputParser {
   /// paging through to a caller that needs it — but either wire shape parses
   /// without throwing.
   static func parseChatSessions(_ text: String) throws -> [ConversationRow] {
+    try parseChatSessionsPage(text).rows
+  }
+
+  /// Deferred wave, B3: same wire tolerance as `parseChatSessions` (a bare
+  /// array, or the paged `{"sessions": [...], "next_cursor": ...}` shape),
+  /// but also surfaces `next_cursor` — `nil` for the bare-array shape,
+  /// since that CLI has nothing more to page through.
+  static func parseChatSessionsPage(_ text: String) throws -> ConversationPage {
     let value: JSONValue
     do {
       value = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
@@ -744,15 +776,18 @@ enum AgnesCLIOutputParser {
       throw AgnesCLIError.invalidJSON(error.localizedDescription)
     }
     let rows: [JSONValue]
+    let nextCursor: String?
     if let array = value.arrayValue {
       rows = array
+      nextCursor = nil
     } else if let paged = value["sessions"]?.arrayValue {
       rows = paged
+      nextCursor = value["next_cursor"]?.stringValue
     } else {
       throw AgnesCLIError.invalidJSON(
         "expected an array of conversation rows or a paged {sessions, next_cursor} object")
     }
-    return rows.compactMap { row in
+    let parsed = rows.compactMap { row -> ConversationRow? in
       guard let id = row["id"]?.stringValue else { return nil }
       return ConversationRow(
         id: id,
@@ -765,6 +800,7 @@ enum AgnesCLIOutputParser {
         archived: row["archived"]?.boolValue
       )
     }
+    return ConversationPage(rows: parsed, nextCursor: nextCursor)
   }
 
   /// `agnes agent list --json` prints the `data` array of `GET /api/v1/agents`.

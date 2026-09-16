@@ -81,3 +81,19 @@ public struct ChatTranscriptMessage: Decodable, Equatable, Sendable, Identifiabl
 struct ChatTranscriptEnvelope: Decodable {
   let messages: [ChatTranscriptMessage]
 }
+
+/// Deferred wave, B3: `chat sessions --json`'s rows plus whatever
+/// `next_cursor` the server sent — `AgnesCLIOutputParser.parseChatSessions`
+/// stays the bare-`[ConversationRow]` convenience for existing callers that
+/// never needed to page (the rail merge, the dashboard); a caller that
+/// needs to page (`ChatsBrowseModel`'s "Load more") calls
+/// `parseChatSessionsPage` instead.
+public struct ConversationPage: Equatable, Sendable {
+  public let rows: [ConversationRow]
+  public let nextCursor: String?
+
+  public init(rows: [ConversationRow], nextCursor: String?) {
+    self.rows = rows
+    self.nextCursor = nextCursor
+  }
+}

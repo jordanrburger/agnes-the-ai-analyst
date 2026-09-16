@@ -99,15 +99,26 @@ struct ChatsView: View {
           staleDataBanner(error)
         }
         table
-        // Fix round 1, Important 5 (ruling): paging is deferred to the
-        // final fix wave (see `ChatsBrowseModel.isAtPageCap`'s doc
-        // comment) — this discloses the truncation rather than letting a
-        // caller with more than `pageSize` conversations read 200 as the
-        // whole list.
-        if model.isAtPageCap {
-          Text(Vocabulary.chatsShowingFirstN(n: ChatsBrowseModel.pageSize))
-            .font(.caption)
-            .foregroundStyle(AgnesTheme.textMuted)
+        // Deferred wave, B3: real paging — `hasMoreRows` reflects the
+        // server's own `next_cursor`, not a `rows.count == pageSize`
+        // guess. The disclosure stays up (it is true) until the last page
+        // is actually loaded; "Load more" fetches the next one.
+        if model.hasMoreRows {
+          HStack(spacing: AgnesTheme.compactSpacing) {
+            Text(Vocabulary.chatsShowingFirstN(n: model.rows.count))
+              .font(.caption)
+              .foregroundStyle(AgnesTheme.textMuted)
+            if model.isLoadingMore {
+              ProgressView().controlSize(.small)
+            } else {
+              Button(Vocabulary.chatsLoadMore) {
+                guard let executable else { return }
+                Task { await model.loadMore(executable: executable) }
+              }
+              .buttonStyle(.link)
+              .font(.caption)
+            }
+          }
         }
       }
     }

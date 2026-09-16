@@ -505,6 +505,13 @@ extension LibrarySection {
     self.total = total
     self.rows = rows
   }
+
+  /// Deferred wave, B3: `loadMore()`'s append — `total` defaults to this
+  /// section's own (unchanged across pages of the same tab/filter), but a
+  /// caller may pass the fresher page's own count instead.
+  func appending(rows newRows: [LibraryRow], total newTotal: Int? = nil) -> LibrarySection {
+    LibrarySection(key: key, label: label, lede: lede, total: newTotal ?? total, rows: rows + newRows)
+  }
 }
 
 extension LibraryTab {
@@ -537,5 +544,13 @@ extension LibraryModel {
     LibraryModel(
       generatedFor: generatedFor, definitions: definitions, counts: counts, tabs: tabs,
       nextCursor: nextCursor)
+  }
+
+  /// Deferred wave, B3: `loadMore()` advances (or clears) the cursor to
+  /// whatever the freshly-fetched page reported.
+  func withNextCursor(_ cursor: String?) -> LibraryModel {
+    LibraryModel(
+      generatedFor: generatedFor, definitions: definitions, counts: counts, tabs: tabs,
+      nextCursor: cursor)
   }
 }
