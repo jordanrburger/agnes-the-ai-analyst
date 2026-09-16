@@ -57,11 +57,14 @@ than three days is closed by the next run and re-cut on current `main`: a
 bot-authored PR can never clear `main`'s approval rule on its own, and one
 unnoticed cut used to freeze every following one (#2330).
 
-**Everything after the approval is automatic.** The cut PR arms its own
-auto-merge, and `tag-release.yml` triggers on the version bump landing on
-`main` — tag, GitHub Release, MCP-registry publish, no dispatch. Approving the
-cut PR is the only manual step; do not hand-run `tag-release.yml` unless that
-automatic run failed.
+**The whole release is automatic.** The cut PR arms its own auto-merge,
+`release-cut-approve.yml` approves it (only when its diff touches nothing
+outside `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and
+`changelog.d/`), and `tag-release.yml` triggers on the version bump landing on
+`main` — tag, GitHub Release, MCP-registry publish, no dispatch. The approval
+step needs the `devin-bridge` environment's `DEVIN_BRIDGE_TOKEN`; without it
+that workflow no-ops and the cut waits for a human. Never hand-run
+`tag-release.yml` unless the automatic run failed.
 
 **The cut does not gate CLI upgrades.** `release.yml` stamps the CalVer build
 id onto the version as a PEP 440 local segment before `uv build`

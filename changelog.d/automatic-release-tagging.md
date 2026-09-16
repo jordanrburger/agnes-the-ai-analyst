@@ -10,12 +10,22 @@
   Manual dispatch still works and stays the repair path.
 - **The daily cut arms auto-merge on its own PR**, so the cut enters the merge
   queue the moment its approval lands instead of waiting for a second human
-  action. Approving that PR is now the only manual step in the whole release;
-  `docs/RELEASING.md` records why it cannot be automated today and the two
-  repository-settings changes that would remove it. The cut PR's own body, the
-  `release-cut` label description and the release agent's instructions were all
-  rewritten to match, instead of still telling operators to merge by hand and
-  dispatch the tag themselves.
+  action. The cut PR's own body, the `release-cut` label description and the
+  release agent's instructions were all rewritten to match, instead of still
+  telling operators to merge by hand and dispatch the tag themselves.
+- **A new `release-cut-approve.yml` approves the cut**, so the release needs
+  nobody at all. A cut is a *generated* diff with a known shape, so it is
+  checked structurally rather than trusted: the workflow approves only an
+  open, non-draft `release-cut` PR authored by `github-actions[bot]` on a
+  `release-cut/vX.Y.Z` branch **whose diff touches nothing outside
+  `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and
+  `changelog.d/`** — anything else is refused loudly rather than approved
+  because its label looked right. It approves with the `devin-bridge`
+  environment's `DEVIN_BRIDGE_TOKEN`, because GitHub will not let an account
+  approve its own pull request; **without that secret it does nothing and says
+  so**, and the cut needs one human approval exactly as before. Approval is
+  not merge: the queue still builds and tests `main` + the PR.
+  `docs/RELEASING.md` carries the four-step setup.
 - **Releases are serialized.** `tag-release.yml` had no concurrency group,
   which was harmless while it was dispatch-only but not once it fires on every
   cut: two overlapping runs each decide the "Latest" badge from the tags

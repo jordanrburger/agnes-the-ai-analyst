@@ -1,0 +1,151 @@
+name: Approve the release cut
+
+# The last manual step in the release, removed.
+#
+# `main`'s ruleset requires one approving review. The cut PR is authored by
+# `github-actions[bot]`, and GitHub refuses to let an account approve its own
+# pull request — so the Actions token cannot clear the gate it just created,
+# and `devin-clean-approves.yml` excludes bot authors for exactly that reason.
+# One unapproved cut then froze every following cut for nine days (#2330),
+# and with `tag-release.yml` now firing off the version bump, that single
+# click was the only thing still standing between a merged fragment and a
+# published release.
+#
+# This workflow approves it with a SECOND identity — the `devin-bridge`
+# environment's `DEVIN_BRIDGE_TOKEN`, a bot account's PAT with write access.
+# Without that secret the job does nothing and says so; it never falls back to
+# the Actions token, which could not approve anyway and would fail obscurely.
+#
+# What makes this safe is not trust in the author, it is that the DIFF IS
+# CHECKED. A cut is a generated change with an exactly known shape, so this
+# approves only a PR that is all of:
+#
+#   * open, not a draft, labelled `release-cut`
+#   * authored by github-actions[bot] (Bot type, not merely the login)
+#   * from a branch in THIS repository named `release-cut/vX.Y.Z`
+#   * touching nothing outside CHANGELOG.md, pyproject.toml, server.json,
+#     uv.lock, and files under changelog.d/
+#
+# The last condition is the real gate: a cut that somehow carried a source
+# change would be refused, loudly, rather than approved because its label
+# looked right. Approval is also not merge — the PR still enters the merge
+# queue, which builds `main` + the PR and runs the required checks before
+# anything lands.
+#
+# It is a POLLER, on purpose, for the same reason the Devin bridge is one: a
+# `pull_request`-triggered version would run the PR's own copy of this file
+# with a write token, so any same-repository author could edit the gate and
+# approve themselves (CWE-829). It runs only from the default branch, and the
+# environment's deployment-branch policy is what makes a branch-dispatched
+# copy fail before it can read the secret.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Only this pull request number (default: every open release-cut PR)"
+        required: false
+        type: string
+
+permissions:
+  pull-requests: write
+  contents: read
+
+concurrency:
+  group: release-cut-approve
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: devin-bridge
+    steps:
+      - name: Approve the cut when its diff is exactly a cut
+        env:
+          GH_TOKEN: ${{ secrets.DEVIN_BRIDGE_TOKEN }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ONLY_PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+
+          # Runtime ref guard (belt; the environment's branch policy is the
+          # braces). Without it, a dispatch pointed at another ref would run
+          # that ref's copy of this file.
+          default_branch=${DEFAULT_BRANCH:-main}
+          if [ "$REF" != "refs/heads/$default_branch" ]; then
+            echo "refusing to run from $REF; only refs/heads/$default_branch may approve"; exit 1
+          fi
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::notice::DEVIN_BRIDGE_TOKEN is not set on the devin-bridge environment — nothing to do."
+            echo "Until it is, the release cut needs one human approval; see docs/RELEASING.md."
+            exit 0
+          fi
+
+          # The dispatch input is free text: accept "123", " 123 " or "#123".
+          ONLY_PR="${ONLY_PR#"${ONLY_PR%%[![:space:]]*}"}"
+          ONLY_PR="${ONLY_PR%"${ONLY_PR##*[![:space:]]}"}"
+          ONLY_PR=${ONLY_PR#\#}
+          if [ -n "$ONLY_PR" ] && ! [[ "$ONLY_PR" =~ ^[0-9]+$ ]]; then
+            echo "input 'pr' must be a pull request number, got '$ONLY_PR'"; exit 1
+          fi
+
+          me=$(gh api user --jq '.login' 2>/dev/null || true)
+          echo "approving as: ${me:-<unknown>}"
+
+          # Only files a cut may touch. `changelog.d/` appears as deletions
+          # (the cut folds the fragments in and removes them).
+          allowed='^(CHANGELOG\.md|pyproject\.toml|server\.json|uv\.lock|changelog\.d/.*)$'
+
+          prs=$(gh pr list --repo "$REPO" --label release-cut --state open \
+                  --json number,isDraft,author,headRefName,headRepository,reviewDecision \
+                  --jq '.[] | @json')
+
+          [ -n "$prs" ] || { echo "no open release-cut PR."; exit 0; }
+
+          printf '%s\n' "$prs" | while read -r pr; do
+            [ -n "$pr" ] || continue
+            n=$(jq -r '.number' <<<"$pr")
+            if [ -n "$ONLY_PR" ] && [ "$n" != "$ONLY_PR" ]; then continue; fi
+
+            if [ "$(jq -r '.isDraft' <<<"$pr")" = "true" ]; then
+              echo "#$n: draft; skip"; continue
+            fi
+            author=$(jq -r '.author.login' <<<"$pr")
+            if [ "$author" != "github-actions" ] && [ "$author" != "github-actions[bot]" ]; then
+              echo "#$n: author $author is not the cut workflow; skip"; continue
+            fi
+            head=$(jq -r '.headRefName' <<<"$pr")
+            case "$head" in
+              release-cut/v*) ;;
+              *) echo "#$n: head '$head' is not a cut branch; skip"; continue ;;
+            esac
+            head_repo=$(jq -r '.headRepository.name // ""' <<<"$pr")
+            if [ -n "$head_repo" ] && [ "$head_repo" != "${REPO#*/}" ]; then
+              echo "#$n: head in another repository; skip"; continue
+            fi
+
+            # The gate that actually matters: nothing outside a cut's shape.
+            unexpected=$(gh pr diff "$n" --repo "$REPO" --name-only \
+                          | grep -Ev "$allowed" || true)
+            if [ -n "$unexpected" ]; then
+              echo "::error::#$n is labelled release-cut but changes files a cut never touches:"
+              printf '  %s\n' $unexpected
+              echo "::error::refusing to approve #$n — inspect it by hand."
+              continue
+            fi
+
+            if [ "$(jq -r '.reviewDecision // ""' <<<"$pr")" = "APPROVED" ]; then
+              echo "#$n: already approved; nothing to do"; continue
+            fi
+
+            echo "#$n: diff is exactly a release cut; approving"
+            gh pr review "$n" --repo "$REPO" --approve \
+              --body "Approved automatically: this PR is \`daily-cut.yml\`'s own output on a \`release-cut/v*\` branch, and its diff touches nothing outside \`CHANGELOG.md\`, \`pyproject.toml\`, \`server.json\`, \`uv.lock\` and \`changelog.d/\`. The merge queue still builds and tests \`main\` + this PR before it lands." \
+              || echo "::warning::could not approve #$n"
+          done
