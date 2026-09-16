@@ -17,10 +17,13 @@
   nobody at all. A cut is a *generated* diff with a known shape, so it is
   checked structurally rather than trusted: the workflow approves only an
   open, non-draft `release-cut` PR authored by `github-actions[bot]` on a
-  `release-cut/vX.Y.Z` branch **whose diff touches nothing outside
-  `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and
-  `changelog.d/`** — anything else is refused loudly rather than approved
-  because its label looked right. It approves with the `devin-bridge`
+  `release-cut/vX.Y.Z` branch **whose CONTENT
+  `scripts/ci/verify_release_cut.py` confirms is a cut** — the version moves
+  upward and nothing else differs in `pyproject.toml`, `server.json` or
+  `uv.lock`, with `changelog.d/` deletions only. A path allowlist alone was
+  the first version's flaw: `pyproject.toml` and `uv.lock` have to be on it,
+  so a writer force-pushing the open cut branch could keep every path allowed
+  and still add a dependency or repoint a locked package. It approves with the `devin-bridge`
   environment's `DEVIN_BRIDGE_TOKEN`, because GitHub will not let an account
   approve its own pull request; **without that secret it does nothing and says
   so**, and the cut needs one human approval exactly as before. Approval is

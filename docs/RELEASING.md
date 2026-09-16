@@ -172,10 +172,27 @@ repair path.
 a cut is a *generated* diff with an exactly known shape — so it is checked
 structurally rather than trusted. It approves only a PR that is open, not a
 draft, labelled `release-cut`, authored by `github-actions[bot]`, on a
-`release-cut/vX.Y.Z` branch in this repository, **and whose diff touches
-nothing outside `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock`
-and `changelog.d/`**. A cut carrying anything else is refused loudly instead
-of approved because its label looked right. Approval is not merge: the PR
+`release-cut/vX.Y.Z` branch in this repository, **and whose content
+`scripts/ci/verify_release_cut.py` confirms is a cut**.
+
+That last check is about content, not paths, and the difference is the whole
+security property. A path allowlist looks sufficient and is not:
+`pyproject.toml` and `uv.lock` have to be on it, because a cut bumps the
+version in them — so a writer who force-pushed the open cut branch could keep
+the PR bot-authored, keep every path allowed, and add a dependency or repoint
+a locked package. The verifier instead asserts what a cut may *do*:
+
+| File | What a cut may change |
+|---|---|
+| `pyproject.toml` | the `[project] version`, strictly upward, plus the re-stamped `released_changelog_sha256`. Nothing else. |
+| `server.json` | `version` only, and it must equal pyproject's new one. |
+| `uv.lock` | this project's own version entry only — no package, hash or URL. |
+| `changelog.d/` | deletions only. |
+| `CHANGELOG.md` | content not asserted here; `released_changelog_sha256` and `tests/test_changelog_integrity.py` already pin it, and the queue runs them on the cut. |
+
+An attacker would have to produce files differing from the base in nothing but
+the version, which is the same thing as not attacking.
+`tests/test_verify_release_cut.py` exercises each attack directly. Approval is not merge: the PR
 still goes through the merge queue, which builds `main` + the PR and runs the
 required checks.
 
@@ -185,8 +202,14 @@ the branch it approved — a one-off content check would be worth nothing the
 moment someone with write access pushed to `release-cut/vX.Y.Z` after it
 passed. So the workflow re-verifies every open cut each run and **dismisses
 its own approval** as soon as one stops qualifying. The invariant is "our
-approval means the diff passed at the last poll", which bounds the exposure to
-one poll interval rather than to the life of the PR.
+approval means the content passed at the last poll", which bounds the exposure
+to one poll interval rather than to the life of the PR.
+
+**Optional hardening.** None of this stops a writer from force-pushing the cut
+branch in the first place; it only stops the result being approved. A ruleset
+restricting pushes to `release-cut/*` to the Actions app would remove the
+attempt as well as its payoff, and is worth doing if the release ever becomes
+a higher-value target.
 
 It needs a *second* identity, because GitHub refuses to let an account approve
 its own pull request and the cut is authored by the Actions token. That

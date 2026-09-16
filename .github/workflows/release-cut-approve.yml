@@ -23,14 +23,23 @@ name: Approve the release cut
 #   * open, not a draft, labelled `release-cut`
 #   * authored by github-actions[bot] (Bot type, not merely the login)
 #   * from a branch in THIS repository named `release-cut/vX.Y.Z`
-#   * touching nothing outside CHANGELOG.md, pyproject.toml, server.json,
-#     uv.lock, and files under changelog.d/
+#   * and whose CONTENT is a cut, per scripts/ci/verify_release_cut.py
 #
-# The last condition is the real gate: a cut that somehow carried a source
-# change would be refused, loudly, rather than approved because its label
-# looked right. Approval is also not merge — the PR still enters the merge
-# queue, which builds `main` + the PR and runs the required checks before
-# anything lands.
+# The last condition is the real gate, and it is about content, not paths. An
+# earlier version allowed any change to an allowed FILE — but pyproject.toml
+# and uv.lock are both allowed, because a cut legitimately bumps the version
+# in them. A writer who force-pushed the open cut branch could therefore keep
+# the PR bot-authored, keep every path inside the allowlist, and still add a
+# dependency or repoint a locked package (Devin finding, CWE-863: "Branch
+# replacement bypasses release approval"). The verifier instead asserts what a
+# cut may DO: the version line moves upward in pyproject.toml and nothing else
+# differs, server.json changes only its version and agrees with it, uv.lock
+# changes only this project's own entry, changelog.d/ is deletions only. An
+# attacker would have to produce files that differ from the base in nothing
+# but the version, which is the same thing as not attacking.
+#
+# Approval is also not merge — the PR still enters the merge queue, which
+# builds `main` + the PR and runs the required checks before anything lands.
 #
 # The check is CONTINUOUS, not a one-off, and that is what makes it sound.
 # `main`'s ruleset has `dismiss_stale_reviews_on_push: false`, so an approval
@@ -61,7 +70,7 @@ on:
 
 permissions:
   pull-requests: write
-  contents: read
+  contents: read # checkout + fetch the PR head to verify its content
 
 concurrency:
   group: release-cut-approve
@@ -73,7 +82,14 @@ jobs:
     timeout-minutes: 10
     environment: devin-bridge
     steps:
-      - name: Approve the cut when its diff is exactly a cut
+      # The default-branch copy of the verifier, never the PR's. Checking out
+      # the PR's own tree here would hand the gate to whoever wrote the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Approve the cut when its content is exactly a cut
         env:
           GH_TOKEN: ${{ secrets.DEVIN_BRIDGE_TOKEN }}
           REPO: ${{ github.repository }}
@@ -113,12 +129,8 @@ jobs:
           fi
           echo "approving as: $me"
 
-          # Only files a cut may touch. `changelog.d/` appears as deletions
-          # (the cut folds the fragments in and removes them).
-          allowed='^(CHANGELOG\.md|pyproject\.toml|server\.json|uv\.lock|changelog\.d/.*)$'
-
           prs=$(gh pr list --repo "$REPO" --label release-cut --state open \
-                  --json number,isDraft,author,headRefName,headRepository,reviewDecision \
+                  --json number,isDraft,author,headRefName,headRepository,baseRefName \
                   --jq '.[] | @json')
 
           [ -n "$prs" ] || { echo "no open release-cut PR."; exit 0; }
@@ -151,19 +163,28 @@ jobs:
                      --jq "[.[] | select(.user.login == \"$me\" and .state == \"APPROVED\")] | last | .id // empty" \
                    2>/dev/null || true)
 
-            # The gate that actually matters: nothing outside a cut's shape.
-            unexpected=$(gh pr diff "$n" --repo "$REPO" --name-only \
-                          | grep -Ev "$allowed" || true)
-            if [ -n "$unexpected" ]; then
-              echo "::error::#$n is labelled release-cut but changes files a cut never touches:"
-              printf '  %s\n' $unexpected
+            # The gate that actually matters: is the CONTENT a cut? Fetch
+            # both sides by SHA and let the verifier (this repository's
+            # default-branch copy) decide.
+            base_ref=$(jq -r '.baseRefName' <<<"$pr")
+            head_sha=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha')
+            git fetch --quiet origin "$base_ref" "$head_sha" 2>/dev/null || true
+            base_sha=$(git merge-base FETCH_HEAD "$head_sha" 2>/dev/null \
+                       || gh api "repos/$REPO/pulls/$n" --jq '.base.sha')
+
+            if verdict=$(python3 scripts/ci/verify_release_cut.py \
+                           --base "$base_sha" --head "$head_sha" 2>&1); then
+              echo "#$n: $verdict"
+            else
+              echo "::error::#$n is labelled release-cut but its content is not one:"
+              printf '%s\n' "$verdict"
               if [ -n "$ours" ]; then
                 # It passed when we approved it and does not now — someone
                 # pushed after the fact. The ruleset does not dismiss on push,
                 # so withdrawing it is the only thing that stops this merging.
                 echo "::error::#$n drifted after we approved it; dismissing review $ours"
                 gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
-                  -f message="Withdrawn: this PR no longer looks like a release cut — it now changes files a cut never touches. Re-approved automatically only if it goes back to CHANGELOG.md, pyproject.toml, server.json, uv.lock and changelog.d/." \
+                  -f message="Withdrawn: this PR no longer looks like a release cut. A cut may only move the version in pyproject.toml/server.json/uv.lock and delete changelog.d/ fragments; this one does more. Re-approved automatically if it goes back to being a cut." \
                   -f event=DISMISS >/dev/null \
                   || echo "::warning::could not dismiss review $ours on #$n"
               else
@@ -176,8 +197,8 @@ jobs:
               echo "#$n: still exactly a release cut, our approval stands"; continue
             fi
 
-            echo "#$n: diff is exactly a release cut; approving"
+            echo "#$n: content is exactly a release cut; approving"
             gh pr review "$n" --repo "$REPO" --approve \
-              --body "Approved automatically: this PR is \`daily-cut.yml\`'s own output on a \`release-cut/v*\` branch, and its diff touches nothing outside \`CHANGELOG.md\`, \`pyproject.toml\`, \`server.json\`, \`uv.lock\` and \`changelog.d/\`. The merge queue still builds and tests \`main\` + this PR before it lands." \
+              --body "Approved automatically: this PR is \`daily-cut.yml\`'s own output on a \`release-cut/v*\` branch, and \`scripts/ci/verify_release_cut.py\` confirms its CONTENT is a cut — the version moves upward and nothing else differs, in pyproject.toml, server.json or uv.lock, with changelog.d/ deletions only. Re-checked every poll; withdrawn if it stops being true. The merge queue still builds and tests \`main\` + this PR before it lands." \
               || echo "::warning::could not approve #$n"
           done
