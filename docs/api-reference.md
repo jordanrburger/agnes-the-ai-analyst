@@ -3414,6 +3414,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived
+- /api/chat/sessions/{chat_id}/cost
 - /api/chat/sessions/{chat_id}/feedback
 - /api/chat/sessions/{chat_id}/files
 - /api/chat/sessions/{chat_id}/files/download
@@ -4457,6 +4458,16 @@ repository is resolved as a dependency, so a DuckDB-backed instance answers
 the typed `501 requires_postgres_backend` before the body is even validated.
 The comment never enters the audit trail or the structured log line — only
 `session_id`, `turn_id` and `verdict` do.
+
+`GET /api/chat/sessions/{chat_id}/cost` is the self-service counterpart of
+the admin-only `GET /api/admin/telemetry/chat-cost` — what one of the
+caller's OWN conversations has cost so far, priced by the same builder
+(`src/chat_cost.py::build_payload`). Ownership-gated like pin/rename/archive
+(404 for anyone else's session or an unknown id, never 403; unlike
+`feedback` above, a live co-drive participant is NOT granted access — a
+conversation's spend is the owner's business alone). `?window=` accepts
+`1d`/`7d`/`30d`/`all` (default `all`, the whole conversation's lifetime).
+Postgres-only, same as the admin route. CLI: `agnes chat cost <chat_id>`.
 
 `POST /api/store/entities/builder/preview-agent` backs that builder's Preview
 tab for agent TEMPLATES. A template is a system prompt, so trying one means

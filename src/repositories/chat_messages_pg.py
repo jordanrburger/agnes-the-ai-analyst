@@ -295,6 +295,7 @@ class ChatMessagePgRepository:
         *,
         since: Optional[datetime] = None,
         user_email: Optional[str] = None,
+        session_id: Optional[str] = None,
         limit: int = 50,
     ) -> list[dict]:
         """Per-(session, model) token sums, newest session activity first —
@@ -308,6 +309,11 @@ class ChatMessagePgRepository:
         ran on the frozen DuckDB backend that has none" — reporting the
         second as a measured zero is how a cache-blind cost comparison gets
         published as fact.
+
+        ``session_id`` narrows to one session — the self-service session-cost
+        route's use (``GET /api/chat/sessions/{chat_id}/cost``), which has
+        already checked the caller owns that session before calling here, so
+        this filter alone is not an authorization boundary.
 
         USD is deliberately NOT computed here: pricing belongs to
         ``src/llm_pricing.py``, which the caller applies per row using that
@@ -329,6 +335,9 @@ class ChatMessagePgRepository:
         if user_email is not None:
             clauses.append("s.user_email = :ue")
             params["ue"] = user_email
+        if session_id is not None:
+            clauses.append("m.session_id = :session_id")
+            params["session_id"] = session_id
         where = " AND ".join(clauses)
         with self._engine.connect() as conn:
             rows = (

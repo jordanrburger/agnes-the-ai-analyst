@@ -36,6 +36,8 @@ from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
+from src.chat_cost import build_payload as build_chat_cost_payload
+from src.chat_cost import window_since
 from src.observability import otel as _otel
 from src.repositories import agents_repo, user_journey_repo
 
@@ -502,6 +504,53 @@ async def submit_feedback(
         "comment": comment,
         "updated_at": row.get("updated_at"),
     }
+
+
+@router.get("/sessions/{chat_id}/cost")
+async def session_cost(
+    chat_id: str,
+    request: Request,
+    window: str = "all",
+    user: dict = Depends(require_chat_access),
+):
+    """A conversation's own owner can see roughly what it has cost so far —
+    self-service TEAG-28: the measured chat-cost readout used to be
+    admin-only (``GET /api/admin/telemetry/chat-cost``), leaving a user with
+    no way to gauge whether their own ongoing/long-term use is worth its
+    cost.
+
+    Reuses the SAME pricing/aggregation builder that route uses
+    (``src/chat_cost.py::build_payload``) narrowed with the new
+    ``session_id`` filter on ``ChatRepository.cost_breakdown`` — never a
+    second, independently-computed cost figure for the same tokens.
+
+    Ownership-gated like the sibling per-session routes (pin/rename/archive):
+    404, never 403, when the session doesn't exist or belongs to someone
+    else, so this can't be used to probe for other users' session ids or
+    spend. Unlike ``feedback``, a live co-drive participant is NOT granted
+    access here — a conversation's spend is the owner's business, not
+    something rating an answer implies visibility into.
+
+    ``window`` defaults to ``all`` (the whole session's lifetime, the
+    question this route exists to answer) rather than the admin route's
+    ``7d`` default, but accepts the same ``1d``/``7d``/``30d``/``all``
+    vocabulary to narrow a long-running session to its recent activity.
+
+    Postgres-only, like the admin route: a DuckDB-backed instance's
+    ``cost_breakdown`` raises ``RequiresPostgresBackend``, which the
+    app-wide handler turns into a typed ``501`` — never cache-blind zeros.
+    """
+    _reject_restricted_principal(user, "view a conversation's cost")
+    try:
+        since = window_since(window)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    rows = repo.cost_breakdown(session_id=chat_id, since=since, limit=50)
+    return build_chat_cost_payload(rows, window=window, since=since)
 
 
 async def _kill_quietly(request: Request, chat_id: str, *, reason: str) -> None:

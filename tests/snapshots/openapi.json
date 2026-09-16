@@ -44407,6 +44407,79 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/cost": {
+      "get": {
+        "description": "A conversation's own owner can see roughly what it has cost so far \u2014\nself-service TEAG-28: the measured chat-cost readout used to be\nadmin-only (``GET /api/admin/telemetry/chat-cost``), leaving a user with\nno way to gauge whether their own ongoing/long-term use is worth its\ncost.\n\nReuses the SAME pricing/aggregation builder that route uses\n(``src/chat_cost.py::build_payload``) narrowed with the new\n``session_id`` filter on ``ChatRepository.cost_breakdown`` \u2014 never a\nsecond, independently-computed cost figure for the same tokens.\n\nOwnership-gated like the sibling per-session routes (pin/rename/archive):\n404, never 403, when the session doesn't exist or belongs to someone\nelse, so this can't be used to probe for other users' session ids or\nspend. Unlike ``feedback``, a live co-drive participant is NOT granted\naccess here \u2014 a conversation's spend is the owner's business, not\nsomething rating an answer implies visibility into.\n\n``window`` defaults to ``all`` (the whole session's lifetime, the\nquestion this route exists to answer) rather than the admin route's\n``7d`` default, but accepts the same ``1d``/``7d``/``30d``/``all``\nvocabulary to narrow a long-running session to its recent activity.\n\nPostgres-only, like the admin route: a DuckDB-backed instance's\n``cost_breakdown`` raises ``RequiresPostgresBackend``, which the\napp-wide handler turns into a typed ``501`` \u2014 never cache-blind zeros.",
+        "operationId": "session_cost_api_chat_sessions__chat_id__cost_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Session Cost",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/feedback": {
       "post": {
         "description": "Thumbs up/down on one completed chat turn (LLM observability design \u00a73.5).\n\nKeyed on the TURN, not the message: the client learns ``turn_id`` from the\nframes it already receives (\u00a73.2), while the assistant row is written only\nafter the frame is broadcast. One row per ``(turn_id, user_id)`` \u2014 a second\nsubmit for the same turn UPDATEs it rather than piling up a second opinion.\nGated like the session's other routes (owner or a live participant, 404\nfor a stranger \u2014 never 403, matching the sibling routes above), and the\nturn itself must be one of THIS session's turns (a message of the\nsession carries it) \u2014 a caller-supplied ``turn_id`` from some other\nsession is a 404 too, so being allowed to rate one conversation never\nlets anyone attach feedback to another's turns. The feedback repo is\nresolved as a FastAPI dependency so a DuckDB-backed instance answers\nthe typed 501 before the body is even validated. Audited as\n``chat.feedback`` with the verdict, never the comment.",

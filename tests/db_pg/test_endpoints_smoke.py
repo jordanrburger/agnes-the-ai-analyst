@@ -3617,6 +3617,14 @@ KNOWN_UNTESTED = {
     # tests/test_chat_feedback_api.py (DuckDB gate/501/validation) and
     # tests/db_pg/test_chat_feedback_pg.py (upsert, audit, log, span event).
     "POST /api/chat/sessions/{chat_id}/feedback",
+    # Self-service session cost (TEAG-28) — same class as feedback right
+    # above: a PG-only read (ChatRepository.cost_breakdown, no DuckDB
+    # sibling) scoped to the caller's own session (404 for anyone else's,
+    # never 403). Covered end to end in tests/test_chat_session_cost_api.py
+    # (DuckDB gate/501, payload shape via a monkeypatched cost_breakdown)
+    # and tests/db_pg/test_chat_pg.py (the session_id filter itself, real
+    # Postgres).
+    "GET /api/chat/sessions/{chat_id}/cost",
     "POST /api/chat/sessions/{chat_id}/ticket",
     "POST /api/chat/{session_id}/fork",
     "POST /api/chat/{session_id}/invite",
@@ -4316,9 +4324,7 @@ class TestAgentRunsSmoke:
         assert attention.status_code == 200, attention.text
         assert attention.json()["count"] == 1
 
-        acked = env["client"].post(
-            "/api/v1/agents/run-smoke/runs/run_smoke_1/acknowledge", headers=headers
-        )
+        acked = env["client"].post("/api/v1/agents/run-smoke/runs/run_smoke_1/acknowledge", headers=headers)
         assert acked.status_code == 200, acked.text
         # Acknowledging is about the reader — the run still failed.
         assert acked.json()["status"] == "failed"
@@ -4336,9 +4342,7 @@ class TestAgentRunsSmoke:
 
         from src.repositories import agents_repo
 
-        agents_repo().create(
-            id=str(_uuid.uuid4()), owner_user_id="admin1", name="Not Yours", slug="not-yours"
-        )
+        agents_repo().create(id=str(_uuid.uuid4()), owner_user_id="admin1", name="Not Yours", slug="not-yours")
         r = env["client"].get("/api/v1/agents/not-yours/runs", headers=self._headers(env))
         assert r.status_code == 404, r.text
 
@@ -4347,9 +4351,7 @@ class TestAgentRunsSmoke:
         if env["backend"] == "duckdb":
             pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         self._seed_agent(env)
-        r = env["client"].get(
-            "/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env)
-        )
+        r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
 
@@ -4750,9 +4752,7 @@ class TestSessionAnalysisSmoke:
 
     def test_backfill_estimate_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
-        r = env["client"].post(
-            "/api/admin/session-analysis/backfill/estimate", headers=self._headers(env)
-        )
+        r = env["client"].post("/api/admin/session-analysis/backfill/estimate", headers=self._headers(env))
         if env["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4770,7 +4770,6 @@ class TestSessionAnalysisSmoke:
         assert r.status_code == 200, r.text
         assert "Session analysis" in r.text
 
-
     def test_status_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
         r = env["client"].get("/api/admin/session-analysis/status", headers=self._headers(env))
@@ -4787,9 +4786,7 @@ class TestSessionAnalysisSmoke:
     def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both):
         """A run costs money per conversation; it must not start when off."""
         env = seeded_app_both
-        r = env["client"].post(
-            "/api/admin/session-analysis/run?corpus=both", headers=self._headers(env)
-        )
+        r = env["client"].post("/api/admin/session-analysis/run?corpus=both", headers=self._headers(env))
         if env["backend"] == "duckdb":
             assert r.status_code in (409, 501), r.text
             return
