@@ -18,7 +18,7 @@ design keeps off by default, never as the primary map.
 ## 1. Problem
 
 A user who knows the web app opens the desktop app and does not find what they
-know. Measured on 2026-09-15 against `agnes.keboola.dev` (v0.101.0) and the
+know. Measured on 2026-09-15 against a production instance (v0.101.0) and the
 desktop build from PR #2488:
 
 | Web (rail order) | Desktop (sidebar order) |
