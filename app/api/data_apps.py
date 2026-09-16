@@ -79,6 +79,7 @@ from app.instance_config import feature_enabled, get_data_apps_config, get_publi
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
+from src.data_apps.description import effective_description
 from src.data_apps.external_url import is_safe_external_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
@@ -564,7 +565,10 @@ def _serialize(row: dict, cfg: Optional[dict] = None) -> dict:
     # app opens at the reverse-proxy path. `effective_description` lets the admin
     # override the synced description without the next sync clobbering it.
     out["url"] = (row.get("external_url") or "") if kind == "linked" else _app_url(row["slug"], cfg)
-    out["effective_description"] = row.get("description_override") or row.get("description") or ""
+    # One definition of "the description a reader sees" — an empty override is
+    # a deliberate clear, and the inline `or` chain that used to sit here
+    # silently disagreed with it (Devin Review on #2549).
+    out["effective_description"] = effective_description(row)
     # Whether offering this app's URL as a link is honest. A linked app opens at
     # its external URL and is never proxied by us, so its reachability is not
     # ours to judge. A hosted app has to clear BOTH of the proxy's gates: the

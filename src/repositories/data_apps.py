@@ -77,8 +77,14 @@ class DataAppsRepository:
 
     @staticmethod
     def effective_description(row: Dict[str, Any]) -> str:
-        """Admin override wins over the synced description (linked apps)."""
-        return row.get("description_override") or row.get("description") or ""
+        """The description a reader sees — see
+        ``src/data_apps/description.py`` for the rule (an empty override is a
+        deliberate clear, ``None`` means no override). Kept as a staticmethod
+        on both repositories so existing callers are unaffected; the rule has
+        one definition."""
+        from src.data_apps.description import effective_description
+
+        return effective_description(row)
 
     def create(
         self,

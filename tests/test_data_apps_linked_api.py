@@ -540,6 +540,59 @@ def test_owner_can_describe_and_delete_their_own_link(linked_env):
     assert _get_row("team-wiki") is None
 
 
+def test_an_empty_description_clears_the_text(linked_env):
+    """`PATCH {"description": ""}` is documented as the way to clear an app's
+    description. It used to write an empty override that `effective_description`
+    read as unset and fell back through to the original text — the write
+    reported success and every surface kept showing the old description
+    (Devin Review on #2549)."""
+    c, pats = linked_env["client"], linked_env["pats"]
+    admin = _auth(pats["admin1"])
+    assert _link(c, pats["admin1"], description="Old dashboard").status_code == 201
+    assert c.get("/api/data-apps/legacy-bi", headers=admin).json()["effective_description"] == "Old dashboard"
+
+    r = c.patch("/api/data-apps/legacy-bi", json={"description": ""}, headers=admin)
+    assert r.status_code == 200, r.text
+    assert r.json()["effective_description"] == ""
+    # …and on a re-read, not just in the write's own response
+    assert c.get("/api/data-apps/legacy-bi", headers=admin).json()["effective_description"] == ""
+
+
+def test_clearing_a_hosted_description_works_the_same_way(linked_env):
+    """Same column, same rule — the bug was in the shared resolver, so the fix
+    must hold for a hosted app too."""
+    c, pats = linked_env["client"], linked_env["pats"]
+    admin = _auth(pats["admin1"])
+    assert c.patch("/api/data-apps/hosted-x", json={"description": "typo"}, headers=admin).status_code == 200
+    r = c.patch("/api/data-apps/hosted-x", json={"description": ""}, headers=admin)
+    assert r.status_code == 200, r.text
+    assert r.json()["effective_description"] == ""
+
+
+def test_a_sync_can_still_refresh_a_description_with_no_override(linked_env):
+    """The other half of the rule: `None` (no override) still hands the column
+    back to the ingest sync, which is what makes an admin's override worth
+    having."""
+    from src.db import get_system_db
+    from src.repositories.data_apps import DataAppsRepository
+
+    c, pats = linked_env["client"], linked_env["pats"]
+    conn = get_system_db()
+    try:
+        repo = DataAppsRepository(conn)
+        assert repo.effective_description(repo.get_by_slug("kbc-sales")) == "synced desc"
+        repo.upsert_linked(
+            slug="kbc-sales",
+            source_ref="conn1:sales",
+            name="Sales dashboard",
+            description="resynced desc",
+            external_url="https://example.com/apps/sales",
+        )
+        assert repo.effective_description(repo.get_by_slug("kbc-sales")) == "resynced desc"
+    finally:
+        conn.close()
+
+
 def test_a_stranger_cannot_see_someone_elses_link(linked_env):
     """A linked row is RBAC'd exactly like a hosted one — creating it does not
     publish it."""

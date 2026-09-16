@@ -81,3 +81,62 @@ def test_the_keboola_ingest_adapter_uses_this_gate():
     assert record.external_url == ""
     record = map_row({"id": "a1", "name": "A", "url": "https://example.com/a"})
     assert record.external_url == "https://example.com/a"
+
+
+# ---------------------------------------------------------------------------
+# effective_description — the sibling row-reading rule (Devin Review on #2549)
+# ---------------------------------------------------------------------------
+
+
+class TestEffectiveDescription:
+    """`src/data_apps/description.py`: set-ness is IS NOT NULL, not truthiness."""
+
+    def test_no_override_shows_the_rows_own_description(self):
+        from src.data_apps.description import effective_description
+
+        assert effective_description({"description": "synced", "description_override": None}) == "synced"
+
+    def test_an_override_wins(self):
+        from src.data_apps.description import effective_description
+
+        assert effective_description({"description": "synced", "description_override": "mine"}) == "mine"
+
+    def test_an_empty_override_clears_rather_than_falling_through(self):
+        from src.data_apps.description import effective_description
+
+        assert effective_description({"description": "synced", "description_override": ""}) == ""
+
+    def test_missing_keys_and_none_row_are_empty(self):
+        from src.data_apps.description import effective_description
+
+        assert effective_description({}) == ""
+        assert effective_description(None) == ""
+        assert effective_description({"description": None, "description_override": None}) == ""
+
+    def test_both_repositories_delegate_to_it(self):
+        """The staticmethods stay for existing callers, but the rule has one
+        definition — a repo that reimplemented it could drift silently."""
+        from src.repositories.data_apps import DataAppsRepository
+        from src.repositories.data_apps_pg import DataAppsPgRepository
+
+        row = {"description": "synced", "description_override": ""}
+        assert DataAppsRepository.effective_description(row) == ""
+        assert DataAppsPgRepository.effective_description(row) == ""
+
+    def test_the_api_serializer_uses_it(self):
+        """`_serialize` used to carry its own `or` chain — the copy is what
+        made the three surfaces able to disagree."""
+        import app.api.data_apps as data_apps_api
+
+        out = data_apps_api._serialize(
+            {
+                "slug": "x",
+                "repo_mode": "linked",
+                "external_url": "https://example.com/x",
+                "state": "linked",
+                "description": "synced",
+                "description_override": "",
+            },
+            {"subdomain_base": ""},
+        )
+        assert out["effective_description"] == ""

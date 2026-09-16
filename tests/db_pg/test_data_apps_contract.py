@@ -299,6 +299,23 @@ def test_reappearing_linked_app_relinks_losslessly(repo):
     assert {r["slug"] for r in repo.list_linked()} == {"r1"}
 
 
+def test_an_empty_override_clears_rather_than_falls_through(repo):
+    """`effective_description` keys on IS NOT NULL, not truthiness: an empty
+    override is a deliberate "no description", and the old `or` chain read it
+    as unset and returned the synced text instead (Devin Review on #2549).
+    `None` still means no override."""
+    repo.upsert_linked(
+        slug="kbc-d", source_ref="c:d", name="D", description="synced", external_url="https://example.com/d"
+    )
+    assert repo.effective_description(repo.get_by_slug("kbc-d")) == "synced"
+
+    assert repo.set_description_override("kbc-d", "") is True
+    assert repo.effective_description(repo.get_by_slug("kbc-d")) == ""
+
+    assert repo.set_description_override("kbc-d", None) is True
+    assert repo.effective_description(repo.get_by_slug("kbc-d")) == "synced"
+
+
 def test_create_linked_unmanaged_has_no_provenance(repo):
     """An operator-linked app (#2345): `managed=False`, `source_ref=None`.
     Both halves matter — `managed` is what keeps a sync sweep off it, and a

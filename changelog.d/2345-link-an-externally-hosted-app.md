@@ -32,7 +32,19 @@
   now treated as data (only for that one option on that one command); the
   command still asks, like every other data-app mutation.
 
+- **Clearing a data app's description works.** `PATCH /api/data-apps/{slug}`
+  with `description: ""` (and `agnes app set-description <slug> ""` /
+  `data_app_set_description`) is documented as the way to remove the text, but
+  the resolver treated an empty override as *unset* and fell back to the app's
+  original description — the write reported success and every surface kept
+  showing the old text. Set-ness is now `IS NOT NULL`: an empty override clears
+  the description, `null` still hands the column back to the ingest sync.
+
 ### Internal
+- `effective_description` moved out of the two repositories (and a third,
+  drifting copy inside the API serializer) into `src/data_apps/description.py`
+  — a row-reading rule every reader needs, which resolving through the repo
+  factory would have cost a database connection per listed app.
 - The `external_url` scheme gate moved out of the Keboola ingest adapter into
   `src/data_apps/external_url.py`, so both writers of the column share one
   definition instead of the create path having to remember the check that used
