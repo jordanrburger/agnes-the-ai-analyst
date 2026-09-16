@@ -196,7 +196,10 @@ Table definitions: DuckDB `table_registry` table in `system.duckdb`.
 ```bash
 # Setup
 python3 -m venv .venv && source .venv/bin/activate
-uv pip install ".[dev,server]"
+# `extraction` + `session-analysis` are not optional for the test lanes: the
+# image installs them, so without them ~31 tests fail locally with
+# `extraction_dependencies_missing` while CI is green.
+uv pip install ".[dev,server,extraction,session-analysis]"
 # Changed a dependency in pyproject.toml? Re-lock and commit uv.lock — the
 # image and CI install from the lock and CI's lock-check is blocking.
 uv lock

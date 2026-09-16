@@ -15,6 +15,10 @@
   repository-settings changes that would remove it.
 
 ### Internal
+- **CLAUDE.md's dev setup installs the extras the test lanes need** —
+  `extraction` and `session-analysis`, which the image already installs.
+  Without them ~31 tests fail locally with `extraction_dependencies_missing`
+  while CI is green, which reads as a broken diff.
 - **CLAUDE.md's test-lane snippet now activates the venv.** `.venv/bin/pytest`
   alone is not enough: some tests shell out to host scripts that ask whichever
   `python3` is on `PATH` for PyYAML, so without activation
